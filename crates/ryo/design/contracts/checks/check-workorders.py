@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """check-workorders.py [CONTRACTS_DIR]: review check I1 (REVIEW-CHECKLIST.md; bead ryo-fmx3.1.13.23.4.133). Owner: "when we
 build we just follow instructions". Prints one line per open choice or non-command DONE WHEN line in any crate's work
-order (`<namespace>/<crate>/brief.md`, `languages/brief.md`, `benchmarks/brief.md`; not the agent briefs in `briefs/`),
-and nothing when every work order is clean (exit 1 on a failure, 0 when clean).
+order (`<namespace>/<crate>/brief.md`, `languages/brief.md`, `benchmarks/brief.md`; not the agent briefs in `briefs/`,
+nor the blank form `templates/brief.md`), and nothing when every work order is clean (exit 1 on a failure, 0 when clean).
 
 An open choice is a line holding, case-insensitively: `BLOCKED ON OWNER`, `builder decides`, `TBD` (as a word),
 `to be decided`, `choose`/`chooses`/`choosing`, or `either ... or` within one sentence (outside the DO NOT item, where
@@ -113,7 +113,7 @@ def main():
     briefs = sorted(glob.glob(os.path.join(ROOT, "*", "*", "brief.md")) + glob.glob(os.path.join(ROOT, "*", "brief.md")))
     for path in briefs:
         rel = os.path.relpath(path, ROOT)
-        if rel.startswith("briefs/") or rel.startswith("di-prototype/"):
+        if rel.startswith(("briefs/", "di-prototype/", "templates/")):  # templates/brief.md is the blank form
             continue
         with open(path) as fh:
             if fh.readline().startswith("DROPPED"):  # not built (inbound/describe: "crate? delete both.")

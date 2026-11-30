@@ -56,45 +56,45 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-pub trait ryo_tree::tree_read::interface::TreeRead: ryo_tree::tree_text::interface::TreeText  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead`; new]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read]
-pub fn ryo_tree::tree_read::interface::TreeRead::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::children_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::element_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::element_count`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::field_of(&self, ryo_table::Position) -> ryo_tree::FieldCode  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::field_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::ids_of_field(&self, ryo_tree::FieldCode) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::ids_of_field`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::ids_of_kind(&self, ryo_tree::KindBits) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::ids_of_kind`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::kind_of(&self, ryo_table::Position) -> ryo_tree::KindBits  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::kind_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::node_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::node_count`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::parent_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::span_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::subtree_end_of`; perf]
-pub fn ryo_tree::tree_read::interface::TreeRead::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::ending_at`; new: SYS 28 Nov: the tip's `FileVersion.by_end` probe over `ends(table)` (service.rs:1265), an index inside the tree, so no raw `&[u32]` column crosses (store decision 4 (j); screen A4)]
-pub fn ryo_tree::tree_read::interface::TreeRead::form_of(&self, ryo_table::Position) -> ryo_tree::ElementForm  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::form_of`; Made 28 Nov (owner: make it now; no bool): the tip's `is_token(table, id) -> bool` (service.rs:1513; 31 walker call lines), `true` now `ElementForm::Token`, `false` `ElementForm::Node`]
-pub fn ryo_tree::tree_read::interface::TreeRead::implied_of(&self, ryo_table::Position) -> ryo_tree::Implied  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::implied_of`; perf: SYS 28 Nov: service.rs:1413; read by execute (execute review B9)]
-pub fn ryo_tree::tree_read::interface::TreeRead::kinds_present(&self) -> &ryo_tree::KindsPresent  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::kinds_present`; perf: SYS 28 Nov: service.rs:1285; read by the screen and one walker]
-pub fn ryo_tree::tree_read::interface::TreeRead::own_end(&self) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::own_end`; perf: SYS 28 Nov: service.rs:1481; read by execute (B9) and the walkers]
-pub fn ryo_tree::tree_read::interface::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::starting_at`; new: SYS 28 Nov: the tip's `FileVersion.by_start` probe over `starts(table)` (service.rs:1245); see `ending_at`]
-pub fn ryo_tree::tree_read::interface::TreeRead::ordinal_of(&self, ryo_table::Position) -> ryo_tree::ChildOrdinal  [changed: REVIEW 29 Nov: A5: was private inherent `FileTree::ordinal_of` (SURFACE); the tip's `ordinal_of(table, id) -> ChildOrdinal` (service.rs:1045), a read of every generic caller: operators' select reads `NodeColumn::Ordinal` (finish.rs:930, view_choice.rs:84) through `PlanInputs::Tree`; the language's walk (numbered.rs:285) and four languages read it too]
+pub trait ryo_tree::tree_read::interface::TreeRead: ryo_tree::tree_text::interface::TreeText
+pub fn ryo_tree::tree_read::interface::TreeRead::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::interface::TreeRead::element_count(&self) -> ryo_table::Count
+pub fn ryo_tree::tree_read::interface::TreeRead::field_of(&self, ryo_table::Position) -> ryo_tree::FieldCode
+pub fn ryo_tree::tree_read::interface::TreeRead::ids_of_field(&self, ryo_tree::FieldCode) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::interface::TreeRead::ids_of_kind(&self, ryo_tree::KindBits) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::interface::TreeRead::kind_of(&self, ryo_table::Position) -> ryo_tree::KindBits
+pub fn ryo_tree::tree_read::interface::TreeRead::node_count(&self) -> ryo_table::Count
+pub fn ryo_tree::tree_read::interface::TreeRead::parent_of(&self, ryo_table::Position) -> ryo_table::Position
+pub fn ryo_tree::tree_read::interface::TreeRead::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan
+pub fn ryo_tree::tree_read::interface::TreeRead::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position
+pub fn ryo_tree::tree_read::interface::TreeRead::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::interface::TreeRead::form_of(&self, ryo_table::Position) -> ryo_tree::ElementForm
+pub fn ryo_tree::tree_read::interface::TreeRead::implied_of(&self, ryo_table::Position) -> ryo_tree::Implied
+pub fn ryo_tree::tree_read::interface::TreeRead::kinds_present(&self) -> &ryo_tree::KindsPresent
+pub fn ryo_tree::tree_read::interface::TreeRead::own_end(&self) -> ryo_table::Position
+pub fn ryo_tree::tree_read::interface::TreeRead::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::interface::TreeRead::ordinal_of(&self, ryo_table::Position) -> ryo_tree::ChildOrdinal
 # ---- the tree's texts and file-level facts (concept `tree_text/`, `interface.rs`; RECHECK-SHARED 29 Nov: D4): per node or once per file, static ----
-pub trait ryo_tree::tree_text::interface::TreeText  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read]
-pub fn ryo_tree::tree_text::interface::TreeText::acceptance_of(&self) -> ryo_tree::SyntaxAcceptance  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::acceptance_of`; perf: Made 28 Nov (no call left out): service.rs:1434; read by execute, the tip's `l::node_table::acceptance_of(tree) == l::SyntaxAcceptance::Rejected` (check_session.rs:1154); the system review had no line for it]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::acceptance_of`]
-pub fn ryo_tree::tree_text::interface::TreeText::decoded_of(&self, ryo_table::Position) -> ryo_tree::TokenText<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::decoded_of`; OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the token reads as written (most callers then read the source, `unwrap_or_else(|| written(..))`); SYS 28 Nov: `node_table::service::decoded_of` (service.rs:1360); read by the screen (A4) and 11 walker call lines (language review L5)]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::decoded_of`]
-pub fn ryo_tree::tree_text::interface::TreeText::diagnostics(&self) -> impl Iterator<Item = ryo_tree::Diagnostic<'_>> + '_  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::diagnostics`; new: SYS 28 Nov: what `syntax_error_rows` reads as `table.0.diagnostics` (language facts/service.rs:323), as data, so the language reads no field of the tree]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::diagnostics`]
-pub fn ryo_tree::tree_text::interface::TreeText::embedded_segments(&self) -> impl Iterator<Item = ryo_tree::EmbeddedSpan> + '_  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::embedded_segments`; perf: SYS 28 Nov: service.rs:1550; read by the screen; a generic method, so `TreeRead` is used statically only, never `dyn` (as every caller already is)]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::embedded_segments`]
-pub fn ryo_tree::tree_text::interface::TreeText::property_of(&self, ryo_table::Position, ryo_tree::PropertyId) -> ryo_tree::PropertyText<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::property_of`; OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`, `None` meaning the parser recorded no such property on the node; SYS 28 Nov: service.rs:1384; 8 call lines (html, python, typescript)]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::property_of`]
-pub fn ryo_tree::tree_text::interface::TreeText::syntax_error_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeRead::syntax_error_count`; perf: SYS 28 Nov: service.rs:1451; the `completeness` answer of seven languages' fillers]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: was `ryo_tree::tree_read::interface::TreeRead::syntax_error_count`]
-pub trait ryo_tree::tree_write::interface::TreeWrite  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite`; new]
-pub fn ryo_tree::tree_write::interface::TreeWrite::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::diagnose`; perf]
-pub fn ryo_tree::tree_write::interface::TreeWrite::enter_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::enter_node`; perf]
-pub fn ryo_tree::tree_write::interface::TreeWrite::enter_implied_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::enter_implied_node`; perf: Made 28 Nov (no call left out): service.rs:344, a node the parser implied, zero wide at the cursor; the language's walk fixture (fixtures.rs:138) and the SDK's re-export for the nine languages (sdk languages.rs:362) name it; the system review had no line for it]
-pub fn ryo_tree::tree_write::interface::TreeWrite::leave_node(&mut self, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::leave_node`; perf]
-pub fn ryo_tree::tree_write::interface::TreeWrite::node_property(&mut self, ryo_tree::PropertyId, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::node_property`; perf]
-pub fn ryo_tree::tree_write::interface::TreeWrite::token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::token`; perf]
-pub fn ryo_tree::tree_write::interface::TreeWrite::decoded_token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::decoded_token`; perf: SYS 28 Nov: service.rs:523]
-pub fn ryo_tree::tree_write::interface::TreeWrite::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_tree::DiagnosticMetadata)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::diagnose_with_metadata`; perf: SYS 28 Nov: service.rs:743; python walk.rs:32, :53 (row 33's walker)]
-pub fn ryo_tree::tree_write::interface::TreeWrite::embed(&mut self, ryo_table::Position, ryo_tree::EmbeddedText<'_>) -> ryo_tree::EmbeddedRoot  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::embed`; perf: SYS 28 Nov: service.rs:828; python embedded.rs:121]
-pub fn ryo_tree::tree_write::interface::TreeWrite::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::enter_unlocated_node`; perf: SYS 28 Nov: service.rs:353; html output.rs:39]
-pub fn ryo_tree::tree_write::interface::TreeWrite::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::node_property_fmt`; perf: SYS 28 Nov: service.rs:653]
-pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeWrite::set_syntax_acceptance`; perf: SYS 28 Nov: service.rs:774; python walk.rs:114]
+pub trait ryo_tree::tree_text::interface::TreeText
+pub fn ryo_tree::tree_text::interface::TreeText::acceptance_of(&self) -> ryo_tree::SyntaxAcceptance
+pub fn ryo_tree::tree_text::interface::TreeText::decoded_of(&self, ryo_table::Position) -> ryo_tree::TokenText<'_>
+pub fn ryo_tree::tree_text::interface::TreeText::diagnostics(&self) -> impl Iterator<Item = ryo_tree::Diagnostic<'_>> + '_
+pub fn ryo_tree::tree_text::interface::TreeText::embedded_segments(&self) -> impl Iterator<Item = ryo_tree::EmbeddedSpan> + '_
+pub fn ryo_tree::tree_text::interface::TreeText::property_of(&self, ryo_table::Position, ryo_tree::PropertyId) -> ryo_tree::PropertyText<'_>
+pub fn ryo_tree::tree_text::interface::TreeText::syntax_error_count(&self) -> ryo_table::Count
+pub trait ryo_tree::tree_write::interface::TreeWrite
+pub fn ryo_tree::tree_write::interface::TreeWrite::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::interface::TreeWrite::enter_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset)
+pub fn ryo_tree::tree_write::interface::TreeWrite::enter_implied_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
+pub fn ryo_tree::tree_write::interface::TreeWrite::leave_node(&mut self, ryo_table::Offset)
+pub fn ryo_tree::tree_write::interface::TreeWrite::node_property(&mut self, ryo_tree::PropertyId, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::interface::TreeWrite::token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset)
+pub fn ryo_tree::tree_write::interface::TreeWrite::decoded_token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::interface::TreeWrite::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_tree::DiagnosticMetadata)
+pub fn ryo_tree::tree_write::interface::TreeWrite::embed(&mut self, ryo_table::Position, ryo_tree::EmbeddedText<'_>) -> ryo_tree::EmbeddedRoot
+pub fn ryo_tree::tree_write::interface::TreeWrite::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
+pub fn ryo_tree::tree_write::interface::TreeWrite::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result
+pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)
 # DOMAIN 28 Nov: `FileTree` is the value `tree_read/file_tree/value.rs` (its `Default` derive, `writer`, `structured_writer`,
 # `kind_codes` there; REVIEW 29 Nov: `ordinal_of` is a `TreeRead` read, in `service.rs`); `impl TreeRead for FileTree` is `tree_read/service.rs`. `FileTreeWriter` is the value
 # `tree_write/file_tree_writer/value.rs` (`finished`, `classify_written_fields`); `impl TreeWrite for FileTreeWriter<'_>`
@@ -104,175 +104,175 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut se
 # names it or reads it through `TreeRead`; in domain, a language reaches it without importing outbound/store, which
 # leaves the language -> store edge and the store -> relations edge with nothing to carry. Opening and closing a tree are
 # the inherent `writer`/`structured_writer` and `finished`: no port line opens a tree (store decision 4 (c) settled).
-pub struct ryo_tree::tree_read::file_tree::value::FileTree  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree`; the language's `NodeTable(pub(crate) NodeTableEngine)` (language/src/domain/node_table/types.rs:31), moved here (it was on the store listing); its columns cleared between files, never reallocated; Send + Sync]
-impl core::default::Default for ryo_tree::FileTree  [perf: DOMAIN 28 Nov: a derive on the value (`tree_read/file_tree/value.rs`); `NodeTable` derives `Default` and every language starts from `NodeTable::default()`]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::default() -> ryo_tree::FileTree  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::default`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::structured_writer(&mut self, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::structured_writer`; perf: `node_table::service::structured(table, kinds, enclosing: &[KindSet]) -> NodeTableBuilder<'_>`, a writer that also records, for each kind set, the nearest enclosing element of a kind in it; its one caller is python's walk fixture]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::writer(&mut self, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::writer`; `node_table::service::builder(table: &mut NodeTable, kinds: Count) -> NodeTableBuilder<'_>`; inherent, the one way to open a tree (Made 28 Nov: no port line, see the group comment)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::kind_codes(&self) -> &[ryo_tree::KindBits]  [changed: REVIEW 29 Nov: A5: public again (was SURFACE private, "no caller outside the crate": false; the language's walk numbered.rs:151, :256 and parse fixtures frozen.rs:191, routes.rs:114, walked.rs:48 read it, decision 5 kept it); DOMAIN 28 Nov: was `ryo_tree::FileTree::kind_codes`; Made 28 Nov (no bare integer): the tip's `kind_codes(table) -> &[u16]` (service.rs:1183), the raw kind column; `KindBits` is `#[repr(transparent)]` over `u16`, so the column is handed out as is, no copy; inherent only (its callers name the concrete tree)]
-impl ryo_tree::TreeRead for ryo_tree::FileTree  [new: DOMAIN 28 Nov: in `tree_read/service.rs` (V61); the value implements its concept's interface]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::children_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::element_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::element_count`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::field_of(&self, ryo_table::Position) -> ryo_tree::FieldCode  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::field_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::ids_of_field(&self, ryo_tree::FieldCode) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::ids_of_field`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::ids_of_kind(&self, ryo_tree::KindBits) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::ids_of_kind`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::kind_of(&self, ryo_table::Position) -> ryo_tree::KindBits  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::kind_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::node_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::node_count`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::parent_of(&self, ryo_table::Position) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::parent_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::span_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::subtree_end_of`; perf]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::ending_at`; SYS 28 Nov: execute's `FileVersion.by_end`, inside the tree, built once per file version (row 22)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::form_of(&self, ryo_table::Position) -> ryo_tree::ElementForm  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::form_of`; Made 28 Nov (no bool): the tip's `is_token`]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::implied_of(&self, ryo_table::Position) -> ryo_tree::Implied  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::implied_of`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::kinds_present(&self) -> &ryo_tree::KindsPresent  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::kinds_present`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::own_end(&self) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::own_end`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::starting_at`; SYS 28 Nov: execute's `FileVersion.by_start`, inside the tree]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::ordinal_of(&self, ryo_table::Position) -> ryo_tree::ChildOrdinal  [changed: REVIEW 29 Nov: A5: the impl's generated form of `TreeRead::ordinal_of` (was SURFACE private inherent); perf: SYS 28 Nov: service.rs:1045; answers this crate's `ChildOrdinal`]
-impl ryo_tree::TreeText for ryo_tree::FileTree  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: in `tree_text/service.rs`]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::acceptance_of(&self) -> ryo_tree::SyntaxAcceptance  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::acceptance_of`; perf: Made 28 Nov]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::decoded_of(&self, ryo_table::Position) -> ryo_tree::TokenText<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::decoded_of`; OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`; SYS 28 Nov: service.rs:1360, a binary search over the tree's sorted decoded records]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::diagnostics(&self) -> impl Iterator<Item = ryo_tree::Diagnostic<'_>> + '_  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::diagnostics`; new: SYS 28 Nov: the tree's `diagnostics` column as data]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::embedded_segments(&self) -> impl Iterator<Item = ryo_tree::EmbeddedSpan> + '_  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::embedded_segments`; perf: SYS 28 Nov]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::property_of(&self, ryo_table::Position, ryo_tree::PropertyId) -> ryo_tree::PropertyText<'_>  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::property_of`; OWNER 28 Nov no Option: was `-> Option<NameText<'_>>`; SYS 28 Nov: service.rs:1384, a binary search over the tree's sorted property records]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::syntax_error_count(&self) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTree::syntax_error_count`; perf: SYS 28 Nov]  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the impl's generated form, under `impl TreeText for FileTree` (`tree_text/service.rs`)]
-pub struct ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter<'t>  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter`; the language's `NodeTableBuilder<'a>(pub(crate) BuilderState<'a>)` (node_table/types.rs:287), moved here (it was on the store listing); Send + Sync]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::finished(&mut self) -> &ryo_tree::FileTree  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::finished`; `node_table::service::finished(builder: &mut NodeTableBuilder<'_>) -> &NodeTable`; inherent (Made 28 Nov: no port line)]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::classify_written_fields(&mut self, impl Fn(&ryo_tree::FileTree, ryo_table::Position) -> ryo_tree::FieldCode)  [changed: REVIEW 29 Nov: A5: public again (was SURFACE private, "no caller outside the crate": false; go's walk calls it on its writer, walk/contract.rs:80, and `WalkUseCase::walk` hands the walk the concrete `FileTreeWriter`, language api.txt:53); DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::classify_written_fields`; perf: SYS 28 Nov: service.rs:914; inherent only]
-impl ryo_tree::TreeWrite for ryo_tree::FileTreeWriter<'_>  [new: DOMAIN 28 Nov: in `tree_write/service.rs` (V61); the value implements its concept's interface]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::diagnose`; perf]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::enter_node`; perf]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_implied_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::enter_implied_node`; perf: Made 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::leave_node(&mut self, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::leave_node`; perf]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::node_property(&mut self, ryo_tree::PropertyId, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::node_property`; perf]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::token`; perf]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::decoded_token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::decoded_token`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_tree::DiagnosticMetadata)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::diagnose_with_metadata`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::embed(&mut self, ryo_table::Position, ryo_tree::EmbeddedText<'_>) -> ryo_tree::EmbeddedRoot  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::embed`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::enter_unlocated_node`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::node_property_fmt`; perf: SYS 28 Nov]
-pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)  [changed: DOMAIN 28 Nov: was `ryo_tree::FileTreeWriter::set_syntax_acceptance`; perf: SYS 28 Nov]
-pub struct ryo_tree::tree_read::types::KindSet(pub [u64; 4])  [changed: DOMAIN 28 Nov: was `ryo_tree::KindSet`; perf: the language's `node_table::types::KindSet` (node_table/types.rs:97), "a set of kind codes below 256, one bit a code: the kinds an enclosing column looks for"; configures `structured_writer`; moved here with the tree (it was on the store listing); re-exported by the language listing]
-pub struct ryo_tree::tree_read::types::ChildOrdinal(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_tree::ChildOrdinal`; Made 28 Nov (owner: make it now): moved from the relations listing (`terms/types.rs:80` at the tip), what `ordinal_of` answers; relations' `diagnostic_id` names it from here]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::tree_read::types::Diagnostic<'a> { pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub message: ryo_table::NameText<'a>, pub metadata: ryo_tree::DiagnosticMetadata }  [changed: DOMAIN 28 Nov: was `ryo_tree::Diagnostic`; new: SYS 28 Nov: one recorded diagnostic of a tree, read by `TreeRead::diagnostics`]
-pub struct ryo_tree::tree_read::types::DiagnosticCode(pub &'static str)  [changed: DOMAIN 28 Nov: was `ryo_tree::DiagnosticCode`; perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:31) with the tree, "stable diagnostic identity owned by the language provider"]
-pub struct ryo_tree::tree_read::types::DiagnosticMetadata { pub phase: ryo_tree::DiagnosticPhase, pub impact: ryo_tree::TreeImpact, pub code: ryo_tree::DiagnosticCode }  [changed: DOMAIN 28 Nov: was `ryo_tree::DiagnosticMetadata`; perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:58); Made 28 Nov: its three fields written out (were "fields as the tip's")]
-pub enum ryo_tree::tree_read::types::DiagnosticPhase  [changed: DOMAIN 28 Nov: was `ryo_tree::DiagnosticPhase`; perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:35)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::DiagnosticPhase::Parse  [changed: DOMAIN 28 Nov: was `ryo_tree::DiagnosticPhase::Parse`; perf]
-pub enum ryo_tree::tree_read::types::DiagnosticPhase::Validation  [changed: DOMAIN 28 Nov: was `ryo_tree::DiagnosticPhase::Validation`; perf]
-pub enum ryo_tree::tree_read::types::ElementForm  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementForm`; new: Made 28 Nov (no bool): what `form_of` answers, in place of `is_token`'s `bool`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::ElementForm::Node  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementForm::Node`; new: an element the parser opened and closed (`enter_node` .. `leave_node`); the file's nodes come before its tokens]
-pub enum ryo_tree::tree_read::types::ElementForm::Token  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementForm::Token`; new: written text of the source, a leaf of any kind (`token`, `decoded_token`); a node of the same kind is not one]
-pub enum ryo_tree::tree_read::types::ElementOrigin  [changed: DOMAIN 28 Nov: was `ryo_tree::ElementOrigin`; Made 28 Nov: moved from the relations listing (held there, its adv A2); variants as the tip's (elements/types.rs): `File`, `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`]
-pub enum ryo_tree::tree_read::types::ElementOrigin::File  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/elements/types.rs:11]
-pub enum ryo_tree::tree_read::types::ElementOrigin::Implied  [perf]
-pub enum ryo_tree::tree_read::types::ElementOrigin::Embedded { host: ryo_table::Position }  [perf]
-pub enum ryo_tree::tree_read::types::ElementOrigin::Expansion { call_site: ryo_table::Position, expansion: ryo_tree::ExpansionId }  [perf]
-pub enum ryo_tree::tree_read::types::EmbeddedMapping  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping`; Made 28 Nov: moved from the relations listing (held there, its adv A2); named by `EmbeddedText.mapping`]
-pub enum ryo_tree::tree_read::types::EmbeddedMapping::Exact(ryo_table::Offset)  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping::Exact`; perf]
-pub enum ryo_tree::tree_read::types::EmbeddedMapping::WholeHost  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedMapping::WholeHost`; perf]
-pub struct ryo_tree::tree_read::types::EmbeddedRoot(pub ryo_table::Position)  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedRoot`; perf: SYS 28 Nov: moved from the language (node_table/types.rs:246)]
-pub struct ryo_tree::tree_read::types::EmbeddedSource { pub host: ryo_table::Position, pub root: ryo_table::Position, pub end: ryo_table::Position, pub mapping: ryo_tree::EmbeddedMapping }  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedSource`; Made 28 Nov: moved from the relations listing (held there, its adv A2); fields as the tip's, written out]
-pub struct ryo_tree::tree_read::types::EmbeddedSpan { pub host: ryo_table::Position, pub root: ryo_table::Position, pub end: ryo_table::Position }  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedSpan`; perf: SYS 28 Nov: moved from the language (node_table/types.rs:384); Made 28 Nov: fields written out]
-pub struct ryo_tree::tree_read::types::EmbeddedText<'a> { pub text: ryo_table::NameText<'a>, pub mapping: ryo_tree::EmbeddedMapping }  [changed: DOMAIN 28 Nov: was `ryo_tree::EmbeddedText`; perf: SYS 28 Nov: moved from the language (node_table/types.rs:262); Made 28 Nov: fields written out]
-pub struct ryo_tree::tree_read::types::Expanded { pub element: ryo_table::Position, pub call_site: ryo_table::Position, pub expansion: ryo_tree::ExpansionId }  [changed: DOMAIN 28 Nov: was `ryo_tree::Expanded`; Made 28 Nov: moved from the relations listing (held there, its adv A2); the SDK re-exports it as `ExpandedPosition`]
-pub struct ryo_tree::tree_read::types::ExpansionId(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_tree::ExpansionId`; Made 28 Nov: moved from the relations listing (held there, its adv A2)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::tree_read::types::Extent(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_tree::Extent`; Made 28 Nov: moved from the relations listing (held there, its adv A2); "how many elements are below an element"]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::tree_read::types::FieldCode(pub u16)  [changed: DOMAIN 28 Nov: was `ryo_tree::FieldCode`; main's `FieldId(pub u16)` renamed to the word the tip's tree service uses; Made 28 Nov: moved from the table listing (a tree word: only tree calls and the language name it)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::tree_read::types::Flags(pub u16)  [changed: DOMAIN 28 Nov: was `ryo_tree::Flags`; Made 28 Nov: moved from the relations listing (held there, its adv A2); "the bit flags of an element"]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::Implied  [changed: DOMAIN 28 Nov: was `ryo_tree::Implied`; perf: SYS 28 Nov: moved from the language (node_table/types.rs:192)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::Implied::No  [changed: DOMAIN 28 Nov: was `ryo_tree::Implied::No`; perf]
-pub enum ryo_tree::tree_read::types::Implied::Yes  [changed: DOMAIN 28 Nov: was `ryo_tree::Implied::Yes`; perf]
-pub struct ryo_tree::tree_read::types::KindBits(pub u16)  [changed: DOMAIN 28 Nov: was `ryo_tree::KindBits`; main: Made 28 Nov: moved from the table listing (a tree word: only tree calls and the language name it)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::tree_read::kinds_present::value::KindsPresent  [changed: DOMAIN 28 Nov: was `ryo_tree::KindsPresent`; perf: SYS 28 Nov: the language's `KindsPresent(pub Vec<PresenceWord>)` (node_table/types.rs:221), its field private here (a layout word)]
-pub struct ryo_tree::tree_read::types::PropertyId(pub u16)  [changed: DOMAIN 28 Nov: was `ryo_tree::PropertyId`; main: Made 28 Nov: moved from the table listing (a tree word)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::PropertyText<'a>  [changed: DOMAIN 28 Nov: was `ryo_tree::PropertyText`; new: OWNER 28 Nov no Option: what `property_of` answers, in place of `Option<NameText>`]
-pub enum ryo_tree::tree_read::types::PropertyText::Recorded(ryo_table::NameText<'a>)  [changed: DOMAIN 28 Nov: was `ryo_tree::PropertyText::Recorded`; new: OWNER 28 Nov no Option: the parser recorded the property on the node (`node_property`, `node_property_fmt`); its text]
-pub enum ryo_tree::tree_read::types::PropertyText::Unrecorded  [changed: DOMAIN 28 Nov: was `ryo_tree::PropertyText::Unrecorded`; new: OWNER 28 Nov no Option: no such property on the node (was `None`); html reads it as "", typescript as a flag that is off]
-pub enum ryo_tree::tree_read::types::SyntaxAcceptance  [changed: DOMAIN 28 Nov: was `ryo_tree::SyntaxAcceptance`; perf: SYS 28 Nov: moved from the language (elements/types.rs:100)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Accepted  [changed: DOMAIN 28 Nov: was `ryo_tree::SyntaxAcceptance::Accepted`; perf]
-pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Rejected  [changed: DOMAIN 28 Nov: was `ryo_tree::SyntaxAcceptance::Rejected`; perf]
-pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Undetermined  [changed: DOMAIN 28 Nov: was `ryo_tree::SyntaxAcceptance::Undetermined`; perf: the default]
-pub enum ryo_tree::tree_read::types::TokenText<'a>  [changed: DOMAIN 28 Nov: was `ryo_tree::TokenText`; new: OWNER 28 Nov no Option: what `decoded_of` answers, in place of `Option<NameText>`]
-pub enum ryo_tree::tree_read::types::TokenText::Decoded(ryo_table::NameText<'a>)  [changed: DOMAIN 28 Nov: was `ryo_tree::TokenText::Decoded`; new: OWNER 28 Nov no Option: the parser's library decoded the token (`decoded_token`, e.g. an escaped string); the decoded text]
-pub enum ryo_tree::tree_read::types::TokenText::AsWritten  [changed: DOMAIN 28 Nov: was `ryo_tree::TokenText::AsWritten`; new: OWNER 28 Nov no Option: the token's text is its source bytes at `span_of` (was `None`)]
-pub enum ryo_tree::tree_read::types::TreeImpact  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeImpact`; perf: SYS 28 Nov: moved from the language (diagnostics/types.rs:44)]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::TreeImpact::Preserved  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeImpact::Preserved`; perf]
-pub enum ryo_tree::tree_read::types::TreeImpact::LexicallyComplete  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeImpact::LexicallyComplete`; perf]
-pub enum ryo_tree::tree_read::types::TreeImpact::Incomplete  [changed: DOMAIN 28 Nov: was `ryo_tree::TreeImpact::Incomplete`; perf]
-pub const ryo_tree::tree_read::constants::IMPLIED: ryo_tree::Flags  [changed: DOMAIN 28 Nov: was `ryo_tree::IMPLIED`; Made 28 Nov: moved from the relations listing (held there, its adv A2)]
-pub const ryo_tree::tree_read::constants::KIND_LIMIT: ryo_table::Count  [changed: DOMAIN 28 Nov: was `ryo_tree::KIND_LIMIT`; Made 28 Nov (no bare integer): moved from the relations listing, where it was `usize` (1024, relations service.rs:239)]
-pub const ryo_tree::tree_read::constants::NO_FIELD: ryo_tree::FieldCode  [changed: DOMAIN 28 Nov: was `ryo_tree::NO_FIELD`; Made 28 Nov: moved from the relations listing (held there, its adv A2); today a `FieldId(0)`]
-pub const ryo_tree::tree_read::constants::TOKEN: ryo_tree::Flags  [changed: DOMAIN 28 Nov: was `ryo_tree::TOKEN`; Made 28 Nov: moved from the relations listing (held there, its adv A2)]
-pub use ryo_tree::tree_read::types::ChildOrdinal  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::ChildOrdinal`]
-pub use ryo_tree::tree_read::types::Diagnostic  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::Diagnostic`]
-pub use ryo_tree::tree_read::types::DiagnosticCode  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::DiagnosticCode`]
-pub use ryo_tree::tree_read::types::DiagnosticMetadata  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::DiagnosticMetadata`]
-pub use ryo_tree::tree_read::types::DiagnosticPhase  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::DiagnosticPhase`]
-pub use ryo_tree::tree_read::types::ElementForm  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::ElementForm`]
-pub use ryo_tree::tree_read::types::ElementOrigin  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::ElementOrigin`]
-pub use ryo_tree::tree_read::types::EmbeddedMapping  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::EmbeddedMapping`]
-pub use ryo_tree::tree_read::types::EmbeddedRoot  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::EmbeddedRoot`]
-pub use ryo_tree::tree_read::types::EmbeddedSource  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::EmbeddedSource`]
-pub use ryo_tree::tree_read::types::EmbeddedSpan  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::EmbeddedSpan`]
-pub use ryo_tree::tree_read::types::EmbeddedText  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::EmbeddedText`]
-pub use ryo_tree::tree_read::types::Expanded  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::Expanded`]
-pub use ryo_tree::tree_read::types::ExpansionId  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::ExpansionId`]
-pub use ryo_tree::tree_read::types::Extent  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::Extent`]
-pub use ryo_tree::tree_read::types::FieldCode  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::FieldCode`]
-pub use ryo_tree::tree_read::file_tree::value::FileTree  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::FileTree`]
-pub use ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::FileTreeWriter`]
-pub use ryo_tree::tree_read::types::Flags  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::Flags`]
-pub use ryo_tree::tree_read::constants::IMPLIED  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::IMPLIED`]
-pub use ryo_tree::tree_read::types::Implied  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::Implied`]
-pub use ryo_tree::tree_read::constants::KIND_LIMIT  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::KIND_LIMIT`]
-pub use ryo_tree::tree_read::types::KindBits  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::KindBits`]
-pub use ryo_tree::tree_read::types::KindSet  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::KindSet`]
-pub use ryo_tree::tree_read::kinds_present::value::KindsPresent  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::KindsPresent`]
-pub use ryo_tree::tree_read::constants::NO_FIELD  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::NO_FIELD`]
-pub use ryo_tree::tree_read::types::PropertyId  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::PropertyId`]
-pub use ryo_tree::tree_read::types::PropertyText  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::PropertyText`]
-pub use ryo_tree::tree_read::types::SyntaxAcceptance  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::SyntaxAcceptance`]
-pub use ryo_tree::tree_read::constants::TOKEN  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::TOKEN`]
-pub use ryo_tree::tree_read::types::TokenText  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::TokenText`]
-pub use ryo_tree::tree_read::types::TreeImpact  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::TreeImpact`]
-pub use ryo_tree::tree_read::interface::TreeRead  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::TreeRead`]
-pub use ryo_tree::tree_text::interface::TreeText  [changed: RECHECK-SHARED 29 Nov: D4: `TreeRead` split by concept so no file needs a file-length ignore (owner: "No, no exception"): the six text and file-level reads are `TreeText` (concept `tree_text/`), `TreeRead`'s supertrait, so every caller bounded by `TreeRead` keeps every read: the root's flat `pub use`]
-pub use ryo_tree::tree_write::interface::TreeWrite  [new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::TreeWrite`]
+pub struct ryo_tree::tree_read::file_tree::value::FileTree
+impl core::default::Default for ryo_tree::FileTree
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::default() -> ryo_tree::FileTree
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::structured_writer(&mut self, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'_>
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::writer(&mut self, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_>
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::kind_codes(&self) -> &[ryo_tree::KindBits]
+impl ryo_tree::TreeRead for ryo_tree::FileTree
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::children_of(&self, ryo_table::Position) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::element_count(&self) -> ryo_table::Count
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::field_of(&self, ryo_table::Position) -> ryo_tree::FieldCode
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::ids_of_field(&self, ryo_tree::FieldCode) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::ids_of_kind(&self, ryo_tree::KindBits) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::kind_of(&self, ryo_table::Position) -> ryo_tree::KindBits
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::node_count(&self) -> ryo_table::Count
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::parent_of(&self, ryo_table::Position) -> ryo_table::Position
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::span_of(&self, ryo_table::Position) -> ryo_table::ByteSpan
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::subtree_end_of(&self, ryo_table::Position) -> ryo_table::Position
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::ending_at(&self, ryo_table::Offset) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::form_of(&self, ryo_table::Position) -> ryo_tree::ElementForm
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::implied_of(&self, ryo_table::Position) -> ryo_tree::Implied
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::kinds_present(&self) -> &ryo_tree::KindsPresent
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::own_end(&self) -> ryo_table::Position
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::starting_at(&self, ryo_table::Offset) -> &[ryo_table::Position]
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::ordinal_of(&self, ryo_table::Position) -> ryo_tree::ChildOrdinal
+impl ryo_tree::TreeText for ryo_tree::FileTree
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::acceptance_of(&self) -> ryo_tree::SyntaxAcceptance
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::decoded_of(&self, ryo_table::Position) -> ryo_tree::TokenText<'_>
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::diagnostics(&self) -> impl Iterator<Item = ryo_tree::Diagnostic<'_>> + '_
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::embedded_segments(&self) -> impl Iterator<Item = ryo_tree::EmbeddedSpan> + '_
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::property_of(&self, ryo_table::Position, ryo_tree::PropertyId) -> ryo_tree::PropertyText<'_>
+pub fn ryo_tree::tree_read::file_tree::value::FileTree::syntax_error_count(&self) -> ryo_table::Count
+pub struct ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter<'t>
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::finished(&mut self) -> &ryo_tree::FileTree
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::classify_written_fields(&mut self, impl Fn(&ryo_tree::FileTree, ryo_table::Position) -> ryo_tree::FieldCode)
+impl ryo_tree::TreeWrite for ryo_tree::FileTreeWriter<'_>
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::diagnose(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_implied_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::leave_node(&mut self, ryo_table::Offset)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::node_property(&mut self, ryo_tree::PropertyId, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::decoded_token(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::diagnose_with_metadata(&mut self, ryo_table::Offset, ryo_table::Offset, ryo_table::NameText<'_>, ryo_tree::DiagnosticMetadata)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::embed(&mut self, ryo_table::Position, ryo_tree::EmbeddedText<'_>) -> ryo_tree::EmbeddedRoot
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result
+pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)
+pub struct ryo_tree::tree_read::types::KindSet(pub [u64; 4])
+pub struct ryo_tree::tree_read::types::ChildOrdinal(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::tree_read::types::Diagnostic<'a> { pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub message: ryo_table::NameText<'a>, pub metadata: ryo_tree::DiagnosticMetadata }
+pub struct ryo_tree::tree_read::types::DiagnosticCode(pub &'static str)
+pub struct ryo_tree::tree_read::types::DiagnosticMetadata { pub phase: ryo_tree::DiagnosticPhase, pub impact: ryo_tree::TreeImpact, pub code: ryo_tree::DiagnosticCode }
+pub enum ryo_tree::tree_read::types::DiagnosticPhase  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::DiagnosticPhase::Parse
+pub enum ryo_tree::tree_read::types::DiagnosticPhase::Validation
+pub enum ryo_tree::tree_read::types::ElementForm  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::ElementForm::Node
+pub enum ryo_tree::tree_read::types::ElementForm::Token
+pub enum ryo_tree::tree_read::types::ElementOrigin
+pub enum ryo_tree::tree_read::types::ElementOrigin::File
+pub enum ryo_tree::tree_read::types::ElementOrigin::Implied
+pub enum ryo_tree::tree_read::types::ElementOrigin::Embedded { host: ryo_table::Position }
+pub enum ryo_tree::tree_read::types::ElementOrigin::Expansion { call_site: ryo_table::Position, expansion: ryo_tree::ExpansionId }
+pub enum ryo_tree::tree_read::types::EmbeddedMapping
+pub enum ryo_tree::tree_read::types::EmbeddedMapping::Exact(ryo_table::Offset)
+pub enum ryo_tree::tree_read::types::EmbeddedMapping::WholeHost
+pub struct ryo_tree::tree_read::types::EmbeddedRoot(pub ryo_table::Position)
+pub struct ryo_tree::tree_read::types::EmbeddedSource { pub host: ryo_table::Position, pub root: ryo_table::Position, pub end: ryo_table::Position, pub mapping: ryo_tree::EmbeddedMapping }
+pub struct ryo_tree::tree_read::types::EmbeddedSpan { pub host: ryo_table::Position, pub root: ryo_table::Position, pub end: ryo_table::Position }
+pub struct ryo_tree::tree_read::types::EmbeddedText<'a> { pub text: ryo_table::NameText<'a>, pub mapping: ryo_tree::EmbeddedMapping }
+pub struct ryo_tree::tree_read::types::Expanded { pub element: ryo_table::Position, pub call_site: ryo_table::Position, pub expansion: ryo_tree::ExpansionId }
+pub struct ryo_tree::tree_read::types::ExpansionId(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::tree_read::types::Extent(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::tree_read::types::FieldCode(pub u16)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::tree_read::types::Flags(pub u16)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::Implied  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::Implied::No
+pub enum ryo_tree::tree_read::types::Implied::Yes
+pub struct ryo_tree::tree_read::types::KindBits(pub u16)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::tree_read::kinds_present::value::KindsPresent
+pub struct ryo_tree::tree_read::types::PropertyId(pub u16)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::PropertyText<'a>
+pub enum ryo_tree::tree_read::types::PropertyText::Recorded(ryo_table::NameText<'a>)
+pub enum ryo_tree::tree_read::types::PropertyText::Unrecorded
+pub enum ryo_tree::tree_read::types::SyntaxAcceptance  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Accepted
+pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Rejected
+pub enum ryo_tree::tree_read::types::SyntaxAcceptance::Undetermined
+pub enum ryo_tree::tree_read::types::TokenText<'a>
+pub enum ryo_tree::tree_read::types::TokenText::Decoded(ryo_table::NameText<'a>)
+pub enum ryo_tree::tree_read::types::TokenText::AsWritten
+pub enum ryo_tree::tree_read::types::TreeImpact  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::TreeImpact::Preserved
+pub enum ryo_tree::tree_read::types::TreeImpact::LexicallyComplete
+pub enum ryo_tree::tree_read::types::TreeImpact::Incomplete
+pub const ryo_tree::tree_read::constants::IMPLIED: ryo_tree::Flags
+pub const ryo_tree::tree_read::constants::KIND_LIMIT: ryo_table::Count
+pub const ryo_tree::tree_read::constants::NO_FIELD: ryo_tree::FieldCode
+pub const ryo_tree::tree_read::constants::TOKEN: ryo_tree::Flags
+pub use ryo_tree::tree_read::types::ChildOrdinal
+pub use ryo_tree::tree_read::types::Diagnostic
+pub use ryo_tree::tree_read::types::DiagnosticCode
+pub use ryo_tree::tree_read::types::DiagnosticMetadata
+pub use ryo_tree::tree_read::types::DiagnosticPhase
+pub use ryo_tree::tree_read::types::ElementForm
+pub use ryo_tree::tree_read::types::ElementOrigin
+pub use ryo_tree::tree_read::types::EmbeddedMapping
+pub use ryo_tree::tree_read::types::EmbeddedRoot
+pub use ryo_tree::tree_read::types::EmbeddedSource
+pub use ryo_tree::tree_read::types::EmbeddedSpan
+pub use ryo_tree::tree_read::types::EmbeddedText
+pub use ryo_tree::tree_read::types::Expanded
+pub use ryo_tree::tree_read::types::ExpansionId
+pub use ryo_tree::tree_read::types::Extent
+pub use ryo_tree::tree_read::types::FieldCode
+pub use ryo_tree::tree_read::file_tree::value::FileTree
+pub use ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter
+pub use ryo_tree::tree_read::types::Flags
+pub use ryo_tree::tree_read::constants::IMPLIED
+pub use ryo_tree::tree_read::types::Implied
+pub use ryo_tree::tree_read::constants::KIND_LIMIT
+pub use ryo_tree::tree_read::types::KindBits
+pub use ryo_tree::tree_read::types::KindSet
+pub use ryo_tree::tree_read::kinds_present::value::KindsPresent
+pub use ryo_tree::tree_read::constants::NO_FIELD
+pub use ryo_tree::tree_read::types::PropertyId
+pub use ryo_tree::tree_read::types::PropertyText
+pub use ryo_tree::tree_read::types::SyntaxAcceptance
+pub use ryo_tree::tree_read::constants::TOKEN
+pub use ryo_tree::tree_read::types::TokenText
+pub use ryo_tree::tree_read::types::TreeImpact
+pub use ryo_tree::tree_read::interface::TreeRead
+pub use ryo_tree::tree_text::interface::TreeText
+pub use ryo_tree::tree_write::interface::TreeWrite
 
-pub enum ryo_tree::tree_read::types::NodeColumn  [changed: REVIEW 29 Nov: A3: moved from PORTS (not a port: a word relations and operators name, as ChildOrdinal is); DOMAIN 28 Nov: was `ryo_tree::NodeColumn`; perf: Made 28 Nov (owner: make it now; operators decision 5): moved from the relations listing (the catalog's tree columns, `NODE_COLUMNS`) so operators read it without importing relations and without restating it as `TreeColumn`; each variant names a `TreeRead` accessor]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_tree::tree_read::types::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}  [changed: REVIEW 29 Nov: A3: moved from PORTS (not a port: a word relations and operators name, as ChildOrdinal is); DOMAIN 28 Nov: was `ryo_tree::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}`; perf]
-pub use ryo_tree::tree_read::types::NodeColumn  [changed: REVIEW 29 Nov: A3: moved from PORTS (not a port: a word relations and operators name, as ChildOrdinal is); new: DOMAIN 28 Nov: the root's flat `pub use` (PATTERN.md section 2); callers keep naming `ryo_tree::NodeColumn`]
+pub enum ryo_tree::tree_read::types::NodeColumn  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_tree::tree_read::types::NodeColumn::{Id, Kind, Parent, Field, Ordinal, Start, End, Span, File, Text}
+pub use ryo_tree::tree_read::types::NodeColumn
 
 # ---- locating a place (concept `locate/`, CONSIST 28 Nov): the line and character column of a byte offset in a file's bytes; one home for execute and project ----
-pub trait ryo_tree::locate::interface::Locate  [new: CONSIST 28 Nov (bead .111 item e): the one home of locating, shared by execute (rows located while the tree is lent) and project (cross-file rows located after the run from the bytes each visit read); was core's `FindingCoordinates` (lint/coordinates.rs:11) over `domain::finish::{fill_line_starts, place_in, LineStarts, Point}`]
-pub fn ryo_tree::locate::interface::Locate::place_of(&mut self, ryo_tree::PlaceBytes<'_>, ryo_table::Offset) -> ryo_tree::Place  [new: CONSIST 28 Nov (bead .111 item e): the one home of locating, shared by execute (rows located while the tree is lent) and project (cross-file rows located after the run from the bytes each visit read); was core's `FindingCoordinates` (lint/coordinates.rs:11) over `domain::finish::{fill_line_starts, place_in, LineStarts, Point}`]
-pub fn ryo_tree::locate::interface::Locate::next_file(&mut self)  [new: CONSIST 28 Nov (bead .111 item e): the one home of locating, shared by execute (rows located while the tree is lent) and project (cross-file rows located after the run from the bytes each visit read); was core's `FindingCoordinates` (lint/coordinates.rs:11) over `domain::finish::{fill_line_starts, place_in, LineStarts, Point}`]
-pub enum ryo_tree::locate::types::Place  [changed: CONSIST 28 Nov (item e): moved down from inbound/lint (`ryo_lint::Place`), one definition of a finding's place for execute, project and lint; lint and the SDK re-export it under the same names]
-pub enum ryo_tree::locate::types::Place::At { line: ryo_tree::Line, column: ryo_tree::LineColumn }  [changed: CONSIST 28 Nov: was `ryo_lint::Place::At`; core's `finish::types::Point` (finish/types.rs:20)]
-pub enum ryo_tree::locate::types::Place::Missing  [changed: CONSIST 28 Nov: was `ryo_lint::Place::Missing`; also what `place_of` answers for an offset past the bytes, where the tip's `at` answered `None`]
-pub struct ryo_tree::locate::types::Line(pub u32)  [changed: CONSIST 28 Nov: was `ryo_lint::Line`; core's `FileLine` (finish/types.rs:8), counting from one]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::locate::types::LineColumn(pub u32)  [changed: CONSIST 28 Nov: was `ryo_lint::LineColumn`; core's `finish::types::ColumnNumber` (finish/types.rs:12), a character of a line, counting from one]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_tree::locate::types::PlaceBytes<'a>(pub &'a [u8])  [new: CONSIST 28 Nov: values' `SourceView` (files/types.rs), the file's bytes as the visit read them]
-pub enum ryo_tree::locate::types::TreePoint  [derives: Clone, Copy, Debug, PartialEq, Eq]  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): the crate's points, one variant each; `PointName(` is written only in this file (types.rs)]
-pub ryo_tree::locate::types::TreePoint::NextFile  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): "tree.locate.next_file", once per file]
-pub ryo_tree::locate::types::TreePoint::LineStarts  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): "tree.locate.line_starts", the line starts filled once per file on its first `place_of`]
-impl core::convert::From<ryo_tree::locate::types::TreePoint> for ryo_measure::instruments::types::PointName  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): the stable names above; the trait name is domain/measure's]
-pub use ryo_tree::locate::types::TreePoint  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): the root's flat `pub use`]
-pub use ryo_tree::locate::types::Line  [new: CONSIST 28 Nov: the root's flat `pub use`]
-pub use ryo_tree::locate::types::LineColumn  [new: CONSIST 28 Nov: the root's flat `pub use`]
-pub use ryo_tree::locate::types::Place  [new: CONSIST 28 Nov: the root's flat `pub use`]
-pub use ryo_tree::locate::types::PlaceBytes  [new: CONSIST 28 Nov: the root's flat `pub use`]
-pub use ryo_tree::locate::interface::Locate  [new: CONSIST 28 Nov: the root's flat `pub use`]
+pub trait ryo_tree::locate::interface::Locate
+pub fn ryo_tree::locate::interface::Locate::place_of(&mut self, ryo_tree::PlaceBytes<'_>, ryo_table::Offset) -> ryo_tree::Place
+pub fn ryo_tree::locate::interface::Locate::next_file(&mut self)
+pub enum ryo_tree::locate::types::Place
+pub enum ryo_tree::locate::types::Place::At { line: ryo_tree::Line, column: ryo_tree::LineColumn }
+pub enum ryo_tree::locate::types::Place::Missing
+pub struct ryo_tree::locate::types::Line(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::locate::types::LineColumn(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_tree::locate::types::PlaceBytes<'a>(pub &'a [u8])
+pub enum ryo_tree::locate::types::TreePoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub ryo_tree::locate::types::TreePoint::NextFile
+pub ryo_tree::locate::types::TreePoint::LineStarts
+impl core::convert::From<ryo_tree::locate::types::TreePoint> for ryo_measure::instruments::types::PointName
+pub use ryo_tree::locate::types::TreePoint
+pub use ryo_tree::locate::types::Line
+pub use ryo_tree::locate::types::LineColumn
+pub use ryo_tree::locate::types::Place
+pub use ryo_tree::locate::types::PlaceBytes
+pub use ryo_tree::locate::interface::Locate
 
 # PORTS
 # none: the tree uses no other crate's contract and implements none (REVIEW 29 Nov: A3: `NodeColumn`, a word, moved to USE CASES)
 
 # FACTORIES (not a contract)
 # REVIEW 29 Nov (A6): `LocateService`, the unit service implementing `Locate`; execute and project hold one each (dataflow.md D14, accepted 29 Nov). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
-pub struct ryo_tree::locate::service::LocateService<I>  [changed: REVIEW 29 Nov: A6: moved from USE CASES: the one implementation of `Locate`, made by its `Default` (as relations' unit services); new: CONSIST 28 Nov (bead .111 item e): the one home of locating, shared by execute (rows located while the tree is lent) and project (cross-file rows located after the run from the bytes each visit read); was core's `FindingCoordinates` (lint/coordinates.rs:11) over `domain::finish::{fill_line_starts, place_in, LineStarts, Point}`]  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): was a unit struct made by `Default`]
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>  [changed: REVIEW 29 Nov: A6: moved from USE CASES: the one implementation of `Locate`, made by its `Default` (as relations' unit services); new: CONSIST 28 Nov (bead .111 item e): the one home of locating, shared by execute (rows located while the tree is lent) and project (cross-file rows located after the run from the bytes each visit read); was core's `FindingCoordinates` (lint/coordinates.rs:11) over `domain::finish::{fill_line_starts, place_in, LineStarts, Point}`]  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`)]
-pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments  [changed: RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file (`next_file`, the line-start fill), so `LocateService<I>::new(I)` takes the kit (once per file; the points are in `locate/`): the one factory, in place of `Default`]
-pub use ryo_tree::locate::service::LocateService  [changed: REVIEW 29 Nov: A6: moved from USE CASES: the one implementation of `Locate`, made by its `Default` (as relations' unit services); new: CONSIST 28 Nov: the root's flat `pub use`]  [changed: RECHECK-SHARED 29 Nov: N49: `LocateService<I>::new(I)` takes the kit; the edges compose `LocateService::new(kit.clone())`]
+pub struct ryo_tree::locate::service::LocateService<I>
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
+pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+pub use ryo_tree::locate::service::LocateService
 
 # None, so no `errors.rs` in either concept. Reads never fail (a position past the tree is a programming error, as today); writes take what the parser gives.
 # `FileTree::default()` once per worker; `writer(Count)` (or `structured_writer`) once per file; `finished` once per file.
@@ -281,11 +281,11 @@ pub use ryo_tree::locate::service::LocateService  [changed: REVIEW 29 Nov: A6: m
 impl core::default::Default for ryo_tree::locate::service::LocateService  -- RECHECK-SHARED 29 Nov: N49: replaced in place by `LocateService::new(I)` (the kit through `new`); was tagged [changed: REVIEW 29 Nov: A6: moved from USE CASES: the one implementation of `Locate`, made by its `Default` (as relations' unit services); new: CONSIST 28 Nov (bead .111 item e): the one home of loca
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # REVIEW 29 Nov (A5): `FileTree::kind_codes`, `FileTree::ordinal_of` and `FileTreeWriter::classify_written_fields` were listed here; each has callers outside the crate at 2a207464c, so each is public again (see the header).
-pub struct ryo_tree::tree_read::types::ElementSets  -- SURFACE private: carried private beside `KindSet` until a reader needs it  [changed: PICKS 29 Nov: DECISIONS.md domain/tree 6 accepted (owner: sure.): the tip's `ElementSets` (node_table/types.rs:99-122, one cache line: the children's kinds and fields, the parent's kind, whether a root), was left behind (UNKNOWNS.md U-OWN-04)]
+pub struct ryo_tree::tree_read::types::ElementSets  -- SURFACE private: carried private beside `KindSet` until a reader needs it
 # Before 28 Nov (surface): items that left the public interface earlier.
 # On the perf tip (2a207464c), the language's `node_table` module has 54 public items (types.rs, service.rs, constants.rs);
 # the store listing used to carry their fates. Now this crate's:
 pub struct ryo_language::domain::node_table::types::NodeTable / NodeTableBuilder  -- become `FileTree` / `FileTreeWriter`
-pub fn ryo_language::domain::node_table::service::* (42 functions)  -- 32 become `TreeRead` (20) and `TreeWrite` (12) methods, `is_token` as `form_of`; 5 stay inherent on `FileTree`/`FileTreeWriter` (`builder` as `writer`, `structured` as `structured_writer`, `finished`, `kind_codes`, `classify_written_fields`); 5 become private: `field_codes`, `parent_ids`, `starts`, `ends` hand out raw columns (`starts`/`ends` answered by the new `starting_at`/`ending_at`), `classify_fields` has no caller outside the module  [changed: REVIEW 29 Nov: A5: `ordinal_of` a `TreeRead` read (was inherent); `kind_codes`, `classify_written_fields`, `ordinal_of` no longer private]
+pub fn ryo_language::domain::node_table::service::* (42 functions)  -- 32 become `TreeRead` (20) and `TreeWrite` (12) methods, `is_token` as `form_of`; 5 stay inherent on `FileTree`/`FileTreeWriter` (`builder` as `writer`, `structured` as `structured_writer`, `finished`, `kind_codes`, `classify_written_fields`); 5 become private: `field_codes`, `parent_ids`, `starts`, `ends` hand out raw columns (`starts`/`ends` answered by the new `starting_at`/`ending_at`), `classify_fields` has no caller outside the module
 pub struct ryo_language::domain::node_table::types::PresenceWord(pub u64)  -- private field type of `KindsPresent`
 pub struct ryo_language::domain::diagnostics::types::Diagnostics / ryo_language::domain::elements::types::{DecodedProperty, OpenNode}  -- private layout of `FileTree`

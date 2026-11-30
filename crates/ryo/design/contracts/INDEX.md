@@ -1,47 +1,69 @@
-# Index of the contract sheets
+# Index of the contract sheets: Technical Requirements
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.50 | This index, one row per crate | closed |
+| ryo-fmx3.1.13.23.4.171.3 | This page in the spec template | open |
 
 ## 1. Purpose
 
-Lists every crate's contract sheet in dependency order, with the size of its public listing and its status, and points to
-the pages that support the sheets.
+Lists every crate's contract in dependency order, with the size of its public listing and its status, states the checks
+that hold over all contracts together, and points to the pages that support them.
 
 ## 2. Scope
 
 | In | Out |
 |---|---|
-| One row per sheet; the checks that hold over all sheets; the supporting pages | The crates' decisions (START.md and DECISIONS.md count and list them) |
+| One row per crate; the checks over all contracts; the supporting pages | Each crate's decisions (START.md and DECISIONS.md count and list them) |
 
 ## 3. Definitions
 
 | Term | Meaning |
 |---|---|
-| Sheet | A crate's `sheet.md`: its full contract for builders. |
+| Sheet | A crate's `sheet.md`: its full contract for builders, with its quoted source lines. |
 | Listing lines | Non-blank, non-comment lines of `api.txt` above the `# NO LONGER PUBLIC` marker (trait members and enum variants count as lines). |
-| Uses table contract | The sheet names a type of the `domain/table` contract, whose cost is measured at the gate (DECISIONS.md 1.3). |
+| Uses table contract | The crate names a type of the `domain/table` contract, whose cost is measured at the gate (DECISIONS.md 1.3). |
 | Build 139 | The reference build of today's engine, commit `2a207464c`. |
-| Audit | The owner's reading of a crate's `summary.md`, after which the crate may be built. |
+| Audit | The owner's reading of a crate's `spec.md`, after which the crate may be built. |
 
-## 4. Requirements
+## 4. Context
 
-| Id | Requirement | Verified by |
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
+|---|---|---|---|
+| None: this page indexes every crate. | None. | Reviewers, builders, the PM | n/a |
+
+## 5. Contract
+
+### 5.1 Use cases (what the crate offers)
+
+None.
+
+### 5.2 Ports (what the crate needs or implements)
+
+None.
+
+### 5.3 Factories (how an edge builds it)
+
+None.
+
+### 5.4 Key types
+
+None.
+
+## 6. Requirements
+
+| ID | Requirement | Verified by |
 |---|---|---|
-| REQ-INDEX-1 | Every signature quoted in a sheet or `api.txt` MUST match its cited source line. | `python3 checks/check-quotes.py`: 1,684 quotes, 0 failures |
-| REQ-INDEX-2 | The sheets' `IMPORTS:` lines MUST form an acyclic graph that follows the layer rules. | `python3 checks/check-graph.py`: 23 sheets, 0 failures |
-| REQ-INDEX-3 | Every type MUST be defined by exactly one sheet. | `python3 checks/check-types.py`: 893 types, 0 defined twice |
-| REQ-INDEX-4 | Every trait declaration at main (`f4ae3bd802`) and build 139 MUST have a sheet and a fate in `ledger.tsv`. | `python3 checks/check-ledger.py`: 305 declarations (161 main, 144 build 139), 0 failures; 13 rows still read "to confirm" |
+| REQ-INDEX-01 | Every signature quoted in a sheet or `api.txt` MUST match its cited source line. | `python3 checks/check-quotes.py`: 1,684 quotes, 0 failures |
+| REQ-INDEX-02 | The sheets' `IMPORTS:` lines MUST form an acyclic graph that follows the layer rules. | `python3 checks/check-graph.py`: 23 sheets, 0 failures |
+| REQ-INDEX-03 | Every type MUST be defined by exactly one sheet. | `python3 checks/check-types.py`: 893 types, 0 defined twice |
+| REQ-INDEX-04 | Every trait declaration at main (`f4ae3bd802`) and at build 139 MUST have a sheet and a fate in `ledger.tsv`. | `python3 checks/check-ledger.py`: 305 declarations (161 main, 144 build 139), 0 failures; 13 rows still read "to confirm" |
 
-```gherkin
-Feature: the sheet checks
-  Scenario: a quote drifts from its source
-    Given a sheet quotes a signature as "@2a207464c:<path>:<line>"
-    When that line at 2a207464c differs from the quote
-    Then python3 checks/check-quotes.py prints the sheet, the line and the mismatch
-    And exits non-zero
-```
+### 6.1 Crates
 
-## 5. Sheets
-
-| Sheet | Owns | Listing lines | Uses table contract | Status |
+| Crate | Owns | Listing lines | Uses table contract | Status |
 |---|---|---|---|---|
 | `domain/measure` | The measuring kit every service is handed through `new`: the one trait `Instruments` (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), `InstrumentsOff`, and the test doubles under `fixtures`; imports nothing ([profiling.md](profiling.md)). | 84 |  | awaiting audit |
 | `domain/table` | What a table is, in logical words only: its columns, their kinds, its rows and its cells. Cell layout belongs to the store. | 93 | yes | awaiting audit |
@@ -69,7 +91,7 @@ Feature: the sheet checks
 | `languages` | One crate per language: how its files are recognised, parsed, walked into the tree and filled into the catalog's relations. | 63 | yes | awaiting audit |
 | `benchmarks` | The measurement of Ryo: the linter benchmarks (Python against Ruff, TypeScript against Oxlint, Rust against Clippy), their rule packs and case suites, and the shared harness. | - |  | awaiting audit |
 
-## 6. Supporting pages
+### 6.2 Supporting pages
 
 | Page | What it holds |
 |---|---|
@@ -84,3 +106,37 @@ Feature: the sheet checks
 | [mechanisms.md](mechanisms.md) | Every mechanism the drafts changed against build 139, and its fate |
 | [gate-nocopy.md](gate-nocopy.md) | The gate that hot data stays in the store |
 | [gate-outcome.md](gate-outcome.md) | Every bar cell: build 139, best measured, noise floor, the rule "no cell worse than build 139 beyond noise", the expected figures |
+
+## 7. Behaviour
+
+```gherkin
+Feature: the sheet checks
+  Scenario: a quote drifts from its source
+    Given a sheet quotes a signature as "@2a207464c:<path>:<line>"
+    When that line at 2a207464c differs from the quote
+    Then python3 checks/check-quotes.py prints the sheet, the line and the mismatch
+    And exits non-zero
+```
+
+## 8. Performance
+
+| Gain it carries | Where it lives | What in the contract it depends on |
+|---|---|---|
+| None. | | |
+
+## 9. Dependency injection and measurement
+
+None.
+
+## 10. Decisions
+
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| None. | | | | |
+
+## 11. Open items and not checked
+
+| Item | Owner | Why it is open |
+|---|---|---|
+| 13 `ledger.tsv` rows read "to confirm" | the PM | Each trait's fate is named but not yet confirmed against its sheet |
+| Every crate awaits the owner's audit | the owner | Building starts after the audit |

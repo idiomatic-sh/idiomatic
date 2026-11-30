@@ -44,104 +44,104 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-pub trait ryo_relations::catalog::interface::Catalog  [new: DOMAIN 28 Nov: the interface of `src/catalog/`; 18 of the catalog's free functions are its methods]  [changed: REVIEW 29 Nov: D4: 19 methods (with `tree_reading`); `CatalogService` answers `fact_form`, `scope_of`, `key_columns`, `is_key`, `effective_extent`, `covers_own_tree_for` and `tree_reading` by calling the crate-private `form::service::FormService` (`#[inline]`, static), whose file holds the tip's `domain/catalog/service.rs` 170-364 and `relation_row!`; no public line changes]
-pub fn ryo_relations::catalog::interface::Catalog::all(&self) -> &'static [ryo_relations::Relation]  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::all`, now a method of `Catalog` on `CatalogService`; before: main]
-pub fn ryo_relations::catalog::interface::Catalog::column_name(&self, ryo_relations::Column) -> ryo_relations::NameRef<'static>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::column_name`, now a method of `Catalog` on `CatalogService`; before: main]
-pub fn ryo_relations::catalog::interface::Catalog::column_named(&self, ryo_relations::Relation, ryo_relations::NameRef<'_>) -> ryo_relations::ColumnLookup  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::column_named`, now a method of `Catalog` on `CatalogService`; before: changed: OWNER 28 Nov no Option: was `-> Option<Column>`; RyoQL text names a column of the relation or names none]
-pub fn ryo_relations::catalog::interface::Catalog::columns(&self, ryo_relations::Relation) -> &'static [ryo_relations::Column]  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::columns`, now a method of `Catalog` on `CatalogService`; before: changed: adv P1: today `Vec<Column>`, two heap allocations per call (the item's `vec!`, then `collect`), paid per project row by `Collect::rows` and per bound node column per file by the executor; a static slice like `kinds`]
-pub fn ryo_relations::catalog::interface::Catalog::covers_own_tree_for(&self, ryo_relations::Relation, ryo_relations::Expansions) -> ryo_relations::TreeCoverage  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::covers_own_tree_for`, now a method of `Catalog` on `CatalogService`; before: changed: TM 28 Nov no-bare-bool: was `(Relation, bool) -> bool`; perf]
-pub fn ryo_relations::catalog::interface::Catalog::effective_extent(&self, ryo_relations::NodeExtent, ryo_relations::Expansions) -> ryo_relations::NodeExtent  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::effective_extent`, now a method of `Catalog` on `CatalogService`; before: changed: TM 28 Nov no-bare-bool: was `(NodeExtent, bool)`; changed: OWNER 28 Nov no Option: was `(Relation, bool) -> Option<NodeExtent>`, nothing for a filled relation; now total over the extent a caller took from `FactForm::NodeTable`]
-pub fn ryo_relations::catalog::interface::Catalog::fact_form(&self, ryo_relations::Relation) -> ryo_relations::FactForm  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::fact_form`, now a method of `Catalog` on `CatalogService`; before: perf]
-pub fn ryo_relations::catalog::interface::Catalog::host_cell_kind(&self, ryo_relations::HostKind) -> ryo_table::CellKind  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::host_cell_kind`, now a method of `Catalog` on `CatalogService`; before: changed: values' `hosted::kind_of(kind: HostKind) -> CellKind`, moved beside the catalog's `kind`]
-pub fn ryo_relations::catalog::interface::Catalog::is_key(&self, ryo_relations::Column) -> ryo_relations::ColumnKeyness  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::is_key`, now a method of `Catalog` on `CatalogService`; before: changed: adv A1: answered from what each item declares, `Key` iff `FORM` is `Filled(Unique(column))`, or `FORM` is `NodeTable(Own)` and `NODE_COLUMNS` maps the column to `NodeColumn::Id`; never from `KEYS` (a promised fill by key, not uniqueness); equal to the hand list of 13 columns in service.rs at the tip]
-pub fn ryo_relations::catalog::interface::Catalog::key_columns(&self, ryo_relations::Relation) -> &'static [ryo_relations::Column]  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::key_columns`, now a method of `Catalog` on `CatalogService`; before: perf]
-pub fn ryo_relations::catalog::interface::Catalog::kind(&self, ryo_relations::Column) -> ryo_table::CellKind  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::kind`, now a method of `Catalog` on `CatalogService`; before: changed: `CellKind` is the table's]
-pub fn ryo_relations::catalog::interface::Catalog::kind_column(&self, ryo_relations::Relation) -> ryo_relations::KindColumn  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::kind_column`, now a method of `Catalog` on `CatalogService`; before: changed: OWNER 28 Nov no Option: was `-> Option<Column>`; a relation has a column saying what kind of thing a row is, or has none]
-pub fn ryo_relations::catalog::interface::Catalog::kinds(&self, ryo_relations::Relation) -> &'static [ryo_table::CellKind]  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::kinds`, now a method of `Catalog` on `CatalogService`; before: changed: `CellKind` is the table's]
-pub fn ryo_relations::catalog::interface::Catalog::name(&self, ryo_relations::Relation) -> ryo_relations::NameRef<'static>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::name`, now a method of `Catalog` on `CatalogService`; before: main]
-pub fn ryo_relations::catalog::interface::Catalog::number_of(&self, ryo_relations::Relation) -> ryo_table::Count  [changed: DOMAIN 28 Nov: was the free `const fn ryo_relations::number_of`, now a method of `Catalog` on `CatalogService`; a trait method cannot be `const`: the const form stays private in service.rs (no caller builds a constant from it); before: changed: `Count` is the table's; adv B2: `const fn` as today]
-pub fn ryo_relations::catalog::interface::Catalog::relation_named(&self, ryo_relations::NameRef<'_>) -> ryo_relations::RelationLookup  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::relation_named`, now a method of `Catalog` on `CatalogService`; before: changed: OWNER 28 Nov no Option: was `-> Option<Relation>`; text names one of the 80 relations or names none]
-pub fn ryo_relations::catalog::interface::Catalog::relation_of(&self, ryo_relations::Column) -> ryo_relations::Relation  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::relation_of`, now a method of `Catalog` on `CatalogService`; before: main]
-pub fn ryo_relations::catalog::interface::Catalog::scope_of(&self, ryo_relations::Relation) -> ryo_relations::RowScope  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::scope_of`, now a method of `Catalog` on `CatalogService`; before: main]
-pub fn ryo_relations::catalog::interface::Catalog::tree_reading(&self, ryo_relations::Relation) -> ryo_relations::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): what the engine reads a relation from when it reads the tree itself, declared by each item, so screen, operators and plan decide from the catalog and never match a relation's name (the tip matches the strings `syntax-tree`, `semantic-syntax`, `syntax-child`, `semantic-child`, `source-location`, `token-link` in pair_summary.rs:546-563, pair_summary/exact.rs:66-81, first.rs:4-5, finish.rs:606-609)]  [changed: REVIEW 29 Nov: I1, D4: declared once by the catalog, not by an item clause: one `match` over `Relation` in the crate-private `form/service.rs` (sheet 5g, REVIEW): `SyntaxTree`, `SemanticSyntax` -> `Nodes`; `SyntaxChild`, `SemanticChild` -> `Edges`; `SourceLocation` -> `Places`; `TokenLink` -> `TokenLinks`; every other relation `Filled`, the six the tip names by string (first.rs:4-5, pair_summary.rs:546-563); no item's `relation_row!` call changes]
-macro ryo_relations::catalog::service::each_relation!  [main]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-pub enum ryo_relations::catalog::types::Class  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::Class::Code  [main]
-pub enum ryo_relations::catalog::types::Class::Document  [main]
-pub enum ryo_relations::catalog::types::Class::Engine  [main]
-pub enum ryo_relations::catalog::types::Class::Keyed  [main]
-pub enum ryo_relations::catalog::types::Class::Lexical  [main]
-pub enum ryo_relations::catalog::types::Class::Literal  [main]
-pub enum ryo_relations::catalog::types::Class::Manifest  [main]
-pub enum ryo_relations::catalog::types::Class::Structure  [main]
-pub enum ryo_relations::catalog::types::Column  [main]
-pub enum ryo_relations::catalog::types::Column::<Variant>(ryo_relations::<module>::<Variant>Column)  [main]
-pub enum ryo_relations::catalog::types::ColumnKeyness  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::ColumnKeyness::Key  [main]
-pub enum ryo_relations::catalog::types::ColumnKeyness::Plain  [main]
-pub enum ryo_relations::catalog::types::ColumnLookup  [new: OWNER 28 Nov no Option: what `column_named` answers]
-pub enum ryo_relations::catalog::types::ColumnLookup::Found(ryo_relations::Column)  [new: same]
-pub enum ryo_relations::catalog::types::ColumnLookup::NotAColumn  [new: same]
-pub enum ryo_relations::catalog::types::FactForm  [perf]
-pub enum ryo_relations::catalog::types::FactForm::Filled { key: ryo_relations::FilledKey, size: ryo_relations::RelationSize }  [changed: OWNER 28 Nov no Option: was `Filled(FilledKey)` with the size in `SIZE: Option<RelationSize>`]
-pub enum ryo_relations::catalog::types::FactForm::NodeTable(ryo_relations::NodeExtent)  [changed: OWNER 28 Nov no Option: was `NodeTable` with the extent in `EXTENT: Option<NodeExtent>`]
-pub enum ryo_relations::catalog::types::FilledKey  [perf]
-pub enum ryo_relations::catalog::types::FilledKey::Many(ryo_relations::Column)  [perf]
-pub enum ryo_relations::catalog::types::FilledKey::Unique(ryo_relations::Column)  [perf]
-pub enum ryo_relations::catalog::types::FilledKey::Whole  [perf]
-pub enum ryo_relations::catalog::types::KindColumn  [new: OWNER 28 Nov no Option: what `kind_column` answers]
-pub enum ryo_relations::catalog::types::KindColumn::Kinded(ryo_relations::Column)  [new: same]
-pub enum ryo_relations::catalog::types::KindColumn::Unkinded  [new: same]
-pub enum ryo_relations::catalog::types::NodeExtent  [perf]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::NodeExtent::Embedded  [perf]
-pub enum ryo_relations::catalog::types::NodeExtent::Own  [perf]
-pub enum ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): what `tree_reading` answers]
-pub enum ryo_relations::catalog::types::TreeReading::Nodes  [changed: LEAK 29 Nov (leaks.md item 31): the tree's nodes with their kinds (the two node tables with a kind column)]
-pub enum ryo_relations::catalog::types::TreeReading::Edges  [changed: LEAK 29 Nov (leaks.md item 31): the tree's parent-child edges (the two node tables with a parent column)]
-pub enum ryo_relations::catalog::types::TreeReading::Places  [changed: LEAK 29 Nov (leaks.md item 31): each element's place in the file, computed from the tree]
-pub enum ryo_relations::catalog::types::TreeReading::TokenLinks  [changed: LEAK 29 Nov (leaks.md item 31): each token's link to its source token, computed from the tree when the file has tokens]
-pub enum ryo_relations::catalog::types::TreeReading::Filled  [changed: LEAK 29 Nov (leaks.md item 31): not read from the tree: the language fills it]
-impl core::clone::Clone for ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): a small closed answer]
-impl core::marker::Copy for ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): as Clone]
-impl core::cmp::PartialEq for ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): compared by the screen's `nodes`/`edges` helpers]
-impl core::cmp::Eq for ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): as PartialEq]
-pub enum ryo_relations::catalog::types::OptionalCapability  [main]
-pub enum ryo_relations::catalog::types::OptionalCapability::<Variant>  [changed: 41 variants, one per relation the catalog declares `optional` (38 on main; the tip added AnnotationEvaluation, BindingResolution, LookupScope)]
-pub enum ryo_relations::catalog::types::Provenance  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::Provenance::Engine  [main]
-pub enum ryo_relations::catalog::types::Provenance::Manifests  [main]
-pub enum ryo_relations::catalog::types::Provenance::Trees  [main]
-pub enum ryo_relations::catalog::types::Relation  [main]
-impl core::clone::Clone for ryo_relations::catalog::types::Relation  [changed: DATAFLOW 29 Nov: D5: a `RelationOffer`, a `FilledRead` or a fill call takes one out of `WalkEngine::projections() -> &'static [Relation]` and `Screens::asked_first()`; the tip derives Clone, Copy (relations domain/relations/types.rs)]
-impl core::marker::Copy for ryo_relations::catalog::types::Relation  [changed: DATAFLOW 29 Nov: D5]
-pub enum ryo_relations::catalog::types::Relation::<Variant>  [changed: 78 variants (77 on main; the tip added three; LEAK 29 Nov (leaks.md item 1): `indent-region` and `mention`, each filled by one language alone, leave for languages/python and languages/rust, declared through `WalkUseCase::named_declarations()`)]
-pub enum ryo_relations::catalog::types::RelationDeclaring  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::RelationDeclaring::Declares  [main]
-pub enum ryo_relations::catalog::types::RelationDeclaring::Silent  [main]
-pub enum ryo_relations::catalog::types::RelationLookup  [new: OWNER 28 Nov no Option: what `relation_named` answers]
-pub enum ryo_relations::catalog::types::RelationLookup::Found(ryo_relations::Relation)  [new: same]
-pub enum ryo_relations::catalog::types::RelationLookup::NotARelation  [new: same]
-pub enum ryo_relations::catalog::types::RelationNotes  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::RelationNotes::Needed  [main]
-pub enum ryo_relations::catalog::types::RelationNotes::Unneeded  [main]
-pub enum ryo_relations::catalog::types::RelationPromise  [new: OWNER 28 Nov no Option: what `promise_of` answers]
-pub enum ryo_relations::catalog::types::RelationPromise::Baseline  [new: same]
-pub enum ryo_relations::catalog::types::RelationPromise::Optional(ryo_relations::OptionalCapability)  [new: same]
-pub enum ryo_relations::catalog::types::RelationSize  [perf]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::RelationSize::PerElement  [perf]
-pub enum ryo_relations::catalog::types::RelationSize::PerFile  [perf]
-pub enum ryo_relations::catalog::types::RelationSize::PerPair  [perf]
-pub enum ryo_relations::catalog::types::RowScope  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::RowScope::File  [main]
-pub enum ryo_relations::catalog::types::RowScope::Project  [main]
-pub enum ryo_relations::catalog::types::Expansions  [new: TM 28 Nov no-bare-bool: the tip's `includes_expansions: bool` argument (catalog/service.rs:334, :360) and the language's `includes_expansions(..) -> bool` answer, one word for both]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::Expansions::Included  [new: TM 28 Nov no-bare-bool: was `true`: the language's tree holds macro expansions, so an embedded extent counts]
-pub enum ryo_relations::catalog::types::Expansions::Excluded  [new: TM 28 Nov no-bare-bool: was `false`]
-pub enum ryo_relations::catalog::types::TreeCoverage  [new: TM 28 Nov no-bare-bool: what `covers_own_tree_for` answers, was `bool`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::catalog::types::TreeCoverage::OwnTree  [new: TM 28 Nov no-bare-bool: was `true`: the relation's rows cover the file's own tree (effective extent `Own`)]
-pub enum ryo_relations::catalog::types::TreeCoverage::NotOwnTree  [new: TM 28 Nov no-bare-bool: was `false`]
-pub struct ryo_relations::catalog::types::Folder(pub &'static str)  [main]
-pub struct ryo_relations::catalog::types::NameRef<'a>(pub &'a str)  [main]
+pub trait ryo_relations::catalog::interface::Catalog
+pub fn ryo_relations::catalog::interface::Catalog::all(&self) -> &'static [ryo_relations::Relation]
+pub fn ryo_relations::catalog::interface::Catalog::column_name(&self, ryo_relations::Column) -> ryo_relations::NameRef<'static>
+pub fn ryo_relations::catalog::interface::Catalog::column_named(&self, ryo_relations::Relation, ryo_relations::NameRef<'_>) -> ryo_relations::ColumnLookup
+pub fn ryo_relations::catalog::interface::Catalog::columns(&self, ryo_relations::Relation) -> &'static [ryo_relations::Column]
+pub fn ryo_relations::catalog::interface::Catalog::covers_own_tree_for(&self, ryo_relations::Relation, ryo_relations::Expansions) -> ryo_relations::TreeCoverage
+pub fn ryo_relations::catalog::interface::Catalog::effective_extent(&self, ryo_relations::NodeExtent, ryo_relations::Expansions) -> ryo_relations::NodeExtent
+pub fn ryo_relations::catalog::interface::Catalog::fact_form(&self, ryo_relations::Relation) -> ryo_relations::FactForm
+pub fn ryo_relations::catalog::interface::Catalog::host_cell_kind(&self, ryo_relations::HostKind) -> ryo_table::CellKind
+pub fn ryo_relations::catalog::interface::Catalog::is_key(&self, ryo_relations::Column) -> ryo_relations::ColumnKeyness
+pub fn ryo_relations::catalog::interface::Catalog::key_columns(&self, ryo_relations::Relation) -> &'static [ryo_relations::Column]
+pub fn ryo_relations::catalog::interface::Catalog::kind(&self, ryo_relations::Column) -> ryo_table::CellKind
+pub fn ryo_relations::catalog::interface::Catalog::kind_column(&self, ryo_relations::Relation) -> ryo_relations::KindColumn
+pub fn ryo_relations::catalog::interface::Catalog::kinds(&self, ryo_relations::Relation) -> &'static [ryo_table::CellKind]
+pub fn ryo_relations::catalog::interface::Catalog::name(&self, ryo_relations::Relation) -> ryo_relations::NameRef<'static>
+pub fn ryo_relations::catalog::interface::Catalog::number_of(&self, ryo_relations::Relation) -> ryo_table::Count
+pub fn ryo_relations::catalog::interface::Catalog::relation_named(&self, ryo_relations::NameRef<'_>) -> ryo_relations::RelationLookup
+pub fn ryo_relations::catalog::interface::Catalog::relation_of(&self, ryo_relations::Column) -> ryo_relations::Relation
+pub fn ryo_relations::catalog::interface::Catalog::scope_of(&self, ryo_relations::Relation) -> ryo_relations::RowScope
+pub fn ryo_relations::catalog::interface::Catalog::tree_reading(&self, ryo_relations::Relation) -> ryo_relations::TreeReading
+macro ryo_relations::catalog::service::each_relation!
+pub enum ryo_relations::catalog::types::Class  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::Class::Code
+pub enum ryo_relations::catalog::types::Class::Document
+pub enum ryo_relations::catalog::types::Class::Engine
+pub enum ryo_relations::catalog::types::Class::Keyed
+pub enum ryo_relations::catalog::types::Class::Lexical
+pub enum ryo_relations::catalog::types::Class::Literal
+pub enum ryo_relations::catalog::types::Class::Manifest
+pub enum ryo_relations::catalog::types::Class::Structure
+pub enum ryo_relations::catalog::types::Column
+pub enum ryo_relations::catalog::types::Column::<Variant>(ryo_relations::<module>::<Variant>Column)
+pub enum ryo_relations::catalog::types::ColumnKeyness  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::ColumnKeyness::Key
+pub enum ryo_relations::catalog::types::ColumnKeyness::Plain
+pub enum ryo_relations::catalog::types::ColumnLookup
+pub enum ryo_relations::catalog::types::ColumnLookup::Found(ryo_relations::Column)
+pub enum ryo_relations::catalog::types::ColumnLookup::NotAColumn
+pub enum ryo_relations::catalog::types::FactForm
+pub enum ryo_relations::catalog::types::FactForm::Filled { key: ryo_relations::FilledKey, size: ryo_relations::RelationSize }
+pub enum ryo_relations::catalog::types::FactForm::NodeTable(ryo_relations::NodeExtent)
+pub enum ryo_relations::catalog::types::FilledKey
+pub enum ryo_relations::catalog::types::FilledKey::Many(ryo_relations::Column)
+pub enum ryo_relations::catalog::types::FilledKey::Unique(ryo_relations::Column)
+pub enum ryo_relations::catalog::types::FilledKey::Whole
+pub enum ryo_relations::catalog::types::KindColumn
+pub enum ryo_relations::catalog::types::KindColumn::Kinded(ryo_relations::Column)
+pub enum ryo_relations::catalog::types::KindColumn::Unkinded
+pub enum ryo_relations::catalog::types::NodeExtent  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::NodeExtent::Embedded
+pub enum ryo_relations::catalog::types::NodeExtent::Own
+pub enum ryo_relations::catalog::types::TreeReading
+pub enum ryo_relations::catalog::types::TreeReading::Nodes
+pub enum ryo_relations::catalog::types::TreeReading::Edges
+pub enum ryo_relations::catalog::types::TreeReading::Places
+pub enum ryo_relations::catalog::types::TreeReading::TokenLinks
+pub enum ryo_relations::catalog::types::TreeReading::Filled
+impl core::clone::Clone for ryo_relations::catalog::types::TreeReading
+impl core::marker::Copy for ryo_relations::catalog::types::TreeReading
+impl core::cmp::PartialEq for ryo_relations::catalog::types::TreeReading
+impl core::cmp::Eq for ryo_relations::catalog::types::TreeReading
+pub enum ryo_relations::catalog::types::OptionalCapability
+pub enum ryo_relations::catalog::types::OptionalCapability::<Variant>
+pub enum ryo_relations::catalog::types::Provenance  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::Provenance::Engine
+pub enum ryo_relations::catalog::types::Provenance::Manifests
+pub enum ryo_relations::catalog::types::Provenance::Trees
+pub enum ryo_relations::catalog::types::Relation
+impl core::clone::Clone for ryo_relations::catalog::types::Relation
+impl core::marker::Copy for ryo_relations::catalog::types::Relation
+pub enum ryo_relations::catalog::types::Relation::<Variant>
+pub enum ryo_relations::catalog::types::RelationDeclaring  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::RelationDeclaring::Declares
+pub enum ryo_relations::catalog::types::RelationDeclaring::Silent
+pub enum ryo_relations::catalog::types::RelationLookup
+pub enum ryo_relations::catalog::types::RelationLookup::Found(ryo_relations::Relation)
+pub enum ryo_relations::catalog::types::RelationLookup::NotARelation
+pub enum ryo_relations::catalog::types::RelationNotes  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::RelationNotes::Needed
+pub enum ryo_relations::catalog::types::RelationNotes::Unneeded
+pub enum ryo_relations::catalog::types::RelationPromise
+pub enum ryo_relations::catalog::types::RelationPromise::Baseline
+pub enum ryo_relations::catalog::types::RelationPromise::Optional(ryo_relations::OptionalCapability)
+pub enum ryo_relations::catalog::types::RelationSize  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::RelationSize::PerElement
+pub enum ryo_relations::catalog::types::RelationSize::PerFile
+pub enum ryo_relations::catalog::types::RelationSize::PerPair
+pub enum ryo_relations::catalog::types::RowScope  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::RowScope::File
+pub enum ryo_relations::catalog::types::RowScope::Project
+pub enum ryo_relations::catalog::types::Expansions  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::Expansions::Included
+pub enum ryo_relations::catalog::types::Expansions::Excluded
+pub enum ryo_relations::catalog::types::TreeCoverage  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::catalog::types::TreeCoverage::OwnTree
+pub enum ryo_relations::catalog::types::TreeCoverage::NotOwnTree
+pub struct ryo_relations::catalog::types::Folder(pub &'static str)
+pub struct ryo_relations::catalog::types::NameRef<'a>(pub &'a str)
 # `relation_row!` and the item macros generate, for each of the 78 relations (LEAK 29 Nov: `indent_region` and `mention` left for their languages), a unit type, a row struct with one pub field
 # per column, a column enum, and one `#[macro_export]` declaration macro the language contract's code generation expands.
 # 77 relations on main; the tip added annotation_evaluation, binding_resolution, lookup_scope ([perf]). The modules, sorted:
@@ -155,329 +155,329 @@ pub struct ryo_relations::catalog::types::NameRef<'a>(pub &'a str)  [main]
 # pattern_syntax, project_namespace_membership, prose, qualified_name, raw_format_field, raw_format_segment, reference, resolves
 # scope, semantic_child, semantic_syntax, sequence_element, source_dependency, source_location, standard_library_import, static_call
 # static_import, string_literal, syntax_child, syntax_error, syntax_tree, token_link, visibility, workspace_member
-pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>  [changed: LEAK 29 Nov (leaks.md item 1): 78, `indent-region` and `mention` leave for their languages]  [main: 80 unit types, one per relation (3 of them [perf]); each implements RelationsItem]
-pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>Row { one pub field per column }  [main: 80, generated by relation_row!]  [changed: REVIEW 29 Nov: J3: 78 since LEAK 29 Nov]
-pub enum ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column  [main: 80, generated by relation_row!; a variant of `Column` each]  [changed: REVIEW 29 Nov: J3: 78 since LEAK 29 Nov]
-pub enum ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column::<Column>  [changed: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/catalog/types.rs:77; one unit variant per column of the relation, the row's field in UpperCamel, in the row's order (relation_row!)]
-impl core::clone::Clone for ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column  [changed: CONSIST 28 Nov (bead .111 step 3): listed; `RelationsItem::Column: Copy` makes every column enum derive Clone and Copy, which the stub always wrote and the listing-diff check found unlisted]
-impl core::marker::Copy for ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column  [changed: CONSIST 28 Nov (bead .111 step 3): listed with Clone, as above]
-pub use ryo_relations::catalog::collections::relations::<module>::item as <module>  [new: DOMAIN 28 Nov: 80 root re-exports, one per relation module, so `ryo_relations::syntax_error::SyntaxErrorRow` keeps its path for every caller]  [changed: REVIEW 29 Nov: J3: 78 since LEAK 29 Nov]
-pub trait ryo_relations::description::interface::Description  [changed: REVIEW 29 Nov: J3: 9 methods (`summary` dropped, owner: "crate? delete both.")]  [changed: DATAFLOW 29 Nov: dataflow.md D17: it has callers, build 139's own, moved with their code: screen's `prepare_screens` (`class_of`, executor check_session/pairs.rs:87) and project's population (`needs_notes`, check_session/project.rs:62), each named on its listing's `# DATAFLOW` CALLS line; dataflow.py reaches it]  [changed: PICKS 29 Nov: dataflow.md D14, accepted 29 Nov (owner: sure.): kept with no caller since describe was dropped (owner, 29 Nov: "crate? delete both."); a designed contract is not removed on dead-code evidence (contracts are not dead code); dataflow.py reports it unreached, recorded, not a defect]  [new: DOMAIN 28 Nov: the interface of `src/description/`; 10 of the catalog's free functions are its methods]
-pub fn ryo_relations::description::interface::Description::capability_relation(&self, ryo_relations::OptionalCapability) -> ryo_relations::Relation  [changed: DOMAIN 28 Nov: was the free `const fn ryo_relations::capability_relation`, now a method of `Description` on `DescriptionService`; a trait method cannot be `const`: the const form stays private in service.rs (no caller builds a constant from it); before: changed: adv B2: `const fn` as on main; restored from main (decision 4)]
-pub fn ryo_relations::description::interface::Description::class_of(&self, ryo_relations::Relation) -> ryo_relations::Class  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::class_of`, now a method of `Description` on `DescriptionService`; before: main]
-pub fn ryo_relations::description::interface::Description::folder_of(&self, ryo_relations::Relation) -> ryo_relations::Folder  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::folder_of`, now a method of `Description` on `DescriptionService`; before: main]
-pub fn ryo_relations::description::interface::Description::is_declaring(&self, ryo_relations::Relation) -> ryo_relations::RelationDeclaring  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::is_declaring`, now a method of `Description` on `DescriptionService`; before: main]
-pub fn ryo_relations::description::interface::Description::kind_name(&self, ryo_table::CellKind) -> ryo_relations::NameRef<'static>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::kind_name`, now a method of `Description` on `DescriptionService`; before: changed: TM 28 Nov no-bare-text: was `-> &'static str`; changed: `CellKind` is the table's]
-pub fn ryo_relations::description::interface::Description::needs_notes(&self, ryo_relations::Relation) -> ryo_relations::RelationNotes  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::needs_notes`, now a method of `Description` on `DescriptionService`; before: main]
-pub fn ryo_relations::description::interface::Description::promise_of(&self, ryo_relations::Relation) -> ryo_relations::RelationPromise  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::promise_of`, now a method of `Description` on `DescriptionService`; before: changed: OWNER 28 Nov no Option: was `optional_capability(Relation) -> Option<OptionalCapability>`; every relation is declared `baseline` or `optional`, and an optional one names its capability]
-pub fn ryo_relations::description::interface::Description::provenance_of(&self, ryo_relations::Relation) -> ryo_relations::Provenance  [changed: DOMAIN 28 Nov: was the free `const fn ryo_relations::provenance_of`, now a method of `Description` on `DescriptionService`; a trait method cannot be `const`: the const form stays private in service.rs (no caller builds a constant from it); before: changed: adv B2: `const fn` as on main and the tip]
-pub fn ryo_relations::description::interface::Description::vocabulary_of(&self, ryo_relations::Column) -> ryo_relations::Vocabulary  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::vocabulary_of`, now a method of `Description` on `DescriptionService`; before: main]
-pub enum ryo_relations::description::types::HostKind  [changed: values' and the SDK's `HostKind` (two copies), one definition]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::description::types::HostKind::File  [main]
-pub enum ryo_relations::description::types::HostKind::Number  [main]
-pub enum ryo_relations::description::types::HostKind::Text  [main]
-pub struct ryo_relations::description::types::FieldWord(pub Box<str>)  [changed: moved from values::descriptions]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::FixedName(pub Box<str>)  [changed: moved from values::descriptions]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::HostColumnName(pub Box<str>)  [changed: values' `HostColumnName` and `ColumnLabel` and the SDK's `HostColumnName`, one definition]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::HostRelationName(pub Box<str>)  [changed: values' `HostedName` and `HostName` and the SDK's `HostRelationName`, one definition]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::HostedColumn { pub name: ryo_relations::HostColumnName, pub kind: ryo_relations::HostKind }  [changed: values' `HostedColumn { name: ColumnLabel, kind: CellKind }` and `HostColumn`, and the SDK's `HostColumn`, one definition; a host declares only File, Text or Number, and `host_cell_kind` gives the table kind]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]
-pub struct ryo_relations::description::types::HostedRelation { pub name: ryo_relations::HostRelationName, pub columns: Vec<ryo_relations::HostedColumn> }  [changed: values' `HostedRelation { name: HostedName, columns: Vec<HostedColumn> }` (what ryoql and programs take) and the SDK's `HostDeclaration { name, columns }` (what lint takes), one definition]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]
-impl core::clone::Clone for ryo_relations::description::types::HostedRelation  [changed: RECONCILE 29 Nov (the probe: the edges' refusal adapter hands validate the lent declarations, `ValidateRequest.hosted: Vec<HostedRelation>`): the tip's derive (values hosted/types.rs:4, :17), stated only in a tag before (stub-compile class 8)]
-impl core::clone::Clone for ryo_relations::description::types::HostedColumn  [changed: RECONCILE 29 Nov (the probe: the edges' refusal adapter hands validate the lent declarations, `ValidateRequest.hosted: Vec<HostedRelation>`): the tip's derive (values hosted/types.rs:4, :17), stated only in a tag before (stub-compile class 8)]
-pub struct ryo_relations::description::types::KindVocabularies(pub Vec<ryo_relations::KindVocabulary>)  [changed: moved from values::descriptions]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]
-pub struct ryo_relations::description::types::KindVocabulary { pub language: ryo_relations::LanguageName, pub kinds: Vec<ryo_relations::KindWord>, pub fields: Vec<ryo_relations::FieldWord>, pub fixed: Vec<ryo_relations::FixedName> }  [changed: moved from values::descriptions; one language's words, the item of KindVocabularies (here, not on plan: relations cannot import plan)]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]
-pub struct ryo_relations::description::types::KindWord(pub Box<str>)  [changed: values' and the SDK's describe `KindWord` (two copies), one definition]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::LanguageName(pub Box<str>)  [changed: values' and the SDK's `LanguageName` (two copies), one definition, here so that plan (domain) can name it; the language contract names it from here]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::description::types::RelationName(pub Box<str>)  [changed: values' and the SDK's `RelationName` (two copies), one definition: the name of a relation ryo owns or a host declares]  [changed: REVIEW 29 Nov: D4: defined in `src/description/types.rs`, not `catalog/types.rs` (the words a relation and its kinds are known by beyond the catalog, sheet section 1), so catalog/types.rs stays within the 400-line `file-length` budget; the flat `ryo_relations::Name` path every caller writes is unchanged]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub trait ryo_relations::terms::interface::Terms  [new: DOMAIN 28 Nov: the interface of `src/terms/`; the 8 term free functions are its methods]
-pub fn ryo_relations::terms::interface::Terms::declared_terms(&self) -> impl Iterator<Item = ryo_relations::DeclaredTerm>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::declared_terms`, now a method of `Terms` on `TermsService`; before: changed: TM 28 Nov no-bare-tuples: was `Item = (Symbol, NameText<'static>)`; perf]
-pub fn ryo_relations::terms::interface::Terms::is_term(&self, ryo_relations::Symbol) -> ryo_relations::Wordness  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::is_term`, now a method of `Terms` on `TermsService`; before: main]
-pub fn ryo_relations::terms::interface::Terms::owner_of(&self, ryo_relations::WordBlock) -> ryo_table::NameText<'static>  [changed: DOMAIN 28 Nov: was the free `const fn ryo_relations::owner_of`, now a method of `Terms` on `TermsService`; a trait method cannot be `const`: the const form stays private in service.rs (no caller builds a constant from it); before: changed: adv B2: `const fn` as on main and the tip]
-pub fn ryo_relations::terms::interface::Terms::reason_name(&self, ryo_relations::AbsenceCause) -> ryo_table::NameText<'static>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::reason_name`, now a method of `Terms` on `TermsService`; before: main]
-pub fn ryo_relations::terms::interface::Terms::symbol_meaning(&self, ryo_relations::Symbol) -> ryo_relations::SymbolMeaning  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::symbol_meaning`, now a method of `Terms` on `TermsService`; before: changed: OWNER 28 Nov no Option: was two calls, `term_text(Symbol) -> Option<NameText>` and `unknown_reason(Symbol) -> Option<UnknownReason>`, each asking one corner of the same question: what a `Symbol` cell stands for]
-pub fn ryo_relations::terms::interface::Terms::term_symbol<T: ryo_relations::Term>(&self, T) -> ryo_relations::Symbol  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::term_symbol`, now a method of `Terms` on `TermsService`; before: main]
-pub fn ryo_relations::terms::interface::Terms::unknown_symbol(&self, ryo_relations::UnknownReason) -> ryo_relations::Symbol  [changed: DOMAIN 28 Nov: was the free `const fn ryo_relations::unknown_symbol`, now a method of `Terms` on `TermsService`; a trait method cannot be `const`: the const form stays private in service.rs (no caller builds a constant from it); before: changed: adv B2: `const fn` as on main and the tip]
-pub fn ryo_relations::terms::interface::Terms::words_of(&self, ryo_relations::WordBlock) -> Vec<ryo_table::NameText<'static>>  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::words_of`, now a method of `Terms` on `TermsService`; before: main]
-pub enum ryo_relations::terms::types::AbsenceCause  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::AbsenceCause::NoSuchConstruct  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/answers/types.rs:5]
-pub enum ryo_relations::terms::types::AbsenceCause::NotCode  [main]
-pub enum ryo_relations::terms::types::AbsenceCause::NotAKeyedDocument  [main]
-pub enum ryo_relations::terms::types::AbsenceCause::NotADocument  [main]
-pub enum ryo_relations::terms::types::AbsenceCause::NotYetRead  [main]
-pub enum ryo_relations::terms::types::AbsenceCause::NoManifests  [main]
-pub enum ryo_relations::terms::types::DeclarationKind  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::DeclarationKind::Function  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/declaration_kind/types.rs:21]
-pub enum ryo_relations::terms::types::DeclarationKind::Method  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Class  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Struct  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Enum  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::EnumMember  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Trait  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Interface  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Type  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::TypeAlias  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::TypeParameter  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Namespace  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Package  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Import  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Variable  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Constant  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Parameter  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Property  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Macro  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Section  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Label  [main]
-pub enum ryo_relations::terms::types::DeclarationKind::Implementation  [main]
-pub enum ryo_relations::terms::types::DependencyKind  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::DependencyKind::Normal  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/dependency_kind/types.rs:20]
-pub enum ryo_relations::terms::types::DependencyKind::Dev  [main]
-pub enum ryo_relations::terms::types::DependencyKind::Build  [main]
-pub enum ryo_relations::terms::types::DependencyKind::Peer  [main]
-pub enum ryo_relations::terms::types::DependencyOrigin  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::DependencyOrigin::Registry  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/dependency_origin/types.rs:22]
-pub enum ryo_relations::terms::types::DependencyOrigin::Path  [main]
-pub enum ryo_relations::terms::types::DependencyOrigin::Git  [main]
-pub enum ryo_relations::terms::types::DependencyOrigin::Url  [main]
-pub enum ryo_relations::terms::types::DependencyOrigin::Workspace  [main]
-pub enum ryo_relations::terms::types::MappingKind  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::MappingKind::Standard  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/mapping_kind/types.rs:20]
-pub enum ryo_relations::terms::types::MappingKind::Implicit  [main]
-pub enum ryo_relations::terms::types::MappingKind::Dotted  [main]
-pub enum ryo_relations::terms::types::MappingKind::Inline  [main]
-pub enum ryo_relations::terms::types::MappingKind::SequenceMember  [main]
-pub enum ryo_relations::terms::types::Optionality  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::Optionality::Required  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:326]
-pub enum ryo_relations::terms::types::Optionality::Optional  [main]
-pub enum ryo_relations::terms::types::ParameterKind  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::ParameterKind::Receiver  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/parameter_kind/types.rs:20]
-pub enum ryo_relations::terms::types::ParameterKind::Positional  [main]
-pub enum ryo_relations::terms::types::ParameterKind::PositionalOrKeyword  [main]
-pub enum ryo_relations::terms::types::ParameterKind::KeywordOnly  [main]
-pub enum ryo_relations::terms::types::ParameterKind::VariadicPositional  [main]
-pub enum ryo_relations::terms::types::ParameterKind::VariadicKeyword  [main]
-pub enum ryo_relations::terms::types::ParameterKind::Result  [main]
-pub enum ryo_relations::terms::types::SymbolMeaning  [new: OWNER 28 Nov no Option: what `symbol_meaning` answers]
-pub enum ryo_relations::terms::types::SymbolMeaning::Name  [new: same; a name a file wrote (below the words)]
-pub enum ryo_relations::terms::types::SymbolMeaning::Unassigned  [new: same; in the words' range but no declared word]
-pub enum ryo_relations::terms::types::SymbolMeaning::Unknown(ryo_relations::UnknownReason)  [new: same; the value a language writes when it cannot resolve one]
-pub enum ryo_relations::terms::types::SymbolMeaning::Word(ryo_table::NameText<'static>)  [new: same; a word of a closed set, with its text]
-pub enum ryo_relations::terms::types::ValueKind  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::ValueKind::String  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/value_kind/types.rs:20]
-pub enum ryo_relations::terms::types::ValueKind::Integer  [main]
-pub enum ryo_relations::terms::types::ValueKind::Float  [main]
-pub enum ryo_relations::terms::types::ValueKind::Boolean  [main]
-pub enum ryo_relations::terms::types::ValueKind::Datetime  [main]
-pub enum ryo_relations::terms::types::ValueKind::Sequence  [main]
-pub enum ryo_relations::terms::types::ValueKind::InlineMapping  [main]
-pub enum ryo_relations::terms::types::ValueKind::Mapping  [main]
-pub enum ryo_relations::terms::types::ValueKind::SequenceOfMappings  [main]
-pub enum ryo_relations::terms::types::ValueKind::Null  [main]
-pub enum ryo_relations::terms::types::Vocabulary  [main]
-pub enum ryo_relations::terms::types::Vocabulary::Open  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/terms/types.rs:27]
-pub enum ryo_relations::terms::types::Vocabulary::Closed(ryo_relations::WordBlock)  [main]
-pub enum ryo_relations::terms::types::WordBlock  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::WordBlock::Declaration  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/terms/types.rs:8]
-pub enum ryo_relations::terms::types::WordBlock::Parameter  [main]
-pub enum ryo_relations::terms::types::WordBlock::Value  [main]
-pub enum ryo_relations::terms::types::WordBlock::Mapping  [main]
-pub enum ryo_relations::terms::types::WordBlock::Dependency  [main]
-pub enum ryo_relations::terms::types::WordBlock::Unknown  [main]
-pub enum ryo_relations::terms::types::WordBlock::Origin  [main]
-pub enum ryo_relations::terms::types::Wordness  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::terms::types::Wordness::Term  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/terms/types.rs:67]
-pub enum ryo_relations::terms::types::Wordness::Name  [main]
-pub struct ryo_relations::terms::types::ReasonName(pub &'static str)  [main]
-pub struct ryo_relations::terms::types::UnknownName { pub reason: ryo_relations::UnknownReason, pub text: ryo_relations::ReasonName }  [main]  [changed: REVIEW 29 Nov: B4, A4: the tip's two fields listed (2a207464c:crates/ryo/crates/relations/src/domain/terms/types.rs:42-47); was `{ .. }`, which the stub wrote opaque, so no language could build the `&'static [UnknownName]` its walk declares (outbound/language api.txt names it)]
-pub struct ryo_relations::terms::types::UnknownReason(pub u8)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::terms::types::DeclaredTerm { pub symbol: ryo_relations::Symbol, pub text: ryo_table::NameText<'static> }  [new: TM 28 Nov no-bare-tuples: one item of `declared_terms`, was `(Symbol, NameText<'static>)`]
-pub struct ryo_relations::terms::types::Symbol(pub u32)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub const ryo_relations::terms::constants::NO_SYMBOL: ryo_relations::Symbol  [main]
+pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>
+pub struct ryo_relations::catalog::collections::relations::<module>::item::<Relation>Row { one pub field per column }
+pub enum ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column
+pub enum ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column::<Column>
+impl core::clone::Clone for ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column
+impl core::marker::Copy for ryo_relations::catalog::collections::relations::<module>::item::<Relation>Column
+pub use ryo_relations::catalog::collections::relations::<module>::item as <module>
+pub trait ryo_relations::description::interface::Description
+pub fn ryo_relations::description::interface::Description::capability_relation(&self, ryo_relations::OptionalCapability) -> ryo_relations::Relation
+pub fn ryo_relations::description::interface::Description::class_of(&self, ryo_relations::Relation) -> ryo_relations::Class
+pub fn ryo_relations::description::interface::Description::folder_of(&self, ryo_relations::Relation) -> ryo_relations::Folder
+pub fn ryo_relations::description::interface::Description::is_declaring(&self, ryo_relations::Relation) -> ryo_relations::RelationDeclaring
+pub fn ryo_relations::description::interface::Description::kind_name(&self, ryo_table::CellKind) -> ryo_relations::NameRef<'static>
+pub fn ryo_relations::description::interface::Description::needs_notes(&self, ryo_relations::Relation) -> ryo_relations::RelationNotes
+pub fn ryo_relations::description::interface::Description::promise_of(&self, ryo_relations::Relation) -> ryo_relations::RelationPromise
+pub fn ryo_relations::description::interface::Description::provenance_of(&self, ryo_relations::Relation) -> ryo_relations::Provenance
+pub fn ryo_relations::description::interface::Description::vocabulary_of(&self, ryo_relations::Column) -> ryo_relations::Vocabulary
+pub enum ryo_relations::description::types::HostKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::description::types::HostKind::File
+pub enum ryo_relations::description::types::HostKind::Number
+pub enum ryo_relations::description::types::HostKind::Text
+pub struct ryo_relations::description::types::FieldWord(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::FixedName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::HostColumnName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::HostRelationName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::HostedColumn { pub name: ryo_relations::HostColumnName, pub kind: ryo_relations::HostKind }
+pub struct ryo_relations::description::types::HostedRelation { pub name: ryo_relations::HostRelationName, pub columns: Vec<ryo_relations::HostedColumn> }
+impl core::clone::Clone for ryo_relations::description::types::HostedRelation
+impl core::clone::Clone for ryo_relations::description::types::HostedColumn
+pub struct ryo_relations::description::types::KindVocabularies(pub Vec<ryo_relations::KindVocabulary>)
+pub struct ryo_relations::description::types::KindVocabulary { pub language: ryo_relations::LanguageName, pub kinds: Vec<ryo_relations::KindWord>, pub fields: Vec<ryo_relations::FieldWord>, pub fixed: Vec<ryo_relations::FixedName> }
+pub struct ryo_relations::description::types::KindWord(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::LanguageName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::RelationName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub trait ryo_relations::terms::interface::Terms
+pub fn ryo_relations::terms::interface::Terms::declared_terms(&self) -> impl Iterator<Item = ryo_relations::DeclaredTerm>
+pub fn ryo_relations::terms::interface::Terms::is_term(&self, ryo_relations::Symbol) -> ryo_relations::Wordness
+pub fn ryo_relations::terms::interface::Terms::owner_of(&self, ryo_relations::WordBlock) -> ryo_table::NameText<'static>
+pub fn ryo_relations::terms::interface::Terms::reason_name(&self, ryo_relations::AbsenceCause) -> ryo_table::NameText<'static>
+pub fn ryo_relations::terms::interface::Terms::symbol_meaning(&self, ryo_relations::Symbol) -> ryo_relations::SymbolMeaning
+pub fn ryo_relations::terms::interface::Terms::term_symbol<T: ryo_relations::Term>(&self, T) -> ryo_relations::Symbol
+pub fn ryo_relations::terms::interface::Terms::unknown_symbol(&self, ryo_relations::UnknownReason) -> ryo_relations::Symbol
+pub fn ryo_relations::terms::interface::Terms::words_of(&self, ryo_relations::WordBlock) -> Vec<ryo_table::NameText<'static>>
+pub enum ryo_relations::terms::types::AbsenceCause  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::AbsenceCause::NoSuchConstruct
+pub enum ryo_relations::terms::types::AbsenceCause::NotCode
+pub enum ryo_relations::terms::types::AbsenceCause::NotAKeyedDocument
+pub enum ryo_relations::terms::types::AbsenceCause::NotADocument
+pub enum ryo_relations::terms::types::AbsenceCause::NotYetRead
+pub enum ryo_relations::terms::types::AbsenceCause::NoManifests
+pub enum ryo_relations::terms::types::DeclarationKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::DeclarationKind::Function
+pub enum ryo_relations::terms::types::DeclarationKind::Method
+pub enum ryo_relations::terms::types::DeclarationKind::Class
+pub enum ryo_relations::terms::types::DeclarationKind::Struct
+pub enum ryo_relations::terms::types::DeclarationKind::Enum
+pub enum ryo_relations::terms::types::DeclarationKind::EnumMember
+pub enum ryo_relations::terms::types::DeclarationKind::Trait
+pub enum ryo_relations::terms::types::DeclarationKind::Interface
+pub enum ryo_relations::terms::types::DeclarationKind::Type
+pub enum ryo_relations::terms::types::DeclarationKind::TypeAlias
+pub enum ryo_relations::terms::types::DeclarationKind::TypeParameter
+pub enum ryo_relations::terms::types::DeclarationKind::Namespace
+pub enum ryo_relations::terms::types::DeclarationKind::Package
+pub enum ryo_relations::terms::types::DeclarationKind::Import
+pub enum ryo_relations::terms::types::DeclarationKind::Variable
+pub enum ryo_relations::terms::types::DeclarationKind::Constant
+pub enum ryo_relations::terms::types::DeclarationKind::Parameter
+pub enum ryo_relations::terms::types::DeclarationKind::Property
+pub enum ryo_relations::terms::types::DeclarationKind::Macro
+pub enum ryo_relations::terms::types::DeclarationKind::Section
+pub enum ryo_relations::terms::types::DeclarationKind::Label
+pub enum ryo_relations::terms::types::DeclarationKind::Implementation
+pub enum ryo_relations::terms::types::DependencyKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::DependencyKind::Normal
+pub enum ryo_relations::terms::types::DependencyKind::Dev
+pub enum ryo_relations::terms::types::DependencyKind::Build
+pub enum ryo_relations::terms::types::DependencyKind::Peer
+pub enum ryo_relations::terms::types::DependencyOrigin  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::DependencyOrigin::Registry
+pub enum ryo_relations::terms::types::DependencyOrigin::Path
+pub enum ryo_relations::terms::types::DependencyOrigin::Git
+pub enum ryo_relations::terms::types::DependencyOrigin::Url
+pub enum ryo_relations::terms::types::DependencyOrigin::Workspace
+pub enum ryo_relations::terms::types::MappingKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::MappingKind::Standard
+pub enum ryo_relations::terms::types::MappingKind::Implicit
+pub enum ryo_relations::terms::types::MappingKind::Dotted
+pub enum ryo_relations::terms::types::MappingKind::Inline
+pub enum ryo_relations::terms::types::MappingKind::SequenceMember
+pub enum ryo_relations::terms::types::Optionality  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::Optionality::Required
+pub enum ryo_relations::terms::types::Optionality::Optional
+pub enum ryo_relations::terms::types::ParameterKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::ParameterKind::Receiver
+pub enum ryo_relations::terms::types::ParameterKind::Positional
+pub enum ryo_relations::terms::types::ParameterKind::PositionalOrKeyword
+pub enum ryo_relations::terms::types::ParameterKind::KeywordOnly
+pub enum ryo_relations::terms::types::ParameterKind::VariadicPositional
+pub enum ryo_relations::terms::types::ParameterKind::VariadicKeyword
+pub enum ryo_relations::terms::types::ParameterKind::Result
+pub enum ryo_relations::terms::types::SymbolMeaning
+pub enum ryo_relations::terms::types::SymbolMeaning::Name
+pub enum ryo_relations::terms::types::SymbolMeaning::Unassigned
+pub enum ryo_relations::terms::types::SymbolMeaning::Unknown(ryo_relations::UnknownReason)
+pub enum ryo_relations::terms::types::SymbolMeaning::Word(ryo_table::NameText<'static>)
+pub enum ryo_relations::terms::types::ValueKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::ValueKind::String
+pub enum ryo_relations::terms::types::ValueKind::Integer
+pub enum ryo_relations::terms::types::ValueKind::Float
+pub enum ryo_relations::terms::types::ValueKind::Boolean
+pub enum ryo_relations::terms::types::ValueKind::Datetime
+pub enum ryo_relations::terms::types::ValueKind::Sequence
+pub enum ryo_relations::terms::types::ValueKind::InlineMapping
+pub enum ryo_relations::terms::types::ValueKind::Mapping
+pub enum ryo_relations::terms::types::ValueKind::SequenceOfMappings
+pub enum ryo_relations::terms::types::ValueKind::Null
+pub enum ryo_relations::terms::types::Vocabulary
+pub enum ryo_relations::terms::types::Vocabulary::Open
+pub enum ryo_relations::terms::types::Vocabulary::Closed(ryo_relations::WordBlock)
+pub enum ryo_relations::terms::types::WordBlock  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::WordBlock::Declaration
+pub enum ryo_relations::terms::types::WordBlock::Parameter
+pub enum ryo_relations::terms::types::WordBlock::Value
+pub enum ryo_relations::terms::types::WordBlock::Mapping
+pub enum ryo_relations::terms::types::WordBlock::Dependency
+pub enum ryo_relations::terms::types::WordBlock::Unknown
+pub enum ryo_relations::terms::types::WordBlock::Origin
+pub enum ryo_relations::terms::types::Wordness  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::terms::types::Wordness::Term
+pub enum ryo_relations::terms::types::Wordness::Name
+pub struct ryo_relations::terms::types::ReasonName(pub &'static str)
+pub struct ryo_relations::terms::types::UnknownName { pub reason: ryo_relations::UnknownReason, pub text: ryo_relations::ReasonName }
+pub struct ryo_relations::terms::types::UnknownReason(pub u8)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::terms::types::DeclaredTerm { pub symbol: ryo_relations::Symbol, pub text: ryo_table::NameText<'static> }
+pub struct ryo_relations::terms::types::Symbol(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub const ryo_relations::terms::constants::NO_SYMBOL: ryo_relations::Symbol
 # The generated row structs and `Rows::partial_at` hold these types, so they live in this crate or below it. Outside this crate
 # at the tip `from_bits` has one caller, a language test fixture; `to_bits` none (inside, `relation_row!` builds each row's `words` from it).
-pub trait ryo_relations::cells::interface::Cells  [new: DOMAIN 28 Nov: the interface of `src/cells/`; the 7 cell free functions are its methods]
-pub fn ryo_relations::cells::interface::Cells::diagnostic_id(&self, ryo_relations::FileId, ryo_tree::ChildOrdinal) -> ryo_relations::NodeId  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::diagnostic_id`, now a method of `Cells` on `CellsService`; before: changed: Made 28 Nov: `ChildOrdinal` moved to domain/tree (what the tree's `ordinal_of` answers); this crate imports it]
-pub fn ryo_relations::cells::interface::Cells::from_bits(&self, ryo_table::CellKind, ryo_table::CellWord) -> ryo_relations::Value  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::from_bits`, now a method of `Cells` on `CellsService`; before: changed: `Bits` is the table's `CellWord`]
-pub fn ryo_relations::cells::interface::Cells::location(&self, ryo_table::ByteSpan) -> ryo_relations::Locatedness  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::location`, now a method of `Cells` on `CellsService`; before: changed: `Span` is the table's `ByteSpan`]
-pub fn ryo_relations::cells::interface::Cells::node_file(&self, ryo_relations::NodeId) -> ryo_relations::FileId  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::node_file`, now a method of `Cells` on `CellsService`; before: main]
-pub fn ryo_relations::cells::interface::Cells::node_id(&self, ryo_relations::FileId, ryo_table::Position) -> ryo_relations::NodeId  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::node_id`, now a method of `Cells` on `CellsService`; before: changed: `Position` is the table's]
-pub fn ryo_relations::cells::interface::Cells::node_position(&self, ryo_relations::NodeId) -> ryo_table::Position  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::node_position`, now a method of `Cells` on `CellsService`; before: changed: same]
-pub fn ryo_relations::cells::interface::Cells::to_bits(&self, ryo_relations::Value) -> ryo_table::CellWord  [changed: DOMAIN 28 Nov: was the free `fn ryo_relations::to_bits`, now a method of `Cells` on `CellsService`; before: changed: `Bits` is the table's `CellWord`]
-pub enum ryo_relations::cells::types::Flag  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::cells::types::Flag::Lowered  [main]
-pub enum ryo_relations::cells::types::Flag::Raised  [main]
-pub enum ryo_relations::cells::types::Locatedness  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_relations::cells::types::Locatedness::Located  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:382]
-pub enum ryo_relations::cells::types::Locatedness::Absent  [main]
-pub enum ryo_relations::cells::types::Value  [changed: the `Span` variant holds the table's `ByteSpan`; `Symbol` is this crate's per-file `Symbol`, as today]
-pub enum ryo_relations::cells::types::Value::Node(ryo_relations::NodeId)  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:177]
-pub enum ryo_relations::cells::types::Value::Symbol(ryo_relations::Symbol)  [perf]
-pub enum ryo_relations::cells::types::Value::Name(ryo_relations::Name)  [perf]
-pub enum ryo_relations::cells::types::Value::File(ryo_relations::FileId)  [perf]
-pub enum ryo_relations::cells::types::Value::Span(ryo_table::ByteSpan)  [changed: ENUMS 28 Nov (bead .114): the tip's `Span(Span)`; the table's `ByteSpan` (the enum line's tag)]
-pub enum ryo_relations::cells::types::Value::Number(ryo_relations::Integer)  [perf]
-pub enum ryo_relations::cells::types::Value::Flag(ryo_relations::Flag)  [perf]
-pub struct ryo_relations::cells::types::FileId(pub u32)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::cells::types::Integer(pub i64)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::cells::types::NodeId(pub u64)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub const ryo_relations::cells::constants::NO_FILE: ryo_relations::FileId  [main]
-pub const ryo_relations::cells::constants::NO_SPAN: ryo_table::ByteSpan  [changed: today a `Span`; the table renames it `ByteSpan`]
-pub enum ryo_relations::cells::types::Origin  [main]
-pub enum ryo_relations::cells::types::Origin::Source  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:86]
-pub enum ryo_relations::cells::types::Origin::Derived(ryo_relations::WorkerNumber)  [main]
-pub struct ryo_relations::cells::types::Name { pub hash: ryo_relations::TextHash, pub place: ryo_relations::PlaceNumber }  [main]
-pub struct ryo_relations::cells::types::NamePlace { pub origin: ryo_relations::Origin, pub file: ryo_relations::FileId, pub start: ryo_table::Offset, pub end: ryo_table::Offset }  [changed: STUB 28 Nov: the four fields had no types (not Rust); the tip's (relations/src/domain/relations/types.rs:105-111), `Offset` now the table's; was `pub struct ryo_relations::cells::types::NamePlace { pub origin, pub file, pub start, pub end }`; was tagged main]
-pub struct ryo_relations::cells::types::PlaceNumber(pub u32)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::cells::types::TextHash(pub u64)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::cells::types::WorkerNumber(pub u32)  [main]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_relations::row_writer::types::ReportText<'a>(pub &'a str)  [main]
-pub const ryo_relations::row_writer::constants::UNLOCATED: ryo_relations::ReportText<'static>  [changed: TM 28 Nov no-bare-text: was `&str ("unlocated", a report word)`; main]
-pub use ryo_relations::catalog::interface::Catalog  [new: DOMAIN 28 Nov: root re-export of `src/catalog/interface.rs`]
-pub use ryo_relations::catalog::types::Class  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::Column  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::ColumnKeyness  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::ColumnLookup  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::Expansions  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::FactForm  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::FilledKey  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::Folder  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::KindColumn  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::NameRef  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::NodeExtent  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::TreeReading  [changed: LEAK 29 Nov (leaks.md item 31): root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::OptionalCapability  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::Provenance  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::Relation  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RelationDeclaring  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RelationLookup  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RelationNotes  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RelationPromise  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RelationSize  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::RowScope  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::catalog::types::TreeCoverage  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::cells::constants::NO_FILE  [new: DOMAIN 28 Nov: root re-export of `src/cells/constants.rs`]
-pub use ryo_relations::cells::constants::NO_SPAN  [new: DOMAIN 28 Nov: root re-export of `src/cells/constants.rs`]
-pub use ryo_relations::cells::interface::Cells  [new: DOMAIN 28 Nov: root re-export of `src/cells/interface.rs`]
-pub use ryo_relations::cells::types::FileId  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Flag  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Integer  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Locatedness  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Name  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::NamePlace  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::NodeId  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Origin  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::PlaceNumber  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::TextHash  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::Value  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::cells::types::WorkerNumber  [new: DOMAIN 28 Nov: root re-export of `src/cells/types.rs`]
-pub use ryo_relations::description::interface::Description  [new: DOMAIN 28 Nov: root re-export of `src/description/interface.rs`]
-pub use ryo_relations::description::types::FieldWord  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::FixedName  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::HostColumnName  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::HostKind  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::HostRelationName  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::HostedColumn  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::HostedRelation  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::KindVocabularies  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::KindVocabulary  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::KindWord  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::LanguageName  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::description::types::RelationName  [new: DOMAIN 28 Nov: root re-export of `src/description/types.rs`]  [changed: REVIEW 29 Nov: D4: from `src/description/types.rs`]
-pub use ryo_relations::row_writer::constants::UNLOCATED  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/constants.rs`]
-pub use ryo_relations::row_writer::types::ReportText  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/types.rs`]
-pub use ryo_relations::terms::constants::NO_SYMBOL  [new: DOMAIN 28 Nov: root re-export of `src/terms/constants.rs`]
-pub use ryo_relations::terms::interface::Terms  [new: DOMAIN 28 Nov: root re-export of `src/terms/interface.rs`]
-pub use ryo_relations::terms::types::AbsenceCause  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::DeclarationKind  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::DeclaredTerm  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::DependencyKind  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::DependencyOrigin  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::MappingKind  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::Optionality  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::ParameterKind  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::ReasonName  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::Symbol  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::SymbolMeaning  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::UnknownName  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::UnknownReason  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::ValueKind  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::Vocabulary  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::WordBlock  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
-pub use ryo_relations::terms::types::Wordness  [new: DOMAIN 28 Nov: root re-export of `src/terms/types.rs`]
+pub trait ryo_relations::cells::interface::Cells
+pub fn ryo_relations::cells::interface::Cells::diagnostic_id(&self, ryo_relations::FileId, ryo_tree::ChildOrdinal) -> ryo_relations::NodeId
+pub fn ryo_relations::cells::interface::Cells::from_bits(&self, ryo_table::CellKind, ryo_table::CellWord) -> ryo_relations::Value
+pub fn ryo_relations::cells::interface::Cells::location(&self, ryo_table::ByteSpan) -> ryo_relations::Locatedness
+pub fn ryo_relations::cells::interface::Cells::node_file(&self, ryo_relations::NodeId) -> ryo_relations::FileId
+pub fn ryo_relations::cells::interface::Cells::node_id(&self, ryo_relations::FileId, ryo_table::Position) -> ryo_relations::NodeId
+pub fn ryo_relations::cells::interface::Cells::node_position(&self, ryo_relations::NodeId) -> ryo_table::Position
+pub fn ryo_relations::cells::interface::Cells::to_bits(&self, ryo_relations::Value) -> ryo_table::CellWord
+pub enum ryo_relations::cells::types::Flag  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::cells::types::Flag::Lowered
+pub enum ryo_relations::cells::types::Flag::Raised
+pub enum ryo_relations::cells::types::Locatedness  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_relations::cells::types::Locatedness::Located
+pub enum ryo_relations::cells::types::Locatedness::Absent
+pub enum ryo_relations::cells::types::Value
+pub enum ryo_relations::cells::types::Value::Node(ryo_relations::NodeId)
+pub enum ryo_relations::cells::types::Value::Symbol(ryo_relations::Symbol)
+pub enum ryo_relations::cells::types::Value::Name(ryo_relations::Name)
+pub enum ryo_relations::cells::types::Value::File(ryo_relations::FileId)
+pub enum ryo_relations::cells::types::Value::Span(ryo_table::ByteSpan)
+pub enum ryo_relations::cells::types::Value::Number(ryo_relations::Integer)
+pub enum ryo_relations::cells::types::Value::Flag(ryo_relations::Flag)
+pub struct ryo_relations::cells::types::FileId(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::cells::types::Integer(pub i64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::cells::types::NodeId(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub const ryo_relations::cells::constants::NO_FILE: ryo_relations::FileId
+pub const ryo_relations::cells::constants::NO_SPAN: ryo_table::ByteSpan
+pub enum ryo_relations::cells::types::Origin
+pub enum ryo_relations::cells::types::Origin::Source
+pub enum ryo_relations::cells::types::Origin::Derived(ryo_relations::WorkerNumber)
+pub struct ryo_relations::cells::types::Name { pub hash: ryo_relations::TextHash, pub place: ryo_relations::PlaceNumber }
+pub struct ryo_relations::cells::types::NamePlace { pub origin: ryo_relations::Origin, pub file: ryo_relations::FileId, pub start: ryo_table::Offset, pub end: ryo_table::Offset }
+pub struct ryo_relations::cells::types::PlaceNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::cells::types::TextHash(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::cells::types::WorkerNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_relations::row_writer::types::ReportText<'a>(pub &'a str)
+pub const ryo_relations::row_writer::constants::UNLOCATED: ryo_relations::ReportText<'static>
+pub use ryo_relations::catalog::interface::Catalog
+pub use ryo_relations::catalog::types::Class
+pub use ryo_relations::catalog::types::Column
+pub use ryo_relations::catalog::types::ColumnKeyness
+pub use ryo_relations::catalog::types::ColumnLookup
+pub use ryo_relations::catalog::types::Expansions
+pub use ryo_relations::catalog::types::FactForm
+pub use ryo_relations::catalog::types::FilledKey
+pub use ryo_relations::catalog::types::Folder
+pub use ryo_relations::catalog::types::KindColumn
+pub use ryo_relations::catalog::types::NameRef
+pub use ryo_relations::catalog::types::NodeExtent
+pub use ryo_relations::catalog::types::TreeReading
+pub use ryo_relations::catalog::types::OptionalCapability
+pub use ryo_relations::catalog::types::Provenance
+pub use ryo_relations::catalog::types::Relation
+pub use ryo_relations::catalog::types::RelationDeclaring
+pub use ryo_relations::catalog::types::RelationLookup
+pub use ryo_relations::catalog::types::RelationNotes
+pub use ryo_relations::catalog::types::RelationPromise
+pub use ryo_relations::catalog::types::RelationSize
+pub use ryo_relations::catalog::types::RowScope
+pub use ryo_relations::catalog::types::TreeCoverage
+pub use ryo_relations::cells::constants::NO_FILE
+pub use ryo_relations::cells::constants::NO_SPAN
+pub use ryo_relations::cells::interface::Cells
+pub use ryo_relations::cells::types::FileId
+pub use ryo_relations::cells::types::Flag
+pub use ryo_relations::cells::types::Integer
+pub use ryo_relations::cells::types::Locatedness
+pub use ryo_relations::cells::types::Name
+pub use ryo_relations::cells::types::NamePlace
+pub use ryo_relations::cells::types::NodeId
+pub use ryo_relations::cells::types::Origin
+pub use ryo_relations::cells::types::PlaceNumber
+pub use ryo_relations::cells::types::TextHash
+pub use ryo_relations::cells::types::Value
+pub use ryo_relations::cells::types::WorkerNumber
+pub use ryo_relations::description::interface::Description
+pub use ryo_relations::description::types::FieldWord
+pub use ryo_relations::description::types::FixedName
+pub use ryo_relations::description::types::HostColumnName
+pub use ryo_relations::description::types::HostKind
+pub use ryo_relations::description::types::HostRelationName
+pub use ryo_relations::description::types::HostedColumn
+pub use ryo_relations::description::types::HostedRelation
+pub use ryo_relations::description::types::KindVocabularies
+pub use ryo_relations::description::types::KindVocabulary
+pub use ryo_relations::description::types::KindWord
+pub use ryo_relations::description::types::LanguageName
+pub use ryo_relations::description::types::RelationName
+pub use ryo_relations::row_writer::constants::UNLOCATED
+pub use ryo_relations::row_writer::types::ReportText
+pub use ryo_relations::terms::constants::NO_SYMBOL
+pub use ryo_relations::terms::interface::Terms
+pub use ryo_relations::terms::types::AbsenceCause
+pub use ryo_relations::terms::types::DeclarationKind
+pub use ryo_relations::terms::types::DeclaredTerm
+pub use ryo_relations::terms::types::DependencyKind
+pub use ryo_relations::terms::types::DependencyOrigin
+pub use ryo_relations::terms::types::MappingKind
+pub use ryo_relations::terms::types::Optionality
+pub use ryo_relations::terms::types::ParameterKind
+pub use ryo_relations::terms::types::ReasonName
+pub use ryo_relations::terms::types::Symbol
+pub use ryo_relations::terms::types::SymbolMeaning
+pub use ryo_relations::terms::types::UnknownName
+pub use ryo_relations::terms::types::UnknownReason
+pub use ryo_relations::terms::types::ValueKind
+pub use ryo_relations::terms::types::Vocabulary
+pub use ryo_relations::terms::types::WordBlock
+pub use ryo_relations::terms::types::Wordness
 
 # PORTS
-pub trait ryo_relations::catalog::collections::relations::interface::RelationsItem: sealed::Sealed + 'static  [main]
-pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Column: Copy  [main]
-pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Row  [main]
-pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Words: AsRef<[ryo_table::tables::types::CellWord]>  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): named by the table's concept module (`tables::types`), which `collection` 0.1.2's interface allowlist admits for a domain crate; collection 0.1.1 refused the flat root name]  [changed: today `AsRef<[Bits]>`; `Bits(pub u64)` and the table's `CellWord(pub u64)` are one concept, the table's word is kept]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::CLASS: ryo_relations::Class  [main]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::FORM: ryo_relations::FactForm  [changed: OWNER 28 Nov no Option: was `FORM` plus `EXTENT: Option<NodeExtent>` (some only for the 4 node tables) and `SIZE: Option<RelationSize>` (some only for the 76 filled relations); the item macro already pairs them, so the extent rides in `FactForm::NodeTable` and the size in `FactForm::Filled`]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::KEYS: &'static [ryo_relations::Column]  [perf]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::NODE_COLUMNS: &'static [ryo_relations::TreeColumn<Self::Column>]  [changed: TM 28 Nov no-bare-tuples: was `&'static [(Self::Column, ryo_tree::NodeColumn)]`; perf: Made 28 Nov: `NodeColumn` is `domain/tree`'s (operators decision 5)]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::NOTES: ryo_relations::RelationNotes  [main]
-pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::SCOPE: ryo_relations::RowScope  [main]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::columns() -> &'static [Self::Column]  [changed: adv P1: today `Vec<Self::Column>`, a heap allocation per call; a static slice as `kinds()` already is (no caller outside the crate)]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kind(Self::Column) -> ryo_table::tables::types::CellKind  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): as `Words`]  [changed: `CellKind` is the table's, moved down out of this crate]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kinds() -> &'static [ryo_table::tables::types::CellKind]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): as `Words`]  [changed: same]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::relation() -> ryo_relations::Relation  [main]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::words(Self::Row) -> Self::Words  [changed: the words are the table's `CellWord`s]
-pub struct ryo_relations::catalog::types::TreeColumn<C> { pub column: C, pub node: ryo_tree::NodeColumn }  [new: TM 28 Nov no-bare-tuples: one entry of `NODE_COLUMNS`, was `(Self::Column, NodeColumn)`]
+pub trait ryo_relations::catalog::collections::relations::interface::RelationsItem: sealed::Sealed + 'static
+pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Column: Copy
+pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Row
+pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Words: AsRef<[ryo_table::tables::types::CellWord]>
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::CLASS: ryo_relations::Class
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::FORM: ryo_relations::FactForm
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::KEYS: &'static [ryo_relations::Column]
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::NODE_COLUMNS: &'static [ryo_relations::TreeColumn<Self::Column>]
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::NOTES: ryo_relations::RelationNotes
+pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::SCOPE: ryo_relations::RowScope
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::columns() -> &'static [Self::Column]
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kind(Self::Column) -> ryo_table::tables::types::CellKind
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kinds() -> &'static [ryo_table::tables::types::CellKind]
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::relation() -> ryo_relations::Relation
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::words(Self::Row) -> Self::Words
+pub struct ryo_relations::catalog::types::TreeColumn<C> { pub column: C, pub node: ryo_tree::NodeColumn }
 # adv B5: `symbol_meaning`, `is_term` (and `to_bits` inside each item's `words`) are read per cell by the executor
 # (reader_run/packet.rs:72, pair_checks.rs:330). DOMAIN 28 Nov: they are methods of a unit service a caller holds as a type
 # parameter (never `dyn`), allocation-free and `#[inline]`, so the per-cell path folds as the free functions did (PATTERN.md 5, test 2).
-pub trait ryo_relations::terms::interface::Term: Copy  [main]
+pub trait ryo_relations::terms::interface::Term: Copy
 # No service (a contract: PATTERN.md section 3). Behind the `fixtures` feature, not counted as surface: `row_writer::fixtures` (`Written`, a
 # writer over ryo_table's fixture `CountingStore`: each row written through the relation's store writer, `TableWrite::row`, and read back
 # through `Written::read`, the store's reader, `TableRead`; no list of rows or cells) and `row_writer::fixtures::contract` (the cases every
 # writer runs). [changed: KIT-CELLS 30 Nov: owner "no exceptcion": was "a sink that keeps the rows in a list"; this crate's `fixtures`
 # feature forwards `idiomatic-sh-ryo-table/fixtures`]
-pub trait ryo_relations::row_writer::interface::RowWriter: Rows<Row> for every row type of the catalog  [main]
-pub trait ryo_relations::row_writer::interface::Rows<Row>  [main]
-pub fn ryo_relations::row_writer::interface::Rows::partial(&mut self, ryo_relations::ReportText<'_>, ryo_relations::Missing)  [main]
-pub fn ryo_relations::row_writer::interface::Rows::partial_at(&mut self, ryo_relations::FileId, ryo_relations::ReportText<'_>, ryo_relations::Missing)  [main]
-pub fn ryo_relations::row_writer::interface::Rows::write(&mut self, Row)  [main]
-pub enum ryo_relations::row_writer::types::Missing  [main]
-pub enum ryo_relations::row_writer::types::Missing::Any  [main]
-pub enum ryo_relations::row_writer::types::Missing::Kind(ryo_relations::RowKind)  [main]
-pub struct ryo_relations::row_writer::types::RowKind(pub &'static str)  [main]
+pub trait ryo_relations::row_writer::interface::RowWriter: Rows<Row> for every row type of the catalog
+pub trait ryo_relations::row_writer::interface::Rows<Row>
+pub fn ryo_relations::row_writer::interface::Rows::partial(&mut self, ryo_relations::ReportText<'_>, ryo_relations::Missing)
+pub fn ryo_relations::row_writer::interface::Rows::partial_at(&mut self, ryo_relations::FileId, ryo_relations::ReportText<'_>, ryo_relations::Missing)
+pub fn ryo_relations::row_writer::interface::Rows::write(&mut self, Row)
+pub enum ryo_relations::row_writer::types::Missing
+pub enum ryo_relations::row_writer::types::Missing::Any
+pub enum ryo_relations::row_writer::types::Missing::Kind(ryo_relations::RowKind)
+pub struct ryo_relations::row_writer::types::RowKind(pub &'static str)
 # None. Every lookup is total over `Relation`, `Column` and `Symbol`. The answers that were `Option` (owner, 28 Nov: no
 # Option) are named enums: `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`, and the
 # extent and size ride in `FactForm`. Nothing here reads or writes outside the process. No concept has an `errors.rs`.
 # DOMAIN 28 Nov: each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`), built by
 # `Default` or by name: no state, no port, no constructor arguments. A caller is generic over `R: Catalog` (and the others) or
 # over `I: RelationsItem`, fixed at compile time, never `dyn` (`static-domain-interfaces`).
-pub use ryo_relations::catalog::collections::relations::interface::RelationsItem  [new: DOMAIN 28 Nov: root re-export of `src/catalog/collections/relations/interface.rs`]
-pub use ryo_relations::catalog::types::TreeColumn  [new: DOMAIN 28 Nov: root re-export of `src/catalog/types.rs`]
-pub use ryo_relations::row_writer::interface::RowWriter  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/interface.rs`]
-pub use ryo_relations::row_writer::interface::Rows  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/interface.rs`]
-pub use ryo_relations::row_writer::types::Missing  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/types.rs`]
-pub use ryo_relations::row_writer::types::RowKind  [new: DOMAIN 28 Nov: root re-export of `src/row_writer/types.rs`]
-pub use ryo_relations::terms::interface::Term  [new: DOMAIN 28 Nov: root re-export of `src/terms/interface.rs`]
+pub use ryo_relations::catalog::collections::relations::interface::RelationsItem
+pub use ryo_relations::catalog::types::TreeColumn
+pub use ryo_relations::row_writer::interface::RowWriter
+pub use ryo_relations::row_writer::interface::Rows
+pub use ryo_relations::row_writer::types::Missing
+pub use ryo_relations::row_writer::types::RowKind
+pub use ryo_relations::terms::interface::Term
 
 # FACTORIES (not a contract)
-pub struct ryo_relations::catalog::service::CatalogService  [new: DOMAIN 28 Nov: the unit service that answers `Catalog` (each method a `match` over a closed enum or a static slice); `Clone + Copy + Default`]
-impl ryo_relations::Catalog for ryo_relations::CatalogService  [new: DOMAIN 28 Nov: `src/catalog/service.rs`]
-impl core::clone::Clone for ryo_relations::CatalogService  [new: DOMAIN 28 Nov]
-impl core::marker::Copy for ryo_relations::CatalogService  [new: DOMAIN 28 Nov]
-impl core::default::Default for ryo_relations::CatalogService  [new: DOMAIN 28 Nov]
-pub struct ryo_relations::description::service::DescriptionService  [new: DOMAIN 28 Nov: the unit service that answers `Description` (static words); `Clone + Copy + Default`]
-impl ryo_relations::Description for ryo_relations::DescriptionService  [new: DOMAIN 28 Nov: `src/description/service.rs`]
-impl core::clone::Clone for ryo_relations::DescriptionService  [new: DOMAIN 28 Nov]
-impl core::marker::Copy for ryo_relations::DescriptionService  [new: DOMAIN 28 Nov]
-impl core::default::Default for ryo_relations::DescriptionService  [new: DOMAIN 28 Nov]
-pub struct ryo_relations::terms::service::TermsService  [new: DOMAIN 28 Nov: the unit service that answers `Terms` (two subtractions and a `match` per call); `Clone + Copy + Default`]
-impl ryo_relations::Terms for ryo_relations::TermsService  [new: DOMAIN 28 Nov: `src/terms/service.rs`]
-impl core::clone::Clone for ryo_relations::TermsService  [new: DOMAIN 28 Nov]
-impl core::marker::Copy for ryo_relations::TermsService  [new: DOMAIN 28 Nov]
-impl core::default::Default for ryo_relations::TermsService  [new: DOMAIN 28 Nov]
-pub struct ryo_relations::cells::service::CellsService  [new: DOMAIN 28 Nov: the unit service that answers `Cells` (a shift or a `match` per call); `Clone + Copy + Default`]
-impl ryo_relations::Cells for ryo_relations::CellsService  [new: DOMAIN 28 Nov: `src/cells/service.rs`]
-impl core::clone::Clone for ryo_relations::CellsService  [new: DOMAIN 28 Nov]
-impl core::marker::Copy for ryo_relations::CellsService  [new: DOMAIN 28 Nov]
-impl core::default::Default for ryo_relations::CellsService  [new: DOMAIN 28 Nov]
-pub use ryo_relations::catalog::service::CatalogService  [new: DOMAIN 28 Nov: root re-export of `src/catalog/service.rs`]
-pub use ryo_relations::cells::service::CellsService  [new: DOMAIN 28 Nov: root re-export of `src/cells/service.rs`]
-pub use ryo_relations::description::service::DescriptionService  [new: DOMAIN 28 Nov: root re-export of `src/description/service.rs`]
-pub use ryo_relations::terms::service::TermsService  [new: DOMAIN 28 Nov: root re-export of `src/terms/service.rs`]
+pub struct ryo_relations::catalog::service::CatalogService
+impl ryo_relations::Catalog for ryo_relations::CatalogService
+impl core::clone::Clone for ryo_relations::CatalogService
+impl core::marker::Copy for ryo_relations::CatalogService
+impl core::default::Default for ryo_relations::CatalogService
+pub struct ryo_relations::description::service::DescriptionService
+impl ryo_relations::Description for ryo_relations::DescriptionService
+impl core::clone::Clone for ryo_relations::DescriptionService
+impl core::marker::Copy for ryo_relations::DescriptionService
+impl core::default::Default for ryo_relations::DescriptionService
+pub struct ryo_relations::terms::service::TermsService
+impl ryo_relations::Terms for ryo_relations::TermsService
+impl core::clone::Clone for ryo_relations::TermsService
+impl core::marker::Copy for ryo_relations::TermsService
+impl core::default::Default for ryo_relations::TermsService
+pub struct ryo_relations::cells::service::CellsService
+impl ryo_relations::Cells for ryo_relations::CellsService
+impl core::clone::Clone for ryo_relations::CellsService
+impl core::marker::Copy for ryo_relations::CellsService
+impl core::default::Default for ryo_relations::CellsService
+pub use ryo_relations::catalog::service::CatalogService
+pub use ryo_relations::cells::service::CellsService
+pub use ryo_relations::description::service::DescriptionService
+pub use ryo_relations::terms::service::TermsService
 
 # DATAFLOW 29 Nov (D13): this crate IMPLEMENTS, privately: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
 #   relations domain/relations/types.rs:266), `ryo_relations::Term` (each terms set) and `ryo_relations::RelationsItem` (each `<Relation>` item).
@@ -488,66 +488,66 @@ pub struct ryo_relations::catalog::types::Holds(pub &'static str)  -- dropped: "
 pub fn ryo_relations::description::interface::Description::summary(&self, ryo_relations::Relation) -> ryo_relations::Holds  -- dropped: "crate? delete both."
 pub use ryo_relations::catalog::types::Holds  -- dropped: "crate? delete both."
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-macro ryo_relations::catalog::service::baseline_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [main]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-macro ryo_relations::catalog::service::kept_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [main]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-macro ryo_relations::catalog::service::optional_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [main]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-macro ryo_relations::catalog::service::relation_names!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [main]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-macro ryo_relations::form::service::relation_row!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [main]  [changed: REVIEW 29 Nov: D4: defined in the crate-private `form/service.rs` (the declarations each item makes of how its rows come about, as the tip's `domain/catalog/` held it beside `declared_lookups!`), so `catalog/service.rs` stays within the 400-line `file-length` budget]  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): defined in `catalog/service.rs`, where PATTERN.md section 2 puts a concept's macros (`root-declares`: the root declares only modules and re-exports); `#[macro_export]` still exports the public one at the root, so callers write `ryo_relations::each_relation!`]
-pub const ryo_relations::catalog::constants::BOOLEAN: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::CATALOG: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::CONTEXT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::FLOAT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::IMPORT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::INTERPRETER: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::KIND: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::LOWERED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::NUMBER: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::ORIGIN: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::PACKAGE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::PARENT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::RAISED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::REFERENCE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::REPLACEMENT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::SOURCE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::SYNTAX_ERRORS: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::TAG: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::TARGET: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-pub const ryo_relations::catalog::constants::UNPARSED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-text: was `&str`; main]
-macro ryo_relations::catalog::collections::relations::<module>::item::<relation>!  -- SURFACE private: expands the crate's own collection; no crate outside expands it  [changed: TM 29 Nov (bead ryo-fmx3.1.13.23.4.138, stubs-specs.tsv): each declared in its item's `item.rs`, as the tip's `crate::<relation>!(crate::relation_row)` call sits there, not at the root (`root-declares`); 78 since LEAK 29 Nov]  [main: 80 declaration macros (doc hidden but exported), one per relation]
-pub const ryo_relations::cells::constants::DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-integers: was `u32 (0x8000_0000, the first ordinal `diagnostic_id` gives a diagnostic)`; main]
+macro ryo_relations::catalog::service::baseline_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+macro ryo_relations::catalog::service::kept_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+macro ryo_relations::catalog::service::optional_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+macro ryo_relations::catalog::service::relation_names!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+macro ryo_relations::form::service::relation_row!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+pub const ryo_relations::catalog::constants::BOOLEAN: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::CATALOG: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::CONTEXT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::FLOAT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::IMPORT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::INTERPRETER: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::KIND: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::LOWERED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::NUMBER: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::ORIGIN: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::PACKAGE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::PARENT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::RAISED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::REFERENCE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::REPLACEMENT: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::SOURCE: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::SYNTAX_ERRORS: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::TAG: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::TARGET: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::catalog::constants::UNPARSED: ryo_relations::NameRef<'static>  -- SURFACE private: an inner constant: no public signature names it
+macro ryo_relations::catalog::collections::relations::<module>::item::<relation>!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
+pub const ryo_relations::cells::constants::DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal  -- SURFACE private: an inner constant: no public signature names it
 # The cell of a name that left its file (`Value::Name`) and where its text is: part of the typed cells above, owned
 # here with them (adv A3; decision 2). Not the symbols crate's (the run's dictionary is another concept).
-pub const ryo_relations::cells::constants::CROSS_FILE: ryo_relations::WorkerNumber  -- SURFACE private: an inner constant: no public signature names it  [main]
-pub const ryo_relations::cells::constants::CROSS_PLACE: ryo_relations::PlaceNumber  -- SURFACE private: an inner constant: no public signature names it  [changed: TM 28 Nov no-bare-integers: was `u32 (1 << 31, the place bit of a name that left its file)`; main]
-pub use ryo_relations::catalog::constants::BOOLEAN  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::CATALOG  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::CONTEXT  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::FLOAT  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::IMPORT  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::INTERPRETER  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::KIND  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::LOWERED  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::NUMBER  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::ORIGIN  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::PACKAGE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::PARENT  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::RAISED  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::REFERENCE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::REPLACEMENT  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::SOURCE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::SYNTAX_ERRORS  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::TAG  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::TARGET  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::catalog::constants::UNPARSED  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/catalog/constants.rs`]
-pub use ryo_relations::cells::constants::CROSS_FILE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/cells/constants.rs`]
-pub use ryo_relations::cells::constants::CROSS_PLACE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/cells/constants.rs`]
-pub use ryo_relations::cells::constants::DIAGNOSTIC_BASE  -- SURFACE private: a re-export of a now private item  [new: DOMAIN 28 Nov: root re-export of `src/cells/constants.rs`]
+pub const ryo_relations::cells::constants::CROSS_FILE: ryo_relations::WorkerNumber  -- SURFACE private: an inner constant: no public signature names it
+pub const ryo_relations::cells::constants::CROSS_PLACE: ryo_relations::PlaceNumber  -- SURFACE private: an inner constant: no public signature names it
+pub use ryo_relations::catalog::constants::BOOLEAN  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::CATALOG  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::CONTEXT  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::FLOAT  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::IMPORT  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::INTERPRETER  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::KIND  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::LOWERED  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::NUMBER  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::ORIGIN  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::PACKAGE  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::PARENT  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::RAISED  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::REFERENCE  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::REPLACEMENT  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::SOURCE  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::SYNTAX_ERRORS  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::TAG  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::TARGET  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::catalog::constants::UNPARSED  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::cells::constants::CROSS_FILE  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::cells::constants::CROSS_PLACE  -- SURFACE private: a re-export of a now private item
+pub use ryo_relations::cells::constants::DIAGNOSTIC_BASE  -- SURFACE private: a re-export of a now private item
 # Before 28 Nov (surface): items that left the public interface earlier.
 # 1. Becomes private (pub(crate)), no caller outside the crate on either side (sheet section 5e):
 pub fn ryo_relations::domain::relations::collections::relations::<module>::constants::{name, summary, column_name}  -- 240 functions at the tip (231 on main), three per relation; every caller goes through `name`, `summary`, `column_name` above
 pub const ryo_relations::domain::relations::service::ALL: &[Relation]  -- the same list as `all()`; one definition; its one outside reader is executor/src (1 file)
 # 2. Moves down to domain/table (the table listing owns the name; this crate imports it):
-pub enum ryo_relations::domain::relations::types::CellKind  -- `ryo_table::CellKind` [main] on the table listing
+pub enum ryo_relations::domain::relations::types::CellKind  -- `ryo_table::CellKind`  on the table listing
 pub struct ryo_relations::domain::relations::types::Bits(pub u64)  -- the same concept as `ryo_table::CellWord(pub u64)`; one word survives
 pub struct ryo_relations::domain::relations::types::Count(pub usize)  -- `ryo_table::Count`
 pub struct ryo_relations::domain::relations::types::KindBits(pub u16)  -- `ryo_tree::KindBits` (Made 28 Nov: a tree word, on domain/tree)
@@ -576,13 +576,13 @@ pub struct ryo_values::domain::descriptions::types::{LanguageName, RelationName,
 pub struct ryo_values::domain::hosted::types::{HostedRelation, HostedName, HostedColumn, ColumnLabel, HostName, HostColumn, HostColumnName} / enum HostKind / fn hosted::service::kind_of  -- `HostedRelation`, `HostRelationName`, `HostedColumn`, `HostColumnName`, `HostKind`, `host_cell_kind`; values' `HostRelation` (with rows), `HostRow`, `HostIdentity` are lint's
 pub struct ryo_sdk::domain::{language::types::LanguageName, relation::types::RelationName, host::types::{HostDeclaration, HostRelationName, HostColumn, HostColumnName}} / enum host::types::HostKind / struct resources::relation::describe::types::KindWord  -- the same, one definition each here; the SDK re-exports
 # 6. Owner, 28 Nov (no Option): replaced by a named answer, nothing lost:
-pub const ryo_relations::RelationsItem::EXTENT  -- in `FactForm::NodeTable(NodeExtent)`  [was: `pub const ryo_relations::RelationsItem::EXTENT: Option<ryo_relations::NodeExtent>`]
-pub const ryo_relations::RelationsItem::SIZE  -- in `FactForm::Filled { key, size }`  [was: `pub const ryo_relations::RelationsItem::SIZE: Option<ryo_relations::RelationSize>`]
-pub fn ryo_relations::node_extent  -- `fact_form` answers it: `NodeTable(extent)`  [was: `pub fn ryo_relations::node_extent(ryo_relations::Relation) -> Option<ryo_relations::NodeExtent>`]
-pub fn ryo_relations::relation_size  -- `fact_form` answers it: `Filled { size, .. }`  [was: `pub fn ryo_relations::relation_size(ryo_relations::Relation) -> Option<ryo_relations::RelationSize>`]
-pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`  [was: `pub fn ryo_relations::optional_capability(ryo_relations::Relation) -> Option<ryo_relations::OptionalCapability>`]
-pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`  [was: `pub fn ryo_relations::term_text(ryo_relations::Symbol) -> Option<ryo_table::NameText<'static>>`]
-pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`  [was: `pub fn ryo_relations::unknown_reason(ryo_relations::Symbol) -> Option<ryo_relations::UnknownReason>`]
+pub const ryo_relations::RelationsItem::EXTENT  -- in `FactForm::NodeTable(NodeExtent)`
+pub const ryo_relations::RelationsItem::SIZE  -- in `FactForm::Filled { key, size }`
+pub fn ryo_relations::node_extent  -- `fact_form` answers it: `NodeTable(extent)`
+pub fn ryo_relations::relation_size  -- `fact_form` answers it: `Filled { size, .. }`
+pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`
+pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`
+pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`
 # 7. DOMAIN 28 Nov (bead .107): no free function stays public; each of the 43 is a method of its concept's interface, same name and
 # argument order with `&self` first (domain-interfaces.md section 0). Five were `const fn`; their const forms are private in service.rs.
 pub fn ryo_relations::all  -- `ryo_relations::Catalog::all` on `CatalogService` (`src/catalog/interface.rs`)

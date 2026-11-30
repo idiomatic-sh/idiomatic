@@ -1,38 +1,32 @@
 # idiomatic-sh-ryo-<language>  library ryo_<language>   (one listing for the nine: css, go, html, json, markdown, python, rust, toml, typescript)
 #
-# The drafted public interface of the nine language crates, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5; this listing carries only the tag.
+# The public interface of the nine language crates, one public item per line, sorted within each group.
+# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5.
 # Types named from other sheets (never redefined here): ryo_language::{LanguageConnection, WalkUseCase, ProjectUseCase,
 # FileFacts, WalkError, FactAnswer, FixedNamesError} and ryo_language::contract::{Fixtures, ConfiguredFixture}
-# (outbound/language, the kit now on its listing); ryo_language::{Relation, Column}; ryo_language::{Count, CellKind} and
-# ryo_language::{FileTree, KindSet} (domain/tree, Made 28 Nov); ryo_language::Dictionary (a file's own words: a
-# `FrozenDictionary::layer` over the language's base, symbols decision 3 (B) restored by M13; `fixed` is place + 1 in those
-# words, `Connection::fixed`) [changed: RECONCILE 29 Nov (symbols' REVIEW 29 Nov item 5): was "the run's layer; symbols
-# decision 3, Made 28 Nov: one dictionary; no `FileWords`"].
+# (outbound/language); ryo_language::{Relation, Column}; ryo_language::{Count, CellKind} and ryo_language::{FileTree,
+# KindSet} (domain/tree); ryo_language::Dictionary (a file's own words: a `FrozenDictionary::layer` over the language's
+# base, symbols decision 3 (B); `fixed` is place + 1 in those words, `Connection::fixed`).
 # Paths name the DEFINING crate so the listings can be checked by machine; a language crate imports `ryo_language` alone
 # and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
-# section 4b; sheet decision 4 (a), taken). So IMPORTS is `language` (review B10).
-# STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner.
-# Adversarial review (28 Nov, adversarial-review.md): python's walk fixtures take the language's FixedIds (a walk
-# request cannot be made without them) and `walk_words` answers them; lines changed by it say "ADV" in their tag. The
-# fixtures and the restored benches also need ryo_language to re-export ryo_language::FrozenDictionary,
-# ryo_operators::ColumnSet and ryo_language::ColumnNumber, and the store to list the tree calls `ordinal_of`, `own_end`,
-# `kinds_present` (Needs other sheets). Also named: ryo_language::FixedIds (outbound/language) [RECONCILE 29 Nov: gone with M13; the fixtures take the per-file `Dictionary`].
+# section 4b; sheet decision 4). So IMPORTS is `language`.
+# Python's walk fixtures take the per-file `Dictionary` and `walk_words` answers it. The fixtures and the benches need
+# ryo_language to re-export ryo_language::FrozenDictionary, ryo_operators::ColumnSet and ryo_language::ColumnNumber, and
+# the store to list the tree calls `ordinal_of`, `own_end`, `kinds_present`.
 # A language implements ryo_language::inbound::use_cases::walk::interface::WalkUseCase (with Fillers, through ryo_language::fills!) and
 # ryo_language::inbound::use_cases::project::interface::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
-# TM 28 Nov (bead .104): the two contracts are named by their full paths (`ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`); every fixture line names its words through `ryo_language::` (a language depends on the language crate alone: V89), and no fixture keeps a bare primitive or tuple (owner: no exemption for fixtures): `FixtureText`/`FixtureRefusal`, `GrownSource`, `DeclaredKey`, `WalkWords`, `WalkedRows`, `SourcePath`/`ByteSlice`, `Count`, and rust's `Matched` an enum. Files: sheet section 5t.
-# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
-# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
-# (no bare primitive, no `Option`), each departure from the tip said in its tag.
+# The two contracts are named by their full paths; every fixture line names its words through `ryo_language::` (a language
+# depends on the language crate alone), and no fixture keeps a bare primitive or tuple: `FixtureText`/`FixtureRefusal`,
+# `GrownSource`, `DeclaredKey`, `WalkWords`, `WalkedRows`, `SourcePath`/`ByteSlice`, `Count`, and rust's `Matched` an
+# enum. Files: sheet section 5t.
+# Every enum lists its variants, taken from the code at 2a207464c; payloads are named (no bare primitive, no `Option`).
 
 # ---- 1. the product surface: what an edge links (15 items) ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# The public lines are in three sections. USE CASES is the contract the crate offers (its use-case or interface traits and
+# the request, report, error and value types they reach); PORTS is the contract it needs, declared here because this crate
+# uses it, or the domain contract it implements, with everything an implementer must build; FACTORIES is not a contract:
+# the wiring an edge calls. Everything else is private, listed under NO LONGER PUBLIC with `  -- SURFACE private:` and its
+# reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
 # none: this crate offers no use case of its own
@@ -41,20 +35,20 @@
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
-pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: the kit through the connection's construction: `link!(name, walk: .., project: .., instruments: instruments)`, its walk's `WalkPorts` holding a clone; was `linked()`]
-pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css; the project contract holds a clone too (manifest and context points)]
-pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as linked]
-pub mod ryo_python::settings  [main]
-pub mod ryo_python::settings::parser_settings  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub mod ryo_python::settings::parser_settings::value  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub struct ryo_python::settings::parser_settings::value::PythonParserSettings  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub mod ryo_python::settings::types  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub enum ryo_python::settings::types::PythonTargetVersion  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): build 139's derives (settings.rs:13); its `#[default]` is `Latest` (the indented variants below)]
+pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> ryo_language::LanguageConnection
+pub mod ryo_python::settings
+pub mod ryo_python::settings::parser_settings
+pub mod ryo_python::settings::parser_settings::value
+pub struct ryo_python::settings::parser_settings::value::PythonParserSettings
+pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self
+pub mod ryo_python::settings::types
+pub enum ryo_python::settings::types::PythonTargetVersion  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
     Py37
     Py38
     Py39
@@ -65,260 +59,257 @@ pub enum ryo_python::settings::types::PythonTargetVersion  [main]  [changed: REV
     Py314
     Py315
     Latest
-pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css; the project contract holds a clone (spread point)]
-pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection  [changed: PROFILING 29 Nov: as css]
-pub mod ryo_css::fixtures  [main]
-pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_css::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_go::fixtures  [main]
-pub fn ryo_go::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_go::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was `fixtures::contracts::parse() -> impl languages::Parse`]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_html::fixtures  [main]
-pub fn ryo_html::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_html::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_json::fixtures  [main]
-pub fn ryo_json::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_json::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_markdown::fixtures  [main]
-pub fn ryo_markdown::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_markdown::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_python::fixtures  [main]
-pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_python::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub fn ryo_python::fixtures::walk_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: PROFILING 29 Nov]
-pub mod ryo_rust::fixtures  [main]
-pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_rust::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_toml::fixtures  [main]
-pub fn ryo_toml::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_toml::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [new]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_typescript::fixtures  [main]
-pub fn ryo_typescript::fixtures::expected() -> ryo_language::contract::Fixtures  [changed: Fixtures is the conformance kit's, moved from the SDK's languages::contract]
-pub fn ryo_typescript::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_python::fixtures::contracts  [main]  [changed: REVIEW 29 Nov: A7: the module of the five manifest fixtures below, public at main and the tip (`pub mod contracts;`, fixtures.rs), was missing from the listing]
-pub fn ryo_python::fixtures::contracts::pep621<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: `impl languages::Project` is the language contract's trait, named directly]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub fn ryo_python::fixtures::contracts::pip<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub fn ryo_python::fixtures::contracts::pipenv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub fn ryo_python::fixtures::contracts::poetry<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub fn ryo_python::fixtures::contracts::uv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: as pep621]  [changed: RECHECK-SHARED 29 Nov: A7: the kit through the fixture, as the locked spec (profiling-beads/17-languages.md:67-69) and checks/dataflow_paths.py's probe call it; was `()`]
-pub mod ryo_rust::fixtures::contracts  [main]  [changed: REVIEW 29 Nov: A7: the module of `project()`, public at main and the tip, was missing from the listing]
-pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  [changed: PROFILING 29 Nov]
+pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub mod ryo_css::fixtures
+pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_css::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_go::fixtures
+pub fn ryo_go::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_go::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_html::fixtures
+pub fn ryo_html::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_html::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_json::fixtures
+pub fn ryo_json::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_json::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_markdown::fixtures
+pub fn ryo_markdown::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_markdown::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_python::fixtures
+pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_python::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub fn ryo_python::fixtures::walk_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_rust::fixtures
+pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_rust::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_toml::fixtures
+pub fn ryo_toml::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_toml::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_typescript::fixtures
+pub fn ryo_typescript::fixtures::expected() -> ryo_language::contract::Fixtures
+pub fn ryo_typescript::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_python::fixtures::contracts
+pub fn ryo_python::fixtures::contracts::pep621<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_python::fixtures::contracts::pip<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_python::fixtures::contracts::pipenv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_python::fixtures::contracts::poetry<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_python::fixtures::contracts::uv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub mod ryo_rust::fixtures::contracts
+pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
 
-# DATAFLOW 29 Nov (D13): each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
+# Each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
 #   `ryo_language::ManifestItem` and `ryo_language::declared::Manifest` (through `fills!` and `reads!`), and `ryo_language::ExpectedRow` (its fixtures).
-# PICKS 29 Nov (dataflow.md D14, accepted 29 Nov, owner: sure.): each language crate CALLS, privately, the language author library:
+# Each language crate CALLS, privately, the language author library:
 #   `ryo_language::domain::builders::interface::Builders`, `ryo_language::domain::decoded::interface::Decoded`, `ryo_language::domain::element_reads::interface::ElementReads`,
 #   `ryo_language::domain::expansion_marks::interface::ExpansionMarks`, `ryo_language::domain::files::interface::Files`, `ryo_language::domain::flow::interface::Flow`,
 #   `ryo_language::domain::keys::interface::Keys`, `ryo_language::domain::names::interface::Names`, `ryo_language::domain::notes::interface::Notes`,
 #   `ryo_language::domain::project_context::interface::ProjectContext`, `ryo_language::domain::shapes::interface::Shapes`, `ryo_language::domain::symbol_table::interface::SymbolTable`,
 #   `ryo_language::domain::targets::interface::Targets`, `ryo_language::domain::trees::interface::Trees`, and the tree's one-pass writer `ryo_tree::tree_write::interface::TreeWrite`.
-# RECONCILE 29 Nov (outbound/language REVIEW 29 Nov item 2): each language crate CALLS, privately, `ryo_language::domain::connection::interface::Connection`
+# Each language crate CALLS, privately, `ryo_language::domain::connection::interface::Connection`
 #   (all nine call `syntax_error_rows`, python `fixed`, every `fills!` expansion `filled`/`filled_keyed`), as `ConnectionService.syntax_error_rows(..)`,
 #   `.fixed(..)` with `use ryo_language::Connection`; `fixed_names::checked(..)` is `CheckedNames::try_from(..)`; the author library's services are made by `Default`.
 
-# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
-# [changed: RECHECK-SHARED 29 Nov: A7: a template line, not an item, written out as the nine `fixtures::walk<I>(I)` lines and the five python `fixtures::contracts::*<I>(I)` lines above; was: pub fn ryo_<language>::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase]
-# [changed: RECHECK-SHARED 29 Nov: A7: a template line, not an item, written out as the nine `fixtures::walk<I>(I)` lines and the five python `fixtures::contracts::*<I>(I)` lines above; was: pub fn ryo_python::fixtures::contracts::{pep621, pip, pipenv, poetry, uv}<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase]
 
 # NO LONGER PUBLIC
-pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [new]
-pub fn ryo_go::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: was `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_html::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [new]
-pub fn ryo_json::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [new]
-pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [new]
-pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_toml::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [new]
-pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: was the crate-root `walk()` (product surface) and, for python and rust, `fixtures::contracts::parse() -> impl languages::Parse`]
-pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: `impl languages::Project` is the language contract's trait, named directly]
-pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: as pep621]
-pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- RECHECK-SHARED 29 Nov: A7: replaced in place by the line that takes the kit; was tagged [changed: as pep621]
-pub fn ryo_css::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was `-> ryo::languages::Language` (the SDK's); made by ryo_language::link!(name, walk: .., project: ..), the `parse:` argument gone]
-pub fn ryo_go::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_html::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_json::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_python::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was `-> ryo::languages::Language`; the Ruff benchmark sets the target version through it]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub fn ryo_rust::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_toml::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: as css]
-pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: was the crate-root `walk_with_settings`]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/17); was tagged [changed: `impl languages::Project` named directly]
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [main]  [changed: REVIEW 29 Nov: D2: `settings.rs` held code beside `settings/`; the enum is `settings/types.rs`, the value `settings/parser_settings/value.rs` (moves.tsv); the Ruff benchmark names the new paths (Needs other crates, review.md)]
-pub mod ryo_python::fixtures::configuration  -- SURFACE private: a module of private items only  [main]  [changed: REVIEW 29 Nov: A5: the module was public (`pub mod configuration;`, fixtures.rs) and unlisted; its one item is private]
-pub mod ryo_python::fixtures::grown  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; every item in it is private]
-pub mod ryo_python::fixtures::table_laws  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; `broken_laws` is pub(crate) (below)]
-pub mod ryo_python::fixtures::walking  -- SURFACE private: a module of private items only  [perf]  [changed: REVIEW 29 Nov: A5: public at the tip and unlisted; every item in it is private]
-pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text (fixtures: owner, no exemption): was `select(&str) -> Result<_, String>`; changed: OWNER 28 Nov no Option: was `-> Result<Option<ConfiguredFixture>, String>`, `None` when the fixture declares no target-version; that case is the language's default settings (`Latest`, what `linked()` builds), so it answers `linked_with_settings(PythonParserSettings::default())` and every fixture gets a language; ConfiguredFixture is the conformance kit's, moved from the SDK]
-pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  -- SURFACE private: an inner constant: no public signature names it  [perf]
-pub enum ryo_python::fixtures::grown::GrownShape  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
+pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_go::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_html::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_json::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_toml::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_css::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_go::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_html::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_json::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_rust::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_toml::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
+pub mod ryo_python::fixtures::configuration  -- SURFACE private: a module of private items only
+pub mod ryo_python::fixtures::grown  -- SURFACE private: a module of private items only
+pub mod ryo_python::fixtures::table_laws  -- SURFACE private: a module of private items only
+pub mod ryo_python::fixtures::walking  -- SURFACE private: a module of private items only
+pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  -- SURFACE private: an inner constant: no public signature names it
+pub enum ryo_python::fixtures::grown::GrownShape  -- SURFACE private: named by no use-case, port or factory signature: an inner type
     Statements  -- SURFACE private: with its GrownShape
     Scopes  -- SURFACE private: with its GrownShape
     Expression  -- SURFACE private: with its GrownShape
     Names  -- SURFACE private: with its GrownShape
     Errors  -- SURFACE private: with its GrownShape
-pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text: was `-> String`; changed: `Count` is the table's]
-pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: `Count` is the table's]
-pub struct ryo_python::fixtures::grown::GrownSource(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-text: a grown Python source of one shape, what `grown_source` answers]
-pub fn ryo_python::fixtures::walking::column_kinds(ryo_language::Relation) -> &'static [ryo_language::CellKind]  -- SURFACE private: a helper: neither a use case, a port nor a factory  [perf]
-pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-tuples, no-bare-integers: was `Vec<(Column, usize, CellKind)>`; perf]
-pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-tuples: was `Result<(Dictionary, FixedIds), _>`; changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: also answers the language's FixedIds, its checked fixed names reserved in order in a fresh layer (`FrozenDictionary::default().layer()`), as today's `base_words` places them first]
-pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private: [RECONCILE 29 Nov:  (outbound/language REVIEW 29 Nov item 2; symbols item 5; M13): takes the reader's per-file `Dictionary` (a layer over the language's base), no `FixedIds` (gone: `fixed` is place + 1 in the file's own words, `Connection::fixed`)] a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text, no-bare-integers: was `&ryo_language::FixedIds, &str, &[u8],`; changed: `&mut NodeTable` becomes the tree (`ryo_language::FileTree`); ADV 28 Nov: `&FixedIds` for `WalkRequest.fixed`, without which no request can be made; the writer is `FileTree::writer(W::KIND_COUNT)`]
-pub fn ryo_python::fixtures::walking::walked_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: `&NodeTable` becomes the tree (`ryo_language::FileTree`)]
-pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-integers: was `-> usize`; changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_placements(&ryo_language::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: as walked_keys]
-pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_language::Relation, &mut ryo_language::Dictionary) -> ryo_python::fixtures::walking::WalkedRows  -- SURFACE private: a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-tuples: was `-> (Vec<Vec<ryo_python::fixtures::walking::Seen>>, ryo_language::FactAnswer)`; changed: FileWords becomes the run's Dictionary layer; ADV 28 Nov: asks `fill` with `Demand::Columns` of every catalog column (Demand has no `Whole`) into the kit's store, ryo_table's fixture `CountingStore` writer (`Tables::write`, its `TableFill`), the rows read back through the lent reader (`TableRead::cell`, `column`), decoded into `Seen` (the tip's `FilledColumns::default()`); a symbol cell's text read as bytes through `Lookup::text`] [changed: VERIFY 29 Nov: no-cell-copies has no fixture or test exemption (owner: "No, no exception"): was a collecting `TableFill`, a fixture holding the filled columns' cells]
-pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private: [RECONCILE 29 Nov: : as `walked`: the per-file `Dictionary`, no `FixedIds`] a helper: neither a use case, a port nor a factory  [changed: TM 28 Nov no-bare-text, no-bare-integers: was `&ryo_language::FixedIds, &str, &[u8],`; changed: OWNER 28 Nov no Option: was `Option<&[KindSet]>`, `None` writing the plain tree; `walked` is that case (`FileTree::writer`), so this call always takes the enclosing kind sets and writes `FileTree::structured_writer`; its only caller passing `None` was `walked`; as walked; `KindSet` moves with the tree to the store (its listing), reached through ryo_language's re-export; ADV 28 Nov: `&FixedIds` as walked; the writer is `FileTree::structured_writer`]
-pub struct ryo_python::fixtures::walking::ElementKey  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub struct ryo_python::fixtures::walking::Placement  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub enum ryo_python::fixtures::walking::Seen  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [perf]
-pub enum ryo_python::fixtures::walking::Seen::Element(ryo_python::fixtures::walking::ElementKey)  -- SURFACE private: with its Seen  [perf: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:28]
-pub enum ryo_python::fixtures::walking::Seen::Other(ryo_language::NodeId)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Other(u64)`, a node cell that names no element (a report's id): the relations' `NodeId`]
-pub enum ryo_python::fixtures::walking::Seen::Text(ryo_python::fixtures::walking::SeenText)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Text(String)`: named (`SeenText`)]
-pub enum ryo_python::fixtures::walking::Seen::Unknown(ryo_language::UnknownReason)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Unknown(u8)`, a reason's number: the relations' `UnknownReason`]
-pub enum ryo_python::fixtures::walking::Seen::NoText  -- SURFACE private: with its Seen  [perf]
-pub enum ryo_python::fixtures::walking::Seen::File  -- SURFACE private: with its Seen  [perf]
-pub enum ryo_python::fixtures::walking::Seen::Span(ryo_language::ByteSpan)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Span(Offset, Offset)`: the table's `ByteSpan`]
-pub enum ryo_python::fixtures::walking::Seen::Number(ryo_language::Integer)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Number(i64)`: the relations' `Integer`]
-pub enum ryo_python::fixtures::walking::Seen::Flag(ryo_language::Flag)  -- SURFACE private: with its Seen  [changed: ENUMS 28 Nov (bead .114): the tip's `Flag(bool)`: the relations' `Flag`]
-pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-tuples: one declared key column and its place among the relation's columns, was `(Column, usize, CellKind)`]
-pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }  -- SURFACE private: [RECONCILE 29 Nov: : `fixed` goes with `FixedIds` (M13)] named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-tuples: was `(Dictionary, FixedIds)`]
-pub struct ryo_python::fixtures::walking::WalkedRows { pub rows: Vec<Vec<ryo_python::fixtures::walking::Seen>>, pub answer: ryo_language::FactAnswer }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: TM 28 Nov no-bare-tuples: was `(Vec<Vec<Seen>>, FactAnswer)`]
-pub struct ryo_python::fixtures::walking::SeenText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [new: ENUMS 28 Nov (bead .114): what `Seen::Text` holds, the tip's `Text(String)` (no bare text)]
-pub mod ryo_css::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_css::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_css::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/css/src/cases.rs:7]
-pub enum ryo_css::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_css::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_css::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_css::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_css::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_css::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_css::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_css::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_css::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_go::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_go::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_go::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/go/src/cases.rs:7]
-pub enum ryo_go::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_go::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_go::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_go::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_go::cases::Selection::Matches  -- SURFACE private: with its Selection  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/go/src/cases.rs:20]
-pub enum ryo_go::cases::Selection::Differs  -- SURFACE private: with its Selection  [main]
-pub enum ryo_go::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_go::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_go::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_go::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_go::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_go::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_html::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_html::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_html::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/html/src/cases.rs:7]
-pub enum ryo_html::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_html::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_html::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_html::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_html::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_html::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_html::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_html::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_html::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_json::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_json::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_json::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/json/src/cases.rs:7]
-pub enum ryo_json::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_json::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_json::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_json::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_json::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_json::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_json::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_json::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_json::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_markdown::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_markdown::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_markdown::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/markdown/src/cases.rs:7]
-pub enum ryo_markdown::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_markdown::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_markdown::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_markdown::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_markdown::cases::Selection::Matches  -- SURFACE private: with its Selection  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/markdown/src/cases.rs:20]
-pub enum ryo_markdown::cases::Selection::Differs  -- SURFACE private: with its Selection  [main]
-pub enum ryo_markdown::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_markdown::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_markdown::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_markdown::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_markdown::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_markdown::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_python::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_python::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_python::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/python/src/cases.rs:7]
-pub enum ryo_python::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_python::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_python::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_python::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_python::cases::Selection::Matches  -- SURFACE private: with its Selection  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/python/src/cases.rs:20]
-pub enum ryo_python::cases::Selection::Differs  -- SURFACE private: with its Selection  [main]
-pub enum ryo_python::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_python::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_python::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_python::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_python::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_python::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_rust::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_rust::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_rust::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/rust/src/cases.rs:7]
-pub enum ryo_rust::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_rust::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_rust::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_rust::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_rust::cases::Selection::Matches  -- SURFACE private: with its Selection  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/rust/src/cases.rs:20]
-pub enum ryo_rust::cases::Selection::Differs  -- SURFACE private: with its Selection  [main]
-pub enum ryo_rust::cases::Matched  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [changed: TM 28 Nov no-bare-bool: was `Matched(pub bool)`; main]
-pub enum ryo_rust::cases::Matched::Matches  -- SURFACE private: with its Matched  [new: TM 28 Nov no-bare-bool: was `Matched(true)`]
-pub enum ryo_rust::cases::Matched::Misses  -- SURFACE private: with its Matched  [new: TM 28 Nov no-bare-bool: was `Matched(false)`]
-pub enum ryo_rust::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_rust::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_rust::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_rust::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_rust::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_rust::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_toml::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_toml::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_toml::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/toml/src/cases.rs:7]
-pub enum ryo_toml::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_toml::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_toml::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_toml::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_toml::cases::Selection::Matches  -- SURFACE private: with its Selection  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/toml/src/cases.rs:20]
-pub enum ryo_toml::cases::Selection::Differs  -- SURFACE private: with its Selection  [main]
-pub enum ryo_toml::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_toml::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_toml::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_toml::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_toml::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_toml::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-pub mod ryo_typescript::cases  -- SURFACE private: a module of private items only  [main]
-pub enum ryo_typescript::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_typescript::cases::Word::Succeeds  -- SURFACE private: with its Word  [main: ENUMS 28 Nov (bead .114): from 2a207464c:crates/ryo/languages/typescript/src/cases.rs:7]
-pub enum ryo_typescript::cases::Word::Refuses  -- SURFACE private: with its Word  [main]
-pub enum ryo_typescript::cases::Word::Fails  -- SURFACE private: with its Word  [main]
-pub enum ryo_typescript::cases::Word::Rejects  -- SURFACE private: with its Word  [main]
-pub enum ryo_typescript::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub enum ryo_typescript::cases::Expect::Value(V)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub enum ryo_typescript::cases::Expect::Error(E)  -- SURFACE private: with its Expect  [changed: STUB 28 Nov: an enum listed with no variant cannot use `V` and `E` (E0392); the case table's two answers, as the command line's `ryo_cli::cases::Expect` lists them (main, unchanged)]
-pub struct ryo_typescript::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub struct ryo_typescript::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [main]
-pub fn ryo_typescript::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory  [main]
-# Before 28 Nov (surface): items that left the public interface earlier.
+pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub struct ryo_python::fixtures::grown::GrownSource(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_python::fixtures::walking::column_kinds(ryo_language::Relation) -> &'static [ryo_language::CellKind]  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private:  a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_placements(&ryo_language::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_language::Relation, &mut ryo_language::Dictionary) -> ryo_python::fixtures::walking::WalkedRows  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private:  a helper: neither a use case, a port nor a factory
+pub struct ryo_python::fixtures::walking::ElementKey  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::Placement  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::fixtures::walking::Seen  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::fixtures::walking::Seen::Element(ryo_python::fixtures::walking::ElementKey)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Other(ryo_language::NodeId)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Text(ryo_python::fixtures::walking::SeenText)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Unknown(ryo_language::UnknownReason)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::NoText  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::File  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Span(ryo_language::ByteSpan)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Number(ryo_language::Integer)  -- SURFACE private: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Flag(ryo_language::Flag)  -- SURFACE private: with its Seen
+pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }  -- SURFACE private:  named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::WalkedRows { pub rows: Vec<Vec<ryo_python::fixtures::walking::Seen>>, pub answer: ryo_language::FactAnswer }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::SeenText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub mod ryo_css::cases  -- SURFACE private: a module of private items only
+pub enum ryo_css::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_css::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_css::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_css::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_css::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_css::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_css::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_css::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_css::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_css::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_css::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_go::cases  -- SURFACE private: a module of private items only
+pub enum ryo_go::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_go::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_go::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_go::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_go::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Selection::Matches  -- SURFACE private: with its Selection
+pub enum ryo_go::cases::Selection::Differs  -- SURFACE private: with its Selection
+pub enum ryo_go::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_go::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_go::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_go::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_go::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_html::cases  -- SURFACE private: a module of private items only
+pub enum ryo_html::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_html::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_html::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_html::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_html::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_html::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_html::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_html::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_html::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_html::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_html::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_json::cases  -- SURFACE private: a module of private items only
+pub enum ryo_json::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_json::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_json::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_json::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_json::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_json::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_json::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_json::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_json::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_json::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_json::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_markdown::cases  -- SURFACE private: a module of private items only
+pub enum ryo_markdown::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_markdown::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_markdown::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_markdown::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_markdown::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Selection::Matches  -- SURFACE private: with its Selection
+pub enum ryo_markdown::cases::Selection::Differs  -- SURFACE private: with its Selection
+pub enum ryo_markdown::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_markdown::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_markdown::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_markdown::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_markdown::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_python::cases  -- SURFACE private: a module of private items only
+pub enum ryo_python::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_python::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_python::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_python::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_python::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Selection::Matches  -- SURFACE private: with its Selection
+pub enum ryo_python::cases::Selection::Differs  -- SURFACE private: with its Selection
+pub enum ryo_python::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_python::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_python::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_python::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_rust::cases  -- SURFACE private: a module of private items only
+pub enum ryo_rust::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_rust::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_rust::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_rust::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_rust::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Selection::Matches  -- SURFACE private: with its Selection
+pub enum ryo_rust::cases::Selection::Differs  -- SURFACE private: with its Selection
+pub enum ryo_rust::cases::Matched  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Matched::Matches  -- SURFACE private: with its Matched
+pub enum ryo_rust::cases::Matched::Misses  -- SURFACE private: with its Matched
+pub enum ryo_rust::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_rust::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_rust::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_rust::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_rust::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_toml::cases  -- SURFACE private: a module of private items only
+pub enum ryo_toml::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_toml::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_toml::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_toml::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_toml::cases::Selection  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Selection::Matches  -- SURFACE private: with its Selection
+pub enum ryo_toml::cases::Selection::Differs  -- SURFACE private: with its Selection
+pub enum ryo_toml::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_toml::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_toml::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_toml::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_toml::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub mod ryo_typescript::cases  -- SURFACE private: a module of private items only
+pub enum ryo_typescript::cases::Word  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_typescript::cases::Word::Succeeds  -- SURFACE private: with its Word
+pub enum ryo_typescript::cases::Word::Refuses  -- SURFACE private: with its Word
+pub enum ryo_typescript::cases::Word::Fails  -- SURFACE private: with its Word
+pub enum ryo_typescript::cases::Word::Rejects  -- SURFACE private: with its Word
+pub enum ryo_typescript::cases::Expect<V, E>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_typescript::cases::Expect::Value(V)  -- SURFACE private: with its Expect
+pub enum ryo_typescript::cases::Expect::Error(E)  -- SURFACE private: with its Expect
+pub struct ryo_typescript::cases::CaseName(pub &'static str)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub struct ryo_typescript::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_typescript::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- SURFACE private: a helper: neither a use case, a port nor a factory
+# Items that left the public interface, with where each went.
 pub fn ryo_python::walk() -> impl ryo::languages::Walk  -- to `ryo_python::fixtures::walk()` (test support); its one caller is the python fillers bench, which no Cargo target builds at the tip
 pub fn ryo_python::walk_with_settings(PythonParserSettings) -> impl ryo::languages::Walk  -- to `ryo_python::fixtures::walk_with_settings()`
 pub fn ryo_typescript::walk() -> impl ryo::languages::Walk  -- to `ryo_typescript::fixtures::walk()`; doctest callers only

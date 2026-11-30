@@ -32,94 +32,94 @@
 
 
 # USE CASES
-pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync  [new: PROFILING 29 Nov: the kit every measuring service takes through `new`, generic, never dyn; CROSSED per point (per call, request, file, job or step; never per cell, row, element or token)]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub type ryo_measure::instruments::interface::Instruments::Start  [new: PROFILING 29 Nov: what `enter` hands `leave`]  [changed: SIMPLER 29 Nov: owner "simplify it"]: `Unmeasured` for `InstrumentsOff`
-pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start  [new: PROFILING 29 Nov: drives every tool at once: hardware, samples, instructions, heap, trace, counts, allocations, run counters, then clock last, so no tool times another's cost; CROSSED per point]
-pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov: the reverse order; CROSSED per point]
-pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov: forwards to the counts tool (a refusal, a found or missing kept record); CROSSED per point]
-pub struct ryo_measure::instruments::types::PointName(pub &'static str)  [new: PROFILING 29 Nov: a stable dotted name, `<crate>.<concept>.<phase>` ("lint.lint.load"); each crate maps its own `<Crate>Point` enum into it with `From`; never a language or rule name]
-impl core::clone::Clone for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-impl core::hash::Hash for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::RowsIn(pub u64)  [new: PROFILING 29 Nov: rows a point consumed; `RowsIn(0)` where the crate makes no rows]
-impl core::clone::Clone for ryo_measure::instruments::types::RowsIn  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::instruments::types::RowsIn  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instruments::types::RowsIn  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsIn  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::RowsIn  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::RowsOut(pub u64)  [new: PROFILING 29 Nov: rows a point made]
-impl core::clone::Clone for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::RowsOut  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str)  [new: PROFILING 29 Nov: a counted answer ("refused", "found", "missing")]  [changed: RECHECK-SHARED 29 Nov: N34: a crate names its `OutcomeName` values as `pub(crate) const` items of the concept's `constants.rs` beside its `<Crate>Point` (`types.rs`), each counted with `outcome(point, OUTCOME)`; never a literal at a call site, as `PointName(` is written only in types.rs]
-impl core::clone::Clone for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::OutcomeName  [new: PROFILING 29 Nov]
-pub struct ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov: the zero-sized start of every Off tool]
-impl core::clone::Clone for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::marker::Copy for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::instruments::types::Unmeasured  [new: PROFILING 29 Nov]
+pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync
+pub type ryo_measure::instruments::interface::Instruments::Start
+pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start
+pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
+pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)
+pub struct ryo_measure::instruments::types::PointName(pub &'static str)
+impl core::clone::Clone for ryo_measure::instruments::types::PointName
+impl core::marker::Copy for ryo_measure::instruments::types::PointName
+impl core::fmt::Debug for ryo_measure::instruments::types::PointName
+impl core::cmp::PartialEq for ryo_measure::instruments::types::PointName
+impl core::cmp::Eq for ryo_measure::instruments::types::PointName
+impl core::hash::Hash for ryo_measure::instruments::types::PointName
+pub struct ryo_measure::instruments::types::RowsIn(pub u64)
+impl core::clone::Clone for ryo_measure::instruments::types::RowsIn
+impl core::marker::Copy for ryo_measure::instruments::types::RowsIn
+impl core::fmt::Debug for ryo_measure::instruments::types::RowsIn
+impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsIn
+impl core::cmp::Eq for ryo_measure::instruments::types::RowsIn
+pub struct ryo_measure::instruments::types::RowsOut(pub u64)
+impl core::clone::Clone for ryo_measure::instruments::types::RowsOut
+impl core::marker::Copy for ryo_measure::instruments::types::RowsOut
+impl core::fmt::Debug for ryo_measure::instruments::types::RowsOut
+impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsOut
+impl core::cmp::Eq for ryo_measure::instruments::types::RowsOut
+pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str)
+impl core::clone::Clone for ryo_measure::instruments::types::OutcomeName
+impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName
+impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName
+impl core::cmp::PartialEq for ryo_measure::instruments::types::OutcomeName
+impl core::cmp::Eq for ryo_measure::instruments::types::OutcomeName
+pub struct ryo_measure::instruments::types::Unmeasured
+impl core::clone::Clone for ryo_measure::instruments::types::Unmeasured
+impl core::marker::Copy for ryo_measure::instruments::types::Unmeasured
+impl core::fmt::Debug for ryo_measure::instruments::types::Unmeasured
+impl core::cmp::PartialEq for ryo_measure::instruments::types::Unmeasured
+impl core::cmp::Eq for ryo_measure::instruments::types::Unmeasured
 
 # FACTORIES (not a contract)
-pub struct ryo_measure::instruments::service::InstrumentsOff  [new: SIMPLER 29 Nov: zero-sized; `Start = Unmeasured`; `enter`, `leave`, `outcome` are empty `#[inline]` fns; the default every composition passes (the product, every gate image, `Linter::new`, the `ryo` binary)]  [derives: Clone, Copy, Debug, Default]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self  [new: SIMPLER 29 Nov: the one factory]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsOff  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub type ryo_measure::instruments::service::InstrumentsOff::Start = ryo_measure::instruments::types::Unmeasured  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
+pub struct ryo_measure::instruments::service::InstrumentsOff  [derives: Clone, Copy, Debug, Default]
+pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsOff
+pub type ryo_measure::instruments::service::InstrumentsOff::Start = ryo_measure::instruments::types::Unmeasured
 # the counting allocator (in the crate proper, std only; RECHECK-SHARED 29 Nov: O3)
-pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> { .. }  [new: PROFILING 29 Nov: settlement 4: the one counting global allocator: every engine crate's allocation test (PATTERN.md section 8 layer 4, a dev-dependency) and the `*_metered` images (their `#[global_allocator]`); std only]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-pub fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::counts(&self) -> ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov: the calling thread's calls and bytes so far]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-unsafe impl<A: core::alloc::GlobalAlloc> core::alloc::GlobalAlloc for ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>  [new: PROFILING 29 Nov: the crate's only `unsafe`: the language requires `GlobalAlloc` to be an unsafe trait; alloc and dealloc forwarded to `A`]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-pub const fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::new(A) -> Self where A: core::marker::Copy  [new: PROFILING 29 Nov: const, for a `#[global_allocator]` static over `std::alloc::System` (Copy)]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-pub struct ryo_measure::allocations::types::AllocationCounts { pub calls: ryo_measure::allocations::types::AllocationCalls, pub bytes: ryo_measure::allocations::types::AllocationBytes }  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCounts  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-pub struct ryo_measure::allocations::types::AllocationCalls(pub u64)  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCalls  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-pub struct ryo_measure::allocations::types::AllocationBytes(pub u64)  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov: derived]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationBytes  [new: PROFILING 29 Nov]  [changed: RECHECK-SHARED 29 Nov: O3: in the crate proper (`allocations/counting_allocator/value.rs`, its counts in `allocations/types.rs`), not under `fixtures`; was `ryo_measure::fixtures::allocation::..`]
+pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> { .. }
+pub fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::counts(&self) -> ryo_measure::allocations::types::AllocationCounts
+unsafe impl<A: core::alloc::GlobalAlloc> core::alloc::GlobalAlloc for ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>
+pub const fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::new(A) -> Self where A: core::marker::Copy
+pub struct ryo_measure::allocations::types::AllocationCounts { pub calls: ryo_measure::allocations::types::AllocationCalls, pub bytes: ryo_measure::allocations::types::AllocationBytes }
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationCounts
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationCounts
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCounts
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCounts
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCounts
+pub struct ryo_measure::allocations::types::AllocationCalls(pub u64)
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationCalls
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationCalls
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCalls
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCalls
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCalls
+pub struct ryo_measure::allocations::types::AllocationBytes(pub u64)
+impl core::clone::Clone for ryo_measure::allocations::types::AllocationBytes
+impl core::marker::Copy for ryo_measure::allocations::types::AllocationBytes
+impl core::fmt::Debug for ryo_measure::allocations::types::AllocationBytes
+impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationBytes
+impl core::cmp::Eq for ryo_measure::allocations::types::AllocationBytes
 # fixtures (feature "fixtures", test-only-features; never in a release image)
-pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments { .. }  [new: SIMPLER 29 Nov: was `RecordingCounts` inside `RecordingKit`: an `Instruments` that records every enter, leave (with rows) and outcome in order, behind a shared handle; std only]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::events(&self) -> ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: SIMPLER 29 Nov: was `RecordingCounts::events`]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_instruments::types::EnterCount  [new: SIMPLER 29 Nov: was `RecordingCounts::enters`: how many times a point was entered]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-impl ryo_measure::instruments::interface::Instruments for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub type ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::Start = ryo_measure::instruments::types::PointName  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-impl core::clone::Clone for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov: a handle (`Arc<Mutex<..>>` inside)]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments  [new: SIMPLER 29 Nov]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub struct ryo_measure::fixtures::recording_instruments::types::RecordedEvents(pub Vec<ryo_measure::fixtures::recording_instruments::types::RecordedEvent>)  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)  [new: PROFILING 29 Nov]
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov: derived (Debug, PartialEq, Eq)]
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent  [new: PROFILING 29 Nov]
-pub struct ryo_measure::fixtures::recording_instruments::types::EnterCount(pub u64)  [new: PROFILING 29 Nov]  [derives: Clone, Copy, Debug, PartialEq, Eq]  [changed: SIMPLER 29 Nov: owner "simplify it"]: was under `recording_counts`
-pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  [new: PROFILING 29 Nov: every listed point entered at least once, every enter left, nested in order]  [changed: SIMPLER 29 Nov: owner "simplify it"]
-pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  [new: PROFILING 29 Nov: the cases every adapter runs]  [changed: SIMPLER 29 Nov: owner "simplify it"]: enter and leave balanced over nested and threaded points, no panic, outcome accepted at any point; the METER rows an adapter prints are `ryo_profile`'s own tests (the trait has no `lines`)
+pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments { .. }
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::events(&self) -> ryo_measure::fixtures::recording_instruments::types::RecordedEvents
+pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_instruments::types::EnterCount
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
+pub type ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::Start = ryo_measure::instruments::types::PointName
+impl core::clone::Clone for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
+pub struct ryo_measure::fixtures::recording_instruments::types::RecordedEvents(pub Vec<ryo_measure::fixtures::recording_instruments::types::RecordedEvent>)
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
+impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
+impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
+pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)
+impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
+impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
+impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
+pub struct ryo_measure::fixtures::recording_instruments::types::EnterCount(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])
+pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)
 
 # NO LONGER PUBLIC
 # [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]: removed, each line below (the per-tool design of PROFILING 29 Nov, superseded):

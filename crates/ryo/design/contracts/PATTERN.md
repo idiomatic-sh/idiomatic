@@ -1,47 +1,197 @@
-# One pattern for every crate
+# One pattern for every crate: Technical Requirements
 
-STATUS: drafted 28 Nov 2026, bead ryo-fmx3.1.13.23.4.107 phase A; not reviewed. Owner, 28 Nov: "i want us to have a pattern
-everywhere"; "file names are design primitives"; "sitting the logic behind an interface (trait) IS a good idea".
-Applied per crate in `domain-interfaces.md`; the spec that enforces it is drafted in `tm-entries.md` section 5.
-DI 28 Nov (bead ryo-fmx3.1.13.23.4.114): rule 3 is the injection rule (section 7), taken from di-prototype.md section 6.
-NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): section 8, hot data stays in the store, and the five layers that enforce it.
-PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166): section 9, every service takes the injected instruments kit, and every part worth swapping is injected. [changed: PROFILING 29 Nov: section 9 added]
+## 0. Beads
 
-## 1. The rule in four lines
-1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
-2. Every file is named by its **primitive** (the table below). Concepts, values and items are **directories**; no file carries a concept's name except Rust's module file `<dir>.rs` beside its directory, which holds only `mod` lines.
-3. **Dependencies are injected at construction** (section 7; DI 28 Nov). A service takes its long-lived collaborators in `new` and holds each as a generic parameter bounded by its interface (A); once it holds another crate's service or more than three collaborators, one environment trait `E: <Name>Env` names them (B); `dyn` only at a boundary crossed once per call or per file (C). Per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's scratch. A method takes only the entity it acts on, plus what its caller lends it within that one call (section 7, "lent within one call, never kept"; PICKS 29 Nov, pick 1); only edges name concrete types; tests inject a fixture of the same interface.
-4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports and adapters (nu-hex), because they touch the outside.
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.107 | One pattern of design primitives for every crate | closed |
+| ryo-fmx3.1.13.23.4.114 | The injection rule applied to execute, project, screen, lint and the operators' run inputs | closed |
+| ryo-fmx3.1.13.23.4.116 | Hot data never copied outside the store, enforced | closed |
+| ryo-fmx3.1.13.23.4.166 | Every crate measurable by every tool (review checklist section N) | open |
+| ryo-fmx3.1.13.23.4.171.3 | This page in the spec template | open |
 
-## 2. The primitives (files)
-| file | DDD name | may hold | real example (path under `crates/domain/`) |
+## 1. Purpose
+
+Every Ryo crate is built to one pattern, so any crate reads like any other and any part can be rewritten or swapped
+quickly. This page states that pattern: how logic is cut into concepts, how files and directories are named, how
+dependencies are injected, how hot data stays in the store, and how every service is measured. `domain-interfaces.md`
+applies it crate by crate; Tastemaker enforces it (`tm-entries.md` section 5).
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| File and directory layout, interface shape, dependency injection, the no-copy rule, measurement seams | What each crate does (its `spec.md`); which mechanisms each crate moves (`mechanisms.md`) |
+
+## 3. Definitions
+
+| Term | Meaning |
+|---|---|
+| Concept | A directory holding one interface (`interface.rs`) and its implementation (`service.rs`). |
+| Primitive | A file role from 6.2; every file is named by its primitive. |
+| Contract concept | A concept whose interface another crate implements; it has no `service.rs`. |
+| Edge | The SDK or the command line: the only code that names concrete types and composes services. |
+| Crossing | One call across an interface; counted per set, file, step, request or cell. |
+| Static dispatch | A call through a generic type parameter, resolved and inlined at compile time (as opposed to `dyn`). |
+| Worker scratch | The per-thread state a worker opens: its store and its dictionary layer. |
+| Lend | Pass a `&mut` borrow to a callee for one call; the callee never keeps it. |
+| `Instruments` | The one measuring trait in `ryo_measure`; `InstrumentsOff` is its no-op implementation. |
+| Build 139 | The reference build of today's engine, commit `2a207464c`. |
+| nu-hex | The hexagonal layout (inbound, application, outbound) used by every non-domain crate. |
+
+## 4. Context
+
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| `interface.rs` | the concept's contract (a domain service's interface; in hex terms an in-process port) | exactly one `pub trait`, named the UpperCamelCase of its directory, a plain noun or verb (no `UseCase`, `Port`, `Item`, `Interface` suffix); its handles (traits its associated types, supertraits or method bounds name); no default bodies, no free function | `idiomatic-sh-ryo-symbols/src/intern/interface.rs`: `pub trait Intern: Lookup { fn intern(&mut self, text: TextBytes<'_>) -> TextId; fn reserve(&mut self, text: TextBytes<'_>) -> TextId; }` |
-| `service.rs` | domain service (the implementation) | the `impl <Interface> for X` blocks, X being the concept's `<Dir>Service` struct (declared here; stateless, or holding its collaborators as generic type parameters) or a value of the concept; private free functions; the `macro_rules!` that expand the concept's collection; the one `<Dir>Env` trait of form B (section 7; SURFACE 28 Nov, tm-entries.md 5d). No I/O, no `pub fn` outside an impl, no other trait, no enum | `idiomatic-sh-ryo-ryoql/src/syntax/service.rs`: `pub struct SyntaxService;` and `impl Syntax for SyntaxService` (the winnow grammar) |
-| `types.rs` | plain data (the published language of the concept) | structs with public fields, enums, newtypes; derives and trait impls (`From`, `Display`); no inherent `impl`, no `Option`, no bare `bool`/integer/`str`/tuple | `idiomatic-sh-ryo-table/src/tables/types.rs`: `pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }` |
-| `value.rs` | value object, or aggregate root when it guards invariants over parts it owns | one struct with private fields and its inherent methods: its own behaviour and its checked construction (`TryFrom`, `try_new`); it lives in a value directory `<concept>/<value>/value.rs` | `idiomatic-sh-ryo-symbols/src/intern/dictionary/value.rs`: `pub struct Dictionary { .. }` with `base`, `clear`, `freeze` |
-| `constants.rs` | named constants | `pub const` items with typed values; no literal sits in code | `idiomatic-sh-ryo-tree/src/tree_read/constants.rs`: `pub const KIND_LIMIT: Count = Count(1024);` |
-| `errors.rs` | the concept's failure | exactly one enum `<Name>Error` and its `Display`/`From` impls; a value directory may have one for its checked construction | `idiomatic-sh-ryo-table/src/tables/errors.rs`: `pub enum TableError { NoSuchColumn { name: ColumnName } }` |
-| `item.rs` | one member of a collection (a strategy: one of N implementations of one shape) | the item's struct and its `impl <Collection>Item for` it (or the trait of another crate the collection names) | `idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child/item.rs`: `impl RelationsItem for SyntaxChild` |
-| `<dir>.rs` | Rust's module declaration | only `mod`/`pub mod` lines and the `cfg` on them | `idiomatic-sh-ryo-symbols/src/intern.rs`: `pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;` |
+| None: this page is a rule, not a crate. | None. | Every crate's `spec.md`, `brief.md` and review | n/a |
 
-Companions, not primitives: `<primitive>_test.rs` beside the file it proves (`service_test.rs`, `value_test.rs`, `item_test.rs`);
-`fixtures.rs` and `fixtures/` (under the `fixtures` feature): a fixture implementing the concept's interface, and for a
-contract `fixtures/contract.rs`, the cases every implementer runs. `src/lib.rs` holds the concept `mod` lines and the flat
-`pub use` of what the listing names. DDD's other two blocks: a **factory** is a value's checked construction or a service's
-`new`; a **repository** is an outbound port, so it never appears in a domain crate.
+## 5. Contract
 
-## 3. Directories
-- **Concept** `src/<concept>/` (snake_case noun or verb; the interface's name in snake_case): `interface.rs` + `service.rs`
-  required; `types.rs`, `constants.rs`, `errors.rs`, values, `collections.rs` + `collections/` optional.
-- **Contract concept**: a concept whose interface another crate implements (the store implements `ryo_table::Tables`; a
-  language implements `ryo_relations::RowWriter`). `interface.rs` + `fixtures/contract.rs`; no `service.rs`.
-- **Value** `src/<concept>/<value>/`: `value.rs` + `value_test.rs`, optional `errors.rs`; its module file `<value>.rs` beside it.
-- **Collection** `src/<concept>/collections/<collection>/`: `interface.rs` with `<Collection>Item` (absent when the items
-  implement another crate's trait), optional `types.rs`, `errors.rs`, `fixtures/contract.rs`; one item directory each.
-- **Item** `.../collections/<collection>/<item>/`: `item.rs` + `item_test.rs`, optional `constants.rs`.
-- **Never** in a domain crate: `inbound/`, `outbound/`, `application/`, `adapters/`, `use_cases/`, `domain/`, `factory.rs`,
-  `use_case.rs`, `adapter.rs`, `schemas.rs`, and no catch-all name (`common`, `utils`, `shared`, `helpers`).
+### 5.1 Use cases (what the crate offers)
+
+None: the pattern offers no calls. It fixes the shape of every crate's use cases (6.1, 6.7).
+
+### 5.2 Ports (what the crate needs or implements)
+
+The one port every measurable service takes, and its tool adapters:
+
+```rust
+// ryo_measure (domain/measure)
+pub trait Instruments: Clone + Send + Sync {
+    type Start;                                            // Unmeasured for InstrumentsOff
+    fn enter(&self, point: PointName) -> Self::Start;
+    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
+    fn outcome(&self, point: PointName, outcome: OutcomeName);
+}
+pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+pub struct RowsIn(pub u64);
+pub struct RowsOut(pub u64);
+pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
+// InstrumentsOff: every tool off; compiles away.
+
+// ryo_profile (outbound/profile): one adapter per tool, built by a factory
+pub trait InstrumentsPort: ryo_measure::Instruments { fn lines(&self) -> MeterLines; }
+pub fn clock() -> impl InstrumentsPort;          // also allocations, counts, trace, instructions,
+pub fn on() -> impl InstrumentsPort;             // samples, heap_snapshot, hardware, run_counters
+```
+
+### 5.3 Factories (how an edge builds it)
+
+```rust
+// Form A: up to three collaborators, each a type parameter bounded by its interface
+impl<S: Syntax, I: Instruments> ParseService<S, I> { pub fn new(syntax: S, instruments: I) -> Self; }
+
+// Form B: one environment trait names the collaborators; the edge names one marker type
+pub trait ScanEnv: Send + Sync {
+    type Stores: ryo_table::StoreFactory;
+    type Screen;
+    type Run;
+}
+pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
+
+// Form C: dyn at a boundary crossed once per call or per file
+// Arc<dyn SchedulerPort>, Arc<dyn LanguagePort>, &mut dyn TableFill
+```
+
+### 5.4 Key types
+
+```rust
+pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+pub struct RowsIn(pub u64);
+pub struct RowsOut(pub u64);
+pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
+```
+
+## 6. Requirements
+
+Other pages cite "PATTERN.md section N" and "PATTERN.md rule N": section N is subsection 6.N below, and rule N is rule N
+of 6.1.
+
+### 6.1 The rule in four lines
+
+1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
+2. Every file is named by its **primitive** (6.2). Concepts, values and items are **directories**; no file carries a
+   concept's name except Rust's module file `<dir>.rs` beside its directory, which holds only `mod` lines.
+3. **Dependencies are injected at construction** (6.7). A service takes its long-lived collaborators in `new`; per-worker
+   state is made from an injected factory; a method takes only the entity it acts on plus what its caller lends it for
+   that one call; only edges name concrete types; tests inject a fixture of the same interface.
+4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports
+   and adapters (nu-hex), because they touch the outside.
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-PAT-1 | Every file MUST be a primitive or a companion of 6.2. | `python3 checks/check-files.py` (review check D2) |
+| REQ-PAT-2 | A library crate MUST NOT name a concrete collaborator, expose a store getter or take a store argument; dependencies MUST go in at `new`. | `python3 checks/check-di.py` (review check C2) |
+| REQ-PAT-3 | A domain crate MUST NOT contain inbound, outbound, application or adapter directories. | Tastemaker `idiomatic.arch/domain@0.1.0` |
+
+### 6.2 The primitives (files)
+
+| File | DDD name | May hold | Example (path under `crates/domain/`) |
+|---|---|---|---|
+| `interface.rs` | The concept's contract (in hex terms, an in-process port) | Exactly one `pub trait`, named the UpperCamelCase of its directory, a plain noun or verb (no `UseCase`, `Port`, `Item`, `Interface` suffix); the traits its associated types, supertraits or bounds name; no default bodies, no free function | `idiomatic-sh-ryo-symbols/src/intern/interface.rs` |
+| `service.rs` | Domain service (the implementation) | The `impl <Interface> for X` blocks, X being the concept's `<Dir>Service` struct (stateless, or holding collaborators as type parameters) or a value of the concept; private free functions; the `macro_rules!` that expand the concept's collection; the one `<Dir>Env` trait of form B (6.7). No I/O, no `pub fn` outside an impl, no other trait, no enum | `idiomatic-sh-ryo-ryoql/src/syntax/service.rs` (the winnow grammar) |
+| `types.rs` | Plain data | Structs with public fields, enums, newtypes; derives and trait impls (`From`, `Display`); no inherent `impl`, no `Option`, no bare `bool` / integer / `str` / tuple | `idiomatic-sh-ryo-table/src/tables/types.rs` |
+| `value.rs` | Value object, or aggregate root when it guards invariants over parts it owns | One struct with private fields and its inherent methods (its behaviour and checked construction: `TryFrom`, `try_new`), in `<concept>/<value>/value.rs` | `idiomatic-sh-ryo-symbols/src/intern/dictionary/value.rs` |
+| `constants.rs` | Named constants | `pub const` items with typed values; no literal sits in code | `idiomatic-sh-ryo-tree/src/tree_read/constants.rs` |
+| `errors.rs` | The concept's failure | Exactly one enum `<Name>Error` and its `Display` / `From` impls; a value directory may have one for its checked construction | `idiomatic-sh-ryo-table/src/tables/errors.rs` |
+| `item.rs` | One member of a collection (one of N implementations of one shape) | The item's struct and its `impl <Collection>Item for` it (or the trait of another crate the collection names) | `idiomatic-sh-ryo-relations/src/catalog/collections/relations/syntax_child/item.rs` |
+| `<dir>.rs` | Rust's module declaration | Only `mod` / `pub mod` lines and the `cfg` on them | `idiomatic-sh-ryo-symbols/src/intern.rs` |
+
+```rust
+// interface.rs: one trait, named after its directory, no default bodies
+pub trait Intern: Lookup {
+    fn intern(&mut self, text: TextBytes<'_>) -> TextId;
+    fn reserve(&mut self, text: TextBytes<'_>) -> TextId;
+}
+
+// service.rs
+pub struct SyntaxService;
+impl Syntax for SyntaxService { /* the winnow grammar */ }
+
+// types.rs: public fields, no Option, no bare primitive
+pub struct ShapeColumn { pub name: ColumnName, pub kind: CellKind }
+
+// value.rs: private fields, checked construction
+pub struct Dictionary { /* .. */ }   // with base, clear, freeze
+
+// constants.rs
+pub const KIND_LIMIT: Count = Count(1024);
+
+// errors.rs
+pub enum TableError { NoSuchColumn { name: ColumnName } }
+
+// item.rs
+impl RelationsItem for SyntaxChild { /* .. */ }
+
+// intern.rs (module file)
+pub mod interface; pub mod service; pub mod dictionary;
+#[cfg(test)] mod service_test;
+```
+
+Companions, not primitives:
+
+| Companion | Holds |
+|---|---|
+| `<primitive>_test.rs` | The tests of the file beside it (`service_test.rs`, `value_test.rs`, `item_test.rs`) |
+| `fixtures.rs`, `fixtures/` | Under the `fixtures` feature: a fixture implementing the concept's interface |
+| `fixtures/contract.rs` | For a contract concept: the cases every implementer runs |
+| `src/lib.rs` | The concept `mod` lines and the flat `pub use` of what the listing names |
+
+DDD's other two building blocks: a **factory** is a value's checked construction or a service's `new`; a **repository**
+is an outbound port, so it never appears in a domain crate.
+
+### 6.3 Directories
+
+| Directory | Path | Required files | Optional |
+|---|---|---|---|
+| Concept | `src/<concept>/` (snake_case noun or verb; the interface's name in snake_case) | `interface.rs`, `service.rs` | `types.rs`, `constants.rs`, `errors.rs`, values, `collections.rs` + `collections/` |
+| Contract concept | as a concept (the store implements `ryo_table::Tables`; a language implements `ryo_relations::RowWriter`) | `interface.rs`, `fixtures/contract.rs`; no `service.rs` | as a concept |
+| Value | `src/<concept>/<value>/`, with module file `<value>.rs` beside it | `value.rs`, `value_test.rs` | `errors.rs` |
+| Collection | `src/<concept>/collections/<collection>/` | `interface.rs` with `<Collection>Item` (absent when the items implement another crate's trait); one item directory each | `types.rs`, `errors.rs`, `fixtures/contract.rs` |
+| Item | `.../collections/<collection>/<item>/` | `item.rs`, `item_test.rs` | `constants.rs` |
+
+Never in a domain crate: `inbound/`, `outbound/`, `application/`, `adapters/`, `use_cases/`, `domain/`, `factory.rs`,
+`use_case.rs`, `adapter.rs`, `schemas.rs`, or a catch-all name (`common`, `utils`, `shared`, `helpers`).
 
 ```
 crates/domain/idiomatic-sh-ryo-symbols/src/
@@ -63,142 +213,259 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
     └── dictionary/{value.rs, value_test.rs}
 ```
 
-## 4. Which namespace uses which crate spec
-| namespace | crate spec | inside |
+### 6.4 Which namespace uses which crate spec
+
+| Namespace | Crate spec | Inside |
 |---|---|---|
-| `crates/domain/*` (table, tree, symbols, relations, operators, ryoql, plan, programs) | `idiomatic.arch/domain@0.1.0` (new) | concepts only (`idiomatic.arch/concept@0.2.0`, which places collection and item); imports only other domain crates |
-| `crates/application/*`, `crates/outbound/*`, `crates/inbound/*` | `idiomatic.arch/nu-hex` | the same concepts under `src/domain/`, plus `src/inbound/use_cases/`, `src/outbound/<port>/` with adapters, and `src/application/<operation>/` (application-service is a part there, not a crate spec) |
-| `crates/languages/*` | `idiomatic.ryo/language@0.5.0` | its walk and project contracts of `ryo_language`, its collections, its syntax adapter |
-| `crates/edges/idiomatic-sh-ryo-sdk` | `idiomatic.arch/sdk` | resources re-exporting the inbound crates' surface |
-| `crates/edges/idiomatic-sh-ryo` | `idiomatic.arch/cli` | the command tree and the compositions |
+| `crates/domain/*` (table, tree, symbols, relations, operators, ryoql, plan, programs, measure) | `idiomatic.arch/domain@0.1.0` | Concepts only (`idiomatic.arch/concept@0.2.0`, which places collection and item); imports only other domain crates |
+| `crates/application/*`, `crates/outbound/*`, `crates/inbound/*` | `idiomatic.arch/nu-hex` | The same concepts under `src/domain/`, plus `src/inbound/use_cases/`, `src/outbound/<port>/` with adapters, and `src/application/<operation>/` |
+| `crates/languages/*` | `idiomatic.ryo/language@0.5.0` | Its walk and project contracts of `ryo_language`, its collections, its syntax adapter |
+| `crates/edges/idiomatic-sh-ryo-sdk` | `idiomatic.arch/sdk` | Resources re-exporting the inbound crates' surface |
+| `crates/edges/idiomatic-sh-ryo` | `idiomatic.arch/cli` | The command tree and the compositions |
+
 Every crate also carries `idiomatic.arch/crate` and its `internal-package-allowlist`.
 
-## 5. The five interface tests (each interface's "why this shape" line answers all five)
-1. **Callers.** It offers what its drafted callers ask for, listed by name, and nothing more.
-2. **Crossing.** It is crossed once per set, file, step or request, never per cell, except a per-cell read that static
-   dispatch inlines (`TableRead::cell`, `ColumnRead::at`, `TreeRead::kind_of`), measured by the table spike.
-3. **Fixture.** A caller's test gets one in a few lines: a fixture implementing the trait, or the real value built by a
-   few calls when it is pure and cheap.
-4. **Second backend.** A named, plausible second implementation could replace the first without changing a caller
-   (a columnar or a packed table; a frozen or a layered dictionary; a winnow or a hand-written parser).
-5. **Words.** No `Option`, no bare primitive, no layout word (`cols`, `cells`, `Vec<Vec<u64>>`) in any signature.
+### 6.5 The five interface tests
 
-## 6. Generic, never `dyn` on a hot path
-- A caller holds an interface as a type parameter: `fn run(.., buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs, ..)` on
-  `Run<S: Tables>`; a service holds its collaborators the same way: `pub struct LowerService<C: Compare, R: Catalog, O: OperatorCatalog>`.
-- `dyn` only where a sheet records the crossing as per column or per request and names it: `&mut dyn TableFill`, one call per
-  filled column, at the language boundary. Everything else is static; a `dyn` reader cost +0.7% on dagster (table spike).
-- No interface method has a default body, so adding a method breaks every implementer until it answers (`no-default-trait-methods`).
+Each interface's "why this shape" line answers all five.
 
-## 7. Injection (DI 28 Nov, bead ryo-fmx3.1.13.23.4.114; from di-prototype.md section 6)
-Owner, 28 Nov: dependency injection "makes testing so much easier"; the store must be swappable without contract changes.
-The prototype (`di-prototype/`, compile only) measured the three shapes; this is the rule it recommends, now applied to
-execute, project, screen, lint and the operators' run inputs.
+| # | Test | Passes when |
+|---|---|---|
+| 1 | Callers | It offers what its callers ask for, listed by name, and nothing more. |
+| 2 | Crossing | It is crossed once per set, file, step or request, never per cell, except a per-cell read that static dispatch inlines (`TableRead::cell`, `ColumnRead::at`, `TreeRead::kind_of`), measured by the table spike. |
+| 3 | Fixture | A caller's test gets one in a few lines: a fixture implementing the trait, or the real value built by a few calls when it is pure and cheap. |
+| 4 | Second backend | A named, plausible second implementation could replace the first without changing a caller (a columnar or packed table; a frozen or layered dictionary; a winnow or hand-written parser). |
+| 5 | Words | No `Option`, no bare primitive, no layout word (`cols`, `cells`, `Vec<Vec<u64>>`) in any signature. |
 
-| form | when | how | example |
+### 6.6 Generic, never `dyn` on a hot path
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-PAT-4 | A caller MUST hold an interface as a type parameter, and a service MUST hold its collaborators the same way. | Stub compile; review |
+| REQ-PAT-5 | `dyn` MUST appear only where a sheet records the crossing as per column or per request and names it (`&mut dyn TableFill`, one call per filled column, at the language boundary). | Tastemaker `static-domain-interfaces` |
+| REQ-PAT-6 | An interface method MUST NOT have a default body, so adding a method breaks every implementer until it answers. | Tastemaker `no-default-trait-methods` |
+
+```rust
+fn run(&self, /* .. */ buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs /* .. */);  // on Run<S: Tables>
+pub struct ParseService<S, I> { /* .. */ }   // impl<S: Syntax, I: Instruments> Parse for ParseService<S, I>
+```
+
+A `dyn` reader cost +0.7% instructions on dagster in the table spike; everything else is static.
+
+### 6.7 Injection
+
+Dependency injection makes testing easy and lets the store be swapped without contract changes. The three forms were
+measured by a compile-only prototype (`di-prototype/`, `di-prototype.md` section 6); this rule applies to execute, project,
+screen, lint and the operators' run inputs.
+
+| Form | When | How | Example |
 |---|---|---|---|
-| **A** generic parameters (default) | a service with up to three long-lived collaborators, none another crate's service | each goes in at `new` and is held as a type parameter bounded by its interface; no bound on the struct, the impls state it | `CrossFileUseCaseImpl<F>::new(language, scheduler, stores: F)`, `LowerService<C, R, O>` |
-| **B** one environment trait | a service holding another crate's service, or more than three collaborators | `<Name>Env: Send + Sync` names the collaborators as associated types; the service has one parameter `E: <Name>Env`; the trait sits beside the struct it parameterises (`use_case.rs`, or a concept's `service.rs`: `LoadEnv`, `LowerEnv`, `SyntaxEnv`, `CheckEnv`, SURFACE 28 Nov; rule `env-beside-struct`, tm-entries.md 5d); the edge names one marker type that implements it, a test its own | `ScanUseCaseImpl<E: ScanEnv>` (`Stores`, `Screen`, `Run`), `LintUseCaseImpl<E: LintEnv>` (`Scan`, `Receive`, `CrossFile`) |
-| **C** `dyn` | a boundary crossed once per call or per file, or a type unknown at build time | `Arc<dyn <Name>Port>` (or `&mut dyn`) | `Arc<dyn SchedulerPort>`, `Arc<dyn LanguagePort>`, `&mut dyn TableFill` |
+| **A** generic parameters (default) | A service with up to three long-lived collaborators, none another crate's service | Each goes in at `new` and is held as a type parameter bounded by its interface; no bound on the struct, the impls state it | `ParseService::new(syntax: S, instruments: I)` (`ryo_ryoql`) |
+| **B** one environment trait | A service holding another crate's service, or more than three collaborators | `<Name>Env: Send + Sync` names the collaborators as associated types; the service has one parameter `E: <Name>Env`; the trait sits beside the struct it parameterises (`use_case.rs`, or a concept's `service.rs`: `LoadEnv`, `LowerEnv`, `SyntaxEnv`, `CheckEnv`; Tastemaker `env-beside-struct`); the edge names one marker type that implements it, a test its own | `ScanUseCaseImpl<E: ScanEnv>` (`Stores`, `Screen`, `Run`), `LintUseCaseImpl<E: LintEnv>` (`Scan`, `Receive`, `CrossFile`), `LowerService<E: LowerEnv>`, `CrossFileUseCaseImpl<E: CrossFileEnv>` |
+| **C** `dyn` | A boundary crossed once per call or per file, or a type unknown at build time | `Arc<dyn <Name>Port>` or `&mut dyn` | `Arc<dyn SchedulerPort>`, `Arc<dyn LanguagePort>`, `&mut dyn TableFill` |
 
-- **Per-worker state comes from a factory.** A worker's store and its dictionary layer are never held by a service and
-  never passed as an argument: the service holds a `Sync` factory (`ryo_table::StoreFactory`, injected at `new`) and makes
-  them on the worker's thread into the worker's scratch (`ScanWorkers::open(inputs, share) -> ScanScratch`,
-  `FileBuffers::open(&stores, share)`). The store asks no `Send`, so the compiler keeps it on that worker.
-- **Methods take only the entity.** A method takes what it acts on (the file, the hand-over, the run) and, on a per-worker
-  path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of their own (except the lend within one call below; PICKS 29 Nov, pick 1), and no method is
-  generic over the store (`scan` has no `<S: Tables>`: the store type is fixed by the factory the edge injects, `Self::Store`,
-  or by a trait's own parameter, `Run<S>`, `ReceiveUseCase<S>`). Constructors (`new`, `open`) are where dependencies go in.
-  A scratch lends its owner only its dictionary, shared (`ScanScratch::symbols`); `ScanScratch::store`, `parts` are gone (RECONCILE 29 Nov, execute's REVIEW 29 Nov item 8). [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 1; screen 9.7, programs 8.10, execute 10.14, operators 5.10): was "The one rule for lending .. is WAITING on the owner"]
-- **Lent within one call, never kept** (PICKS 29 Nov, pick 1; owner: "sure whatever those look fine"). Within one call, the
-  worker's dictionary (`&mut Dictionary`, or `&mut impl Intern` in a domain call that interns) and the worker's store writers
-  (`&mut dyn TableFill`, one per filled relation) may be lent to a callee: `HostTables::fill`, `ProjectTables::file_tables`,
-  programs' `Bind::bind`, the screen's `prepare_screens` and operators' `prepare`, as build 139 writes into the worker's run. The
-  callee writes through what it is lent and returns; it never keeps it (no field, no value it returns borrows it, no clone).
-  The lender is the owner of the worker's scratch (execute's `open` and `scan`); a lent item is never lent on to a third call.
-  The worker's store is never lent: it enters operators only through the injected `StoreFactory` (`FileBuffers::open`), the
-  buffers own it privately (`FileBuffers::store` is pub(crate), reached by `run` inside operators), and the buffers' owner
-  (execute's scratch, every `PlanInputs::fill`, the cross-file run) goes through the buffers' calls that do the store's work:
-  `prepare`, `write`, `read`, `answers`, `pack`, `population`, `release` (operators 5.10; owner, 29 Nov: "that should be DI'd in").
-  No exemption in REVIEW-CHECKLIST.md C2 or `checks/check-di.py`.
-- **Only edges name concrete types.** `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters
-  appear in the SDK's and the command line's compositions alone; a library crate never depends on an implementation of
-  its own collaborators, not even as a dev-dependency.
-- **Generic ports on hot paths.** A collaborator called per file or per cell is form A or B, never `dyn`: a `dyn TableRead`
-  cost +0.28% on fastapi and +0.67% on dagster (table spike), over the gate's +0.2%. Tastemaker's `use-case-ports` in its
-  generic form (tm-entries.md section 4: a type parameter bounded by a use-case trait or a domain interface) admits it;
-  execute's and lint's decision 7 are settled by this rule.
-- **Testing.** A test builds the service with fixtures of the same interfaces (`ScanUseCaseImpl::<TestEnv>::new(fake_screen,
-  fake_run, RecordingStores)`), opens a worker, runs the call, and reads what the fixture recorded: seven lines in the
-  prototype, the same for A and B.
+```rust
+// Form B: the environment names the collaborators; the edge names one marker type.
+pub trait ScanEnv: Send + Sync {
+    type Stores: ryo_table::StoreFactory;
+    type Screen;   // the screen use case
+    type Run;      // the operators' run
+}
+pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 
-## 8. Hot data stays in the store (NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116)
-Owner, 28 Nov: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
-actually be implemented like that". **The rule:** outside `table` and `store`, a cell is read in place and never copied into
-anything else.
-- A reader borrows the table and is `Copy`, and a cursor is `Copy`.
-- A table handle shares its cells: `Clone` is a handle, not a deep copy.
-- No method outside `table` and `store` returns, takes or keeps an owned list of cells.
-- The one owned cell list is the fill's: the store's own spare, lent by `TableFill::take` and handed back by `TableFill::column`. [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6): and the keyed antijoin's probe keys, `column_into` into the same spare for one step] [changed: REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): no exception: the fill's spare is the one owned cell list; the keyed antijoin reads its keys by cursor]
-- `column_into` and the screen's copy-out are gone (`ScreenFile::facts` lends a reader). [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M6, M16): both stay as build 139 has them, inside the store: `column_into` writes the keyed antijoin's probe keys into the store's spare (REMOVED 29 Nov, owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now": `column_into` is gone, the keys are read by cursor), and the screen's copy is written into a store table (cells the copy makes) and lent]
+// Per-worker state comes from the injected factory, on the worker's thread.
+// ScanWorkers::open(inputs, share) -> ScanScratch
+// FileBuffers::open(&stores, share)
+```
 
-The five layers that hold it, cheapest first:
-1. **Shapes the compiler holds.** `Tables::Reader<'t>: TableRead + Copy` comes from `read<'t>(&self, &'t Table)`.
-   `ColumnRead: Copy`, `PlanInputs::Input<'a>: TableRead + Copy` and `ScreenFile::Reader<'r>: TableRead + Copy`. No `dyn`
-   on a domain interface (section 6; `static-domain-interfaces`). The stub check type-checks these (stub-compile.md), and
-   clippy's `clone_on_copy` refuses a cloned reader.
-2. **The api.txt gate.** Each built crate's generated listing equals its `api.txt` (PLAN.md section 9), so the shapes of 1
-   are the shapes that ship.
-3. **Tastemaker.** `no-cell-copies` covers four things outside table and store. No owned cell list may sit in a type. A
-   local cell list holds only cells it makes, and it ends in the store. Nothing lent may be cloned, turned into a vector or
-   collected. No reader may be collected by iteration. `test-only-features` keeps the counters and the fixtures out of
-   release (tm-entries.md section 6).
-4. **Contract tests.** A counting global allocator proves that allocations are independent of the cell count N. It runs
-   in execute's `scan`, project's cross-file run, the screen and every store's contract cases. Crossing counters (the table
-   spike C's, under the test-only `fixtures` and `crossings` features) prove two things per file: `owned_cell` is 0, and
-   `fact_cell + fact_at` equals the cells read. See table 6e, store 6, execute 6n, project 6n and screen 6.
-5. **The gate.** Against build 139 (`gate-nocopy.md`):
-   - instructions per crate no more than +0.2%;
-   - peak memory at build 139 or better beyond its measured noise floor (gate-outcome.md);
-   - Callgrind allocator calls per bench no more than +0.5%;
-   - no counter or fixture symbol in a release image.
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-PAT-7 | A worker's store and dictionary layer MUST NOT be held by a service or passed as an argument; the service MUST hold a `Sync` factory (`ryo_table::StoreFactory`, injected at `new`) and make them on the worker's thread into the worker's scratch. The store asks no `Send`, so the compiler keeps it on that worker. | `checks/check-di.py`; stub compile |
+| REQ-PAT-8 | A method MUST take only what it acts on (the file, the hand-over, the run) and, on a per-worker path, the worker's scratch; never a store, a factory or a dictionary layer as an argument of its own, except a lend within one call (REQ-PAT-9). A method MUST NOT be generic over the store: the store type is fixed by the injected factory (`Self::Store`) or by a trait's own parameter (`Run<S>`, `ReceiveUseCase<S>`). | `checks/check-di.py` |
+| REQ-PAT-9 | Within one call, the worker's dictionary (`&mut Dictionary`, or `&mut impl Intern` in a domain call that interns) and its store writers (`&mut dyn TableFill`, one per filled relation) MAY be lent to a callee; the callee MUST NOT keep them (no field, no borrowing return value, no clone), and MUST NOT lend them on to a third call. | Tastemaker; review checklist C2 |
+| REQ-PAT-10 | The worker's store MUST NOT be lent: it enters operators only through the injected `StoreFactory` (`FileBuffers::open`); `FileBuffers::store` is `pub(crate)`, reached by `run` inside operators; everyone else uses the buffers' calls `prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`. No exemption exists in review checklist C2 or `checks/check-di.py`. | `checks/check-di.py` |
+| REQ-PAT-11 | A scratch MUST lend its owner only its dictionary, shared (`ScanScratch::symbols`); it has no `store` or `parts` call. | `checks/check-di.py` |
+| REQ-PAT-12 | Only the SDK's and the command line's compositions MUST name `ryo_store::Stores`, the `Env` marker types and the services' concrete parameters; a library crate MUST NOT depend on an implementation of its own collaborators, not even as a dev-dependency. | Tastemaker; `checks/dataflow.py` |
+| REQ-PAT-13 | A collaborator called per file or per cell MUST be form A or B, never `dyn`: a `dyn TableRead` cost +0.28% on fastapi and +0.67% on dagster, over the gate's +0.2%. Tastemaker's `use-case-ports` in its generic form admits it; execute's and lint's decision 7 follow from this rule. | Tastemaker `use-case-ports` (tm-entries.md section 4) |
 
-## 9. Every service is measurable, and every part worth swapping is injected (PROFILING 29 Nov, bead ryo-fmx3.1.13.23.4.166; profiling.md)
-**SIMPLER and ADAPTERS 29 Nov (owner, 29 Nov:** "yes you've amde it too comoplex simplify it"; then: "the "feature flags" should be different adapters passed in"): the kit of nine slots is gone. `ryo_measure` holds one trait, `Instruments` (`enter`, `leave`, `outcome`), its newtypes and one Off, `InstrumentsOff`, which every default composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Every real tool is one adapter of the same trait in `ryo_profile` (`InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`, `InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool): what is measured is decided by the adapter an edge passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships two binaries, `ryo` (passes `InstrumentsOff`, links no ryo_profile code) and `ryo-profile` (passes `InstrumentsOnAdapter` or the one adapter `--tool <name>` names); the `*_metered` images pass an adapter in their `main`. Build 139's printed clock keys are `InstrumentsRunCountersAdapter`' readings at the owners' points (no engine crate reads a clock; execute's `ScanClocks`, scheduler's `ChildCpu`, project's `workers_cpu` are removed). G5 is checked per binary (0 tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust`); G6 is "the `ryo` binary links no ryo_profile code"; `every-tool-has-off` is retired (one Off for the one trait). Text below that speaks of slots, a kit or a `profile` feature is the record. [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-Owner, 29 Nov: "every single crate needs to have profiling for every type of profiling set on it"; "it must be a first class
-thing"; "why isnt all of the profiling stuff DI'd in? why would you ever have an interface for it?"; "B" ("the tools we're
-injecting in are just part of the logic. we noop them when we dont want to measure"); "the way that we inject tools, we
-should have a data structure which holds all of our tools and we inject that"; on parts the edge cannot see: "huh. well
-that's not good?", then "yes this is right".
-1. **One injected kit.** Every service that does measurable work (every `<Concept>Service` and every use case's `<Name>Impl`
-   in an engine crate) takes `I: ryo_measure::Instruments` through its `new`, generic (form A or one more associated type of
-   its environment, form B; never `dyn`), keeps it, and hands a clone to nothing it builds: children get the kit from the
-   edge that composes them, as any collaborator (rule 3). The kit has one slot per tool (clock, allocations, counts, trace,
-   instructions, samples, heap, hardware, run counters); each slot is a real tool or the tool's zero-sized Off. The rule's
-   scope: every public constructor of a service, adapter or use-case implementation whose interface is CROSSED per file,
-   step, worker or request (settlement 3, 29 Nov); a unit service crossed per element takes none.
-2. **Typed points, in the crate's own code.** The crate names its points in one `<Crate>Point` enum in its `types.rs`, each
-   mapping to a stable `PointName` name (`operators.kernel.select`), and calls `self.instruments.enter(point)` and
-   `leave(start, rows_in, rows_out)` at each public method and at each phase, stage, kernel or function worth seeing inside
-   it. No string literal at a call site.
-3. **Never inside a per-cell, per-row, per-element or per-token loop.** The sheet says so in one line per such place;
-   what runs there is measured out of process by crate (profiling.md rule 5). A per-step point (each kernel run, about
-   1 us) is allowed and its brief carries the landing-gate line "+0.2% instructions or less against build 139 on fastapi and
-   dagster, with InstrumentsOff". [changed: SIMPLER 29 Nov: owner "simplify it"]
-4. **Only edges choose tools, and the default is every tool Off.** The product and every gate image compose `InstrumentsOff` [changed: SIMPLER 29 Nov: owner "simplify it"]
-   (`InstrumentsOff::new()`: every slot Off, RunCounters included; it compiles away and no real tool is linked) [changed: PRODUCT-ALLOFF 29 Nov: owner "wrong" on O8] [was: [changed: SIMPLER 29 Nov: owner "simplify it"]
-   `ryo_scheduler::GateKit`, every slot Off but RunCounters, O8, the one real tool allowed in the product kit; withdrawn]. Every
-   real tool is an adapter in the published crate `idiomatic-sh-ryo-profile` (`ryo_profile`, outbound/profile), which a caller
-   opts into, never a default: an SDK user passes its kit to `Linter::instrumented`, the command line package's second binary `ryo-profile` (off by [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"]
-   default) adds the `ryo-profile` binary, the `*_metered` images pass `ryo_profile::outbound::instruments::factory::on()` [changed: OPT-IN 29 Nov: owner "they can turn it on if they want sure but the default must not be that"]; no engine crate imports `ryo_profile`, [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-   calls a clock, an allocator counter, a tracing span or a profiler itself (Tastemaker `service-takes-instruments`,
-   `instruments-composed-at-edge`, `no-local-timing`, tm-entries.md section 10). Build 139's printed clocks (the kit's
-   RunCounters reads) carry a reading only in a measuring composition (profiling.md 1.7).
-5. **A part worth swapping on its own is injected through `new`, never built privately** (owner: "yes this is right"):
-   a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy is a collaborator of its
-   service, generic, so an edge or a test can swap it. A part stays private only when it is per cell, per row, per element
-   or per token, and the sheet says so on one line. Each crate's list is locked in `profiling-beads/<bead>-<crate>.md`.
-   Move, don't redesign: this changes seams, not mechanisms.
-6. **The gate.** G1 (+0.2% instructions or less per crate against build 139 with `InstrumentsOff`) and G5 (gate-nocopy.md, its own row: [changed: SIMPLER 29 Nov: owner "simplify it"]
-   0 real-tool symbols in `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`). Checklist section N holds each crate to
-   every measure, one line each; `checks/profiling.py` checks the pages.
+The callers that are lent the dictionary or the writers, as build 139 writes into the worker's run: `HostTables::fill`,
+`ProjectTables::file_tables`, programs' `Bind::bind`, the screen's `prepare_screens`, operators' `prepare`. The lender is
+the owner of the worker's scratch (execute's `open` and `scan`).
+
+### 6.8 Hot data stays in the store
+
+The store is injected and swappable, so hot data must never be copied out of it. **The rule:** outside `table` and
+`store`, a cell is read in place and never copied into anything else.
+
+| Id | Requirement |
+|---|---|
+| REQ-PAT-14 | A reader MUST borrow the table and be `Copy`; a cursor MUST be `Copy`. |
+| REQ-PAT-15 | A table handle MUST share its cells: `Clone` is a handle, not a deep copy. |
+| REQ-PAT-16 | A method outside `table` and `store` MUST NOT return, take or keep an owned list of cells. |
+| REQ-PAT-17 | The one owned cell list MUST be the fill's: the store's own spare, lent by `TableFill::take` and handed back by `TableFill::column`. The keyed antijoin reads its probe keys by cursor; there is no `column_into`. |
+| REQ-PAT-18 | The screen's copy MUST be written into a store table and lent (`ScreenFile::facts` lends a reader). |
+
+```rust
+pub trait Tables {
+    type Reader<'t>: TableRead + Copy;
+    fn read<'t>(&self, table: &'t Self::Table) -> Self::Reader<'t>;
+    // ..
+}
+// ColumnRead: Copy;  PlanInputs::Input<'a>: TableRead + Copy;  ScreenFile::Reader<'r>: TableRead + Copy
+```
+
+The five layers that hold the rule, cheapest first:
+
+1. **Shapes the compiler holds.** The `Copy` reader bounds above; no `dyn` on a domain interface (6.6). The stub check
+   type-checks them (`stub-compile.md`), and clippy's `clone_on_copy` refuses a cloned reader.
+2. **The api.txt gate.** Each built crate's generated listing equals its `api.txt` (PLAN.md section 9), so these are the
+   shapes that ship.
+3. **Tastemaker.** `no-cell-copies`, outside table and store: no owned cell list sits in a type; a local cell list holds
+   only cells it makes and ends in the store; nothing lent is cloned, turned into a vector or collected; no reader is
+   collected by iteration. `test-only-features` keeps the counters and fixtures out of release (tm-entries.md section 6).
+4. **Contract tests.** A counting global allocator proves allocations are independent of the cell count N, in execute's
+   `scan`, project's cross-file run, the screen and every store's contract cases. Crossing counters (under the test-only
+   `fixtures` and `crossings` features) prove per file that `owned_cell` is 0 and `fact_cell + fact_at` equals the cells
+   read. See table 6e, store 6, execute 6n, project 6n and screen 6.
+5. **The gate**, against build 139 (`gate-nocopy.md`): the limits in section 8.
+
+### 6.9 Every service is measurable, and every part worth swapping is injected
+
+Profiling is first class: every crate is measurable by every tool, and the tools are injected, not compiled in or out
+("we noop them when we dont want to measure"). The full design is in `profiling.md`.
+
+The trait and the adapters are shown in section 5.
+
+| Tool adapter (`ryo_profile`) | Factory |
+|---|---|
+| `InstrumentsClockAdapter` | `clock()` |
+| `InstrumentsAllocationsAdapter` | `allocations()` |
+| `InstrumentsCountsAdapter` | `counts()` |
+| `InstrumentsTraceAdapter` | `trace()` |
+| `InstrumentsInstructionsAdapter` | `instructions()` |
+| `InstrumentsSamplesAdapter` | `samples()` |
+| `InstrumentsHeapSnapshotAdapter` | `heap_snapshot()` |
+| `InstrumentsHardwareAdapter` | `hardware()` |
+| `InstrumentsRunCountersAdapter` (build 139's printed run clocks) | `run_counters()` |
+| `InstrumentsOnAdapter` (every tool at once) | `on()` |
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-PAT-19 | Every service that does measurable work (every `<Concept>Service` and every use case's `<Name>Impl` in an engine crate) whose interface is crossed per file, step, worker or request MUST take `I: ryo_measure::Instruments` through `new`, generic (form A, or an associated type of its environment in form B; never `dyn`), and keep it. Children get theirs from the edge that composes them. A unit service crossed per element takes none. | Tastemaker `service-takes-instruments`; `checks/profiling.py static` |
+| REQ-PAT-20 | A crate MUST name its points in one `<Crate>Point` enum in its `types.rs`, each mapped to a stable `PointName`, and call `self.instruments.enter(point)` and `leave(start, rows_in, rows_out)` at each public method and each phase, stage, kernel or function worth seeing. No string literal at a call site. | `checks/profiling.py static` |
+| REQ-PAT-21 | A point MUST NOT sit inside a per-cell, per-row, per-element or per-token loop; the sheet says so in one line per such place, and that work is measured out of process by crate (profiling.md rule 5). A per-step point (about 1 µs per kernel run) is allowed; its brief carries the gate line "+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff". | `checks/profiling.py static`; the gate |
+| REQ-PAT-22 | The product and every gate image MUST compose `InstrumentsOff` (`InstrumentsOff::new()`; run counters off too; no real tool linked): the `ryo` binary, `Linter::new`, every gate image. | G6: the `ryo` binary links no `ryo_profile` code |
+| REQ-PAT-23 | Real tools MUST live only in the published crate `idiomatic-sh-ryo-profile` (`ryo_profile`), opted into by a caller: an SDK user passes an adapter to `Linter::instrumented`; the command line package's second binary `ryo-profile` passes `on()` or the one adapter `--tool <name>` names; the `*_metered` images pass an adapter in their `main`. There is no cargo feature and no runtime tool list. | Tastemaker `instruments-composed-at-edge` |
+| REQ-PAT-24 | An engine crate MUST NOT import `ryo_profile` or call a clock, an allocator counter, a tracing span or a profiler itself. Build 139's printed clock keys are `InstrumentsRunCountersAdapter` readings at the owning crates' points, so execute's `ScanClocks`, the scheduler's `ChildCpu` and project's `workers_cpu` do not exist. | Tastemaker `no-local-timing` (tm-entries.md section 10) |
+| REQ-PAT-25 | A part worth swapping on its own (a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy) MUST be injected through `new` as a generic collaborator, never built privately. A part stays private only when it is per cell, row, element or token, and the sheet says so in one line. Each crate's list is in `profiling-beads/<bead>-<crate>.md`. This changes seams, not mechanisms. | Review checklist section N |
+| REQ-PAT-26 | G1: instructions per crate MUST be +0.2% or less against build 139 with `InstrumentsOff`. G5: 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts` and `vec_rust`. | The gate (`gate-nocopy.md`); review checklist section N holds each crate to every measure |
+
+## 7. Behaviour
+
+```gherkin
+Feature: file names are primitives
+  Scenario: a file carries a concept's name
+    Given a domain crate has src/intern/dictionary.rs holding a struct
+    When python3 checks/check-files.py runs
+    Then it reports the file, since only mod lines may sit in a module file
+
+  Scenario: a catch-all directory
+    Given a domain crate has src/utils/
+    When Tastemaker checks the crate
+    Then it reports a violation
+
+Feature: injection
+  Scenario: testing a service with fixtures
+    Given ScanUseCaseImpl::<TestEnv>::new(fake_screen, fake_run, RecordingStores)
+    When the test opens a worker and runs one scan
+    Then it reads what the fixtures recorded
+    And the test is about seven lines, in form A or B alike
+
+  Scenario: a store passed as an argument
+    Given a library method takes "&mut S" where S: Tables
+    When python3 checks/check-di.py runs
+    Then it reports the method
+
+  Scenario: a lent dictionary kept
+    Given a callee stores the "&mut Dictionary" it was lent in a field
+    When the crate compiles under review
+    Then review checklist C2 fails the crate
+
+Feature: hot data stays in the store
+  Scenario: allocations do not grow with the cells
+    Given execute's scan runs on a file of N cells under the counting allocator
+    When N doubles
+    Then the allocation count is unchanged
+
+  Scenario: no owned cells
+    Given a file is scanned with the crossings feature on
+    Then owned_cell is 0
+    And fact_cell + fact_at equals the number of cells read
+
+Feature: measurement is chosen at the edge
+  Scenario: the product binary
+    Given the ryo binary is built in release
+    Then it passes InstrumentsOff to every service
+    And it contains 0 ryo_profile symbols
+
+  Scenario: measuring one tool
+    Given the ryo-profile binary is run with "--tool clock"
+    When it lints a project
+    Then it passes the clock adapter to every service's new
+    And prints one METER row per point
+
+  Scenario: a timer inside an engine crate
+    Given an engine crate calls std::time::Instant::now()
+    When Tastemaker checks the crate
+    Then no-local-timing reports a violation
+```
+
+## 8. Performance
+
+| Gain it carries | Where it lives | What in the contract it depends on |
+|---|---|---|
+| Per-cell reads inlined | Every caller of `TableRead`, `ColumnRead`, `TreeRead` | Generic parameters, no `dyn` (6.6); a `dyn` reader cost +0.7% on dagster, a `dyn TableRead` +0.28% on fastapi and +0.67% on dagster |
+| No cell copies | Everywhere outside `table` and `store` | `Copy` readers and shared handles (6.8) |
+
+| Mechanism it must not change | Why |
+|---|---|
+| Build 139's mechanisms, moved behind the contracts | The pattern changes seams, not mechanisms (`mechanisms.md`) |
+
+| Gate cell it answers for | Build 139 | Pass rule |
+|---|---|---|
+| Instructions per crate | measured beside the new tree | +0.2% or less |
+| Peak memory | measured beside the new tree | Build 139 or better, beyond its measured noise floor (`gate-outcome.md`) |
+| Callgrind allocator calls per bench | measured beside the new tree | +0.5% or less |
+| Counter or fixture symbols in a release image | measured beside the new tree | 0 |
+
+## 9. Dependency injection and measurement
+
+| Constructor | Takes (each collaborator and its trait) | Composed by |
+|---|---|---|
+| Every `<Concept>Service::new` and use case `<Name>Impl::new` | Its collaborators as type parameters (form A) or one `E: <Name>Env` (form B), and `I: Instruments` | sdk, cli |
+
+| Never builds or reaches for itself | Handed in instead |
+|---|---|
+| A store, a dictionary layer, a clock, a scheduler, another crate's service, a measuring tool | Through `new` (6.7, 6.9) |
+
+| No flags: build 139 behaviour switch | Replaced by |
+|---|---|
+| A cargo feature or runtime tool list choosing what to measure | The `Instruments` adapter passed through `new` |
+
+| Measuring point | Where | Rows in / out |
+|---|---|---|
+| `<crate>.<concept>.<phase>` | Each public method, phase, stage, kernel or function worth seeing | yes |
+
+Places with deliberately no point: every per-cell, per-row, per-element and per-token loop (6.9, REQ-PAT-21).
+
+## 10. Decisions
+
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| 1 | Within one call, may the dictionary and the writers be lent to a callee? | Yes, lent within the call, never kept; the store is never lent (REQ-PAT-9, REQ-PAT-10) | Accepted | Build 139 writes into the worker's run this way; the store stays injected |
+
+## 11. Open items and not checked
+
+| Item | Owner | Why it is open |
+|---|---|---|
+| None. | | |

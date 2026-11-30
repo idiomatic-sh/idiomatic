@@ -4,7 +4,8 @@ concepts and benchmark rules have no leaked into any of the ryo crates"). Prints
 
 Scanned, for every crate that is not `languages/` or `benchmarks/` and not DROPPED:
   (a) its listing and pages: every item line of api.txt up to `# NO LONGER PUBLIC` (the tag after two spaces is the
-      record, not the item); every fenced code block of sheet.md and summary.md (prose, tables and `//` comments explain;
+      record, not the item); every fenced code block of sheet.md and spec.md, or summary.md for a crate with no spec.md yet
+      (bead ryo-fmx3.1.13.23.4.171.2) (prose, tables and `//` comments explain;
       a line quoting a language's or a benchmark's code, `@rev:languages/..`, shows another crate); every line of
       brief.md, read only for the one-language relations and kinds (a brief names the corpora it measures, `Python
       start-up`, the benchmark rules whose cost a gate holds, `RUF100`, the interpreter its checks run with, the lint gate);
@@ -48,7 +49,7 @@ NAMED = "python|typescript|javascript|rust|html|css|markdown|json|toml|go|golang
 
 # ---------------------------------------------------------------- the allowlist
 # (checks, term regex, crate regex, place regex, line regex, reason): a finding is allowed when every regex matches
-# (`re.search`); place is `api.txt`, `sheet.md`, `summary.md`, `brief.md` or the moved file's destination path.
+# (`re.search`); place is `api.txt`, `sheet.md`, `spec.md`, `summary.md`, `brief.md` or the moved file's destination path.
 ALLOW = [
     ("L1 L2 L3 L4", r".", r"^edges/cli$", r"^crates/ryo/([^/]+|\.cargo/.*|\.config/.*)$", r".",
      "a workspace file the command-line sheet carries (Cargo.toml, Cargo.lock, deny.toml, release-plz.toml, tastemaker.toml, "
@@ -323,7 +324,8 @@ def main():
                 found.append(f"{crate}: {check} {term}  at {origin}:{n}  | {text.strip()[:150]}")
 
     for crate, d in crates(ROOT):
-        for name in ("api.txt", "sheet.md", "summary.md", "brief.md"):
+        page = "spec.md" if os.path.exists(os.path.join(d, "spec.md")) else "summary.md"
+        for name in ("api.txt", "sheet.md", page, "brief.md"):
             p = os.path.join(d, name)
             if not os.path.exists(p): continue
             files_seen += 1

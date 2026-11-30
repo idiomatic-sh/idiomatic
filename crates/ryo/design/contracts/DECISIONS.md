@@ -538,20 +538,12 @@ Open: none.
 
 ## 18. inbound/validate
 
-1. [settled] Validate keeps the language port for its one call. Settled by the review: **keep it** (main's shape).
-2. [accepted] `Uncompilable` is in the type and handled by the SDK and the command line, but nothing builds it today (a plan
-   refusal comes out as `Refused` at byte 0). **Build it again from the plan's refusals**, with the whole text as its
-   place, plus a new oracle case. The other way: delete the variant from three crates and keep today's bytes.
-   Accepted 29 Nov (owner: accept all picks for now): `Uncompilable` is built again from the plan's refusals, with the whole text as its place, plus a new oracle case.
-3. [settled] A refused rule's wording during lint. Settled: **the SDK edge asks validate**; lint does not import validate.
-4. [settled] The report's operator words (`join`). Settled by the review: **operators keeps `Join` as a written name with no kernel**, so the report keeps its bytes.
-5. [accepted] The SDK has its own copy of validate's types and 318 lines translating one into the other. Re-exporting this
-   crate's types changes how 29 of the 31 oracle refusals print (for example `Invalid { span, message }` becomes
-   `Refused { error: RefusedQuery { kind: Invalid, .. } }`). **Re-export, and prove each old answer equal in meaning
-   (kind, message, span, origin) by the oracle's generator**, rather than keep a second family of error types.
-   Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports this crate's types; each old answer is proved equal in meaning (kind, message, span, origin) by the oracle's generator.
-6. [accepted] Byte identity of `ryo::query::validate` once the SDK re-exports this crate's types. **Semantic identity row for row, checked by the generator** (message, span and origin equal).
-   Accepted 29 Nov (owner: accept all picks for now): semantic identity row for row, checked by the generator (message, span and origin equal).
+1. [settled] Does validate keep the language port for its one call? **Keep it: `ValidatePorts.language: Arc<dyn LanguagePort>`, asked `kind_vocabularies()` once per call**. Why: Contracts are not dropped for having one caller; main's shape and tested paths stay.
+2. [accepted] What does `Uncompilable` mean, when build 139 never builds it? **Built again from `PlanError::Unplanned` and `MissingEmit`, with the whole root text as its span, plus a new oracle case**. Why: A designed variant with no producer is hollow; this restores main's meaning.
+3. [settled] Where is a refused lint rule worded? **At the SDK edge, which asks validate; inbound/lint returns `Unrunnable { id, reason }` and never imports validate. The command line does the same for `query run`**. Why: An inbound crate may not import another; calling ryoql and plan in lint would be a second validate.
+4. [settled] The report's operator words for a written join: **Operators keeps `OperatorName::Join` as a written name with no kernel, so the report keeps its bytes**. Why: `ValidateReport.operators` lists what the query writes.
+5. [accepted] The SDK's second family of validate types: **The SDK re-exports this crate's `ValidateRequest`, `ValidateReport`, `ValidateError` and operators' `StepCount`; its 318 lines of mapping go. Callers matching `ValidateError::Catalog` and `UnknownRelation` match `Refused { error }` by `RefusedKind`**. Why: One definition per concept.
+6. [accepted] Byte identity of `ryo::query::validate` under decision 5: **Semantic identity row for row: the oracle's generator translates each old row to its new form and proves kind, message, span and origin equal**. Why: Byte identity and one definition per concept cannot both hold for the 29 refusal rows.
 
 ## 19. inbound/describe
 

@@ -42,102 +42,102 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-pub struct ryo_table::tables::types::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }  [changed: DOMAIN 28 Nov: was `ryo_table::ByteSpan`; main's `Span { start: Offset, end: Offset }` renamed so `Span` the cell kind and `ByteSpan` the tree's stretch are not one word]
-pub struct ryo_table::tables::types::Half(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_table::Half`; Made 28 Nov (owner: make it now; relations decision 5's pick, "`Half` to the table"): one half (high or low 32 bits) of a `CellWord`, read by the language's words service (words/service.rs:66-72 at the tip); moved from the relations listing, where it was held]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::NameText<'a>(pub &'a str)  [changed: DOMAIN 28 Nov: was `ryo_table::NameText`]
-pub struct ryo_table::tables::types::Offset(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_table::Offset`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::Position(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_table::Position`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::FileRenumbering<'a>(pub &'a [ryo_table::CellWord])  [new: RECONCILE 29 Nov (store's REVIEW 29 Nov item 1, B5): `renumber`'s map of a block's File cells to the coordinator's file numbers, indexed by the worker's number]
-pub struct ryo_table::tables::types::WordRenumbering<'a>(pub &'a [ryo_table::CellWord])  [new: RECONCILE 29 Nov (store's REVIEW 29 Nov item 1, B5): `renumber`'s map of a block's Symbol cells to the coordinator's word numbers, indexed by the worker's number]
-pub use ryo_table::tables::types::ByteSpan  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::Half  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::FileRenumbering  [new: RECONCILE 29 Nov: the root re-export]
-pub use ryo_table::tables::types::WordRenumbering  [new: RECONCILE 29 Nov: the root re-export]
-pub use ryo_table::tables::types::NameText  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::Offset  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::Position  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
+pub struct ryo_table::tables::types::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }
+pub struct ryo_table::tables::types::Half(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::NameText<'a>(pub &'a str)
+pub struct ryo_table::tables::types::Offset(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::Position(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::FileRenumbering<'a>(pub &'a [ryo_table::CellWord])
+pub struct ryo_table::tables::types::WordRenumbering<'a>(pub &'a [ryo_table::CellWord])
+pub use ryo_table::tables::types::ByteSpan
+pub use ryo_table::tables::types::Half
+pub use ryo_table::tables::types::FileRenumbering
+pub use ryo_table::tables::types::WordRenumbering
+pub use ryo_table::tables::types::NameText
+pub use ryo_table::tables::types::Offset
+pub use ryo_table::tables::types::Position
 
 # PORTS
-pub trait ryo_table::tables::interface::Tables  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort`; a domain interface is named for its concept directory `tables/`, with no kind suffix (V55, kind-suffix 0.2.0); the store's `Store` implements it]
-pub type ryo_table::tables::interface::Tables::Table: Clone  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::Table`; ADV 28 Nov: a shared handle (a clone never copies cells), as the tip's callers hold `Rc<Table>` and the store pools that allocation (`recycle::rc`); the antijoin returns its left or its prepared empty table by sharing]
-pub type ryo_table::tables::interface::Tables::Reader<'t>: ryo_table::TableRead + Copy where Self: 't  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::Reader`; ADV 28 Nov: `+ Copy`, so no reader can hold state or drop glue (the spike's `OnceCell<Shape>` cost about 28 Ir per cell built); the tip's `fact_view::Fact` is already `Copy`]
-pub type ryo_table::tables::interface::Tables::Prepared  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::Prepared`; ADV 28 Nov: the spike's D2 (`type Shape`), renamed so `Shape` names one concept; the store's form of a step's shape, made once per step]
-pub type ryo_table::tables::interface::Tables::Writer: ryo_table::TableWrite<Table = Self::Table> + ryo_table::TableFill  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::Writer: ryo_table::TableWrite<Table = Self::Table>`; `+ TableFill`, the bound perf row 12 states: execute's fill sink is the store's writer (sheet 5s S1), so all four handles hang from `Tables` (V60), and a caller holding `S: Tables` fills through `S::Writer` with no second bound]
-pub type ryo_table::tables::interface::Tables::Packed: ryo_table::TableRead + Send + Sync + 'static  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3): build 139's packed block, `population::Block` (`ColumnBlock<Vec<Words>>`, finish/population.rs:158-167), the one form a hand-over leaves its worker in; cross-file kernels read joined blocks in place (`Population`, population.rs:374-560)]  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::Packed`; SYS 28 Nov: read in place on any thread with no store (lint's assembly on the coordinator, project's cross-file kernels through `PlanInputs::Input`); the one sendable form of a table (system review S3; table decision 5, store decision 4 (d)): the tip's packed `population::Words` / `StoredWords` (finish/population.rs), the form a hand-over and a cross-file answer leave a worker in; perf row 18 (retained answer rows 329 -> 58 MB) and row 23 rest on it; UNPROVEN until variant C prices `lend`]
-pub fn ryo_table::tables::interface::Tables::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::prepare`; ADV 28 Nov: the spike's D2, once per step at prep; the tip's `Names`/`Tys` shared with the step's schema, never copied per table]  [changed: SPIKE 29 Nov (bead .165, spike-c2-diagnosis.md): `prepare` keeps a clone of the `Shape` (a reference count) and copies no column name; the spike copied names and types per prep: fastapi core +0.20% / alloc +0.65%, dagster peak +0.64 to +1.18%]
-pub fn ryo_table::tables::interface::Tables::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::read`; ADV 28 Nov: the reader borrows the table, not the store, so a reader stays alive across `write` and `distinct` (spike finding F3)]
-pub fn ryo_table::tables::interface::Tables::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::write`; ADV 28 Nov: the tip's `Exec::empty_rows(.., n)` / `Table::with_rows(.., n)`: a prepared shape (D2) and the room the caller expects (0: unknown), columns taken here; the spike's writer guessed its room at the first gather (+0.16 B on dagster)]
-pub fn ryo_table::tables::interface::Tables::write_retained(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer  [changed: MOVE 29 Nov (mechanisms.md M47, found by bead .120 U-store-08): the tip's `Table::retained(.., rows)`: columns allocated at their exact room, not taken from the worker's pool, for the seven kinds of table build 139 makes so (finish.rs:218 at 2a207464c; frontier, population full and probe, contribution, demand edges, subject scope, the packet's transposed fill); `write` stays the pooled `with`/`with_rows`]
-pub fn ryo_table::tables::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer  [new: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 6, store 13.8): the word map, the store's one call for a file's words: a filled table's writer that hands the store the file's word map once per file, so a lent Symbol column is translated into the run's numbers inside the store, through the word cache, once per column (build 139's `fact_view::Column::Words`, fact_view.rs:25; perf row 39)]
-pub fn ryo_table::tables::interface::Tables::distinct(&mut self, Self::Table) -> Self::Table  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::distinct`; ADV 28 Nov: main's `distinct_rows::kept_once(table: &mut Table)`, the tip's `finish::distinct(t: Table) -> Table` and ksel_one's inline sort: the first of equal rows kept, in order, the same table back when none repeats; one call per set, the loop over the layout in the store (the spike's dedup by `cell` cost +0.17 B); decision 6]
-pub fn ryo_table::tables::interface::Tables::release(&mut self, Self::Table)  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::release`; the tip's `Table::release(&mut self)` and `Drop for Table`, which return a table's columns to the worker's thread-local pool, become one call on the port; the pool stays in the store]
-pub fn ryo_table::tables::interface::Tables::pack(&mut self, &Self::Table) -> Self::Packed  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M3): build 139's `World::carry` (check_session/frontier.rs:304-405): once per file per crossing, in the worker, when the file's rows are handed over (`CrossFileSink::rows`), not at `receive`: an unobserved column constant NULL, an all-home File column constant, a fixed column packed by width (`Words::pack`), File/Node/Symbol cells re-numbered into the worker hand-over's numbering]  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort::pack`; SYS 28 Nov: once per table that leaves its worker (a file's hand-over, a rule's cross-file answer); the tip packs once at `World::receive` / answer assembly, never per row]
-pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed  [changed: RECONCILE 29 Nov: store's REVIEW 29 Nov item 1 (B5): the two bare `&[CellWord]` maps are named, as build 139's `CarriedBlock::receive` arguments (file cells, symbol cells); was `pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, &[ryo_table::CellWord], &[ryo_table::CellWord]) -> Self::Packed`]  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M4): build 139's `CarriedBlock::receive` (finish/population.rs:628-640, called by `World::receive_blocks`, check_session/frontier.rs:531-555): the coordinator's one re-numbering of a worker's packed block, File cells through the first map and Symbol cells through the second (the worker's words past its prefix, re-interned in path order by `World::receive`, :498-529); one copy per translated column, as today; replaces `lend`]
-pub fn ryo_table::tables::interface::Tables::population(&mut self, &[&Self::Packed]) -> Self::Table  [changed: PICKS 29 Nov: dataflow.md D2, accepted 29 Nov (owner: sure.): the cross-file run's inputs are handles too: build 139's `Population` over the packed pieces in file order (finish/population.rs:341-560), read in place, its postings and whole form made lazily inside the store (mechanisms.md M5, RELOCATE: the same pieces, now behind `S::Table`); a piece is shared, never copied]
-pub type ryo_table::tables::interface::Tables::Answers: ryo_table::TableRead + Send + Sync + 'static  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1): build 139's packed answer rows, `Reported.rows: Box<[Row]>` with `Row { layout: Arc<Layout>, words: Box<[u64]>, place }` (finish/answer/report.rs:5-9, finish/answer.rs:100-105), the layout shared per emit and the words in the answer dictionary (`Words` behind its lock, answer.rs:16-30); owned by the store, so hot data stays in the store; read in place by lint (`TableRead`, as `Row::decode` reads `Row.words`, answer.rs:142-164); execute decision 5]
-pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1): build 139's `typed` per kept row (finish/answer.rs:293-340): once per rule per file, from the located table (its last two Number columns the row's place, `Row.place`), Symbol, File and Node cells re-numbered into the answer words as `typed` does; execute decision 5]
-pub trait ryo_table::tables::interface::TableRead  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead`]
-pub type ryo_table::tables::interface::TableRead::Cursor<'c>: ryo_table::ColumnRead where Self: 'c  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::Cursor`; ADV 28 Nov: the spike's D1; SYS 28 Nov: renamed from `Column` (shared vocabulary B2), so `Column` stays the catalog's word]
-pub fn ryo_table::tables::interface::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::column`; ADV 28 Nov: the spike's D1; the tip's `fact_view::Columns::get(self, column: usize) -> Column<'a>`, the representation matched once per column; taken once per column per set, never per cell]
-pub fn ryo_table::tables::interface::TableRead::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::kind`; ADV 28 Nov: replaces `shape(&self) -> &Shape`; the tip's `fact_view::Fact::ty(self, column: usize) -> Ty` and `Table.tys`; a column's names come from the step's shape, never from a reader (a lent fact has none, spike F1)]
-pub fn ryo_table::tables::interface::TableRead::rows(&self) -> ryo_table::RowCount  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::rows`; the tip's `pub n: usize` public field; `RowCount` is main's newtype]
-pub fn ryo_table::tables::interface::TableRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::cell`; main's `cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError>` loses its `Result`: a column number is checked once, by name, at prep (`column_number`), not per cell]
-pub fn ryo_table::tables::interface::TableRead::matching(&self, ryo_table::ColumnNumber, ryo_table::CellWord, &mut Vec<ryo_table::RowNumber>)  [changed: DOMAIN 28 Nov: was `ryo_table::TableRead::matching`]
-pub trait ryo_table::tables::interface::ColumnRead: Copy  [changed: DOMAIN 28 Nov: was `ryo_table::ColumnRead`; ADV 28 Nov: the spike's D1, `Copy` so a cursor holds no state]
-pub fn ryo_table::tables::interface::ColumnRead::at(&self, ryo_table::RowNumber) -> ryo_table::CellWord  [changed: DOMAIN 28 Nov: was `ryo_table::ColumnRead::at`; ADV 28 Nov: the tip's `fact_view::Column::at(self, row: usize) -> u64`]
-pub trait ryo_table::tables::interface::TableWrite  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite`]
-pub type ryo_table::tables::interface::TableWrite::Table  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::Table`]
-pub fn ryo_table::tables::interface::TableWrite::row(&mut self, &[ryo_table::CellWord])  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::row`; main's `push_row(table: &mut Table, row: &[Value])` and the tip's `Table::push_row(&mut self, row: &[u64])`, now a trait method and no longer taking the table's storage]
-pub fn ryo_table::tables::interface::TableWrite::column(&mut self, &[ryo_table::CellWord])  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::column`; the tip's `Table::push_const_col(&mut self, x: u64, n: usize)` generalised to a whole given column]
-pub fn ryo_table::tables::interface::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::gather`; ADV 28 Nov: appends `rows.len()` rows each call (spike F4); reads `from` by one cursor per column]
-pub fn ryo_table::tables::interface::TableWrite::append(&mut self, &impl ryo_table::TableRead)  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::append`; ADV 28 Nov: reads `from` by one cursor per column, never by `cell`]
-pub fn ryo_table::tables::interface::TableWrite::finish(self) -> Self::Table  [changed: DOMAIN 28 Nov: was `ryo_table::TableWrite::finish`; the tip's `Table::retained(names: Names, tys: Tys, rows: usize) -> Self` / `with_rows` constructors become `TablePort::write(&Prepared, RowCount)` then `finish`]
-pub trait ryo_table::tables::interface::TableFill  [changed: DOMAIN 28 Nov: was `ryo_table::TableFill`]
-pub fn ryo_table::tables::interface::TableFill::column(&mut self, Vec<ryo_table::CellWord>)  [changed: DOMAIN 28 Nov: was `ryo_table::TableFill::column`; ADV 28 Nov: the column by value, adopted without a copy, as the tip's `FilledColumn(pub Vec<CellWord>)` is handed over whole (perf row 25); was `&[CellWord]`, a copy per filled column]
-pub fn ryo_table::tables::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>  [changed: DOMAIN 28 Nov: was `ryo_table::TableFill::take`; SYS 28 Nov: lends the next column of this fill's shape from the store's spare, cleared, its room kept (the tip's `Packet::spare` per relation, packet.rs:157, :231); the filler pushes into it and hands it back by `column`; object safe; one call per column, never per row; without it every filled column of every file is a new allocation (language review L1, store review S5; perf rows 24, 25, 37)]
+pub trait ryo_table::tables::interface::Tables
+pub type ryo_table::tables::interface::Tables::Table: Clone
+pub type ryo_table::tables::interface::Tables::Reader<'t>: ryo_table::TableRead + Copy where Self: 't
+pub type ryo_table::tables::interface::Tables::Prepared
+pub type ryo_table::tables::interface::Tables::Writer: ryo_table::TableWrite<Table = Self::Table> + ryo_table::TableFill
+pub type ryo_table::tables::interface::Tables::Packed: ryo_table::TableRead + Send + Sync + 'static
+pub fn ryo_table::tables::interface::Tables::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared
+pub fn ryo_table::tables::interface::Tables::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't
+pub fn ryo_table::tables::interface::Tables::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
+pub fn ryo_table::tables::interface::Tables::write_retained(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
+pub fn ryo_table::tables::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer
+pub fn ryo_table::tables::interface::Tables::distinct(&mut self, Self::Table) -> Self::Table
+pub fn ryo_table::tables::interface::Tables::release(&mut self, Self::Table)
+pub fn ryo_table::tables::interface::Tables::pack(&mut self, &Self::Table) -> Self::Packed
+pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed
+pub fn ryo_table::tables::interface::Tables::population(&mut self, &[&Self::Packed]) -> Self::Table
+pub type ryo_table::tables::interface::Tables::Answers: ryo_table::TableRead + Send + Sync + 'static
+pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers
+pub trait ryo_table::tables::interface::TableRead
+pub type ryo_table::tables::interface::TableRead::Cursor<'c>: ryo_table::ColumnRead where Self: 'c
+pub fn ryo_table::tables::interface::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>
+pub fn ryo_table::tables::interface::TableRead::kind(&self, ryo_table::ColumnNumber) -> ryo_table::CellKind
+pub fn ryo_table::tables::interface::TableRead::rows(&self) -> ryo_table::RowCount
+pub fn ryo_table::tables::interface::TableRead::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord
+pub fn ryo_table::tables::interface::TableRead::matching(&self, ryo_table::ColumnNumber, ryo_table::CellWord, &mut Vec<ryo_table::RowNumber>)
+pub trait ryo_table::tables::interface::ColumnRead: Copy
+pub fn ryo_table::tables::interface::ColumnRead::at(&self, ryo_table::RowNumber) -> ryo_table::CellWord
+pub trait ryo_table::tables::interface::TableWrite
+pub type ryo_table::tables::interface::TableWrite::Table
+pub fn ryo_table::tables::interface::TableWrite::row(&mut self, &[ryo_table::CellWord])
+pub fn ryo_table::tables::interface::TableWrite::column(&mut self, &[ryo_table::CellWord])
+pub fn ryo_table::tables::interface::TableWrite::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
+pub fn ryo_table::tables::interface::TableWrite::append(&mut self, &impl ryo_table::TableRead)
+pub fn ryo_table::tables::interface::TableWrite::finish(self) -> Self::Table
+pub trait ryo_table::tables::interface::TableFill
+pub fn ryo_table::tables::interface::TableFill::column(&mut self, Vec<ryo_table::CellWord>)
+pub fn ryo_table::tables::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>
 # (`TableFill::row` dropped after review.md: held as `&mut dyn TableFill`, it was a `dyn` call per row; sheet 5c.)
-pub trait ryo_table::store_factory::interface::StoreFactory: Sync  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): what a service is handed at `new` so it can open one store per worker on that worker's thread; `Sync` because the service holding it is shared by every worker; the edge alone names the concrete factory (`ryo_store::Stores`), a test a fixture; replaces the opener closure `Fn(WorkerCount) -> S` lint and project took (store decision 1, superseded)]
-pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): the worker's store; no `Send` asked, so a store never crosses threads (the store's auto traits, ADV S4)]
-pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): once per job per worker, on the worker's thread: its share of the run's table memory; the tip's `PoolBudget::for_workers(shards.len())` (finish.rs:155)]
-pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): how many workers share the run's table memory in this job (the job's active workers); the store divides its budget by it; the table's own word, since a domain crate cannot name the scheduler's `WorkerCount`]
-pub struct ryo_table::tables::word_map::value::WordMap  [new: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 6, store 13.8): the word map, the store's one call for a file's words: opaque: the base words' run numbers, the file's own words' run numbers and the base count, the maps build 139's packet makes once per file (packet.rs:104-120) and `Column::Words(&[CellWord], &[u32], &FxHashMap<u32,u32>, u32)` reads]
-pub fn ryo_table::tables::word_map::value::WordMap::new(ryo_table::WordRenumbering<'_>, ryo_table::Count) -> Self  [new: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 6, store 13.8): the word map, the store's one call for a file's words: the base words' run numbers (indexed by the base word) and how many base words there are]
-pub fn ryo_table::tables::word_map::value::WordMap::own(&mut self, ryo_table::CellWord, ryo_table::CellWord)  [new: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 6, store 13.8): the word map, the store's one call for a file's words: one of the file's own words and its run number (build 139's map insert, packet.rs:107-120)]
-pub struct ryo_table::tables::shape::value::Shape  [changed: DOMAIN 28 Nov: was `pub struct ryo_table::Shape { pub columns: Vec<ryo_table::ShapeColumn> }`; a value (`shape/value.rs`): its field is private, since `column_number` is the shape's own behaviour and a `types.rs` type has no inherent method (domain-interfaces.md section 1); TM 28 Nov no-bare-tuples: `Vec<ShapeColumn>`, was `Vec<(ColumnName, CellKind)>`]  [changed: SPIKE 29 Nov (bead .165): shared, as build 139 shares the schema's `Rc<Names>`/`Rc<Tys>`: the columns sit behind one `Rc`, a clone is a reference count, and the step's schema is the `Shape` itself]  [derives: Debug, PartialEq, Eq]  [changed: HANDOFF 29 Nov: trial FIX 8 sweep (trial-sweep.md P1): derives tagged; `Clone` stays hand-written, line below (a reference count)]
-impl Clone for ryo_table::tables::shape::value::Shape  [new: SPIKE 29 Nov (bead .165): a reference count, never a copy of the columns]
-impl From<Vec<ryo_table::ShapeColumn>> for ryo_table::tables::shape::value::Shape  [new: DOMAIN 28 Nov: the shape's construction, where a caller wrote `Shape { columns }`; same order, nothing checked]
-pub fn ryo_table::tables::shape::value::Shape::columns(&self) -> &[ryo_table::ShapeColumn]  [new: DOMAIN 28 Nov: the read where a caller wrote `shape.columns`]
-pub enum ryo_table::tables::types::CellKind  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_table::tables::types::CellKind::Node  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::Node`]
-pub enum ryo_table::tables::types::CellKind::Symbol  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::Symbol`]
-pub enum ryo_table::tables::types::CellKind::File  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::File`]
-pub enum ryo_table::tables::types::CellKind::Span  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::Span`]
-pub enum ryo_table::tables::types::CellKind::Number  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::Number`]
-pub enum ryo_table::tables::types::CellKind::Flag  [changed: DOMAIN 28 Nov: was `ryo_table::CellKind::Flag`]
-pub struct ryo_table::tables::types::CellWord(pub u64)  [changed: DOMAIN 28 Nov: was `ryo_table::CellWord`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::ColumnName(pub Box<str>)  [changed: DOMAIN 28 Nov: was `ryo_table::ColumnName`; today the tip carries a table's column names as `pub type Names = Rc<Vec<String>>`, a shared list of bare `String`; the name becomes a type]  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 8 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::ColumnNumber(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_table::ColumnNumber`; main's `ColumnIndex(pub u32)`, moved out of `values::plan_parts` and renamed]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::Count(pub usize)  [changed: DOMAIN 28 Nov: was `ryo_table::Count`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::RowCount(pub usize)  [changed: DOMAIN 28 Nov: was `ryo_table::RowCount`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::RowNumber(pub u32)  [changed: DOMAIN 28 Nov: was `ryo_table::RowNumber`; ADV 28 Nov: main's `RowIndex(pub usize)` renamed and narrowed to the tip's `u32` row lists (`sel: &[u32]`, `Index.rows: Vec<u32>`), so a selection list is a `Vec<RowNumber>` and no gather widens it (spike F2, store decision 4 (f))]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_table::tables::types::ShapeColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [changed: DOMAIN 28 Nov: was `ryo_table::ShapeColumn`; TM 28 Nov no-bare-tuples: one column of a shape, its name and what its cells hold]
-pub use ryo_table::tables::interface::Tables  [changed: DOMAIN 28 Nov: was `ryo_table::TablePort`; renamed for its concept directory `tables/` (V55, kind-suffix 0.2.0)]
-pub use ryo_table::tables::interface::TableRead  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::interface::ColumnRead  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::interface::TableWrite  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::interface::TableFill  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::shape::value::Shape  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::word_map::value::WordMap  [new: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 6, store 13.8): the word map, the store's one call for a file's words: the root re-export]
-pub use ryo_table::tables::types::CellKind  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::CellWord  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::ColumnName  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::ColumnNumber  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::Count  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::RowCount  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::RowNumber  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::tables::types::ShapeColumn  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
-pub use ryo_table::store_factory::interface::StoreFactory  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): root re-export]
-pub use ryo_table::store_factory::types::WorkerShare  [new: DI 28 Nov (bead .114, PATTERN.md rule 3): root re-export]
+pub trait ryo_table::store_factory::interface::StoreFactory: Sync
+pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables
+pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store
+pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)
+pub struct ryo_table::tables::word_map::value::WordMap
+pub fn ryo_table::tables::word_map::value::WordMap::new(ryo_table::WordRenumbering<'_>, ryo_table::Count) -> Self
+pub fn ryo_table::tables::word_map::value::WordMap::own(&mut self, ryo_table::CellWord, ryo_table::CellWord)
+pub struct ryo_table::tables::shape::value::Shape  [derives: Debug, PartialEq, Eq]  [hand-written]
+impl Clone for ryo_table::tables::shape::value::Shape
+impl From<Vec<ryo_table::ShapeColumn>> for ryo_table::tables::shape::value::Shape
+pub fn ryo_table::tables::shape::value::Shape::columns(&self) -> &[ryo_table::ShapeColumn]
+pub enum ryo_table::tables::types::CellKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_table::tables::types::CellKind::Node
+pub enum ryo_table::tables::types::CellKind::Symbol
+pub enum ryo_table::tables::types::CellKind::File
+pub enum ryo_table::tables::types::CellKind::Span
+pub enum ryo_table::tables::types::CellKind::Number
+pub enum ryo_table::tables::types::CellKind::Flag
+pub struct ryo_table::tables::types::CellWord(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::ColumnName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::ColumnNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::Count(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::RowCount(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::RowNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::ShapeColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }
+pub use ryo_table::tables::interface::Tables
+pub use ryo_table::tables::interface::TableRead
+pub use ryo_table::tables::interface::ColumnRead
+pub use ryo_table::tables::interface::TableWrite
+pub use ryo_table::tables::interface::TableFill
+pub use ryo_table::tables::shape::value::Shape
+pub use ryo_table::tables::word_map::value::WordMap
+pub use ryo_table::tables::types::CellKind
+pub use ryo_table::tables::types::CellWord
+pub use ryo_table::tables::types::ColumnName
+pub use ryo_table::tables::types::ColumnNumber
+pub use ryo_table::tables::types::Count
+pub use ryo_table::tables::types::RowCount
+pub use ryo_table::tables::types::RowNumber
+pub use ryo_table::tables::types::ShapeColumn
+pub use ryo_table::store_factory::interface::StoreFactory
+pub use ryo_table::store_factory::types::WorkerShare
 
 # FACTORIES (not a contract)
 # none: an edge builds nothing here
@@ -150,10 +150,10 @@ pub use ryo_table::store_factory::types::WorkerShare  [new: DI 28 Nov (bead .114
 
 # NO LONGER PUBLIC
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_table::tables::shape::value::Shape::column_number(&self, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it  [changed: DOMAIN 28 Nov: was `pub fn ryo_table::column_number(&ryo_table::Shape, ryo_table::NameText<'_>)`, a public free function, which no domain file may hold (`service.rs` exports only impls); ADV 28 Nov: the tip's `Table::col(&self, name: &str) -> Result<usize, Refusal>` (called on 52 lines of the executor, mostly per step run in the interpreter), moved from the table to the step's shape since a reader carries no names; gives `TableError` its producer]
-pub enum ryo_table::tables::errors::TableError  -- SURFACE private: named by no use-case, port or factory signature: an inner type  [changed: DOMAIN 28 Nov: was `ryo_table::TableError`; main's `RowsError`, one variant, renamed and kept]
-pub enum ryo_table::tables::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName }  -- SURFACE private: with its TableError  [changed: DOMAIN 28 Nov: was `ryo_table::TableError::NoSuchColumn`; ADV 28 Nov: main's `NoSuchColumn { index: u32 }`; refused by `column_number` at prep, by name (the tip's `no column {name} in {names}`), since `cell` refuses nothing]
-pub use ryo_table::tables::errors::TableError  -- SURFACE private: a re-export of a now private item  [changed: DOMAIN 28 Nov: was defined at the root; now re-exported]
+pub fn ryo_table::tables::shape::value::Shape::column_number(&self, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
+pub enum ryo_table::tables::errors::TableError  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub enum ryo_table::tables::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName }  -- SURFACE private: with its TableError
+pub use ryo_table::tables::errors::TableError  -- SURFACE private: a re-export of a now private item
 # NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): left the contract, not kept private (a trait method has no private form).
 # [changed: REVIEW 29 Nov: A5: `lend` and `column_into` moved here from the SURFACE-private group above: both are removed trait methods, not private items]
 pub fn ryo_table::tables::interface::Tables::lend(&mut self, &Self::Packed) -> Self::Table  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M4): removed: build 139 never re-owns a packed table as a worker's table; cross-file kernels read packed blocks in place (`Population`) and the coordinator re-numbers each block once (`renumber`)
@@ -161,10 +161,10 @@ pub fn ryo_table::tables::interface::TableRead::column_into(&self, ryo_table::Co
 # Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802), values' `domain::rows` has 10 public items; 7 of them stop being public or move:
 pub struct ryo_values::domain::rows::types::Table { pub kinds, pub cells, pub count }  -- replaced by `Tables::Table`, opaque; `kinds`/`cells` are layout
-pub fn ryo_values::domain::rows::service::row_in  -- replaced by `TableRead::cell` and `column` (`column_into` REMOVED 29 Nov); it hands out a row-major slice  [was: `pub fn ryo_values::domain::rows::service::row_in(&Table, RowIndex) -> Option<&[Value]>`]
+pub fn ryo_values::domain::rows::service::row_in  -- replaced by `TableRead::cell` and `column` (`column_into` REMOVED 29 Nov); it hands out a row-major slice
 pub fn ryo_values::domain::rows::service::reset(&mut Table, &[CellKind])  -- replaced by `Tables::prepare(&Shape)` then `write(&Prepared, RowCount)` (ADV 28 Nov)
 pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<Item = RowIndex>  -- a caller counts to `TableRead::rows()`
-pub fn ryo_values::domain::rows::service::column_in  -- a generic slice helper, not a table call  [was: `pub fn ryo_values::domain::rows::service::column_in<T>(&[T], ColumnIndex) -> Option<&T>`]
+pub fn ryo_values::domain::rows::service::column_in  -- a generic slice helper, not a table call
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
 pub enum ryo_relations::domain::relations::types::Value  -- SYS 28 Nov: stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
 # Also leaving the crate they are in today (plan Appendix A 3.3 says these move down to `table` when it lands):

@@ -188,9 +188,9 @@ flowchart LR
   ryo_store -->|calls 4| ryo_measure
   ryo_store -.->|implements 8| ryo_table
   ryo_tree -->|calls 1| ryo_measure
-  ryo_validate -->|calls 2| ryo_language
+  ryo_validate -->|calls 1| ryo_language
   ryo_validate -->|calls 1| ryo_measure
-  ryo_validate -->|calls 1| ryo_plan
+  ryo_validate -->|calls 2| ryo_plan
   ryo_validate -->|calls 1| ryo_ryoql
 ```
 

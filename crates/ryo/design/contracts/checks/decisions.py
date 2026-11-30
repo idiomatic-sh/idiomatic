@@ -2,12 +2,16 @@
 """decisions.py [CONTRACTS_DIR]: one number per decision (bead ryo-fmx3.1.13.23.4.111 item a).
 
 A decision's number is <crate>.<N>: <crate> is the crate's row in START.md, N its number in the crate's sheet.md
-section 10 ("Decisions for the owner"). The crate's summary.md "Your decisions" list says the same decisions in plain
-words, entry N for sheet decision N. This script
-- fails (prints) when a sheet's section 10 is not numbered 1..n, or the summary's list does not match it entry for entry;
-- reads each decision's state from its summary entry: accepted (an "Accepted 29 Nov" line, the owner's "accept all picks
-  for now"), made ("Made 28 Nov"), settled ("Settled"), measured (a gate check, not a choice), precondition, else open;
-- writes DECISIONS.md from the summaries (its header kept), one section per crate, so each entry reads <crate>.<N> and
+section 10 ("Decisions for the owner"). The crate's spec.md section "## 10. Decisions" (templates/spec.md: a table #,
+Decision, Outcome, State, Why) says the same decisions, row N for sheet decision N; a crate with no spec.md yet (the
+rewrite to the templates, bead ryo-fmx3.1.13.23.4.171.2) is read from its summary.md "Your decisions" list instead. This script
+- fails (prints) when a sheet's section 10 is not numbered 1..n, or the spec's rows (or the summary's list) do not match it
+  entry for entry;
+- reads each decision's state from its spec row's State cell (Accepted, Made, Settled, Measured or Precondition; Open for
+  one still open; any other word fails), or from its summary entry: accepted (an "Accepted 29 Nov" line, the owner's
+  "accept all picks for now"), made ("Made 28 Nov"), settled ("Settled"), measured (a gate check, not a choice),
+  precondition, else open;
+- writes DECISIONS.md from the specs and summaries (its header kept), one section per crate, so each entry reads <crate>.<N> and
   starts with its state in brackets, after a generated "## State" section that counts the states and lists every open
   decision by number (PICKS 29 Nov, bead ryo-fmx3.1.13.23.4.118);
 - writes the Decisions column of START.md's table (the count n and how many are open);
@@ -19,6 +23,8 @@ so no later number moves; its DECISIONS.md section is one line, its decisions co
 and its own BLOCKED/DECIDED lines are not checked (a citation of its number fails).
 Prints nothing when all agree."""
 import os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from spec_sections import section as spec_section, table_rows
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
@@ -63,6 +69,30 @@ STATES = [("accepted", r"Accepted 29 Nov"), ("applied", r"Applied 29 Nov"),  # P
           ("precondition", r"not a pick"), ("measured", r"Measured at the gate")]
 
 
+SPEC_STATES = {"Accepted": "accepted", "Made": "made", "Settled": "settled", "Measured": "measured",
+               "Precondition": "precondition", "Open": "open"}
+
+
+def spec_entries(crate, text):
+    """[(n, [line], state)] from spec.md section 10's table; a bad # or State cell is a failure."""
+    out = []
+    for cells in table_rows(spec_section(text, "## 10.")):
+        if len(cells) < 5:
+            fails.append(f"{crate}/spec.md section 10: row `{' | '.join(cells)[:80]}` has {len(cells)} cells, want 5")
+            continue
+        num, decision, outcome, word, why = cells[:5]
+        if not num.isdigit():
+            fails.append(f"{crate}/spec.md section 10: # `{num}` is not a number")
+            continue
+        if word not in SPEC_STATES:
+            fails.append(f"{crate}/spec.md section 10: decision {num} State `{word}` is not one of " + ", ".join(SPEC_STATES))
+        decision = decision.rstrip(".")
+        joint = " " if decision.endswith(("?", ":")) else ": "
+        line = f"{num}. {decision}{joint}**{outcome.rstrip('.')}**." + (f" Why: {why}" if why else "")
+        out.append((int(num), [line], SPEC_STATES.get(word, "open")))
+    return out
+
+
 def state(ls):
     text = " ".join(l.strip() for l in ls)
     return next((s for s, p in STATES if re.search(p, text)), "open")
@@ -78,14 +108,21 @@ for i, crate in enumerate(FOLDERS, 1):
     nums = [int(ITEM.match(l).group(1)) for l in section(sheet, r"^## 10\.") if ITEM.match(l)]
     if nums != list(range(1, len(nums) + 1)):
         fails.append(f"{crate}/sheet.md section 10: decisions numbered {nums}, want 1..{len(nums)}")
-    entries = summary_entries(open(os.path.join(ROOT, crate, "summary.md"), encoding="utf-8").read().split("\n"))
-    snums = [n for n, _ in entries]
+    spec = os.path.join(ROOT, crate, "spec.md")
+    if os.path.exists(spec):
+        page, read = "spec.md", spec_entries(crate, open(spec, encoding="utf-8").read())
+    else:
+        page = "summary.md"
+        read = [(n, ls, state(ls)) for n, ls in
+                summary_entries(open(os.path.join(ROOT, crate, "summary.md"), encoding="utf-8").read().split("\n"))]
+    snums = [n for n, _, _ in read]
     if snums != list(range(1, len(nums) + 1)):
-        fails.append(f"{crate}/summary.md: decisions numbered {snums}, want the sheet's 1..{len(nums)}")
+        fails.append(f"{crate}/{page}: decisions numbered {snums}, want the sheet's 1..{len(nums)}")
     counts[crate] = len(nums)
+    entries = [(n, ls) for n, ls, _ in read]
     sections.append((i, crate, entries))
-    for n, ls in entries:
-        states[(i, n)] = state(ls)
+    for n, _, st in read:
+        states[(i, n)] = st
 
 # DECISIONS.md: keep the header (everything before the first "## "), regenerate the rest
 dp = os.path.join(ROOT, "DECISIONS.md")

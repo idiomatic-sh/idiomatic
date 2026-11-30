@@ -704,7 +704,7 @@ digraph dataflow {
   n336 -> n129 [label="calls\npasses Lossless, Offset, TableBuilder, KindBits ..", style=solid];
   n336 -> n131 [label="calls\npasses Support, ManifestReader, Package, ProjectRequest ..", style=solid];
   n336 -> n335 [label="calls\npasses Offset, NameText, KindBits, FieldCode ..", style=solid];
-  n340 -> n83 [label="calls\npasses LanguageConnection, KindVocabularies, LinkedNames, ProjectToRead ..", style=solid];
+  n340 -> n202 [label="calls\npasses CheckedQuery, KindVocabularies, JudgedQuery, PlanError ..", style=solid];
   n175 -> n174 [label="implements", style=dashed];
   n168 -> n174 [label="implements", style=dashed];
   n331 -> n332 [label="implements", style=dashed];

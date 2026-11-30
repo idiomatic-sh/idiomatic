@@ -27,11 +27,15 @@ Failures:
 - a `dropped` row that does not quote the owner (a `"..."` or a curly-quoted span in what_it_proves): the owner's rule
   is never to drop a test or contract on dead-code evidence, so a drop needs the owner's words;
 - a row at a revision that names a test that revision does not have (a stale or misspelt name);
-- a promise of a summary.md (each numbered item of "The contract: what it promises", or of benchmarks' "The contract:
-  what each benchmark measures") that no tests.tsv row of that crate proves: a row proves promise N when its
-  what_it_proves cites it as `[promise N]` (or `[promises N, M]`); a summary whose first line is `DROPPED .. (owner:
-  "..")` promises nothing."""
+- a promise of a crate that no tests.tsv row of that crate proves: a row proves promise N when its what_it_proves cites
+  it as `[promise N]` (or `[promises N, M]`). The promises are the rows `REQ-<CRATE>-N` of spec.md "## 6. Requirements"
+  (templates/spec.md; <CRATE> the folder's last name in capitals, else a failure); a crate with no spec.md yet (the
+  rewrite to the templates, bead ryo-fmx3.1.13.23.4.171.2) is read from its summary.md: each numbered item of "The
+  contract: what it promises", or of benchmarks' "The contract: what each benchmark measures"; a summary whose first
+  line is `DROPPED .. (owner: "..")` promises nothing."""
 import collections, os, re, subprocess, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from spec_sections import section, table_rows
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "/workspaces/idiomatic-public-benchmark"
@@ -357,28 +361,57 @@ for rev, path in files:
 # ---- promises
 CITE = re.compile(r"\[promises? (\d+(?:,\s*\d+)*)\]")
 PROMISE_HEAD = re.compile(r"^#+\s*The contract: what\b.*$", re.M)
-for crate in FOLDERS:
-    path = os.path.join(ROOT, crate, "summary.md")
-    if not os.path.exists(path):
-        continue
-    text = open(path, encoding="utf-8").read()
-    if re.match(r"DROPPED .*owner: \"", text):
-        continue  # the owner dropped the crate: it promises nothing
+REQ_ID = re.compile(r"REQ-([A-Z0-9-]+)-(\d+)")
+
+
+def spec_promises(crate, text):
+    """[(n, text)] from spec.md section 6's table; a malformed or misnamed ID is a failure."""
+    want, out = crate.split("/")[-1].upper(), []
+    for cells in table_rows(section(text, "## 6.")):
+        m = REQ_ID.fullmatch(cells[0])
+        if not m:
+            fails.append(f"{crate}/spec.md section 6: ID `{cells[0][:40]}` is not REQ-{want}-N")
+            continue
+        if m.group(1) != want:
+            fails.append(f"{crate}/spec.md section 6: {cells[0]} names {m.group(1)}, want REQ-{want}-N")
+        if any(int(m.group(2)) == n for n, _ in out):
+            fails.append(f"{crate}/spec.md section 6: {cells[0]} appears twice")
+        out.append((int(m.group(2)), cells[1] if len(cells) > 1 else ""))
+    return out
+
+
+def summary_promises(crate, text):
+    """[(n, text)] from summary.md's `The contract: what ...` list, or None when it has no such section."""
     m = PROMISE_HEAD.search(text)
     if not m:
-        fails.append(f"{crate}/summary.md: no `The contract: what ...` section")
-        continue
+        return None
     nxt = re.search(r"^#{1,%d}\s" % len(re.match(r"#+", text[m.start():]).group(0)), text[m.end():], re.M)
     body = text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():]
+    return [(int(pm.group(1)), pm.group(2)) for pm in re.finditer(r"^(\d+)\.\s+(.*)$", body, re.M)]
+
+
+for crate in FOLDERS:
+    spec, summary = os.path.join(ROOT, crate, "spec.md"), os.path.join(ROOT, crate, "summary.md")
+    if os.path.exists(spec):
+        page, promises = "spec.md", spec_promises(crate, open(spec, encoding="utf-8").read())
+    elif os.path.exists(summary):
+        page, text = "summary.md", open(summary, encoding="utf-8").read()
+        if re.match(r"DROPPED .*owner: \"", text):
+            continue  # the owner dropped the crate: it promises nothing
+        promises = summary_promises(crate, text)
+        if promises is None:
+            fails.append(f"{crate}/summary.md: no `The contract: what ...` section")
+            continue
+    else:
+        continue
     cited = set()
     for r in rows:
         if r[0] == crate:
             for cm in CITE.finditer(r[7]):
                 cited.update(int(n) for n in re.findall(r"\d+", cm.group(1)))
-    for pm in re.finditer(r"^(\d+)\.\s+(.*)$", body, re.M):
-        number = int(pm.group(1))
+    for number, said in promises:
         if number not in cited:
-            fails.append(f"{crate}/summary.md: promise {number} ({pm.group(2)[:60]}) has no tests.tsv row that proves it")
+            fails.append(f"{crate}/{page}: promise {number} ({said[:60]}) has no tests.tsv row that proves it")
 
 with open(os.path.join(ROOT, "tests-coverage.tsv"), "w", encoding="utf-8") as fh:
     fh.write("rev\tpath\tkind\ttest\trows\tsheet\tfate\n")

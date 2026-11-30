@@ -1,48 +1,77 @@
 # Build inbound/validate
 
 BEAD: ryo-fmx3.1.13.23.5.22            WORKTREE: /workspaces/ryo-build/validate
-CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate      (package idiomatic-sh-ryo-validate, library ryo_validate)
+BRANCH: claude/ryo-tree-validate            PR BASE: claude/ryo-tree-programs
+CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate  (library ryo_validate)
+
+## 0. Beads
+
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.5.22 | this build (the BEAD line above) | open |
+| ryo-fmx3.1.13.23.4.171.24 | the spec this build follows (spec.md section 0) | open |
+| none yet | any follow-up found while building (one per item in build-notes.md) | none |
+
+## 1. Inputs
+
+The crate takes one RyoQL query and says whether it is valid against Ryo's relations, the host's relations and the linked
+languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps). It lowers, checks and judges
+nothing itself: it composes ryoql's check and plan's judgement. Its callers are the SDK's `query::validate`, the command
+line's `query validate`, and the SDK's wording of a refused lint rule (through lint's `RefusalPort`). Today it is 119 lines
+in core (`inbound/use_cases/validate/`) handing everything to the query language's `typecheck_kinds`.
 
 Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; $EVIDENCE = /workspaces/ryo-poc-evidence/next.
 
-## What you are building
+| File | What it gives you |
+|---|---|
+| spec.md | what the crate is: contract, requirements, behaviour, decisions |
+| api.txt | the exact public interface (35 public lines above NO LONGER PUBLIC: 23 USE CASES, 5 PORTS, 7 FACTORIES) |
+| moves.tsv | every file or range to move, from where, and how it changes (41 rows) |
+| tests.tsv | every test that must pass (17 rows) |
+| sheet.md | the evidence: 5b types, 5c what the implementation does (check, judge, map four answers), 5d how it is built, 5t Files, 6 proof, 9 checks, Profiling |
+| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
-The validate crate takes one RyoQL query and says whether it is valid against Ryo's relations, the host's relations and the
-linked languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps). It lowers, checks and
-judges nothing itself: it composes ryoql's check and plan's judgement, so it can never disagree with what the engine runs.
-Its callers are the SDK's `query::validate`, the command line's `query validate`, and the SDK's wording of a refused lint rule
-(through lint's `RefusalPort`). It is handed through `ValidateUseCaseImpl::new(ValidatePorts<I>)` its check port (over
-ryoql), its judge port (over plan), outbound/language's `LanguagePort`, and the `I: Instruments` adapter. Today it is 119
-lines in core (`inbound/use_cases/validate/`) handing everything to the query language's `typecheck_kinds`.
+Your dependencies are the generated stubs (BUILD.md step 3):
+1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
+3. Make the crate its own workspace root, each Ryo dependency an absolute path into `<out>`, build 139's lock beside it,
+   offline. Stubs have no `fixtures` feature.
 
-## Success: the crate passes when every row holds
+| Dependency kind | Crates |
+|---|---|
+| Ryo crates imported (6) | relations, operators, ryoql, plan, language, measure |
+| Outside crates | thiserror (build 139's version) |
+| Dev | divan |
 
-| Criterion | Measure | Pass | Checked by | When |
+Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
+
+| # | Decision |
+|---|---|
+| 1 | validate keeps the language port |
+| 2 | `Uncompilable` is built again from `PlanError::Unplanned`/`MissingEmit` with the whole text as its place, plus a new oracle row; the variant stays in validate, the SDK and the command line |
+| 3 | a refused lint rule is worded by the SDK edge asking validate (lint does not import validate) |
+| 4 | a written `join` stays a reportable operator name |
+| 5 | the SDK re-exports this crate's types |
+| 6 | the oracle's 29 refusal rows are proved equal in meaning (kind, message, span, origin) by the generator, not in bytes |
+
+## 2. Success criteria
+
+| ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator | bead .22; bead .26 |
-| Public interface equals api.txt | `listing-diff.py ryo_validate` | prints nothing (35 public lines: 23 USE CASES, 5 PORTS, 7 FACTORIES) | Builder | bead .22 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-validate --features fixtures`; the oracle in tools/benchmark; the SDK seam | 10 in-crate tests by name, 2 oracle tests, the SDK's validate tests, 0 ignored | Builder (stub-free), Integrator | bead .22; bead .26 |
-| Checklist A-N | item 8 | every line PASS or `n/a` with its reason | Builder and Integrator | bead .22; bead .26 |
-| Findings identical to build 139 | validate does not affect findings (a refused rule's wording only); the validate oracle is its gate | all 31 recorded answers equal in kind, message, span and origin, row for row, by the oracle's generator (decision 6) | Integrator | bead .26 |
-| G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_validate against build 139's core validate functions (crate map from moves.tsv) | +0.2% or less on each of fastapi, dagster, hono, ripgrep, root that reaches it (gate-nocopy.md:13; below 1% of a bench's total it is judged inside the total) | Integrator | bead .26 |
-| G1 program total | TOTAL line of the same run | +0.2% or less (gate-nocopy.md:13) | Integrator | bead .26 |
-| G3 allocator calls | `price-malloc-calls.py` | no workload more than build 139 +0.5% (gate-nocopy.md:15) | Integrator | bead .26 |
-| Bar-table cells | none of its own; the rule holds for every cell: median(new) <= median(b139) x (1 + NF), b139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-55) | no cell worse | Integrator (gate .27) | bead .27 |
-| Asymptote ratchet | `performance query/validate cpu-ms best 0.022` (crates/ryo/.asymptote/operations/bf77391c...lock:7), run by the command line's bench | holds | Integrator | bead .26 |
-| Per-step seams | none (no per-step point) | n/a | n/a | n/a |
-| Expected improvements | none of its own (perf-gains.tsv names no row for validate; gate-outcome.md assigns none) | n/a | n/a | n/a |
+| S1 | compiles clean | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-validate --all-targets --all-features --offline` | Builder (stubs), Integrator (.26) |
+| S2 | public interface equals api.txt | prints nothing (35 public lines) | `cargo public-api` and `listing-diff.py ryo_validate` (section 5) | Builder |
+| S3 | every tests.tsv test passes | 10 in-crate tests by name, 2 oracle tests, the SDK's validate tests, 0 ignored | `cargo test -p idiomatic-sh-ryo-validate --features fixtures`; the oracle in tools/benchmark; the SDK seam | Builder (stub-free), Integrator |
+| S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
+| S5 | findings identical to build 139 | validate does not affect findings (a refused rule's wording only); all 31 oracle answers equal in kind, message, span and origin, row for row, by the oracle's generator (decision 6) | `cargo test --manifest-path tools/benchmark/Cargo.toml --test validate_contract` | Integrator (.26) |
+| S6 | G1 instructions, this crate | +0.2% or less on each of fastapi, dagster, hono, ripgrep, root that reaches it (gate-nocopy.md:13; below 1% of a bench's total it is judged inside the total) | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_validate against build 139's core validate functions (crate map from moves.tsv) | Integrator (.26) |
+| S7 | G1 program total | +0.2% or less (gate-nocopy.md:13) | TOTAL line of the same run | Integrator (.26) |
+| S8 | G3 allocator calls | no workload more than build 139 +0.5% (gate-nocopy.md:15) | `price-malloc-calls.py` | Integrator (.26) |
+| S9 | bar-table cells | no cell worse: median(new) <= median(b139) x (1 + NF), b139 re-measured in the same window, medians of three passes, NF the noise floor measured on build 139 (gate-outcome.md:40-55); none of its own | `gate-window.py`, `gate-compare.py` | Integrator (gate .27) |
+| S10 | Asymptote ratchet | `performance query/validate cpu-ms best 0.022` holds (crates/ryo/.asymptote/operations/bf77391c...lock:7) | the command line's bench | Integrator (.26) |
+| S11 | per-step seams | n/a: no per-step point | n/a | n/a |
+| S12 | expected improvements | n/a: none of its own (perf-gains.tsv names no row for validate; gate-outcome.md assigns none) | n/a | n/a |
 
-## Before you start
-
-- Read: `api.txt` (35 public lines above NO LONGER PUBLIC), `sheet.md` sections 5b (types), 5c (what the implementation
-  does: check, judge, map four answers), 5d (how it is built), 5t (Files), 6 (proof), 9 (checks), PROFILING 29 Nov;
-  `BUILD.md` step 3.
-- Your dependencies are the generated stubs (BUILD.md step 3):
-  `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
-  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. The crate is its own workspace root, each Ryo
-  dependency an absolute path into `<out>`, build 139's lock beside it, offline. Stubs have no `fixtures` feature.
-- Ryo crates imported (6): relations, operators, ryoql, plan, language, measure.
-- Outside crates: thiserror (build 139's version). Dev: divan.
+## 3. Steps
 
 1. CREATE THE CRATE
 
@@ -94,7 +123,7 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    Also not carried (other crates' rows): query_language typecheck/use_case.rs:135-174, keeper.rs, service.rs `refused` (to
    ryoql and plan); values `StepCount` (to domain/operators).
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 35 lines)
+3. MATCH THE INTERFACE (api.txt, 35 lines)
 
    | Group | Count | What |
    |---|---|---|
@@ -106,7 +135,7 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    old `ValidateUseCaseImpl`/`ValidatePorts` without the kit, both old `new` signatures, values' `ValidateReport` and
    `StepCount`, `typecheck_kinds`, `refused`, `QueryLanguagePort`, `kind_refusal`. Derive-generated impls are not compared (A7).
 
-4. DEPENDENCY INJECTION AND NO FLAGS
+4. WIRE ITS DEPENDENCIES
 
    a) Constructors and factories
 
@@ -127,24 +156,6 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    (`JudgePort`), the language port.
 
    d) Measuring
-
-   4. PROFILE (item 4 d)
-      MAY IMPORT: relations, operators, ryoql, plan, language, measure; dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-      TAKES INSTRUMENTS: `ValidateUseCaseImpl::new`, `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and every gate image)
-      POINTS: `validate.validate` (`Validate`); `validate.validate.kinds` (`Kinds`); `validate.validate.check` (`Check`); `validate.validate.judge` (`Judge`); `validate.validate.locate` (`Locate`)
-         OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, constants of types.rs): at `validate.validate`: `valid`, `refused`, `uncompilable`, `unknown_kind`
-      NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
-         tokens and grammar inside the check: none: per-token
-         the adapter factories `check::factory::ryoql(C)` and `judge::factory::plan(L)` take no kit: each adapter only passes the call through; its crossing is measured at `validate.validate.check`, `validate.validate.locate` and `validate.validate.judge`, and its work inside ryoql's and plan's services, which take their own kit
-      SWAPPABLE PARTS: the check adapter over ryoql -> `ryo_validate::CheckPort` (injected); the judge adapter over plan -> `ryo_validate::JudgePort` (injected); the language port -> `ryo_language::LanguagePort` (injected)
-      OWNS: none
-      BENCH: benches/performance.rs (divan, harness = false) through the public `new` with `InstrumentsOff::new()` and its `fixtures`: `validate/validate` over the 45 frozen queries, at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
-      LANDING GATE: none (no per-step point)
-      DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
-      DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
-         cargo bench -p idiomatic-sh-ryo-validate --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-         benchmark-collector profile crate:ryo_validate --by-crate --observers all --out /tmp/ryo_validate-profile   exits 0 and writes /tmp/ryo_validate-profile/by-crate.json
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static inbound/validate && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_validate-profile --crate ryo_validate   prints nothing
 
 5. WRITE THE TESTS (tests.tsv, 17 rows)
 
@@ -169,7 +180,25 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    anything but `Refused`; an `Uncompilable` span other than the whole root text. No allocation test: no table type crosses
    this crate (sheet 9).
 
-6. HOLD THE PERFORMANCE
+6. PROFILE
+   MAY IMPORT: relations, operators, ryoql, plan, language, measure; dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+   TAKES INSTRUMENTS: `ValidateUseCaseImpl::new`, `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and every gate image)
+   POINTS: `validate.validate` (`Validate`); `validate.validate.kinds` (`Kinds`); `validate.validate.check` (`Check`); `validate.validate.judge` (`Judge`); `validate.validate.locate` (`Locate`)
+      OUTCOMES (`instruments.outcome(point, OutcomeName(..))`, constants of types.rs): at `validate.validate`: `valid`, `refused`, `uncompilable`, `unknown_kind`
+   NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own); measured out of process by crate
+      tokens and grammar inside the check: none: per-token
+      the adapter factories `check::factory::ryoql(C)` and `judge::factory::plan(L)` take no kit: each adapter only passes the call through; its crossing is measured at `validate.validate.check`, `validate.validate.locate` and `validate.validate.judge`, and its work inside ryoql's and plan's services, which take their own kit
+   SWAPPABLE PARTS: the check adapter over ryoql -> `ryo_validate::CheckPort` (injected); the judge adapter over plan -> `ryo_validate::JudgePort` (injected); the language port -> `ryo_language::LanguagePort` (injected)
+   OWNS: none
+   BENCH: benches/performance.rs (divan, harness = false) through the public `new` with `InstrumentsOff::new()` and its `fixtures`: `validate/validate` over the 45 frozen queries, at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   LANDING GATE: none (no per-step point)
+   DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
+   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
+      cargo bench -p idiomatic-sh-ryo-validate --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_validate --by-crate --observers all --out /tmp/ryo_validate-profile   exits 0 and writes /tmp/ryo_validate-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static inbound/validate && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_validate-profile --crate ryo_validate   prints nothing
+
+7. HOLD THE PERFORMANCE
 
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
@@ -187,7 +216,7 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    | Asymptote ratchet | the command line's `performance` bench `query/validate` (crates/ryo/cli/benches/performance/query/validate/bench.rs:6 at build 139), compared by Asymptote's lock | Integrator |
    | bar cells | `gate-window.py` and `gate-compare.py` (gate-outcome.md:71-78) | Integrator (gate .27) |
 
-6b. THE BENCHMARKS THAT PROVE IT
+   The benchmarks that prove it:
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
@@ -198,135 +227,141 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
    | price line by crate | G1 for `ryo_validate` | the `PRICE_BY_CRATE=1` loop of item 9 | CRATE ryo_validate within +0.2%, no BREACH | Integrator |
    | allocation tests | none: validate touches no table and is not on the per-file path | n/a | n/a | n/a |
 
-7. TASTEMAKER ENTRIES
+8. TASTEMAKER
 
-   - `crate-validate` (idiomatic.arch/crate, include `crates/inbound/idiomatic-sh-ryo-validate`).
-   - `nu-hex-validate` (idiomatic.arch/nu-hex 0.4.0, no plugins).
-   - `internal-package-allowlist` on `crates/inbound/idiomatic-sh-ryo-validate/Cargo.toml`: relations, operators, ryoql, plan, language, measure.
-   - `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` (tm-entries.md section 10c).
-   - `test-only-features` lists `idiomatic-sh-ryo-validate/fixtures` (F15).
+   | Entry | What it holds |
+   |---|---|
+   | `crate-validate` | idiomatic.arch/crate, include `crates/inbound/idiomatic-sh-ryo-validate` |
+   | `nu-hex-validate` | idiomatic.arch/nu-hex 0.4.0, no plugins |
+   | `internal-package-allowlist` | on `crates/inbound/idiomatic-sh-ryo-validate/Cargo.toml`: relations, operators, ryoql, plan, language, measure |
+   | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | tm-entries.md section 10c |
+   | `test-only-features` | lists `idiomatic-sh-ryo-validate/fixtures` (F15) |
 
-8. CHECKLIST: verify every line before you say done
+## 4. Checklist
 
-   | # | Check | This crate's pass condition and how to verify it | Who |
-   |---|---|---|---|
-   | A1 | three public sections, then NO LONGER PUBLIC | api.txt:39, :66, :73, :82 in that order | Builder |
-   | A2 | one trait per use case, named like its dir | `ValidateUseCase` (validate/), one method `validate` | Builder |
-   | A3 | each port declared by its user | `CheckPort`, `JudgePort` in validate, their one user | Builder |
-   | A4 | an implementer has everything public | stub compile builds the adapters and fakes | Builder |
-   | A5 | everything else private | the 13 NO LONGER PUBLIC lines; adapters `pub(crate)` | Builder |
-   | A6 | one factory per adapter, only edges call them | `ryoql(C)`, `plan(L)` | Builder |
-   | A7 | built API equals api.txt | `listing-diff.py ryo_validate` prints nothing (item 9) | Builder |
-   | B1 | no public Option | `python3 C/checks/check-plain.py C` prints nothing for inbound/validate (`origin: Attribution`, not `Option<QueryOrigin>`) | Builder |
-   | B2 | no bare primitives | same script (`reason: RefusalMessage`, `steps: StepCount`) | Builder |
-   | B3 | one definition per concept | `python3 C/checks/check-types.py C`; `ValidateReport` defined here only | Builder |
-   | B4 | enums list variants, structs fields | stub compile | Builder |
-   | B5 | no layout word | no table, column, row or cell type in a signature | Builder |
-   | C1 | deps injected once through `new` | three ports and the kit in `ValidatePorts` | Builder |
-   | C2 | no store in a method | `python3 C/checks/check-di.py C` prints nothing | Builder |
-   | C3 | methods take only what they act on | `validate(request)` | Builder |
-   | C4 | generic injected types; env trait when over three | one type parameter (the kit); the three ports are form C | Builder |
-   | C5 | `dyn` only once per call | `Arc<dyn ..Port>` crossed once per query | Builder |
-   | C6 | only edges name concrete implementations | validate names traits only | Builder |
-   | C7 | fakes for each port; a test through fakes | use_case_test.rs over the check and judge fakes | Builder |
-   | D1 | spec matches namespace | `nu-hex` 0.4.0 (tm-entries.md:165) | Integrator |
-   | D2 | concept + primitive paths | `python3 C/checks/check-files.py C` prints nothing for inbound/validate | Builder |
-   | D3 | one trait per concept, no I/O in domain | the use case and two ports with adapters; no domain concept | Builder |
-   | D4 | file length; no catch-all names | every file well under the rule; no common/utils | Builder |
-   | D5 | imports per directions; IMPORTS = MAY IMPORT | `python3 C/checks/check-graph.py C`; Cargo.toml lists the 6 crates | Builder |
-   | E1 | no open tm-violations row | V25, V51 FIXED | Integrator |
-   | E2 | entries exist | tm-entries.md:164-166 (allowlist with measure) | Integrator |
-   | E3 | old-path rules re-pointed | none hard-codes core's validate path | Integrator |
-   | E4 | new rules drafted | section 10 rules in tm-entries.md | Integrator |
-   | F1 | live gains name a listing item | none names validate (sheet 7) | Builder |
-   | F2 | hot data stays in the store | n/a: no cell crosses validate | n/a |
-   | F3 | allocation and crossing tests | `each_collaborator_is_crossed_once_per_request`; no allocation test (no table type) | Builder |
-   | F4 | perf section complete | the Success table: G1, G3, bar rule, ratchet, "none of its own" | Builder |
-   | G1 | benchmarks reaching it still build | the command line's `query/validate` bench, the Ruff authored-queries test, the oracle (item 6b) | Integrator |
-   | G2 | stderr keys and events produced | n/a: no stderr key or tracing event is validate's | n/a |
-   | H1 | owns one thing | "the verdict on one RyoQL query" | Builder |
-   | H2 | each lever changes inside this crate | no lever of its own (L5, L6 are plan's and ryoql's) | Builder |
-   | I1 | no open choice; commands | `python3 C/checks/check-workorders.py C` prints nothing for inbound/validate | Builder |
-   | I2 | moves cover the concept | `python3 C/checks/coverage.py C` 0 failures | Builder |
-   | I3 | tests carried or explained | item 5; oracle to benchmarks, examples to the SDK | Builder |
-   | I4 | DONE WHEN commands run as written | each line of item 9 has arguments and result | Builder |
-   | I5 | contracts compile together | stub workspace cold check 0 errors 0 warnings | Builder |
-   | J1 | quotes match | `python3 C/checks/check-quotes.py C` 0 failures | Builder |
-   | J2 | ledger complete | `python3 C/checks/check-ledger.py C` 0 failures | Builder |
-   | J3 | summary matches listing | summary.md: `ValidateUseCaseImpl<I>`, `ValidatePorts` with `instruments`, 6 crates | Builder |
-   | K1 | dataflow nodes match | dataflow.dot:40-48 against api.txt | Builder |
-   | K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
-   | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace | Builder |
-   | L1 | no language concept | `python3 C/checks/leaks.py C` 0 leaks | Builder |
-   | L2 | no linter or rule concept | same | Builder |
-   | L3 | relations declared by languages | checks against the catalog and the host's declarations only | Builder |
-   | L4 | no benchmark pack read | the oracle lives in tools/benchmark; leaks.py, check-graph.py | Builder |
-   | M1 | new semantic relations fit | relations come through the catalog and `KindVocabularies`; no signature changes | Builder |
-   | M2 | no relation assumed parser-filled | validate reads declarations only | Builder |
-   | M3 | repository-wide answers reach rules | validate judges text only; nothing per file | Builder |
-   | M4 | a whole-program phase fits | nothing in validate's contract is per file | Builder |
-   | M5 | nothing semantic dropped | the report keeps relations, operators, steps | Builder |
-   | N1 | wall P1 | crate profile reports `P1-wall` (not a lint-path crate) | Integrator |
-   | N2 | CPU P2 | crate profile reports `P2-cpu` | Integrator |
-   | N3 | phase clocks | n/a: produces no phase clock (profiling.md:231) | n/a |
-   | N4 | start-up | n/a: start-up is sdk, cli, images (profiling.md:232) | n/a |
-   | N5 | warm and one edit | n/a (profiling.md:233) | n/a |
-   | N6 | CPU samples | `ryo_validate` in `P6-samples` of the crate's profile | Integrator |
-   | N7 | off-CPU | every point's clock row has `off_cpu_ns` | Integrator |
-   | N8 | call time | clock row per point: `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
-   | N9 | latency | `p50_ns p90_ns p99_ns max_ns` per point | Integrator |
-   | N10 | thread utilisation | n/a: no workers (profiling.md:238) | n/a |
-   | N11 | start-up by crate | n/a: not on the zero-file start-up path (profiling.md:239) | n/a |
-   | N12 | instructions P13 | the `PRICE_BY_CRATE=1` loop: CRATE ryo_validate +0.2% or less | Integrator |
-   | N13 | inclusive P14 | `ryo_validate` in `P14-inclusive`; counts rows carry `calls` | Integrator |
-   | N14 | cache misses | `ryo_validate` in `P15-cache-misses` | Integrator |
-   | N15 | branch misses | `ryo_validate` in `P16-branch-misses` | Integrator |
-   | N16 | hardware counters | cycles and IPC, or `unsupported` | Integrator |
-   | N17 | peak RSS | `P18-peak-rss` | Integrator |
-   | N18 | peak heap | `P19-peak-heap` | Integrator |
-   | N19 | heap at peak | `ryo_validate` in `P20-heap-at-peak` | Integrator |
-   | N20 | allocator calls | `ryo_validate` in `P21-alloc-calls`; G3 +0.5% | Integrator |
-   | N21 | allocated bytes | `ryo_validate` in `P22-alloc-bytes` | Integrator |
-   | N22 | allocations independent of N | n/a: once per query, not per file (profiling.md:250) | n/a |
-   | N23 | cell crossings | n/a: touches no cell (profiling.md:251) | n/a |
-   | N24 | retained bytes | n/a: execute's and the store's (profiling.md:252) | n/a |
-   | N25 | page faults | crate profile reports minor and major faults | Integrator |
-   | N26 | context switches | crate profile reports switches | Integrator |
-   | N27 | migrations | crate profile reports migrations | Integrator |
-   | N28 | syscalls | `ryo_validate` in `P29-syscalls` | Integrator |
-   | N29 | file bytes | `ryo_validate` in `P30-io-bytes`, 0 (no I/O) | Integrator |
-   | N30 | kept-store size | n/a: the cache's (profiling.md:258) | n/a |
-   | N31 | session counters | n/a: feeds no session counter (profiling.md:259) | n/a |
-   | N32 | node counters | n/a: counts no node runs (profiling.md:260) | n/a |
-   | N33 | rows in and out | counts rows carry `rows_in`, `rows_out` at the points | Integrator |
-   | N34 | outcomes | `valid`, `refused`, `uncompilable`, `unknown_kind` at `validate.validate`, constants in types.rs | Builder + Integrator |
-   | N35 | growth | bench at N and 4N with the three measures | Integrator |
-   | N36 | micro-bench | `[[bench]] performance` through `new` with `InstrumentsOff::new()` | Builder |
-   | N37 | rule compile times | n/a: compiles no rules (profiling.md:265) | n/a |
-   | N38 | binary size | `ryo_validate` in `P39-binary-bytes` | Integrator |
-   | N39 | compile time | `ryo_validate` in `P40-compile-s` | Integrator |
-   | N40 | tool: clock | clock row per point in the metered run; none with `InstrumentsOff` | Integrator |
-   | N41 | tool: allocations | allocations row per point | Integrator |
-   | N42 | tool: counts | counts row per point; `validate_enters_every_point` | Integrator |
-   | N43 | tool: trace | trace span per point | Integrator |
-   | N44 | tool: instructions | Callgrind at the points holds only them | Integrator |
-   | N45 | tool: samples | point markers in a perf run | Integrator |
-   | N46 | tool: heap | heap row per point | Integrator |
-   | N47 | tool: hardware | hardware row per point, or `unsupported` | Integrator |
-   | N48 | tool: run counters | n/a: validate feeds no build-139 run counter; the product passes `InstrumentsOff` | n/a |
-   | N49 | the kit in every service | `ValidateUseCaseImpl::new` takes `I`; `ryoql(C)`, `plan(L)` named under NOT MEASURED AT A POINT | Builder |
-   | N50 | typed points | `ValidatePoint` in validate/types.rs with `From<ValidatePoint> for PointName` | Builder |
-   | N51 | no point in a per-element loop | NOT MEASURED AT A POINT of item 4 d | Builder |
-   | N52 | swappable parts injected | SWAPPABLE PARTS of item 4 d (profiling-beads/19-validate.md) | Builder |
-   | N53 | only edges pick tools | `profiling.py static inbound/validate` prints nothing | Builder |
-   | N54 | zero cost off | product and gate images pass `InstrumentsOff`; G1, G5 | Integrator |
-   | N55 | per-step landing-gate line | n/a: no per-step point | n/a |
-   | N56 | PROFILE item complete | item 4 d; `profiling.py static inbound/validate` prints nothing | Builder |
-   | N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
-   | N58 | no withdrawn profiling design | none on the listing | Builder |
-   | N59 | crate in every per-crate measure | `profiling.py outputs /tmp/ryo_validate-profile --crate ryo_validate` prints no MISSING line | Integrator |
+Verify every line before you say done.
 
-   115 lines: 99 applicable, 16 n/a (F2, G2, N3, N4, N5, N10, N11, N22, N23, N24, N30, N31, N32, N37, N48, N55).
+| # | Check | This crate's pass condition and how to verify it | Who |
+|---|---|---|---|
+| A1 | three public sections, then NO LONGER PUBLIC | api.txt:39, :66, :73, :82 in that order | Builder |
+| A2 | one trait per use case, named like its dir | `ValidateUseCase` (validate/), one method `validate` | Builder |
+| A3 | each port declared by its user | `CheckPort`, `JudgePort` in validate, their one user | Builder |
+| A4 | an implementer has everything public | stub compile builds the adapters and fakes | Builder |
+| A5 | everything else private | the 13 NO LONGER PUBLIC lines; adapters `pub(crate)` | Builder |
+| A6 | one factory per adapter, only edges call them | `ryoql(C)`, `plan(L)` | Builder |
+| A7 | built API equals api.txt | `listing-diff.py ryo_validate` prints nothing (item 9) | Builder |
+| B1 | no public Option | `python3 C/checks/check-plain.py C` prints nothing for inbound/validate (`origin: Attribution`, not `Option<QueryOrigin>`) | Builder |
+| B2 | no bare primitives | same script (`reason: RefusalMessage`, `steps: StepCount`) | Builder |
+| B3 | one definition per concept | `python3 C/checks/check-types.py C`; `ValidateReport` defined here only | Builder |
+| B4 | enums list variants, structs fields | stub compile | Builder |
+| B5 | no layout word | no table, column, row or cell type in a signature | Builder |
+| C1 | deps injected once through `new` | three ports and the kit in `ValidatePorts` | Builder |
+| C2 | no store in a method | `python3 C/checks/check-di.py C` prints nothing | Builder |
+| C3 | methods take only what they act on | `validate(request)` | Builder |
+| C4 | generic injected types; env trait when over three | one type parameter (the kit); the three ports are form C | Builder |
+| C5 | `dyn` only once per call | `Arc<dyn ..Port>` crossed once per query | Builder |
+| C6 | only edges name concrete implementations | validate names traits only | Builder |
+| C7 | fakes for each port; a test through fakes | use_case_test.rs over the check and judge fakes | Builder |
+| D1 | spec matches namespace | `nu-hex` 0.4.0 (tm-entries.md:165) | Integrator |
+| D2 | concept + primitive paths | `python3 C/checks/check-files.py C` prints nothing for inbound/validate | Builder |
+| D3 | one trait per concept, no I/O in domain | the use case and two ports with adapters; no domain concept | Builder |
+| D4 | file length; no catch-all names | every file well under the rule; no common/utils | Builder |
+| D5 | imports per directions; IMPORTS = MAY IMPORT | `python3 C/checks/check-graph.py C`; Cargo.toml lists the 6 crates | Builder |
+| E1 | no open tm-violations row | V25, V51 FIXED | Integrator |
+| E2 | entries exist | tm-entries.md:164-166 (allowlist with measure) | Integrator |
+| E3 | old-path rules re-pointed | none hard-codes core's validate path | Integrator |
+| E4 | new rules drafted | section 10 rules in tm-entries.md | Integrator |
+| F1 | live gains name a listing item | none names validate (sheet 7) | Builder |
+| F2 | hot data stays in the store | n/a: no cell crosses validate | n/a |
+| F3 | allocation and crossing tests | `each_collaborator_is_crossed_once_per_request`; no allocation test (no table type) | Builder |
+| F4 | perf section complete | the Success table: G1, G3, bar rule, ratchet, "none of its own" | Builder |
+| G1 | benchmarks reaching it still build | the command line's `query/validate` bench, the Ruff authored-queries test, the oracle (item 7) | Integrator |
+| G2 | stderr keys and events produced | n/a: no stderr key or tracing event is validate's | n/a |
+| H1 | owns one thing | "the verdict on one RyoQL query" | Builder |
+| H2 | each lever changes inside this crate | no lever of its own (L5, L6 are plan's and ryoql's) | Builder |
+| I1 | no open choice; commands | `python3 C/checks/check-workorders.py C` prints nothing for inbound/validate | Builder |
+| I2 | moves cover the concept | `python3 C/checks/coverage.py C` 0 failures | Builder |
+| I3 | tests carried or explained | item 5; oracle to benchmarks, examples to the SDK | Builder |
+| I4 | DONE WHEN commands run as written | each line of item 9 has arguments and result | Builder |
+| I5 | contracts compile together | stub workspace cold check 0 errors 0 warnings | Builder |
+| J1 | quotes match | `python3 C/checks/check-quotes.py C` 0 failures | Builder |
+| J2 | ledger complete | `python3 C/checks/check-ledger.py C` 0 failures | Builder |
+| J3 | summary matches listing | summary.md: `ValidateUseCaseImpl<I>`, `ValidatePorts` with `instruments`, 6 crates | Builder |
+| K1 | dataflow nodes match | dataflow.dot:40-48 against api.txt | Builder |
+| K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
+| K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace | Builder |
+| L1 | no language concept | `python3 C/checks/leaks.py C` 0 leaks | Builder |
+| L2 | no linter or rule concept | same | Builder |
+| L3 | relations declared by languages | checks against the catalog and the host's declarations only | Builder |
+| L4 | no benchmark pack read | the oracle lives in tools/benchmark; leaks.py, check-graph.py | Builder |
+| M1 | new semantic relations fit | relations come through the catalog and `KindVocabularies`; no signature changes | Builder |
+| M2 | no relation assumed parser-filled | validate reads declarations only | Builder |
+| M3 | repository-wide answers reach rules | validate judges text only; nothing per file | Builder |
+| M4 | a whole-program phase fits | nothing in validate's contract is per file | Builder |
+| M5 | nothing semantic dropped | the report keeps relations, operators, steps | Builder |
+| N1 | wall P1 | crate profile reports `P1-wall` (not a lint-path crate) | Integrator |
+| N2 | CPU P2 | crate profile reports `P2-cpu` | Integrator |
+| N3 | phase clocks | n/a: produces no phase clock (profiling.md:231) | n/a |
+| N4 | start-up | n/a: start-up is sdk, cli, images (profiling.md:232) | n/a |
+| N5 | warm and one edit | n/a (profiling.md:233) | n/a |
+| N6 | CPU samples | `ryo_validate` in `P6-samples` of the crate's profile | Integrator |
+| N7 | off-CPU | every point's clock row has `off_cpu_ns` | Integrator |
+| N8 | call time | clock row per point: `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
+| N9 | latency | `p50_ns p90_ns p99_ns max_ns` per point | Integrator |
+| N10 | thread utilisation | n/a: no workers (profiling.md:238) | n/a |
+| N11 | start-up by crate | n/a: not on the zero-file start-up path (profiling.md:239) | n/a |
+| N12 | instructions P13 | the `PRICE_BY_CRATE=1` loop: CRATE ryo_validate +0.2% or less | Integrator |
+| N13 | inclusive P14 | `ryo_validate` in `P14-inclusive`; counts rows carry `calls` | Integrator |
+| N14 | cache misses | `ryo_validate` in `P15-cache-misses` | Integrator |
+| N15 | branch misses | `ryo_validate` in `P16-branch-misses` | Integrator |
+| N16 | hardware counters | cycles and IPC, or `unsupported` | Integrator |
+| N17 | peak RSS | `P18-peak-rss` | Integrator |
+| N18 | peak heap | `P19-peak-heap` | Integrator |
+| N19 | heap at peak | `ryo_validate` in `P20-heap-at-peak` | Integrator |
+| N20 | allocator calls | `ryo_validate` in `P21-alloc-calls`; G3 +0.5% | Integrator |
+| N21 | allocated bytes | `ryo_validate` in `P22-alloc-bytes` | Integrator |
+| N22 | allocations independent of N | n/a: once per query, not per file (profiling.md:250) | n/a |
+| N23 | cell crossings | n/a: touches no cell (profiling.md:251) | n/a |
+| N24 | retained bytes | n/a: execute's and the store's (profiling.md:252) | n/a |
+| N25 | page faults | crate profile reports minor and major faults | Integrator |
+| N26 | context switches | crate profile reports switches | Integrator |
+| N27 | migrations | crate profile reports migrations | Integrator |
+| N28 | syscalls | `ryo_validate` in `P29-syscalls` | Integrator |
+| N29 | file bytes | `ryo_validate` in `P30-io-bytes`, 0 (no I/O) | Integrator |
+| N30 | kept-store size | n/a: the cache's (profiling.md:258) | n/a |
+| N31 | session counters | n/a: feeds no session counter (profiling.md:259) | n/a |
+| N32 | node counters | n/a: counts no node runs (profiling.md:260) | n/a |
+| N33 | rows in and out | counts rows carry `rows_in`, `rows_out` at the points | Integrator |
+| N34 | outcomes | `valid`, `refused`, `uncompilable`, `unknown_kind` at `validate.validate`, constants in types.rs | Builder + Integrator |
+| N35 | growth | bench at N and 4N with the three measures | Integrator |
+| N36 | micro-bench | `[[bench]] performance` through `new` with `InstrumentsOff::new()` | Builder |
+| N37 | rule compile times | n/a: compiles no rules (profiling.md:265) | n/a |
+| N38 | binary size | `ryo_validate` in `P39-binary-bytes` | Integrator |
+| N39 | compile time | `ryo_validate` in `P40-compile-s` | Integrator |
+| N40 | tool: clock | clock row per point in the metered run; none with `InstrumentsOff` | Integrator |
+| N41 | tool: allocations | allocations row per point | Integrator |
+| N42 | tool: counts | counts row per point; `validate_enters_every_point` | Integrator |
+| N43 | tool: trace | trace span per point | Integrator |
+| N44 | tool: instructions | Callgrind at the points holds only them | Integrator |
+| N45 | tool: samples | point markers in a perf run | Integrator |
+| N46 | tool: heap | heap row per point | Integrator |
+| N47 | tool: hardware | hardware row per point, or `unsupported` | Integrator |
+| N48 | tool: run counters | n/a: validate feeds no build-139 run counter; the product passes `InstrumentsOff` | n/a |
+| N49 | the kit in every service | `ValidateUseCaseImpl::new` takes `I`; `ryoql(C)`, `plan(L)` named under NOT MEASURED AT A POINT | Builder |
+| N50 | typed points | `ValidatePoint` in validate/types.rs with `From<ValidatePoint> for PointName` | Builder |
+| N51 | no point in a per-element loop | NOT MEASURED AT A POINT of item 6 | Builder |
+| N52 | swappable parts injected | SWAPPABLE PARTS of item 6 (profiling-beads/19-validate.md) | Builder |
+| N53 | only edges pick tools | `profiling.py static inbound/validate` prints nothing | Builder |
+| N54 | zero cost off | product and gate images pass `InstrumentsOff`; G1, G5 | Integrator |
+| N55 | per-step landing-gate line | n/a: no per-step point | n/a |
+| N56 | PROFILE item complete | item 6; `profiling.py static inbound/validate` prints nothing | Builder |
+| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
+| N58 | no withdrawn profiling design | none on the listing | Builder |
+| N59 | crate in every per-crate measure | `profiling.py outputs /tmp/ryo_validate-profile --crate ryo_validate` prints no MISSING line | Integrator |
+
+115 lines: 99 applicable, 16 n/a (F2, G2, N3, N4, N5, N10, N11, N22, N23, N24, N30, N31, N32, N37, N48, N55).
+
+## 5. Done when
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
@@ -348,19 +383,24 @@ lines in core (`inbound/use_cases/validate/`) handing everything to the query la
       for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_validate line within +0.2% of build 139's core validate functions for each workload that reaches it (a refused lint rule's wording, through the SDK's `RefusalPort`) and no BREACH line
       for p in fastapi dagster hono ripgrep root; do python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH line
 
-10. DO NOT
-   - Add a public item or a file not on the sheet.
-   - Lower, check or judge anything in this crate; keep state between calls.
-   - Change the `ValidateUseCase` trait.
-   - Import an application crate, another inbound crate, the store or a table type.
-   - Add a cargo feature other than `fixtures`, an environment read, a mode argument or a cfg switch.
-   - Remove a contract; skip, ignore or record as known a failing test.
-   - Edit any other crate, a workspace manifest or lock, Tastemaker code, CI or a contracts page (fixes go in build-notes.md).
-   - `rm` with a glob; touch `main`.
+## 6. If the work order is wrong
 
-Decisions in force (sheet.md section 10, accepted 29 Nov; DECISIONS.md 18.2, 18.5, 18.6): 1 validate keeps the language port;
-2 `Uncompilable` is built again from `PlanError::Unplanned`/`MissingEmit` with the whole text as its place, plus a new oracle
-row; the variant stays in validate, the SDK and the command line; 3 a refused lint rule is worded by the SDK edge asking
-validate (lint does not import validate); 4 a written `join` stays a reportable operator name; 5 the SDK re-exports this
-crate's types; 6 the oracle's 29 refusal rows are proved equal in meaning (kind, message, span, origin) by the generator, not
-in bytes.
+1. Stop on that item only.
+2. Write the exact fix (file, line, replacement text) in `build-notes.md` beside this brief.
+3. Carry on with the rest. The PM folds the fix into the contracts; never edit them yourself.
+
+## 7. Do not
+
+10. DO NOT:
+
+| Rule |
+|---|
+| add a public item or a file not on the sheet; remove no contract |
+| lower, check or judge anything in this crate; keep state between calls |
+| change the `ValidateUseCase` trait |
+| import an application crate, another inbound crate, the store or a table type |
+| use `Option` in a public signature, a bare primitive, or any exemption (`#[allow]`, `#[expect]`, allowlist) |
+| add a cargo feature other than `fixtures`, an environment read, a mode argument or a cfg switch |
+| skip, ignore or record as known a failing test |
+| edit any other crate, a workspace manifest or lock, Tastemaker code, CI, `main` or a contracts page (fixes go in build-notes.md) |
+| `rm` with a glob |

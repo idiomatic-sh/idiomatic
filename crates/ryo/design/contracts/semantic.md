@@ -1,20 +1,28 @@
-# Semantic analysis is not boxed out
+# Semantic analysis: Technical Requirements
 
-## Purpose
+## 0. Beads
 
-Ryo does not do semantic analysis yet, but its contracts must not prevent it. Owner: "the point is to not box us out of
-it". This page records the assessment of every crate against REVIEW-CHECKLIST.md section M, the three wording fixes that
-assessment produced, and a sketch of how a whole-program phase and a type-checker-backed relation would be added later.
+| Bead | What it tracks | State |
+|---|---|---|
+| ryo-fmx3.1.13.23.4.163 | assess every crate against checklist section M (semantic analysis not boxed out) | closed |
 
-## Scope
+## 1. Purpose
 
-- **In:** the 22 crates of the rebuild, each assessed against checks M1 to M5 (110 checks); the sketch of two future
-  extensions; known limits.
-- **Out:** `inbound/describe` (dropped by the owner: "crate? delete both."). Building any semantic analysis now.
+Ryo does not do semantic analysis yet, but no contract may prevent it. Owner: "the point is to not box us out of it".
+This page holds the assessment of every crate against REVIEW-CHECKLIST.md section M, the three wording fixes it produced,
+and how a whole-program phase and a type-checker-backed relation would be added later without a contract change.
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| The 22 crates of the rebuild, each assessed against M1 to M5 (110 checks) | `inbound/describe` (dropped by the owner: "crate? delete both.") |
+| How a pass before the per-file phase and a type-checker-backed relation would be added | Building any semantic analysis now |
+| Known limits of the contracts for semantic work | Gate figures for a future phase (an owner decision when someone wants it) |
 
 Line references are to the crate's own folder (`api.txt:N`, `summary.md` promise N, `sheet.md:N`) unless a crate is named.
 
-## Definitions
+## 3. Definitions
 
 | Term | Meaning |
 |---|---|
@@ -27,36 +35,61 @@ Line references are to the crate's own folder (`api.txt:N`, `summary.md` promise
 | Host relation | A relation whose rows the host (for example Tastemaker) supplies (`HostRelation`). |
 | Build 139 | The frozen reference build, commit 2a207464c. |
 
-## Requirements
+## 4. Context
 
-| Id | Requirement | Verified by |
-|---|---|---|
-| REQ-SEM-1 (M1) | A new semantic relation family MUST enter through the catalog or a language's declarations, with no change to any crate's contract shape. | Table, column M1 |
-| REQ-SEM-2 (M2) | No crate MUST assume the parser fills a relation. | Table, column M2 |
-| REQ-SEM-3 (M3) | Repository-wide answers MUST reach the rules that need them. | Table, column M3 |
-| REQ-SEM-4 (M4) | A phase before the per-file phase MUST be addable without breaking any crate's contract. | Table, column M4; section 2 |
-| REQ-SEM-5 (M5) | No crate MUST fold or drop anything semantic. | Table, column M5 |
+| Imports (Ryo crates) | Outside crates | Called by | Crossed per |
+|---|---|---|---|
+| every crate's api.txt, sheet.md and summary.md; REVIEW-CHECKLIST.md section M | None. | contract reviewers | crate |
 
-## Result
+## 5. Contract
 
-22 crates, 110 checks: 107 PASS, 3 FAIL. All three were fixed by a wording change on a summary page; no signature and no
-mechanism changed, and no owner question was needed.
+### 5.1 Use cases (what the crate offers)
 
-```gherkin
-Feature: Section M review of a crate
-  Scenario: A crate passes every M check
-    Given a crate's api.txt, sheet.md and summary.md
-    When each of M1 to M5 is checked against them
-    Then every cell of its row reads PASS
+None.
 
-  Scenario: A summary promise is narrower than the signatures
-    Given a summary promise that forbids a semantic extension the signatures already allow
-    When the M check reads the promise
-    Then the cell is FAIL
-    And the promise is reworded to match the signatures, with no signature changed
+### 5.2 Ports (what the crate needs or implements)
+
+None.
+
+### 5.3 Factories (how an edge builds it)
+
+None.
+
+### 5.4 Key types
+
+The types that already leave room for semantic work:
+
+```rust
+// the phase a plan step runs in (domain/operators)
+pub enum ryo_operators::run::types::RunPhase<'a> {
+    File(ryo_table::CellWord),
+    AfterLastFile(ryo_operators::AdmittedSubjects<'a>),
+}
+// how a rule is cut across the phases (domain/plan)
+pub enum ryo_plan::partition::types::RuleCut { FileLocal, ProjectOnly, Split(ryo_plan::Cut) }
+// what the engine reads a relation from; Filled = the language fills it (domain/relations)
+pub enum ryo_relations::catalog::types::TreeReading { Nodes, Edges, Places, TokenLinks, Filled }
+pub enum ryo_relations::catalog::types::RowScope { File, Project }
+// a host cell's kind (domain/relations)
+pub enum ryo_relations::description::types::HostKind { File, Number, Text }
+// a language's notes for a file, sent even when no rule runs on it (application/execute)
+pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes);
 ```
 
-## 1. The table
+## 6. Requirements
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| REQ-SEM-01 (M1) | A new semantic relation family MUST enter through the catalog or a language's declarations, with no change to any crate's contract shape. | 6.1, column M1 |
+| REQ-SEM-02 (M2) | No crate MUST assume the parser fills a relation. | 6.1, column M2 |
+| REQ-SEM-03 (M3) | Repository-wide answers MUST reach the rules that need them. | 6.1, column M3 |
+| REQ-SEM-04 (M4) | A phase before the per-file phase MUST be addable without breaking any crate's contract. | 6.1, column M4; section 7 |
+| REQ-SEM-05 (M5) | No crate MUST fold or drop anything semantic. | 6.1, column M5 |
+
+### 6.1 Assessment
+
+Result: 22 crates, 110 checks, 107 PASS, 3 FAIL. All three were fixed by a wording change on a summary page; no signature
+and no mechanism changed, and no owner question was needed.
 
 | Crate | M1 new relations | M2 not parser-only | M3 repository-wide | M4 phase before | M5 nothing dropped |
 |---|---|---|---|---|---|
@@ -80,46 +113,28 @@ Feature: Section M review of a crate
 | inbound/validate | PASS: checks against the catalog and `ValidateRequest.hosted` (api.txt:41) | PASS | PASS | PASS: one query, no state (promise 1) | PASS: the report lists the relations used (api.txt:40) |
 | edges/sdk | PASS: a language linked with a type checker is one more `Languages` entry (`Linter::new`, api.txt:47) | PASS | PASS | PASS: composes once in `new` (promise 2) | PASS |
 | edges/cli | PASS: `linked() -> Languages` (api.txt:60) | PASS | PASS | PASS: one command, one call (promise 1) | PASS |
-| languages | PASS: a new catalog relation is one `NotYetRead` line in each language's `each_absent!` list (sheet.md:249), by design ("every relation has an answer"), no contract change | PASS: python's `expression_type` filler (parser-derived today) can change its body alone | PASS: the project readers write project relations from the files' notes (`source_dependency`) | PASS: `linked()` builds both values through `link!(name, walk: .., project: ..)` (api.txt:44) | PASS: the same facts and rows (promise 5) |
+| languages | PASS: a new catalog relation is one `NotYetRead` line in each language's `each_absent!` list (sheet.md:249), by design ("every relation has an answer"), no contract change | PASS: a language's `expression_type` filler (parser-derived today) can change its body alone | PASS: the project readers write project relations from the files' notes (`source_dependency`) | PASS: `linked()` builds both values through `link!(name, walk: .., project: ..)` (api.txt:44) | PASS: the same facts and rows (promise 5) |
 | benchmarks | PASS: measures parity and speed; no relation passes through it (sheet.md:26) | PASS | PASS | PASS | PASS |
 
-## 2. Sketch: a phase before the per-file one, and a relation backed by a type checker
+## 7. Behaviour
 
-### 2.1 What runs today
-
-The phases a lint call runs, as moved from build 139:
-
-```rust
-// the phase a plan step runs in (domain/operators)
-pub enum ryo_operators::run::types::RunPhase<'a> {
-    File(ryo_table::CellWord),
-    AfterLastFile(ryo_operators::AdmittedSubjects<'a>),
-}
-// how a rule is cut across the phases (domain/plan)
-pub enum ryo_plan::partition::types::RuleCut { FileLocal, ProjectOnly, Split(ryo_plan::Cut) }
-// what the engine reads a relation from (domain/relations)
-pub enum ryo_relations::catalog::types::TreeReading { Nodes, Edges, Places, TokenLinks, Filled }
-// a language's notes for a file, sent even when no rule runs on it (application/execute)
-pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes);
-```
+What runs today (moved from build 139):
 
 0. **`project_population`**, once per project before the first file: the languages' project readers read the manifests
    and the layout (`LanguagePort::project`, `ProjectToRead`) into project-scope relations. Execute lends each file its
    slice (`ProjectTables::file_tables`) when `ProjectPopulation::per_file` answers `PerFile` (plan: `RuleSlice::Sliced`).
 1. **`scan`**, once per file: one walk; relations filled on demand; the file's notes sent to `CrossFileSink::notes`.
-2. **`cross_file`**, after the last file: the project readers see every file's notes together (`ProjectToRead.notes`) and
-   write relations such as `source_dependency`; the `ProjectOnly` and `Split` rules run.
+2. **`cross_file`**, after the last file: the project readers see every file's notes together (`ProjectToRead.notes`)
+   and write relations such as `source_dependency`; the `ProjectOnly` and `Split` rules run.
 
 Whole-program knowledge therefore already reaches rules twice: from the manifests before the files, and from every
 file's notes after them.
 
-### 2.2 A phase before the per-file one
-
-Whole-program knowledge from the sources first, then per-file rules that use it. Steps:
+### 7.1 A pass before the per-file phase
 
 1. A notes-only pass: execute's own `scan` with no enabled rules (notes are sent "even when no rule runs" on a file,
-   execute api.txt:115). Notes are the language's own bytes, so a language may write any per-file summary there (python's
-   notes already feed its `source_dependency`).
+   execute api.txt:115). Notes are the language's own bytes, so a language may write any per-file summary there (one
+   language's notes already feed its `source_dependency`).
 2. Phase 0 with those notes.
 3. Phase 1 as today.
 
@@ -130,26 +145,11 @@ Whole-program knowledge from the sources first, then per-file rules that use it.
 | domain/plan, domain/operators | Only if rules themselves make the whole-program facts (a RyoQL rule whose output other rules read per file): `RuleCut` and `RunPhase` each gain a variant (before the first file). Both are named enums. |
 | every other crate | Nothing: the language's `project` already reads every file's notes together; execute already lends project relations per file; plan already slices project-held relations per file. |
 
-Cost: each file is read twice and its notes are held for the run (cross_file already holds them). It needs its own gate
-figures, so adding it is an owner decision; the contracts do not block it.
-
-```gherkin
-Feature: A pass before the per-file phase
-  Scenario: Notes are collected without running rules
-    Given a lint call with a notes-only pass ordered before phase 0
-    When execute scans each file with no enabled rules
-    Then CrossFileSink::notes receives every file's notes
-    And project_population reads them through ProjectToRead.notes
-    And no contract signature outside lint and project changes
-```
-
-### 2.3 A relation backed by another library (a type checker)
-
-Three routes; none needs a contract change.
+### 7.2 A relation backed by another library (a type checker)
 
 | Route | How |
 |---|---|
-| Per file, in the language | `expression_type` (scope File; column `resolution` = atom, union, unknown, type-error) is filled from python's parse today. A type checker goes behind `Fillers::expression_type`: the walk runs the checker over the file and keeps its answer in the language's own `Fillers::File`; coverage stays `Answers`, supply stays `Filled`. Types that need other files need the checker's whole-program state at walk time: the language can share it between its two values (both made by `link!`, both `Send + Sync`), or a later field on `WalkRequest` (built only by the engine) can lend the project reader's `Resolved<Derived>`. That field is additive and has no user yet, so it is not drafted. |
+| Per file, in the language | `expression_type` (scope File; column `resolution` = atom, union, unknown, type-error) is filled from the parse today. A type checker goes behind `Fillers::expression_type`: the walk runs the checker over the file and keeps its answer in the language's own `Fillers::File`; coverage stays `Answers`, supply stays `Filled`. Types that need other files need the checker's whole-program state at walk time: the language can share it between its two values (both made by `link!`, both `Send + Sync`), or a later field on `WalkRequest` (built only by the engine) can lend the project reader's `Resolved<Derived>`. That field is additive and has no user yet, so it is not drafted. |
 | Project scope, in the project reader | A new relation (for example `call_target`, scope Project, notes Needed) is one item in relations and one `NotYetRead` line per language, filled by `ProjectUseCase::project` from every file's notes through `dyn RowWriter`. For a `Repository::Disk` request the checker may read below the root itself and lists what it read in `Resolved.consulted` (corpus promise 1). Rules read it per file when it is sliced, else in `cross_file`. |
 | From the host | Tastemaker runs any checker and passes rows as a `HostRelation` (lint api.txt:73). |
 
@@ -157,27 +157,73 @@ In every route the walk, fill, screen, operators, store, symbols and table contr
 scope-wide record holds a scope's dependencies) and the edges stay unchanged.
 
 ```gherkin
+Feature: Section M review of a crate
+
+  Scenario: A crate passes every M check
+    Given a crate's api.txt, sheet.md and summary.md
+    When each of M1 to M5 is checked against them
+    Then every cell of its row reads PASS
+
+  Scenario: A summary promise is narrower than the signatures
+    Given a summary promise that forbids a semantic extension the signatures already allow
+    When the M check reads the promise
+    Then the cell is FAIL
+    And the promise is reworded to match the signatures, with no signature changed
+
+Feature: A pass before the per-file phase
+
+  Scenario: Notes are collected without running rules
+    Given a lint call with a notes-only pass ordered before phase 0
+    When execute scans each file with no enabled rules
+    Then CrossFileSink::notes receives every file's notes
+    And project_population reads them through ProjectToRead.notes
+    And no contract outside lint and project changes
+
 Feature: A type-checker-backed relation
+
   Scenario: The language fills expression_type from a type checker
-    Given python's Fillers::expression_type runs a type checker over the file
+    Given the language's Fillers::expression_type runs a type checker over the file
     When a rule reads expression_type
     Then the rows come from Fillers::File
     And the catalog reports supply Filled and coverage Answers
     And no engine crate's contract changes
 ```
 
-### 2.4 Known limits
+## 8. Performance
 
-These are not failures; each would be a later additive change, none drafted now.
-
-| Limit | Consequence | Later change |
+| Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| A host cell is only File, Number or Text (`HostKind`, relations api.txt:175-178). | A host-run checker cannot point at a node or span. | One more `HostKind` variant. |
-| A project relation with a node or span column is not lent per file (`per_file`, project api.txt:75). | Per-file rules over node-keyed whole-program facts run in `cross_file`. | A speed matter, not a closed door. |
+| None. | | |
 
-## 3. Checks after the fixes
+| Cost of a future pass before the per-file phase | Consequence |
+|---|---|
+| Each file is read twice and its notes held for the run (cross_file already holds them). | It needs its own gate figures, so adding it is an owner decision; the contracts do not block it. |
+
+## 9. Dependency injection and measurement
+
+None.
+
+## 10. Decisions
+
+| # | Decision | Outcome | State | Why |
+|---|---|---|---|---|
+| 1 | outbound/language promise 2 | "every relation the language fills for that file is filled from that one walk's file state (`Fillers::File`)", which may hold a type checker's answer | Made | the signatures always allowed it (`Fillers::File<'f>` is the language's own type, api.txt:55) |
+| 2 | outbound/corpus promise 1 | "nothing else in the engine opens one", stating that a language's project reader reads below the root for a `Repository::Disk` request and lists it in `Resolved.consulted` | Made | true of build 139 (2a207464c language project/types.rs:21, :57-61) |
+| 3 | inbound/lint promise 4 | "each file is read once per pass, and a call makes one pass over its files, as build 139 does" | Made | allows a pass before the per-file one; the same figure today |
+
+Verification after the fixes:
 
 1. Run every `checks/check-*.py`, `checks/leaks.py` and `checks/dataflow.py`.
 2. They print only the three known lines: operators api.txt:121 `FileBuffers::store`; project brief BLOCKED ON OWNER
    11.11; sdk brief BLOCKED ON OWNER 20.8.
 3. No api.txt changed, so the stub workspace was not regenerated.
+
+## 11. Open items and not checked
+
+These are known limits, not failures; each would be a later additive change, none drafted now.
+
+| Item | Owner | Why it is open |
+|---|---|---|
+| A host cell is only File, Number or Text (`HostKind`, relations api.txt:175-178), so a host-run checker cannot point at a node or span. | domain/relations | One more `HostKind` variant when a host needs it. |
+| A project relation with a node or span column is not lent per file (`per_file`, project api.txt:75), so per-file rules over node-keyed whole-program facts run in `cross_file`. | application/project | A speed matter, not a closed door. |
+| A `WalkRequest` field lending the project reader's `Resolved<Derived>` to the walk. | outbound/language | Additive and no user yet. |

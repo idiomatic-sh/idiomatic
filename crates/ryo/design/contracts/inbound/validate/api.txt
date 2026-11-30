@@ -1,97 +1,78 @@
 # idiomatic-sh-ryo-validate  library ryo_validate
 #
-# The drafted public interface of inbound/validate, one public item per line, grouped and sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5; this listing carries only the tag.
-# Owns: the verdict on one RyoQL query.  [changed: REVIEW 29 Nov: H1: was "the verdict on one RyoQL query: valid against the linked languages, and what a valid one uses" (two things joined by "and"); what the verdict holds is the report and the error below]
-# It composes ryoql's `Check` (check, locate) and plan's `Lower::judge`; it lowers nothing itself.
-# Types named from other sheets (never redefined here): ryo_ryoql::{Check, CheckedQuery, RyoQlQuery,
-# BoundObservationInput, RefusedQuery, Attribution, QueryRequest, CheckError, QueryView, RefusalMessage} [changed: REVIEW 29 Nov: J3: the four the PORTS and `UnknownKind` lines name added] (adv: and, in the body only, CheckError, QuerySpan,
-# QueryView); ryo_plan::{Lower, JudgedQuery, PlanError}; ryo_operators::{OperatorName, StepCount};
-# ryo_language::LanguagePort; ryo_relations::{HostedRelation, RelationName, KindVocabularies} (written as the ryoql,
-# plan and language listings write them; the relations sheet added them in the review round, B1).
-# No line names a table type, so the table spike does not gate this sheet. No layout word in any signature.
-# STATUS: drafted 28 Nov. Not reviewed, not agreed. Revised after review.md (28 Nov): the language port is handed in
-# again (review B, "Language port"), `Join` stays a written operator name (review B, "Join"), the SDK re-exports these
-# types instead of mirroring them (review B), `StepCount` is one type at width u64 (B3), defined by domain/operators as `ryo_operators::StepCount(pub u64)` (plan's listing line 171 names it there) [changed: REVIEW 29 Nov: J3: was "plan's"].
-# COUNT: 11 public items (traits ValidateUseCase, CheckPort, JudgePort; structs ValidateRequest, ValidateReport,
-# ValidateUseCaseImpl, ValidatePorts; enum ValidateError; fns ValidateUseCaseImpl::new, factory::ryoql, factory::plan) plus
-# 4 trait methods, 3 error variants and 5 trait impls: 23 lines. Main 7 (+1, 3 variants), tip 7 (+1, 3 variants, one never
-# built); `StepCount` leaves values for domain/operators (sheet section 5e).  [changed: REVIEW 29 Nov: J3, A7: was "6 public
-# items plus 1 trait method and 3 error variants (and 3 trait impls)" and "leaves for domain/plan", stale since TM 28 Nov]
-# COUNT (RECHECK 29 Nov, counted by script; the locked spec profiling-beads/19-validate.md asks it restated): 12 public items (the 11 above
-# and `ValidatePoint`), 35 lines above NO LONGER PUBLIC: 23 USE CASES (the 12 `ValidatePoint` lines among them), 5 PORTS, 7 FACTORIES.
-# STATUS: Adversarial review (28 Nov): five blocking gaps fixed (Deferred-with-observations routed to `Refused`,
-# `Uncompilable` built through ryoql's `CheckError` without a table type, oracle and benchmarks restated under the
-# re-export, `C: Send + Sync` on the impl); lines it changed carry "adv" in their tag (adversarial-review.md).
-# DOMAIN 28 Nov (bead .107 phase C): `Check`, `Lower` (were `CheckUseCase`, `LowerUseCase`); ryoql's `Checked::Deferred` is gone, so a
-# type refusal is plan's `PlanError::Refused` from `judge`, which answers `JudgedQuery` (design-ryoql-lowering.md, Callers).
-# TM 28 Nov (bead .104): the use case at its full path (import-directions); its struct holds two ports of this crate, `CheckPort` (adapter `ryoql`) and `JudgePort` (adapter `plan`), and the language port, all as `Arc<dyn ..Port>` with no type parameter (use-case-ports, extension-point-ports); `UnknownKind.reason` is a `RefusalMessage`. Files: sheet section 5t.
-
-# ---- the call it offers ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# Purpose: the public interface of inbound/validate, one public item per line, grouped and sorted within each group.
+# The crate owns the verdict on one RyoQL query. It composes ryoql's `Check` (check, locate) and plan's `Lower::judge`;
+# it lowers nothing itself. Quotes (@<rev>:<path>:<line>) are in sheet.md sections 2, 3 and 5.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; `  -- ` marks an item that is not public.
+# Types named from other crates (never redefined here): ryo_ryoql::{Check, CheckedQuery, RyoQlQuery, BoundObservationInput,
+# RefusedQuery, Attribution, QueryRequest, CheckError, QueryView, RefusalMessage} (and in the body only QuerySpan);
+# ryo_plan::{Lower, JudgedQuery, PlanError}; ryo_operators::{OperatorName, StepCount}; ryo_language::LanguagePort;
+# ryo_relations::{HostedRelation, RelationName, KindVocabularies}. `StepCount` is `ryo_operators::StepCount(pub u64)`.
+# No line names a table type. No layout word in any signature.
+# COUNT: 12 public items (traits ValidateUseCase, CheckPort, JudgePort; structs ValidateRequest, ValidateReport,
+# ValidateUseCaseImpl, ValidatePorts; enums ValidateError, ValidatePoint; fns ValidateUseCaseImpl::new, factory::ryoql,
+# factory::plan); 35 lines above NO LONGER PUBLIC: 23 USE CASES (12 of them `ValidatePoint`), 5 PORTS, 7 FACTORIES.
+# Main and build 139 each had 7 public items (+1 method, 3 variants; build 139 never builds `Uncompilable`).
+# The struct holds `CheckPort` (adapter `ryoql`), `JudgePort` (adapter `plan`) and the language port, each `Arc<dyn ..Port>`,
+# each crossed once per query. Files: sheet section 5t.
+#
+# Sections: USE CASES is the contract the crate offers; PORTS the contract it needs, declared here because this crate uses
+# it; FACTORIES is the wiring an edge calls, not a contract. Everything else is private, listed under NO LONGER PUBLIC.
 
 # USE CASES
-pub trait ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase: Send + Sync  [changed: TM 28 Nov import-directions: was `ryo_validate::ValidateUseCase at the root`; main]
-pub fn ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase::validate(&self, ryo_validate::ValidateRequest) -> Result<ryo_validate::ValidateReport, ryo_validate::ValidateError>  [changed: TM 28 Nov import-directions: was `ryo_validate::ValidateUseCase::validate`; main]
-pub struct ryo_validate::ValidateReport { pub relations: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub steps: ryo_operators::StepCount }  [changed: moved from values::descriptions (the plan sheet sends it here); fields verbatim; `steps` is plan's `StepCount`, `u64` where values' was `usize` (review B3; the printed number is the same); `operators` keeps a written `join` because operators keeps `OperatorName::Join` as a written name with no kernel (review B "Join"; decision 4); the SDK re-exports this type (review B; decision 5)]
-pub struct ryo_validate::ValidateRequest { pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation> }  [changed: fields verbatim; their types move from values to ryoql and relations; `text` is values' `QueryBundle` under ryoql's name `RyoQlQuery`]
-pub enum ryo_validate::ValidateError  [main]
-pub enum ryo_validate::ValidateError::Refused { error: ryo_ryoql::RefusedQuery }  [changed: DOMAIN 28 Nov: also plan's `PlanError::Refused(e)`, through the same `From<CheckError> for RefusedQuery` (same bytes); the `Deferred` route is gone]  [changed: `RefusedQuery` moves from values to ryoql; filled from ryoql's `CheckError` through ryoql's `From<CheckError> for RefusedQuery`; adv: also a `Deferred` check of a query with observations, as the tip]
-pub enum ryo_validate::ValidateError::Uncompilable { error: ryo_ryoql::RefusedQuery }  [main: built on main, never built on the tip (fd6122c42a); filled again from plan's `PlanError::Unplanned` and `MissingEmit` (decision 2); adv: made by ryoql's `From<CheckError>` from `CheckError::Invalid` over the whole root text, so no table type is named]
-pub enum ryo_validate::ValidateError::UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `reason: String`; changed: OWNER 28 Nov no Option: was `origin: Option<QueryOrigin>`; now ryoql's `Attribution`: `Located(QueryOrigin)` when the word is compared with `kind` in exactly one place and that place is in a module, `Unlocated` when it is written nowhere, more than once, or in the root (tip location.rs `located`), which the SDK prints over the whole text; filled from plan's `PlanError::UnknownKind` (its Display is `reason`) and ryoql's `Check::locate` (the `origin`, which ryoql's listing now answers as `Attribution`)]
-impl std::error::Error for ryo_validate::ValidateError  [main]
-impl core::fmt::Debug for ryo_validate::ValidateError  [changed: STUB 28 Nov: `Error` needs `Debug` (E0277)]
-impl core::fmt::Display for ryo_validate::ValidateError  [changed: STUB 28 Nov: `Error` needs `Display` (E0277)]
+pub trait ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase: Send + Sync
+pub fn ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase::validate(&self, ryo_validate::ValidateRequest) -> Result<ryo_validate::ValidateReport, ryo_validate::ValidateError>
+pub struct ryo_validate::ValidateReport { pub relations: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub steps: ryo_operators::StepCount }
+pub struct ryo_validate::ValidateRequest { pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation> }
+pub enum ryo_validate::ValidateError
+pub enum ryo_validate::ValidateError::Refused { error: ryo_ryoql::RefusedQuery }
+pub enum ryo_validate::ValidateError::Uncompilable { error: ryo_ryoql::RefusedQuery }
+pub enum ryo_validate::ValidateError::UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }
+impl std::error::Error for ryo_validate::ValidateError
+impl core::fmt::Debug for ryo_validate::ValidateError
+impl core::fmt::Display for ryo_validate::ValidateError
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov: validate's typed points]
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Validate  [new: PROFILING 29 Nov: "validate.validate"]
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Kinds  [new: PROFILING 29 Nov: "validate.validate.kinds"]
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Check  [new: PROFILING 29 Nov: "validate.validate.check"]
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Judge  [new: PROFILING 29 Nov: "validate.validate.judge"]
-pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Locate  [new: PROFILING 29 Nov: "validate.validate.locate"]
-impl core::convert::From<ryo_validate::inbound::use_cases::validate::types::ValidatePoint> for ryo_measure::instruments::types::PointName  [new: PROFILING 29 Nov: a const match]
-impl core::clone::Clone for ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov: derived]
-impl core::marker::Copy for ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov]
-impl core::fmt::Debug for ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov]
-impl core::cmp::PartialEq for ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov]
-impl core::cmp::Eq for ryo_validate::inbound::use_cases::validate::types::ValidatePoint  [new: PROFILING 29 Nov]
+# the crate's measuring points (profiling-beads/19-validate.md)
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Validate
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Kinds
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Check
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Judge
+pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Locate
+impl core::convert::From<ryo_validate::inbound::use_cases::validate::types::ValidatePoint> for ryo_measure::instruments::types::PointName
+impl core::clone::Clone for ryo_validate::inbound::use_cases::validate::types::ValidatePoint
+impl core::marker::Copy for ryo_validate::inbound::use_cases::validate::types::ValidatePoint
+impl core::fmt::Debug for ryo_validate::inbound::use_cases::validate::types::ValidatePoint
+impl core::cmp::PartialEq for ryo_validate::inbound::use_cases::validate::types::ValidatePoint
+impl core::cmp::Eq for ryo_validate::inbound::use_cases::validate::types::ValidatePoint
 
 # PORTS
-pub trait ryo_validate::CheckPort: Send + Sync  [new: TM 28 Nov use-case-ports: what validate asks of RyoQL; its one adapter, `CheckRyoqlAdapter` (src/outbound/check/adapters/ryoql/adapter.rs, pub(crate)), calls `ryo_ryoql::Check`]
-pub fn ryo_validate::CheckPort::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>  [new: TM 28 Nov: `ryo_ryoql::Check::check`, passed through]
-pub fn ryo_validate::CheckPort::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution  [new: TM 28 Nov: `ryo_ryoql::Check::locate`, passed through]
-pub trait ryo_validate::JudgePort: Send + Sync  [new: TM 28 Nov use-case-ports: what validate asks of the plan; its one adapter, `JudgePlanAdapter` (src/outbound/judge/adapters/plan/adapter.rs, pub(crate)), calls `ryo_plan::Lower::judge`]
-pub fn ryo_validate::JudgePort::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>  [changed: DOMAIN 28 Nov: was `-> Result<StepCount, PlanError>`; plan's `judge` answers `JudgedQuery` (steps and headings)]  [new: TM 28 Nov: `ryo_plan::Lower::judge`, passed through]
+pub trait ryo_validate::CheckPort: Send + Sync
+pub fn ryo_validate::CheckPort::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>
+pub fn ryo_validate::CheckPort::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution
+pub trait ryo_validate::JudgePort: Send + Sync
+pub fn ryo_validate::JudgePort::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>
 
 # FACTORIES (not a contract)
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>  [changed: PROFILING 29 Nov: generic over the kit it keeps; the three ports stay `Arc<dyn ..Port>` (crossed once per query)]
-pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<I>) -> Self where I: ryo_measure::instruments::interface::Instruments  [changed: PROFILING 29 Nov: was `new(ValidatePorts) -> Self`; the kit arrives in the ports and is kept]
-impl<I> core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>  [changed: PROFILING 29 Nov: no bound (`finish_non_exhaustive`)]  [changed: RECHECK-SHARED 29 Nov: A7: hand-written, so listing-diff.py compares it]
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>  [changed: PROFILING 29 Nov: was the impl for the non-generic struct; enters `ValidatePoint::Validate`, and inside it Kinds, Check, Judge and (on a refusal) Locate]
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<I: ryo_measure::instruments::interface::Instruments> { pub check: std::sync::Arc<dyn ryo_validate::CheckPort>, pub judge: std::sync::Arc<dyn ryo_validate::JudgePort>, pub language: std::sync::Arc<dyn ryo_language::LanguagePort>, pub instruments: I }  [changed: PROFILING 29 Nov: + `instruments: I`]
-pub fn ryo_validate::outbound::check::factory::ryoql<C: ryo_ryoql::Check + 'static>(C) -> impl ryo_validate::CheckPort  [changed: DOMAIN 28 Nov: was `CheckUseCase`; now `Check`, a domain interface named for its concept directory (domain-interfaces.md section 0)]  [new: TM 28 Nov extension-point-ports: the port's adapter, built by an edge from the RyoQL use case]
-pub fn ryo_validate::outbound::judge::factory::plan<L: ryo_plan::Lower + 'static>(L) -> impl ryo_validate::JudgePort  [changed: DOMAIN 28 Nov: was `LowerUseCase`; now `Lower`, a domain interface named for its concept directory (domain-interfaces.md section 0)]  [new: TM 28 Nov extension-point-ports: generic because `ryo_plan::Lower` is not object safe (`logical<R>`)]
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>
+pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<I>) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I> core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>  [hand-written]
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I>
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<I: ryo_measure::instruments::interface::Instruments> { pub check: std::sync::Arc<dyn ryo_validate::CheckPort>, pub judge: std::sync::Arc<dyn ryo_validate::JudgePort>, pub language: std::sync::Arc<dyn ryo_language::LanguagePort>, pub instruments: I }
+pub fn ryo_validate::outbound::check::factory::ryoql<C: ryo_ryoql::Check + 'static>(C) -> impl ryo_validate::CheckPort
+pub fn ryo_validate::outbound::judge::factory::plan<L: ryo_plan::Lower + 'static>(L) -> impl ryo_validate::JudgePort
 
 # NO LONGER PUBLIC
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/19); was tagged [changed: TM 28 Nov use-case-ports: was `ValidateUseCaseImpl<C: CheckUseCase, L: LowerUseCase, G: LanguagePort>`; changed: main's and the tip's `ValidateUseCaseImpl` held `Arc<dyn ..>` ports; now generic over the two use cases it composes and the language port it asks, so the types are fixed at compile time]  [changed: REVIEW 29 Nov: J3: the generic form above is superseded by the TM 28 Nov tag: no type parameter; the struct holds `ValidatePorts`' three `Arc<dyn ..Port>`, each crossed once per query (PATTERN.md section 7 form C)]
-pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts) -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/19); was tagged [changed: TM 28 Nov use-case-ports: was `new(C, L, G)`; changed: main `new(Arc<dyn QueryLanguagePort>, Arc<dyn LanguagePort>)`, tip `new(Arc<dyn TypecheckUseCase>, Arc<dyn LanguagePort>)`; ryoql's check and plan's lowering replace the typecheck, the language port stays (outbound/language's, asked `kind_vocabularies()` once per call; review B "Language port": a contract is not dropped for having one caller; decision 1)]
-impl core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/19); was tagged [changed: TM 28 Nov use-case-ports: was `Debug for ValidateUseCaseImpl<C, L, G>`; main]
-impl ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/19); was tagged [changed: DOMAIN 28 Nov: the `Deferred` route goes (ryoql has no `Checked`); a type refusal is `judge`'s `PlanError::Refused`, answered `Refused`; `steps` is `JudgedQuery.steps`]  [changed: TM 28 Nov use-case-ports: was `impl<C, L, G> ValidateUseCase for ValidateUseCaseImpl<C, L, G>`; changed: check, then (with observations) a `Deferred` check refused as `Refused`, then judge over the port's kind vocabularies, then the report from the checked query; see sheet 5c; adv: `C` bound Send + Sync for the trait's supertraits (ryoql lists `Check` without them), the Deferred branch added]
-pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts { pub check: std::sync::Arc<dyn ryo_validate::CheckPort>, pub judge: std::sync::Arc<dyn ryo_validate::JudgePort>, pub language: std::sync::Arc<dyn ryo_language::LanguagePort> }  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/19); was tagged [new: TM 28 Nov use-case-ports, use-case-declares: the ports the use case is built with, each `Arc<dyn ..Port>`; all three are crossed once per query, never per file]
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# Before 28 Nov (surface): items that left the public interface earlier.
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- replaced by the generic form above, which takes the kit
+pub fn ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts) -> Self  -- replaced by the generic form above, which takes the kit
+impl core::fmt::Debug for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- replaced by the generic form above, which takes the kit
+impl ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase for ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl  -- replaced by the generic form above, which takes the kit
+pub struct ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts { pub check: std::sync::Arc<dyn ryo_validate::CheckPort>, pub judge: std::sync::Arc<dyn ryo_validate::JudgePort>, pub language: std::sync::Arc<dyn ryo_language::LanguagePort> }  -- replaced by the generic form above, which takes the kit
 # The concept's items on main and the tip live under `ryo_core::inbound::use_cases::validate` (5 items) and
 # `ryo_values::domain::descriptions` (2). They move; these stop being public in the form they have today:
-pub fn ryo_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(Arc<dyn QueryLanguagePort>, Arc<dyn LanguagePort>) -> Self  -- main; replaced by the generic `new(C, L, G)` (adv: was written `KindVocabularies`, stale)
-pub fn ryo_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(Arc<dyn TypecheckUseCase>, Arc<dyn LanguagePort>) -> Self  -- tip; same
-pub struct ryo_values::domain::descriptions::types::StepCount(pub usize)  -- to domain/plan (its api.txt), the count `judge` answers
+pub fn ryo_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(Arc<dyn QueryLanguagePort>, Arc<dyn LanguagePort>) -> Self  -- main; replaced by `new(ValidatePorts<I>)`
+pub fn ryo_core::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(Arc<dyn TypecheckUseCase>, Arc<dyn LanguagePort>) -> Self  -- build 139; replaced by `new(ValidatePorts<I>)`
+pub struct ryo_values::domain::descriptions::types::StepCount(pub usize)  -- moves to domain/operators as `StepCount(pub u64)`, the count `judge` answers
 pub struct ryo_values::domain::descriptions::types::ValidateReport  -- moves here, fields unchanged
 pub trait ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck_kinds  -- what validate called on the tip; split into ryoql's `check`/`locate` and plan's `judge` (their sheets)
 pub fn ryo_query_language::inbound::use_cases::typecheck::service::refused  -- becomes ryoql's `From<CheckError> for RefusedQuery`
