@@ -1,7 +1,7 @@
 # Build domain/symbols
 
 BEAD: ryo-fmx3.1.13.23.5.6            WORKTREE: /workspaces/ryo-build/symbols
-BRANCH: claude/ryo-tree-symbols            PR BASE: the branch of the crate PR below this one in the stack (BUILD.md "Pull requests"); cut from `claude/ryo-tree`
+BRANCH: claude/ryo-tree-symbols            PR BASE: claude/ryo-tree-table
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols      (package idiomatic-sh-ryo-symbols, library ryo_symbols)
 
 ## 0. Beads
@@ -119,7 +119,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
 
 2. MOVE THE CODE (moves.tsv, 39 rows)
    Counts by kind: 3 path-only + 8 signature + 23 rewritten (15 of them new files with no source; 2 land in the store's file)
-   - 2 from-branch + 3 left-behind = 39.
+   plus 2 from-branch plus 3 left-behind = 39.
 
    `lookup/` (reading)
 

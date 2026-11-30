@@ -18,7 +18,7 @@ sequential). The crate reads no clock: build 139's `worker_cpu` is the profiling
 |---|---|---|
 | ryo-fmx3.1.13.23.5.19 | this build (the BEAD line above) | open |
 | ryo-fmx3.1.13.23.4.171.20 | the spec this build follows (spec.md section 0) | open |
-| ryo-fmx3.1.13.23.4.17 | the crate's contract sheet (sheet.md) | closed |
+| ryo-fmx3.1.13.23.4.17 | the crate's contract sheet (sheet.md) | open |
 
 ## 1. Inputs
 

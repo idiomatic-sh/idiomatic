@@ -21,17 +21,18 @@ CRATE: tools/benchmark (package idiomatic-sh-benchmark, library benchmark, binar
 
 ## 1. Inputs
 
-The benchmarks measure Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and every cell of the bar table (CPU, peak,
-ten workers, start-up, warm, one edit, store size). They are not a Ryo crate and own no product concept. They move to
-`tools/` (the harness, its contracts, the profile tools), to `crates/ryo/benchmarks/lint_images` (the `vec`, `vec_ts`,
-`vec_rust` images and their `*_metered` twins) and under each language's folder (the three linter benches), and they call
-Ryo only through the front door: the SDK and each language's `linked()`, never an engine crate. The Tastemaker image becomes
-the replay image: Tastemaker's captured calls replayed as SDK `Linter::lint` calls, with no Tastemaker product code. The
-images compose `InstrumentsOff` through `Linter::new`; the `*_metered` images pass `ryo_profile::outbound::instruments::factory::on()` through
-`Linter::instrumented` and never stand for a bar cell. This work order carries the whole gate's bar table.
+The benchmarks measure Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and every cell of the bar table (CPU,
+peak, ten workers, start-up, warm, one edit, store size). They are not a Ryo crate and own no product concept. They move
+to `tools/` (the harness, its contracts, the profile tools), to `crates/ryo/benchmarks/lint_images` (the `vec`,
+`vec_ts`, `vec_rust` images and their `*_metered` twins) and under each language's folder (the three linter benches),
+and they call Ryo only through the front door: the SDK and each language's `linked()`, never an engine crate. The
+Tastemaker image becomes the replay image: Tastemaker's captured calls replayed as SDK `Linter::lint` calls, with no
+Tastemaker product code. The images compose `InstrumentsOff` through `Linter::new`; the `*_metered` images pass
+`ryo_profile::outbound::instruments::factory::on()` through `Linter::instrumented` and never stand for a bar cell. This
+work order carries the whole gate's bar table.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts;
-$EVIDENCE = /workspaces/ryo-poc-evidence/next (`$E` in the tables); $REFERENCE_IMAGES = /workspaces/ryo-reference-images/2a207464c
+Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; $EVIDENCE =
+/workspaces/ryo-poc-evidence/next (`$E` in the tables); $REFERENCE_IMAGES = /workspaces/ryo-reference-images/2a207464c
 (from build/ports/gate-paths.conf); <rev> the revision under test, <images> its images (build/ports/images.sh), <tree>
 its checkout. `C/checks/profiling.py` is
 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py. nf139 is the noise-floor window:
@@ -98,12 +99,12 @@ Decisions in force (spec.md section 10; DECISIONS.md 23.1 to 23.9):
 | S17 | Per-step seams | n/a | none (no per-step point) | n/a |
 | S18 | Expected improvements | an expected cell that does not show is OWED and a perf bead opens on its crate | none of its own (gate-outcome.md assigns none; row 42's clock goes with execute); the outcome cells it measures are K's (cache, lint), marked in the table | Integrator (gate .27) (bead .27) |
 
-The bar table: every cell of nf139 (gate-outcome.md:279-423, `gate-compare.py floors nf139`), build 139's median (the b139
-copy), its noise floor NF (the gap of the medians, raised on a timing cell to the narrower copy's pass spread), the pass rule,
-and the plan's expectation. "info" cells are printed and never fail. The 15 `check/*` rows are the Tastemaker product's own
-`tm check` (pinned to build 139's Ryo): kept as the record, not cells of this gate (gate-outcome.md:127-131). A window whose
-build-139 pass spread on a cell is more than twice its nf139 pass spread gives no verdict for that cell and is re-run
-(`gate-compare.py` exit 2).
+The bar table: every cell of nf139 (gate-outcome.md:279-423, `gate-compare.py floors nf139`), build 139's median (the
+b139 copy), its noise floor NF (the gap of the medians, raised on a timing cell to the narrower copy's pass spread), the
+pass rule, and the plan's expectation. "info" cells are printed and never fail. The 15 `check/*` rows are the Tastemaker
+product's own `tm check` (pinned to build 139's Ryo): kept as the record, not cells of this gate
+(gate-outcome.md:127-131). A window whose build-139 pass spread on a cell is more than twice its nf139 pass spread gives
+no verdict for that cell and is re-run (`gate-compare.py` exit 2).
 
 | cell | judged | build 139 median | NF | pass | expected with the plan | gate-outcome.md |
 |---|---|---|---|---|---|---|
@@ -257,7 +258,8 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
 
    Manifests:
    - `tools/Cargo.toml` (new): `resolver = "3"`, `members = ["benchmark", "benchmark_contracts", "profile_tools"]`,
-     `exclude = ["lints"]`; `[workspace.package]`, `[workspace.lints]`, `[workspace.dependencies]` with exactly the keys the
+     `exclude = ["lints"]`; `[workspace.package]`, `[workspace.lints]`, `[workspace.dependencies]` with exactly the
+     keys the
      three manifests read. `tools/Cargo.lock` (new), resolved offline at build 139's versions.
    - `tools/benchmark/Cargo.toml`: package idiomatic-sh-benchmark, binaries `benchmark-collector` and
      `benchmark-collector-heap` (`src/bin/benchmark-collector-heap.rs`, the system allocator; F13: no `heap-profile`
@@ -265,20 +267,24 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
      `ryo_values`, decision 3); dev: the nine languages (the moved Ryo tests only), divan; keeps its own `fixtures = []`
      for its self dev-dependency; no `ryo/fixtures` (F16). `[[bench]] performance`, `harness = false`.
    - `tools/benchmark_contracts/Cargo.toml`: depends on idiomatic-sh-ryo-sdk only.
-   - `tools/profile_tools/Cargo.toml`: no Ryo crate but `idiomatic-sh-ryo-measure`; the library stays free of benchmark types.
+   - `tools/profile_tools/Cargo.toml`: no Ryo crate but `idiomatic-sh-ryo-measure`; the library stays free of benchmark
+     types.
    - `crates/ryo/benchmarks/lint_images/Cargo.toml`: package ryo-lint-images, its own workspace, fat LTO as today;
-     `idiomatic-sh-ryo-sdk` with no feature (F1: no `bench-hooks`), python, typescript, rust, `idiomatic-sh-ryo-measure`,
+     `idiomatic-sh-ryo-sdk` with no feature (F1: no `bench-hooks`), python, typescript, rust,
+     `idiomatic-sh-ryo-measure`,
      `idiomatic-sh-ryo-profile`; six `[[bin]]`s with no `required-features`: `vec`, `vec_ts`, `vec_rust`, `vec_metered`,
      `vec_ts_metered`, `vec_rust_metered`.
    - The three linter benches' Cargo.toml: `ryo_executor` goes (request input decoded with `serde_json`); the SDK,
      benchmark and benchmark_contracts paths re-pointed.
    - `crates/tastemaker/benchmarks/project/live/Cargo.toml`: the replay image's package (own workspace): `ryo_sdk` at
-     `../../../../ryo/crates/edges/idiomatic-sh-ryo-sdk` with no feature, the nine languages, no Tastemaker product crate;
+     `../../../../ryo/crates/edges/idiomatic-sh-ryo-sdk` with no feature, the nine languages, no Tastemaker product
+     crate;
      its own `Cargo.lock` resolved offline from crates/ryo/Cargo.lock's versions.
 
    Tree: every path-only file keeps its tip path under its new root (sheet 5t): `crates/ryo/crates/benchmark/` ->
-   `tools/benchmark/`, `.../benchmark/profile_tools/` -> `tools/profile_tools/`, `crates/ryo/crates/benchmark_contracts/` ->
-   `tools/benchmark_contracts/`, `crates/ryo/crates/executor/benches/lint_image/` -> `crates/ryo/benchmarks/lint_images/`,
+   `tools/benchmark/`, `.../benchmark/profile_tools/` -> `tools/profile_tools/`,
+   `crates/ryo/crates/benchmark_contracts/` -> `tools/benchmark_contracts/`,
+   `crates/ryo/crates/executor/benches/lint_image/` -> `crates/ryo/benchmarks/lint_images/`,
    `crates/ryo/languages/<lang>/benchmarks/` -> `crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`. Files
    whose place changes:
 
@@ -299,12 +305,13 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
 
 2. MOVE THE CODE (moves.tsv, 1,220 rows)
 
-   Counts by kind: path-only 986, signature 164, rewritten 6, restored-main 29, new 22, left-behind 13 = 1,220. Data folders
-   of rules, profiles, fragments and results are one `**` row each, every file path-only to the same relative place.
+   Counts by kind: path-only 986, signature 164, rewritten 6, restored-main 29, new 22, left-behind 13 = 1,220. Data
+   folders of rules, profiles, fragments and results are one `**` row each, every file path-only to the same relative
+   place.
 
    | Destination | Rows | Kinds | What changes |
    |---|---|---|---|
-   | tools/benchmark/src | 880 | path-only 739, signature 104, new 11, restored-main 26 | 2a207464c crates/ryo/crates/benchmark/** -> tools/benchmark/**; signature where a file names a renamed SDK type or `ryo_values` (sheet 5e); the nine concept-named files become `<name>/service.rs` beside a module file holding only its `mod service;` (callers' paths gain `::service`); f4ae3bd802 `ProfileUseCase`, `ProfileToolsPort` and the `linux` adapter restored as main had them (decision 4); new `profile_by_crate`, `build_profile` |
+   | tools/benchmark/src | 880 | path-only 739, signature 104, new 11, restored-main 26 | `crates/ryo/crates/benchmark/**` (2a207464c) -> `tools/benchmark/**`; signature where a file names a renamed SDK type or `ryo_values` (sheet 5e); the nine concept-named files become `<name>/service.rs` beside a module file holding only its `mod service;` (callers' paths gain `::service`); f4ae3bd802 `ProfileUseCase`, `ProfileToolsPort` and the `linux` adapter restored as main had them (decision 4); new `profile_by_crate`, `build_profile` |
    | tools/benchmark/tests | 69 | path-only 62, signature 4, rewritten 1, new 2 | the harness's tests; `validate_contract.rs` (rewritten: from 2a207464c crates/ryo/crates/sdk/tests/, `ValidateError` is validate's `Refused { error }`, the generator proves the 29 refusal rows equal in kind, message, span, origin, plus the plan-refusal and typed-check rows); the replay tests that read Tastemaker rules (cli `tests/fixtures/replay/{rules,rule_fixtures,scenarios}.rs`, `replay-rules/**`, governing.rs 1-34, manifests.rs 1-5, 12-32, 56-107, base.rs 5-6, 16-77, 172-300, tools.rs 11-32) over the SDK's types and the nine languages' `linked()`; new `tests/replay/main.rs`, `tests/fixtures/replay/base.rs` |
    | tools/benchmark (Cargo.toml, README.md, benches 5, docs 2) | 9 | signature 1, path-only 8 | manifest of item 1 (tools/install.py:102 re-pointed) |
    | tools/benchmark_contracts | 116 | path-only 105, signature 11 | renames only; manifest depends on the SDK only |
@@ -320,6 +327,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | crates/ryo/tastemaker/{rules 2, specs 4} | 6 | path-only | none |
 
    LEFT BEHIND (13 rows):
+
    | Source | Why |
    |---|---|
    | crates/ryo/crates/engine/benches/lint_image/Cargo.lock | a stray lock; the lint images keep their own |
@@ -328,13 +336,14 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | crates/ryo/crates/values/src/domain/table_words{.rs,/constants,/errors,/service,/types}.rs | read only by the harness's local engine writer, which drops values (decision 3) |
    | crates/ryo/distribution/benches/{bench,instrument,measure,resources}.rs | the owner removed the distribution bench on main (cli spec 0.13.0) |
 
-   Also not this work order's: the python and go provider benches (languages work order); core/benches corpus and scheduler
-   (their crates). Nothing of the replay image is left behind: the Tastemaker product itself stays on build 139's Ryo,
-   pinned by bead .1.
+   Also not this work order's: the python and go provider benches (languages work order); core/benches corpus and
+   scheduler (their crates). Nothing of the replay image is left behind: the Tastemaker product itself stays on build
+   139's Ryo, pinned by bead .1.
 
 3. MATCH THE INTERFACE (no api.txt)
 
    What a benchmark may name in Ryo (sheet 5 (a)-(c)); internal Ryo names reached: build 139 8, draft 0:
+
    | Group | What |
    |---|---|
    | the SDK | `Linter::new(languages, pool, cache)`, `Linter::instrumented(languages, pool, cache, instruments, report)` (the `*_metered` images and the replay image only), `Linter::lint`, the request and report types, `Languages`, `WorkerPool::over`, `From<Workers>`, `cache::{off, at}`, `report::{off, check_session_line}`, `query::validate`, `RyoQlQuery`, the catalog types, `ryo::linter::{LanguageConnection, SourcePath, PrimaryFileRole}` (pick 10) |
@@ -361,6 +370,7 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    tool, a real tool in a plain image's `main` or in the `ryo` binary, a non-Off adapter in a gate image.
 
    c) No config flags. Build 139's flags here and what replaced them (flags-audit.md):
+
    | Flag at build 139 | Replaced by |
    |---|---|
    | F1 the lint images' `bench-hooks` feature and `sdk::print_measurement()` | the `report::check_session_line()` adapter; its `write(&mut stderr)` where build 139 called `print_measurement()` |
@@ -369,15 +379,16 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | F16 the harness's `fixtures = ["ryo/fixtures"]` and the SDK dev-dependency's `fixtures` | gone; the harness keeps its own `fixtures = []` |
    | the lint images' `metered` feature (`required-features`) | the `*_metered` images are their own `[[bin]]`s, no feature |
    | `RYO_INSTRUMENTS` | gone: `vec_metered` passes `InstrumentsOnAdapter` |
+
    Kept (Tastemaker's work order, not here): the replay image's `--tm-batch-retained` flag; the capture decoder's
    `TM_CORPUS_INVENTORIES`/`TM_CORPUS_PROJECTS` reads.
 
 5. WRITE THE TESTS (tests.tsv, 441 rows)
 
-   All rows: carried 333, restated 94, new 14 = 441. By place: tools/ 412 (tools/benchmark/src 352, tools/benchmark/tests 25,
-   tools/benchmark_contracts 32, tools/profile_tools 3); lint_images 5; linter benches 18 (Ruff 10, Clippy 4, Oxlint 4); the
-   replay image's byte-equal probe 1; the evidence repository's planted gate failures 4; Tastemaker 1. The 294 frozen
-   Tastemaker cases stay with Tastemaker.
+   All rows: carried 333, restated 94, new 14 = 441. By place: tools/ 412 (tools/benchmark/src 352,
+   tools/benchmark/tests 25, tools/benchmark_contracts 32, tools/profile_tools 3); lint_images 5; linter benches 18
+   (Ruff 10, Clippy 4, Oxlint 4); the replay image's byte-equal probe 1; the evidence repository's planted gate failures
+   4; Tastemaker 1. The 294 frozen Tastemaker cases stay with Tastemaker.
 
    | What it proves | Where | Tests |
    |---|---|---|
@@ -434,8 +445,9 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
       bash crates/tastemaker/benchmarks/project/live/images.sh "$(git rev-parse HEAD)" \
          /workspaces/idiomatic-target/metered-images vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered \
          exits 0 and writes the six binaries of one cargo build with no feature
-      nm --defined-only /workspaces/idiomatic-target/metered-images/vec /workspaces/idiomatic-target/metered-images/vec_ts \
-         /workspaces/idiomatic-target/metered-images/vec_rust target/release/ryo \
+      nm --defined-only /workspaces/idiomatic-target/metered-images/vec \
+         /workspaces/idiomatic-target/metered-images/vec_ts /workspaces/idiomatic-target/metered-images/vec_rust \
+         target/release/ryo \
          | grep -cE -e 'Crossings|CountingStore|CountingAllocator|RecordingInstruments|profile_tools|ryo_profile' \
             -e 'InstrumentsRunCountersAdapter|InstrumentsOnAdapter' \
          prints 0 (G4, G5; the same over vec_metered prints more than 0)
@@ -451,7 +463,8 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
       cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-profile-tools   passes
          instruction_totals_keep_the_completed_build, by_crate_lists_every_crate and
          metered_images_build_and_print_meter_rows
-      bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl 2>&1 >/dev/null \
+      bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl \
+         2>&1 >/dev/null \
          | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'"   prints one line (build 139's clock keys with
          readings), and the same run of the plain `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks`
          line
@@ -468,10 +481,12 @@ build-139 pass spread on a cell is more than twice its nf139 pass spread gives n
    | 37, the binary picks the allocator | `allocator.rs` in the images and the replay image, path-only | none |
    | every live row's measurement (sheet 7) | quiet-nine.py (Python, TypeScript, Rust and the check: CPU, peak, ten workers: rows 3, 5-7, 11, 24, 28, 29, 31-33, 35-39, 41-45, 54, 56; parked 13), startup-nine.py (rows 1, 6, 25, 40), window-warm.py (rows 2, 14, 52; parked 53), the `CHECK_SESSION` counters (rows 11, 12, 19, 20, 22, 49, 50, 55), price-line-run.py Callgrind (rows 8, 10, 30, 57) | the process contracts of item 3, unchanged |
 
-   Mechanisms it must not change: the clocks are read per file and phase, never per step (row 42), at build 139's places and
-   no more often; the replay's digest is computed after the timed run; M45 (the Tastemaker image replays through the SDK).
+   Mechanisms it must not change: the clocks are read per file and phase, never per step (row 42), at build 139's places
+   and no more often; the replay's digest is computed after the timed run; M45 (the Tastemaker image replays through the
+   SDK).
 
    How each perf criterion of section 2 is measured:
+
    | Criterion | Command and workload | Who |
    |---|---|---|
    | nf139 (measured) | `source $E/build/ports/gate-paths.sh; R=$REFERENCE_IMAGES@$REFERENCE_REVISION; W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c $PRICE_CPUS"; bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py nf139 b139=$R self=$R"` | done, gate-outcome.md:279-423 |
@@ -640,13 +655,15 @@ N49, N50, N55, N57).
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check --manifest-path tools/Cargo.toml --workspace --all-targets --all-features --offline \
+      RUSTFLAGS=-Dwarnings cargo check --manifest-path tools/Cargo.toml --workspace --all-targets --all-features \
+         --offline \
          exits 0 with no warning (the tools' SDK dependency is the SDK's stub)
       (cd /workspaces/ryo-reference-images/2a207464c && sha256sum -c SHA256SUMS)   prints OK for tm, vec, vec_ts and
          vec_rust
       cargo test --manifest-path tools/Cargo.toml --workspace --no-fail-fast   every test that reaches no stub body
          passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP
-      git grep -nE '\bryo_[a-z_]+::' -- tools/benchmark tools/benchmark_contracts tools/profile_tools crates/ryo/benchmarks \
+      git grep -nE '\bryo_[a-z_]+::' -- tools/benchmark tools/benchmark_contracts tools/profile_tools \
+         crates/ryo/benchmarks \
          'crates/ryo/crates/languages/*/benchmarks/linters' \
          | grep -vE '\bryo_(css|go|html|json|markdown|python|rust|toml|typescript|lint_images|measure|profile)::' \
          prints nothing (the SDK is `ryo::`)
@@ -672,7 +689,7 @@ N49, N50, N55, N57).
          benchmark-collector bench crates/languages/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint && \
          benchmark-collector bench crates/languages/idiomatic-sh-ryo-rust/benchmarks/linters/clippy   each exits 0 with
          the same PASS, FAIL and DEFERRED counts in its summary.json as build 139's run
-      ONE_PATH_IMAGES=<images> TIP_TREE=<tree> \
+      env ONE_PATH_IMAGES=<images> TIP_TREE=<tree> \
          TIP_PYTHON_PACK=<tree>/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff \
          python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev> \
          prints SCORES ruff 12770 of 13167 | oxlint 2644 of 2687 | clippy 1015 of 1015
@@ -701,8 +718,9 @@ N49, N50, N55, N57).
       bash crates/tastemaker/benchmarks/project/live/images.sh "$(git rev-parse HEAD)" \
          /workspaces/idiomatic-target/metered-images vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered \
          exits 0 and writes the six binaries of one cargo build with no feature
-      nm --defined-only /workspaces/idiomatic-target/metered-images/vec /workspaces/idiomatic-target/metered-images/vec_ts \
-         /workspaces/idiomatic-target/metered-images/vec_rust target/release/ryo \
+      nm --defined-only /workspaces/idiomatic-target/metered-images/vec \
+         /workspaces/idiomatic-target/metered-images/vec_ts /workspaces/idiomatic-target/metered-images/vec_rust \
+         target/release/ryo \
          | grep -cE -e 'Crossings|CountingStore|CountingAllocator|RecordingInstruments|profile_tools|ryo_profile' \
             -e 'InstrumentsRunCountersAdapter|InstrumentsOnAdapter' \
          prints 0 (G4, G5; the same over vec_metered prints more than 0)
@@ -717,7 +735,8 @@ N49, N50, N55, N57).
       cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-profile-tools   passes
          instruction_totals_keep_the_completed_build, by_crate_lists_every_crate and
          metered_images_build_and_print_meter_rows
-      bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl 2>&1 >/dev/null \
+      bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl \
+         2>&1 >/dev/null \
          | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'"   prints one line, and the same run of the plain
          `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks` line
       for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps \

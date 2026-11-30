@@ -56,6 +56,7 @@ and the `I: Instruments` adapter.
   trybuild =1.0.120, divan (bench), the crate itself with features ["fixtures"].
 
 Decisions already made (spec.md section 10; build as written):
+
 - 12.1: one per-file contract: the walk; `ParseUseCase` goes. 12.2: the tree is domain/tree's (`NodeTable` goes).
 - 12.3: keys are stated once, by the catalog item (`fills!` key clauses checked;
   `fail_key_clause_on_an_undeclared_column`).
@@ -181,7 +182,7 @@ Decisions already made (spec.md section 10; build as written):
    | outbound.rs, outbound/language.rs, interface.rs, types.rs, errors.rs | one new; K files signature | `LanguagePort` moved from core: `walks()` becomes `connections()`, no default body, no `impl for Arc<L>`; `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`; `LanguageError` reasons are `ToolMessage` |
    | outbound/language/factory.rs, adapters.rs, adapters/linked.rs, linked/adapter.rs, constants.rs, adapter_test.rs | K factory.rs, adapter.rs rewritten; adapters.rs, use_case.rs signature; constants.rs path-only; one new | `factory::linked(Languages) -> impl LanguagePort`; `LanguageLinkedAdapter` pub(crate); `UNAVAILABLE_CAPABILITY` as a `Why`; the port's contract over `linked` |
    | outbound/language/fixtures.rs, fixtures/fake.rs, fixtures/contract.rs | K fixtures.rs, fake.rs signature; one new | the fake with `connections()`; the port's contract cases, run by the linked adapter and the fake |
-   | domain/<14 author concepts> | L/src/domain/<module>/** rewritten (13), builders/** path-only + builders/service.rs rewritten; module files signature | free functions become `impl <Concept> for <Concept>Service` methods, same names, `&self` first; `elements` -> `element_reads`, `expansions` -> `expansion_marks`, `symbols` -> `symbol_table` (renamed directories) |
+   | domain/<14 author concepts> | `L/src/domain/<module>/**` rewritten (13), `builders/**` path-only + `builders/service.rs` rewritten; module files signature | free functions become `impl <Concept> for <Concept>Service` methods, same names, `&self` first; `elements` -> `element_reads`, `expansions` -> `expansion_marks`, `symbols` -> `symbol_table` (renamed directories) |
    | domain/fixed_names/** | types.rs:1-37, errors.rs path-only; module file, types.rs:38-57, service_test.rs signature; service.rs rewritten | `CheckedNames<'n>` built by `TryFrom<&[NameText]>` (was the free `checked`) |
    | domain/kind_index/** | L kind_index/** path-only; relations' kinds/service.rs rewritten, service_test.rs signature | `kinds!` beside `index_kinds`; its 4 case rows |
    | domain/{completion,diagnostics,flow_table,reasons,words}/** | path-only (diagnostics.rs signature) | private modules as at build 139 |
@@ -443,7 +444,7 @@ Decisions already made (spec.md section 10; build as written):
    on...
       `visit_parses_once_per_file`
    tests/ui/fail_walk_missing_capabilities.rs (restated, 1): a language whose walk does not answer
-   `WalkUseCase::capabili...
+   `WalkUseCase::capabili`...
       `fail_parse_missing_capabilities`
    tests/ui/fail_support_built_without_an_item.rs (restated, 1): `Support<T>` cannot be built beside the item (E0423,
    pri...
@@ -521,8 +522,7 @@ Decisions already made (spec.md section 10; build as written):
       idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: (the Integrator runs these, after benchmarks (.25) has joined; they are also item 9's INTEGRATOR lines
-      11-13)
+   DONE WHEN: (the Integrator runs these after benchmarks (.25) joins; item 9's INTEGRATOR lines 11-13)
    cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3   exits 0 and prints the three
       growth measures for each bench
    benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits 0
@@ -734,8 +734,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
          -- crates/ryo/crates/outbound/idiomatic-sh-ryo-language   prints nothing
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static
          outbound/language   prints nothing
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real dependencies,
-      the tree-built tm or images):
+   INTEGRATOR (bead .26 runs these per layer once this crate joins; they need real dependencies, tm or images):
       cargo test -p idiomatic-sh-ryo-language --features fixtures   passes the 95 rows of tests.tsv, bdd and
          compile_fail included; none ignored
       cargo test -p idiomatic-sh-ryo-language --test allocation   passes, alone in its process

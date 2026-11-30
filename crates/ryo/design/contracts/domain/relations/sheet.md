@@ -425,12 +425,14 @@ Applied from `domain-interfaces.md` section 4 and `PATTERN.md`; enforced by the 
 - **The collection.** `RelationsItem` (sealed) is `catalog/collections/relations/interface.rs`; each relation is an item
   directory `catalog/collections/relations/<module>/` with `item.rs` (the unit type, `impl RelationsItem`, and the row struct,
   column enum and declaration macro `relation_row!` generates), `item_test.rs`, and `constants.rs` (the three private
-  `name`, `summary`, `column_name` words, section 5e). The root re-exports each item module as `<module>`
+  `name` and `column_name` words, section 5e; `summary` is not built). The root re-exports each item module as `<module>`
   (`pub use catalog::collections::relations::<module>::item as <module>`), so `ryo_relations::syntax_error::SyntaxErrorRow` keeps
-  its path. The six list macros live in `catalog/service.rs`; `#[macro_export]` keeps them at the root. `relation_row!` builds
+  its path. The five list macros live in `catalog/service.rs` (`#[macro_export]` keeps `each_relation!` at the root);
+  `relation_row!` is in `form/service.rs` and builds
   each row's words through `CellsService`'s `to_bits`.
 - **Proof added by the pattern.** `row_writer/fixtures/contract.rs` (the cases every writer runs, outbound/language's filler
-  writer among them) and `row_writer/fixtures.rs` (a sink keeping rows in a list), behind the `fixtures` feature; each
+  writer among them) and `row_writer/fixtures.rs` (`Written`, a `RowWriter` over ryo_table's fixture `CountingStore`,
+  read back through `TableRead`; no list of rows), behind the `fixtures` feature; each
   concept's `service_test.rs` carries the rows of section 6 for its methods (catalog 14, relations 8 split between `catalog/`
   and `description/`, terms 8, answers 1 into `terms/`).
 - **Nothing in a nu-hex folder.** No `domain/`, `inbound/`, `outbound/`, `use_cases/`: `no-hex-folders` refuses them, and the
@@ -597,9 +599,10 @@ and 4, 24, 45 added) plus 39, which the first draft paired with 44. For each, th
 
 **Hot paths through this crate, traced (adversarial review).** The catalog is crossed at run time in four ways;
 each survives the draft:
-- per project row: `Collect::rows` reads `columns(relation).len()` (rows 4, 7, 23's project path). Today two heap
-  allocations per row; under the draft a static slice, zero. The `&mut dyn RowWriter` call per row and the row copy in
-  `Collect::rows` remain, and are the language sheet's (adversarial-review.md, "Needs other sheets").
+- per project row: build 139's `Collect::rows` read `columns(relation).len()` with two heap allocations per row;
+  `columns` is now a static slice, zero. `Collect::rows` and its row copy are gone (outbound/language api.txt): the
+  kit's `contract::Collect` writes each row into ryo_table's fixture `CountingStore` and reads it back through
+  `TableRead`; the target's project path fills the store (application/project).
 - per file, per bound relation: `number_of`, `kinds`, `fact_form`, `node_extent`, `scope_of` (`match` over a closed
   enum, static answers; rows 12, 24, 39), plus `columns(..)[column]` per node column, allocation-free under the draft.
 - per cell: `term_text` (`packet.rs:72`), `unknown_reason` (`pair_checks.rs:330`) and `to_bits` inside each item's
@@ -722,12 +725,13 @@ Why: the three static ways cost nothing at run time; the fourth (by text, at run
 outside this crate. Two ports (`LanguagePort::relations`, `CatalogPort::relations`) exist only to return `all()`.
 What we get: the catalog stays a domain crate with no use case and no port (a trait with one implementation would be
 an abstraction with one user).
-**My pick:** yes, keep the three ways; write them as the contract (5a); the engine holds `Relation` values resolved
-once at load. **Withdrawn after review.md (section B, "Language port"):** the first draft recommended that describe and
+**My pick:** yes, keep the three ways; write them as the contract (5a); the engine resolves `Relation` values at
+each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run (mechanisms.md M8); resolving
+once at load is a later perf iteration. **Withdrawn after review.md (section B, "Language port"):** the first draft recommended that describe and
 ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A contract is not dropped for having one
 caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
 sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (: removed; `CheckService<S, C: Catalog>`).
-   Accepted (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine holds `Relation` values resolved once at load.
+   Accepted (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the engine resolves `Relation` values at each worker's binding (mechanisms.md M8).
 
 
 **4. Restore what 070d4a1275 deleted.**
@@ -758,27 +762,26 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
    proves a `CatalogPort` refusal; check now reads this crate's static `Catalog`, which cannot fail. **Recommend: accept
    "out of reach by type" as the proof: the compiler proves it.**
    Accepted (owner: sure.): the row stays restated as out of reach by type.
-7. **`Description` with no caller (dataflow.md D14).** Example: `ryo_relations::Description` (api.txt) has had no caller since
-   describe was dropped (owner: "crate? delete both."). Why: a designed contract is not removed on dead-code
-   evidence. **Recommend: keep it, flagged; dataflow.py reports it unreached and the report is recorded, not a defect.**
-   Accepted (owner: sure.): kept, flagged (api.txt tag); the other callers D14 names are `# CALLS` lines of the execute, command-line and languages listings.
+7. **`Description` after describe was dropped (dataflow.md D14, D17).** Example: `ryo_relations::Description` (api.txt)
+   lost describe (owner: "crate? delete both.") and has build 139's own callers: `class_of` (check_session/pairs.rs:87,
+   now screen's `prepare_screens`) and `needs_notes` (check_session/project.rs:62, now project's population); both
+   listings name `Description` on a `# DATAFLOW` CALLS line, and dataflow.py reaches it. Why: a designed contract is not
+   removed on dead-code evidence. **Keep it.**
+   Accepted (owner: sure.): kept; the other callers D14 names are `# CALLS` lines of the execute, command-line and languages listings.
 
 
 ## 11. Not checked
-- ~~Whether `is_key`'s 13 columns equal what the items declare.~~ Checked by reading every item's `form`,
-  `keys` and node-table map at the tip: equal under the rule in 5b; not run as a test.
-- Per-language: which of the nine crates use `Value`, `to_bits`, `from_bits` through the SDK and how often per file
-  (I saw python, rust, typescript, toml, go by file name only). none: no file under `crates/ryo/languages` at 2a207464c names the relations' `Value`, `to_bits` or `from_bits` through the SDK (`languages::Value`, `relations::service::to_bits`: no hit; the 20 `to_bits`/`from_bits` lines are `f64`'s, the `Value` lines `toml::Value`, `serde_json::Value` or a test's own alias); the SDK re-export a language uses is `ValueKind` (go 1 file, toml 4). Per file: 0.
+- `is_key`'s 13 columns against what the items declare: equal under the rule in 5b (read from every item's `form`,
+  `keys` and node-table map at the tip); not run as a test until `is_key_equals_the_thirteen_columns_it_replaces`.
+- Per-language use of `Value`, `to_bits`, `from_bits` through the SDK: none: no file under `crates/ryo/languages` at 2a207464c names the relations' `Value`, `to_bits` or `from_bits` through the SDK (`languages::Value`, `relations::service::to_bits`: no hit; the 20 `to_bits`/`from_bits` lines are `f64`'s, the `Value` lines `toml::Value`, `serde_json::Value` or a test's own alias); the SDK re-export a language uses is `ValueKind` (go 1 file, toml 4). Per file: 0.
 - The 236 tip files naming `ryo_relations` were counted by crate, not read; "mainly reaches for" in section 3 is from
   `git grep -o` frequencies, not from call sites. Main's 856 were not broken down by item.
 - How often `Rows::write` is called per file at the tip, and what the `dyn` costs; no profile was read.
-- Which call sites of `relation_named` in the executor's 9 files run per file and which per request; only
-  `check_session.rs:1465` was placed (inside `visit`). of the 11 call sites outside tests, one runs per file: `visit`'s `complete_base` (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1465`); per worker: `Run::catalog` (cached per run, `finish.rs:418`), `bind_tables` (`check_session/hosted.rs:69`), the screen's `from_roots` (`check_session/pairs.rs:83`), `Builder::base` (`pair_summary.rs:595`) and `fact_family` (`reader_run.rs:38`); per load or program: `assemble` (`check_session.rs:110`), `Catalog::from_readers` (`named.rs:17`), `prepare` (`replay/batch.rs:153`), `local_class` (`finish/session/demand.rs:28`), `extent_of` (`finish.rs:597`, when a native base is resolved).
-- The link between perf gains 31, 44, 39, 3 and specific commits here is by date and subject, not by reading
-  `engine/STATE.md`. read `engine/STATE.md` (evidence repository) at the lines perf-gains.tsv cites: row 31 is the c42 to c44 rounds of (:4040-4051, :4175-4183) over `binding-resolution` (57df0568c7) and `lookup-scope` (7f03f3068b); row 39 the start to c5 series of (:3320-3332); row 44 the m1 to c6 series of (:1985-1996, :2875-2885); row 3 is bead ryo-fmx3.1.16.13. So `baee62831b` ( `annotation-evaluation`) is row 3's relation, not rows 31 and 44's; section 7a's line is corrected.
-- Whether the SDK's re-export of `NodeExtent`, `RelationSize`, `FactColumn` (tip only) has a user in the language
-  crates. in `crates/ryo/languages/` at 2a207464c `NodeExtent` and `RelationSize` have no user; `FactColumn` is named in 9 files (`git grep -lw`).
-- Build 133: not read for this crate (CONTRACT-SHEETS.md says the crate is the same there). `git diff --stat f0219b3b3 2a207464c -- crates/ryo/crates/relations` is 6 files, +8 -169: build 133 still has `is_declaring` and `capability_relation` with their tests, which the tip deleted and decision 4 restores from main; nothing else differs.
+- Call sites of `relation_named` in the executor: of the 11 outside tests, one runs per file: `visit`'s `complete_base` (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1465`); per worker: `Run::catalog` (cached per run, `finish.rs:418`), `bind_tables` (`check_session/hosted.rs:69`), the screen's `from_roots` (`check_session/pairs.rs:83`), `Builder::base` (`pair_summary.rs:595`) and `fact_family` (`reader_run.rs:38`); per load or program: `assemble` (`check_session.rs:110`), `Catalog::from_readers` (`named.rs:17`), `prepare` (`replay/batch.rs:153`), `local_class` (`finish/session/demand.rs:28`), `extent_of` (`finish.rs:597`, when a native base is resolved).
+- Perf gains 31, 44, 39, 3 and their commits, from `engine/STATE.md` (evidence repository) at the lines perf-gains.tsv
+  cites: row 31 is the c42 to c44 rounds of (:4040-4051, :4175-4183) over `binding-resolution` (57df0568c7) and `lookup-scope` (7f03f3068b); row 39 the start to c5 series of (:3320-3332); row 44 the m1 to c6 series of (:1985-1996, :2875-2885); row 3 is bead ryo-fmx3.1.16.13. So `baee62831b` (`annotation-evaluation`) is row 3's relation, not rows 31 and 44's.
+- The SDK's re-export of `NodeExtent`, `RelationSize`, `FactColumn` (tip only): in `crates/ryo/languages/` at 2a207464c `NodeExtent` and `RelationSize` have no user; `FactColumn` is named in 9 files (`git grep -lw`).
+- Build 133: `git diff --stat f0219b3b3 2a207464c -- crates/ryo/crates/relations` is 6 files, +8 -169: build 133 still has `is_declaring` and `capability_relation` with their tests, which the tip deleted and decision 4 restores from main; nothing else differs.
 - Doctest counts are fence counts halved, not a run of `cargo test --doc`.
 - No `tm check` on a skeleton of the drafted listing (the scoper's step); no check script exists yet.
 - **Cross-sheet, from this revision:** needs inbound/lint, inbound/describe, edges/sdk: `ryo_language::LanguageName`
@@ -786,17 +789,13 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
   after this revision: programs already writes `ryo_relations::KindVocabulary` and execute `ryo_language::Bytes`.
   Needs ledger.tsv: `Sealed` (the seal of `RelationsItem`) is this sheet's,
   fate carried (review section D), not symbols'.
-- Stale, removed: `check-types.py`'s "named but defined nowhere" pass now counts `pub const|fn|macro` lines,
-  and passes over this listing.
-- ~~Whether values' `HostedColumn.kind: CellKind` ever held a kind other than File, Symbol or Number.~~
-  Checked: its one non-test constructor maps the SDK's `HostKind`
+- `check-types.py`'s "named but defined nowhere" pass counts `pub const|fn|macro` lines and passes over this listing.
+- Values' `HostedColumn.kind: CellKind` held only File, Symbol or Number: its one non-test constructor maps the SDK's `HostKind`
   (`                    kind: match column.kind {`  `@2a207464c:crates/ryo/crates/sdk/src/resources/query/validate/schemas.rs:141`),
   so the fold holds; one query_language test writes `CellKind::File` directly.
-- How many times per file `Collect::rows` and `packet.rs:127` call `columns` on dagster or fastapi: not
-  counted (the fix removes the allocation whatever the count).
-- ~~The path form~~
-- The Tastemaker `collection-members` and `item-fixtures` entries (tip lines 59, 62) mention relation items in the
-  language crates; not read for what they require of this crate. read: nothing of this crate: `collection-members` (tip line 59) says a language's relations, manifests and links collections' items implement `ryo::languages::ReadItem`, the language side's trait (re-pointed in tm-entries.md:204), and `item-fixtures` (line 62) covers `crates/core/**` and `languages/**`, re-pointed to operators and the languages (tm-entries.md:206); neither includes `crates/relations`.
+- How many times per file `packet.rs:127` calls `columns` on dagster or fastapi: not counted (the static slice
+  removes the allocation whatever the count).
+- The Tastemaker `collection-members` and `item-fixtures` entries (tip lines 59, 62) require nothing of this crate: `collection-members` (tip line 59) says a language's relations, manifests and links collections' items implement `ryo::languages::ReadItem`, the language side's trait (re-pointed in tm-entries.md:204), and `item-fixtures` (line 62) covers `crates/core/**` and `languages/**`, re-pointed to operators and the languages (tm-entries.md:206); neither includes `crates/relations`.
 
 ## Applied from the other crates
 

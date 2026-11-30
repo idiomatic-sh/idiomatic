@@ -677,32 +677,28 @@ CROSSED: per request (load); per worker and language (bind)
 2. **Bind per language at load, or per worker per visit.** Example: `check_session.rs:951-989` binds every needed
    program again in every worker's visit, against the reader and the worker's own dictionary. Why: that is the measured
    ten-worker cost (1.637 s against 0.351 s) and the reason the prepared set cannot be shared. What we get: `reads(rule,
-   language)` made once; a worker binds nothing. **Recommend: at load, with the linked languages in the request.**
-   Accepted (owner: accept all picks for now): reads are worked out per language at load, with the linked languages in the request.
+   language)` made once; a worker binds nothing.
    Settled (mechanisms.md M8; owner: "take what we already learned and just put it into a sensible architecture"): reads and bindings are
    worked out per worker at execute's `open`, as build 139's visit does (`check_session.rs:951-991`); this crate owns the
    binding code (`bind`, the reader plan merge) and `Programs` holds the request's lowered programs. Binding once at load
-   (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration; the pick above no longer holds.
+   (row 13's parked prototype: 1.637 against 0.351 s) is a later perf iteration.
 
 3. **One merged plan for the load, or a plan per rule.** Example: `lower.rs:194-203` splits the one lowered plan into
    renumbered per-query plans; `shared.rs:42-54` merges them back per visit. Why: split-then-merge costs start-up and
    per-visit preparation and keeps two plan shapes. What we get: one `PreparedProgram`, every rule an emit node, equal
    steps one node (rows 8, 20). Risk: a merged node shared by a file-local rule and a cross-file rule must be cut per
-   rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan). **Recommend: one merged plan.** The
-   review (B4) settles the plan's side the same way: plan offers no per-rule subset and keeps `SharedSteps` private.
-   Accepted (owner: accept all picks for now): one merged plan for the load.
+   rule (plan sheet: `Cut` is per planned rule, its `steps` index the one plan).
    Settled (mechanisms.md M9; owner: "take what we already learned and just put it into a sensible architecture"): plans split per query
    at load (`lower.rs:194-203`) and merged per worker at `open` (`shared.rs:42-54`), as build 139 does; one merged plan is a
-   later perf iteration; the pick above no longer holds.
+   later perf iteration.
 
 4. **Observations name producers of the same load, without text.** Example: `lower.rs:101` pushes each producer's text
    into the observing rule's own pack, so RUF100 re-parses and re-lowers 410 rules (64 ms of Python start-up). The SDK
    already refuses a producer outside the request (`sdk_request.rs:25-27`). What we get: one parse and one lowering per
-   text. **Recommend: yes.**
-   Accepted (owner: accept all picks for now): an observing rule names the rules it observes by rule id, without their text, so each is parsed once.
+   text.
    Settled (mechanisms.md M11; owner: "take what we already learned and just put it into a sensible architecture"): an observing rule
    carries its producers' text, parsed again, as build 139 does (`lower.rs:101`); naming them by id is a later perf
-   iteration (64 ms of start-up); the pick above no longer holds.
+   iteration (64 ms of start-up).
 
 5. **Who owns `LinkedLanguage`.** Example: the tip asks the reader per visit (`declarations`, `expands`, `available`,
    `numbered_projections`, `kinds`, `check_session.rs:620-652`); B133 took one `KindVocabulary`
@@ -720,23 +716,20 @@ CROSSED: per request (load); per worker and language (bind)
    facts are asked at execute's `open`, once per worker, with the binding (M8), as the visit asks them today;
    `LinkedLanguage` stays the value that carries the answer; at load only its kinds and declarations are read.
 
-6. ** Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
+6. **Host declarations when one call's requests differ.** Example: the tip keys `Admission` by host schema
    (`batch.rs:265-273`); lint makes one `LoadRequest` from every request of a call (lint sheet step 3), but
    `LoadRequest.hosted` is one list. Why: `HostedNumber` must mean one declaration for every rule of the load. What we
    get: one load per call in the common case. **Recommend: `hosted` is the union of the call's declarations by name;
    two requests declaring one name with different columns are loaded separately (lint loads once per distinct
    declaration set).** Made (owner: make it now): both paths are built as written (union by name; a separate load
    per distinct declaration set); nothing waits on counting how often the Tastemaker check splits.
-7. ** One plan across module catalogs.** Example: plan's `lower(&PackPrograms, ..)` takes one catalog; the tip
+7. **One plan across module catalogs.** Example: plan's `lower(&PackPrograms, ..)` takes one catalog; the tip
    lowers per catalog (`Schedule::prepare_many`) and re-merges every needed program per visit
    (`check_session.rs:951-989`). Why: one `PreparedProgram` per load is what lets every worker share one frozen set
-   (row 13) and execute run one plan. What we get: equal steps across catalogs are one node. **Recommend: plan's
-   `lower` takes every pack of the load and returns one plan; fragment names are scoped by pack inside plan. The
-   other way, one `Programs` per catalog, multiplies screens, buffers and ordinals per call.**
-   Accepted (owner: accept all picks for now): one plan across module catalogs: plan lowers every pack of the load into one.
+   (row 13) and execute run one plan.
    Settled (mechanisms.md M9; owner: "take what we already learned and just put it into a sensible architecture"): lowered per module
    catalog, as build 139 does (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf
-   iteration; the pick above no longer holds.
+   iteration.
 
 8. **Main's execution seam words and `PublicationUseCase` (UNKNOWNS.md U-OWN-03).** Example: main's seam re-exported
    `RuleIntentError`, `FileRuleIntent`, `RuleDemand` and rule spellings (@f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs)
@@ -750,7 +743,7 @@ CROSSED: per request (load); per worker and language (bind)
    contract; the builder reports any row whose behaviour no longer exists.**
    Accepted (owner: sure.): restated (domain/programs tests.tsv, the three execution_domain rows; outbound/language tests.tsv, the answers row); a row whose behaviour no longer exists is reported by the builder, not deleted.
 
-10. ** The worker's dictionary as `bind`'s argument.** Example: build 139's `bind(registry, program, parser,
+10. **The worker's dictionary as `bind`'s argument.** Example: build 139's `bind(registry, program, parser,
    run, ..)` interns each crossing word into the worker's run (`run.sym(w)`, `check_session.rs:668`), and operators' drafted
    `Prepare::prepare(&LogicalProgram, &mut impl Intern)` takes the worker's dictionary the same way. Why: PATTERN.md section 7
    says a method never takes a dictionary layer as an argument of its own, but `bind` is domain and cannot name execute's
@@ -807,6 +800,11 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 - `Bind` is called by execute's `open` (`ScanEnv::Bind`), once per worker and language, as build 139's visit binds (execute's item 3); `Bind::bind` calls `Lower::logical(plan, rules, then)` with the worker's rules and keeps `StepNodes` per worker (plan's item 1). Packs are grouped as `prepare_many` groups them (M11). `ReaderPlan`'s host aliasing and `plan`/`finish` (shared.rs 1-41, 64-84) move here (moves.tsv; was plan's row 110).
 - `RuleRefusal::Module(ryo_ryoql::UnreadFragment)`: a module catalog that does not read refuses each rule of the catalog with `module {id}: {error}` (ryoql's item 1). `Programs::symbols()` is the declared words interned and reserved into `FrozenDictionary::default().layer()` then `freeze`; a worker copies them with `Dictionary::seeded` (symbols' item 8). It reads `PreparedProgram::rule_demands` (operators' item 3).
 - The edges compose `BindService::new(LowerService, PrepareService, instruments)` into execute's `ScanUseCaseImpl::new` and `LoadService::new(parse, lower, instruments)` (programs' item 5, applied on the edges). tm-entries.md: `crate-programs`/`domain-programs` restated, `env-beside-struct` lists `BindEnv`. The intern lend into `bind` (`&mut impl Intern`) and its PATTERN.md wording: DECIDED programs 8.10.
+- Callers: execute's `ScanEnv` gains `Bind`; `open` calls `bind` and keeps each `BoundPrograms`; per-file reads come from
+  `BoundPrograms`, and execute numbers its own languages. Screen's `prepare_screens` reads a worker's `BoundPrograms`
+  (`ScreenLanguage.number` goes). Project reads `Programs::cut` and `Programs::symbols`. Lint takes headings from
+  `Programs::emit` (`PlanEmit`) or the worker's `BoundPrograms`. The SDK (`Ld` type) and the command line compose
+  `LoadService` and `BindService`.
 
 ## Profiling (profiling-beads/8-programs.md; PATTERN.md section 9)
 

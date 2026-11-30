@@ -176,7 +176,7 @@ word for word. Kept because it already is the smallest surface: one call, per re
   case is named: `Located(QueryOrigin)` when the word is compared with `kind` in exactly one place and that place is
   in a module; `Unlocated` when it is written nowhere, more than once, or in the root (the tip's
   `located` answers `None` for all three), which the SDK prints over the whole text. ryoql's `locate` answers
-  `Attribution` on its listing (same round), so validate passes it through. `Uncompilable` is filled
+  `Attribution` on its listing, so validate passes it through. `Uncompilable` is filled
   again, from plan's `PlanError::Unplanned` and `MissingEmit` (decision 2). Its `RefusedQuery` is made by ryoql's
   `From<CheckError>` from `CheckError::Invalid { span: QuerySpan { 0..root text length }, message: <PlanError Display> }`,
   so validate never names `RefusedQuery.span`'s type (relations' `Span`, retired for the UNPROVEN `ryo_table::ByteSpan`).
@@ -199,7 +199,7 @@ route below and its planted bug and oracle row go; a query the typed checks refu
 `judge`'s `PlanError::Refused`, answered `Refused` through the same `From<CheckError> for RefusedQuery`.
 The empty-vocabulary rule ("with no language linked ... the words are not asked") is plan's `judge` given an empty
 `KindVocabularies`, as `typecheck_kinds` is today (typecheck `use_case.rs:147`, `if !kinds.0.is_empty()`). Observations: `judge` answers the
-checks' own count, as today (plan sheet 5a). [adv; superseded by ] The tip refuses a query with observations
+checks' own count, as today (plan sheet 5a). The tip refuses a query with observations
 whose check stopped at a computed column before judging it:
 Checked::Deferred(error) => return Err(error),  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:159
 That branch goes: plan's `judge` now runs the typed checks and answers `PlanError::Refused` itself (a computed column with
@@ -225,7 +225,7 @@ three ports once and hands them in; the impl holds nothing else, so there is not
 
 ### 5e. What stops being public, and the counts
 Listed in api.txt `# NO LONGER PUBLIC`: both `new` signatures, values' `ValidateReport` (moved) and `StepCount` (to
-domain/operators; J3, was "to plan"), and what validate called that its neighbours' sheets retire (`typecheck_kinds`, `refused`, main's
+domain/operators), and what validate called that its neighbours' sheets retire (`typecheck_kinds`, `refused`, main's
 `QueryLanguagePort`, main's `kind_refusal`).
 
 | Side | Public items (+ methods, variants) | Where |
@@ -261,7 +261,7 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate
   outbound/language's language fake (main faked `QueryLanguagePort`, which is gone, and the language port, which stays;
   its "no language linked" rows hand a fake with empty vocabularies). The 17 "example of <operator>" rows need the real
   ryoql and plan, which only an edge composes, so they go to the SDK seam, `crates/edges/idiomatic-sh-ryo-sdk/tests/validate_contract.rs`
-  (row `validate_accepts_each_operator_example` of this crate's tests.tsv; the example texts are copied as literals from
+  (row `validate_accepts_each_operator_example` of edges/sdk/tests.tsv, its owner; the example texts are copied as literals from
   f4ae3bd802 `crates/ryo/crates/execution_domain/src/domain/operator/constants.rs` (`describe`, line 47), because the operator
   descriptions were dropped with describe; edges/sdk carries it, review.md "Needs other
   crates"). The SDK's `schemas_test.rs` `succeeds` (11 rows) and `fails`
@@ -332,12 +332,9 @@ CROSSED: per request
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 1. **The language port stays (review B, "Language port").** Example: validate calls one of `LanguagePort`'s ten
-   methods, `self.language.kind_vocabularies()` (tip use case line 51), on every call. My first draft took the kinds as
-   a value to avoid an outbound import for one method. The review resolved the three sheets' disagreement (describe
-   keeps the port, relations dropped its wrapper ports, this sheet took a value) one way: keep the port and its tested
-   paths; contracts are not dropped for having one caller; relations decision 3 withdraws "drop the wrapper ports". What
-   we get: main's shape, one more import (outbound/language), the language fake in the restated tests. **Draft follows
-   the review: `new(check, lower, language: G)` with `G: LanguagePort`.**
+   methods, `self.language.kind_vocabularies()` (tip use case line 51), on every call. Why: contracts are not dropped
+   for having one caller. What we get: main's shape, one more import (outbound/language), the language fake in the
+   restated tests. **Settled: `ValidatePorts.language: Arc<dyn LanguagePort>`.**
 2. **What `Uncompilable` means now.** Example: main builds it when the compiler refuses a correct query (use case
    line 63); the tip never builds it, a lowering refusal leaves as `Refused` with a 0..0 span (typecheck use case
    line 144), yet the SDK (`schemas.rs:229`) and the command line (`remedy.rs:65`) still map it. Why: a designed variant
@@ -358,14 +355,13 @@ CROSSED: per request
    `ValidateReport.operators` lists what the query writes (ryoql's `operators_used` over the written program), and
    without a written `join` the report changes. What we get: byte identity on the oracle. **Settled by the review:
    operators keeps `OperatorName::Join` as a written name with no kernel (the same fix as describe decision 2, a typed
-   written name). The operators listing carries it after the review round.**
+   written name). The operators listing carries it.**
 5. **The SDK's second family of validate types: the SDK re-exports this crate's (review B, "SDK wins").** Example: the
    SDK defines its own `StepCount` and `ValidateReport` (`sdk/src/resources/query/validate/types.rs:10,15`),
    `ValidateRequest`, a six-variant `ValidateError`, and 318 lines of `schemas.rs` mapping core's to its own. Why: one
-   definition per concept (criterion 6). My first pick kept both for this build; the review resolves it the SDK sheet's
-   way (its decision 1): `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` re-export this crate's types and
+   definition per concept (criterion 6). The SDK sheet's decision 1 agrees: `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` re-export this crate's types and
    `StepCount` re-exports operators'; the 318 lines of mapping go. Cost: Tastemaker's matched `ValidateError::Catalog` and
-   `UnknownRelation` become `ValidateError::Refused { error }` (sdk sheet section 8). **Draft follows the review.**
+   `UnknownRelation` become `ValidateError::Refused { error }` (sdk sheet section 8). **Recommend: re-export.**
    Accepted 29 Nov (owner: accept all picks for now): the SDK re-exports this crate's types; each old answer is proved equal in meaning (kind, message, span, origin) by the oracle's generator.
 6. ** Byte identity of `ryo::query::validate` under decision 5.** Example: the oracle row for `declarations-prose`
    `#replace8` prints today `ERR Invalid { span: QuerySpan { start: ByteOffset(34), end: ByteOffset(66) }, message:
@@ -381,12 +377,10 @@ CROSSED: per request
    Accepted 29 Nov (owner: accept all picks for now): semantic identity row for row, checked by the generator (message, span and origin equal).
 
 ## 11. Not checked
-- The relations listing does not define `HostedRelation`, `RelationName` or `KindVocabularies`, which this listing,
-  ryoql's, plan's and language's name as `ryo_relations::..`. Review B1 had the relations sheet add them, and it did in
-  the same round; check-types.py's "defined nowhere" pass finds all three.
-- `OperatorName::Join` (decision 4) and operators' `StepCount(pub u64)` (review B3; was "plan's") are on their listings after the same
-  round. Needs edges/cli: `query validate` composes `new(ValidatePorts { check: Arc::new(factory::ryoql(..)), judge:
-  Arc::new(factory::plan(..)), language })` (the cli sheet is revised in the same round).
+- `HostedRelation`, `RelationName` and `KindVocabularies` are defined by the relations listing and named by this
+  listing, ryoql's, plan's and language's as `ryo_relations::..`; check-types.py's "defined nowhere" pass checks all three.
+- `OperatorName::Join` (decision 4) and operators' `StepCount(pub u64)` (review B3) are on their listings. Needs edges/cli: `query validate` composes `new(ValidatePorts { check: Arc::new(factory::ryoql(..)), judge:
+  Arc::new(factory::plan(..)), language, instruments })` (the cli sheet composes it so).
 - Whether ryoql's `CheckedQuery.reads`/`.operators` equal the tip's `relations_read`/`operators_used` over the linked
   program in order and duplicates (the report says "each once"); re-read: build 139 computes both over the linked program (`link_with_observations`, typecheck use_case.rs:84) in step order, each name once at its first use (`contains` before `push`: `relations_read` `@2a207464c:crates/ryo/crates/query_language/src/domain/syntax/service.rs:286` to :318, `operators_used` :336-353), and the report maps them to names (use_case.rs:162-169); ryoql's `syntax/service.rs` takes those functions (its moves row), so `CheckedQuery.reads`/`.operators` are they, in the same order.
 - `QueryView` from plan's `KindWord`: checked on the listings, `KindWord(pub Box<str>)` (relations) and
@@ -400,7 +394,7 @@ CROSSED: per request
 
 ## Reconciled with the other crates (reconcile.md)
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds.
+Applied to this crate from the other crates' "Needs other crates" lists; the lines above agree with it.
 
 - ryoql lists `RyoQlQuery::root` (item 1). The row `validate_accepts_each_operator_example` moved to edges/sdk/tests.tsv, its owner (item 2). edges/cli's sheet composes `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })` (item 3).
 

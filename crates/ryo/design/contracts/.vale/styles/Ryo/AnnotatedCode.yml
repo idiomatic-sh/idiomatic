@@ -1,0 +1,7 @@
+extends: existence
+message: "Unannotated declaration: every trait, fn, struct, enum and type in a snippet needs a `///` line above it saying what it does, what goes in and what comes out."
+level: error
+scope: raw
+nonword: true
+raw:
+  - '(?m)^[ \t]*(?:[^/#\s`][^\n]*|/[^/\n][^\n]*|//[^/\n][^\n]*|#[^\[\n][^\n]*)?\n[ \t]*(?:pub(?:\([a-z]+\))? )?(?:unsafe )?(?:fn|trait|struct|enum|type) [A-Za-z_]'

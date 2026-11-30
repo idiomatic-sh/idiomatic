@@ -306,14 +306,14 @@ import the bad module run and given those that do plan's `UnknownFragment` inste
 so one parse of a text can serve both the pack's lowering and a rule's re-lowering (section 7, the RUF100 cost).
 The executor's `pub struct PackTexts {  @2a207464c:crates/ryo/crates/executor/src/lower.rs:21`
 goes: rules are handed as `&[&RuleText]` (programs holds `&RuleText` in each `RuleSource`), the catalog as the user's
-`&QueryModuleCatalog`. `RuleText` and `UnreadFragment` are new; `FragmentText` is no longer in a ryoql signature
-and is kept on the listing only while programs names it (adversarial-review.md N5).
+`&QueryModuleCatalog`. `RuleText` and `UnreadFragment` are new; `FragmentText` is in no ryoql signature and not on the listing (programs'
+`PackSource` takes `&QueryModuleCatalog`; NO LONGER PUBLIC).
 
 ### 5c. `DescribeUseCase`, `SyntaxPort`, `CatalogPort` (main)
 
 All carried as on main, plus the tip's `read_fragment`. `read_root` has no production caller at the tip (only main's
 compile called it); it is kept, not dropped, because it is half of the designed "modules parsed once per session"
-path with `QueryRequest.modules` (decision 4). `CatalogPort` has one adapter that returns
+path, `Check::check_parsed(request, &modules)` (decision 4); `QueryRequest` has no `modules` field. `CatalogPort` has one adapter that returns
 `ryo_relations::...::all()`; kept, a designed seam with a fake behind it. The factory name `language()` is main's;
 it reads ryo's own catalog, not a language, and could be renamed (not proposed: no caller reads the name).
 
@@ -562,7 +562,7 @@ rule (RUF100) because the executor re-parses all 410 producer texts it observes
 (`texts.rules.push((alias.clone(), Some(source.text.to_string())));  @2a207464c:crates/ryo/crates/executor/src/lower.rs:101`,
 then `let mut programs = parsed(&texts, context);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:110`;
 build/ports/stage2/trial-1/summary.txt line 3); the parse share is not measured. Depends on
-`RuleProgram::Parsed(Arc<..>)`, programs' producers by ordinal and `read_root` + `QueryRequest.modules` (decision 4).
+`RuleProgram::Parsed(Arc<..>)`, programs' producers by ordinal and `read_root` + `Check::check_parsed` (decision 4).
 Rows 16, 20, 25 are code in `plan_lowering` and the executor: the plan and programs sheets'.
 
 **Aim 3: which recorded changes would land inside this crate alone under the draft.** Alone: bdd9c5fc54
@@ -693,25 +693,23 @@ CROSSED: per request
    Accepted (owner: "sure whatever those look fine"): `Parse` keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`); checklist A2 now reads several methods per use case, one trait per concept for a domain crate.
 
 ## 11. Not checked
-- Every reader of the moved vocabulary outside ryoql (program, query_syntax, query_tokens, query_bindings,
-  observations) was not listed file by file; the mapping reader's module counts (executor, sdk, core) were not
-  re-verified. The item counts in 5e include test-only items if any sit in those directories. Checked: listed at 2a207464c (`git grep -l` of `ryo_values::domain::{program, query_syntax, query_tokens, query_bindings, observations}` outside values and query_language): 22 files: cli 7 (`outcome/remedy.rs` and its test, `resources/query/validate/schemas.rs` and its test, `tests/fixtures/replay/tools.rs`, `tests/replay/{filesystem,manifests}.rs`), core 5 (`lint/{errors,types}.rs`, `validate/{errors,types,use_case}.rs`), executor 2 (`check_session.rs`, `lower.rs`), sdk 8 (`domain/observation/types.rs`, `domain/query/{errors,types}.rs`, `lint/session/{modules,sdk_request}.rs`, `query/run/schemas.rs`, `query/validate/schemas.rs` and its test); `query_syntax` has no reader outside query_language.
+- Readers of the moved vocabulary outside ryoql (program, query_syntax, query_tokens, query_bindings, observations;
+  the item counts in 5e include test-only items if any sit in those directories),
+  listed at 2a207464c (`git grep -l` of `ryo_values::domain::{program, query_syntax, query_tokens, query_bindings, observations}` outside values and query_language): 22 files: cli 7 (`outcome/remedy.rs` and its test, `resources/query/validate/schemas.rs` and its test, `tests/fixtures/replay/tools.rs`, `tests/replay/{filesystem,manifests}.rs`), core 5 (`lint/{errors,types}.rs`, `validate/{errors,types,use_case}.rs`), executor 2 (`check_session.rs`, `lower.rs`), sdk 8 (`domain/observation/types.rs`, `domain/query/{errors,types}.rs`, `lint/session/{modules,sdk_request}.rs`, `query/run/schemas.rs`, `query/validate/schemas.rs` and its test); `query_syntax` has no reader outside query_language.
 - Whether `plan_lowering/expansion` and ryoql's `expanding` (import linking, twice: once on the lint path, once in
   the checks) agree on every pack is not checked; it is a second implementation of fragment linking.
 - Whether the plan's `FinishPlan` can give `query run` its headings (needed before decision 1's deletion) is not
   checked.
-- How many of the 198 deleted compile rows are refusal rows that could be restated against `check` is not counted. Checked: counted at fd6122c42a^ (the parent of the deleting commit; `git show` of the 32 `use_case_test` files under `crates/ryo/crates/query_language/src/inbound/use_cases/compile/`): 226 case rows, 97 of them refusals (`Word::Refuses` 96 with `Expect::Refusal` 86 and `Expect::Error` 11 between them, `Word::Fails` 1) and 129 values; the 198 counted only part of the files. Each of the 97 is a query and its refusal text, so each is restated against `check` where `check` refuses it with that text, else against plan's `judge` (the restate is the work order's; which side refuses each is a run, not a read).
+- Refusal rows of the deleted compile suite that could be restated against `check`: counted at fd6122c42a^ (the parent of the deleting commit; `git show` of the 32 `use_case_test` files under `crates/ryo/crates/query_language/src/inbound/use_cases/compile/`): 226 case rows, 97 of them refusals (`Word::Refuses` 96 with `Expect::Refusal` 86 and `Expect::Error` 11 between them, `Word::Fails` 1) and 129 values; the 198 counted only part of the files. Each of the 97 is a query and its refusal text, so each is restated against `check` where `check` refuses it with that text, else against plan's `judge` (the restate is the work order's; which side refuses each is a run, not a read).
 - The parse share of Python start-up (inside the 95-98 ms batch lowering and the 64 ms RUF100 re-lowering) is not
   measured; no figure for bdd9c5fc54 was found.
-- `HostedRelation`'s and `BoundObservationInput`'s other users, and whether `ObservationName` belongs to ryoql or
-  the request (decision 5), are not checked. Checked: at 2a207464c `HostedRelation` is named in core 1, query_language 2, sdk 1 files; `BoundObservationInput` in core 1, query_language 7, sdk 5; `ObservationName` in benchmark 2, executor 2, query_language 2, sdk 4 (and tastemaker.toml). On the listings `HostedRelation` is relations' (relations api.txt:141), `BoundObservationInput` is read by ryoql's `QueryRequest` and validate's `ValidateRequest`, and `ObservationName` by plan (`ContextObservation`, `ObservationProducer`), lint (`ProducerSelection`) and the SDK, all of which import ryoql: the lowest crate every user imports is ryoql (check-graph order), so decision 5 stands.
+- `HostedRelation`'s and `BoundObservationInput`'s other users, and where `ObservationName` belongs (decision 5): at 2a207464c `HostedRelation` is named in core 1, query_language 2, sdk 1 files; `BoundObservationInput` in core 1, query_language 7, sdk 5; `ObservationName` in benchmark 2, executor 2, query_language 2, sdk 4 (and tastemaker.toml). On the listings `HostedRelation` is relations' (relations api.txt:141), `BoundObservationInput` is read by ryoql's `QueryRequest` and validate's `ValidateRequest`, and `ObservationName` by plan (`ContextObservation`, `ObservationProducer`), lint (`ProducerSelection`) and the SDK, all of which import ryoql: the lowest crate every user imports is ryoql (check-graph order), so decision 5 stands.
 - `query_bindings` (parameter declarations and bindings) is moved whole on the strength of its users inside ryoql;
-  its users in the executor and SDK were not read. Checked: none: no executor or SDK file names `query_bindings` at 2a207464c; the SDK turns its own `ParameterValue` into a plan constant (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:206` to :239) and the executor reads constants only; the one reader outside query_language is core's `lint/types.rs:245` (`BindingCell`, `BindingTable`, `ParameterBinding`).
+  its users in the executor and SDK: none: no executor or SDK file names `query_bindings` at 2a207464c; the SDK turns its own `ParameterValue` into a plan constant (`@2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:206` to :239) and the executor reads constants only; the one reader outside query_language is core's `lint/types.rs:245` (`BindingCell`, `BindingTable`, `ParameterBinding`).
 - No `tm check` was run on the drafted names (nominal boundary types: `PackTexts` holds `Vec`s of named types;
   `CheckedQuery` holds `Vec<RelationName>`); no compile of the draft.
-- Build 133 was read only for line counts and the commit range; its `CompileUseCase` and execution's
-  `QueryLanguagePort::written` were not compared. Checked: compared: build 133's `CompileUseCase` is main's (`compile(QueryRequest) -> Result<CompileReport, CompileError>`, interface.rs the same at f0219b3b3 and f4ae3bd802; the compile directory differs by 27 files, +672 -9, tests); build 133's `QueryLanguagePort` adds `written(&QueryBundle, StepId) -> Option<WrittenStatement>` (`@f0219b3b3:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:57` to :61), where a step was written, asked only by the work-allowance warning (core `file_analysis/noticing/service.rs:40`); build 139 has no `WrittenStatement`. Its fate is that warning's, U-OWN-05.
-- The Tastemaker benchmark project and the per-language benches were not searched for ryoql names. Checked: searched: no file under `crates/tastemaker` or the languages' `benches`/`benchmarks` names `ryo_query_language` at 2a207464c.
+- Build 133's `CompileUseCase` and execution's `QueryLanguagePort::written`, compared: build 133's `CompileUseCase` is main's (`compile(QueryRequest) -> Result<CompileReport, CompileError>`, interface.rs the same at f0219b3b3 and f4ae3bd802; the compile directory differs by 27 files, +672 -9, tests); build 133's `QueryLanguagePort` adds `written(&QueryBundle, StepId) -> Option<WrittenStatement>` (`@f0219b3b3:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:57` to :61), where a step was written, asked only by the work-allowance warning (core `file_analysis/noticing/service.rs:40`); build 139 has no `WrittenStatement`. Its fate is that warning's, U-OWN-05.
+- The Tastemaker benchmark project and the per-language benches, searched for ryoql names: no file under `crates/tastemaker` or the languages' `benches`/`benchmarks` names `ryo_query_language` at 2a207464c.
 
 - Review round, changes other sheets need and this sheet cannot make: inbound/lint and inbound/validate
   already name `ryo_ryoql::RyoQlQuery` (revised in the same round); needs edges/sdk: drop the "NOT on the ryoql listing" notes on its seven

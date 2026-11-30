@@ -308,10 +308,11 @@ Checked against the code, five corrections (eight after the adversarial review, 
    cannot say that. Drafted: one `Handover` per worker, all of them given to `run` as `Handovers`.
 3. **Symbols cross too.** `World::carry` translates the file's symbol cells into the worker's own dictionary
    (`frontier.rs:315-320`), and `receive_blocks(part, files, symbols)` renumbers them on the coordinator. Drafted:
-   `receive` takes the dictionary the file's cells are numbered in (execute's `ScanScratch::symbols()`), and
-   `Handover::new` layers over `Programs::symbols()`, the run's frozen dictionary. Now: `receive` takes the worker's `ScanScratch` and `Handover::new` seeds its dictionary with the declared words, as `World::declare_words` does; no layer over a frozen one
+   `receive` takes the worker's `ScanScratch` and `Handover::new` seeds its dictionary with the declared words, as
+   `World::declare_words` does; no layer over a frozen one.
 4. **The phase is run on workers.** The tip runs cross-file jobs in parallel (`closed_workers::run`). Drafted: the
-   scheduler is bound at construction and `run` is lent one store per worker (`&mut [S]`). Now: the scheduler and the store factory are bound at `CrossFileUseCaseImpl::new`; each job opens its store from the factory (`spread/`, section 5t); no store is lent
+   scheduler and the store factory are bound at `CrossFileUseCaseImpl::new`; each job opens its store from the factory
+   (`spread/`, section 5t); no store is lent.
 5. **The project's relations are needed before the first file**, not only after the last: the tip builds
    `project::Layout` at registration (`batch.rs:295`) and every file's visit reads its slice (`check_session.rs:1392-1428`).
    Drafted: `project_population`, once per project (ADV: root, authority and inventory, shared by the requests over
@@ -526,11 +527,10 @@ Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not 
 
 ### 5s. System review
 - **Send (V2, decision 2; store S4; lint L7).** Settled on the table sheet: `Tables::Packed: TableRead + Send + Sync`.
-  `receive` packs each carried table on the worker (`pack`, once per table, as the tip's `World::carry` copies it once
-  into a `CarriedBlock`); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; `run` takes `&St` (`St:
-  Fn(WorkerCount) -> S + Sync`) and each cross-file job opens its own store. Made (owner: make it now): each job
-  lends every packed input it reads once (`Tables::lend`, in place where the layout allows) and reads it through
-  `S::Reader<'a>`, the same `PlanInputs::Input` execute uses; there is no `&S::Packed` input type. Decision 2 is answered: (R3a) is taken in the packed form. Now: M3-M5 (`pack` at `CrossFileSink::rows`, `Tables::renumber` at the join, the joined blocks read in place through `Tables::population`; no `lend`)
+  `pack` runs at `CrossFileSink::rows` (M3); `Handover<S>` and `CrossFileAnswers<S>` hold packed tables; each
+  cross-file job opens its own store from the injected factory; the join re-numbers each block once with
+  `Tables::renumber` (M4) and the joined blocks are read in place through `Tables::population` (M5); no `lend`.
+  Decision 2 is answered in the packed form.
 - **Row 23's subject restriction (P3).** Plan's `Crossing.subject` (at load, operators' `SubjectScope`) -> operators'
   `PreparedProgram::subject_scope -> SubjectScope::{AdmittedBy(column), AllRows}`; the phase inputs answer
   `PlanInputs::phase()` with `RunPhase::AfterLastFile(AdmittedSubjects(..))`, the admitted file subjects; `run` restricts
@@ -552,10 +552,10 @@ rows V2, V16, V32, V43, V78 FIXED.
   and `CrossFileUseCase::cross_file` (was `run`, a method not named like its use case). Signatures otherwise unchanged; lint calls the
   three as it called the three methods.
 - **Full paths** (`import-directions`, V16): `ryo_cross_file::inbound::use_cases::<dir>::interface::*` and `ryo_cross_file::inbound::use_cases::<dir>::use_case::*`; the root re-exports types only.
-- **No type parameter on a use-case struct** (`use-case-ports`, V43): `CrossFileUseCaseImpl::new(Arc<dyn LanguagePort>, Arc<dyn SchedulerPort>)`
-  and `ProjectPopulationUseCaseImpl::new(Arc<dyn LanguagePort>)`; `ReceiveUseCaseImpl` holds nothing. Both ports are object safe and crossed
-  once per project or per job batch, never per cell, so the `dyn` costs nothing measurable (no perf row rests on their static dispatch).
-  The store stays a type parameter of the methods, never of a struct. Now: `CrossFileUseCaseImpl<F>` holds the store factory as its one type parameter, `ReceiveUseCase<S>` is generic at the trait, and no method is generic over the store
+- **Use-case struct parameters** (`use-case-ports`, V43): `CrossFileUseCaseImpl<E: CrossFileEnv>` holds its environment
+  (store factory, locate, spread, budget, kit) as its one type parameter and the language port as `Arc<dyn LanguagePort>`,
+  crossed once per project; the scheduler is held by `SpreadService` as `Arc<dyn SchedulerPort>`, crossed once per job
+  batch. `ReceiveUseCase<S>` is generic at the trait, and no method is generic over the store.
 - **No bare bool** (V2): `ProjectPopulation::per_file -> ProjectReach { PerFile, WholeProject }`; `CrossFileRun.budget` answers
   `BudgetCheck { Fits, Exceeds }`.
 - **Behaviour values** (V78): `ProjectPopulation` (`per_file`, the `ryo_execute::ProjectTables` impl) and `Handover` (`new`, `file`).
@@ -753,8 +753,7 @@ CROSSED: per file
   neither on a hot path: `CrossFileRun.budget` (once per rule) and `ProjectInputs.observe` (once per entry looked up,
   as execute's `ScanFile.observe`); execute's own port is `&dyn ProjectTables` by its choice (once per file). ADV:
   the joined input's state (whole form, postings) is built once per run and held, never per kernel, per key or per cell
-  (the spike's lesson: a reader built per cell cost about 28 Ir each); bounds `S: Send`, `S::Table: Send + Sync` on
-  `receive` and `run` are what `SchedulerPort::run`'s `Send` jobs need. Now: no `Send` bound on the store or its tables; only `S::Packed` and `S::Answers` (Send + Sync) cross threads, and each job opens its own store
+  (the spike's lesson: a reader built per cell cost about 28 Ir each); no `Send` bound on the store or its tables; only `S::Packed` and `S::Answers` (Send + Sync) cross threads, and each job opens its own store
 - Nu-hex: section 5t (Files). Sealed: no public trait here is meant to be implemented outside the crate except by tests; a
   sealing decision is not made (section 11).
 
@@ -889,7 +888,7 @@ CROSSED: per file
 
 ## Reconciled with the other crates' needs
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `..` tag.
+Applied to this crate from the other crates' "Needs other crates" lists; api.txt carries each change.
 
 - `impl ProjectTables for ProjectPopulation<'_>` has no `<S>`: `file_tables(.., &mut Dictionary, &mut [&mut dyn TableFill])` writes each wanted relation into `fills[n]` (execute's item 2; the lend DECIDED (, owner: "sure whatever those look fine"; was WAITING) execute 10.14). Its contract run is `project_tables_contract` in the fill form.
 - `ReceiveUseCase::receive(&self, FileHandover<'_, S>, &ScanScratch<'_, S>)`: it packs nothing (execute packs, M3) and reads words through `ScanScratch::symbols`. `CrossFileRequest<'r>.hosted: &'r [&'r dyn ryo_execute::HostTables]` (lint's, filled into each cross-file job's own store as `open` fills them), so `CrossFileRequest` and `CrossFileRun` lose `<S>`.

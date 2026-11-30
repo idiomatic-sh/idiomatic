@@ -9,11 +9,15 @@
 
 ## 1. Purpose
 
-`outbound/profile` (package `idiomatic-sh-ryo-profile`, library `ryo_profile`, published) holds every real measuring tool,
+`outbound/profile` (package `idiomatic-sh-ryo-profile`, library `ryo_profile`, published) holds every real measuring
+tool,
 each as one adapter of the one trait `ryo_measure::Instruments`: a clock, allocation counts, row counts, trace spans,
-Callgrind instructions, perf samples, heap snapshots, hardware counters and build 139's run clocks, plus a tenth adapter,
-`InstrumentsOnAdapter`, which runs them all at once. It is its own crate so that no default build links any real tool: the
-product, every gate image, `Linter::new` and the `ryo` binary pass `InstrumentsOff` and never name this crate, and a caller
+Callgrind instructions, perf samples, heap snapshots, hardware counters and build 139's run clocks, plus a tenth
+adapter,
+`InstrumentsOnAdapter`, which runs them all at once. It is its own crate so that no default build links any real tool:
+the
+product, every gate image, `Linter::new` and the `ryo` binary pass `InstrumentsOff` and never name this crate, and a
+caller
 who wants measuring opts in by depending on it and passing one of its adapters. What is measured is decided only by the
 adapter an edge passes to `new`.
 

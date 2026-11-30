@@ -551,7 +551,7 @@ where the tip's packet answered `None`. Operators' `run` cannot: it holds
   &Dictionary)`: decoding answers and `receive` need the store and the worker's layer at once. `parts` goes: decoding needs only `symbols` (answers are `S::Answers`), and `receive` takes blocks this crate packed
 - **Phase clocks.** Build 139's `ScanClocks { read_parse, screen, evaluate }` (thread CPU seconds per file, under
   `bench-hooks`) are not on the listing. No engine code reads a clock: the clock keys are filled only by the injected
-  run-counters adapter at this crate's points; default and gate builds compose `InstrumentsOff`, so they print 0 there,
+  run-counters adapter (`InstrumentsRunCountersAdapter`) at this crate's points; default and gate builds compose `InstrumentsOff`, so they print 0 there,
   and ryo-profile and the metered images carry real readings. No `bench-hooks` feature, no `cpu-time` dependency.
 - **Send.** Nothing here crosses a thread: `ScanScratch` and `FileAnswers<S>` live on the job's thread. Lint packs each
   `RuleAnswer::Rows` table with `Tables::pack` before it leaves the job (row 18); project's `receive` packs the
@@ -919,8 +919,8 @@ CROSSED: per file
    (`use_case.rs:170`, `counting`) and read by counting tests; the tip has no reader of per-step fed rows or per-file
    handover counts (its counters are `Clock`, read through `entry.rs:404-405`). Why: the owner's rule that a designed
    contract is not removed on dead-code evidence without asking. Options: (a) per-file counts come back by value in
-   `ScanCounters` (drafted) and the per-step fed rows go; (b) `ScanCounters` gains a per-rule, per-step count, written
-   only under `bench-hooks`. `DigestPort` (row 79) is not in question: its job, a digest for the kept cache, is
+   `ScanCounters` (drafted) and the per-step fed rows go; (b) `ScanCounters` gains a per-rule, per-step count (build 139 wrote such counts
+   only under its `bench-hooks` feature, which no longer exists: the session-report adapter, F1, reports counts). `DigestPort` (row 79) is not in question: its job, a digest for the kept cache, is
    `ryo_cache::KeyWriter`. **Recommend (a).**
    Accepted (owner: accept all picks for now): main's per-step observer is dropped; per-file counts are kept in `ScanCounters`.
 8. ** Who holds the worker's store while a file runs.** Example: operators draft `FileBuffers::new(S)` (the store
@@ -996,9 +996,10 @@ CROSSED: per file
   for files no language claims (the tip's screens kept per reader, `None` included); no `ScreenLanguage` is made for them.
 - **Line and column location** is drafted inside `scan` because the tree is lent; whether `FindingCoordinates` needs more than
   the tree and bytes (`answer.rs:199`) is not checked. Checked: it needs the bytes and an offset only (`coordinates.rs:16`), so it moves to domain/tree as `ryo_tree::Locate` (concept `locate/`), the one home execute and project both call (project decision 8)
-- **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are dropped from the contract on the claim
-  that only `node_runs` and `nodes_made` are read outside the executor (found in `entry.rs:404-405` and the two benchmark
-  files); other readers of `Clock` under `bench-hooks` were not searched. no reader of the executor's `Clock` exists outside `crates/executor` at 2a207464c (`git grep -w Clock`: the command line's `cli/src/timings.rs:178` and the harness's `benchmark/src/application/measurement/phases.rs:11` are their own structs of that name).
+- **The tip's `Clock` timings** (`prepare`, `read_parse`, `screen`, `evaluate`, ...) are not on the contract: only
+  `node_runs` and `nodes_made` are read outside the executor (`entry.rs:404-405` and the two benchmark files), and no
+  engine crate reads a clock (the `ScanClocks` keys come only from the injected run-counters adapter,
+  `InstrumentsRunCountersAdapter`, zero under `InstrumentsOff`; build 139's `bench-hooks` feature no longer exists). No reader of the executor's `Clock` exists outside `crates/executor` at 2a207464c (`git grep -w Clock`: the command line's `cli/src/timings.rs:178` and the harness's `benchmark/src/application/measurement/phases.rs:11` are their own structs of that name).
 - **Checks.** `check-quotes.py` and `check-types.py` were run over the folder after this revision (counts in the final
   report); no type of this listing is defined twice. The revision added no quote.
 - **Tastemaker** entries for the new crate (`crate-execute`, `nu-hex-execute`, a `fact-reads-through-lookup` like main's lines

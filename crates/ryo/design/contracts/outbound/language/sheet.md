@@ -807,7 +807,7 @@ we get with (a): one per-file entry for the engine and the kit alike. **My pick:
 
 ## Reconciled with the other crates' needs
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change.
+Applied to this crate from the other crates' "Needs other crates" lists; api.txt carries each change.
 
 - moves.tsv claims relations' `kinds/service.rs` and `service_test.rs` into `kind_index/` (item 3). The languages listing's CALLS name `Connection`; python's fixtures take the per-file `Dictionary`, no `FixedIds` (item 2). `contract::routes_frozen` digests each relation of `named_declarations()` under its declared name with the count and digest it computes for a catalog relation, so python's and rust's frozen tables, re-keyed `IndentRegion` -> `indent-region` and `Mention` -> `mention`, prove their rows did not change (languages' item 2). The stub generator reads `pub type X<'n>::Error` and `impl Iterator .. Item` (item 8). DECIDED (, owner: "sure whatever those look fine"; was WAITING) 12.11 (check-plain's `fixtures` exception).
 

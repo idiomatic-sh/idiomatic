@@ -401,6 +401,5 @@ the point. `ryo_relations` is measured out of process by crate (Callgrind `CRATE
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| How many times per file `Collect::rows` and `packet.rs:127` call `columns` on dagster or fastapi | outbound/language | not counted; the static slice removes the allocation whatever the count |
+| How many times per file `packet.rs:127` calls `columns` on dagster or fastapi | execute | not counted; the static slice removes the allocation whatever the count |
 | Row 3's fix (fill only the demanded columns) | the languages, plan, operators | `Rows::write` takes a whole typed row; the filler is handed the `Demand` and may leave an undemanded field at its default |
-| The `&mut dyn RowWriter` call per row and the row copy in `Collect::rows` | outbound/language | not this crate's call site |

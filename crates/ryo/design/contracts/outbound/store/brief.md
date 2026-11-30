@@ -24,7 +24,7 @@ and the `I: Instruments` adapter, and pass `Stores` as the `StoreFactory` to eve
 |---|---|---|
 | ryo-fmx3.1.13.23.5.16 | this build (the BEAD line above) | open |
 | ryo-fmx3.1.13.23.4.171.17 | the spec this build follows (spec.md section 0) | open |
-| ryo-fmx3.1.13.23.4.14 | the crate's contract sheet (sheet.md) | closed |
+| ryo-fmx3.1.13.23.4.14 | the crate's contract sheet (sheet.md) | open |
 
 ## 1. Inputs
 
@@ -470,7 +470,7 @@ idiomatic-sh-ryo-store/
 | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for outbound/store | Builder |
 | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for outbound/store | Builder |
-| J3 | the one-page summary matches the listing | summary.md shows `Stores::new(P, I)`, `write_filled`, the named renumbering maps, `StorePoint` and the imports as api.txt does | Builder |
+| J3 | the spec matches the listing | spec.md section 5 shows `Stores::new(P, I)`, `write_filled`, the named renumbering maps, `StorePoint` and the imports as api.txt does | Builder |
 | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the store's adapters and its factory `Stores::new` | Builder |
 | K2 | checks/dataflow.py passes | `python3 C/checks/dataflow.py C` prints nothing for outbound/store | Builder |
 | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |

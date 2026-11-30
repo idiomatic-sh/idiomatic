@@ -259,9 +259,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
          exits 0 and prints the three growth measures for each bench
       benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile
          exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs \
-         && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         domain/programs && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py \
+         outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
 7. HOLD THE PERFORMANCE
 
@@ -446,24 +446,56 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-programs --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs /tmp/ryo_programs.api   prints nothing
-      cargo test -p idiomatic-sh-ryo-programs --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/programs   prints nothing
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-programs --all-targets --all-features --offline
+         exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-programs -sss > /tmp/ryo_programs.api && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_programs \
+         /tmp/ryo_programs.api   prints nothing
+      cargo test -p idiomatic-sh-ryo-programs --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src
+         prints nothing
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         domain/programs   prints nothing
    INTEGRATOR (bead .26 runs these when the crate joins; not yours: domain/operators/trial.md:885 says why):
-      cargo test -p idiomatic-sh-ryo-programs   passes every row of tests.tsv whose destination is in this crate, by name, none ignored; both compile_fail doctests fail to compile
-      cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u   prints exactly measure, operators, plan, programs, relations, ryoql, symbols, table
-      git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- crates/ryo   prints nothing
+      cargo test -p idiomatic-sh-ryo-programs
+         passes every row of tests.tsv whose destination is in this crate, by name, none ignored; both compile_fail
+         doctests fail to compile
+      cargo tree -p idiomatic-sh-ryo-programs --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u
+         prints exactly measure, operators, plan, programs, relations, ryoql, symbols, table
+      git grep -n -E 'check_session::(Program|Schedule|bind|Bound)|from_typed|prepare_rules|prepared_rule' -- \
+         crates/ryo   prints nothing
       tm check crates/ryo   passes the item 8 entries with no new violation
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints a CRATE ryo_programs line within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md G1; root runs Tastemaker on its pinned Ryo, so the four gate workloads are where ryo_programs runs)
-      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/programs-landing-images && bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/programs-landing-images   prints "landing-gate: PASS" (findings equal build 139's; start-up, ten-worker wall and peak (G2) within build 139's noise floor, gate-outcome.md)
-      for r in 1 2 3; do bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-programs-r$r "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/programs-landing-images@$(git rev-parse HEAD)"; done   records the one-edit, ten-worker and start-up cells; each cell's median no worse than build 139's x (1 + NF) (gate-outcome.md, NF from nf139)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile   exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 \
+         HEAD)" || echo "BREACH $p"; done
+         prints a CRATE ryo_programs line within +0.2% of build 139 for each project and no BREACH line (gate-nocopy.md
+         G1; root runs Tastemaker on its pinned Ryo, so the four gate workloads are where ryo_programs runs)
+      for p in fastapi dagster hono ripgrep root; do python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 \
+         HEAD)" $p || echo "BREACH $p"; done
+         prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
+         /workspaces/idiomatic-target/programs-landing-images && bash \
+         /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse \
+         --show-toplevel) /workspaces/idiomatic-target/programs-landing-images
+         prints "landing-gate: PASS" (findings equal build 139's; start-up, ten-worker wall and peak (G2) within build
+         139's noise floor, gate-outcome.md)
+      for r in 1 2 3; do bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash \
+         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-programs-r$r \
+         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/programs-landing-images@$(git \
+         rev-parse HEAD)"; done
+         records the one-edit, ten-worker and start-up cells; each cell's median no worse than build 139's x (1 + NF)
+         (gate-outcome.md, NF from nf139)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)
+         prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
+      cargo bench -p idiomatic-sh-ryo-programs --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_programs --by-crate --observers all --out /tmp/ryo_programs-profile
+         exits 0 and writes /tmp/ryo_programs-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_programs-profile --crate ryo_programs   prints nothing
 
 ## 6. If the work order is wrong
 

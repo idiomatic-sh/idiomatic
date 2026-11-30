@@ -1,7 +1,7 @@
 # Build domain/tree
 
 BEAD: ryo-fmx3.1.13.23.5.5            WORKTREE: /workspaces/ryo-build/tree
-BRANCH: claude/ryo-tree-tree            PR BASE: the branch of the crate PR below this one in the stack (BUILD.md "Pull requests"); cut from `claude/ryo-tree`
+BRANCH: claude/ryo-tree-tree            PR BASE: claude/ryo-tree-symbols
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree      (package idiomatic-sh-ryo-tree, library ryo_tree)
 
 ## 0. Beads

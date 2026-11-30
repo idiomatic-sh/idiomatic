@@ -1,7 +1,7 @@
 # Build execute
 
 BEAD: ryo-fmx3.1.13.23.5.13            WORKTREE: /workspaces/ryo-build/execute
-BRANCH: claude/ryo-tree-execute            PR BASE: claude/ryo-tree-screen (the PR before it in BUILD.md's wave order)
+BRANCH: claude/ryo-tree-execute            PR BASE: claude/ryo-tree-screen
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-execute  (library ryo_execute)
 
 C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence repository).

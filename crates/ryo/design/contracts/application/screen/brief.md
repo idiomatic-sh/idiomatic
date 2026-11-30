@@ -1,7 +1,7 @@
 # Build screen
 
 BEAD: ryo-fmx3.1.13.23.5.12            WORKTREE: /workspaces/ryo-build/screen
-BRANCH: claude/ryo-tree-screen            PR BASE: claude/ryo-tree-validate (the PR before it in BUILD.md's wave order)
+BRANCH: claude/ryo-tree-screen            PR BASE: claude/ryo-tree-validate
 CRATE: crates/ryo/crates/application/idiomatic-sh-ryo-screen  (library ryo_screen)
 
 C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence repository).

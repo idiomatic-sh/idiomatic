@@ -94,3 +94,13 @@ rule stands?**
 The global `--fix` also changed content, not only layout (relations' brief had "+ 48" turned into "- 48"). Read old content
 from git (`git -C /workspaces/ryo-poc-evidence/next show 18caa5154:build/ports/stage2/contracts/<path>`), never from the
 working copy of a page you have not rewritten yet.
+
+## SHEETS STATE ONLY WHAT IS TRUE NOW
+Where a removed tag held the current fact and the sentence beside it holds the old one, delete the old wording; never keep
+both with a note or table saying which holds. summary.md is deleted once spec.md exists (bead .171.2 is closed).
+
+## EVERY SNIPPET ANNOTATED (owner, 30 Nov: "every single code snippet needs to be annotated" / "idk what the functions do" / "use vale to force that.")
+Every `trait`, `fn`, `struct`, `enum` and `type` in a code block has a `///` line directly above it (attributes such as
+`#[derive]` may sit between) saying what it does, what goes in and what comes out, and when it fails. Enum variants and
+struct fields get a `///` line too. See templates/spec.md section 5. Vale's `Ryo.AnnotatedCode` rule (in `checks/prose.py`)
+fails any unannotated declaration in spec.md, brief.md and the shared pages.

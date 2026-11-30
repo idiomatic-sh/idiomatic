@@ -4,7 +4,8 @@
      Agreed with the owner, 30 Nov 2026: "we will just use these forever".
      Rules for every section:
      - State what is true now, once, in plain words. No history, change tags or dates. Bead ids go only in section 0.
-     - Contracts as Rust snippets taken from api.txt. Behaviour as Gherkin. Processes as numbered lists.
+     - Contracts as Rust snippets taken from api.txt, EVERY trait, method, type, field and variant with a `///` line
+       saying what it does, what goes in and what comes out. Behaviour as Gherkin. Processes as numbered lists.
        Enumerations as tables.
      - Keep every section heading below, in this order, even when a section is short ("None." is a valid body).
      - Leak rule: no language name and no benchmark rule code anywhere, code blocks included.
@@ -44,7 +45,10 @@ One paragraph: what the crate owns, and why it exists as its own crate.
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
+/// What the crate offers its callers: <one sentence on the capability>.
 pub trait ExampleUseCase {
+    /// <What it does, in one sentence>. Takes <input and what it holds>; returns <what the report holds>,
+    /// or <ExampleError> when <the condition>. Called once per <request/file/step> by <caller>.
     fn example(&self, input: ExampleInput) -> Result<ExampleReport, ExampleError>;
 }
 ```
@@ -52,13 +56,19 @@ pub trait ExampleUseCase {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-pub trait ExamplePort { /* ... */ }
+/// What this crate needs from outside: <one sentence>. Implemented by <crate or adapter>.
+pub trait ExamplePort {
+    /// <What the call answers or does>; <what each argument means>; <what comes back>.
+    fn fetch(&self, key: ExampleKey) -> ExampleAnswer;
+}
 ```
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-impl ExampleService<P: ExamplePort, I: Instruments> {
+impl<P: ExamplePort, I: Instruments> ExampleService<P, I> {
+    /// Builds the service from what it is handed: `port` <what it is for>, `instruments` the measuring kit
+    /// (`InstrumentsOff` in default builds). Called once by the edge that composes the crate.
     pub fn new(port: P, instruments: I) -> Self;
 }
 ```
@@ -66,7 +76,16 @@ impl ExampleService<P: ExamplePort, I: Instruments> {
 ### 5.4 Key types
 
 ```rust
-pub struct ExampleInput(/* named newtypes only: no Option, no bare primitives */);
+/// <What the value stands for>, <its unit or range>. Named newtype: no Option, no bare primitive.
+pub struct ExampleInput(/* ... */);
+
+/// <What the enum decides>.
+pub enum ExampleAnswer {
+    /// <When this variant is returned and what it carries>.
+    Found(ExampleValue),
+    /// <When this variant is returned>.
+    Absent,
+}
 ```
 
 ## 6. Requirements

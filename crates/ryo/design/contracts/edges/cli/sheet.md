@@ -1,6 +1,6 @@
 # edges/cli
 Two commands remain, `query run` and `query validate`: `ryo operator list|describe` and `ryo relation list|describe` are dropped (owner: "crate? delete both."), with their benches (`benches/performance/{operator,relation}`), tests, the two describe remedy tests and the four describe `Remedy` impls; `describe` is not in IMPORTS. There is no `query describe` command at the tip. Sections below that name them are evidence of build 139, not the build.
-Section 5r holds where it and sections 5, 5t, 5j or 7 differ: the compositions follow the listings (lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, programs' `LoadService::new(parse, lower, kit)`), the tests' seam is named, rows 37 and 54 are the perf rows this crate carries, and decision 9 fixes the `idiomatic.arch/cli` version the listing needs.
+The compositions (section 5r) follow the listings (lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, programs' `LoadService::new(parse, lower, kit)`), the tests' seam is named, rows 37 and 54 are the perf rows this crate carries, and decision 9 fixes the `idiomatic.arch/cli` version the listing needs.
 `query run` prints the finished table inbound/lint answers and shapes nothing (B8); it asks validate to word an `Unrunnable` rule; `query validate` hands validate the language port. `query run` composes `ryo_cache::discard()`, not `memory()`, one shared scheduler and one `Stores` for the scan and cross-file jobs; validate (not lint) takes ryoql's check; an `Unrunnable` id is the query's place from 1; `LintError`'s `#[non_exhaustive]` keeps one wildcard arm (decision 6). It composes as the SDK does, and `rows` relies on lint's promise that rule ids are query places from 1.
 
 Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; binaries `ryo` and `ryo-profile`.
@@ -9,7 +9,7 @@ Every read was `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|
 
 No flags (flags-audit.md): F8: no global `QUIET` AtomicBool; `layer` and `planned` take the render. F9: one private `Render` adapter (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked once from `--format` by `output::render::factory::render`; nothing else matches `Format`. F10: no `--timings` and no `TimingsView` (next paragraph). F17: no per-language cargo features: the `ryo` composition passes all nine languages' `linked(..)` connections (owner: "For now let's just include all the languages"); a per-registry build is its own binary passing its own language set, never a feature.
 
-No timings flag (owner: "i dont want flags. i want different adapters"). Where a line of this sheet says otherwise, this paragraph holds. The `ryo` binary has no `--timings`: `src/timings.rs`, `src/timings/phases.rs`, `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` and its four adapters, `EventName`, `resources.rs`'s `Instant::now()` and the `tracing-chrome` dependency go (api.txt: removed; moves.tsv: left behind; tests.tsv: the 14 timings tests dropped). `ryo` passes `InstrumentsOff` and prints no timings. Build 139's `Timings::Off` branch also installed the progress line's subscriber (timings.rs:92-99); that moves to the private `output::progress::install(&dyn Render)`, which reads no clock. Timing a run is the `ryo-profile` binary: `src/bin/ryo_profile/entry.rs` passes the adapter chosen once at its edge (`ryo_profile::outbound::instruments::factory::on()` or the one `--tool <name>` adapter) to `resources::run`, and its output prints that adapter's `lines()`; it reads no clock of its own. Build 139's views map to adapters: `tree` to `--tool clock`, `chrome` to `--tool trace`, `phases` to `--tool run_counters`; no view behaviour is kept in the command line (flags-audit.md F10). The crate is inside `no-local-timing` (tm-entries.md 10b); only `idiomatic-sh-ryo-profile` stays outside.
+No timings flag (owner: "i dont want flags. i want different adapters"). The `ryo` binary has no `--timings`: `src/timings.rs`, `src/timings/phases.rs`, `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` and its four adapters, `EventName`, `resources.rs`'s `Instant::now()` and the `tracing-chrome` dependency go (api.txt: removed; moves.tsv: left behind; tests.tsv: the 14 timings tests dropped). `ryo` passes `InstrumentsOff` and prints no timings. Build 139's `Timings::Off` branch also installed the progress line's subscriber (timings.rs:92-99); that moves to the private `output::progress::install(&dyn Render)`, which reads no clock. Timing a run is the `ryo-profile` binary: `src/bin/ryo_profile/entry.rs` passes the adapter chosen once at its edge (`ryo_profile::outbound::instruments::factory::on()` or the one `--tool <name>` adapter) to `resources::run`, and its output prints that adapter's `lines()`; it reads no clock of its own. Build 139's views map to adapters: `tree` to `--tool clock`, `chrome` to `--tool trace`, `phases` to `--tool run_counters`; no view behaviour is kept in the command line (flags-audit.md F10). The crate is inside `no-local-timing` (tm-entries.md 10b); only `idiomatic-sh-ryo-profile` stays outside.
 
 ## 1. Owns
 
@@ -207,50 +207,33 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   needs it.)
 - `resources::query::run::command::run`: same signature; its body calls inbound/lint instead of the SDK:
   ```
-  let report = lint.rows(ryo_lint::RunRequest { root, queries, limit }, &ryo_lint::memory::sysinfo(budget))?;  @new
+  let report = rows.rows(ryo_lint::RunRequest { root, queries, limit })?;  @new
   ```
-  where `lint` is a `ryo_lint::LintUseCaseImpl` the command's own `composition.rs` builds from `ryo_lint::LintParts`,
-  field by field (every type fixed at compile time, no `dyn` but ryoql's two ports, crossed per parse):
-  `languages` the one list (decision 4); `load` = `ryo_programs::LoadService::new(ParseService::new(SyntaxService::new()),
-  LowerService::new(CompareService::new(), ryo_relations::CatalogService, OperatorCatalogService::new()), PrepareService::new())`
-  (the domain crates' services, each collaborator a type parameter; as built, section 5r holds: `Prepare` is not part of the load,
-  the third part is the kit, and `SyntaxService::new(OperatorCatalogService::new())`); `screen` = `ryo_screen::Screen::default()`;
-  `scan` = `ryo_execute::ScanUseCaseImpl::new(Screen::default(), RunService::new(), stores.clone())`; `cross_file` =
-  `ryo_cross_file::CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)` (5j: the factory at `new`); `disk_corpus` = the closure
-  `move |root, given| ryo_corpus::factory::ignore(root.clone(), given, skipped.clone())` and `given_corpus` =
-  `move |given| ryo_corpus::factory::memory(given, GivenProjectInventory::default())` (no Option:
-  lint's two named factories in place of one `corpus` closure over `Option<&RootPath>` with two match arms;
-  the listing goes to `CorpusPort::inventory`; `query run` is always walked, so `given_corpus` is never called, but
-  `LintParts` names both; the skips are `edge.skipped`, the store directory among them as today);
-  `globs` = `ryo_lint::outbound::path_globs::factory::globset()` (section 5df); `cache` = `ryo_cache::discard()`, since `query run` keeps nothing (the
-  tip's `Cache::None`; main's SDK maps it so, and the cache sheet says `query run` composes `discard()`):
+  where `rows` is lint's `RowsUseCaseImpl`, built field by field in the command's own `composition.rs` (section 5r: the
+  `LintPorts<CliLint>` fields, the six marker types, one scheduler, one `Stores`). `query run` keeps nothing, so the cache
+  is `ryo_cache::discard()`, as the tip's `Cache::None` and main's SDK mapping of it:
   ```
   let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
   None => Arc::new(lint_store::factory::discard()),  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:117
   ```
-  `scheduler` = `Arc::clone(&scheduler)` where `scheduler = Arc::new(ryo_scheduler::rayon(workers))` is built ONCE and
-  shared with `cross_file`: scheduler has no `impl for Arc<P>` (no-sync-in-public-api), so the one
-  `Arc<dyn SchedulerPort>` is shared by `Arc::clone` (section 5r; two `rayon(..)` calls would start two
-  pools; main built one, the tip one `WorkerPool`):
+  The scheduler is built ONCE, `Arc<dyn SchedulerPort>`, and shared with the cross-file use case by `Arc::clone`
+  (scheduler has no `impl for Arc<P>`, no-sync-in-public-api; two `rayon(..)` calls would start two pools; main built
+  one, the tip one `WorkerPool`):
   ```
   Arc::new(scheduler::factory::rayon(started)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84
   &ryo_sdk::linter::WorkerPool::from(ryo_sdk::linter::Workers(workers)),  @2a207464c:crates/ryo/cli/src/resources/query/run/command.rs:52
   ```
-  `workers` = `WorkersToStartUseCaseImpl::new(edge.machine).workers_to_start(WorkersAsked(0))` (section 5r); there is no
-  `stores` field (5j): one `ryo_store::Stores` goes to the scan and the cross-file use case through their `new`, and lint
-  hands each job's active worker count (store review S3, perf row 54). `composition.rs` returns
-  `impl LintUseCase` built inside one function, so no closure type is named (lint review: edges may also box it;
-  one `rows` call per process either way). This is main's shape (main composition.rs:23-91) on the new crates. The command builds nothing of the table: `rows` answers the finished
-  `RunReport` (columns, rows, unread, total, shown; review B8). When `rows` answers `LintError::Unrunnable { id, .. }`,
-  the command finds the query by `id`, the query's place from 1 (as the tip numbers them), and asks its composed
-  `ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check: Arc::new(ryoql(CheckService::new(SyntaxService::new(),
-  ryo_relations::CatalogService))), judge: Arc::new(plan(LowerService::new(..))), language: Arc::new(languages) })` with `ValidateRequest { observations: [], text: that query, hosted: [] }`; only a `Refused { error }`
-  answer becomes `LintError::Rule { id, error }`; `Uncompilable` and `UnknownKind` (which carries no `RefusedQuery`) leave `Unrunnable { id, reason }`
-  (lint api.txt `LintError::Rule`, as build 139's edge answers; validate decision 3; section 5r). So the command keeps a clone of the queries it moves into `RunRequest`.
+  This is main's shape (main composition.rs:23-91) on the new crates. The command builds nothing of the table: `rows`
+  answers the finished `RunReport` (columns, rows, unread, total, shown; review B8). `query run` is always walked, so
+  lint's `given_corpus` is never called, though `LintPorts` names both corpus factories; the skips are `edge.skipped`,
+  the store directory among them. A rule lint cannot run is worded through `CliRefusal(validate)`, lint's
+  `RefusalPort`: its id is the query's place from 1, as the tip numbers rules; only validate's `Refused { error }`
+  becomes `LintError::Rule { id, error }`, while `Uncompilable` and `UnknownKind` (which carries no `RefusedQuery`)
+  leave `Unrunnable { id, reason }` (lint api.txt `LintError::Rule`, as build 139's edge answers; validate decision 3):
   ```
   let id = (place + 1).to_string();  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:33
   ```
-  `ryo_ryoql::CheckService` is validate's part, not `LintParts`'.
+  `ryo_ryoql::CheckService` is validate's part, not `LintPorts`'.
   `--limit`'s default is lint's `RowLimit::DEFAULT`, the value unchanged (20), defined once with the table it limits;
   written `default_value_t = ryo_lint::RowLimit::DEFAULT.0` over a `usize` field (clap needs a `Display` and
   value-parsed type; `RowLimit` is neither), the tip's `u64` field becoming `usize` as `RowLimit(pub usize)` is:
@@ -304,7 +287,7 @@ Every line obeys the rules of tm-rules.md that reach this crate (`crate-cli`, `c
 command line keeps no bare primitive either (the `allowed-paths` exemption for `cli/src/**` goes, tm-entries.md), so the 9 lines
 Tastemaker allowed are typed, and V67's flat factories are gone from its compositions.
 
-- `resources::run(RootPath, WorkerCount)` (was `here: String`); `Edge.store: ryo_cache::CacheDirectory` (was `Box<str>`).
+- `resources::run(RootPath, WorkerCount, I)`; `Edge.store: ryo_cache::CacheDirectory`.
 - `Outcome::code -> ExitStatus`; `Next::{Fix, Run}(RemedyText)`; `DryRunSwitch::dry_run -> DryRun { Planned, Performed }`;
   `cases::selects(bool)` goes (a case table writes `Selection` itself); no `install_with_events` and no `EventName` (no `--timings`).
 - **Compositions** (`factory-calls`, `import-directions` "directions-composition"): each resource's `composition.rs` builds its use case
@@ -356,7 +339,7 @@ Owner: "we need to prove the data flow before we commit." `checks/dataflow.py` (
 
 ### 5r. Composition (review.md beside this sheet)
 
-Where this section and sections 5, 5t, 5j, 6 or 7 differ, this section holds; where it and the RECONCILE section below differ, RECONCILE holds. It is build 139's wiring moved (the tip's
+This section is build 139's wiring moved (the tip's
 `query run` through the SDK's entry, main's `composition.rs` shape), written against the listings: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's `WorkersToStartUseCase`,
 programs' `LoadService::new(E::Parse, E::Lower, E::Instruments)`, ryoql's `SyntaxService::new(E::Operators)`, and lint's
 `LintError::Rule` (only validate's `Refused` becomes it). It is the same `LintPorts` the SDK's section 5r composes, with
@@ -649,7 +632,7 @@ CROSSED: per request
 
 ## Reconcile
 
-Applied to this crate from the other crates' lists. Where a line above says otherwise, this section holds.
+Parts of the composition that come from the other crates' listings:
 
 - The composition (sheet 5r) as the SDK composes its own, plus `ryo_python::linked` (the command line links its languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)`, and lint's `refusal` as `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` does no after-call wording of `Unrunnable`). IMPORTS names `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks; governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried. tm-entries.md: the alias is `crate-cli`, the cli line takes main's `probe` and `languages`; the cli spec 0.14.0 is decided (decision 9). check-files.py admits the cli spec's `resource` and `command-module`.
 

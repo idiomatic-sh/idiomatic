@@ -379,15 +379,15 @@ Decisions already made (spec.md section 10; build as written):
    populat...
       `project_input::succeeds`
    src/domain/joined/service_test.rs (restated, 1): a withheld carried input is refused, never empty (as
-   `FileRefusal::In...
+   `FileRefusal::In`...
       `frontiers::succeeds`
    src/domain/last_reader/service_test.rs (restated, 2): held once
-      `project_pass::handovers::succeeds`,`project_pass::reads::succeeds`
+      `project_pass::handovers::succeeds`, `project_pass::reads::succeeds`
    src/domain/population/service_test.rs (restated, 1): the project's relations are read from the language's project
    answer
       `project_source::succeeds`
    src/inbound/use_cases/receive/use_case_test.rs (restated, 2): a manifest file reaches the hand-over through
-   `CrossFile...
+   `CrossFile`...
       `manifest::succeeds`, `manifest::refuses`
    src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs (restated, 14): main's cross-file application:
    publi...
@@ -413,13 +413,13 @@ Decisions already made (spec.md section 10; build as written):
    resta...
       `a_shared_frontier_lives_until_its_last_closed_reader`
    src/domain/population/project_population/value_test.rs (carried, 3): a file's slice through
-   `ProjectTables::file_table...
+   `ProjectTables::file_table`...
       `a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it`,
-      `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path`,`project_tables_contract`
+      `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path`, `project_tables_contract`
    src/inbound/use_cases/cross_file/use_case_test.rs (restated, 1): the cross-file use case's case table
       `succeeds`
    src/inbound/use_cases/cross_file/acceptance.feature (restated, 2): 133's cross-file acceptance, over `receive` then
-   `c...
+   `c`...
       `Scenario: an empty rule set's project pass finds nothing`,
       `Scenario: a frontier row emitted by a file reaches the project pass`
    tests/allocations.rs (new, 3): NOCOPY 6n: allocations of `receive` and `cross_file` equal at N = 1,000 and N =
@@ -433,7 +433,7 @@ Decisions already made (spec.md section 10; build as written):
    reader
       `cross_file_contract`
    src/domain/carry/handover/value_test.rs (new, 1): a `FileHandover` no sink method was called on adds nothing to the
-   `H...
+   `H`...
       `handover_keeps_nothing_of_a_silent_file`
    src/domain/budget/service_test.rs (new, 1): `UnboundedBudget` answers `Fits` for every rule
       `an_unbounded_budget_fits_every_rule`
@@ -445,18 +445,18 @@ Decisions already made (spec.md section 10; build as written):
       `cross_file_sink_contract`
    src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs (new, 2): over two requests of three files each,
    wit...
-      `cross_file_rules_run_once_per_run`,`nothing_is_carried_between_runs`
+      `cross_file_rules_run_once_per_run`, `nothing_is_carried_between_runs`
    checks (every gate) (new, 1): the built listing equals api.txt: cross_file answers execute's RuleAnswer per rule
    plus...
       `listing: one answer type`
    src/inbound/use_cases/cross_file/use_case_test/lineage/test.rs (restated, 1): through `cross_file`: a step each file
    h...
       `lineage::succeeds`
-   tests/points.rs (new, 1): the crate's services over `RecordingInstruments`(`RecordingInstruments::new()`) run the
+   tests/points.rs (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the
    cra...
       `project_enters_every_point`
    src/domain/spread/service_test.rs (new, 1): `SpreadService` over the scheduler's fixture runs
-   `src/domain/spread/fixtu...
+   `src/domain/spread/fixtu`...
       `spread_service_passes_the_cross_file_spread_contract`
    src/inbound/use_cases/cross_file/use_case_test.rs (new, 1): a recording `CrossFileSpread` fixture swapped in through
    a...

@@ -722,16 +722,14 @@ CROSSED: per request
    as drafted; `ValidateReport` to inbound/validate; `KindVocabularies`, `KindWord`, `LanguageName`, `RelationName`,
    `HostedRelation` to relations.**
    Accepted (owner: accept all picks for now): plan answers only steps, headings or the refusal; inbound/validate assembles the `query validate` report.
-4. **One pack plan downstream (settled by review B4, no longer open).** Example: today every rule becomes its own
+4. **Plan shape downstream.** Example: today every rule becomes its own
    program (`query_parts` per rule, `query_batch`'s renumbered subset), and each worker merges the bound programs back
    into one plan per reader with `SharedSteps` (`shared.rs:52`). The first draft kept `rule_plan` and `SharedSteps`
    public "in this build"; the review calls that the half-way state the owner ruled out, and parked row 13 needs one
-   frozen plan. Now: one pack plan; `rule_plan` is not offered and `SharedSteps` is private inside `lower`; programs
-   holds the one plan (its decision 3). Nothing to decide unless you want the per-rule shape back.
+   frozen plan.
    Settled (mechanisms.md M9; owner: "take what we already learned and just put it into a sensible architecture"): each
    pack is lowered alone and split per query at load (`lower.rs:175-204`, as `PlannedRule.steps`), merged per worker at
-   execute's `open` through `logical` (`shared.rs:42-63`), as build 139 does; one pack plan is a later perf iteration and
-   the one-pack settlement above no longer holds.
+   execute's `open` through `logical` (`shared.rs:42-63`), as build 139 does; one pack plan is a later perf iteration.
 
 5. **Which proof to restate.** Example: main's kind check (20 rows) and `cutting` (6 rows) test properties today's code
    still has and no tip test holds; main's compile seam (198 rows) tests an optimizer that is gone. Why: the cut and
