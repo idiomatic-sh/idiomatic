@@ -7,3 +7,4 @@ Branch claude/ryo-tree-corpus off claude/ryo-tree (after beads .1 and .2), in th
 Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 2), never hand-written.
 Done when every command under the BUILDER half of the brief's DONE WHEN passes; the INTEGRATOR half is bead .26's (BUILD.md section 2).
 A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/corpus/build-notes.md, carry on.
+PR: push your branch when the BUILDER half passes; bead .26 rebases it into the stack and opens your crate's PR (BUILD.md, "Pull requests: one per crate, stacked").

@@ -29,7 +29,7 @@ row that lets a removed switch survive.
 | F7 | If the whole-call memo returns, make it an injected adapter, never conditioned on `Corpus::Given` and a discarding cache | SPEC (latent) | inbound/lint | per lint call | inbound/lint/sheet.md:596 (build 139: `@139:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:529`) |
 | F8 | Remove the cli's global `QUIET` AtomicBool; pass the progress choice explicitly | GLOBAL | edges/cli | per command | edges/cli/moves.tsv:39 (`layer<S>()` keeps no argument), :34; edges/cli/api.txt:206, :213 (build 139: `output/progress.rs:16, :29`, `output.rs:256`, `output/dry_run.rs:31`) |
 | F9 | Replace the cli's `Format` enum matches with one render adapter chosen at composition | MODE | edges/cli | per command | edges/cli/api.txt:185-189; edges/cli/moves.tsv:34 (build 139: `output.rs:118-123, :165, :262, :267-271`, `output/schemas.rs:147`) |
-| F10 | Replace `--timings` `Timings`/`TimingsGuard` enums and the `phase-diagnostic` cfg with timing-view adapters | MODE, CFG, FEAT | edges/cli | per command | edges/cli/api.txt:216-229; edges/cli/moves.tsv:3, :130-131 (build 139: `timings.rs:8, :32, :54, :125`; `cli/Cargo.toml` `phase-diagnostic = []`) |
+| F10 | Remove `--timings` (`Timings`, `TimingsGuard`, the `phase-diagnostic` cfg and the `TimingsView` adapters) from the `ryo` binary; timing a run is `ryo-profile` passing a `ryo_profile` adapter [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"]: was "Replace `--timings` `Timings`/`TimingsGuard` enums and the `phase-diagnostic` cfg with timing-view adapters" | MODE, CFG, FEAT | edges/cli | per command | edges/cli/api.txt:216-229; edges/cli/moves.tsv:3, :130-131 (build 139: `timings.rs:8, :32, :54, :125`; `cli/Cargo.toml` `phase-diagnostic = []`) |
 | F11 | Replace the conformance kit's `RYO_ROUTES_RECORD`/`RYO_ROUTES_CORPUS(_NAME)` env reads with explicit functions and a recorder binary | ENV | outbound/language (kit), languages | test kit | outbound/language/api.txt:832; outbound/language/moves.tsv:94 (build 139: `sdk/src/resources/languages/contract.rs:177, :187`) |
 | F12 | Split `SchedulerFake.outcome: FakeOutcome` into two fakes | MODE | outbound/scheduler | test double | outbound/scheduler/api.txt:76-78; outbound/scheduler/moves.tsv:33 |
 | F13 | Replace the benchmark collector's `heap-profile` cargo feature with a second binary | FEAT, CFG | benchmarks (tools/benchmark) | tool | benchmarks/moves.tsv:3, :482, :573 (build 139: `benchmark/Cargo.toml:67`, `src/lib.rs:11, :17`, `outbound/executables/adapters/cargo/adapter.rs:115`) |
@@ -142,6 +142,25 @@ feature while api.txt:219, :225 list `Phases` (not confirmed which is meant). Ch
 with `NoTimings`, `TreeTimings`, `ChromeTrace`, `PhaseTable` (always compiled; off Linux its `install` answers an error
 the command prints); `--timings` maps to one at composition. Delete the four cfgs and `phase-diagnostic`; api.txt:216-229
 list the trait and four views; moves.tsv:130-131 say so. The profiling editor's `--profile` is separate (cli brief.md:42).
+
+**F10 as settled, 30 Nov** [changed: NO-TIMINGS-FLAG 30 Nov: owner "i dont want flags. i want different adapters"]. Owner, 30 Nov: "i dont want flags. i want different adapters", on the `TimingsView`
+change above, which kept `--timings` on the default `ryo` binary, read `std::time::Instant` and installed `tracing` spans,
+and so left the cli crate outside `no-local-timing`'s scope. The change above is superseded:
+- The `ryo` binary has no `--timings`: no `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` or its four adapters, no
+  `EventName`, no `src/timings.rs` or `src/timings/phases.rs`, no `Instant::now()` in `resources.rs`, no `tracing-chrome`
+  dependency, and their 14 tests (cli tests.tsv, dropped). It passes `InstrumentsOff` and prints no timings. What build
+  139's `Timings::Off` branch also did, installing the progress line's subscriber (`timings.rs:92-99`), moves to the
+  private `output::progress::install(&dyn Render)` (cli api.txt; moves.tsv), which reads no clock.
+- Timing a run is the `ryo-profile` binary: its `entry.rs` passes the adapter, chosen once at its edge
+  (`ryo_profile::outbound::instruments::factory::on()`, or the one adapter `--tool <name>` names, e.g. `--tool clock`), to
+  `resources::run`, and its output view prints that adapter's `lines()` after the run. It reads no clock of its own.
+- What each build 139 view becomes: `tree` (wall per crate, hex and port method, self time) is `ryo-profile --tool clock`
+  (thread CPU, wall and self time per point); `chrome` is `ryo-profile --tool trace` (one `tracing` span per point, in
+  `ryo_profile`); `phases` is `ryo-profile --tool run_counters` (build 139's printed run clocks). No view behaviour is kept
+  in the command line; `ryo-profile`'s output prints the adapter's lines as they are, so nothing of the tree's printer
+  (`TimingsTree::print`, its overlap arithmetic over its own `Instant` reads) is carried.
+- `no-local-timing` (tm-entries.md 10b) includes `crates/edges/idiomatic-sh-ryo/src/**/*.rs` again; only
+  `idiomatic-sh-ryo-profile` stays outside.
 
 **F11** (language kit). `routes_frozen` is carried "as the tip has it" (api.txt:832): it reads `RYO_ROUTES_RECORD` to
 switch from verifying to rewriting the frozen files, and `RYO_ROUTES_CORPUS`/`RYO_ROUTES_CORPUS_NAME` to add a corpus.

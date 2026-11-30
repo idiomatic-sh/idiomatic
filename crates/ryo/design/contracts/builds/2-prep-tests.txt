@@ -4,3 +4,4 @@ SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build
 Fix the 4 tests failing at build 139 on claude/ryo-tree (after bead .1): /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 1 names them.
 Also re-point the Tastemaker scaffold test (crates/tastemaker/cli/tests/replay/scaffold.rs) to copy build 139's crates/ryo via `git archive 2a207464c crates/ryo`, unpacked after `copy_locks` so build 139's lock wins (BUILD.md section 1).
 Done when the four pass by name and the scaffold test reads no live crates/ryo; no other change.
+PRs: one per crate, stacked (BUILD.md, "Pull requests: one per crate, stacked").
