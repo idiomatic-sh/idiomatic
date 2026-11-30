@@ -1,12 +1,20 @@
 # domain/operators
-DESCRIBE DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): `OperatorCatalog::describe`, `OperatorDescription`, `Purpose`, `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each OperatorsItem's `describe` go (their readers were describe and ryoql's grammar description); `operators`, `shape`, `name`, `word`, `find` stay. Sections below that name them are the record.
-STATUS: drafted (28 Nov 2026; bead ryo-fmx3.1.13.23.4.6; reviewed, not agreed)
-Domain pattern: four concepts behind interfaces (`Prepare`, `Run`, `OperatorCatalog`, `Compare`) with their `<Dir>Service`s, `OperatorCall::name` and `OperatorName::{word, find}` moved onto `OperatorCatalog`, five values, every file named by primitive (sections 5u, 5t).
-Revised after review.md: defines `StepNumber`, `Purpose` and the description types (B1), drops `FixedWords` and names `TextId` (B2), keeps `OperatorName::Join` as a written name, closes `FileBuffers`' internals behind `run` (C), adds the ledger fates (D), re-checks section 7 row by row against perf-gains.tsv and adds the aim-3 list.
-Adversarial review: six blocking gaps fixed in place (store reachable from `FileBuffers`, fill split from `facts`, every input made before its kernel, input shapes declared to `plan`, the spike's per-cell and per-write costs barred, the screen's summary given main's `RowFailure` and row 21's bound tests), `CompareUseCase` binds once, and decision 6 (`roots`) raised; lines changed are marked "(ADV)" here and "ADV 28 Nov" in api.txt; see adversarial-review.md.
-System review: the accessors other sheets were blocked on are listed (`PhysicalPlan::call`/`inputs` for the screen and row 35, `refused`/`rule_demands` for programs, `subject` + `PlanInputs::subjects` for row 23, `PlanInputs::phase` for the cross-file frame, `FileBuffers::counts` outside `profile`, `OperatorName::word`/`named`), `ParameterName` moved here, `PlanInputs::Rows` renamed `Input`; the PM's question on fix 3 (inputs made before the kernel) is answered in 5s.
-Owner: the four public `Option`s are teased apart in 5d (`find -> OperatorLookup`,
-`RunPhase::AfterLastFile(AdmittedSubjects)`, `subject_scope -> SubjectScope`, `node_kind -> OperatorName`).
+Evidence sheet for the operators crate: what the code does today on main, on the perf branch (build 139) and on build 133,
+and what the drafted interface (api.txt) keeps. spec.md states the crate; this sheet is the evidence behind it.
+
+The crate has four public concepts behind interfaces (`Prepare`, `Run`, `OperatorCatalog`, `Compare`) with their
+`<Dir>Service`s, and two injected ones (`Kernels`/`KernelPrepare`, `Stops`); `OperatorCall::name` and
+`OperatorName::{word, find}` are methods of `OperatorCatalog`; every file is named by its primitive (sections 5u, 5t).
+There is no describe method and no description type (`OperatorCatalog::describe`, `OperatorDescription`, `Purpose`,
+`FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each item's `describe` are not built);
+`operators`, `shape`, `name`, `word` and `find` stay. Sections below that name them are the record of the code. There is
+no step ledger (`Profile`): the measuring kit's points replace it. `StepNumber` is defined here, `TextId` is symbols';
+`FileBuffers` keeps its internals behind `run`; `fill` is split from `facts`; every input is made before its kernel; input
+shapes are declared to `prepare`. Public `Option`s are replaced by named cases (5d): `find -> OperatorLookup`,
+`RunPhase::AfterLastFile(AdmittedSubjects)`, `subject_scope -> SubjectScope`, `node_kind -> OperatorName`.
+The accessors other sheets need are listed (`PreparedProgram::call`/`inputs` for the screen, `refused`/`rule_demands` for
+programs, `subject_scope` and `PlanInputs::phase` for the cross-file frame, `FileBuffers::counts`); `ParameterName` is
+defined here.
 
 Revisions: MAIN = `f4ae3bd802` (release 0.2.0, live). TIP = `2a207464c` (perf branch, build 139). B133 = `f0219b3b3`.
 Every quote is one line of the repository at that revision, then two spaces and `@rev:path:line`. Read through
@@ -714,25 +722,22 @@ Owner: "we also need to prove that language concepts and benchmark rules have no
 
 ### 5T2. Tastemaker on the stubs
 
-- The `profile` ledger is the concept's interface `Profile` on the unit service `ProfileService`, its seven calls the methods, as the domain pattern makes every concept's free functions (`service-shape`, `concept-interface`); the ledger itself is build 139's.
+- There is no step ledger: build 139's `profile` ledger was dormant and is dropped; the measuring kit's points (section "Profiling") replace it.
 
 ### 5df. Data flow
 
-Owner: "we need to prove the data flow before we commit." `checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) found what this section changes; each api.txt line is tagged `[changed: ..]`. Build 139's mechanisms are moved, not redesigned.
+`checks/dataflow.py` (the interface DAG) and the composition probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) pass over this crate's listing. Build 139's mechanisms are moved, not redesigned.
 
-- **`Profile` has callers** (dataflow.md D18; dataflow.py found it unreached): build 139's executor and SDK called the ledger from execute's
-  scan (`scope`), project's population and cross-file run (`enter`, `leave`, `flush`), programs' load (`query`) and
-  lint's round (`flush`); each of those listings names `Profile` on a `# DATAFLOW` CALLS line. Nothing in this listing changes.
+- Build 139's executor and SDK called the step ledger from execute's scan, project's population and cross-file run,
+  programs' load and lint's round; the ledger is dropped, so no listing calls `Profile`.
 - `PlanInputs<S>`'s handles (D2) are a named point of dataflow.py's hot-data check: the handle belongs to the store
   `Run::run` holds in `&mut FileBuffers<S>` in the same call.
 
 ### 5r. Re-review
 
-Each api.txt line changed is tagged `[changed: <check>: ..]` or `[new: ..]`.
+review.md gives each check.
 - **C2.** `PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`: the fill reaches the store through the
-  buffers that hold it, so no method takes the store. `FileBuffers::store` still returns it (decision 10).
-- **A1.** The `Profile` ledger (interface, seven methods, `Ledger*` types) is in USE CASES; `ProfileService`, its impls and its
-  one factory `ProfileService::new` (A6) are in FACTORIES; `Default` goes (a second constructor).
+  buffers that hold it, so no method takes the store. `FileBuffers::store` is `pub(crate)` (decision 10).
 - **A2/A4.** The SURFACE pass made private what callers need: `FileBuffers::ended` (execute ends each file),
   `PreparedProgram::summary` with `StepSummary`, `ColumnOrigin`, `RowFailure`, `StepTest` (the screen, DECISIONS 9.1),
   `PreparedProgram::rule_demands` (programs), `BoundComparison::holds` and `PredicateOutcome` (plan's kind check), and the
@@ -1042,16 +1047,16 @@ CROSSED: per step
   `execution_domain/src/domain/contributor_rows/service.rs:27`) is not placed: the screen sheet decides whether it needs
   it beside `Gate` and `RowFailure`. Checked: read: `patterns.rs` gathers an `Or` of `glob_any` calls on one column, each with one literal or a list, into one membership test, capped at 16 KiB of literals (`@2a207464c:crates/ryo/crates/executor/src/pair_summary/patterns.rs:9` to :58), and `regexes.rs` matches the file with the select's own glob semantics; so `StepTest` holds a list (`literals: Box<[TextId]>`, was one `literal`). Main's `AbsenceMask` lived in `execution_domain` (`contributor_rows`, `operator/contract`), deleted with the old executor; build 139's equivalent is the screen's own `rejected_filter` on the antijoin arm (`pair_summary.rs:1440`), read from the node's call, so nothing is placed beside `Gate`.
 
-##  (bead ryo-fmx3.1.13.23.4.164; the other crates' re-reviews, reconcile.md)
+## Reconciled with other crates (reconcile.md)
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds; the listing (api.txt) carries each change in a `[changed: ..]` tag.
+Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds.
 
-- `Profile` is injected by its holders (execute's `ScanEnv::Profile`, cross_file's `CrossFileEnv::Profile` and `ProjectPopulationUseCaseImpl<P>`, programs' `LoadEnv::Profile`, lint's `LintEnv::Profile`); the edges call `ProfileService::new()` (item 4). ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7).
-- Decided (PICKS): operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work) and 5.9 (the ledger hands its lines back).
+- ryoql names `ryo_operators::SourceAlias` and its `Alias` is gone (item 5). Select reads `NodeColumn::Ordinal` and sorts views by ordinal with `TreeRead::ordinal_of` (tree's item 4). The restored `kernels` and `graphs` benches build over the table's reference store, not `ryo_store` (store's item 6; PATTERN.md section 7).
+- Decided: operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work). Decision 5.9 (the ledger hands its lines back) is moot: the ledger is dropped.
 
-##  (bead ryo-fmx3.1.13.23.4.166.5; locked spec profiling-beads/5-operators.md; PATTERN.md section 9)
+## Profiling (profiling-beads/5-operators.md; PATTERN.md section 9)
 
-Takes the kit: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new` (api.txt, each line tagged `[changed: ..]`). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
+Takes the kit: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`, `KernelsService::new`, `StopsService::new` (api.txt). Points: one `<Crate>Point` enum on the listing with `From<..> for PointName`:
 - `operators.prepare` (`Prepare`)
 - `operators.prepare.<word>` (`PrepareStep`)
 - `operators.compare.bind.<function>` (`Bind`)

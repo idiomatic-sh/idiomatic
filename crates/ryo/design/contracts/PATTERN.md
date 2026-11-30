@@ -112,9 +112,9 @@ of 6.1.
 1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
 2. Every file is named by its **primitive** (6.2). Concepts, values and items are **directories**; no file carries a
    concept's name except Rust's module file `<dir>.rs` beside its directory, which holds only `mod` lines.
-3. **Dependencies are injected at construction** (6.7). A service takes its long-lived collaborators in `new`; per-worker
-   state is made from an injected factory; a method takes only the entity it acts on plus what its caller lends it for
-   that one call; only edges name concrete types; tests inject a fixture of the same interface.
+3. **Dependencies are injected at construction** (6.7). A service takes its long-lived collaborators in `new`;
+   per-worker state is made from an injected factory; a method takes only the entity it acts on plus what its caller
+   lends it for that one call; only edges name concrete types; tests inject a fixture of the same interface.
 4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports
    and adapters (nu-hex), because they touch the outside.
 
@@ -193,7 +193,7 @@ is an outbound port, so it never appears in a domain crate.
 Never in a domain crate: `inbound/`, `outbound/`, `application/`, `adapters/`, `use_cases/`, `domain/`, `factory.rs`,
 `use_case.rs`, `adapter.rs`, `schemas.rs`, or a catch-all name (`common`, `utils`, `shared`, `helpers`).
 
-```
+```text
 crates/domain/idiomatic-sh-ryo-symbols/src/
 ├── lib.rs
 ├── lookup.rs
@@ -255,8 +255,8 @@ A `dyn` reader cost +0.7% instructions on dagster in the table spike; everything
 ### 6.7 Injection
 
 Dependency injection makes testing easy and lets the store be swapped without contract changes. The three forms were
-measured by a compile-only prototype (`di-prototype/`, `di-prototype.md` section 6); this rule applies to execute, project,
-screen, lint and the operators' run inputs.
+measured by a compile-only prototype (`di-prototype/`, `di-prototype.md` section 6); this rule applies to execute,
+project, screen, lint and the operators' run inputs.
 
 | Form | When | How | Example |
 |---|---|---|---|
@@ -289,8 +289,8 @@ pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 | REQ-PAT-13 | A collaborator called per file or per cell MUST be form A or B, never `dyn`: a `dyn TableRead` cost +0.28% on fastapi and +0.67% on dagster, over the gate's +0.2%. Tastemaker's `use-case-ports` in its generic form admits it; execute's and lint's decision 7 follow from this rule. | Tastemaker `use-case-ports` (tm-entries.md section 4) |
 
 The callers that are lent the dictionary or the writers, as build 139 writes into the worker's run: `HostTables::fill`,
-`ProjectTables::file_tables`, programs' `Bind::bind`, the screen's `prepare_screens`, operators' `prepare`. The lender is
-the owner of the worker's scratch (execute's `open` and `scan`).
+`ProjectTables::file_tables`, programs' `Bind::bind`, the screen's `prepare_screens`, operators' `prepare`. The lender
+is the owner of the worker's scratch (execute's `open` and `scan`).
 
 ### 6.8 Hot data stays in the store
 
@@ -322,7 +322,8 @@ The five layers that hold the rule, cheapest first:
    shapes that ship.
 3. **Tastemaker.** `no-cell-copies`, outside table and store: no owned cell list sits in a type; a local cell list holds
    only cells it makes and ends in the store; nothing lent is cloned, turned into a vector or collected; no reader is
-   collected by iteration. `test-only-features` keeps the counters and fixtures out of release (tm-entries.md section 6).
+   collected by iteration. `test-only-features` keeps the counters and fixtures out of release (tm-entries.md section
+   6).
 4. **Contract tests.** A counting global allocator proves allocations are independent of the cell count N, in execute's
    `scan`, project's cross-file run, the screen and every store's contract cases. Crossing counters (under the test-only
    `fixtures` and `crossings` features) prove per file that `owned_cell` is 0 and `fact_cell + fact_at` equals the cells

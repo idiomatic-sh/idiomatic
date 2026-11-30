@@ -1,10 +1,10 @@
 # Ryo crate contracts: start here
 
 Each Ryo crate has two pages. Its `spec.md` says what the crate is: its purpose, its public contract as Rust code, its
-requirements, its behaviour as scenarios, and the decisions it needed. Its `brief.md` says how to build it, step by step.
-Read the specs in the order of the table below; each crate depends only on crates listed above it. A contract comes in
-three kinds: **use cases** (what the crate offers), **ports** (what it needs, or implements for others) and **factories**
-(the wiring an edge calls). Everything else in a crate is private.
+requirements, its behaviour as scenarios, and the decisions it needed. Its `brief.md` says how to build it, step by
+step. Read the specs in the order of the table below; each crate depends only on crates listed above it. A contract
+comes in three kinds: **use cases** (what the crate offers), **ports** (what it needs, or implements for others) and
+**factories** (the wiring an edge calls). Everything else in a crate is private.
 
 ## 1. Purpose
 

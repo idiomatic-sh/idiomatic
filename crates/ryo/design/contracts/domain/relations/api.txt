@@ -1,43 +1,30 @@
 # idiomatic-sh-ryo-relations  library ryo_relations
 #
-# The drafted public interface of domain/relations, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
-# Paths (DOMAIN 28 Nov): each definition line names its concept directory and primitive file; today every item sits under
-# `ryo_relations::domain::{relations, catalog, terms, labels, answers, *_kind}::...`, and no nu-hex folder survives (see DOMAIN below).
+# The public interface of domain/relations, one public item per line, sorted within each group. A line quoted from code
+# carries @<rev>:<path>:<line> in the sheet, section 5.
+# Four concepts behind interfaces and one contract, each a directory: `catalog/` (interface `Catalog`, its collection
+# `collections/relations/` with `RelationsItem` and the relation items), `description/` (`Description`), `terms/` (`Terms`,
+# handle `Term`), `cells/` (`Cells`), and the contract `row_writer/` (`RowWriter`, handle `Rows`; outbound/language
+# implements it, so no service). Build 139's 43 free functions are the methods of the four interfaces, same names and
+# argument order with `&self` first, on the unit services `CatalogService`, `DescriptionService`, `TermsService`,
+# `CellsService` (Clone + Copy + Default): a caller holds `R: Catalog` (or names the service), static dispatch, so a
+# per-cell call (`symbol_meaning`, `is_term`, `to_bits`) still inlines. Each definition line names its concept directory
+# and primitive file (`ryo_relations::catalog::types::Relation` is `src/catalog/types.rs`); `src/lib.rs` re-exports each
+# flat (the `pub use` section at the end), so other listings and the signatures here name `ryo_relations::Item`.
 # No layout word appears in any signature: `FactColumn`, `ColumnsView`, `Vec<u64>` and `Bits` are absent on purpose
 # (sheet section 9; sheet decision 1).
 # Types named from other sheets (never redefined here): ryo_table::{CellKind, CellWord, Count, Offset, Position,
-# ByteSpan, NameText} and ryo_tree::ChildOrdinal (Made 28 Nov: domain/tree/api.txt) (domain/table/api.txt, UNPROVEN until domain/table/spike.md
-# passes). Nothing of ryo_symbols: by review.md B2 the per-file `Symbol` and `NO_SYMBOL` stay here, `NameText` is the
-# table's, `TextHash` stays here with the cross-file name; the symbols crate's `TextId` is the run's number, another concept.
-# DROPPED 29 Nov (owner: "crate? delete both."): `Description::summary` and `Holds` (a relation's one-line summary) go: describe's relation listing was their one reader; each relation item's `summary()` constant goes with them (3 lines, under NO LONGER PUBLIC).
-# STATUS: drafted, revised after review.md (28 Nov). Not agreed by the owner. Domain pattern (28 Nov): four concepts behind interfaces and one contract. Lines naming a ryo_table type are UNPROVEN
-# until the table spike passes (it recorded FAIL on 28 Nov; this crate names only the table's data types, none of its traits).
-# ADVERSARIAL REVIEW 28 Nov (adversarial-review.md): lines whose tag says "adv" were changed by it. `is_key` keeps its
-# meaning (unique, not "promised a fill by key"); `columns` answers a static slice (no allocation per call); the typed
-# cells are held here, public, instead of having no home (Made 28 Nov: the held tree words moved to domain/tree); `const fn` restored where main has it.
-# OWNER 28 Nov (no Option): no public line answers or holds an `Option`. Eleven were teased apart into named answers
-# (lines tagged "OWNER 28 Nov no Option"); the replaced lines are under NO LONGER PUBLIC, group 6.
-# TM 28 Nov (bead .104): no bare primitive in any public line (owner: "no public contracts have plain types"): the `includes_expansions` flag is `Expansions`, `covers_own_tree_for` answers `TreeCoverage`, the two tuples are `TreeColumn<C>` and `DeclaredTerm`, the 21 `&str` constants and `kind_name` are `NameRef<'static>`/`ReportText<'static>`, `DIAGNOSTIC_BASE` is a `ChildOrdinal` and `CROSS_PLACE` a `PlaceNumber`. Layout: pending the logic-crate pattern (owner, 28 Nov).
-# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
-# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
-# (no bare primitive, no `Option`), each departure from the tip said in its tag.
-
-# DOMAIN 28 Nov (bead ryo-fmx3.1.13.23.4.107, phase B; PATTERN.md, domain-interfaces.md section 4): four concepts and one
-# contract, each a directory: `catalog/` (interface `Catalog`, its collection `collections/relations/` with `RelationsItem` and
-# the 80 items), `description/` (`Description`), `terms/` (`Terms`, handle `Term`), `cells/` (`Cells`), and the contract
-# `row_writer/` (`RowWriter`, handle `Rows`; outbound/language implements it, so no service). The 43 free functions are the
-# methods of the four interfaces, same names and argument order with `&self` first, on the unit services `CatalogService`,
-# `DescriptionService`, `TermsService`, `CellsService` (Clone + Copy + Default): a caller holds `R: Catalog` (or names the
-# service), static dispatch, so a per-cell call (`symbol_meaning`, `is_term`, `to_bits`) still inlines. Paths: each
-# definition line names its concept directory and primitive file (`ryo_relations::catalog::types::Relation` is
-# `src/catalog/types.rs`); `src/lib.rs` re-exports each flat (the `pub use` section at the end), so other listings and the
-# signatures here name `ryo_relations::Item`. A line whose only change is that path is not tagged again.
+# ByteSpan, NameText} (domain/table/api.txt) and ryo_tree::{ChildOrdinal, NodeColumn} (domain/tree/api.txt). Nothing of
+# ryo_symbols: the per-file `Symbol` and `NO_SYMBOL` stay here, `NameText` is the table's, `TextHash` stays here with the
+# cross-file name; the symbols crate's `TextId` is the run's number, another concept.
+# `is_key` means unique (never "promised a fill by key"); `columns` answers a static slice (no allocation per call); the
+# typed cells are owned here; `const fn` forms stay private where main has them.
+# No public line answers or holds an `Option` (the replaced lines are under NO LONGER PUBLIC, group 6), and no public line
+# has a bare primitive. Every enum lists its variants, taken from the code at 2a207464c; payloads are named.
 
 # ---- concept `catalog/`: what a query and a plan read of each relation (names, shape, keys, form, scope); crossed once per relation per load ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
+# The public lines (owner: "the ONLY contracts that we should see are the use cases"; "except anything that might need to
+# be public, so you fulfill the adapters") are in three sections. USE CASES is the
 # contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
 # the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
 # implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
@@ -142,9 +129,10 @@ pub enum ryo_relations::catalog::types::TreeCoverage::OwnTree
 pub enum ryo_relations::catalog::types::TreeCoverage::NotOwnTree
 pub struct ryo_relations::catalog::types::Folder(pub &'static str)
 pub struct ryo_relations::catalog::types::NameRef<'a>(pub &'a str)
-# `relation_row!` and the item macros generate, for each of the 78 relations (LEAK 29 Nov: `indent_region` and `mention` left for their languages), a unit type, a row struct with one pub field
+# `relation_row!` and the item macros generate, for each of the 78 relations (`indent_region` and `mention` are declared by their languages), a unit type, a row struct
+# with one pub field
 # per column, a column enum, and one `#[macro_export]` declaration macro the language contract's code generation expands.
-# 77 relations on main; the tip added annotation_evaluation, binding_resolution, lookup_scope ([perf]). The modules, sorted:
+# 77 relations on main; the tip added annotation_evaluation, binding_resolution, lookup_scope. The modules, sorted:
 # analyzed_source, annotates, annotation_evaluation, assigns, attribute_path, binding_event, binding_read, binding_resolution
 # binding_shadow, binding_use, brace_format_field, brace_format_parse, bytes_literal, call_argument, comment, compiler_feature
 # constant_key, decorates, defines, directive, embedded_expression, entry, expression_shape, expression_type
@@ -421,15 +409,14 @@ pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem:
 pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::relation() -> ryo_relations::Relation
 pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::words(Self::Row) -> Self::Words
 pub struct ryo_relations::catalog::types::TreeColumn<C> { pub column: C, pub node: ryo_tree::NodeColumn }
-# adv B5: `symbol_meaning`, `is_term` (and `to_bits` inside each item's `words`) are read per cell by the executor
-# (reader_run/packet.rs:72, pair_checks.rs:330). DOMAIN 28 Nov: they are methods of a unit service a caller holds as a type
+# `symbol_meaning`, `is_term` (and `to_bits` inside each item's `words`) are read per cell by the executor
+# (reader_run/packet.rs:72, pair_checks.rs:330). They are methods of a unit service a caller holds as a type
 # parameter (never `dyn`), allocation-free and `#[inline]`, so the per-cell path folds as the free functions did (PATTERN.md 5, test 2).
 pub trait ryo_relations::terms::interface::Term: Copy
 # No service (a contract: PATTERN.md section 3). Behind the `fixtures` feature, not counted as surface: `row_writer::fixtures` (`Written`, a
 # writer over ryo_table's fixture `CountingStore`: each row written through the relation's store writer, `TableWrite::row`, and read back
 # through `Written::read`, the store's reader, `TableRead`; no list of rows or cells) and `row_writer::fixtures::contract` (the cases every
-# writer runs). [changed: KIT-CELLS 30 Nov: owner "no exceptcion": was "a sink that keeps the rows in a list"; this crate's `fixtures`
-# feature forwards `idiomatic-sh-ryo-table/fixtures`]
+# writer runs). This crate's `fixtures` feature forwards `idiomatic-sh-ryo-table/fixtures`.
 pub trait ryo_relations::row_writer::interface::RowWriter: Rows<Row> for every row type of the catalog
 pub trait ryo_relations::row_writer::interface::Rows<Row>
 pub fn ryo_relations::row_writer::interface::Rows::partial(&mut self, ryo_relations::ReportText<'_>, ryo_relations::Missing)
@@ -439,10 +426,10 @@ pub enum ryo_relations::row_writer::types::Missing
 pub enum ryo_relations::row_writer::types::Missing::Any
 pub enum ryo_relations::row_writer::types::Missing::Kind(ryo_relations::RowKind)
 pub struct ryo_relations::row_writer::types::RowKind(pub &'static str)
-# None. Every lookup is total over `Relation`, `Column` and `Symbol`. The answers that were `Option` (owner, 28 Nov: no
-# Option) are named enums: `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`, and the
+# None. Every lookup is total over `Relation`, `Column` and `Symbol`. Each answer that could be empty is a named enum
+# (owner: no Option): `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`, and the
 # extent and size ride in `FactForm`. Nothing here reads or writes outside the process. No concept has an `errors.rs`.
-# DOMAIN 28 Nov: each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`), built by
+# Each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`), built by
 # `Default` or by name: no state, no port, no constructor arguments. A caller is generic over `R: Catalog` (and the others) or
 # over `I: RelationsItem`, fixed at compile time, never `dyn` (`static-domain-interfaces`).
 pub use ryo_relations::catalog::collections::relations::interface::RelationsItem
@@ -479,15 +466,15 @@ pub use ryo_relations::cells::service::CellsService
 pub use ryo_relations::description::service::DescriptionService
 pub use ryo_relations::terms::service::TermsService
 
-# DATAFLOW 29 Nov (D13): this crate IMPLEMENTS, privately: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
+# This crate IMPLEMENTS, privately: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
 #   relations domain/relations/types.rs:266), `ryo_relations::Term` (each terms set) and `ryo_relations::RelationsItem` (each `<Relation>` item).
 
 # NO LONGER PUBLIC
-# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+# Not built: the describe capability (owner: "crate? delete both."), these lines with it:
 pub struct ryo_relations::catalog::types::Holds(pub &'static str)  -- dropped: "crate? delete both."
 pub fn ryo_relations::description::interface::Description::summary(&self, ryo_relations::Relation) -> ryo_relations::Holds  -- dropped: "crate? delete both."
 pub use ryo_relations::catalog::types::Holds  -- dropped: "crate? delete both."
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 macro ryo_relations::catalog::service::baseline_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
 macro ryo_relations::catalog::service::kept_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
 macro ryo_relations::catalog::service::optional_relations!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
@@ -516,7 +503,7 @@ pub const ryo_relations::catalog::constants::UNPARSED: ryo_relations::NameRef<'s
 macro ryo_relations::catalog::collections::relations::<module>::item::<relation>!  -- SURFACE private: expands the crate's own collection; no crate outside expands it
 pub const ryo_relations::cells::constants::DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal  -- SURFACE private: an inner constant: no public signature names it
 # The cell of a name that left its file (`Value::Name`) and where its text is: part of the typed cells above, owned
-# here with them (adv A3; decision 2). Not the symbols crate's (the run's dictionary is another concept).
+# here with them (decision 2). Not the symbols crate's (the run's dictionary is another concept).
 pub const ryo_relations::cells::constants::CROSS_FILE: ryo_relations::WorkerNumber  -- SURFACE private: an inner constant: no public signature names it
 pub const ryo_relations::cells::constants::CROSS_PLACE: ryo_relations::PlaceNumber  -- SURFACE private: an inner constant: no public signature names it
 pub use ryo_relations::catalog::constants::BOOLEAN  -- SURFACE private: a re-export of a now private item
@@ -542,7 +529,7 @@ pub use ryo_relations::catalog::constants::UNPARSED  -- SURFACE private: a re-ex
 pub use ryo_relations::cells::constants::CROSS_FILE  -- SURFACE private: a re-export of a now private item
 pub use ryo_relations::cells::constants::CROSS_PLACE  -- SURFACE private: a re-export of a now private item
 pub use ryo_relations::cells::constants::DIAGNOSTIC_BASE  -- SURFACE private: a re-export of a now private item
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Items that are not public, by reason:
 # 1. Becomes private (pub(crate)), no caller outside the crate on either side (sheet section 5e):
 pub fn ryo_relations::domain::relations::collections::relations::<module>::constants::{name, summary, column_name}  -- 240 functions at the tip (231 on main), three per relation; every caller goes through `name`, `summary`, `column_name` above
 pub const ryo_relations::domain::relations::service::ALL: &[Relation]  -- the same list as `all()`; one definition; its one outside reader is executor/src (1 file)
@@ -550,21 +537,21 @@ pub const ryo_relations::domain::relations::service::ALL: &[Relation]  -- the sa
 pub enum ryo_relations::domain::relations::types::CellKind  -- `ryo_table::CellKind`  on the table listing
 pub struct ryo_relations::domain::relations::types::Bits(pub u64)  -- the same concept as `ryo_table::CellWord(pub u64)`; one word survives
 pub struct ryo_relations::domain::relations::types::Count(pub usize)  -- `ryo_table::Count`
-pub struct ryo_relations::domain::relations::types::KindBits(pub u16)  -- `ryo_tree::KindBits` (Made 28 Nov: a tree word, on domain/tree)
+pub struct ryo_relations::domain::relations::types::KindBits(pub u16)  -- `ryo_tree::KindBits` (a tree word, on domain/tree)
 pub struct ryo_relations::domain::relations::types::Offset(pub u32)  -- `ryo_table::Offset`
 pub struct ryo_relations::domain::relations::types::Position(pub u32)  -- `ryo_table::Position`
-pub struct ryo_relations::domain::relations::types::PropertyId(pub u16)  -- `ryo_tree::PropertyId` (Made 28 Nov: on domain/tree)
-pub struct ryo_relations::domain::relations::types::FieldId(pub u16)  -- `ryo_tree::FieldCode` (renamed; Made 28 Nov: on domain/tree)
+pub struct ryo_relations::domain::relations::types::PropertyId(pub u16)  -- `ryo_tree::PropertyId` (on domain/tree)
+pub struct ryo_relations::domain::relations::types::FieldId(pub u16)  -- `ryo_tree::FieldCode` (renamed; on domain/tree)
 pub struct ryo_relations::domain::relations::types::Span { pub start, pub end }  -- `ryo_table::ByteSpan` (renamed on the table listing)
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; on the table listing's NO LONGER PUBLIC
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- layout; replaced by `Tables::Reader<'t>` on the table listing
-# 3. Review B2 (the first draft sent all four to domain/symbols; withdrawn): `Symbol`, `NO_SYMBOL` and `TextHash` stay
+# 3. `Symbol`, `NO_SYMBOL` and `TextHash` stay
 # here (listed above); only `NameText` leaves:
 pub struct ryo_relations::domain::terms::types::NameText<'a>(pub &'a str)  -- `ryo_table::NameText` (the table listing owns the name)
 # 4. Leaves the catalog: three have a line on the language listing; one is replaced by the store's private form. Of the
-# twelve tree words held here (adv A2; decision 5), eleven moved to domain/tree on 28 Nov (`IMPLIED`, `KIND_LIMIT`,
+# twelve tree words held here (decision 5), eleven are domain/tree's (`IMPLIED`, `KIND_LIMIT`,
 # `NO_FIELD`, `TOKEN`, `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `ExpansionId`, `Expanded`, `Extent`, `Flags`),
-# with `ChildOrdinal`; `Half` (one half of a cell word) moved to domain/table beside `CellWord` (decision 5's pick):
+# with `ChildOrdinal`; `Half` (one half of a cell word) is domain/table's, beside `CellWord` (decision 5):
 macro ryo_relations::kinds!  -- a language's kind numbering over `strum` enums: MOVED to `ryo_language::kinds!` (defined on the language listing)
 pub struct ryo_relations::domain::relations::types::Bytes(pub Vec<u8>)  -- "the notes a language writes of a file": MOVED to `ryo_language::Bytes` (defined on the language listing)
 pub struct ryo_relations::domain::relations::types::Words(pub Vec<u64>)  -- "values written as numbers so they can leave a file": no caller at the tip; its live concept is the store's packed form, private there (store sheet 5)
@@ -575,7 +562,7 @@ pub struct ryo_relations::domain::relations::types::NameNote(pub u32)  -- a numb
 pub struct ryo_values::domain::descriptions::types::{LanguageName, RelationName, KindWord, FieldWord, FixedName, KindVocabulary, KindVocabularies}  -- `ryo_relations::*` (values goes)
 pub struct ryo_values::domain::hosted::types::{HostedRelation, HostedName, HostedColumn, ColumnLabel, HostName, HostColumn, HostColumnName} / enum HostKind / fn hosted::service::kind_of  -- `HostedRelation`, `HostRelationName`, `HostedColumn`, `HostColumnName`, `HostKind`, `host_cell_kind`; values' `HostRelation` (with rows), `HostRow`, `HostIdentity` are lint's
 pub struct ryo_sdk::domain::{language::types::LanguageName, relation::types::RelationName, host::types::{HostDeclaration, HostRelationName, HostColumn, HostColumnName}} / enum host::types::HostKind / struct resources::relation::describe::types::KindWord  -- the same, one definition each here; the SDK re-exports
-# 6. Owner, 28 Nov (no Option): replaced by a named answer, nothing lost:
+# 6. No Option (owner): replaced by a named answer, nothing lost:
 pub const ryo_relations::RelationsItem::EXTENT  -- in `FactForm::NodeTable(NodeExtent)`
 pub const ryo_relations::RelationsItem::SIZE  -- in `FactForm::Filled { key, size }`
 pub fn ryo_relations::node_extent  -- `fact_form` answers it: `NodeTable(extent)`
@@ -583,7 +570,7 @@ pub fn ryo_relations::relation_size  -- `fact_form` answers it: `Filled { size, 
 pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`
 pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`
 pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`
-# 7. DOMAIN 28 Nov (bead .107): no free function stays public; each of the 43 is a method of its concept's interface, same name and
+# 7. No free function stays public; each of the 43 is a method of its concept's interface, same name and
 # argument order with `&self` first (domain-interfaces.md section 0). Five were `const fn`; their const forms are private in service.rs.
 pub fn ryo_relations::all  -- `ryo_relations::Catalog::all` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::relation_named  -- `ryo_relations::Catalog::relation_named` on `CatalogService` (`src/catalog/interface.rs`)

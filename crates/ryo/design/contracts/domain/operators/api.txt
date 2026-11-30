@@ -1,59 +1,33 @@
 # idiomatic-sh-ryo-operators  library ryo_operators
 #
-# DROPPED 29 Nov (owner: "crate? delete both."): `OperatorCatalog::describe` and the operator description it answered (OperatorDescription, Purpose, FieldDescription, FieldName, FieldRequirement, OptionLine, Example) go: describe and ryoql's grammar description were their only readers; `operators`, `shape`, `name`, `word`, `find` stay (plan, ryoql, programs and validate call them), and each OperatorsItem loses `describe` (10 lines, under NO LONGER PUBLIC).
-# The drafted public interface of domain/operators, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
-# No layout word appears in any signature: `Table`, `Value`, `ColumnsView`, `Vec<Vec<u64>>`, `cols`, `cells`,
-# `&[Value]` and the tip's `Rc<Table>` are absent on purpose (sheet section 9; the table sheet's decision 1).
+# The public interface of domain/operators, one public item per line. The evidence behind each line is in sheet.md
+# (section 5, each quote with @<rev>:<path>:<line>); spec.md states the contract.
+# THE CONTRACT IS THE TWO CALLS: `Prepare::prepare`, once per worker when rules are bound, and `Run::run`, once per node
+# a caller asks for in one file. Everything else below is a type those two calls name, or a read beside them that
+# executes nothing (`OperatorCatalog`, `Compare`), or an injected part (`Kernels`/`KernelPrepare`, `Stops`).
+# Four concepts, each a directory with one interface (`interface.rs`) and its service (`service.rs`): `prepare/`
+# (`Prepare`), `run/` (`Run`, with its handles `PlanInputs` and `Resources`), `operator_catalog/` (`OperatorCatalog`, with
+# the operators collection), `compare/` (`Compare`, with the functions collection); plus `kernels/` and `stops/`. Each
+# line's path shows where the item is defined: its concept directory and primitive file (`types`, `interface`, `service`,
+# `<value>::value`). `src/lib.rs` re-exports every item flat, so callers and the signatures below name it at the root
+# (`ryo_operators::PlanNodeId`). `S: ryo_table::Tables`; `&mut impl ryo_symbols::Intern`.
+# `Prepare` and `Run` have generic methods, so they are not object-safe: every holder is generic; no `dyn` of either
+# exists anywhere (static-domain-interfaces), and no method has a body.
+# `Run<S>` is generic at the trait; `FileBuffers::open` makes the worker's store from the injected factory; `PlanInputs::fill`
+# takes the buffers that hold the store, never the store, and not the worker's dictionary layer (its implementer holds it).
+# No `Option`, bare primitive, tuple or `Arc` in a public line; every enum lists its variants as the code at 2a207464c has
+# them; every argument struct lists the tip's fields. There is no describe method and no step ledger.
+# No layout word appears in any signature: `Table`, `Value`, `ColumnsView`, `Vec<Vec<u64>>`, `cols`, `cells`, `&[Value]`
+# and the tip's `Rc<Table>` are absent on purpose (sheet section 9; the table sheet's decision 1).
 # Every line that names a type of ryo_table is UNPROVEN until domain/table/spike.md records a pass.
-# Not agreed by the owner. Imports: ryo_table, ryo_tree, ryo_symbols only (sheet section 9, decision 5).
+# Imports: ryo_table, ryo_tree, ryo_symbols, ryo_measure only (sheet section 9, decision 5).
 #
-# THE CONTRACT IS THE TWO CALLS (the owner, 28 Nov: "i thought we had a simple contract?"): `Prepare::prepare`,
-# once when rules are loaded, and `Run::run`, once per node a caller asks for in one file. Everything
-# else below is a type those two calls name, or a read beside them that executes nothing.
-# Adversarial review (28 Nov, adversarial-review.md): lines carrying "ADV 28 Nov" in their tag were changed or added.
-# `Prepare` and `Run` have generic methods, so they are NOT object-safe: every holder is generic (execute's
-# `R: Run`, programs' `O: Prepare`); no `dyn` of either exists anywhere.
-# System review (28 Nov): `PlanInputs::Rows` renamed `Input`; `PreparedProgram::call`/`inputs` (row 35, screen), `refused`/`rule_demands` (programs), `subject` + `PlanInputs::subjects` (row 23), `PlanInputs::phase` (the cross-file frame), `FileBuffers::counts` (counts outside `profile`), `OperatorName::word`/`named`, and `ParameterName` moved here; lines say "SYS 28 Nov".
-# Owner (28 Nov, "optional is moronic"): no `Option` in a public line; four were teased apart, tagged "OWNER 28 Nov no
-# Option": `named` -> `find -> OperatorLookup`, `subjects` folded into `RunPhase::AfterLastFile(AdmittedSubjects)`,
-# `subject` -> `subject_scope -> SubjectScope`, `node_kind` answers `OperatorName`.
-# TM 28 Nov (bead .104): no bare primitive, tuple or `Arc` in a public line: `StepCount` is defined here (plan and execute name it here), `OperatorWord` is an operator's written word, the three tuples of `PreparedProgram` are `InputDemand` and `RuleFault`, `OperatorCall::Rows` holds the opaque `SharedRows`. The use-case and placement rows are settled by DOMAIN 28 Nov below.
-# ENUMS 28 Nov (bead ryo-fmx3.1.13.23.4.114): every enum this listing named with no variant now lists its variants,
-# taken from the code at 2a207464c (the source path and line are in each first variant's tag); payloads are named
-# (no bare primitive, no `Option`), each departure from the tip said in its tag.
-# DI 28 Nov (bead .114, PATTERN.md rule 3): the run's inputs take no store: `Run<S>` is generic at the trait (no method-level `<S: Tables>`),
-# `FileBuffers::open` makes the worker's store from the injected factory (`into_store` goes), and `PlanInputs::fill` no longer
-# takes the worker's dictionary layer (its implementer holds it).
+# Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer, error and value
+# types they reach); PORTS is the contract it needs or implements, with everything an implementer must build; FACTORIES
+# is the wiring an edge calls, not a contract. Items that are no longer public are listed last under NO LONGER PUBLIC,
+# each with `  -- ` and its reason (`  -- SURFACE private:` for an item kept in the crate as `pub(crate)`).
 
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.145; REVIEW-CHECKLIST.md, review.md beside this listing): C2 `PlanInputs::fill` takes the
-# buffers that hold the store, not the store; A1 the `Profile` ledger sits in USE CASES and `ProfileService` (with its one factory `new`,
-# A6) in FACTORIES [superseded: PROFILING 29 Nov: O2: the ledger is dropped; `Profile`, `ProfileService` and the `Ledger*` types
-# are under NO LONGER PUBLIC] [changed: VERIFY 29 Nov: marked superseded]; A2/A4 the SURFACE pass's wrongly private items a caller needs are public again (`FileBuffers::ended` for execute,
-# `PreparedProgram::{summary, rule_demands}` and the screening summary types for the screen and programs, `BoundComparison::holds` and
-# `PredicateOutcome` for plan's kind check, the expression types plan writes); B4 every argument struct lists the tip's fields and
-# the types they name (no `Option`, no `Arc`: `CaptureSeparator`, `SharedItems`, `SharedExpression`), so plan can build every call.
-
-# DOMAIN 28 Nov (bead ryo-fmx3.1.13.23.4.107 phase B; domain-interfaces.md section 5, PATTERN.md): four concepts, each a
-# directory with one interface (`interface.rs`) and its service (`service.rs`): `prepare/` (`Prepare`), `run/` (`Run`, with its
-# handles `PlanInputs` and `Resources`), `operator_catalog/` (`OperatorCatalog`, with the operators collection), `compare/`
-# (`Compare`, with the functions collection). Each line's path shows where the item is defined: its concept directory and
-# primitive file (`types`, `interface`, `service`, `<value>::value`). `src/lib.rs` re-exports every item flat, so
-# callers and the signatures below name it at the root (`ryo_operators::PlanNodeId`). Lines whose item was renamed
-# or reshaped carry `[changed: DOMAIN 28 Nov: was ..]` before their earlier tag; a line that only moved into its concept
-# directory keeps its tag. Read the two calls as `Prepare::prepare` and `Run::run`; `S: ryo_table::Tables`; `&mut impl
-# ryo_symbols::Intern`. Every interface is generic-held (never `dyn`; static-domain-interfaces), and no method has a body.
-
-# ======== prepare/ : the first call, once when rules load; the program it takes and the plan it gives ========
-# -- the two calls --
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
-
+# ======== prepare/ : the first call, once per worker when rules are bound; the program it takes and the plan it gives ========
 # USE CASES
 pub trait ryo_operators::prepare::interface::Prepare: Sync
 pub fn ryo_operators::prepare::interface::Prepare::prepare(&self, &ryo_operators::LogicalProgram<'_>, &mut impl ryo_symbols::Intern) -> Result<ryo_operators::PreparedProgram, ryo_operators::OperatorFault>
@@ -186,8 +160,8 @@ pub enum ryo_operators::operator_catalog::types::OperatorLookup::Named(ryo_opera
 pub enum ryo_operators::operator_catalog::types::OperatorLookup::Unknown
 pub struct ryo_operators::operator_catalog::types::OperatorWord<'a>(pub &'a str)
 # The argument structs: fields carried from `values::finish_plans::arguments` at the tip (37 public types in
-# `arguments/*/types.rs`), moved, not changed, except where tagged; the eight `[new]` ones are the operators the
-# tip passes as `Unlisted` text, drafted from main's typed `Operation` variants where main had them.
+# `arguments/*/types.rs`), moved, not changed; eight of them are the operators the tip passes as `Unlisted` text,
+# drafted from main's typed `Operation` variants where main had them.
 pub struct ryo_operators::operator_catalog::types::AntijoinArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub left_on: Vec<ryo_table::ColumnName>, pub right_on: Vec<ryo_table::ColumnName> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_operators::operator_catalog::types::AsOfArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub left_on: Vec<ryo_table::ColumnName>, pub right_on: Vec<ryo_table::ColumnName>, pub left_order: ryo_table::ColumnName, pub right_order: ryo_table::ColumnName, pub bound: ryo_operators::AsOfBound, pub output: Vec<ryo_operators::OutputColumn> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_operators::operator_catalog::types::AxisArguments { pub from: ryo_operators::StepNumber, pub relation: ryo_operators::StepNumber, pub direction: ryo_operators::Direction, pub domain: ryo_operators::StepNumber, pub exists: ryo_operators::ExistsMark }  [derives: Clone, Debug, PartialEq, Eq, Hash]
@@ -323,7 +297,7 @@ pub struct ryo_operators::compare::types::ConstantEntryKey(pub Box<str>)  [deriv
 pub struct ryo_operators::compare::types::FractionNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_operators::compare::types::WholeNumber(pub i64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 
-# -- REVIEW 29 Nov (A2/A4/B4): what plan writes into a call and the screen and programs read back --
+# -- what plan writes into a call and the screen and programs read back --
 pub enum ryo_operators::prepare::types::ColumnOrigin
 pub enum ryo_operators::prepare::types::ColumnOrigin::Input { input: ryo_operators::InputNumber, column: ryo_table::ColumnNumber }
 pub enum ryo_operators::prepare::types::ColumnOrigin::Made
@@ -371,9 +345,9 @@ pub struct ryo_operators::compare::types::AliasName(pub Box<str>)  [derives: Clo
 pub struct ryo_operators::compare::shared_expression::value::SharedExpression  [derives: Clone, Debug, PartialEq, Eq, Hash]
 impl core::convert::From<ryo_operators::PlanExpression> for ryo_operators::compare::shared_expression::value::SharedExpression
 
-# The step ledger (MOVE 29 Nov, mechanisms.md M46) is gone (PROFILING 29 Nov, O2): its lines are under NO LONGER PUBLIC.  [changed: REVIEW 29 Nov: A1: the interface and its types sit in USE CASES and the service in FACTORIES; they sat after FACTORIES under a section of their own]  [changed: PROFILING 29 Nov: O2: M46 superseded]
+# There is no step ledger: its lines are under NO LONGER PUBLIC.
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+# The crate's measuring points (one enum, each variant a stable point name; spec.md section 9) and the parts it injects
 pub trait ryo_operators::kernels::interface::KernelPrepare: Clone + Send + Sync
 pub fn ryo_operators::kernels::interface::KernelPrepare::prepare<C: ryo_operators::Compare>(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape], &C, &mut impl ryo_symbols::Intern) -> Result<ryo_operators::kernels::prepared_step::value::PreparedStep, ryo_operators::OperatorFault>
 pub trait ryo_operators::kernels::interface::Kernels<S: ryo_table::Tables>: ryo_operators::kernels::interface::KernelPrepare
@@ -472,29 +446,28 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare
 
 # pub(crate) trait OperatorsItem   src/operator_catalog/collections/operators/interface.rs; one item directory per operator,
 #                                  src/operator_catalog/collections/operators/<name>/{item.rs, item_test.rs, constants.rs}: NAME,
-#                                  Arguments, shape, needs, gate, summary, prepare, kernel, cases       [changed: DOMAIN 28 Nov: was src/domain/operators/<name>/]
-#                                  prepare takes `&mut impl ryo_symbols::Intern` (was `InternUseCase`)
-#                                  ADV 28 Nov: kernel<S: Tables, I: PlanInputs<S>, R: Resources> takes
-#                                  KernelRun<'_, S, I, R> (now public in kernels/kernel_run/value.rs, RECHECK 29 Nov; generic, never dyn: the spike's planted
+#                                  Arguments, shape, needs, gate, summary, prepare, kernel, cases
+#                                  prepare takes `&mut impl ryo_symbols::Intern`
+#                                  kernel<S: Tables, I: PlanInputs<S>, R: Resources> takes
+#                                  KernelRun<'_, S, I, R> (public in kernels/kernel_run/value.rs; generic, never dyn: the spike's planted
 #                                  `dyn TableRead` costs about +0.7% on dagster); readers made once per input per kernel run; no
 #                                  `TableRead::cell` inside a loop or a sort comparator (a column cursor once, table spike D1,
-#                                  `TableRead::column`; NOCOPY 28 Nov: `column_into` is gone, no kernel copies a column out); output tables written with
+#                                  `TableRead::column`; no kernel copies a column out); output tables written with
 #                                  `Tables::write(&S::Prepared, RowCount)`, the node's `prepare`d shape made once
 #                                  per worker and kept in FileBuffers (table spike D2, as the table listing now has it)
 # pub(crate) trait FunctionsItem   src/compare/collections/functions/interface.rs; one item directory per function,
 #                                  src/compare/collections/functions/<name>/{item.rs, item_test.rs}: NAME, kinds,
-#                                  bind (once, in `prepare`), apply (answer cached per TextId), cases     [changed: DOMAIN 28 Nov: was src/domain/functions/<name>/]
+#                                  bind (once, in `prepare`), apply (answer cached per TextId), cases
 # pub(crate) trait RewritesItem    src/prepare/collections/rewrites/interface.rs, one item directory per rewrite: plan-time
-#                                  rewrites, as on main                                                  [changed: DOMAIN 28 Nov: placed under prepare/, the concept that runs them]
+#                                  rewrites, as on main
 # pub(crate) FileBuffers' bookkeeping (run/file_buffers/value.rs, private): release after a node's last reader (the plan knows its readers), retain,
 #                                  empty_as, used/unread, fed, and the per-node counters (NodeCounters, NodeWork,
-#                                  CountedNode, Makings, NodeFed), crate-internal; no feature exports them (RECHECK 29 Nov: N58: was
-#                                  "`take_counters` is exported only under the non-default `profile` cargo feature": the feature is
-#                                  gone; the per-operator CPU split is `operators.kernel.<word>` at the injected kit)  [main]
+#                                  CountedNode, Makings, NodeFed), crate-internal; no feature exports them; the per-operator CPU split is
+#                                  `operators.kernel.<word>` at the injected kit
 # GONE: pub(crate) KernelsItem (main, cfg(test) only: replaced by OperatorsItem's kernel);
 #       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
 
-# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+# The constructors that take the kit and the injected parts
 pub struct ryo_operators::kernels::service::KernelsService<I>
 pub fn ryo_operators::kernels::service::KernelsService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
 pub fn ryo_operators::kernels::service::KernelsService::with<X: ryo_operators::kernels::interface::KernelPrepare>(self, ryo_operators::OperatorName, X) -> ryo_operators::kernels::swapped::value::Swapped<Self, X>
@@ -516,55 +489,55 @@ impl<K: core::clone::Clone, X: core::clone::Clone> core::clone::Clone for ryo_op
 impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::stops::service::StopsService<I>
 
 # NO LONGER PUBLIC
-pub struct ryo_operators::prepare::service::PrepareService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub fn ryo_operators::prepare::service::PrepareService::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-impl ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub struct ryo_operators::run::service::RunService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub fn ryo_operators::run::service::RunService::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-impl<S: ryo_table::Tables> ryo_operators::Run<S> for ryo_operators::run::service::RunService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub struct ryo_operators::operator_catalog::service::OperatorCatalogService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-impl ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub struct ryo_operators::compare::service::CompareService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub fn ryo_operators::compare::service::CompareService::new() -> Self  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-impl ryo_operators::Compare for ryo_operators::compare::service::CompareService  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/5); was tagged
-pub trait ryo_operators::profile::interface::Profile  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::open(&self) -> Result<(), ryo_operators::profile::errors::ProfileError>  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::query(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerText<'_>)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::scope(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerPhase) -> ryo_operators::profile::types::LedgerScope  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::enter(&self, ryo_operators::profile::types::LedgerNode, ryo_table::RowCount) -> ryo_operators::profile::types::LedgerEntry  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::rows_in(&self, ryo_table::RowCount)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::leave(&self, ryo_operators::profile::types::LedgerStart, ryo_operators::profile::types::LedgerKind, ryo_table::RowCount, ryo_operators::profile::types::LedgerRun)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::interface::Profile::flush(&self) -> ryo_operators::profile::types::LedgerLines  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerQuery(pub usize)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerLines(pub Vec<ryo_operators::profile::types::LedgerLine>)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerLine(pub Box<str>)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::errors::ProfileError  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::errors::ProfileError::AlreadyOpen  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-impl core::fmt::Display for ryo_operators::profile::errors::ProfileError  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerText<'t>(pub &'t str)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerPhase(pub &'static str)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerNode(pub usize)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerKind(pub &'static str)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerScope { .. }  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::types::LedgerStart { .. }  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerEntry  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerEntry::Timing(ryo_operators::profile::types::LedgerStart)  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerEntry::Off  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerRun  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerRun::Ran  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub enum ryo_operators::profile::types::LedgerRun::Cached  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub struct ryo_operators::profile::service::ProfileService  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::profile::service::ProfileService::new() -> Self  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-impl ryo_operators::profile::interface::Profile for ryo_operators::profile::service::ProfileService  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-impl core::clone::Clone for ryo_operators::profile::service::ProfileService  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-impl core::marker::Copy for ryo_operators::profile::service::ProfileService  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate; was tagged
-pub fn ryo_operators::run::file_buffers::value::FileBuffers::store(&mut self) -> &mut S  -- PICKS 29 Nov (owner, 29 Nov: "that should be DI'd in"; operators 5.10): pub(crate): the worker's store enters operators only through the injected `StoreFactory` (`FileBuffers::open`) and is owned privately by the buffers; `run` reaches it inside the crate; outside callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); was the one public lend of the store (check-di C2, no exemption)
-impl core::default::Default for ryo_operators::profile::service::ProfileService  -- REVIEW 29 Nov: A6: removed: one factory per adapter, `ProfileService::new` (FACTORIES); was ``
+pub struct ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit
+pub fn ryo_operators::prepare::service::PrepareService::new() -> Self  -- replaced by the line that takes the kit
+impl ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit
+pub struct ryo_operators::run::service::RunService  -- replaced by the line that takes the kit
+pub fn ryo_operators::run::service::RunService::new() -> Self  -- replaced by the line that takes the kit
+impl<S: ryo_table::Tables> ryo_operators::Run<S> for ryo_operators::run::service::RunService  -- replaced by the line that takes the kit
+pub struct ryo_operators::operator_catalog::service::OperatorCatalogService  -- replaced by the line that takes the kit
+pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new() -> Self  -- replaced by the line that takes the kit
+impl ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService  -- replaced by the line that takes the kit
+pub struct ryo_operators::compare::service::CompareService  -- replaced by the line that takes the kit
+pub fn ryo_operators::compare::service::CompareService::new() -> Self  -- replaced by the line that takes the kit
+impl ryo_operators::Compare for ryo_operators::compare::service::CompareService  -- replaced by the line that takes the kit
+pub trait ryo_operators::profile::interface::Profile  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::open(&self) -> Result<(), ryo_operators::profile::errors::ProfileError>  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::query(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerText<'_>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::scope(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerPhase) -> ryo_operators::profile::types::LedgerScope  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::enter(&self, ryo_operators::profile::types::LedgerNode, ryo_table::RowCount) -> ryo_operators::profile::types::LedgerEntry  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::rows_in(&self, ryo_table::RowCount)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::leave(&self, ryo_operators::profile::types::LedgerStart, ryo_operators::profile::types::LedgerKind, ryo_table::RowCount, ryo_operators::profile::types::LedgerRun)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::interface::Profile::flush(&self) -> ryo_operators::profile::types::LedgerLines  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerQuery(pub usize)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerLines(pub Vec<ryo_operators::profile::types::LedgerLine>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerLine(pub Box<str>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::errors::ProfileError  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::errors::ProfileError::AlreadyOpen  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl core::fmt::Display for ryo_operators::profile::errors::ProfileError  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerText<'t>(pub &'t str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerPhase(pub &'static str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerNode(pub usize)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerKind(pub &'static str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerScope { .. }  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerStart { .. }  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerEntry  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerEntry::Timing(ryo_operators::profile::types::LedgerStart)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerEntry::Off  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerRun  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerRun::Ran  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerRun::Cached  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::profile::service::ProfileService::new() -> Self  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl ryo_operators::profile::interface::Profile for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl core::clone::Clone for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl core::marker::Copy for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::store(&mut self) -> &mut S  -- (owner: "that should be DI'd in"; operators 5.10): pub(crate): the worker's store enters operators only through the injected `StoreFactory` (`FileBuffers::open`) and is owned privately by the buffers; `run` reaches it inside the crate; outside callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); was the one public lend of the store (check-di C2, no exemption)
+impl core::default::Default for ryo_operators::profile::service::ProfileService  -- A6: removed: one factory per adapter, `ProfileService::new` (FACTORIES); was ``
 pub fn ryo_operators::operator_catalog::shared_items::value::SharedItems::items(&self) -> &[ryo_operators::SelectItem]  -- SURFACE private: a helper of its value: the select kernel reads it
 pub fn ryo_operators::compare::shared_expression::value::SharedExpression::expression(&self) -> &ryo_operators::PlanExpression  -- SURFACE private: a helper of its value: the select kernel reads it
-pub type ryo_operators::run::interface::PlanInputs::Input<'a>: ryo_table::TableRead + Copy where Self: 'a  -- PICKS 29 Nov: dataflow.md D2, accepted 29 Nov (owner: sure.): removed: the inputs answer `S::Table` handles and `run` makes the readers from the buffers' store
-# DROPPED 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the describe capability goes, these lines with it:
+pub type ryo_operators::run::interface::PlanInputs::Input<'a>: ryo_table::TableRead + Copy where Self: 'a  -- dataflow.md D2, accepted (owner: sure.): removed: the inputs answer `S::Table` handles and `run` makes the readers from the buffers' store
+# Dropped (owner: "crate? delete both."): the describe capability goes, these lines with it:
 pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  -- dropped: "crate? delete both."
 pub enum ryo_operators::operator_catalog::types::FieldRequirement  -- dropped: "crate? delete both."
 pub enum ryo_operators::operator_catalog::types::FieldRequirement::Optional  -- dropped: "crate? delete both."
@@ -575,7 +548,7 @@ pub struct ryo_operators::operator_catalog::types::FieldName(pub Box<str>)  -- d
 pub struct ryo_operators::operator_catalog::types::OperatorDescription { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose, pub fields: Vec<ryo_operators::FieldDescription>, pub options: Vec<ryo_operators::OptionLine>, pub example: ryo_operators::Example }  -- dropped: "crate? delete both."
 pub struct ryo_operators::operator_catalog::types::OptionLine(pub Box<str>)  -- dropped: "crate? delete both."
 pub struct ryo_operators::operator_catalog::types::Purpose(pub Box<str>)  -- dropped: "crate? delete both."
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # -- the prepared program: built once per request, shared by every worker --
 pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::node_count(&self) -> ryo_operators::NodeTotal  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
 pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::node_kind(&self, ryo_operators::PlanNodeId) -> ryo_operators::OperatorName  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
@@ -594,30 +567,28 @@ pub enum ryo_operators::prepare::types::EmptyLeaf::LiteralAbsent { input: ryo_op
 pub struct ryo_operators::prepare::types::FileTest  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub fn ryo_operators::operator_catalog::shared_rows::value::SharedRows::arguments(&self) -> &ryo_operators::RowsArguments  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
 # -- what a `where` or `extend` holds: expressions and functions --
-# Before 28 Nov (surface): items that left the public interface earlier.
-# DI 28 Nov (bead .114, PATTERN.md rule 3): replaced by the injected store factory and the worker's scratch
-pub fn ryo_operators::run::file_buffers::value::FileBuffers::into_store(self) -> S  -- DI 28 Nov (bead .114, PATTERN.md rule 3): the store ends with the buffers on the worker that made it (execute's `ScanScratch::close` drops it); nothing hands a store back
-pub trait ryo_operators::PrepareUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::Prepare` (prepare/interface.rs)
-pub trait ryo_operators::RunUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::Run` (run/interface.rs)
-pub trait ryo_operators::CatalogUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::OperatorCatalog` (operator_catalog/interface.rs)
-pub trait ryo_operators::CompareUseCase  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::Compare` (compare/interface.rs)
-pub struct ryo_operators::PlanUseCaseImpl  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::PrepareService` (prepare/service.rs)
-pub struct ryo_operators::RunUseCaseImpl  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::RunService` (run/service.rs)
-pub struct ryo_operators::CatalogUseCaseImpl  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::OperatorCatalogService` (operator_catalog/service.rs)
-pub struct ryo_operators::CompareUseCaseImpl  -- DOMAIN 28 Nov: renamed; replaced-by `ryo_operators::CompareService` (compare/service.rs)
-pub fn ryo_operators::OperatorCall::name(&self) -> OperatorName  -- DOMAIN 28 Nov: replaced-by `OperatorCatalog::name(&self, &OperatorCall)` (a `types.rs` enum holds no inherent impl; V80)
-pub fn ryo_operators::OperatorName::word(self) -> OperatorWord<'static>  -- DOMAIN 28 Nov: replaced-by `OperatorCatalog::word(&self, OperatorName)` (V80)
-pub fn ryo_operators::OperatorName::find(OperatorWord<'_>) -> OperatorLookup  -- DOMAIN 28 Nov: replaced-by `OperatorCatalog::find(&self, OperatorWord<'_>)` (V80)
-pub enum ryo_operators::TreeColumn  -- Made 28 Nov (owner: make it now; sheet decision 5): the catalog's `NodeColumn` restated; replaced-by `ryo_tree::NodeColumn` (one definition, decision 5)
-pub fn ryo_operators::PlanInputs::roots(&self, PlanNodeId) -> Candidates<'_>  -- Made 28 Nov (sheet decision 6): main's (physical_plan/types.rs:132); replaced-by `PlanInputs::tree` read through `TreeRead::ids_of_kind` (`PlanInput::Tree`; `queued_walk`'s roots are its tree input; decision 6, system review O3)
+# Replaced by the injected store factory and the worker's scratch
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::into_store(self) -> S  -- the store ends with the buffers on the worker that made it (execute's `ScanScratch::close` drops it); nothing hands a store back
+pub trait ryo_operators::PrepareUseCase  -- renamed; replaced-by `ryo_operators::Prepare` (prepare/interface.rs)
+pub trait ryo_operators::RunUseCase  -- renamed; replaced-by `ryo_operators::Run` (run/interface.rs)
+pub trait ryo_operators::CatalogUseCase  -- renamed; replaced-by `ryo_operators::OperatorCatalog` (operator_catalog/interface.rs)
+pub trait ryo_operators::CompareUseCase  -- renamed; replaced-by `ryo_operators::Compare` (compare/interface.rs)
+pub struct ryo_operators::PlanUseCaseImpl  -- renamed; replaced-by `ryo_operators::PrepareService` (prepare/service.rs)
+pub struct ryo_operators::RunUseCaseImpl  -- renamed; replaced-by `ryo_operators::RunService` (run/service.rs)
+pub struct ryo_operators::CatalogUseCaseImpl  -- renamed; replaced-by `ryo_operators::OperatorCatalogService` (operator_catalog/service.rs)
+pub struct ryo_operators::CompareUseCaseImpl  -- renamed; replaced-by `ryo_operators::CompareService` (compare/service.rs)
+pub fn ryo_operators::OperatorCall::name(&self) -> OperatorName  -- replaced-by `OperatorCatalog::name(&self, &OperatorCall)` (a `types.rs` enum holds no inherent impl; V80)
+pub fn ryo_operators::OperatorName::word(self) -> OperatorWord<'static>  -- replaced-by `OperatorCatalog::word(&self, OperatorName)` (V80)
+pub fn ryo_operators::OperatorName::find(OperatorWord<'_>) -> OperatorLookup  -- replaced-by `OperatorCatalog::find(&self, OperatorWord<'_>)` (V80)
+pub enum ryo_operators::TreeColumn  -- Made (owner: make it now; sheet decision 5): the catalog's `NodeColumn` restated; replaced-by `ryo_tree::NodeColumn` (one definition, decision 5)
+pub fn ryo_operators::PlanInputs::roots(&self, PlanNodeId) -> Candidates<'_>  -- Made (sheet decision 6): main's (physical_plan/types.rs:132); replaced-by `PlanInputs::tree` read through `TreeRead::ids_of_kind` (`PlanInput::Tree`; `queued_walk`'s roots are its tree input; decision 6, system review O3)
 pub struct ryo_operators::Candidates<'a>(pub &'a [Position])  -- only `roots` answered it; goes with it
 # On main (f4ae3bd802): 168 lines declaring a `pub` item outside test, fixture and case files under
 # crates/ryo/crates/operators/src (by grep `^\s*pub (struct|enum|trait|type|const|static|fn|const fn) `; reachability
 # not computed). By module: physical_plan 52, table_scratch 17, patterns 11, contract 11, source_matches 10,
 # comparing 10, tree_cells 8, table_texts 8, cycles 7, capture 7, inbound 6, reduction 4, fits_rendered 4,
 # outbound/matching 2, words 2, table_rows 2, replace 2, functions 2, set_rows 1, equality_join 1, distinct_rows 1.
-# The draft has 260 listing lines (72 [main], 65 [perf], 86 [changed], 37 [new]; after the adversarial review, 28 Nov); the [main] lines are main's two use
-# cases and the types they name. The main items that stop being public, the ones that matter:
+# The main items that stop being public, the ones that matter:
 pub enum ryo_operators::domain::contract::types::PortableOperatorFault  -- renamed `OperatorFault`; two variants named other crates
 pub struct ryo_operators::domain::contract::types::RowScratch { pub row: Vec<Value>, .. }  -- per-row `Value` buffers: the store's and the kernels' inside
 pub struct ryo_operators::domain::contract::types::TextScratch(pub String)  -- a kernel's buffer

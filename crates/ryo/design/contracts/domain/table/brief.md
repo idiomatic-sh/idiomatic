@@ -408,7 +408,7 @@ What you build: The table contract: the logical words every crate uses to read a
 
 ## 5. Done when
 
-1. DONE WHEN:
+9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
       RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-table --all-targets --all-features --offline   exits 0 with no warning
       cargo public-api -p idiomatic-sh-ryo-table -sss > /tmp/ryo_table.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_table /tmp/ryo_table.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
@@ -438,7 +438,7 @@ What you build: The table contract: the logical words every crate uses to read a
 
 ## 7. Do not
 
- 1. DO NOT:
+10. DO NOT:
 
 | Rule |
 |---|

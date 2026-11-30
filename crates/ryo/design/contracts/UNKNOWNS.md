@@ -18,10 +18,10 @@
 
 ## 1. Purpose
 
-The plan must not rest on guesses ("we can't have guesses the plan needs be bulletproof up front"). This page lists every
-place it rested on something not established, and how each is settled: by reading code, by a measurement, or by the
-owner. What is settled by reading is written on the sheet it concerns, with its citation; what remains is a measurement,
-listed here with the spike or gate that takes it.
+The plan must not rest on guesses ("we can't have guesses the plan needs be bulletproof up front"). This page lists
+every place it rested on something not established, and how each is settled: by reading code, by a measurement, or by
+the owner. What is settled by reading is written on the sheet it concerns, with its citation; what remains is a
+measurement, listed here with the spike or gate that takes it.
 
 ## 2. Scope
 
@@ -101,10 +101,13 @@ A row settled in part ("FACT + MEASURE") counts once under FACT and once under M
 | S6 Costs only the built code shows | landing gate of each crate | open | Plan size per rule (`Cut.steps`, estimated 2.5 MB for 413 rules), the load's plan at start-up, parse share, two-probe symbol lookups, one witness program per language, one shared `Screens`, decoding answers in the worker, a validate call, corpus stats and project lookups, spawn cost per shard, `Rows::write` per file, interning into a worker's layer, cross-request repeats | No bar-table cell worse than build 139; start-up within its bar; each item a named line of the landing's per-crate report | Taken at each crate's landing (benchmarks decision 9) |
 | S7 Injection timing | integration lane | open | Form A against form C over 10 million cell reads (`di-prototype/crates/edge/src/bin/bench.rs`) | Confirms the table spike's `dyn` read cost (+0.28% fastapi, +0.67% dagster); the injection rule does not wait on it | Pending; the prototype's tests pass (5 of 5, `cargo check -D warnings` clean) |
 
-Settled by S2: U-operators-07, U-operators-08, U-operators-m02, U-operators-m03, U-operators-m05.
-Settled by S3: U-K04, U-project-01, U-screen-08, U-operators-09, U-plan-09, U-programs-08, U-relations-07, U-ryoql-07, U-symbols-05, U-cli-02, U-sdk-04, U-lint-10, U-validate-04, U-languages-09, U-corpus-07, U-language-05, U-language-10, U-language-12, U-scheduler-02, U-store-10, U-sdk-m05, U-language-m05, U-tm-rules-m03.
-Settled by S4: U-K05, U-K07, U-K10, U-HOST, U-project-11, U-benchmarks-01, U-benchmarks-02, U-benchmarks-07, U-benchmarks-08, U-benchmarks-09, U-operators-04, U-ryoql-02, U-HEAD, U-languages-01, U-benchmarks-m01, U-cli-m01, U-cli-m03, U-cli-m04, U-cli-m05, U-cli-m06, U-sdk-m04, U-languages-m01, U-cache-m05.
-Settled by S5: U-K06, U-benchmarks-06.
+Settled by S2: U-operators-07, U-operators-08, U-operators-m02, U-operators-m03, U-operators-m05. Settled by S3: U-K04,
+U-project-01, U-screen-08, U-operators-09, U-plan-09, U-programs-08, U-relations-07, U-ryoql-07, U-symbols-05, U-cli-02,
+U-sdk-04, U-lint-10, U-validate-04, U-languages-09, U-corpus-07, U-language-05, U-language-10, U-language-12,
+U-scheduler-02, U-store-10, U-sdk-m05, U-language-m05, U-tm-rules-m03. Settled by S4: U-K05, U-K07, U-K10, U-HOST,
+U-project-11, U-benchmarks-01, U-benchmarks-02, U-benchmarks-07, U-benchmarks-08, U-benchmarks-09, U-operators-04,
+U-ryoql-02, U-HEAD, U-languages-01, U-benchmarks-m01, U-cli-m01, U-cli-m03, U-cli-m04, U-cli-m05, U-cli-m06, U-sdk-m04,
+U-languages-m01, U-cache-m05. Settled by S5: U-K06, U-benchmarks-06.
 
 ### 6.2 Unknowns still open (S1, S6, S7)
 

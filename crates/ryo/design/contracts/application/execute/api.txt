@@ -1,57 +1,39 @@
 # idiomatic-sh-ryo-execute  library ryo_execute
 #
-# The drafted public interface of application/execute, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# A quoted-from-code line carries @<rev>:<path>:<line> in the sheet, section 5; this listing carries only the tag.
-# Paths are written flat (ryo_execute::Item), as the table, symbols and operators listings write theirs; the built crate
-# keeps its nu-hex modules (inbound/use_cases/scan, outbound/project_tables, domain/answers).
-# Owns: one file's scan: its prepared programs run over that file, its answers handed up once.  [changed: REVIEW 29 Nov: H1: one thing without "and"; was `# Owns: running a request's prepared programs over ONE file and handing that file's answers up, once.`]
-# It does NOT prepare or bind programs (domain/programs), decide which programs can answer (application/screen, which it
-# calls), say what an operator means (domain/operators, which it calls), spread files over workers (inbound/lint with
-# outbound/scheduler), read bytes from disk (outbound/corpus), keep anything between runs (outbound/cache) or run the
-# cross-file phase (application/project, which reads what this crate hands up).
+# Purpose: the exact public interface of application/execute, one public item per line, sorted within each group. The
+# built crate's generated public API must equal this listing. Quoted code behind a line carries @<rev>:<path>:<line> in
+# sheet.md section 5.
+# Scope: one file's scan: its prepared programs run over that file, its answers handed up once. It does NOT prepare or
+# bind programs (domain/programs), decide which programs can answer (application/screen, which it calls), say what an
+# operator means (domain/operators, which it calls), spread files over workers (inbound/lint with outbound/scheduler),
+# read bytes from disk (outbound/corpus), keep anything between runs (outbound/cache) or run the cross-file phase
+# (application/project, which reads what this crate hands up).
+# Paths are written flat (ryo_execute::Item); the built crate keeps its nu-hex modules (inbound/use_cases/scan,
+# outbound/project_tables, domain/answers).
 # No layout word appears in any signature: `Table`, `cols`, `Rc<Table>`, `Vec<u64>`, `Box<[u64]>`, slot numbers,
 # `World`, `Batch` and `Run` are absent on purpose (sheet section 9).
-# Every line that names a type of ryo_table is UNPROVEN until domain/table/spike.md records a pass.
-# STATUS: drafted 28 Nov; reviewed in review.md, not agreed. Revised after review.md (28 Nov): `StepCount` is plan's
-# (B3, width u64), the per-file refusal is `FileRefusal` (B3), `Bytes` is the language's (section B).
-# Adversarial review (28 Nov, adversarial-review.md): `open` is once per worker for every language (one store, one
-# FileBuffers, one dictionary layer per worker), rules carry `every_row`, answers carry their place, carried inputs are
-# keyed by programs' `CrossingOutput`, the run's paths come in, failures are typed; lines changed by it carry "ADV 28 Nov".
-# Still blocked on other sheets (operators: the store inside `FileBuffers`, per-file counts; programs: input sources).
-# COUNT: 53 listing lines = 36 public items (1 use case trait and its 3 methods, 2 port traits and their 5 methods, 2 builder
-# items, 19 own types, 4 inherent methods) plus 16 enum variants and 1 impl line; tags: 1 [133], 6 [perf], 26 [changed],
-# 20 [new], 0 [main]. OWNER 28 Nov no Option: `ScanFile` holds no Option (`language`, `observe`, `project_tables`), and
-# `CrossFileSink` replaces `Carried`, `CarriedInput` and `FileNotes`.
-# COUNT (FIXES 29 Nov): 76 public lines: 53 USE CASES, 12 PORTS, 11 FACTORIES (+`ScanWorkers::Shared`, +`ScanWorkers::share`, +`ScanUseCaseImpl::Shared`; `open` changed; levers.md L7, row 13's seam)
-# COUNT (REVIEW 29 Nov): 73 public lines: 51 USE CASES, 12 PORTS, 10 FACTORIES (was 72: 53, 10, 9); `store`, `parts`, `ScratchParts`
-# and `RelationTable` leave, `HostTables` and its two methods come in (C2); `LanguageNumber` and `ScanEnv::Bind` come in with
-# programs' REVIEW 29 Nov (`Bind::bind` once per worker per language at `open`, M8; programs no longer numbers languages).
-# Every generic `S` below is `S: ryo_table::Tables` (ADV 28 Nov; DOMAIN 28 Nov: `Tables::Writer` now carries `TableFill`, so the
-# bound `<Writer: TableFill>` drops): the per-file fill hands the store's writer to the language's `FactSource::fill(.., &mut dyn TableFill)`.
-# Main has 29 public items for the concept (plus 75 re-exports), the tip about 205 (sheet section 5g).
-# System review (28 Nov): `EnabledRule.request` and per-request `ScanFile.hosted` (lint L5), `ScanCounters.clocks` (benchmarks A1), `Prepared` renamed `ScanInputs`, the fill sink is the store's writer (no copy); B1, B4, B5, B9 met by operators, programs and table lines (lines say "SYS 28 Nov").
-# TM 28 Nov (bead .104): one use case with one method, at its full path (import-directions, use-case-methods): `ScanUseCase::scan`; `open` and `close` are calls of the `ScanScratch` behaviour value; `ProjectTablesPort` is `ProjectTables` and `CrossFilePort` is `CrossFileSink`, value traits in the scan use case's types.rs (extension-point-ports: project implements them); every bool a two-variant enum, every tuple a struct; `ScanUseCaseImpl<Sc, R>` keeps its type parameters: owner decision 7 (use-case-ports against perf row 39). Files: sheet section 5t.
-# DI 28 Nov (bead .114, PATTERN.md rule 3): the store factory is injected: `ScanUseCaseImpl<E: ScanEnv>::new(screen, run, stores)` holds it,
-# `ScanWorkers::open(inputs, share)` makes each worker's store, buffers and dictionary layer into its `ScanScratch`, and no method
-# takes a store or is generic over one (`scan` loses `<S: Tables>`; `ProjectTables::file_tables` takes the scratch). Decision 7
-# is settled: generic ports, per PATTERN.md (`use-case-ports`' generic form on the hot path). Every `S` left is a value's parameter.
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150, REVIEW-CHECKLIST.md C2: no method of a use case or port takes or returns the worker's store):
-# `ScanScratch::store`, `ScanScratch::parts` and `ScratchParts` go; nothing hands the store out. What callers made through them is
-# made by this crate in the worker's store, with the caller's cells coming in through the fill form the language contract
-# already uses (`&mut Dictionary` and `&mut dyn TableFill`, FactSource::fill): the request's host tables at `open` from
-# `ScanInputs.hosted` (the new port `HostTables`, build 139's `host` closure that `visit` calls in its set-up, check_session.rs:957);
-# a file's project tables through `ProjectTables::file_tables(.., fills)` (no scratch, no `RelationTable`); a crossing packed by
-# this crate (`Tables::pack`, as build 139's `World::carry` in `visit`) before `CrossFileSink::rows` takes it as `S::Packed`.
-# `ScanFile` and `ProjectTables` lose their store parameter. The one lend left is `ScanScratch::symbols` (the worker's dictionary,
-# not the store), for decoding answer words.
+# Every line that names a type of ryo_table depends on the table contract (domain/table/spike.md).
+# Every generic `S` below is `S: ryo_table::Tables`; the per-file fill hands the store's writer to the language's
+# `FactSource::fill(.., &mut dyn TableFill)`.
+# Rules the listing follows: one use case with one method, `ScanUseCase::scan`, at its full path; `share`, `open` and
+# `close` are calls of the `ScanWorkers` handle and the `ScanScratch` behaviour value; `ProjectTables`,
+# `CrossFileSink` and `HostTables` are value traits in the scan use case's types.rs (project and lint implement them);
+# every two-way answer is a two-variant enum and every tuple a struct; no `Option` (`ScanFile` always carries
+# `language`, `observe` and `project_tables`).
+# Injection: the store factory is injected through `ScanUseCaseImpl<E: ScanEnv>::new`; `ScanWorkers::open` makes each
+# worker's store, buffers and dictionary layer into its `ScanScratch`; no method takes, returns or is generic over the
+# worker's store. Callers' cells come in through the language contract's fill form (`&mut Dictionary`,
+# `&mut dyn TableFill`): the request's host tables at `open` from `ScanInputs.hosted` (`HostTables`), a file's project
+# tables through `ProjectTables::file_tables(.., fills)`; a crossing is packed by this crate (`Tables::pack`) before
+# `CrossFileSink::rows` takes it as `S::Packed`. The one lend out is `ScanScratch::symbols` (the worker's dictionary,
+# for decoding answer words). `open` calls `Bind::bind` once per worker per language (M8).
+# COUNT: 73 public lines: 51 USE CASES, 12 PORTS, 10 FACTORIES, plus the constructors that take the kit. Main had 29
+# public items for the concept (plus 75 re-exports); build 139 about 205 (sheet section 5g).
 
 # ---- the calls it offers ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
+# The public lines are in three sections. USE CASES is the contract the crate offers (its use-case traits and the
+# request, report, error and value types they reach); PORTS is the contract it needs or implements, with everything an
+# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
@@ -110,7 +92,7 @@ pub enum ryo_execute::ScanError::Walk(ryo_language::WalkError)
 pub enum ryo_execute::ScanError::ProjectTables(ryo_execute::FileRefusal)
 
 # PORTS
-# PROFILING 29 Nov (profiling-beads): the part the scan use case is handed through `ScanEnv`, swappable  [changed: RECHECK 29 Nov: A2: moved here from USE CASES: only this crate's `ScanUseCaseImpl` calls it; a collaborator it needs, with what an implementer builds (the section's own definition)]
+# The part the scan use case is handed through `ScanEnv`, swappable: one file's screening (the screen's two passes, the fill between, the `Answered` rows published)
 pub trait ryo_execute::domain::screening_pass::interface::ScreeningPass<S: ryo_table::Tables>: Send + Sync
 pub fn ryo_execute::domain::screening_pass::interface::ScreeningPass::pass(&self, &ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, S>) -> ryo_execute::ScreenedFile
 pub struct ryo_execute::ScreenedFile
@@ -142,35 +124,36 @@ pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Locate: ryo_t
 pub fn ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Instruments) -> Self where E: ryo_execute::inbound::use_cases::scan::use_case::ScanEnv
 pub struct ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<E>
 
-# ryo_table::{Tables, TableFill, Shape}                                     domain/table (drafted)  [changed: REVIEW 29 Nov: C2: + `Shape` (`HostTables::shapes`)]
-# ryo_symbols::Dictionary                                            domain/symbols (drafted)
-# ryo_relations::{FileId, Relation, RelationName, Missing}            domain/relations (drafted)
-# ryo_programs::CrossingOutput                                        domain/programs (drafted; ADV 28 Nov)
-# ryo_language::WalkError                                             outbound/language (drafted; ADV 28 Nov)
-# ryo_tree::{FileTree, Locate} (FileTree private use only: the tree `NumberedReader::visit` writes into; `Locate` bounds `ScanEnv::Locate`, RECONCILE 29 Nov)   domain/tree (Made 28 Nov; was outbound/store)
-# ryo_language::Bytes                                                 outbound/language (drafted; moved there from relations, review section B)
-# ryo_operators::StepCount                                                 domain/plan (drafted as `usize`; review B3 makes it `u64`: needs domain/plan)
-# ryo_operators::{Run, RuleOrdinal, InputNumber, OperatorFault, HostedNumber, PlanInputs, Resources}   domain/operators (drafted)  [changed: REVIEW 29 Nov: C2: + `HostedNumber` (`HostTables::fill`)]  [changed: PROFILING 29 Nov: O2: `Profile` gone]
-# ryo_programs::{Programs, Bind, BindRequest, BindLanguage, BoundPrograms, load::types::LinkedLanguage}   domain/programs (drafted)  [changed: REVIEW 29 Nov: programs' REVIEW 29 Nov: `LanguageNumber` is this crate's; `open` calls `Bind::bind` and reads the worker's `BoundPrograms` (`reads`, `input`, `emit`, `crossings`, `plan`) where it read `Programs`]
-# ryo_screen::{inbound::use_cases::screen::interface::ScreenUseCase, inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase, Screens, ScreenFile, ScreenLanguage, ScreenTarget}  [changed: RECONCILE 29 Nov: + the prepare use case, `ScreenLanguage`, `ScreenTarget` (M14)]                application/screen (drafted)
-# ryo_language::{LanguageConnection, SourcePath, FileProject, ManifestText}   outbound/language (drafted)
-# ryo_corpus::{FileVersion, CorpusError}                              outbound/corpus (drafted)
+# ryo_table::{Tables, TableFill, Shape}                                     domain/table
+# ryo_symbols::Dictionary                                            domain/symbols
+# ryo_relations::{FileId, Relation, RelationName, Missing}            domain/relations
+# ryo_programs::CrossingOutput                                        domain/programs
+# ryo_language::WalkError                                             outbound/language
+# ryo_tree::{FileTree, Locate} (FileTree private use only: the tree `NumberedReader::visit` writes into; `Locate` bounds `ScanEnv::Locate`)   domain/tree
+# ryo_language::Bytes                                                 outbound/language
+# ryo_operators::StepCount                                                 domain/operators (width u64)
+# ryo_operators::{Run, RuleOrdinal, InputNumber, OperatorFault, HostedNumber, PlanInputs, Resources}   domain/operators
+# ryo_programs::{Programs, Bind, BindRequest, BindLanguage, BoundPrograms, load::types::LinkedLanguage}   domain/programs (`open` calls `Bind::bind` and reads the worker's `BoundPrograms`: `reads`, `input`, `emit`, `crossings`, `plan`)
+# ryo_screen::{inbound::use_cases::screen::interface::ScreenUseCase, inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase, Screens, ScreenFile, ScreenLanguage, ScreenTarget}   application/screen
+# ryo_language::{LanguageConnection, SourcePath, FileProject, ManifestText}   outbound/language
+# ryo_corpus::{FileVersion, CorpusError}                              outbound/corpus
 # This crate IMPLEMENTS, privately, for the open file: `ryo_operators::PlanInputs`, `ryo_operators::Resources` and
-# `ryo_screen::ScreenFile` (SYS 28 Nov: not generic, screen review 2c), all three over ONE per-file fill-on-first-use cache (decision 4). No public type.
-# SYS 28 Nov: the fill sink is the store's writer itself (`S::Writer: TableFill`, columns taken with `TableFill::take`), so no column is
-# copied after a fill (execute N7 / PM note); the tree reads `implied_of`, `own_end`, `starting_at`, `ending_at` are on `TreeRead` (B9 met);
-# PICKS 29 Nov (D2, owner: sure.): `PlanInputs<S>` answers `S::Table` handles and `fill` takes the store `run` lends [RECONCILE 29 Nov (operators' REVIEW 29 Nov item 1): `fill` takes `&mut FileBuffers<S>` and writes the filled relation through the buffers' `prepare`/`write` (PICKS 29 Nov, operators 5.10, owner 29 Nov: "that should be DI'd in": `FileBuffers::store` is pub(crate); the scratch reads, packs, answers and releases through `FileBuffers::{read, pack, answers, population, release}`; was "through `FileBuffers::store` (the lend WAITING operators 5.10)"); `FileBuffers::ended` once per file]; `PlanInputs::facts`/`fill` answer from `Programs::input` (B5 met); `phase()` answers `File`. Answers stay store tables on the worker
-# (decision 5); whatever leaves the worker is packed with `Tables::pack` by the caller (lint for answers, project's `receive`).  [changed: MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1, M3): answers leave the worker as `S::Answers` (`Tables::answers`, decision 5); a carried table is packed by `Tables::pack` when `CrossFileSink::rows` takes it]  [changed: REVIEW 29 Nov: C2: a crossing is packed by this crate before `CrossFileSink::rows` takes it (`S::Packed`); no caller reaches the store]
+# `ryo_screen::ScreenFile` (not generic), all three over ONE per-file fill-on-first-use cache (decision 4). No public type.
+# The fill sink is the store's writer itself (`S::Writer: TableFill`, columns taken with `TableFill::take`), so no
+# column is copied after a fill; the tree reads `implied_of`, `own_end`, `starting_at`, `ending_at` are on `TreeRead`.
+# `PlanInputs<S>` answers `S::Table` handles; `fill` takes `&mut FileBuffers<S>` and writes the filled relation through
+# the buffers' `prepare`/`write`; the scratch reads, packs, answers and releases through
+# `FileBuffers::{read, pack, answers, population, release}` (`FileBuffers::store` is private to operators);
+# `FileBuffers::ended` once per file. `PlanInputs::facts`/`fill` answer from the worker's bound programs; `phase()`
+# answers `File`. Answers leave the worker as `S::Answers` (`Tables::answers`, decision 5); a crossing is packed by this
+# crate before `CrossFileSink::rows` takes it (`S::Packed`); no caller reaches the store.
 
-# PICKS 29 Nov (dataflow.md D14, accepted 29 Nov, owner: sure.): this crate CALLS, privately: `ryo_relations::terms::interface::Terms` (per cell, as a held
-#   unit service) and `ryo_tree::locate::interface::Locate` (the places of rows found while the tree is lent).
-#   [changed: RECONCILE 29 Nov (tree's REVIEW 29 Nov item 3): `Locate` now reaches this crate through `ScanEnv::Locate` (injected), not a held `LocateService`]
+# This crate CALLS, privately: `ryo_relations::terms::interface::Terms` (per cell, as a held
+#   unit service) and `ryo_tree::locate::interface::Locate` (the places of rows found while the tree is lent; injected
+#   through `ScanEnv::Locate`).
 
-# DATAFLOW 29 Nov: this crate CALLED `ryo_operators::profile::interface::Profile`; gone (PROFILING 29 Nov, O2: the ledger is dropped)
-#   (`scope` per rule step in a file: executor check_session.rs:1561, moved to scan/use_case.rs).
-#   [changed: RECONCILE 29 Nov (operators' REVIEW 29 Nov item 4): through `ScanEnv::Profile`, injected by the edge (`ProfileService::new()`); this crate names no `ProfileService`]
 
-# PROFILING 29 Nov (profiling-beads): the constructors that take the kit and the injected parts
+# The constructors that take the kit and the injected parts
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Instruments: ryo_measure::instruments::interface::Instruments
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::ScreeningPass: ryo_execute::domain::screening_pass::interface::ScreeningPass<<Self::Stores as ryo_table::StoreFactory>::Store>
 pub struct ryo_execute::domain::screening_pass::service::ScreeningPassService<Sc, I>
@@ -178,9 +161,9 @@ pub fn ryo_execute::domain::screening_pass::service::ScreeningPassService::new(S
 impl<S: ryo_table::Tables, Sc: ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_execute::domain::screening_pass::interface::ScreeningPass<S> for ryo_execute::domain::screening_pass::service::ScreeningPassService<Sc, I>
 
 # NO LONGER PUBLIC
-pub struct ryo_execute::ScanClocks { pub read_parse: ryo_execute::ThreadSeconds, pub screen: ryo_execute::ThreadSeconds, pub evaluate: ryo_execute::ThreadSeconds, pub bound_proofs: ryo_execute::ThreadSeconds }  -- removed: SIMPLER 29 Nov (owner: "simplify it"): the trait has only `enter`, `leave`, `outcome`, so no engine crate reads a clock; build 139's printed clock keys are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at the owners' points, printed by that adapter under the same names
-pub struct ryo_execute::ThreadSeconds(pub f64)  -- removed: SIMPLER 29 Nov (owner: "simplify it"): the trait has only `enter`, `leave`, `outcome`, so no engine crate reads a clock; build 139's printed clock keys are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at the owners' points, printed by that adapter under the same names
-# PROFILING 29 Nov (profiling-beads): the crate's point type, private (no use case names it); each variant's stable name after `--`
+pub struct ryo_execute::ScanClocks { pub read_parse: ryo_execute::ThreadSeconds, pub screen: ryo_execute::ThreadSeconds, pub evaluate: ryo_execute::ThreadSeconds, pub bound_proofs: ryo_execute::ThreadSeconds }  -- removed: no engine crate reads a clock (the kit has only `enter`, `leave`, `outcome`); build 139's printed clock keys are the run-counters adapter's readings at the owners' points, printed under the same names
+pub struct ryo_execute::ThreadSeconds(pub f64)  -- removed: no engine crate reads a clock (the kit has only `enter`, `leave`, `outcome`); build 139's printed clock keys are the run-counters adapter's readings at the owners' points, printed under the same names
+# The crate's point type, private (no use case names it); each variant's stable name after `--`
 pub enum ryo_execute::ExecutePoint  -- SURFACE private: no use case names it; src/domain/scanning/types.rs
 pub enum ryo_execute::ExecutePoint::Open  -- "execute.open"
 pub enum ryo_execute::ExecutePoint::OpenHostTables  -- "execute.open.host_tables"
@@ -210,21 +193,19 @@ pub enum ryo_execute::ExecutePoint::ScanNextFile  -- "execute.scan.next_file"
 pub enum ryo_execute::ExecutePoint::ShareFreeze  -- "execute.share.freeze"
 pub enum ryo_execute::ExecutePoint::ShareDeclaredTerms  -- "execute.share.declared_terms"
 impl core::convert::From<ryo_execute::ExecutePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private
-pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Screen: ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/10); was tagged
-pub fn ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::new(E::Screen, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate) -> Self where E: ryo_execute::inbound::use_cases::scan::use_case::ScanEnv  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/10); was tagged
-pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Profile: ryo_operators::Profile + Send + Sync  -- PROFILING 29 Nov: O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the injected kit's points inside this crate and operators (`execute.rule.evaluate`, PATTERN.md section 9), the rest out of process by crate ; was tagged
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-# Before 28 Nov (surface): items that left the public interface earlier.
-# REVIEW 29 Nov (bead ryo-fmx3.1.13.23.4.150, REVIEW-CHECKLIST.md C2): handed out the worker's store, or carried it
-pub fn ryo_execute::ScanScratch::store(&mut self) -> &mut S  -- REVIEW 29 Nov (C2: no method hands out the worker's store): gone; the host tables it made are `open`'s (from `ScanInputs.hosted`), the answer tables it read are `S::Answers` read without the store (M1), the project tables it wrote are written through `ProjectTables::file_tables`' fills
-pub fn ryo_execute::ScanScratch::parts(&mut self) -> ryo_execute::ScratchParts<'_, S>  -- REVIEW 29 Nov (C2): gone with `store`: lint decodes through `ScanScratch::symbols`; project's `receive` takes packed blocks (`CrossFileSink::rows(.., S::Packed, ..)`), so nothing needs the store and the dictionary at once
-pub struct ryo_execute::ScratchParts<'a, S: ryo_table::Tables> { pub store: &'a mut S, pub symbols: &'a mut ryo_symbols::Dictionary }  -- REVIEW 29 Nov (C2): gone with `parts` (it held `&mut S`); decision 13's host-text numbering is `HostTables::fill`'s, into the dictionary `open` lends
-pub struct ryo_execute::RelationTable<S: ryo_table::Tables> { pub relation: ryo_relations::Relation, pub table: S::Table }  -- REVIEW 29 Nov (C2): gone: `ProjectTables::file_tables` writes into fills `scan` lends, and `scan` keeps the finished tables itself; no caller or implementer names a table pair
-# DI 28 Nov (bead .114, PATTERN.md rule 3): replaced by the injected store factory and the worker's scratch
-pub fn ryo_execute::ScanScratch::open(ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- DI 28 Nov (bead .114, PATTERN.md rule 3): `ScanWorkers::open(&self, ScanInputs<'p>, WorkerShare)`: the scratch is made by the use case that holds the factory; no caller hands a store in
-# TM 28 Nov (bead .104): moved out of the public listing
-pub fn ryo_execute::ScanUseCase::close<S: ryo_table::Tables>(&self, ryo_execute::ScanScratch<'_, S>) -> S  -- TM 28 Nov use-case-methods: `ScanScratch::close(self) -> S`, a call of the behaviour value
-pub fn ryo_execute::ScanUseCase::open<'p, S: ryo_table::Tables>(&self, ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- TM 28 Nov use-case-methods: `ScanScratch::open(ScanInputs<'p>, S) -> ScanScratch<'p, S>`
+pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Screen: ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase  -- replaced by the line that takes the kit
+pub fn ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::new(E::Screen, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate) -> Self where E: ryo_execute::inbound::use_cases::scan::use_case::ScanEnv  -- replaced by the line that takes the kit
+pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Profile: ryo_operators::Profile + Send + Sync  -- removed: build 139's step ledger was dormant (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the kit's points in this crate and operators (`execute.rule.evaluate`, PATTERN.md section 9), the rest out of process by crate
+# Items not in the public interface, with where their job went.
+# Calls that would hand out the worker's store (REVIEW-CHECKLIST.md C2: no method of a use case or port takes or returns it)
+pub fn ryo_execute::ScanScratch::store(&mut self) -> &mut S  -- not in the crate: the host tables it made are `open`'s (from `ScanInputs.hosted`), the answer tables it read are `S::Answers` read without the store (M1), the project tables it wrote are written through `ProjectTables::file_tables`' fills
+pub fn ryo_execute::ScanScratch::parts(&mut self) -> ryo_execute::ScratchParts<'_, S>  -- not in the crate: lint decodes through `ScanScratch::symbols`; project's `receive` takes packed blocks (`CrossFileSink::rows(.., S::Packed, ..)`), so nothing needs the store and the dictionary at once
+pub struct ryo_execute::ScratchParts<'a, S: ryo_table::Tables> { pub store: &'a mut S, pub symbols: &'a mut ryo_symbols::Dictionary }  -- not in the crate (it would hold `&mut S`); decision 13's host-text numbering is `HostTables::fill`'s, into the dictionary `open` lends
+pub struct ryo_execute::RelationTable<S: ryo_table::Tables> { pub relation: ryo_relations::Relation, pub table: S::Table }  -- not in the crate: `ProjectTables::file_tables` writes into fills `scan` lends, and `scan` keeps the finished tables itself; no caller or implementer names a table pair
+# Replaced by the injected store factory and the worker's scratch (PATTERN.md rule 3)
+pub fn ryo_execute::ScanScratch::open(ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- `ScanWorkers::open(&self, ScanInputs<'p>, WorkerShare)`: the scratch is made by the use case that holds the factory; no caller hands a store in
+pub fn ryo_execute::ScanUseCase::close<S: ryo_table::Tables>(&self, ryo_execute::ScanScratch<'_, S>) -> S  -- use-case-methods: `ScanScratch::close(self) -> S`, a call of the behaviour value
+pub fn ryo_execute::ScanUseCase::open<'p, S: ryo_table::Tables>(&self, ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- use-case-methods: `ScanScratch::open(ScanInputs<'p>, S) -> ScanScratch<'p, S>`
 # On main (f4ae3bd802), 29 public items of the concept and 75 re-exports stop being public or go:
 pub trait ryo_execution::inbound::use_cases::execution::interface::ExecutionUseCase  -- `execution(program, corpus, observer) -> RequestExecution`: the request-wide begin becomes `open` per worker
 pub fn ryo_execution::inbound::use_cases::execution::interface::ExecutionUseCase::execution  -- same
@@ -272,8 +253,8 @@ pub struct ryo_executor::check_session::report_slots::ReportSlots  -- inbound/li
 pub struct ryo_executor::check_session::file_programs::FilePrograms  -- `EnabledRules`
 pub enum ryo_executor::check_session::refusal::Refusal  -- split: load-time variants to domain/programs (its `RuleRefusal`), the rest `FileRefusal`
 pub fn ryo_executor::finish::session::{frame, pair, covered_empty, reachable_partials, publish_locations, publish_table, proven_empty, restrict_uncertain, evaluate_covered}  -- private to `scan`
-pub struct ryo_executor::finish::answer::{Words, Layout, Row, RestoredRows}  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1): moved whole into outbound/store's `AnswerRows` (`Tables::Answers`); decoding is inbound/lint's
-pub struct ryo_executor::finish::answer::report::Reported  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M1): its rows are outbound/store's `AnswerRows`; its issues are `RuleAnswer`'s `partial` and `Refused`
+pub struct ryo_executor::finish::answer::{Words, Layout, Row, RestoredRows}  -- moved whole (mechanisms.md M1) into outbound/store's `AnswerRows` (`Tables::Answers`); decoding is inbound/lint's
+pub struct ryo_executor::finish::answer::report::Reported  -- its rows (mechanisms.md M1) are outbound/store's `AnswerRows`; its issues are `RuleAnswer`'s `partial` and `Refused`
 pub struct ryo_executor::reader_run::packet::{Packet, Lazy, View, OperatorColumns, FileColumns}  -- the file's fill on first use: private, behind `PlanInputs`
 pub struct ryo_executor::finish::known::{Flat, Need, Rec} / ryo_executor::finish::emptyprop::{Count, Leaf, Leaves} / ryo_executor::finish::frame::{Frame, Op}  -- known-empty and the step frame: inside `Run::run` (domain/operators) and `scan`
 pub fn ryo_executor::host_columns::{supplies, executable, fill}  -- `std::fs::metadata` inside the engine: the permission comes in `ScanFile.read`

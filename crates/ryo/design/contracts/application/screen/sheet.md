@@ -1,23 +1,23 @@
 # application/screen
-STATUS: drafted (reviewed in review.md, not agreed). Bead ryo-fmx3.1.13.23.4.10.
-Revised after review.md: the placeholder rule key became operators' `RuleOrdinal`, the file's words symbols' `TextId` (with the symbols sheet's renamed dictionary types), and the aim-3 list and the same-layer import decision (B10) were added.
-Adversarial review: the file port could not lend store readers while filling on first use, could not see
-partial reads without filling, and the screen could not bind its own words through a frozen dictionary, so the port now
-copies out per column (`column_into` now `facts`, a lent reader; section 5n, `any_word`, `read_in_part`), `screen` threads the worker's `Dictionary`, and
-`prepare` freezes its words into `Screens::symbols()`; `located` takes `&Screens`; `words()` is per position;
-decision 1 follows the operators listing. Findings and the needs on other sheets: `adversarial-review.md`. Lines it
-changed are marked.
-Re-review (bead ryo-fmx3.1.13.23.4.149; review.md beside this sheet): `screen` takes a `ScreenPass` so M15's two calls are told apart; `prepare_screens` is called per worker (M14) with the worker's `BoundPrograms` and dictionary, into which it interns the clause words (decision 7, open); `Screens::symbols` and `ScreenLanguage.number` leave the crate; the work order and tests follow; section 5r.
-System review: every item it needed from other sheets is now listed (operators `PreparedProgram::call`/`inputs`, so row 35 has its carrier; plan's step = node numbering; the four tree reads on `TreeRead`; execute's `ScreenFile` not generic), so `prepare` has typed steps; this listing is unchanged.
 
-Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Every quote is one line, two spaces,
-`@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'` (section 11 gives the count).
+The evidence sheet for application/screen: what exists on main and on build 139, what the drafted interface keeps and
+why, with every quote checked against the code. spec.md states what the crate is; api.txt is the exact interface; this
+page holds the reasons. Spec bead ryo-fmx3.1.13.23.4.171.13; drafting bead ryo-fmx3.1.13.23.4.10.
+
+Revisions: MAIN = f4ae3bd802, TIP = 2a207464c (build 139), B133 = f0219b3b3. Every quote is one line, two spaces,
+`@rev:path:line`; check-quotes.py verifies each (section 11 gives the count).
 "X" below is `crates/ryo/crates/executor/src` at TIP; "CS" is `X/check_session`.
-Lines of `api.txt` that name a table type (`Position`, `NameText`, `CellWord`, `ColumnNumber`; `TreeRead` is
-`domain/tree`'s since 28 Nov) are UNPROVEN until `domain/table/spike.md` records a pass. The spike FAILED (variant B +0.49% on dagster against
-+0.2%); since the port no longer names `Tables`, no line of this listing depends on the lent reader the spike measured.
 
-F2: `ScreenUseCase::screen(.., ScreenPass, ..)` is two methods, `contents` (before execute's fill) and `checks` (after it); `ScreenPass` goes (api.txt). Text below that names `ScreenPass` is the record.
+Current shape, where older text below differs:
+
+| Topic | Now |
+|---|---|
+| The two passes | two methods, `contents` (before execute's fill) and `checks` (after it); there is no pass-mode argument |
+| Preparation | `prepare_screens(&Programs, &BoundPrograms, ScreenTarget, &mut impl Intern)`, per worker at execute's `open`, once per language (M14) |
+| The screen's words | interned into the worker's lent dictionary; `Screens` keeps no dictionary of its own (decision 7) |
+| The file port | `ScreenFile::facts` lends the filled relation in place as a `Copy` reader; `rows_known`, `read_in_part`, `any_word` never fill |
+| Table-type lines | lines naming `Position`, `NameText`, `CellWord`, `ColumnNumber`, `TreeRead` depend on the table contract; its spike measured variant B at +0.49% on dagster against +0.2%; no line here depends on the lent reader it measured |
+| Findings of the reviews | adversarial-review.md and review.md; section 5r |
 
 ## 1. Owns
 Which of a file's programs can produce a row in that file, decided before they run.
@@ -238,7 +238,7 @@ concept (3 precursor items in `execution_domain`, none read). Tip: 271.
   read in part. Now `RowsKnown { Rows, NoRows, Unknown }`.
 - `any_word -> Option<bool>` was `packet.any_symbol`: unknown when not filled, read in part or not a Symbol column.
   Now `WordScan { Matched, NoneMatched, Unknown }`.
-Programs' `reads` and `input` took `Option<LanguageNumber>`; applied 28 Nov (reconcile): `prepare` reads
+Programs' `reads` and `input` took `Option<LanguageNumber>`; now `prepare` reads
 `Programs::reads(rule, language.number)`, `prepare_unclaimed` reads `Programs::reads_unclaimed(rule)` (programs'
 second call; `FileLanguage` stays execute's).
 
@@ -544,7 +544,7 @@ api.txt line carries ` <check>. `.
   Row 13 is not carried, and the work order lists no improvement of this crate's own. The listing's "once per language per
   request set" tags, section 7's rows 19, 21 and 49, the summary and the tests follow.
 - **The screen's words (A4, A5, B3; M8, M12, M14).** Section 5s item 2 had execute's `open` make the worker's dictionary from
-  `Screens::symbols()`, but the listing kept that call private, so A4 and A5 failed. The programs re-review (29 Nov) then
+  `Screens::symbols()`, but the listing kept that call private, so A4 and A5 failed. The programs re-review then
   moved the merged plan and each rule's reads to `BoundPrograms`, made per worker by `Bind::bind(&Programs, BindRequest,
   &mut impl Intern)`, which interns its words into the worker's dictionary. It also dropped `LanguageNumber`. A frozen
   `Screens::symbols()` cannot sit before that: the screens need the worker's `BoundPrograms`, which needs the worker's

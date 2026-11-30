@@ -15,8 +15,8 @@ does nothing and compiles away. Every service in every other crate that does mea
 its `new` and calls it at its own named points. Each real tool is another adapter of the same trait in `ryo_profile`
 (outbound/profile), passed in by an edge that opts in; the product and every gate image pass `InstrumentsOff`, so they pay
 for no tool. The crate also holds the one std-only counting allocator and, behind the test-only `fixtures` feature,
-the test double `RecordingInstruments` and the contract checks. It is its own crate at the bottom of the domain layer because every
-crate imports it and it imports nothing, not even an outside crate.
+the test double `RecordingInstruments` and the contract checks. It is its own crate at the bottom of the domain
+layer because every crate imports it and it imports nothing, not even an outside crate.
 
 ## 2. Scope
 

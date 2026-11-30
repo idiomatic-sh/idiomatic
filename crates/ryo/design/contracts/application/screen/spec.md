@@ -156,13 +156,9 @@ compile-time assertion holds both. The exact listing (39 public items, 28 varian
 |---|---|---|
 | REQ-SCREEN-1 | The screen MUST NOT change a finding: a rule is `Skip` only when it provably finds nothing, and `Facts::Unknown` or a partial read MUST count as "maybe". | tests `the_screen_never_changes_a_finding`, `incomplete_alternatives_cannot_prove_absence`, `unknown_facts_never_skip`, `a_partial_read_never_skips_nor_answers` |
 | REQ-SCREEN-2 | `Screens` MUST be built per worker at execute's `open`, once per language the worker reads, and then only read; neither pass builds anything. | test `prepare_builds_and_screen_builds_nothing` |
-| REQ-SCREEN-3 | Each file MUST be screened by two calls: `contents` reads no fact and runs before execute's fill; `checks` runs after it and never undoes a `Skip`. Fact cells MUST be read in place, `facts` called at most once per relation per file, and the probes MUST NOT fill. | tests `the_contents_pass_reads_no_fact_and_its_skips_stand`, `a_screened_relation_is_read_in_place`, `screen_crossings_equal_the_cells_read`, `probes_never_fill` |
+| REQ-SCREEN-3 | Each file MUST be screened by two calls: `contents` reads no fact and runs before execute's fill; `checks` runs after it and never undoes a `Skip`. Fact cells MUST be read in place, `facts` called at most once per relation per file, the probes MUST NOT fill, and per-file allocations MUST be the same at N and 4N. | tests `the_contents_pass_reads_no_fact_and_its_skips_stand`, `a_screened_relation_is_read_in_place`, `screen_crossings_equal_the_cells_read`, `probes_never_fill`, `screen_allocations_independent_of_n` |
 | REQ-SCREEN-4 | The screen MUST only read: it never runs a rule, writes a row, carries anything across files or decides applicability, and a reused scratch MUST keep nothing of the last file. | tests `screen_writes_no_row`, `a_partial_read_leaves_no_word_or_row_in_the_next_file`, `a_scratch_keeps_nothing_of_the_last_file` |
-| REQ-SCREEN-5 | Nodes MUST leave only as a `NodeSet`, never as a bit mask, word slice or table type. | listing check (listing-diff.py); test `node_set_iterates_each_position_once` |
-| REQ-SCREEN-6 | The crate MUST import exactly the nine crates of section 4. | `cargo tree` (brief S9); check-graph.py |
-| REQ-SCREEN-7 | The built public API MUST equal api.txt line for line. | `cargo public-api` + listing-diff.py |
-| REQ-SCREEN-8 | Every service MUST take the kit through `new`, generic, and enter only the points of section 9. | test `screen_enters_every_point`; profiling.py static |
-| REQ-SCREEN-9 | Per-file allocations MUST be the same at N and 4N cells and files. | test `screen_allocations_independent_of_n` |
+| REQ-SCREEN-5 | Nodes MUST leave only as a `NodeSet`, never as a bit mask, word slice or table type; the built public API MUST equal api.txt line for line. | listing check (listing-diff.py); test `node_set_iterates_each_position_once` |
 
 ## 7. Behaviour
 

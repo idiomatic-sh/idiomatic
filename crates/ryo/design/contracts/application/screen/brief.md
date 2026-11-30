@@ -28,21 +28,25 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file
 (`Skip`, `Run`, `Absent`, `Answered`). application/execute calls `PrepareScreensUseCase::prepare_screens` when a worker
-opens, once per language the worker reads and once for unclaimed files, from the worker's `Programs` and `BoundPrograms`,
+opens, once per language the worker reads and once for unclaimed files, from the worker's `Programs` and
+   `BoundPrograms`,
 interning the clause words into the worker's lent dictionary; then, on each file, `ScreenUseCase::contents` before
 execute's fill and `ScreenUseCase::checks` after it. The use cases get their parts through `new` (`Price` for
 preparation; `Clauses` and `WitnessRun` for the two passes) and the measuring adapter `I: Instruments`; the file arrives
 in each call as `F: ScreenFile`, which execute implements.
 
-The build moves build 139's mechanisms behind the contract and never redesigns them: M14, the screens prepared per worker
-(spec decision 3); M15, two calls per file with execute's fill between (decision 4); M16, `facts` reads a store-table copy
+The build moves build 139's mechanisms behind the contract and never redesigns them: M14, the screens prepared per
+   worker
+(spec decision 3); M15, two calls per file with execute's fill between (decision 4); M16, `facts` reads a store-table
+   copy
 made as build 139 copies for the screen.
 
 Your dependencies are the generated stubs (BUILD.md step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
-3. Make the crate its own workspace root (an empty `[workspace]` table), each Ryo dependency an absolute path into `<out>`,
+3. Make the crate its own workspace root (an empty `[workspace]` table), each Ryo dependency an absolute path into
+   `<out>`,
    build 139's lock beside it, resolved offline. Stubs have no `fixtures` feature: leave it off stub dev-dependencies.
 
 ## 2. Success criteria
@@ -74,7 +78,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 
 1. CREATE THE CRATE
    Cargo.toml (moves.tsv row 1). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan, programs,
-   language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates at build 139's
+   language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates at build
+      139's
    versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute, project, matching (the
    compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
 
@@ -207,12 +212,14 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | a pass-mode argument picking contents or checks | the screen call | two methods, `contents` and `checks` |
    | `Meter`, `Sample`, `phase(..)` clock, `const PROFILE` | cost.rs 207-323, pair_summary.rs, pair_checks.rs | dropped; points through the injected adapter |
 
-   Swappable parts instead: `Price` (preparation's arrange), `Clauses` (the contents pass), `WitnessRun` (the checks pass).
+   Swappable parts instead: `Price` (preparation's arrange), `Clauses` (the contents pass), `WitnessRun` (the checks
+      pass).
    Measuring: 14 points through the injected adapter; six are per step (per file) and have landing-gate lines; none sits
    inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 30 rows)
-   7 carried, 23 new = 30 (29 in this crate; row 26 is the listing check run by listing-diff.py). Main's gating test goes
+   7 carried, 23 new = 30 (29 in this crate; row 26 is the listing check run by listing-diff.py). Main's gating test
+      goes
    to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are rows 2-31.
 
    | Test (tests.tsv row) | Proves | Kind |
@@ -230,8 +237,17 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | `screen_enters_every_point` (27, tests/points.rs) | measuring | new |
 
 6. PROFILE
-   TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`, `ClausesService::new`, `WitnessRunService::new`: each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
-   POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof` (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots` (`PrepareRoots`); `screen.prepare.arrange` (`PrepareArrange`); `screen.prepare.bind_clauses` (`PrepareBindClauses`); `screen.prepare.bind_atoms` (`PrepareBindAtoms`); `screen.screen.contents` (`ScreenContents`) (per step); `screen.contents.populate` (`ContentsPopulate`) (per step); `screen.screen.checks` (`ScreenChecks`) (per step); `screen.checks.row_guards` (`ChecksRowGuards`) (per step); `screen.checks.witness` (`ChecksWitness`) (per step); `screen.checks.exact` (`ChecksExact`) (per step)
+   TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`,
+      `ClausesService::new`, `WitnessRunService::new`: each `I: ryo_measure::instruments::interface::Instruments`
+      (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+      images)
+   POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof`
+      (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots`
+      (`PrepareRoots`); `screen.prepare.arrange` (`PrepareArrange`); `screen.prepare.bind_clauses`
+      (`PrepareBindClauses`); `screen.prepare.bind_atoms` (`PrepareBindAtoms`); `screen.screen.contents`
+      (`ScreenContents`) (per step); `screen.contents.populate` (`ContentsPopulate`) (per step); `screen.screen.checks`
+      (`ScreenChecks`) (per step); `screen.checks.row_guards` (`ChecksRowGuards`) (per step); `screen.checks.witness`
+      (`ChecksWitness`) (per step); `screen.checks.exact` (`ChecksExact`) (per step)
    NOT MEASURED AT A POINT: each place below is per element or per token; measured out of process by crate
       engine-relation skip (`Description::class_of`): none: per-element
       step compiler (`Builder::step`, domains, needs): none: per-element
@@ -240,19 +256,36 @@ Your dependencies are the generated stubs (BUILD.md step 3):
       regex and glob tests (`Matcher::is_match`): none: per-token
       distinct-word scan (`FileSymbols::any`): none: per-token
       per-family test counters (`Meter`, `Sample`, PAY lines): none: per-element
-      each rule's verdict (`Skip`, `Run`, `Absent`, `Answered`): none: per-element; counted as rows in (rules screened) and rows out (rules left `Run`) at `screen.screen.contents` and `screen.screen.checks`, and by execute's `CHECK_SESSION` `skipped`, `certified`
-   SWAPPABLE PARTS: prepare phase "arrange": cost order, then `paths::compile` -> `screen.prepare.arrange`; trait `Price` (domain/price/interface.rs); contents pass (`FileSummary::excludes`) -> `screen.screen.contents`; trait `Clauses` (domain/clauses/interface.rs); checks pass (`Checks::exclude`) -> `screen.screen.checks`; trait `WitnessRun` (domain/witness_run/interface.rs)
+      each rule's verdict (`Skip`, `Run`, `Absent`, `Answered`): none: per-element; counted as rows in (rules screened)
+         and rows out (rules left `Run`) at `screen.screen.contents` and `screen.screen.checks`, and by execute's
+         `CHECK_SESSION` `skipped`, `certified`
+   SWAPPABLE PARTS: prepare phase "arrange": cost order, then `paths::compile` -> `screen.prepare.arrange`; trait
+      `Price` (domain/price/interface.rs); contents pass (`FileSummary::excludes`) -> `screen.screen.contents`; trait
+      `Clauses` (domain/clauses/interface.rs); checks pass (`Checks::exclude`) -> `screen.screen.checks`; trait
+      `WitnessRun` (domain/witness_run/interface.rs)
    OWNS: P32 (`bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`, `requirement_bindings`)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its `fixtures`: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()`
+      and its `fixtures`: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`,
+      each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
-      `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-      `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-      The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+      `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on
+         fastapi and dagster, with InstrumentsOff.
+      `screen.screen.checks`, `screen.checks.row_guards`, `screen.checks.witness`, `screen.checks.exact` (per file):
+         +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+      The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
+         instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure (idiomatic-sh-ryo-measure);
+      dev: idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DONE WHEN: (Integrator, after benchmarks (bead .25) joins; the same three lines are in item 9 INTEGRATOR)
-      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile   exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/screen && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen   prints nothing
+      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile
+         exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         application/screen && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_screen-profile --crate ryo_screen
+         prints nothing
 
 7. HOLD THE PERFORMANCE
 
@@ -275,7 +308,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
    Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, at execute's `open`); M15
-   (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's store-table copy,
+   (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's store-table
+      copy,
    lent, never copied here).
 
    | Benchmark | Proves | Command | Who |
@@ -429,25 +463,61 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 
 9. DONE WHEN:
    BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline   exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_screen /tmp/ryo_screen.api   prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations)
-      cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast   every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; awk -F'\t' 'NR > 2 && $4 ~ /^crates\// {print $3}' /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/screen/tests.tsv | sort -u | while read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done   prints nothing (the 29 tests of tests.tsv whose destination is in this crate)
+      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline
+         exits 0 with no warning
+      cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && python3 \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_screen \
+         /tmp/ryo_screen.api
+         prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths,
+         whitespace and notations)
+      cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast
+         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
+         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
+      cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; awk -F'\t' \
+         'NR > 2 && $4 ~ /^crates\// {print $3}' \
+         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/screen/tests.tsv | sort -u | while \
+         read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done
+         prints nothing (the 29 tests of tests.tsv whose destination is in this crate)
       cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings   exits 0
-      git grep -n -E 'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' -- crates/ryo/crates/application/idiomatic-sh-ryo-screen   prints nothing
-      git grep -n -E 'RefCell|Rc<|Mutex|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' -- crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/screening/screens   prints nothing (Screens is Send + Sync and keeps no words of its own)
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/screen   prints nothing
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real dependencies, the tree-built tm or images, domain/operators/trial.md:885):
-      cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u   lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo
+      git grep -n -E \
+         'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' -- \
+         crates/ryo/crates/application/idiomatic-sh-ryo-screen
+         prints nothing
+      git grep -n -E 'RefCell|Rc<|Mutex|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' -- \
+         crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/screening/screens
+         prints nothing (Screens is Send + Sync and keeps no words of its own)
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
+         application/screen
+         prints nothing
+   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real crates, tm or images):
+      cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u
+         lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo
       cargo test -p idiomatic-sh-ryo-screen --features fixtures   passes, no test ignored
       (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-screen)   exits 0 with the tree-built tm
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/screen-landing-images && bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/screen-landing-images   prints "step 4 exit 0", and its pair counts equal build 139's (row 19 199,111; row 35 Django 111,944; row 28 hono 4,196)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done   prints the ryo_screen row no more than +0.2% against build 139 for each project and no BREACH line (gate-nocopy.md G1)
-      for p in fastapi dagster hono ripgrep root; do python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done   prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)   prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3   exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile   exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen   prints nothing
+      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
+         /workspaces/idiomatic-target/screen-landing-images && bash \
+         /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse \
+         --show-toplevel) /workspaces/idiomatic-target/screen-landing-images
+         prints "step 4 exit 0", and its pair counts equal build 139's (row 19 199,111; row 35 Django 111,944; row 28
+         hono 4,196)
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py \
+         "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
+         prints the ryo_screen row no more than +0.2% against build 139 for each project and no BREACH line
+         (gate-nocopy.md G1)
+      for p in fastapi dagster hono ripgrep root; do python3 \
+         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py \
+         "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done
+         prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
+      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)
+         prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
+      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
+         exits 0 and prints the three growth measures for each bench
+      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile
+         exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
+      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
+         /tmp/ryo_screen-profile --crate ryo_screen
+         prints nothing
 
 ## 6. If the work order is wrong
 
@@ -485,5 +555,6 @@ Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
 4. Two calls, `contents` then `checks`, execute's fill between (M15).
 5. Rule applicability stays in execute: none here.
 6. Same-layer imports when acyclic: execute imports this crate; nothing to build here.
-7. `prepare_screens` takes the worker's `BoundPrograms` and lent dictionary and interns the clause words into it; it calls
+7. `prepare_screens` takes the worker's `BoundPrograms` and lent dictionary and interns the clause words into it; it
+   calls
    `ryo_relations::Description::class_of` to skip engine relations, as build 139's check_session/pairs.rs:87.

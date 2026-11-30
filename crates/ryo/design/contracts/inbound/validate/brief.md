@@ -15,16 +15,18 @@ CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate  (library ryo_validat
 ## 1. Inputs
 
 The crate takes one RyoQL query and says whether it is valid against Ryo's relations, the host's relations and the
-   linked
-languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps). It lowers, checks and
-   judges
-nothing itself: it composes ryoql's check and plan's judgement. Its callers are the SDK's `query::validate`, the command
-line's `query validate`, and the SDK's wording of a refused lint rule (through lint's `RefusalPort`). Today it is 119
-   lines
-in core (`inbound/use_cases/validate/`) handing everything to the query language's `typecheck_kinds`.
+linked languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps). It lowers,
+checks and judges nothing itself: it composes ryoql's check and plan's judgement. Its callers are the SDK's
+`query::validate`, the command line's `query validate`, and the SDK's wording of a refused lint rule (through lint's
+`RefusalPort`). Today it is 119 lines in core (`inbound/use_cases/validate/`) handing everything to the query language's
+`typecheck_kinds`.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; $EVIDENCE =
-   /workspaces/ryo-poc-evidence/next.
+Paths used below:
+
+| Name | Path |
+|---|---|
+| C | /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts |
+| $EVIDENCE | /workspaces/ryo-poc-evidence/next |
 
 | File | What it gives you |
 |---|---|
@@ -128,8 +130,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    | f4ae3bd802 execution inbound/use_cases/metadata/interface.rs | main's `MetadataUseCase::kind_refusal`, replaced by plan's `judge` |
 
    Also not carried (other crates' rows): query_language typecheck/use_case.rs:135-174, keeper.rs, service.rs `refused`
-      (to
-   ryoql and plan); values `StepCount` (to domain/operators).
+   (to ryoql and plan); values `StepCount` (to domain/operators).
 
 3. MATCH THE INTERFACE (api.txt, 35 lines)
 
@@ -140,10 +141,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    | FACTORIES | 7 | `ValidateUseCaseImpl<I>` with `new(ValidatePorts<I>)`, `Debug`, its `ValidateUseCase` impl; `ValidatePorts<I> { check: Arc<dyn CheckPort>, judge: Arc<dyn JudgePort>, language: Arc<dyn LanguagePort>, instruments: I }`; `check::factory::ryoql(C)`, `judge::factory::plan(L)` |
 
    Must NOT be public (NO LONGER PUBLIC, 13 lines): the adapters `CheckRyoqlAdapter`, `JudgePlanAdapter` (`pub(crate)`),
-      the
-   old `ValidateUseCaseImpl`/`ValidatePorts` without the kit, both old `new` signatures, values' `ValidateReport` and
-   `StepCount`, `typecheck_kinds`, `refused`, `QueryLanguagePort`, `kind_refusal`. Derive-generated impls are not
-      compared (A7).
+   the old `ValidateUseCaseImpl`/`ValidatePorts` without the kit, both old `new` signatures, values' `ValidateReport`
+   and `StepCount`, `typecheck_kinds`, `refused`, `QueryLanguagePort`, `kind_refusal`. Derive-generated impls are not
+   compared (A7).
 
 4. WIRE ITS DEPENDENCIES
 
@@ -161,8 +161,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    registry, a store, a scheduler, a clock, a global or static, an `Instruments` adapter. No state kept between calls.
 
    c) No config flags: no cargo feature but the test-only `fixtures`, no environment read, no mode or boolean argument,
-      no
-   cfg switch. Build 139 had none in this code; flags-audit.md F1-F17 touch validate only through F15 (its `fixtures`
+   no cfg switch. Build 139 had none in this code; flags-audit.md F1-F17 touch validate only through F15 (its `fixtures`
    feature listed in `test-only-features`). Swappable parts it takes instead: the check (`CheckPort`), the judge
    (`JudgePort`), the language port.
 
@@ -172,8 +171,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
 
    All rows: restated 5, new 12 = 17. In this crate: 13 rows (restated 5, new 8): 10 test functions (the 2 scenario
    outlines are rows of `succeeds` and `refuses`) and the bench row. Elsewhere: 2 oracle tests in tools/benchmark (they
-      read
-   benchmark packs), 1 in the SDK's `tests/validate_contract.rs`, 1 listing row (checks, every gate).
+   read benchmark packs), 1 in the SDK's `tests/validate_contract.rs`, 1 listing row (checks, every gate).
 
    | What it proves | File | Tests |
    |---|---|---|
@@ -188,11 +186,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    | listing: one entry, no state | checks (every gate) | listing-diff.py |
 
    Planted bugs these catch: a check refusal mapped to the wrong variant; a judge refusal swallowed; the unknown kind's
-      origin
-   dropped; `reads`/`operators` from the wrong program; `steps` not `JudgedQuery.steps`; `PlanError::Refused` mapped to
-   anything but `Refused`; an `Uncompilable` span other than the whole root text. No allocation test: no table type
-      crosses
-   this crate (sheet 9).
+   origin dropped; `reads`/`operators` from the wrong program; `steps` not `JudgedQuery.steps`; `PlanError::Refused`
+   mapped to anything but `Refused`; an `Uncompilable` span other than the whole root text. No allocation test: no table
+   type crosses this crate (sheet 9).
 
 6. PROFILE
    MAY IMPORT: relations, operators, ryoql, plan, language, measure; dev: idiomatic-sh-ryo-measure with features
@@ -235,8 +231,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    | 52, teardown skipped (edges) | `ValidateUseCaseImpl` owns no store, cache or pool, only the three ports | `ValidatePorts` |
 
    Mechanisms it must not change: one path (check with ryoql, judge with plan; validate has no rule of its own); the
-      step
-   count is the plan's that runs; the languages are asked for their kinds once per call.
+   step count is the plan's that runs; the languages are asked for their kinds once per call.
 
    How each perf criterion of the Success table is measured:
 

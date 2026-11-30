@@ -278,9 +278,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
       `InstrumentsOff::new()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at
       N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: Ryo crates idiomatic-sh-ryo-table, idiomatic-sh-ryo-relations, idiomatic-sh-ryo-operators,
-      idiomatic-sh-ryo-measure (the injected adapter); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
-      (RecordingInstruments, CountingAllocator)
+   MAY IMPORT: table, relations, operators, measure (the injected adapter); dev: measure with ["fixtures"]
+      (RecordingInstruments, CountingAllocator); every one as package idiomatic-sh-ryo-<name>
    DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are in section 5 INTEGRATOR)
       cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
          growth measures for each bench
@@ -486,8 +485,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
          workspace), and build-notes.md lists it by name as STUB-GAP
       python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static domain/ryoql
          prints nothing
-   INTEGRATOR (bead .26 runs these in its per-layer check once this crate joins; not yours: they need real
-      dependencies, the tree-built tm or images, domain/operators/trial.md:885):
+   INTEGRATOR (bead .26, per layer, once this crate joins; not yours: real dependencies, tm, images):
       cargo test -p idiomatic-sh-ryo-ryoql --features fixtures   the rows of tests.tsv whose destination is in this
          crate pass, by name; none ignored
       cargo tree -p idiomatic-sh-ryo-ryoql --edges normal --depth 1 | grep -o 'idiomatic-sh-ryo-[a-z_-]*' | sort -u

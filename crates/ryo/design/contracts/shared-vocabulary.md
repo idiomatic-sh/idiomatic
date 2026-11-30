@@ -11,9 +11,8 @@
 
 ## 1. Purpose
 
-Many crates name the same types. Each such type has exactly one owning crate, every user may import that owner under
-the layer rules, and one word never means two things. This page lists those owners and how each clash of words is
-resolved.
+Many crates name the same types. Each such type has exactly one owning crate, every user may import that owner under the
+layer rules, and one word never means two things. This page lists those owners and how each clash of words is resolved.
 
 ## 2. Scope
 
@@ -156,9 +155,10 @@ widens the edges row of the import directions: an edge may also re-export the ty
 | `Relation` | `ryo_relations::Relation`, the enum | `FillItem::Relation: RelationsItem` is bound to the same concept: accepted |
 
 Other single owners: `Column`, `ObservationProducer` (plan; lint uses `ProducerSelection`), `RuleEmit` (plan),
-`RuleRefusal` (programs), `StepCount` (plan; execute names it from plan), `ExecutablePermission` (outbound/corpus; used by
-lint and the SDK), `KindVocabularies` and `KindVocabulary` (relations), `KeptKey` and `KeyWriter` (outbound/cache: only
-the cache makes keys; lint's digest goes through `KeyWriter`). `ColumnNumber` is the one name for a column's position.
+`RuleRefusal` (programs), `StepCount` (plan; execute names it from plan), `ExecutablePermission` (outbound/corpus; used
+by lint and the SDK), `KindVocabularies` and `KindVocabulary` (relations), `KeptKey` and `KeyWriter` (outbound/cache:
+only the cache makes keys; lint's digest goes through `KeyWriter`). `ColumnNumber` is the one name for a column's
+position.
 
 ## 7. Behaviour
 

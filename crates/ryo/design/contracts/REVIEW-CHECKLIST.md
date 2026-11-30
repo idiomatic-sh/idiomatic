@@ -212,14 +212,16 @@ Why: "the point is to not box us out of it".
 
 Why: "every single crate needs to have profiling for every type of profiling set on it"; "a line item for each".
 
-Each line says how its measure is obtained (profiling.md; PATTERN.md section 9). `Instruments` is the trait every measurable service takes; `InstrumentsOff` turns every tool off; a real tool is a `ryo_profile` adapter. The ways a measure is obtained:
-**point** (the injected `Instruments` at the crate's own typed points, read from the METER rows of the metered run or of the crate's bench
-run with a real adapter), **out of process** (`benchmark-collector profile <target> --by-crate`, no code), **bench** (the crate's
-`benches/performance.rs` through its public `new` and `fixtures`), **run** (a run-level figure or key build 139 already prints).
-"The crate's profile" is `benchmark-collector profile crate:<lib> --by-crate --observers all` over its bench binary; "the run
-profile" is the same over the gate workloads (`image:vec fastapi`, `image:vec dagster`, `image:vec_ts hono`,
-`image:vec_rust ripgrep`, and the zero-file request of each). A line marked "where applicable" passes with `n` when
-profiling.md section 3 gives `n` for the crate and its note's reason holds.
+Each line says how its measure is obtained (profiling.md; PATTERN.md section 9). `Instruments` is the trait every
+measurable service takes; `InstrumentsOff` turns every tool off; a real tool is a `ryo_profile` adapter. The ways a
+measure is obtained: **point** (the injected `Instruments` at the crate's own typed points, read from the METER rows of
+the metered run or of the crate's bench run with a real adapter), **out of process** (`benchmark-collector profile
+<target> --by-crate`, no code), **bench** (the crate's `benches/performance.rs` through its public `new` and
+`fixtures`), **run** (a run-level figure or key build 139 already prints). "The crate's profile" is `benchmark-collector
+profile crate:<lib> --by-crate --observers all` over its bench binary; "the run profile" is the same over the gate
+workloads (`image:vec fastapi`, `image:vec dagster`, `image:vec_ts hono`, `image:vec_rust ripgrep`, and the zero-file
+request of each). A line marked "where applicable" passes with `n` when profiling.md section 3 gives `n` for the crate
+and its note's reason holds.
 
 | ID | Requirement | Verified by |
 |---|---|---|
