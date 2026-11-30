@@ -149,7 +149,7 @@ for i, crate, entries in sections:
     out.append(f"## {i}. {crate}")
     out.append("")
     if entries is None:
-        out += ['Dropped 29 Nov (owner: "crate? delete both."; bead ryo-fmx3.1.13.23.4.131): the crate and the describe capability are gone, and its decisions with them; its number stays unused so no later number moves (the record is the folder, each file headed DROPPED).', ""]
+        out += ['Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder stays as the record, each file headed DROPPED.', ""]
         continue
     for n, ls in entries:
         first = re.sub(r"^(\d+)\.\s", lambda m: f"{m.group(1)}. [{states[(i, n)]}] ", ls[0], count=1)
