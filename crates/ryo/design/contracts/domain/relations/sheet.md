@@ -543,7 +543,7 @@ Owner: "we also need to prove that language concepts and benchmark rules have no
 - Column docs say each column once in logical words (rows 40, 293); the doc examples and the value-kind doc name no language
   (rows 59, 76); `summary()` texts go with describe, so the interpreted-language wording in them is not carried (rows 115, 227).
 
-### 5T2. Tastemaker on the stubs
+### 5T2. Tastemaker on the stubs (tm-assets/proof/stubs-specs.tsv)
 
 - The collection macros (`each_relation!` and the five private ones) are listed at `catalog::service`, where PATTERN.md section 2
   puts a concept's macros (`root-declares`); `#[macro_export]` still exports `each_relation!` at the root. Each relation's

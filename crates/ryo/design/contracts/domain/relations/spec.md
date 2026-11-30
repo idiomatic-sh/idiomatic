@@ -175,12 +175,22 @@ pub struct CellsService;        impl Cells for CellsService { /* .. */ }
 `number_of`, `capability_relation`, `provenance_of`, `owner_of` and `unknown_symbol` stay private in service.rs (a trait
 method cannot be `const`; no caller builds a constant from them). This crate implements, privately, `RowWriter` (the
 blanket impl over every writer of all the catalog's rows), `Term` (each terms set) and `RelationsItem` (each item).
+Every filler writes typed rows once per row, statically (`W: RowWriter`); no caller names `dyn Catalog`
+(Tastemaker `static-domain-interfaces`). `tree_reading` is one `match` over `Relation` in the crate-private
+`form/service.rs`, replacing build 139's matches on the six relation names (pair_summary.rs:546-563,
+pair_summary/exact.rs:66-81, first.rs:4-5, finish.rs:606-609); no item's `relation_row!` call changes. Private constants
+keep build 139's values: `DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal` is 0x8000_0000 (the first ordinal `diagnostic_id`
+gives a diagnostic) and `CROSS_PLACE: PlaceNumber` is 1 << 31 (the place bit of a name that left its file);
+`ChildOrdinal` is what the tree's `ordinal_of` answers.
+Callers reach the services as methods: outbound/language re-exports `Catalog`, `CatalogService`, `Cells`,
+`CellsService`, `Terms`, `TermsService`; the command line calls `Cells::location`; plan calls `Catalog::scope_of`; the
+SDK's `ryo::languages` re-exports follow.
 
 ### 5.4 Key types
 
 ```rust
 // catalog/types.rs
-pub enum Relation { /* 78 variants, one per item */ }
+pub enum Relation { /* 78 variants, one per item */ }   // Clone + Copy: a RelationOffer, a FilledRead or a fill call takes one out of WalkEngine::projections() -> &'static [Relation] and Screens::asked_first()
 pub enum Column { /* one variant per relation: <Relation>(<Relation>Column) */ }
 pub enum FactForm { NodeTable(NodeExtent), Filled { key: FilledKey, size: RelationSize } }
 pub enum FilledKey { Unique(Column), Many(Column), Whole }
@@ -209,7 +219,7 @@ pub struct LanguageName(pub Box<str>);
 pub struct KindWord(pub Box<str>);
 pub struct KindVocabulary { pub language: LanguageName, pub kinds: Vec<KindWord>, pub fields: Vec<FieldWord>, pub fixed: Vec<FixedName> }
 pub struct KindVocabularies(pub Vec<KindVocabulary>);
-pub struct HostedRelation { pub name: HostRelationName, pub columns: Vec<HostedColumn> }   // Clone
+pub struct HostedRelation { pub name: HostRelationName, pub columns: Vec<HostedColumn> }   // Clone: the edges' refusal adapter lends them to validate (ValidateRequest.hosted: Vec<HostedRelation>)
 pub struct HostedColumn { pub name: HostColumnName, pub kind: HostKind }                  // Clone
 pub enum HostKind { File, Number, Text }
 

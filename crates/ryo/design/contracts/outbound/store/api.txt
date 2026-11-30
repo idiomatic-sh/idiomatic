@@ -1,64 +1,47 @@
 # idiomatic-sh-ryo-store  library ryo_store
 #
-# The drafted public interface of outbound/store, one public item per line, sorted within each group.
-# Each line ends with two spaces and one tag: [main], [perf], [133], [changed: <what>] or [new].
-# The quotes behind every tag are in sheet.md, sections 2, 3 and 5, each with @<rev>:<path>:<line>.
-# Owns the run's tables in memory. [changed: REVIEW 29 Nov: H1: was "the tables during a run: their layout and their memory"; one
-# thing: the layout and the pool are one concern because the pool is a pool of columns] It implements the traits of domain/table and adds
-# no trait of its own. Every trait, method signature and type in a signature below is the table listing's
-# (`ryo_table::*`) and is not redefined here; this listing names only the store's concrete types and its one
-# constructor. Associated types are given on the `impl` line (Table = WorkerTable, ...) so that no type name of the
+# The public interface of outbound/store, one public item per line, sorted within each group. Compared with the built
+# crate by `cargo public-api -sss` through listing-diff.py. Machine tags: `[derives: ..]`, `hand-written` (a derivable
+# impl that listing-diff.py compares). Each line's build 139 or main source is in sheet.md section 5 ("Where each
+# listing line comes from"); quotes with @<rev>:<path>:<line> are in sheet.md sections 2, 3 and 5.
+# Owns the run's tables in memory. It implements the traits of domain/table and adds no trait of its own beyond the
+# injected `ColumnPool`. Every trait, method signature and type in a signature below is the table listing's
+# (`ryo_table::*`) and is not redefined here; this listing names only the store's concrete types, its pool contract and
+# its constructors. Associated types are given on the `impl` line (Table = WorkerTable, ...) so that no type name of the
 # table listing is defined twice.
 # No layout word of the store's own appears in any signature: `Vec<Vec<u64>>`, `cols`, `Rc`, pools and size classes are
-# absent on purpose (sheet section 9). [changed: REVIEW 29 Nov: B5: was "slices of words ... absent", which is not so: the
-# slices and lists of `CellWord`/`RowNumber` below are the table listing's trait signatures, repeated because the store implements
-# them (`TableWrite::row`/`column`/`gather`, `TableRead::matching`, `TableFill::take`/`column`, `Tables::renumber`, `population`).
-# `renumber`'s two bare `&[CellWord]` maps (file cells, symbol cells) are a layout word: review.md "Needs other crates" asks table
-# for named map types; the store's lines follow the table listing when it changes] [changed: RECONCILE 29 Nov: named: `ryo_table::FileRenumbering`,
-# `ryo_table::WordRenumbering`; the store's `renumber` follows]
+# absent on purpose (sheet section 9). The slices and lists of `CellWord`/`RowNumber` below are the table listing's trait
+# signatures (`TableWrite::row`/`column`/`gather`, `TableRead::matching`, `TableFill::take`/`column`, `population`);
+# `renumber` takes the table's named maps `ryo_table::FileRenumbering` and `ryo_table::WordRenumbering`.
 # Auto traits (not listed by the generator; held by compile-time assertions, sheet section 6): `Stores` is Send + Sync;
-# Store, WorkerTable,
-# WorkerReader, WorkerColumn, WorkerWriter and PreparedShape are NOT Send: a table is made,
-# read and released on the worker that made it, and a Store restores its share on the thread that set it (the tip's
-# thread-local pools, finish.rs:155-207). A caller bound `S: Tables + Send` refuses this store (ADV 28 Nov, S4).
-# SYS 28 Nov: `PackedTable` is Send + Sync (the one form that crosses the scheduler, table S3).
-# STATUS: revised after review.md (28 Nov); every pick accepted 29 Nov (owner: "Accept all picks for now is good"). [changed:
-# REVIEW 29 Nov: J3, D5: was "UNPROVEN until domain/table/spike.md records a pass (variant C not run) ... Imports `scheduler`
-# (outbound to outbound): review B10, sheet decision 6"; variant C ran (-0.068% fastapi, -0.294% dagster instructions against
-# build 139, spike-c.md:35-36; mechanisms.md M25 KEEP) and IMPORTS is `table` alone since DI 28 Nov (decision 6 no longer asked)]
-# Adversarial review (28 Nov): the impl lines restated against the revised table listing (prepare, read on the table,
-# write with room, distinct, Clone, Copy readers, D1/D2 unconditional), the share taken per job from the active workers,
-# changed lines say "ADV" (adversarial-review.md).
-# Decisions that change this listing: sheet section 10, decisions 4 (table-contract additions) and 5 (translation of a
-# language's words).
-# System review (28 Nov): `take` and `PackedTable` with `pack`/`lend` implement the table listing's S1 and S3; lines say "SYS 28 Nov".
-# Made 28 Nov (owner: make it now; store decision 1, table decision 5, system review O1): the store holds no tree. The tree
-# section that was here (`FileTree`, `FileTreeWriter`, `KindSet`, 52 lines) is on domain/tree/api.txt, defined there only;
-# the store implements no tree trait. IMPORTS is `table` (DI 28 Nov; was `table, scheduler`): relations was imported only for the tree's words.
-# PROFILING 29 Nov (settlement 5): the `crossings` feature below is dropped; the store's crossing test counts through `RecordingInstruments::enters`. [changed: SIMPLER 29 Nov: owner "simplify it"]
-# NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): no `column_into` (left the table listing); one cargo feature, `crossings`, off by default and
-# never in a release build, counts each crossing of the table contract per reader kind (sheet section 6, the table spike C's counters);
-# it adds no public item: it counts into the table fixtures' `Crossings` (`crossings = ["idiomatic-sh-ryo-table/fixtures"]`), read by the store's own tests.
-# DI 28 Nov (bead .114, PATTERN.md rule 3): `Stores` implements the table's `StoreFactory` (its `worker` takes the table's `WorkerShare`), and is `Clone`
-# (a clone shares the run's budget), so each service that opens worker stores holds its own handle. IMPORTS is `table`.
-
-# ---- how it is built: the edge builds `Stores` once; each worker takes its own `Store` on its own thread ----
-# SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115; owner: "the ONLY contracts that we should see are the use cases"; "except
-# anything that might need to be public, so you fulfill the adapters"): the public lines are in three sections. USE CASES is the
-# contract the crate offers (its use-case or interface traits and the request, report, error and value types they reach); PORTS is
-# the contract it needs, declared here because this crate uses it, or the domain contract it implements, with everything an
-# implementer must build; FACTORIES is not a contract: the wiring an edge calls. Everything else is private, listed first
-# under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
+# `PackedTable` is Send + Sync (the one form that crosses the scheduler); Store, WorkerTable, WorkerReader, WorkerColumn,
+# WorkerWriter and PreparedShape are NOT Send: a table is made, read and released on the worker that made it, and a
+# Store restores its share on the thread that set it (the tip's thread-local pools, finish.rs:155-207). A caller bound
+# `S: Tables + Send` refuses this store.
+# Decisions behind this listing: spec.md section 10, decisions 4 (table-contract lines) and 5, 8 (the lent-column
+# translation through the word cache, the file's `WordMap` handed in by `write_filled`). The store holds no tree:
+# `FileTree`, `FileTreeWriter`, `KindSet` are on domain/tree/api.txt. IMPORTS: table, measure.
+# No cargo feature: the crossing test counts through `RecordingInstruments` over the store's own points. No `column_into`
+# (mechanisms.md M6 removed) and no `lend` (M4).
+# `Stores` implements the table's `StoreFactory` (its `worker` takes the table's `WorkerShare`) and is `Clone` (a clone
+# shares the run's budget), so each service that opens worker stores holds its own handle. The column pool is injected
+# through `Stores::new(P, I)` (PATTERN.md section 9 rule 5 names a pool): the store types name the pool `P` beside the
+# measuring adapter `I`; the edges hand `InstrumentsOff` (product, gate) or a real adapter (the `*_metered` images).
+#
+# Sections (owner: "the ONLY contracts that we should see are the use cases"): the USE CASES section is the contract the
+# crate offers; the PORTS section is the contract it needs or the domain contract it implements, with everything an
+# implementer must build; the FACTORIES section is not a contract: the wiring an edge calls. The NO LONGER PUBLIC section
+# lists what is not public, with the reason after `  -- `; no line here carries `-- SURFACE private:`.
 # Errors: none of its own. A shape the store cannot honour is refused at prep by the table listing's `Shape::column_number`;
 # nothing in the store fails per cell or per row. Running out of memory is the allocator's abort, as today.
 # Crate-internal (never public, on main nor here): main's `pub(crate) trait KeptRoom` (operators kept_room/types.rs:14, `kept`: the
 # room a worker's buffer keeps past a file) and `pub(crate) trait Poolable` (types.rs:79, `fits`, `held`, `emptied`), restated over the
-# tip's size-class pool (sheet 5t). [changed: REVIEW 29 Nov: A1: these lines sat under FACTORIES with a dangling fragment; moved here]
+# tip's size-class pool (sheet 5t).
 
 # USE CASES
 # none: this crate offers no use case of its own
 
-# PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
+# The crate's measuring points (no `PointName(` outside this types line; the withdrawn `MeterPoint(` name is not used)
 pub enum ryo_store::domain::tables::types::StorePoint
 pub enum ryo_store::domain::tables::types::StorePoint::FactoryWorker
 pub enum ryo_store::domain::tables::types::StorePoint::TablesPrepare
@@ -169,24 +152,23 @@ pub use ryo_store::domain::column_pool::service::ColumnPoolService
 pub fn ryo_store::Stores::new(P, I) -> ryo_store::Stores<P, I> where P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments
 
 # NO LONGER PUBLIC
-pub fn ryo_store::Stores::new(I) -> ryo_store::Stores<I> where I: ryo_measure::instruments::interface::Instruments  -- RECHECK-SHARED 29 Nov: N52: replaced in place by the line that takes the pool and the kit
-pub struct ryo_store::Stores  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub type ryo_store::Stores::Store = ryo_store::Store  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub struct ryo_store::Store  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub struct ryo_store::WorkerTable  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub struct ryo_store::WorkerReader<'t>  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub struct ryo_store::WorkerWriter  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-pub fn ryo_store::Stores::new() -> ryo_store::Stores  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/13); was tagged
-# SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_store::Store::lend(&mut self, &ryo_store::PackedTable) -> ryo_store::WorkerTable  -- MOVE 29 Nov (owner, 29 Nov: "take what we already learned and just put it into a sensible architecture"; mechanisms.md M4): removed with the table listing's `lend`; `renumber` is the coordinator's one re-numbering per block
-pub fn ryo_store::WorkerReader::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- REMOVED 29 Nov (owner, 29 Nov: "unless we can capture this as a tm violation we need to stub it out right now"; mechanisms.md M6 REMOVED): with the table listing's `TableRead::column_into`; the keyed antijoin reads its keys through `WorkerReader::column` and `WorkerColumn::at`, and no spare is lent for them
-# NOCOPY 28 Nov (bead ryo-fmx3.1.13.23.4.116): left with the table listing's `TableRead::column_into`; the lent column's one-pass translation
+pub fn ryo_store::Stores::new(I) -> ryo_store::Stores<I> where I: ryo_measure::instruments::interface::Instruments  -- public in the form that takes the pool and the measuring adapter
+pub struct ryo_store::Stores  -- public in the form that takes the pool and the measuring adapter
+pub type ryo_store::Stores::Store = ryo_store::Store  -- public in the form that takes the pool and the measuring adapter
+pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store  -- public in the form that takes the pool and the measuring adapter
+pub struct ryo_store::Store  -- public in the form that takes the pool and the measuring adapter
+pub struct ryo_store::WorkerTable  -- public in the form that takes the pool and the measuring adapter
+pub struct ryo_store::WorkerReader<'t>  -- public in the form that takes the pool and the measuring adapter
+pub struct ryo_store::WorkerWriter  -- public in the form that takes the pool and the measuring adapter
+pub fn ryo_store::Stores::new() -> ryo_store::Stores  -- public in the form that takes the pool and the measuring adapter
+pub fn ryo_store::Store::lend(&mut self, &ryo_store::PackedTable) -> ryo_store::WorkerTable  -- removed with the table listing's `lend`; `renumber` is the coordinator's one re-numbering per block
+pub fn ryo_store::WorkerReader::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- with the table listing's `TableRead::column_into`; the keyed antijoin reads its keys through `WorkerReader::column` and `WorkerColumn::at`, and no spare is lent for them
+# The lent column's one-pass translation (the tip's `extend_into`, `translated`, `ColumnCache`) is the store's own inside,
 # (the tip's `extend_into`, `translated`, `ColumnCache`) is the store's own inside, read through `WorkerColumn::at`.
-# Before 28 Nov (surface): items that left the public interface earlier.
+# Items of main and build 139 that are not public here, with their fates:
 # On main (f4ae3bd802), the store's designed port, `execution_runtime::outbound::facts` (2,908 lines with tests), has 23
 # public items: 3 traits with 9 methods, 7 types, 1 error enum, 3 factory functions. Deleted at the tip by 861c7de10e
-# (26 Nov). Their fates (ledger):
+# Their fates (ledger):
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsPort  -- replaced by `Stores` (and decision 4 (g)): `worker` kept; `finish` (the workers' kept words meeting) replaced by decision 4 (d)
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsWorker  -- replaced by `Store` as `ryo_table::Tables`: `columns_mut` -> `write` / `TableFill`, `rows(relation)` -> `read`, `release` -> `release`; `keep` and `finished` -> decision 4 (d), the packed table that leaves a worker
 pub trait ryo_execution_runtime::outbound::facts::interface::FactsFinish  -- replaced by decision 4 (d): `kept(bucket)` / `sources(bucket)` read packed tables after the files (application/project reads them)
@@ -202,18 +184,18 @@ pub fn ryo_executor::finish::Table::{retained, with, with_rows, copy, push_const
 pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's total (32 MB), private
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, private
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call, private
-pub struct ryo_executor::finish::PoolBudget(usize) / PoolBudget::for_workers  -- becomes `Stores::worker(WorkerCount)`, given each job's active workers (ADV 28 Nov)
-pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct` on the store, with ksel_one's inline dedup (ADV 28 Nov)
+pub struct ryo_executor::finish::PoolBudget(usize) / PoolBudget::for_workers  -- becomes `Stores::worker(WorkerCount)`, given each job's active workers
+pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct` on the store, with ksel_one's inline dedup
 pub fn ryo_executor::finish::give_tables<K>(&mut FxHashMap<K, Rc<Table>>)  -- a caller's map of tables is released through `Tables::release` (or drop)
 pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows } / Index::{build, build_column, from_keys, get} / IX_CELLS / ix_u32 / index_rc / recycle_index / table_index / index_of / key_of  -- one column's index is behind `TableRead::matching`; a join's hash over several columns stays operators' scratch (sheet section 11)
 pub const ryo_executor::finish::recycle::{KEEP, ROW_CELLS} / fn {take_cols, give_cols, rc, recycle}  -- the list and answer pools, private
 pub fn ryo_executor::finish::recycle::{rows_with, recycle_rows, no_rows}  -- row-number lists: operators' kernel scratch (`FileBuffers`), not the store's (sheet section 5)
-pub enum ryo_executor::finish::fact_view::{Column, Columns, Fact} / struct ColumnCache / fn cached  -- `Fact`/`Columns` become `WorkerReader`, `Column` becomes `WorkerColumn`; `ColumnCache` moves into the filled table's inner (ADV 28 Nov)
-pub struct ryo_executor::reader_run::packet::Packet { pub spare, .. }  -- the per-relation spare columns go inside the store, per `PreparedShape`, reached by `TableFill::take` (pending, decision 4 (i)); the rest of `Packet` is execute's (ADV 28 Nov)
+pub enum ryo_executor::finish::fact_view::{Column, Columns, Fact} / struct ColumnCache / fn cached  -- `Fact`/`Columns` become `WorkerReader`, `Column` becomes `WorkerColumn`; `ColumnCache` moves into the filled table's inner
+pub struct ryo_executor::reader_run::packet::Packet { pub spare, .. }  -- the per-relation spare columns go inside the store, per `PreparedShape`, reached by `TableFill::take` (pending, decision 4 (i)); the rest of `Packet` is execute's
 pub trait ryo_executor::finish::fact_view::FileFacts  -- the binding of a filled table is execute's; the table it binds is a `WorkerTable`
 pub struct ryo_executor::finish::file_version::FileVersion { pub table, pub kind, pub start, pub end, pub parent, pub field, pub by_start, pub by_end, pub by_line, .. }  -- the raw tree columns and the tree's indexes go inside `ryo_tree::FileTree`; the source bytes, file number and caches of a version are execute's
 pub enum ryo_executor::finish::population::Words / struct StoredWords / StoredValues / type BlockBytes / struct ColumnBlock<C> / type Block / type WorkerBlock / struct SharedBlock / enum Piece  -- the packed, sendable form of a table that leaves a file: the store's, private, reached through decision 4 (d); `CarriedBlock`, `CarriedSchemas` and `LocalSchemas` (a packed table's form and its shapes while it crosses workers) go with it; the read side of `Population` (many packed tables read as one, `matching_rows`, `full`) is decision 4 (d) too; which files contribute and when a population is released are application/project's, and `SharedWords` is symbols'
-# `ryo_language::domain::node_table` (NodeTable, NodeTableBuilder, 42 functions): fates on domain/tree/api.txt (Made 28 Nov).
+# `ryo_language::domain::node_table` (NodeTable, NodeTableBuilder, 42 functions): fates on domain/tree/api.txt.
 pub struct ryo_language::domain::facts::types::{FilledColumns, FilledColumn}  -- replaced by `WorkerWriter` as `TableFill`
 # Kept where they are (not this crate's): `ryo_executor::finish::inline_key::{Key, List, INLINE}` (a grouping key for
 # operators' maps), `ryo_executor::finish::FileBufs` and the thread-local `SPARE`/`SPARE_BUFS` (per-file buffers:

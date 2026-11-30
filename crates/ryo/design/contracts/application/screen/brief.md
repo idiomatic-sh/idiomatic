@@ -240,7 +240,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 6. PROFILE
    TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`,
       `ClausesService::new`, `WitnessRunService::new`: each `I: ryo_measure::instruments::interface::Instruments`
-      (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+      (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter
+         (`ryo_measure::InstrumentsOff` in the product and gate
       images)
    POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof`
       (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots`

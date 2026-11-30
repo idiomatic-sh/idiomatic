@@ -390,7 +390,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | The RowWriter contract | `row_writer contract cases` (row_writer/fixtures/contract.rs; run by `Written` here, its rows read back through `Written::read`, and by outbound/language's filler writer) | new |
    | No allocation per lookup | `columns_answer_a_static_slice` (tests/allocations.rs, alone in its process under `CountingAllocator`, over all 78) | new |
 
-6. PROFILE
+6. PROFILE (profiling.md, PATTERN.md section 9, the locked spec profiling-beads/4-relations.md)
    TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method
       answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match`
       arm, a shift or a static slice, so the call is a few instructions that inline into the caller (no point on a
@@ -495,6 +495,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
    | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
    | workspace rules `no-default-trait-methods` | (includes relations), `static-domain-interfaces`, `no-cell-copies` |
+   | the `domain` spec's rules on this crate | concept 0.2.0 (each concept has `interface.rs` with one trait named for its directory, `kind-suffix` 0.2.0, `interface-shape` 0.2.0, and `service.rs`, `service-shape` 0.2.0: impls, one unit `<Dir>Service`, no `pub fn` outside an impl); `row_writer` has `fixtures/contract.rs` and no service; `domain-dependencies`; `no-hex-folders`; `root-declares` (lib.rs only `mod` and `pub use`); `io-at-boundary`; `orphan-rust-files`; `no-default-trait-methods`; `no-runtime-fixtures`; `hollow-artifacts`; collection and item 0.1.1 (`catalog-lists-every-item`) |
    | `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures` | (tm-entries.md:391) |
    | profiling rules `instruments-composed-at-edge`, `no-local-timing`; `service-takes-instruments` holds with nothing to check | (tm-entries.md:679) |
 

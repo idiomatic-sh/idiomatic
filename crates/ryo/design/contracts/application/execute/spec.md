@@ -331,6 +331,11 @@ Feature: scan one file
 | `execute.carry.gather` (per carried step) | `ScanUseCaseImpl` | yes |
 | `execute.close` | `ScanUseCaseImpl`, once per worker | no |
 
+No engine code reads a clock. Build 139's clock keys (`ScanClocks`: `read_parse`, `screen`, `evaluate`, `bound_proofs`)
+are filled only by the injected run-counters adapter at this crate's points: default and gate builds compose
+`InstrumentsOff`, so they print 0 there; ryo-profile and the metered images carry real readings. `ScanClocks` is not on
+the listing.
+
 Places with deliberately no point: locating one row (per row), decoding a filled node cell (per cell), the file's line
 count (per element), and the five unit services (`ScanningService`, `CarryingService`, `CrossingOriginsService`,
 `CompletenessService`, `FileRelationsService`), which take no kit and are measured at the points around them. The point

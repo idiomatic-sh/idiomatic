@@ -89,3 +89,8 @@ rule stands?**
 | a mechanism that must not change, and the gain it carries | which review or pass found or changed something |
 | the reason a decision or rule stands, in one line | an old name, an earlier draft's shape, a superseded plan |
 | a test name, a source path and line a move reads | counts before/after a recount; dates; bead ids of drafting work |
+
+## SOURCE OF TRUTH FOR THE OLD CONTENT
+The global `--fix` also changed content, not only layout (relations' brief had "+ 48" turned into "- 48"). Read old content
+from git (`git -C /workspaces/ryo-poc-evidence/next show 18caa5154:build/ports/stage2/contracts/<path>`), never from the
+working copy of a page you have not rewritten yet.

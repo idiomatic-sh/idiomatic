@@ -119,11 +119,11 @@ so.
 
 | Fate | Rows |
 |---|---|
-| REVERT | 19 |
+| REVERT | 18 |
 | RELOCATE | 24 |
 | KEEP | 3 |
 | REMOVED | 1 |
-| SUPERSEDED | 1 |
+| SUPERSEDED | 2 |
 | **Total** | **48** |
 
 | # | crate | mechanism | build 139 (2a207464c) | draft | fate | what goes behind the contract |
@@ -145,7 +145,7 @@ so.
 | M15 | screen, execute | the screen's two passes and the fill between | two screens with the fill between: `FileSummary::excludes` (`X/check_session.rs:1175`), `packet.fill_numbered` (`:1223`), `Checks::exclude` (`:1286`) | one `screen` call per file, fills on demand (screen decision 4, screen/sheet.md:639) | REVERT | two calls with execute's fill between them: `screen_contents`, then the fill, then `screen_checks` (the use case keeps its order; the composition probe exercises both passes) |
 | M16 | screen, execute | how the screen reads a filled relation | copied into the screen's own buffer: `packet.columns(.., out)` into `WitnessTables`, node cells stripped of the file number, closed terms interned (`CS/pairs.rs:281-297`; `X/reader_run/packet.rs:355-392`) | `ScreenFile::facts` lends a `Copy` reader; "no column is copied out of the store" (screen/sheet.md:497-511; screen/api.txt:77) | REVERT | the screen's columns are copied, written by execute's per-file view into a store table with `TableWrite::column` (the cells end in the store, so NOCOPY holds) and lent to the screen as `Facts<Reader>` |
 | M17 | cross_file, operators | a node result seeded across requests | `exec.run_memo[i] = Some(table)` from the reuse memo (`F/session.rs:205-221`, `F/session/reuse.rs`) | not carried (project decision 9, project/sheet.md:784) | REVERT | carried: operators' `FileBuffers::seed(PlanNodeId, S::Table)` beside `rows`; cross_file's private memo calls it as `session.rs` does |
-| M18 | execute | the per-file phase clocks | always taken: `thread_cpu()` around prepare, read and parse, screen and evaluate (`X/check_session.rs:897`, `:911`, `:1001-1007`) | "filled only under the `bench-hooks` feature, zero otherwise" (execute/api.txt:80) | REVERT | `ScanClocks` filled in every build |
+| M18 | execute | the per-file phase clocks | always taken: `thread_cpu()` around prepare, read and parse, screen and evaluate (`X/check_session.rs:897`, `:911`, `:1001-1007`) | "filled only under the `bench-hooks` feature, zero otherwise" (execute/api.txt:80) | SUPERSEDED | no engine crate reads a clock, and no feature selects one: the default and gate builds pass `InstrumentsOff`, so the phase clocks are zero there; build 139's `ScanClocks` keys (`read_parse`, `screen`, `evaluate`) come only through the injected run-counters adapter (`InstrumentsRunCountersAdapter`) at execute's points, under build 139's names, real only in `ryo-profile` and the `*_metered` images (owner: "we noop them when we dont want to measure"; profiling.md 1.7, decision O9) |
 | M19 | lint, scheduler | what one call keeps for the next, and where | a `Live` session per linter in a thread-local map (`SDK/session/entry.rs:3-5`), the call run on the pool's owner thread to reach it (`on_owner`) | one lock taken at the start and end of a call, no thread-local, no owner thread; `on_owner` dropped (lint decision 4, lint/sheet.md:623; scheduler decision 1, scheduler/sheet.md:362) | REVERT | lint keeps its last `Programs`, `Screens` and glob matchers in a thread-local session reached on the owner thread, and the scheduler keeps `on_owner` (what the session holds is M27's smaller set) |
 | M20 | execute, store | answers that answer nothing | `Ok(Reported::default())` and the `EMPTY` slot marker (`CS/report_slots.rs:7`) | `RuleAnswer::Empty`, no table made (execute/api.txt:65) | RELOCATE | the same: nothing is made for an empty answer |
 | M21 | execute | the per-file fill, shared by the screen and the steps | one `Packet` per file, filled on first use through `Lazy` (`X/reader_run/packet.rs:31-46`; perf row 12) | "two ports, one cache behind them" (execute decision 4, execute/sheet.md:813) | RELOCATE | the same per-file cache behind `PlanInputs` and `ScreenFile` |

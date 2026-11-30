@@ -46,69 +46,69 @@
 # none: this crate offers no use case; its one port, `CachePort` below, is what lint holds  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `CacheUseCase` and the values it reaches]
 
 # PROFILING 29 Nov (profiling-beads): the crate's point type and the parts it injects
-pub enum ryo_cache::CachePoint  [new: PROFILING 29 Nov: src/outbound/cache/types.rs; every place this crate drives the kit]
-pub ryo_cache::CachePoint::Read  [new: cache.read]
-pub ryo_cache::CachePoint::ReadIo  [new: cache.read.io]
-pub ryo_cache::CachePoint::ReadDecode  [new: cache.read.decode]
-pub ryo_cache::CachePoint::Keep  [new: cache.keep]
-pub ryo_cache::CachePoint::KeepEncode  [new: cache.keep.encode]
-pub ryo_cache::CachePoint::KeepIo  [new: cache.keep.io]
-impl core::clone::Clone for ryo_cache::CachePoint  [new]
-impl core::marker::Copy for ryo_cache::CachePoint  [new]
-impl core::fmt::Debug for ryo_cache::CachePoint  [new]
-impl core::cmp::PartialEq for ryo_cache::CachePoint  [new]
-impl core::cmp::Eq for ryo_cache::CachePoint  [new]
-impl core::convert::From<ryo_cache::CachePoint> for ryo_measure::instruments::types::PointName  [new: the stable name above; the trait name is domain/measure's]
+pub enum ryo_cache::CachePoint
+pub ryo_cache::CachePoint::Read
+pub ryo_cache::CachePoint::ReadIo
+pub ryo_cache::CachePoint::ReadDecode
+pub ryo_cache::CachePoint::Keep
+pub ryo_cache::CachePoint::KeepEncode
+pub ryo_cache::CachePoint::KeepIo
+impl core::clone::Clone for ryo_cache::CachePoint
+impl core::marker::Copy for ryo_cache::CachePoint
+impl core::fmt::Debug for ryo_cache::CachePoint
+impl core::cmp::PartialEq for ryo_cache::CachePoint
+impl core::cmp::Eq for ryo_cache::CachePoint
+impl core::convert::From<ryo_cache::CachePoint> for ryo_measure::instruments::types::PointName
 
 # PORTS
-pub trait ryo_cache::outbound::cache::interface::CachePort: Send + Sync  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `pub trait ryo_cache::inbound::use_cases::cache::interface::CacheUseCase: Send + Sync`]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub trait ryo_cache::CachePort: Send + Sync`]  [changed: main `LintStorePort { keeps, stored }` and its `ReadStore` (8 methods) and `OldRowBatch` become one port of three calls over kept records, not the old engine's tables and words; the tip has no port (the executor's `Store` struct, 33 methods, 11 of them over the driver's own types)]  [changed: REVIEW 29 Nov: A2: its contract, the case table every adapter runs, sits beside it at src/inbound/use_cases/cache/fixtures/contract.rs (was src/outbound/cache/fixtures/contract.rs), so Tastemaker's use-case-methods reads it as a contract use case of three calls, as tm-violations V41 fixed corpus' path globs]
-pub fn ryo_cache::outbound::cache::interface::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `pub fn ryo_cache::inbound::use_cases::cache::interface::CacheUseCase::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>`]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub fn ryo_cache::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>`]  [changed: main `ReadStore::keep(&self, stored: Stored, kept: &KeptRows)`; tip `Store::publish(&mut self) -> Res<usize>`; K `publish(directory, build, store)`: the whole snapshot, once per lint call, atomic, on disk before the call returns; ADV: a snapshot whose encoding equals the file it was read from writes nothing (no temp file, no fsync, no rename: K compares checksums, `kept.rs:714`), so an unchanged rerun pays no write; `Kept` carries that checksum privately, so the adapter need not read the file again as K does]
-impl<C: ryo_cache::outbound::cache::interface::CachePort + ?Sized> ryo_cache::outbound::cache::interface::CachePort for std::boxed::Box<C>  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `impl<C: ryo_cache::inbound::use_cases::cache::interface::CacheUseCase + ?Sized> ryo_cache::inbound::use_cases::cache::interface::CacheUseCase for std::boxed::Box<C>`]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `impl<C: ryo_cache::CachePort + ?Sized> ryo_cache::CachePort for std::boxed::Box<C>`]  [new; ADV: forwards the three calls; `discard()` and `file(..)` return two opaque types, which no field or enum can name on stable Rust, so the SDK, whose `Cache` switch picks one at run time, hands lint `Box<dyn CachePort>` as `Ca` (crossed once per lint call); without it the SDK's assumed "private enum over discard and file" does not compile]  [changed: REVIEW 29 Nov: C5: the ADV reason is gone: lint holds `Arc<dyn ryo_lint::CachePort>` (lint api.txt:186) and its `factory::cache<C: CacheUseCase + 'static>` (lint api.txt:198) wraps `file(..)` or `discard()` in each arm of the SDK's `Cache` switch, so no edge needs the `Box`; the impl stays as listed (owner, 27 Nov: contracts are not dead code) for an edge that holds one adapter value before it wraps it, and `a_boxed_use_case_passes_the_contract` proves it; crossed once per lint call]
-pub fn ryo_cache::outbound::cache::interface::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>  [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint; was `pub fn ryo_cache::inbound::use_cases::cache::interface::CacheUseCase::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>`]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub fn ryo_cache::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>`]  [changed: main `stored(&self) -> Result<Arc<dyn ReadStore>, LintStoreError>`; tip `Store::directory(dir, readers) -> Res<Self>`; K `load(directory, build) -> Option<Store>`: the snapshot is a value; nothing kept, another build's store or a damaged one reads as empty, not as an error]
-pub fn ryo_cache::Kept::find(&self, &ryo_cache::KeptKey) -> ryo_cache::ScopeLookup<'_>  [changed: OWNER 28 Nov no Option: was `Kept::scope(&self, &KeptKey) -> Option<&KeptScope>`; K `store.scopes.iter().find(|(key, _)| *key == scope)`, a search of the most-recent list, not a map get; the two cases are named: the last run kept this scope, or it did not (a first run, another request, or evicted past the adapter's limit)]
-pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)  [changed: K `store.scopes.retain(..)` then `store.scopes.push((plan.scope, scope))`: the scope becomes the most recent; how many scopes a store holds is the adapter's (K: `SCOPES = 8`)]
-pub struct ryo_cache::Kept  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/records/kept/value.rs (+ value_test.rs, module file records/kept.rs), no longer under records/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/records/types/kept.rs, .../kept/value.rs, .../value_test.rs; changed: K's private `Store { scopes: Vec<(Key, Scope)> }`, opaque; Clone, Debug, Default; ADV: also holds, privately, the checksum of the file it was read from (none when nothing was read), which `keep` compares]
-pub struct ryo_cache::KeptKey(pub [u8; 16])  [changed: K `type Key = [u8; 16]`; the tip's `pub type Key = [u8; 32]`; ADV: derives Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash (it keys `KeptScope.files`, a `BTreeMap`, and lint's own per-rule memo)]
-impl core::clone::Clone for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4: the derives stated only in the ADV tag, as impl lines (stub-compile class 8); `KeptScope.files: BTreeMap<KeptKey, KeptRecord>` is filled and searched by them]
-impl core::marker::Copy for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4]
-impl core::cmp::PartialEq for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4]
-impl core::cmp::Eq for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4]
-impl core::cmp::PartialOrd for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4]
-impl core::cmp::Ord for ryo_cache::KeptKey  [changed: DATAFLOW 29 Nov: D4]
-pub struct ryo_cache::KeptRecord(pub Box<[u8]>)  [new: one record as the caller wrote it; K's `Answer` and `Scope` fields are written by the caller through `RecordWriter`]
-pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [changed: K `Scope { not_file_local, dependencies, files: BTreeMap<Key, Answer> }`: `whole` is the scope's own record (K's `not_file_local` and `dependencies`, plus the answers of the rules that read across files, replayed on a full scope hit: sheet 5b', part of the draft since review B6), `files` one record per file key]
-pub enum ryo_cache::ScopeLookup<'k>  [new: OWNER 28 Nov no Option: what `Kept::find` answers]
-pub enum ryo_cache::ScopeLookup::Found(&'k ryo_cache::KeptScope)  [new: OWNER 28 Nov no Option: the last run kept this scope; lint still re-observes its project files before it replays]
-pub enum ryo_cache::ScopeLookup::Missing  [new: OWNER 28 Nov no Option: no kept scope under this key; lint runs the request whole and puts the scope it makes]
-pub fn ryo_cache::KeyWriter::field(&mut self, ryo_cache::KeyField<'_>)  [changed: TM 28 Nov no-bare-integers: was `field(&mut self, &[u8])`; changed: K `fn field(hasher: &mut blake3::Hasher, bytes: &[u8])` (length, then bytes); the tip's `Digest` hasher fed through `impl Hash`]
-pub fn ryo_cache::KeyWriter::key(self) -> ryo_cache::KeptKey  [changed: K `hasher.finalize().as_bytes()[..16]`]
-pub fn ryo_cache::KeyWriter::new() -> ryo_cache::KeyWriter  [new]
-pub struct ryo_cache::KeyWriter  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/records/key_writer/value.rs (+ value_test.rs, module file records/key_writer.rs), no longer under records/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/records/types/key_writer.rs, .../key_writer/value.rs, .../value_test.rs; changed: K's `blake3::Hasher` plus `field`; the tip's `pub struct Digest(Vec<u8>)` and `pub fn key(value: impl Hash) -> Key`]
-pub fn ryo_cache::RecordReader::bytes(&mut self) -> Result<ryo_cache::RecordBytes<'r>, ryo_cache::RecordTruncated>  [changed: TM 28 Nov no-bare-integers: was `-> Result<&'r [u8], _>`; changed: OWNER 28 Nov no Option: was `-> Option<&'r [u8]>`; K's private `Reader::bytes`, whose `None` meant only "the record ends before this field" (`split_at_checked`); that is a failure of the read, so it is an error named for it]
-pub fn ryo_cache::RecordReader::new(&'r ryo_cache::KeptRecord) -> ryo_cache::RecordReader<'r>  [new]
-pub fn ryo_cache::RecordReader::number(&mut self) -> Result<ryo_cache::RecordNumber, ryo_cache::RecordTruncated>  [changed: TM 28 Nov no-bare-integers: was `-> Result<u64, _>`; changed: OWNER 28 Nov no Option: was `-> Option<u64>`; K's private `Reader::number`, whose `None` meant only "fewer than 8 bytes left"]
-pub struct ryo_cache::RecordReader<'r>  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/records/record_reader/value.rs (+ value_test.rs, module file records/record_reader.rs), no longer under records/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/records/types/record_reader.rs, .../record_reader/value.rs, .../value_test.rs; changed: K's private `struct Reader<'a>(&'a [u8])`; ADV: its, `RecordWriter`'s and `KeyWriter::field`'s methods are `#[inline]`: lint calls them per finding field and per key field from another crate, where a non-generic function is not inlined without it]
-pub struct ryo_cache::RecordTruncated  [new: OWNER 28 Nov no Option: a record ended before the field asked for (written by another shape of lint's records); Clone, Copy, Debug, PartialEq, Eq; lint reads the scope holding it as missing, as K's `load` reads a store it cannot decode as empty]
-pub fn ryo_cache::RecordWriter::bytes(&mut self, ryo_cache::RecordBytes<'_>)  [changed: TM 28 Nov no-bare-integers: was `bytes(&mut self, &[u8])`; changed: K's private `Writer::bytes`]
-pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter  [new]
-pub fn ryo_cache::RecordWriter::number(&mut self, ryo_cache::RecordNumber)  [changed: TM 28 Nov no-bare-integers: was `number(&mut self, u64)`; changed: K's private `Writer::number`]
-pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord  [new]
-pub struct ryo_cache::RecordWriter  [changed: DOMAIN 28 Nov nu-hex 0.4.0: the value sits at src/domain/records/record_writer/value.rs (+ value_test.rs, module file records/record_writer.rs), no longer under records/types/ (concept 0.2.0, PATTERN.md)]  [changed: TM 28 Nov no-inherent-impls, value-companions: a behaviour value: src/domain/records/types/record_writer.rs, .../record_writer/value.rs, .../value_test.rs; changed: K's private `struct Writer(Vec<u8>)`]
-pub struct ryo_cache::KeyField<'a>(pub &'a [u8])  [new: TM 28 Nov no-bare-integers: one field written into a key, was `&[u8]`]
-pub struct ryo_cache::RecordBytes<'a>(pub &'a [u8])  [new: TM 28 Nov no-bare-integers: a length-prefixed byte field of a record, was `&[u8]`]
-pub struct ryo_cache::RecordNumber(pub u64)  [new: TM 28 Nov no-bare-integers: a number field of a record, was `u64`]  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub enum ryo_cache::CacheError  [changed: main `LintStoreError` without `NothingRead` (a keep writes the whole snapshot it was given, so it can no longer copy words of a store it did not read)]
-pub enum ryo_cache::CacheError::Unreadable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `{ directory: String, reason: String }`; main]
-pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }  [changed: TM 28 Nov no-bare-text (errors: owner, no exemption): was `{ directory: String, reason: String }`; main]
-pub struct ryo_cache::CacheFailure(pub Box<str>)  [new: TM 28 Nov no-bare-text: the system's reason a cache directory could not be read or written]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_cache::CacheDirectory(pub Box<str>)  [changed: main's type kept, moved out of core]  [changed: REVIEW 29 Nov: A2: listed under USE CASES, was under FACTORIES: `CacheError::Unreadable` and `Unwritable` carry it; `CacheLocation` still holds it]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
+pub trait ryo_cache::outbound::cache::interface::CachePort: Send + Sync
+pub fn ryo_cache::outbound::cache::interface::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>
+impl<C: ryo_cache::outbound::cache::interface::CachePort + ?Sized> ryo_cache::outbound::cache::interface::CachePort for std::boxed::Box<C>
+pub fn ryo_cache::outbound::cache::interface::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>
+pub fn ryo_cache::Kept::find(&self, &ryo_cache::KeptKey) -> ryo_cache::ScopeLookup<'_>
+pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)
+pub struct ryo_cache::Kept
+pub struct ryo_cache::KeptKey(pub [u8; 16])
+impl core::clone::Clone for ryo_cache::KeptKey
+impl core::marker::Copy for ryo_cache::KeptKey
+impl core::cmp::PartialEq for ryo_cache::KeptKey
+impl core::cmp::Eq for ryo_cache::KeptKey
+impl core::cmp::PartialOrd for ryo_cache::KeptKey
+impl core::cmp::Ord for ryo_cache::KeptKey
+pub struct ryo_cache::KeptRecord(pub Box<[u8]>)
+pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }
+pub enum ryo_cache::ScopeLookup<'k>
+pub enum ryo_cache::ScopeLookup::Found(&'k ryo_cache::KeptScope)
+pub enum ryo_cache::ScopeLookup::Missing
+pub fn ryo_cache::KeyWriter::field(&mut self, ryo_cache::KeyField<'_>)
+pub fn ryo_cache::KeyWriter::key(self) -> ryo_cache::KeptKey
+pub fn ryo_cache::KeyWriter::new() -> ryo_cache::KeyWriter
+pub struct ryo_cache::KeyWriter
+pub fn ryo_cache::RecordReader::bytes(&mut self) -> Result<ryo_cache::RecordBytes<'r>, ryo_cache::RecordTruncated>
+pub fn ryo_cache::RecordReader::new(&'r ryo_cache::KeptRecord) -> ryo_cache::RecordReader<'r>
+pub fn ryo_cache::RecordReader::number(&mut self) -> Result<ryo_cache::RecordNumber, ryo_cache::RecordTruncated>
+pub struct ryo_cache::RecordReader<'r>
+pub struct ryo_cache::RecordTruncated
+pub fn ryo_cache::RecordWriter::bytes(&mut self, ryo_cache::RecordBytes<'_>)
+pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter
+pub fn ryo_cache::RecordWriter::number(&mut self, ryo_cache::RecordNumber)
+pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord
+pub struct ryo_cache::RecordWriter
+pub struct ryo_cache::KeyField<'a>(pub &'a [u8])
+pub struct ryo_cache::RecordBytes<'a>(pub &'a [u8])
+pub struct ryo_cache::RecordNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_cache::CacheError
+pub enum ryo_cache::CacheError::Unreadable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
+pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
+pub struct ryo_cache::CacheFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_cache::CacheDirectory(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
 # FACTORIES (not a contract)
-pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort  [changed: PROFILING 29 Nov: was `discard()`; the three calls still counted (outcome `Discards`), so a run shows it kept nothing]
-pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::interface::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort  [changed: PROFILING 29 Nov: the kit through the factory into `CacheFileAdapter::new` (service-takes-instruments); was `file(CacheLocation)`]
-pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort  [changed: PROFILING 29 Nov: was `memory()`; its `read` clones the kept value, its `keep` replaces it: `cache.read` and `cache.keep` points]
-pub struct ryo_cache::BuildIdentity(pub Box<str>)  [changed: main's type kept; what goes in it is sheet decision 2 (main: package name and version; tip: the executable's build id or the blake3 of the executable; K: version, executable size and modification time)]  [derives: Clone, Debug, PartialEq, Eq, Hash]  [changed: HANDOFF 29 Nov: trial FIX 2 sweep (trial-sweep.md P1): derives tagged]
-pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: ryo_cache::BuildIdentity }  [changed: main `lint_store::types::Store { directory, build }`, renamed: `Store` is outbound/store's word]
+pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::interface::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub struct ryo_cache::BuildIdentity(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: ryo_cache::BuildIdentity }
 
 # NO LONGER PUBLIC
 pub ryo_cache::CachePoint::Keeps  -- removed: FLAGS 29 Nov (F4: the point of the removed `keeps`)
@@ -116,9 +116,9 @@ pub enum ryo_cache::CacheKeeping  -- removed: FLAGS 29 Nov (F4: with `keeps`)
 pub enum ryo_cache::CacheKeeping::Keeps  -- removed: FLAGS 29 Nov (F4: with `keeps`)
 pub enum ryo_cache::CacheKeeping::Discards  -- removed: FLAGS 29 Nov (F4: with `keeps`)
 pub fn ryo_cache::outbound::cache::interface::CachePort::keeps(&self) -> ryo_cache::CacheKeeping  -- removed: FLAGS 29 Nov (F4: lint never asks; the kept-run adapter it is handed decides)
-pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::CachePort`]  [changed: TM 28 Nov factory-calls: was `ryo_cache::discard (flat)`; main]
-pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::CachePort`]  [changed: TM 28 Nov factory-calls: was `ryo_cache::file (flat)`; changed: main `factory::postcard(store: Store)`; K's one file `findings.bin` with a checksum, the build and the scopes; the tip's `Store::directory`]
-pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged [changed: PICKS 29 Nov (owner: "sure whatever those look fine"; PENDING.md pick 5, cache 14.8): the cache declares the one port and lint uses it directly, as the scheduler does; no use case, no forwarding adapter in lint]  [changed: SURFACE 28 Nov (bead .115): the port moves to its one user (lint declares `ryo_lint::CachePort`, PM rule: a port is declared by the crate that uses it); this crate offers the same calls as its use case, which lint's adapter calls; was `pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::CachePort`]  [changed: TM 28 Nov factory-calls: was `ryo_cache::memory (flat)`; changed: main `factory::memory()` unchanged in meaning; listed changed only because its return names the new port]
+pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
+pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
+pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::outbound::cache::interface::CachePort  -- PROFILING 29 Nov: replaced in place by the line that takes the kit (profiling-beads/14); was tagged
 # SURFACE 28 Nov (bead .115): private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Before 28 Nov (surface): items that left the public interface earlier.
 # On main (f4ae3bd802), core's lint_store has 21 public items (26 with variants); all leave core. Carried, renamed or
@@ -142,7 +142,7 @@ pub fn ryo_executor::check_session::replay::stored::Store::{prepare, probe, reus
 pub fn ryo_executor::check_session::replay::stored::Store::{open, directory, publish, request_inputs, bind_work, offer, truncate_work, bind_version, inventory, contract_file, lookup, lookup_in, lookup_for, packet, put, record, group, changed_record, same_frontier, program_inputs, remember_program_inputs, environment_proof}  -- the other 22: `read`/`keep` and private adapter work
 pub type ryo_executor::check_session::replay::stored::Key = [u8; 32]  -- `KeptKey`
 pub fn ryo_executor::check_session::replay::stored::key(value: impl Hash) -> Key  -- `KeyWriter`
-pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- SYS 28 Nov (corpus decision 3, settled once): only `Stamp` goes to outbound/corpus; the content digest is this crate's (`KeyWriter`, made once per file version, only for a file whose stamp moved); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here with the whole-session store (decision 1) [changed: REVIEW 29 Nov: I1: "only for a file whose stamp moved" is a stamp shortcut, which the findings-only store (mechanisms.md M26, KEEP) does not have: a keeping run feeds every listed file's bytes to `KeyWriter` for its key, as K does (`kept.rs:384-397`; section 11, FACT 29 Nov), and no corpus read hashes (M30)]
+pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- SYS 28 Nov (corpus decision 3, settled once): only `Stamp` goes to outbound/corpus; the content digest is this crate's (`KeyWriter`, made once per file version, only for a file whose stamp moved); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here with the whole-session store (decision 1)
 pub struct ryo_executor::check_session::replay::stored::request_answers::{Record, Packet, Schema, PackedRow, Rows} / enum PackedValue / fn pack_rows, unpack_rows  -- a request's packed answer rows: what a record says is lint's
 pub fn ryo_executor::check_session::stored_block::{encode, pack_column, restore} / enum Column, Word, WordId / struct Header  -- frontier column blocks: never kept (application/project decision 3)
 pub struct ryo_executor::check_session::replay::stored::shards::{Shards, Packets, Records, MappedRecord}  -- the adapter's private file form

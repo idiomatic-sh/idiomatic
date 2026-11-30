@@ -132,7 +132,8 @@ change, not the bar); 7 generic ports, form B; 8 the four unfilled report counts
    src/outbound/budget/          factory.rs adapters.rs adapters/resident_memory.rs adapters/resident_memory/adapter.rs
    tests/allocation.rs tests/bdd.rs tests/points.rs tests/measurement.rs tests/fixtures/operators/<30 operators>/{expected.rs,input.ryoql}
    benches/performance.rs benches/performance/lint/bench.rs
-   ```text
+   ```
+
    Module files `<dir>.rs` hold only `mod` lines.
 
 2. MOVE THE CODE (moves.tsv, 270 rows)
@@ -229,6 +230,7 @@ change, not the bar); 7 generic ports, form B; 8 the four unfilled report counts
    | F4 `CachePort::keeps()` / `CacheKeeping` branch | `KeptRunPort` with `off()` (no key made, no read) and `cached(C)`; lint calls both methods on every call |
    | F6 the cross-file budget closure in `CrossFileRun` | `budget::factory::resident_memory(M)` as project's `RuleBudget` (rows); `UnboundedBudget` (lint) |
    | F7 the whole-call memo (`completed_calls`) | not built (decision 3); if it returns it is an injected `CallMemoPort`, never conditioned on `Corpus::Given` |
+
    Swappable parts it takes instead: path selection (`PathGlobsPort`), the kept run, the session report, the load, the
    scan, receive and cross-file use cases, the refusal call, the scheduler (and the owner-thread session through it).
 

@@ -427,18 +427,18 @@ idiomatic-sh-ryo-store/
 
 | # | Check | How you verify it for this crate | Builder or Integrator |
 |---|---|---|---|
-| A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:58 USE CASES, :93 PORTS, :164 FACTORIES, :171 NO LONGER PUBLIC | Builder |
+| A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:41 USE CASES, :76 PORTS, :147 FACTORIES, :154 NO LONGER PUBLIC | Builder |
 | A2 | each use case one trait named like its directory; nothing else public but reachable types | no use case of its own; USE CASES holds only `StorePoint` (N50's point type); PORTS is the table contract it implements | Builder |
-| A3 | each port declared by the crate that uses it | declares no port but `ColumnPool`; implements `ryo_table`'s (api.txt:7-11) | Builder |
+| A3 | each port declared by the crate that uses it | declares no port but `ColumnPool`; implements `ryo_table`'s (api.txt header) | Builder |
 | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-| A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:171-: each private item with its reason | Builder |
+| A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:154-: each private item with its reason | Builder |
 | A6 | one factory per adapter; only edges call factories | one factory, `Stores::new`; only the two edges call it | Builder |
 | A7 | built public API equals api.txt line for line | item 9 BUILDER: `cargo public-api ... -sss` through `checks/listing-diff.py ryo_store` prints nothing | Builder |
 | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
 | B2 | no bare primitives in public signatures or fields | `python3 C/checks/check-plain.py C` prints nothing for outbound/store | Builder |
 | B3 | one definition per concept; every type in exactly one listing | `python3 C/checks/check-types.py C` prints nothing for outbound/store | Builder |
 | B4 | every enum lists its variants, every struct its fields | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-| B5 | no layout word in a signature | the slices are the table listing's trait signatures (api.txt:12-18) | Builder |
+| B5 | no layout word in a signature | the slices are the table listing's trait signatures (api.txt header) | Builder |
 | C1 | long-lived dependencies injected once, through `new` | `Stores::new(P, I)` once; `Stores` injected at scan's, cross_file's and operators' `new` | Builder |
 | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for outbound/store | Builder |
 | C3 | methods take only what they act on, plus lent dictionary and writers | each call takes the table, shape or packed block it acts on (api.txt PORTS) | Builder |
@@ -476,7 +476,7 @@ idiomatic-sh-ryo-store/
 | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
 | L1 | no language concept outside languages/ | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
 | L2 | no linter or benchmark rule concept | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
-| L3 | every relation, kind and word is declared by a language | no relation, kind or word named (api.txt:52-53); `python3 C/checks/leaks.py C` prints nothing | Builder |
+| L3 | every relation, kind and word is declared by a language | no relation, kind or word named (api.txt header); `python3 C/checks/leaks.py C` prints nothing | Builder |
 | L4 | benchmark packs live only under tools/ and languages/*/benchmarks/ | `python3 C/checks/leaks.py C` prints nothing for outbound/store | Builder |
 | M1 | a new family of semantic relations needs no contract change | a new relation family is a new table of the same contract | Builder |
 | M2 | nothing assumes a relation is filled by the parser | it holds cells, not where they come from | Builder |
