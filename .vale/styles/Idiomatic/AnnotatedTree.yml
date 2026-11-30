@@ -1,0 +1,7 @@
+extends: existence
+message: "Unannotated tree entry: every file and folder in a tree needs a `# what and why` comment after it."
+level: error
+scope: raw
+nonword: true
+raw:
+  - '(?m)^[│ \t\x{00a0}]*[├└]── [^\n#]*$'
