@@ -54,15 +54,15 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
-| S1 | compiles clean | 0 errors, 0 warnings; clippy clean | item 9 BUILDER lines 1 and 5 | Builder |
-| S2 | interface | the built listing equals api.txt (102 lines) | item 9 BUILDER line 2 | Builder |
-| S3 | tests exist and pass | of the 30 tests in tests.tsv, the 29 of tests.tsv whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | item 9 BUILDER lines 3 and 4; INTEGRATOR line 2 | Builder (stub run), Integrator (full run) |
-| S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | item 9 BUILDER line 6 | Builder |
-| S5 | `Screens` is Send + Sync, words not kept | the screens grep prints nothing | item 9 BUILDER line 7 | Builder |
+| S1 | compiles clean | 0 errors, 0 warnings; clippy clean | B1, B5 | Builder |
+| S2 | interface | the built listing equals api.txt (102 lines) | B2 | Builder |
+| S3 | tests exist and pass | of the 30 tests in tests.tsv, the 29 of tests.tsv whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
+| S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | B6 | Builder |
+| S5 | `Screens` is Send + Sync, words not kept | the screens grep prints nothing | B7 | Builder |
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
 | S7 | findings and parity identical to build 139 | parity 412/413 on three benches and 411/413 on dagster; cases 12,770, 2,644, 1,015, Tastemaker 294; 12 of 12 workloads equal | `landing-gate.sh`, `three-scores.py`, `short-check.sh` | Integrator |
 | S8 | pairs asked equal to build 139 | row 19 199,111; row 35 Django 111,944; row 28 hono 4,196 | `landing-gate.sh` step 4 | Integrator |
-| S9 | imports and Tastemaker (need real crates and the tree-built tm, domain/operators/trial.md:885) | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | item 9 INTEGRATOR lines 1 and 3 | Integrator |
+| S9 | imports and Tastemaker (need real crates and the tree-built tm, domain/operators/trial.md:885) | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | I1, I3 | Integrator |
 | S10 | G1 instructions, this crate | +0.2% or less against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, row `CRATE ryo_screen` | Integrator |
 | S11 | G1 instructions, program total | +0.2% or less on the same five (gate-nocopy.md:13, :77-78) | the same run, row `TOTAL` | Integrator |
 | S12 | G3 allocator calls | no workload above build 139 +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator |
@@ -72,8 +72,8 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | S16 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, floor from the build 139 noise-floor table (never a flat +0.5%); an expected improvement that does not show is OWED (gate-outcome.md:41-53) | the window | Integrator |
 | S17 | per-step landing gate | each line of item 6 LANDING GATE holds | `price-root-split.py` at the points | Integrator |
 | S18 | expected improvement | none of its own: gate-outcome.md:441 names no screen item; row 13 (one prepared set shared by every worker) is a later perf iteration | - | Integrator |
-| S19 | crate bench | prints the three growth measures for every bench | item 9 INTEGRATOR, `cargo bench` | Integrator (after bead .25 joins) |
-| S20 | crate profile | by-crate.json written; no `MISSING` line | item 9 INTEGRATOR, `benchmark-collector` and `profiling.py outputs` | Integrator (after bead .25 joins) |
+| S19 | crate bench | prints the three growth measures for every bench | I8 | Integrator (after bead .25 joins) |
+| S20 | crate profile | by-crate.json written; no `MISSING` line | I9, I10 | Integrator (after bead .25 joins) |
 
 ## 3. Steps
 
@@ -313,16 +313,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
       (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments,
          CountingAllocator)
-   DONE WHEN: (Integrator, after benchmarks (bead .25) joins; the same three lines are in item 9 INTEGRATOR)
-      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile
-         exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         application/screen && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_screen-profile --crate ryo_screen
-         prints nothing
+   DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
 
@@ -352,11 +343,11 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    |---|---|---|---|
    | the crate's `benches/performance.rs` (divan) | `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks` grow linearly; Asymptote `performance/screen` lock entries | `cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3`: exits 0, three growth measures per bench | Integrator |
    | linter parity (12,770 of 13,167; 2,644 of 2,687; 1,015 of 1,015) | the screen changes no finding | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/screen-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md item 7): prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (once benchmarks joins) |
-   | landing gate (pairs, parity, findings) | pairs asked equal to build 139 (rows 19, 35, 28) | the landing-gate line of item 9: "step 4 exit 0", pair counts equal | Integrator |
+   | landing gate (pairs, parity, findings) | pairs asked equal to build 139 (rows 19, 35, 28) | check I4: "step 4 exit 0", pair counts equal | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)`: every step PASS, exit 0 | Integrator |
    | bar-table window (window-nine) | ten-worker wall cells held at build 139 | `bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-screen "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/screen-landing-images@$(git rev-parse HEAD)"`: each cell at build 139 or better beyond its noise floor | Integrator |
-   | price line by crate | G1: ryo_screen, the total, the per-step points' landing gate | the PRICE_BY_CRATE loop of item 9: within +0.2% | Integrator |
-   | allocator calls | G3 | the price-malloc-calls loop of item 9: within +0.5% | Integrator |
+   | price line by crate | G1: ryo_screen, the total, the per-step points' landing gate | check I5: within +0.2% | Integrator |
+   | allocator calls | G3 | check I6: within +0.5% | Integrator |
    | allocation tests | per-file allocations constant at N and 4N; fact cells read in place; crossings equal the cells read | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --test allocations --test crossings`: passes | Builder (where no stub is reached), Integrator |
 
    The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) run the screen end to end through the SDK and name nothing
@@ -403,7 +394,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | D2 | files are concept dir + primitive | `python3 C/checks/check-files.py C`; your tree equals item 1 | Builder |
 | D3 | one trait per concept in interface.rs, impl in service.rs | sheet 5x, 5t | Builder |
 | D4 | no file over 400 lines; no catch-all names | `find src -name '*.rs' -exec wc -l {} +`; Tastemaker | Builder, Integrator (tm check) |
-| D5 | imports only allowed; IMPORTS = MAY IMPORT | the `cargo tree` line of item 9; `check-graph.py` | Integrator |
+| D5 | imports only allowed; IMPORTS = MAY IMPORT | check I1; `check-graph.py` | Integrator |
 | E1 | no open tm-violations row | V3, V17, V33, V52, V58, V79 FIXED | Builder |
 | E2 | crate-screen and its spec entry at the new path | tm-entries.md:89-93 (allowlist with measure) | Builder |
 | E3 | rules with old paths re-pointed | no rule hard-codes an old executor path for this crate | Builder |
@@ -419,7 +410,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
 | I2 | moves.tsv covers every file | `coverage.py`; 108 rows accounted for in item 2 | Builder |
 | I3 | tests.tsv carries every old test | rows 2-8 carry the 7 old tests; contract cases rows 24, 29-31 | Builder |
-| I4 | every DONE WHEN command runs as written | item 9: values, not prose; a result after each | Builder |
+| I4 | every DONE WHEN command runs as written | section 5: every row has a command and a Passes when | Builder |
 | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
 | J2 | no trait without a fate | `check-ledger.py` | Builder |
@@ -447,7 +438,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | N9 | latency distribution | clock rows carry `p50_ns p90_ns p99_ns max_ns` | Integrator |
 | N10 | thread utilisation | n/a: no workers of its own | - |
 | N11 | start-up by crate | `P12-startup-ir` lists ryo_screen | Integrator |
-| N12 | instructions, G1 +0.2%, PRICE_BY_CRATE command | the PRICE_BY_CRATE loop of item 9 | Integrator |
+| N12 | instructions, G1 +0.2%, PRICE_BY_CRATE command | check I5 | Integrator |
 | N13 | inclusive instructions and calls | `P14-inclusive`; counts rows carry `calls` | Integrator |
 | N14 | cache misses | `P15-cache-misses` | Integrator |
 | N15 | branch mispredictions | `P16-branch-misses` | Integrator |
@@ -455,7 +446,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | N17 | peak RSS | `P18-peak-rss` | Integrator |
 | N18 | peak heap | `P19-peak-heap`; G2 | Integrator |
 | N19 | heap at peak by crate | `P20-heap-at-peak` | Integrator |
-| N20 | allocator calls, G3 | `P21-alloc-calls`; allocations rows carry `allocs`; the malloc loop of item 9 | Integrator |
+| N20 | allocator calls, G3 | `P21-alloc-calls`; allocations rows carry `allocs`; check I6 | Integrator |
 | N21 | allocated bytes | `P22-alloc-bytes`; rows carry `alloc_bytes` | Integrator |
 | N22 | allocations independent of N | `screen_allocations_independent_of_n` (row 28) passes | Builder, Integrator |
 | N23 | cell crossings | `screen_crossings_equal_the_cells_read` (row 13) passes: `owned_cell` 0, reads in place | Builder, Integrator |
@@ -488,7 +479,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | N50 | `ScreenPoint` and its From (private); no `PointName(` outside types.rs | api.txt NO LONGER PUBLIC; `git grep -n 'PointName(' -- src` only in types.rs | Builder |
 | N51 | no point in a per-element or per-token loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
 | N52 | swappable parts injected | `Price`, `Clauses`, `WitnessRun` through `new` | Builder |
-| N53 | only edges pick the tools | the DONE WHEN grep for `pair-diagnostics`, `VEC_` .. `Meter` prints nothing; `profiling.py static` | Builder |
+| N53 | only edges pick the tools | check B6 for `pair-diagnostics`, `VEC_` .. `Meter` prints nothing; `profiling.py static` | Builder |
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1, G4 and G5 at the gate | Integrator |
 | N55 | per-step points have a landing gate | LANDING GATE lines of item 6; `profiling.py static` | Builder (static), Integrator (run) |
 | N56 | brief has its PROFILE item | item 6; `profiling.py static application/screen` prints nothing | Builder |
@@ -499,62 +490,66 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_screen \
-         /tmp/ryo_screen.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths,
-         whitespace and notations)
-      cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; awk -F'\t' \
-         'NR > 2 && $4 ~ /^crates\// {print $3}' \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/screen/tests.tsv | sort -u | while \
-         read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done
-         prints nothing (the 29 tests of tests.tsv whose destination is in this crate)
-      cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings   exits 0
-      git grep -n -E \
-         'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' -- \
-         crates/ryo/crates/application/idiomatic-sh-ryo-screen
-         prints nothing
-      git grep -n -E 'RefCell|Rc<|Mutex|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' -- \
-         crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/screening/screens
-         prints nothing (Screens is Send + Sync and keeps no words of its own)
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         application/screen
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours: they need real crates, tm or images):
-      cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none | sort -u
-         lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo
-      cargo test -p idiomatic-sh-ryo-screen --features fixtures   passes, no test ignored
-      (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-screen)   exits 0 with the tree-built tm
-      bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
-         /workspaces/idiomatic-target/screen-landing-images && bash \
-         /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse \
-         --show-toplevel) /workspaces/idiomatic-target/screen-landing-images
-         prints "step 4 exit 0", and its pair counts equal build 139's (row 19 199,111; row 35 Django 111,944; row 28
-         hono 4,196)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py \
-         "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
-         prints the ryo_screen row no more than +0.2% against build 139 for each project and no BREACH line
-         (gate-nocopy.md G1)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py \
-         "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"; done
-         prints MALLOC no more than +0.5% on each and no BREACH line (gate-nocopy.md G3)
-      bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)
-         prints PASS for every step and exits 0 (the twelve workloads equal build 139's)
-      cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile
-         exits 0 and writes /tmp/ryo_screen-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_screen-profile --crate ryo_screen
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | the 29 tests of tests.tsv whose destination is in this crate exist | see B4 below | prints nothing |
+| B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings` | exits 0 |
+| B6 | no diagnostics feature, switch, clock or meter is left | see B6 below | prints nothing |
+| B7 | `Screens` is Send + Sync and keeps no words of its own | see B7 below | prints nothing |
+| B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static application/screen` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && \
+  python3 $C/checks/listing-diff.py ryo_screen /tmp/ryo_screen.api
+# B4: every tests.tsv test whose destination is in this crate is in the built test list.
+cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; \
+  awk -F'\t' 'NR > 2 && $4 ~ /^crates\// {print $3}' $C/application/screen/tests.tsv | sort -u \
+  | while read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done
+# B6: build 139's diagnostics feature, switches, clocks and meters stay behind.
+git grep -n -E 'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' \
+  -- crates/ryo/crates/application/idiomatic-sh-ryo-screen
+# B7: no interior mutability, cell copy, bit mask, old tree type or run dictionary in Screens.
+git grep -n -E 'RefCell|Rc<|Mutex|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' \
+  -- crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/screening/screens
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the crate imports exactly MAY IMPORT | `cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none \| sort -u` | lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo |
+| I2 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-screen --features fixtures` | passes, no test ignored |
+| I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-screen)` | exits 0 with the tree-built tm |
+| I4 | findings, parity and pairs asked equal build 139 | see I4 below | prints "step 4 exit 0", and its pair counts equal build 139's (row 19 199,111; row 35 Django 111,944; row 28 hono 4,196) |
+| I5 | instructions within +0.2% of build 139 (gate G1) | see I5 below | prints the ryo_screen row no more than +0.2% against build 139 for each project and no BREACH line |
+| I6 | allocator calls within +0.5% of build 139 (gate G3) | see I6 below | prints MALLOC no more than +0.5% on each and no BREACH line |
+| I7 | the twelve workloads equal build 139's | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | prints PASS for every step and exits 0 |
+| I8 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I9 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile` | exits 0 and writes /tmp/ryo_screen-profile/by-crate.json |
+| I10 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen` | prints nothing |
+
+```bash
+# I4: build the landing images, then run the landing gate against build 139.
+bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEAD) \
+  /workspaces/idiomatic-target/screen-landing-images && \
+  bash /workspaces/ryo-poc-evidence/next/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) \
+  $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/screen-landing-images
+# I5: instruction counts by crate on each gate workload, compared with build 139 (gate-nocopy.md G1).
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+done
+# I6: allocator calls on each gate workload, compared with build 139 (gate-nocopy.md G3).
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+done
+```
 
 ## 6. If the work order is wrong
 
