@@ -55,7 +55,7 @@ tests (`measure_corpus`, the Ruff bench's two `succeeds`) are fixed before the b
 Your Ryo dependency is the SDK's generated stub (BUILD.md step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
-2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. Stubs have no `fixtures` feature.
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py C <out>`. Stubs have no `fixtures` feature.
 
 | Dependency kind | Crates |
 |---|---|
@@ -461,8 +461,8 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
          measures for each bench
       benchmark-collector profile crate:benchmark --by-crate --observers all --out /tmp/benchmark-profile   exits 0 and
          writes /tmp/benchmark-profile/by-crate.json
-      python3 C/checks/profiling.py static benchmarks && \
-         python3 C/checks/profiling.py outputs /tmp/benchmark-profile --crate benchmark   prints nothing
+      python3 $C/checks/profiling.py static benchmarks && \
+         python3 $C/checks/profiling.py outputs /tmp/benchmark-profile --crate benchmark   prints nothing
       bash crates/tastemaker/benchmarks/project/live/images.sh "$(git rev-parse HEAD)" \
          /workspaces/idiomatic-target/metered-images vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered \
          exits 0 and writes the six binaries of one cargo build with no feature
@@ -473,11 +473,11 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
             -e 'InstrumentsRunCountersAdapter|InstrumentsOnAdapter' \
          prints 0 (G4, G5; the same over vec_metered prints more than 0)
       benchmark-collector profile image:vec_metered fastapi --by-crate --observers native --out /tmp/vec-metered && \
-         python3 C/checks/profiling.py outputs /tmp/vec-metered   exits 0, writes /tmp/vec-metered/meter.txt (the SDK's
+         python3 $C/checks/profiling.py outputs /tmp/vec-metered   exits 0, writes /tmp/vec-metered/meter.txt (the SDK's
          `sdk.linter.*` rows and the engine crates' points) and prints nothing
       benchmark-collector profile image:vec fastapi --by-crate \
          --observers native,samples,heap,instructions,cachesim,counters,io --out /tmp/vec-profile && \
-         python3 C/checks/profiling.py outputs /tmp/vec-profile   exits 0 and prints nothing (every library on the lint
+         python3 $C/checks/profiling.py outputs /tmp/vec-profile   exits 0 and prints nothing (every library on the lint
          path in every per-crate kind)
       benchmark-collector build-profile --out /tmp/build-profile   exits 0 and writes P39-binary-bytes and P40-compile-s
          for every crate
@@ -513,8 +513,8 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
    | nf139 (measured) | `source $E/build/ports/gate-paths.sh; R=$REFERENCE_IMAGES@$REFERENCE_REVISION; W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c $PRICE_CPUS"; bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py nf139 b139=$R self=$R"` | done, gate-outcome.md:279-423 |
    | replay-image floors (before the gate) | the same `gate-window.py` nf139 form over build 139's replay image against itself | Integrator (gate .27) |
    | every bar cell | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` (exit 1: a cell FAILs; exit 2: no verdict, re-run the window) | Integrator (gate .27) |
-   | G1, row 57 | `PRICE_COMPARE_TAG=<tag> python3 $E/build/one-engine/scripts/price-line-run.py <rev> <images> cg fastapi dagster hono ripgrep root`, then `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 $E/build/one-engine/scripts/price-root-split.py <tag>` | Integrator |
-   | G3 | `python3 $E/build/one-engine/scripts/price-malloc-calls.py <tag> <project>` | Integrator |
+   | G1, row 57 | `PRICE_COMPARE_TAG=<tag> python3 $S/price-line-run.py <rev> <images> cg fastapi dagster hono ripgrep root`, then `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 $S/price-root-split.py <tag>` | Integrator |
+   | G3 | `python3 $S/price-malloc-calls.py <tag> <project>` | Integrator |
    | G4, G5 | the `nm` line of section 5 | Integrator |
 
    (`$E` = $EVIDENCE.)
@@ -675,95 +675,114 @@ N49, N50, N55, N57).
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check --manifest-path tools/Cargo.toml --workspace --all-targets --all-features \
-         --offline \
-         exits 0 with no warning (the tools' SDK dependency is the SDK's stub)
-      (cd /workspaces/ryo-reference-images/2a207464c && sha256sum -c SHA256SUMS)   prints OK for tm, vec, vec_ts and
-         vec_rust
-      cargo test --manifest-path tools/Cargo.toml --workspace --no-fail-fast   every test that reaches no stub body
-         passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP
-      git grep -nE '\bryo_[a-z_]+::' -- tools/benchmark tools/benchmark_contracts tools/profile_tools \
-         crates/ryo/benchmarks \
-         'crates/ryo/crates/languages/*/benchmarks/linters' \
-         | grep -vE '\bryo_(css|go|html|json|markdown|python|rust|toml|typescript|lint_images|measure|profile)::' \
-         prints nothing (the SDK is `ryo::`)
-      git grep -nE -e 'idiomatic-sh-ryo-(executor|values|core|execution|execution-domain|query-language|matching)"' \
-         -e 'idiomatic-sh-ryo-(table|tree|symbols|relations|operators|ryoql|plan|programs|execute|project|screen)"' \
-         -e 'idiomatic-sh-ryo-(cross_file|language|store|cache|corpus|scheduler|lint|validate)"' \
-         -- 'tools/*/Cargo.toml' crates/ryo/benchmarks/lint_images/Cargo.toml \
-         'crates/ryo/crates/languages/*/benchmarks/linters/*/Cargo.toml'   prints nothing
-      git grep -nE 'heap-profile|bench-hooks|required-features|RYO_INSTRUMENTS' -- 'tools/*/Cargo.toml' \
-         tools/benchmark/src crates/ryo/benchmarks/lint_images \
-         'crates/ryo/crates/languages/*/benchmarks/linters/*/Cargo.toml'   prints nothing
-      python3 C/checks/profiling.py static benchmarks   prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test --manifest-path tools/Cargo.toml --workspace   passes every tools/ row of tests.tsv by name (412 rows:
-         the harness, benchmark_contracts, profile_tools, the validate oracle, the replay's 22 tests), measure_corpus
-         included
-      cargo test --manifest-path crates/ryo/benchmarks/lint_images/Cargo.toml   passes image_sources and the three
-         process_contract tests
-      cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-python-ruff-benchmark \
-         -p idiomatic-sh-ryo-rust-clippy-benchmark -p idiomatic-sh-ryo-typescript-oxlint-benchmark --benches --tests \
-         passes the 18 linter-bench rows of tests.tsv, both Ruff `succeeds` included
-      cd crates/ryo && benchmark-collector bench crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff && \
-         benchmark-collector bench crates/languages/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint && \
-         benchmark-collector bench crates/languages/idiomatic-sh-ryo-rust/benchmarks/linters/clippy   each exits 0 with
-         the same PASS, FAIL and DEFERRED counts in its summary.json as build 139's run
-      env ONE_PATH_IMAGES=<images> TIP_TREE=<tree> \
-         TIP_PYTHON_PACK=<tree>/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff \
-         python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev> \
-         prints SCORES ruff 12770 of 13167 | oxlint 2644 of 2687 | clippy 1015 of 1015
-      bash $EVIDENCE/build/ports/short-check.sh <rev> --images <images>   exits 0 with every step PASS (12 workloads,
-         identity receipts)
-      bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD <tree> <images>   steps 1-5 PASS, the identity receipts
-         equal through the SDK replay
-      for r in 1 2 3; do bash $EVIDENCE/build/codex/lane.sh window \
-         bash $EVIDENCE/build/tm-int/scripts/window-nine.sh gate<rev>r$r \
-         "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done \
-         after nf139: every cell at build 139 or better beyond its noise floor
-      bash -c "source $EVIDENCE/build/ports/gate-paths.sh && bash $EVIDENCE/build/ports/wait-timing-window.sh gate && \
-         flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c \$PRICE_CPUS \
-         python3 -IB $EVIDENCE/build/tm-int/scripts/gate-window.py gate<rev> \
-         b139=\$REFERENCE_IMAGES@\$REFERENCE_REVISION new=<images>@<rev>" && \
-         python3 -IB $EVIDENCE/build/tm-int/scripts/gate-compare.py gate<rev> \
-         exits 0 (exit 1: a cell FAILs; exit 2: no verdict, re-run the window); run by the gate, bead .27
-      for p in fastapi dagster hono ripgrep root; do \
-         python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p \
-         || echo "BREACH $p"; done   prints MALLOC lines within +0.5% and no BREACH line
-      cargo bench -p idiomatic-sh-benchmark --bench performance -- --sample-count 3   exits 0 and prints the three growth
-         measures for each bench
-      benchmark-collector profile crate:benchmark --by-crate --observers all --out /tmp/benchmark-profile   exits 0 and
-         writes /tmp/benchmark-profile/by-crate.json
-      python3 C/checks/profiling.py outputs /tmp/benchmark-profile --crate benchmark   prints nothing
-      bash crates/tastemaker/benchmarks/project/live/images.sh "$(git rev-parse HEAD)" \
-         /workspaces/idiomatic-target/metered-images vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered \
-         exits 0 and writes the six binaries of one cargo build with no feature
-      nm --defined-only /workspaces/idiomatic-target/metered-images/vec \
-         /workspaces/idiomatic-target/metered-images/vec_ts /workspaces/idiomatic-target/metered-images/vec_rust \
-         target/release/ryo \
-         | grep -cE -e 'Crossings|CountingStore|CountingAllocator|RecordingInstruments|profile_tools|ryo_profile' \
-            -e 'InstrumentsRunCountersAdapter|InstrumentsOnAdapter' \
-         prints 0 (G4, G5; the same over vec_metered prints more than 0)
-      benchmark-collector profile image:vec_metered fastapi --by-crate --observers native --out /tmp/vec-metered && \
-         python3 C/checks/profiling.py outputs /tmp/vec-metered   exits 0, writes /tmp/vec-metered/meter.txt and prints
-         nothing
-      benchmark-collector profile image:vec fastapi --by-crate \
-         --observers native,samples,heap,instructions,cachesim,counters,io --out /tmp/vec-profile && \
-         python3 C/checks/profiling.py outputs /tmp/vec-profile   exits 0 and prints nothing
-      benchmark-collector build-profile --out /tmp/build-profile   exits 0 and writes P39-binary-bytes and P40-compile-s
-         for every crate
-      cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-profile-tools   passes
-         instruction_totals_keep_the_completed_build, by_crate_lists_every_crate and
-         metered_images_build_and_print_meter_rows
-      bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl \
-         2>&1 >/dev/null \
-         | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'"   prints one line, and the same run of the plain
-         `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks` line
-      for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps \
-         | jq -r '.packages[] | select(.manifest_path | test("/crates/edges/|/benchmarks/") | not) | .name'); do \
-         cargo tree --manifest-path crates/ryo/Cargo.toml -p $p -e normal,dev | grep -c idiomatic-sh-profile-tools; \
-         done | sort -u   prints 0 (instruments-composed-at-edge)
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the tools' workspace compiles with every warning as an error (its SDK dependency is the SDK's stub) | see B1 below | exits 0 with no warning |
+| B2 | build 139's reference images are the pinned ones | `(cd /workspaces/ryo-reference-images/2a207464c && sha256sum -c SHA256SUMS)` | prints OK for tm, vec, vec_ts and vec_rust |
+| B3 | every test that reaches no stub body passes | `cargo test --manifest-path tools/Cargo.toml --workspace --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B4 | no benchmark names a Ryo crate but the SDK (`ryo::`), the languages, measure and profile | see B4 below | prints nothing |
+| B5 | no benchmark manifest lists an engine crate | see B5 below | prints nothing |
+| B6 | no feature or environment switch picks a tool | see B6 below | prints nothing |
+| B7 | the PROFILE item agrees with the pages | `python3 $C/checks/profiling.py static benchmarks` | prints nothing |
+
+```bash
+# B1: the tools' workspace, every target and feature, warnings denied.
+RUSTFLAGS=-Dwarnings cargo check --manifest-path tools/Cargo.toml --workspace --all-targets --all-features --offline
+# B4: every ryo_* path in a benchmark is a language, the lint images, measure or profile (the SDK is ryo::).
+git grep -nE '\bryo_[a-z_]+::' -- tools/benchmark tools/benchmark_contracts tools/profile_tools crates/ryo/benchmarks \
+  'crates/ryo/crates/languages/*/benchmarks/linters' \
+  | grep -vE '\bryo_(css|go|html|json|markdown|python|rust|toml|typescript|lint_images|measure|profile)::'
+# B5: no engine crate in any benchmark manifest.
+git grep -nE -e 'idiomatic-sh-ryo-(executor|values|core|execution|execution-domain|query-language|matching)"' \
+  -e 'idiomatic-sh-ryo-(table|tree|symbols|relations|operators|ryoql|plan|programs|execute|project|screen)"' \
+  -e 'idiomatic-sh-ryo-(cross_file|language|store|cache|corpus|scheduler|lint|validate)"' \
+  -- 'tools/*/Cargo.toml' crates/ryo/benchmarks/lint_images/Cargo.toml \
+  'crates/ryo/crates/languages/*/benchmarks/linters/*/Cargo.toml'
+# B6: the removed switches stay removed.
+git grep -nE 'heap-profile|bench-hooks|required-features|RYO_INSTRUMENTS' -- 'tools/*/Cargo.toml' tools/benchmark/src \
+  crates/ryo/benchmarks/lint_images 'crates/ryo/crates/languages/*/benchmarks/linters/*/Cargo.toml'
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tools/ row of tests.tsv passes (412 rows: the harness, benchmark_contracts, profile_tools, the validate oracle, the replay's 22 tests) | `cargo test --manifest-path tools/Cargo.toml --workspace` | passes each by name, measure_corpus included |
+| I2 | the image process contracts hold | `cargo test --manifest-path crates/ryo/benchmarks/lint_images/Cargo.toml` | passes image_sources and the three process_contract tests |
+| I3 | the 18 linter-bench rows pass | see I3 below | passes each, both Ruff `succeeds` included |
+| I4 | the linter bench summaries equal build 139's | see I4 below | each exits 0 with the same PASS, FAIL and DEFERRED counts in its summary.json as build 139's run |
+| I5 | parity unchanged | see I5 below | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` |
+| I6 | findings equal on the 12 workloads, identity receipts | `bash $EVIDENCE/build/ports/short-check.sh <rev> --images <images>` | exits 0 with every step PASS |
+| I7 | the landing gate passes, receipts equal through the SDK replay | `bash $EVIDENCE/build/ports/landing/landing-gate.sh HEAD <tree> <images>` | steps 1-5 PASS |
+| I8 | every bar cell at build 139 or better beyond its noise floor (after nf139) | see I8 below | every cell passes |
+| I9 | the judged verdict per cell (gate .27) | see I9 below | exits 0 (exit 1: a cell FAILs; exit 2: no verdict, re-run the window) |
+| I10 | allocator calls within +0.5% (G3) | see I10 below | prints MALLOC lines within +0.5% and no BREACH line |
+| I11 | the harness bench runs at N and 4N | `cargo bench -p idiomatic-sh-benchmark --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I12 | the harness appears in every per-crate measure | `benchmark-collector profile crate:benchmark --by-crate --observers all --out /tmp/benchmark-profile` | exits 0 and writes /tmp/benchmark-profile/by-crate.json |
+| I13 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/benchmark-profile --crate benchmark` | prints nothing |
+| I14 | the six images build in one cargo build with no feature | see I14 below | exits 0 and writes the six binaries |
+| I15 | no test-only or profile code in the judged images or `ryo` (G4, G5) | see I15 below | prints 0; the same over vec_metered prints more than 0 |
+| I16 | the metered image prints its METER rows | see I16 below | exits 0, writes /tmp/vec-metered/meter.txt and prints nothing |
+| I17 | every library on the lint path appears in every per-crate kind | see I17 below | exits 0 and prints nothing |
+| I18 | binary sizes and compile times for every crate | `benchmark-collector build-profile --out /tmp/build-profile` | exits 0 and writes P39-binary-bytes and P40-compile-s for every crate |
+| I19 | the profile tools' tests pass | `cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-profile-tools` | passes instruction_totals_keep_the_completed_build, by_crate_lists_every_crate and metered_images_build_and_print_meter_rows |
+| I20 | only the metered image prints the clock line | see I20 below | prints one line, and the plain `vec` prints its `CHECK_SESSION live` line and no `CHECK_SESSION clocks` line |
+| I21 | no Ryo library or test depends on the profile tools (instruments-composed-at-edge) | see I21 below | prints 0 |
+
+```bash
+# I3: the three linter benches' tests.
+cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-python-ruff-benchmark \
+  -p idiomatic-sh-ryo-rust-clippy-benchmark -p idiomatic-sh-ryo-typescript-oxlint-benchmark --benches --tests
+# I4: each linter bench through the collector, from crates/ryo.
+cd crates/ryo
+benchmark-collector bench crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff
+benchmark-collector bench crates/languages/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint
+benchmark-collector bench crates/languages/idiomatic-sh-ryo-rust/benchmarks/linters/clippy
+# I5: the three parity scores.
+env ONE_PATH_IMAGES=<images> TIP_TREE=<tree> \
+  TIP_PYTHON_PACK=<tree>/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff \
+  python3 $S/three-scores.py gate<rev>
+# I8: the nine-workload window, three passes, in a quiet window.
+for r in 1 2 3; do
+  bash $EVIDENCE/build/codex/lane.sh window bash $EVIDENCE/build/tm-int/scripts/window-nine.sh gate<rev>r$r \
+    "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"
+done
+# I9: the gate window against build 139, then the per-cell verdict.
+bash -c "source $EVIDENCE/build/ports/gate-paths.sh && bash $EVIDENCE/build/ports/wait-timing-window.sh gate && \
+  flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c \$PRICE_CPUS \
+  python3 -IB $EVIDENCE/build/tm-int/scripts/gate-window.py gate<rev> \
+  b139=\$REFERENCE_IMAGES@\$REFERENCE_REVISION new=<images>@<rev>" && \
+  python3 -IB $EVIDENCE/build/tm-int/scripts/gate-compare.py gate<rev>
+# I10: allocator calls on each gate workload.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+done
+# I14: the six images from one build.
+bash crates/tastemaker/benchmarks/project/live/images.sh "$(git rev-parse HEAD)" /workspaces/idiomatic-target/metered-images \
+  vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered
+# I15: test-only and profile symbols in the judged images and the release ryo.
+nm --defined-only /workspaces/idiomatic-target/metered-images/vec /workspaces/idiomatic-target/metered-images/vec_ts /workspaces/idiomatic-target/metered-images/vec_rust target/release/ryo \
+  | grep -cE -e 'Crossings|CountingStore|CountingAllocator|RecordingInstruments|profile_tools|ryo_profile' \
+    -e 'InstrumentsRunCountersAdapter|InstrumentsOnAdapter'
+# I16: the metered image's profile and its meter rows (the SDK's sdk.linter.* rows and the engine crates' points).
+benchmark-collector profile image:vec_metered fastapi --by-crate --observers native --out /tmp/vec-metered && \
+  python3 $C/checks/profiling.py outputs /tmp/vec-metered
+# I17: the plain image under every observer.
+benchmark-collector profile image:vec fastapi --by-crate \
+  --observers native,samples,heap,instructions,cachesim,counters,io --out /tmp/vec-profile && \
+  python3 $C/checks/profiling.py outputs /tmp/vec-profile
+# I20: the metered image prints the clock line with readings.
+bash -c "/workspaces/idiomatic-target/metered-images/vec_metered PACK REQUEST /tmp/vec-phases.jsonl 2>&1 >/dev/null \
+  | grep '^CHECK_SESSION clocks' | grep -E ' prep=[0-9.]*[1-9]'"
+# I21: no Ryo package outside the edges and benchmarks depends on idiomatic-sh-profile-tools.
+for p in $(cargo metadata --manifest-path crates/ryo/Cargo.toml --format-version 1 --no-deps \
+    | jq -r '.packages[] | select(.manifest_path | test("/crates/edges/|/benchmarks/") | not) | .name'); do
+  cargo tree --manifest-path crates/ryo/Cargo.toml -p $p -e normal,dev | grep -c idiomatic-sh-profile-tools
+done | sort -u
+```
 
 ## 6. If the work order is wrong
 

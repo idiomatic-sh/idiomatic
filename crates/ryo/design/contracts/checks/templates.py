@@ -10,13 +10,17 @@ For every crate folder (decisions.py's FOLDERS, less the dropped inbound/describ
   (`<crate>` in the template matches any name), `## 0.` to `## 11.` and `### 5.1` to `### 5.4`;
 - brief.md: its headings are exactly the template's, in order; the lines above its first `## ` carry the header labels
   BEAD, WORKTREE, BRANCH, PR BASE and CRATE, each with a value; it holds the item lines `6. PROFILE`, `9. DONE WHEN:` and
-  `10. DO NOT:` once each, each under the same heading as in the template.
+  `10. DO NOT:` once each, each under the same heading as in the template. Its section 5 headings `### Builder checks
+  ...` and `### Integrator checks ...` come from the template like every other heading (TABLE FORM 30 Nov); a brief still
+  in the old form (indented `BUILDER (..):` and `INTEGRATOR (..):` lists, no `### ... checks` heading) prints one line
+  `<crate>/brief.md: old done-when form ...` in place of the two missing headings.
 `--plant` checks a known-good pair (the templates themselves, filled with a name) prints nothing, then plants one fault of
 each class in memory and prints the classes it did not catch (exit 1 on a miss)."""
 import os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spec_sections import headings, visible
+import done_when
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -27,6 +31,8 @@ FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", 
            "domain/measure"]  # decisions.py's list, less the dropped inbound/describe
 LABELS = ["BEAD", "WORKTREE", "BRANCH", "PR BASE", "CRATE"]
 ITEMS = ["6. PROFILE", "9. DONE WHEN:", "10. DO NOT:"]
+CHECKS_HEADING = re.compile(r"^`### (Builder|Integrator) checks\b.*` is missing$")
+OLD_HALF = re.compile(r"^\s*(BUILDER|INTEGRATOR) \(", re.M)
 
 
 def pattern(heading):
@@ -70,7 +76,14 @@ def item_places(text):
 
 
 def check_brief(where, form, page, out):
-    compare(where, form, page, out)
+    found = []
+    compare(where, form, page, found)
+    if done_when.parse(page) is None and OLD_HALF.search(page):
+        missing = f"{where}: heading "
+        found = [l for l in found if not (l.startswith(missing) and CHECKS_HEADING.match(l[len(missing):]))]
+        found.append(f"{where}: old done-when form (indented BUILDER/INTEGRATOR lists); section 5 wants the "
+                     "`### Builder checks` and `### Integrator checks` tables of templates/brief.md")
+    out.extend(found)
     head = page.split("\n## ", 1)[0]
     for label in LABELS:
         if not re.search(r"(^|\s)" + re.escape(label) + r":[ \t]*\S", head, re.M):
@@ -119,15 +132,22 @@ def plant(spec_form, brief_form):
         "an item line under the wrong heading": (spec, brief.replace("\n6. PROFILE", "\n6. PROFILING").replace(
             "## 4. Checklist", "## 4. Checklist\n\n6. PROFILE"), False),
         "no brief.md": (spec, None, False),
+        "a brief without its Integrator checks heading": (spec, brief.replace("### Integrator checks", "Integrator checks"),
+                                                          False),
+        "a brief in the old done-when form": (spec, re.sub(
+            r"### Builder checks.*?(?=\n## 6\.)", "   BUILDER (in your worktree):\n      cargo check   exits 0\n"
+            "   INTEGRATOR (bead .26):\n      cargo bench   exits 0\n", brief, flags=re.S), False),
         "pending under --strict": (None, brief, True),
     }
     for what, (s, b, strict) in faults.items():
         out = []
         failed = check("plant/bad", spec_form, brief_form, s, b, out, strict)
-        print(f"plant: {what}: {'CAUGHT' if failed and out else 'MISSED'}")
+        caught = failed and out and (what != "a brief in the old done-when form" or
+                                     any("old done-when form" in line for line in out))
+        print(f"plant: {what}: {'CAUGHT' if caught else 'MISSED'}")
         for line in out:
             print(f"    {line}")
-        if not (failed and out):
+        if not caught:
             missed.append(what)
     for m in missed:
         print(f"plant not caught: {m}")

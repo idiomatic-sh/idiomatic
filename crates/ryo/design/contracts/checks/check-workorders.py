@@ -19,7 +19,17 @@ SCOPE-R1 29 Nov (scope review S9): the DONE WHEN item is two labelled halves, `B
 worktree against the generated stubs) and then `INTEGRATOR (..):` (run by bead .26 per layer); each label opens its own
 list of command lines. Printed: a DONE WHEN without both labels, a BUILDER half with no command, and a BUILDER line that
 needs what a stub worktree lacks (`tm check`, `cargo tree`, `cargo bench`, `nm`, `benchmark-collector`, a price, image,
-window or landing-gate script)."""
+window or landing-gate script).
+
+TABLE FORM 30 Nov (templates/brief.md section 5; owner found the indented lists unreadable): under `9. DONE WHEN:` the
+`### Builder checks` and `### Integrator checks` tables, `| ID | Proves | Command | Passes when |`, read by done_when.py.
+Printed: a missing table, a Builder table with no row, a row without 4 cells, an ID (B1.. in Builder, I1.. in Integrator,
+each once), a Proves or a Passes when; a Command that is neither a backticked command nor `see <ID> below`; a `see <ID>
+below` with no fenced `# <ID>:` block; a command (the cell's, or its block's first line) whose first word runs nothing; a
+Builder command a stub worktree cannot run; a block no row names. A brief with neither `### ... checks` heading is read in
+the old form above, so briefs not yet converted stay green. `--plant` checks a known-good brief of each form (the template
+filled by done_when.sample_brief, domain/table/brief.md) prints nothing, then plants one fault of each class in memory and
+prints the classes it did not catch (exit 1 on a miss)."""
 import glob, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))

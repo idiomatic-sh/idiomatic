@@ -115,3 +115,8 @@ Every file or folder list in a code block is written as `tree` prints it (├─
 entry, files and folders, carries a `# what and why` comment after it. See templates/brief.md step 1. Vale enforces both
 (`Ryo.TreeFormat` fails a flat path list, `Ryo.AnnotatedTree` fails an entry with no comment). check-files.py already
 reads the tree form in sheet section 5t.
+
+## FILES LISTS
+"Keep the 5t Files paragraph" means keep its paths and its place, not its history: remove dated `[changed: ..]` notes in it,
+write it in tree form with a `# what and why` comment per entry, and make it match the current files (it drives the stub
+generator and check-files.py; rerun both).

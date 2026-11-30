@@ -3,7 +3,8 @@ check-workorders.py and profiling.py.
 
 The table form (templates/brief.md, 30 Nov): under `9. DONE WHEN:` come `### Builder checks ...` and then
 `### Integrator checks ...`, each a table `| ID | Proves | Command | Passes when |` (IDs B1.. and I1..). The Command cell is
-a backticked command or `see <ID> below`, naming a fenced block under the table whose first line is `# <ID>: ...`.
+a backticked command or `see <ID> below`, naming a block in a fence under the table that opens with the comment line
+`# <ID>: ...` (one fence may hold several blocks, each opened by its own `# <ID>:` line).
 The old form (indented `BUILDER (..):` and `INTEGRATOR (..):` lists) is read by check-workorders.py itself.
 
 - is_command(text): its first word runs something (a program in COMMANDS, a script by path, `(cd`, `$VAR/x`, after
@@ -125,8 +126,8 @@ def first_command(t, row):
     cmd = row[2] if len(row) > 2 else ""
     m = SEE.match(cmd)
     if m:
-        body = t.blocks.get(m.group(1), (0, []))[1]
-        return body[0].strip() if body else ""
+        body = [b.strip() for b in t.blocks.get(m.group(1), (0, []))[1] if not b.strip().startswith("#")]
+        return body[0] if body else ""
     span = re.match(r"^`([^`]+)`", cmd)
     return span.group(1) if span else ""
 

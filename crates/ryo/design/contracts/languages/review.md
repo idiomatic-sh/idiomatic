@@ -1,16 +1,17 @@
 # languages: re-review against REVIEW-CHECKLIST.md (29 Nov, bead ryo-fmx3.1.13.23.4.161)
 
-Brief: `briefs/rereview.md`. One sheet for the nine language crates (python, typescript, rust, go, html, css, markdown, json, toml).
-Read: REVIEW-CHECKLIST.md, PATTERN.md, mechanisms.md, checks/review-prechecks.md, dataflow.md, leaks.md (item 1), gate-outcome.md,
-stub-compile.md, tm-entries.md, tm-violations.md, the language spec 0.5.0 and contract spec 0.8.0 in tm-assets, and this crate's
-sheet.md, api.txt, summary.md, brief.md, moves.tsv, tests.tsv. Code read at 2a207464c (build 139), f4ae3bd802 (main) and f0219b3b3
-(build 133) in /workspaces/idiomatic-public-benchmark.
+Brief: `briefs/rereview.md`. One sheet for the nine language crates (python, typescript, rust, go, html, css, markdown,
+json, toml). Read: REVIEW-CHECKLIST.md, PATTERN.md, mechanisms.md, checks/review-prechecks.md, dataflow.md, leaks.md
+(item 1), gate-outcome.md, stub-compile.md, tm-entries.md, tm-violations.md, the language spec 0.5.0 and contract spec
+0.8.0 in tm-assets, and this crate's sheet.md, api.txt, summary.md, brief.md, moves.tsv, tests.tsv. Code read at
+2a207464c (build 139), f4ae3bd802 (main) and f0219b3b3 (build 133) in /workspaces/idiomatic-public-benchmark.
 
-Scripts: run on a scratch copy of the contracts folder (several of them rewrite shared files: coverage.tsv, tests-coverage.tsv,
-dataflow.{dot,mmd}, DECISIONS.md), before and after the revision. Not run, as the brief says: checks/stub-workspace.py and cargo.
-A4, A5, B4, I5 and K3 are judged from stub-compile.md's last result (29 Nov re-run: 21 listings, 29 crates, cold check with `-D warnings`,
-0 errors, 0 warnings) and from reading. This revision changes listing lines (python's settings paths, two `fixtures::contracts` modules,
-four private fixture modules), so the reconcile pass's stub compile and probe must re-run over them.
+Scripts: run on a scratch copy of the contracts folder (several of them rewrite shared files: coverage.tsv,
+tests-coverage.tsv, dataflow.{dot,mmd}, DECISIONS.md), before and after the revision. Not run, as the brief says:
+checks/stub-workspace.py and cargo. A4, A5, B4, I5 and K3 are judged from stub-compile.md's last result (29 Nov re-run:
+21 listings, 29 crates, cold check with `-D warnings`, 0 errors, 0 warnings) and from reading. This revision changes
+listing lines (python's settings paths, two `fixtures::contracts` modules, four private fixture modules), so the
+reconcile pass's stub compile and probe must re-run over them.
 
 | Script | Before (this crate) | After |
 |---|---|---|
@@ -89,20 +90,23 @@ four private fixture modules), so the reconcile pass's stub compile and probe mu
 | M4 a whole-program phase could precede | PASS: the languages own no phase order | none | PASS |
 | M5 nothing semantic folded or dropped | PASS: python's 49 fills, model and binding relations carried; the two LEAK relations keep their rows | none | PASS |
 
-Fails before: A5, A7, D2, D4, E2, I1, I2 (read), I4, J3 (9). Fails after: E2 (needs tm-entries.md). Conditional on others: G1 (benchmarks).
+Fails before: A5, A7, D2, D4, E2, I1, I2 (read), I4, J3 (9). Fails after: E2 (needs tm-entries.md). Conditional on
+others: G1 (benchmarks).
 
 ## Needs other crates
 
 1. **benchmarks**: the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names
-   `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`;
-   benchmarks/sheet.md:341 likewise.
-2. **outbound/language**: `contract::routes_frozen` digests each relation of `named_declarations()` under its declared name with the
-   count and digest it computes for a catalog relation, so python's and rust's frozen tables, re-keyed `IndentRegion` -> `indent-region`
-   and `Mention` -> `mention` (moves.tsv rows), prove the rows did not change.
-3. **tm-entries.md**: the nine `crate-<lang>` entries and their `nu-hex-<lang>` placements (sheet 5r item 3 has the line).
-4. **The reconcile pass**: re-run the stub compile and the probe over the changed listing lines; regenerate dataflow.dot (the settings tooltip).
+   `ryo_python::settings::parser_settings::value::PythonParserSettings` and
+   `ryo_python::settings::types::PythonTargetVersion`; benchmarks/sheet.md:341 likewise.
+2. **outbound/language**: `contract::routes_frozen` digests each relation of `named_declarations()` under its declared
+   name with the count and digest it computes for a catalog relation, so python's and rust's frozen tables, re-keyed
+   `IndentRegion` -> `indent-region` and `Mention` -> `mention` (moves.tsv rows), prove the rows did not change.
+3. **tm-entries.md**: the nine `crate-<lang>` entries and their `nu-hex-<lang>` placements (sheet 5r item 3 has the
+   line).
+4. **The reconcile pass**: re-run the stub compile and the probe over the changed listing lines; regenerate dataflow.dot
+   (the settings tooltip).
 
 ## Owner questions
 
-None. Every fix follows a written rule (PATTERN.md sections 2-3, the language spec's reader and adapter-writer places, the
-file-length rule, leaks.md item 1).
+None. Every fix follows a written rule (PATTERN.md sections 2-3, the language spec's reader and adapter-writer places,
+the file-length rule, leaks.md item 1).

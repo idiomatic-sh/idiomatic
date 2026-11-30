@@ -24,8 +24,17 @@ static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-lin
       with its one Off, `InstrumentsOff`, and no per-tool trait (`every-tool-has-off` is retired: one Off for the trait).
 outputs DIR reads DIR/by-crate.json (and DIR/meter.txt, the METER rows of a metered run, when present) and prints
   `MISSING <measure> <lib>`, `MISSING METER <lib> <tool>`, `MISSING KEY <point> <tool> <key>`, `NONZERO <P29|P30> <lib>`.
-plant runs every failure class once over planted inputs, in memory, and prints the classes it did not catch."""
+plant (or --plant) runs every failure class once over planted inputs, in memory, and prints the classes it did not catch.
+
+TABLE FORM 30 Nov (templates/brief.md item 6 and section 5): the PROFILE item's `DONE WHEN:` names check IDs (`I3, I4`)
+instead of holding commands. N56 then holds when every ID is a row of section 5's `### Builder checks` or `### Integrator
+checks` table with a command and a Passes when, and the named rows' commands (a `see <ID> below` row's fenced block
+included) run `benchmark-collector profile` and `profiling.py outputs`. A DONE WHEN holding commands is read in the old
+form, each command with its expected result, so briefs not yet converted stay green."""
 import json, os, re, sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import done_when as done_table
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAYERS = ("domain", "application", "outbound", "inbound", "edges")
@@ -42,6 +51,8 @@ REAL_TOOL = re.compile(r"profile_tools|idiomatic-sh-profile-tools|ryo_profile|id
 WITHDRAWN = re.compile(r"ryo_operators::Profile\b|profile::interface::Profile\b|\bLedgerLines\b|\bLintRound\b|#\[metered\]|"
                        r"#\[unmetered|ryo_measure::Meter\b|\bTimed<|Env::Profile\b")
 LINT_PATH = {"inbound/lint", "edges/sdk", "edges/cli"}
+CHECK_IDS = re.compile(r"^[BI]\d+\b")
+PROFILE_COMMANDS = ["benchmark-collector profile", "profiling.py outputs"]  # what the PROFILE checks must run
 
 
 def untagged(text):
@@ -141,6 +152,36 @@ def done_when(body):
     return []
 
 
+def check_ids(body, brief, say):
+    """N56 in the table form: the PROFILE item's DONE WHEN names check IDs of section 5 (templates/brief.md)."""
+    text = label_text(body, "DONE WHEN:") or ""
+    ids = [w for w in re.split(r"[,\s]+", text) if w and w != "and"]
+    for w in ids:
+        if not re.fullmatch(r"[BI]\d+", w):
+            say("N56", f"PROFILE item's DONE WHEN names `{w}`, not a check ID of section 5")
+    table = done_table.parse(brief)
+    if table is None:
+        say("N56", "PROFILE item's DONE WHEN names check IDs but section 5 has no `### ... checks` table")
+        return
+    rows = done_table.rows(table)
+    run = []
+    for w in ids:
+        if w not in rows:
+            if re.fullmatch(r"[BI]\d+", w):
+                say("N56", f"PROFILE item's DONE WHEN names {w}, which is no row of section 5")
+            continue
+        r = rows[w][2]
+        cmd = done_table.command_text(table, r)
+        if len(r) != 4 or not cmd.strip():
+            say("N56", f"check {w} has no command")
+        if len(r) != 4 or not r[3]:
+            say("N56", f"check {w} has no Passes when (its expected result)")
+        run.append(cmd)
+    for c in PROFILE_COMMANDS:
+        if not any(c in x for x in run):
+            say("N56", f"no check the PROFILE item names runs `{c}`")
+
+
 def imports_line(sheet):
     m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", sheet, re.M)
     return m.group(1) if m else ""
@@ -168,12 +209,15 @@ def check_static(folder, files, out):
         for lab in LABELS:
             if label_text(body, lab) is None:
                 say("N56", f"PROFILE item has no `{lab}` line")
-        cmds = done_when(body)
-        if not cmds:
-            say("N56", "PROFILE item's DONE WHEN has no command")
-        for c in cmds:
-            if not RESULT.search(c):
-                say("N56", f"DONE WHEN line has no expected result: {c[:100]}")
+        if CHECK_IDS.match(label_text(body, "DONE WHEN:") or ""):
+            check_ids(body, brief, say)
+        else:
+            cmds = done_when(body)
+            if not cmds:
+                say("N56", "PROFILE item's DONE WHEN has no command")
+            for c in cmds:
+                if not RESULT.search(c):
+                    say("N56", f"DONE WHEN line has no expected result: {c[:100]}")
         points = label_text(body, "POINTS:") or ""
         for m in re.finditer(r"`?([A-Za-z][A-Za-z0-9_]*)`?[^,;]*?\(per step\)", points):
             gate = label_text(body, "LANDING GATE:") or ""
@@ -365,6 +409,28 @@ def plant(root):
     check_static("domain/measure", dict(base, **{"brief.md": base["brief.md"].replace(". PROFILE", ". PROFILES")}), out)
     if not any(" N56 " in l for l in out):
         missed.append("a brief without its PROFILE item (N56)")
+    # TABLE FORM 30 Nov: the template filled with a sample names I3, I4; each fault below must print an N56 line
+    with open(os.path.join(root, "templates", "brief.md")) as fh:
+        sample = done_table.sample_brief(fh.read())
+    n56 = lambda brief: [l for l in (lambda o: (check_static("domain/table", dict(base, **{"brief.md": brief}), o), o)[1])([])
+                         if " N56 " in l]
+    if n56(sample):
+        missed.append(f"the filled template prints N56: {n56(sample)}")
+    collector = "`benchmark-collector profile crate:ryo_table --by-crate --observers all --out /tmp/ryo_table-profile`"
+    for what, brief in {
+        "a PROFILE ID that is no row of section 5 (N56)": sample.replace("DONE WHEN: I3, I4", "DONE WHEN: I3, I4, I9"),
+        "a PROFILE ID whose row has no Passes when (N56)": sample.replace(
+            "| exits 0 and writes by-crate.json |", "|  |"),
+        "a PROFILE ID whose row has no command (N56)": sample.replace(collector, ""),
+        "PROFILE rows without `benchmark-collector profile` (N56)": sample.replace(
+            collector, "`cargo bench -p pkg --bench performance`"),
+        "PROFILE rows without `profiling.py outputs` (N56)": sample.replace("DONE WHEN: I3, I4", "DONE WHEN: I3"),
+        "a PROFILE DONE WHEN naming prose after an ID (N56)": sample.replace("DONE WHEN: I3, I4", "DONE WHEN: I3, the rest"),
+        "PROFILE IDs with no section 5 table (N56)": sample.replace("### Builder checks", "### Builder").replace(
+            "### Integrator checks", "### Integrator"),
+    }.items():
+        if not n56(brief):
+            missed.append(what)
     eng = {"sheet.md": "IMPORTS: measure\n", "brief.md": "", "tests.tsv": "", "moves.tsv": "",
            "api.txt": "# FACTORIES\npub fn ryo_x::y::service::YService::new() -> Self  [new]\n"}
     out = []
@@ -381,6 +447,8 @@ def plant(root):
 
 def main():
     args = sys.argv[1:]
+    if args and args[0] == "--plant":
+        args[0] = "plant"
     if not args or args[0] not in ("static", "outputs", "plant"):
         args = ["static"] + args
     mode, rest = args[0], args[1:]

@@ -435,9 +435,9 @@ table from the decoded findings.
   of `S::Packed` tables (table S3). This settles L7 and store S4 once.
 - **Hosts per request (L5).** `EnabledRule.request` and `ScanFile.hosted: &[&[S::Table]]` (execute): one scan per file
   serves every request listing it; step 5's "runs once per distinct host-row set" is that index.
-- **Measurement (benchmarks A1).** `print_measurement` prints the `CHECK_SESSION live` line with `calls requests
-  failed_calls prep admission read_parse first second project assembly`; `read_parse`, `first`, `second` are the summed
-  `ScanCounters.clocks` (filled in every build, as build 139 takes them: mechanisms.md M18; G2, was "filled under `bench-hooks`"). Core's `tests/allocation.rs` (`lint-allocation-test`) is restored
+- **Measurement (benchmarks A1).** The `check_session_line()` adapter writes the `CHECK_SESSION live` line with `calls
+  requests failed_calls prep admission read_parse first second project assembly`; `read_parse`, `first`, `second` are the
+  summed `ScanCounters.clocks` (filled in every build, as build 139 takes them: mechanisms.md M18). Core's `tests/allocation.rs` (`lint-allocation-test`) is restored
   as this crate's whole-path allocation test (benchmarks A6).
 - **Linked languages (L6).** Lint builds `ryo_programs::LinkedLanguage` and `ryo_screen::ScreenLanguage` from each
   connection's existing `walk()` calls (`vocabulary`, `coverage`, `includes_expansions`, `named_declarations`,
@@ -459,23 +459,24 @@ tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), 
   and `rows` stay), `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl` and its bundle `LintPorts` (was `LintParts`; `use-case-declares` admits the `<Name>Ports`
   bundle beside the struct).
 - **Ports as `Arc<dyn ..Port>`** (`use-case-ports`, V50): what is crossed once per call, per load or per request is a `dyn` field:
-  this crate's `LoadPort`, `ScreensPort` and `PopulationPort` (each one adapter here over another crate's use case, built by
-  `ryo_lint::outbound::{load,screens,population}::factory::*`), and the language, globs, cache and scheduler ports of their crates;
+  this crate's `LoadPort` (one adapter over programs' load, `ryo_lint::outbound::load::factory::programs`), `PathGlobsPort`,
+  `KeptRunPort`, `SessionReportPort` and `RefusalPort`, project's population use case held directly, and the language and
+  scheduler ports of their crates;
   the two corpus factories are boxed (`Box<dyn Fn(..) -> Box<dyn CorpusPort>>`: one corpus per distinct root and file set of a call,
-  corpus review C2). Ten type parameters become four.
-- **Kept against `use-case-ports`** (decision 7; settled as generic ports, per PATTERN.md rule 3, section 5j: now `LintUseCaseImpl<E: LintEnv>`, `St` gone): `Ex` (scan), `Rv` (receive), `Cf` (cross-file) and `St` (the store opener) carried the
-  store `S` into per-file calls; none is object safe, and a `dyn` per cell read costs about +0.7% on dagster (table spike.md:112)
+  corpus review C2).
+- **Kept against `use-case-ports`** (decision 7: one environment `LintUseCaseImpl<E: LintEnv>`, PATTERN.md rule 3): the scan,
+  receive and cross-file use cases carry the store into per-file calls; none is object safe, and a `dyn` per cell read costs about +0.7% on dagster (table spike.md:112)
   against perf row 39. Same decision as execute's 7.
 - **No flat factory** (V67): `ryo_lint::outbound::memory::factory::sysinfo`.
 - **Typed errors** (owner, no exemption): reasons are `Message` or `ReadFailure`, byte sizes `MemoryBytes` or `ryo_corpus::FileSize`,
   widths `ryo_table::Count`, the language's name a `LanguageName`.
 
 **Files.**
-- `src/lib.rs`: `pub mod inbound; pub mod outbound; mod domain; pub fn print_measurement` (feature `bench-hooks`), and the flat re-exports of the request,
+- `src/lib.rs`: `pub mod inbound; pub mod outbound; mod domain;` and the flat re-exports of the request,
   report and error types and the ports.
 - `src/inbound/use_cases.rs` (`pub mod lint; pub mod rows;`), `src/inbound/use_cases/lint.rs`, `lint/interface.rs` (`LintUseCase`), `lint/use_case.rs` (`LintUseCaseImpl`, `LintPorts`, `LintEnv`), `lint/types.rs` (the request
   and report types above), `lint/errors.rs` (`LintError`), `lint/service.rs` (+ `service_test.rs`: the call's orchestration helpers that cross a port: the thread-local session reached on the owner thread (M19), the
-  linked languages (`natives`), grouping a path across corpus values by `stat`, open's catalog check, `print_measurement`'s clocks),
+  linked languages (`natives`), grouping a path across corpus values by `stat`, open's catalog check),
   `lint/use_case_test.rs`, `lint/fixtures/contract.rs` (the SDK-facing contract the SDK's tests run), `lint/acceptance.rs` (BDD).
 - `src/inbound/use_cases/rows.rs`, `rows/interface.rs` (`RowsUseCase`), `rows/use_case.rs` (`RowsUseCaseImpl`, `RowsPorts`; the tip's `rows::answer`, open's
   budget check), `rows/types.rs` (`RunRequest`, `RunReport`, `Heading`, `Row`, `RowLimit` with `RowLimit::DEFAULT`), `rows/use_case_test.rs`.
@@ -511,7 +512,7 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 - **Form B.** Lint holds three other crates' services; they are one environment, `LintUseCaseImpl<E: LintEnv>`, beside
   the struct in `use_case.rs`. Every other collaborator stays `Arc<dyn ..Port>` (form C: crossed per call, request or job).
 - **No store, no opener.** `St` and the `stores` field go: the factory is injected into the scan use case (`ScanEnv::Stores`)
-  and the cross-file use case (`CrossFileUseCaseImpl<F>`). Per job and worker, lint calls `scan.open(inputs,
+  and the cross-file use case (`CrossFileUseCaseImpl<F>`). Once per call lint calls `scan.share(inputs)`; per job and worker, `scan.open(&shared,
   WorkerShare(active))`, makes the request's host tables through `scratch.parts()`, then per file `scan.scan(..)` and
   `receive.receive(handover.file(), &mut scratch)`; after the last file `cross_file.cross_file(run, handovers)`.
 - **Rows.** `RowsUseCaseImpl<E: LintEnv>` holds the `LintUseCaseImpl<E>` its `new` builds and the
@@ -519,7 +520,7 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 - **Decision 7 settled: generic ports, per PATTERN.md.** The three stay static (`use-case-ports`' generic form); a `dyn`
   per cell read costs about +0.7% on dagster (table spike.md:112) against perf row 39.
 
-**Surface.** Owner, 28 Nov: "the ONLY contracts that we should see are the use cases". api.txt now has three sections. Public lines: 128 before, 145 after (97 USE CASES, 28 PORTS, 20 FACTORIES). 0 lines are listed private, each with its reason. Moved in: lint now declares the ports it alone uses. These are `CachePort` (from cache), `CorpusPort` and `PathGlobsPort` (from corpus), each with the same calls, a private adapter, and a factory under FACTORIES: `outbound::cache::factory::cache`, `outbound::corpus::factory::corpus`, `outbound::path_globs::factory::path_globs`. Each wraps the adapter crate's use case. `LintPorts` holds `Arc<dyn ryo_lint::CachePort>`, `Arc<dyn ryo_lint::PathGlobsPort>` and closures answering `Box<dyn ryo_lint::CorpusPort>`. `LanguagePort` and `SchedulerPort` are not moved: several unrelated crates use them. `print_measurement` is an edge hook (FACTORIES). Nothing goes private.
+**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections: USE CASES (the two use cases and their request, report, error and point types), PORTS (the ports lint alone uses: `MemoryPort`, `SessionReportPort`, `KeptRunPort`, `RefusalPort`, `LoadPort`, `PathGlobsPort`, each with what an implementer must build) and FACTORIES (the bundles, the environment, the constructors and the adapter factories). Lint holds the cache's and the corpus's own ports directly, with no wrapper. `LanguagePort` and `SchedulerPort` stay with their crates: several unrelated crates use them.
 
 ### 5L. Leaks
 
@@ -578,15 +579,15 @@ crate owns them.
 | Row | Gain (measured) | State | What in the draft keeps it |
 |---|---|---|---|
 | 6 | three drivers joined (LOSS: fastapi 0.941 -> 1.702 CPU-s, start-up 73.6 -> 295.5 ms) | live, regression open | Lint makes ONE `LoadRequest` from every request of the call and calls `load` once; execute takes ordinals into that one set and admits nothing. The double admission (SDK `admit`, entry.rs:477, then `Batch::admit` through `register_query`) has no place to live: lint has no admission of its own and no `Batch` |
-| 10 | per-request blake3 hashing and a whole-call cache (+600 M instructions; 205 whole calls reused cold) | live, unjustified | Keys are made only when `CachePort::keeps()` says the cache keeps, with the cache's one `KeyWriter`: one field per distinct rule text per call (not per request), a file's key from the scope key, path, executable bit and a content key made once per file version per call, never per scope or per request (cache sheet row 10); no per-request rehash of the rule text (`call_cache.rs:216` today). The whole-call memo (`completed_calls`, entry.rs:103, 529, 549) is not carried (decision 3). **Done when** (review C): the Tastemaker check is measured on build 139 and on the draft in one quiet window, CPU and wall, one and ten workers, and no cell is worse than build 139 beyond its noise floor (gate-outcome.md; the check measures the old SDK while Tastemaker stays pinned); if one is, the memo comes back inside lint (private) before the owner agrees the sheet |
+| 10 | per-request blake3 hashing and a whole-call cache (+600 M instructions; 205 whole calls reused cold) | live, unjustified | Keys are made only when the kept run keeps (`KeptRunPort::cached`; `off()` makes none), with the cache's one `KeyWriter`: one field per distinct rule text per call (not per request), a file's key from the scope key, path, executable bit and a content key made once per file version per call, never per scope or per request (cache sheet row 10); no per-request rehash of the rule text (`call_cache.rs:216` today). The whole-call memo (`completed_calls`, entry.rs:103, 529, 549) is not carried (decision 3). **Done when** (review C): the Tastemaker check is measured on build 139 and on the draft in one quiet window, CPU and wall, one and ten workers, and no cell is worse than build 139 beyond its noise floor (gate-outcome.md; the check measures the old SDK while Tastemaker stays pinned); if one is, the memo comes back inside lint (private) before the owner agrees the sheet |
 | 17 | the Tastemaker check submits its calls in rounds (Ryo part 29.013 -> 25.541 CPU-s) | live | `lint(Vec<LintRequest>) -> Vec<Result<..>>`, one result per request in order; one load, one screen preparation and one spread over workers per call |
 | 14 | warm store: a full hit answered before preparation (rerun Django 62.0 -> 32.1 ms) | live, **at risk (review B6)** | Step 2 of 5b reads the cache's snapshot once and looks each request's scope up before `load`; only for a kept scope are its files read (spread over workers) and hashed, the misses' bytes kept for their scan, so a hit costs one read and no load and a cold run reads nothing early; a request whose files all hit and whose rules are replayable calls neither `load` nor `scan`. For a request with cross-file rules this holds only with cache decision 3 (replay cross-file answers on a full scope hit), which review B6 makes part of the draft, not optional: on a full scope hit lint does not enter the cross-file phase. Unmeasured: K's findings-only store gives 87 ms against the bar's 32 ms (cache sheet.md:441). **Done when**: the warm and one-edit cells are measured on ba657e79b plus cache decision 3, each at build 139 or better, before the owner agrees this sheet (decision 6) |
-| 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | `ScreensPort::prepare_screens` once per language per job over the call's one `Programs`, shared by every request of the call; across calls the thread-local session keeps the last `Screens` (decision 4, M19). |
+| 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | execute's `open` prepares the screens once per language per job over the call's one `Programs`, shared by every request of the call (M14); across calls the thread-local session keeps the last `Screens` (decision 4, M19). |
 | 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | parked | Not built in this rebuild: mechanisms.md M8 makes it the first later perf iteration. Lint hands every job the same `&Programs` through `ScanWorkers::open`, which binds the worker's programs once per worker as build 139's visit does (M8); `gate-outcome.md` still names this crate for the ten-worker cells, so the gate reports them OWED (review.md, Needs other crates). |
 | 50, 51 | file versions shared by inode and content; absence known from the read | live | One corpus value per (root, given files) per call, shared by its requests, so the observation memo is the tip's per root; a listed inventory makes no syscall; lint reads each distinct file version once per call through `CorpusPort::read` inside the worker job (the tip reads inside each shard's visit) and passes the `FileVersion` (or its `CorpusError`) to `scan`; one path under two corpus values is grouped by identity with one `stat` per member, as the tip |
 | 55 | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s), prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo) | live, in the SDK | `PathGlobsPort::select` over a sorted `&[FilePath]` in the globset adapter (build 139's `PathFilter`, sdk call_cache.rs:13-114, 161-215), `PathGlobs` concrete; corpus sheet 7 has the figures' sources |
 | 52 | teardown skipped; store 291 MB -> 2.48 MB | live | `keep` before `lint` returns; nothing needs a destructor walk |
-| 54 | `PoolBudget::for_workers` | live | `scan.open(inputs, WorkerShare(active))` inside each job, `active` = `min(workers, shards)` as the tip's `shards.len()`, so a call with fewer files than workers keeps the larger share (store review S3); the scan use case makes the store from its injected `Stores` and `close` drops it inside the job |
+| 54 | `PoolBudget::for_workers` | live | `scan.open(&shared, WorkerShare(active))` inside each job, `active` = `min(workers, shards)` as the tip's `shards.len()`, so a call with fewer files than workers keeps the larger share (store review S3); the scan use case makes the store from its injected `Stores` and `close` drops it inside the job |
 | 2, 53 | the kept store's size (defect open) | live, parked | Behind `CachePort`; lint hands the cache findings per file, never plans or frontier columns |
 
 **Aim 3, perf changes from the history that would have landed inside lint alone under this draft:** row 17's engine side
@@ -685,13 +686,12 @@ CROSSED: per request
    lint/entry.rs:15-16), and the Tastemaker rounds reuse plans. What we
    get: the kept answers live in the cache; file versions and the disk observation memo live in a corpus value for one
    call (corpus review C2: the tip clears its memo once per call too, entry.rs:375); lint itself keeps, privately, the
-   last `Programs` and `Screens` for an equal deduplicated rule set (programs decision 1: `Programs` is `Clone`) and its
-   compiled glob matchers, behind one lock taken at the start and end of a call, never held across it (so two threads
-   calling one `Linter` run in parallel, where the tip serialised them on the owner thread); no thread-local and no
-   owner-thread requirement. The scheduler drops `on_owner` in this build (review
-   B5): lint never calls it, and the case it was added for (nested rayon jobs) is a seam test here (section 6).
-   **Recommend: as drafted; nothing of it public.**
-   Accepted 29 Nov (owner: accept all picks for now): kept answers live in the cache; lint privately keeps the last prepared rules and glob matchers behind a short lock; no thread-local session.
+   last `Programs` for an equal deduplicated rule set (programs decision 1: `Programs` is `Clone`) and its compiled glob
+   matchers in a thread-local session reached on the pool's owner thread (`SchedulerPort::on_owner`), as build 139's
+   `SESSIONS` (`session/entry.rs:3-5`; mechanisms.md M19); a nested call from inside a scheduler job does not deadlock
+   (a seam test at 1, 2 and 10 workers, section 6). Owner: "take what we already learned and just put it into a sensible
+   architecture": the mechanism moves; a lock with no owner thread is a later perf iteration.
+   **Outcome: the thread-local session on the owner thread (M19); kept answers in the cache; nothing of it public.**
 
 5. **Fates of main's contracts lint no longer calls.** Examples: `OpenUseCase` (main open/interface.rs:7; deleted at
    `35b6eaf0cf` on "nothing calls it"), `RowSinkPort` (main row_sink/interface.rs:10; at the tip implemented and called
@@ -777,7 +777,7 @@ CROSSED: per request
 
 ## Reconciled with the other crates (reconcile.md)
 
-Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section holds.
+Applied to this crate from the other crates' "Needs other crates" lists; the lines above agree with it.
 
 - `ScreensPort`, its adapter and `factory::screen` go (execute prepares the screens per worker, M14: build 139 keeps `Retained` in each shard's `ReaderState` and calls `state.screens.merged(..)` per visit, check_session.rs:843-847, :904); lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`, and its M19 session keeps the last `Programs` and glob matchers, no `Screens` (screen's item 2, lint's item 4).
 - `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`, `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines 246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators' item 4) too.
@@ -787,18 +787,13 @@ Applied to this crate from the other crates' "Needs other crates" lists. Where a
 ## Fixes applied to this crate
 
 - **Row 13's seam (levers.md L7; execute's listing).** Step 6 calls `scan.share(inputs)` once per call, before
-  `LintEnv::Spread`, and each job calls `scan.open(&shared, share)` in place of `scan.open(inputs, share)`. Behaviour is build
-  139's: each worker still binds its programs, prepares its screens and makes its host tables at `open`. No lint line changes.
-
-- **The corpus port (pick 5's fix applied to corpus).** Lint holds the corpus's own port,
-  `ryo_corpus::outbound::corpus::interface::CorpusPort`, behind `disk_corpus` and `given_corpus` (`Box<dyn CorpusPort>`, form C:
-  `inventory` once per root, `read` once per file), as it holds the cache's `CachePort`. Lint's own `CorpusPort`, its
-  forwarding adapter (`src/outbound/corpus/adapters/corpus/adapter.rs`) and its factory `outbound::corpus::factory::corpus`
-  are gone; its recording fake is `src/inbound/use_cases/lint/fixtures/corpus.rs`, run against the corpus's own contract
-  (`ryo_corpus::outbound::corpus::fixtures::contract::check`). Where this sheet above says `ryo_lint::CorpusPort` or wraps a
-  corpus factory with `factory::corpus`, read the corpus's port, held directly.
-- **The cross-file request (project).** Step 7 hands each request's population as
-  `RequestProject::Read(&population)` with `P = ProjectPopulation<'_, S::Packed>`, statically dispatched; was `&dyn ProjectTables`.
+  `LintEnv::Spread`, and each job calls `scan.open(&shared, share)`. Behaviour is build 139's: each worker still binds its
+  programs, prepares its screens and makes its host tables at `open`.
+- **The corpus port.** Lint holds the corpus's own `ryo_corpus::outbound::corpus::interface::CorpusPort` behind
+  `disk_corpus` and `given_corpus` (5c), as it holds the cache's port behind `kept_run`; there is no lint corpus port,
+  adapter or factory.
+- **The cross-file request.** Step 7 hands each request's population as `RequestProject::Read(&population)` with
+  `P = ProjectPopulation<'_, S::Packed>`, statically dispatched.
 
 ## Profiling (profiling-beads/18-lint.md; PATTERN.md section 9)
 

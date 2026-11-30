@@ -298,8 +298,8 @@ Decisions already made (spec.md section 10; build as written):
    HostTables`,
    `&(dyn FileProject + Sync)`, and `P: ?Sized` for the project tables (generic, statically dispatched in lint).
    b) Never built or reached for here: a store (made only from the injected factory, per job with its `WorkerShare`), a
-   store type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory
-   reading
+   store
+   type by name, a scheduler or a thread or rayon (the scheduler comes in through `SpreadService`), a memory reading
    (the budget
    comes in), a clock, a cache, the disk or an `Environment` (`std::fs`), another crate's service, a global, static or
    singleton,
@@ -344,14 +344,12 @@ Decisions already made (spec.md section 10; build as written):
    project...
       `applicability::project_frontiers_distinguish_explicit_rejection_from_missing_or_conflicting_inputs`
    File `src/inbound/use_cases/cross_file/use_case_test/axis/test.rs` (restated, 3): through `cross_file`: the project
-   phase's
-   a...
+   phase's a...
       `axis::an_axis_after_the_files_answers_the_parents_it_answers_in_each_file`,
       `axis::a_join_with_reach_after_the_files_answers_what_it_reaches_in_each_file`,
       `axis::an_anti_join_over_the_self_join_of_syntax_child_ordinals_answers_the_first_token`
    File `src/inbound/use_cases/cross_file/use_case_test/consumers/test.rs` (restated, 3): through `cross_file`: the
-   project
-   phas...
+   project phas...
       `consumers::two_project_consumers_bind_their_own_slots_to_the_same_producer_in_both_orders`,
       `consumers::every_callback_numbers_an_occurrence_by_its_place_among_all_declared_occurrences`,
       `consumers::a_publication_held_past_its_stage_is_refused_by_the_next_stage`
@@ -361,38 +359,31 @@ Decisions already made (spec.md section 10; build as written):
       `declared_empty::no_query_is_unavailable_rather_than_an_empty_population`,
       `declared_empty::missing_declarations_outputs_and_mismatched_schemas_are_not_closed_empty`
    File `src/inbound/use_cases/cross_file/use_case_test/grouping/test.rs` (restated, 1): through `cross_file`: the
-   project
-   phase...
+   project phase...
       `grouping::project_grouping_reads_only_actual_captured_function_names`
    File `src/inbound/use_cases/cross_file/use_case_test/members/test.rs` (restated, 2): through `cross_file`: the
-   project
-   phase'...
+   project phase'...
       `members::each_member_of_a_binding_reads_its_own_producer`,
       `members::each_member_of_a_file_binding_reads_its_own_producer`
    File `src/inbound/use_cases/cross_file/use_case_test/merged/test.rs` (restated, 1): through `cross_file`: the project
    phase's...
       `merged::a_partial_input_and_an_inapplicable_input_merge_into_a_partial_answer`
    File `src/inbound/use_cases/cross_file/use_case_test/named_selection/test.rs` (restated, 1): through `cross_file`:
-   the
-   projec...
+   the projec...
       `named_selection::named_function_selection_replays_without_running_project_steps_or_hiding_absence`
    File `src/inbound/use_cases/cross_file/use_case_test/negative/test.rs` (restated, 2): through `cross_file`: the
-   project
-   phase...
+   project phase...
       `negative::deferral::a_file_emit_defers_at_project_scope_but_its_real_file_failure_is_not_deferred`,
       `negative::deferral::a_skipped_project_frontier_preserves_the_later_original_file_error_index`
    File `src/inbound/use_cases/cross_file/use_case_test/pass/test.rs` (restated, 1): through `cross_file`: the project
-   phase's
-   p...
+   phase's p...
       `pass::succeeds`
    File `src/inbound/use_cases/cross_file/use_case_test/population_reads/test.rs` (restated, 2): through `cross_file`:
-   the
-   proje...
+   the proje...
       `population_reads::two_declared_roots_of_one_population_read_the_provider_once`,
       `population_reads::an_observed_population_is_a_separate_acquisition_with_the_same_answer`
    File `src/inbound/use_cases/cross_file/use_case_test/restoration/test.rs` (restated, 7): through `cross_file`: the
-   project
-   ph...
+   project ph...
       `restoration::partition::modes::named_absence_keeps_good_file_bags_and_orders_while_bad_file_stays_unknown`,
       `restoration::partition::modes::partial_left_and_complete_empty_right_preserve_known_positive_rows`,
       `restoration::partition::modes::empty_rekeying_join_widens_uncertainty_but_file_equality_keeps_good_files_known`,
@@ -401,16 +392,14 @@ Decisions already made (spec.md section 10; build as written):
       `restoration::partition::modes::a_rule_with_inapplicable_files_reads_a_restored_observation_as_a_rule_without`,
       `restoration::restored_named_frontier_keeps_skipped_partition_provenance_despite_complete_readiness`
    File `src/inbound/use_cases/cross_file/use_case_test/row_by_row/test.rs` (restated, 2): through `cross_file`: the
-   project
-   pha...
+   project pha...
       `row_by_row::row_by_row_refusals_and_their_readers_after_the_files_answer_as_the_interpreter`,
       `row_by_row::multi_column_readers_after_the_files_answer_as_the_interpreter`
    File `src/inbound/use_cases/cross_file/use_case_test/settle/test.rs` (restated, 1): through `cross_file`: the project
    phase's...
       `settle::succeeds`
    File `src/inbound/use_cases/cross_file/use_case_test/skipped_frontier/test.rs` (restated, 1): through `cross_file`:
-   the
-   proje...
+   the proje...
       `skipped_frontier::wholly_skipped_frontier_is_unavailable_without_fabricating_a_schema_or_rows`
    File `src/inbound/use_cases/cross_file/use_case_test/text_identity/test.rs` (restated, 1): through `cross_file`: the
    project...
@@ -421,8 +410,7 @@ Decisions already made (spec.md section 10; build as written):
       `union::refused_project_union_frontier_prevents_union_semantic_calls_with_available_members`,
       `union::project_hosted_text_joins_named_publication_text_by_spelling`
    File `src/inbound/use_cases/cross_file/use_case_test/refusals/test.rs` (restated, 2): refusals over carried inputs
-   answer
-   as...
+   answer as...
       `refusal_order::frontiers::refusals_handed_across_the_files_answer_as_the_interpreter`,
       `refusal_order::frontiers::refusals_over_a_frontier_no_file_handed_over_answer_as_the_interpreter`
    File `src/inbound/use_cases/project_population/use_case_test.rs` (restated, 1): a request's project input reaches the
@@ -434,15 +422,13 @@ Decisions already made (spec.md section 10; build as written):
    File `src/domain/last_reader/service_test.rs` (restated, 2): held once
       `project_pass::handovers::succeeds`, `project_pass::reads::succeeds`
    File `src/domain/population/service_test.rs` (restated, 1): the project's relations are read from the language's
-   project
-   answer
+   project answer
       `project_source::succeeds`
    File `src/inbound/use_cases/receive/use_case_test.rs` (restated, 2): a manifest file reaches the hand-over through
    `CrossFile`...
       `manifest::succeeds`, `manifest::refuses`
    File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (restated, 14): main's cross-file
-   application:
-   publi...
+   application: publi...
       `publication::succeeds`, `cross_file::succeeds`, `cross_file::refuses`, `budget::succeeds`, `fed::succeeds`,
       `generation::succeeds`, `partials::succeeds`, `population::succeeds`, `root_set::succeeds`,
       `single_rule::succeeds`,
@@ -451,21 +437,18 @@ Decisions already made (spec.md section 10; build as written):
       `a_request_that_names_a_reader_keeps_the_environment_for_every_file`,
       `the_environment_follows_the_language_the_scheduler_routes_a_path_to`
    File `src/inbound/use_cases/cross_file/use_case_test/budget/test.rs` (restated, 3): decision 11.5:
-   `BudgetCheck::Exceeds`
-   bef...
+   `BudgetCheck::Exceeds` bef...
       `project_budget::succeeds`, `project_budget::refuses`, `project_budget::fails`
    File `src/domain/carry/service_test.rs` (restated, 2): a carried input's coverage: partial files are reported, never
    answered...
       `frontier_coverage::succeeds`, `frontier_coverage::refuses`
    File `src/inbound/use_cases/cross_file/interface.rs` (restated, 8): the seam holds at compile time: `Handover`'s
-   fields
-   canno...
+   fields canno...
       `compile_fail doctest at line 14`, `compile_fail doctest at line 25`, `compile_fail doctest at line 29`,
       `compile_fail doctest at line 39`, `compile_fail doctest at line 98`, `compile_fail doctest at line 17`,
       `compile_fail doctest at line 21`, `compile_fail doctest at line 29`
    File `src/domain/last_reader/service_test.rs` (carried, 1): a carried table lives until its last reader in any
-   request,
-   resta...
+   request, resta...
       `a_shared_frontier_lives_until_its_last_closed_reader`
    File `src/domain/population/project_population/value_test.rs` (carried, 3): a file's slice through
    `ProjectTables::file_table`...
@@ -474,8 +457,7 @@ Decisions already made (spec.md section 10; build as written):
    File `src/inbound/use_cases/cross_file/use_case_test.rs` (restated, 1): the cross-file use case's case table
       `succeeds`
    File `src/inbound/use_cases/cross_file/acceptance.feature` (restated, 2): 133's cross-file acceptance, over `receive`
-   then
-   `c`...
+   then `c`...
       `Scenario: an empty rule set's project pass finds nothing`,
       `Scenario: a frontier row emitted by a file reaches the project pass`
    File `tests/allocations.rs` (new, 3): NOCOPY 6n: allocations of `receive` and `cross_file` equal at N = 1,000 and N =
@@ -483,48 +465,39 @@ Decisions already made (spec.md section 10; build as written):
       `cross_file_allocates_nothing_per_cell`, `peak_does_not_grow_with_files_times_rules`,
       `project_tables_allocate_nothing_per_cell`
    File `tests/crossings.rs` (new, 1): NOCOPY 6n: `owned_cell == 0`, `fact_cell + fact_at == 4 * N`, `pack == 4`, `lend
-   == 4`
-   pe...
+   == 4` pe...
       `cross_file_crossings_equal_the_cells_read`
    File `src/inbound/use_cases/cross_file/fixtures/contract.rs` (new, 1): planted bugs each fail: release before the
-   last
-   reader
+   last reader
       `cross_file_contract`
    File `src/domain/carry/handover/value_test.rs` (new, 1): a `FileHandover` no sink method was called on adds nothing
-   to the
-   `H`...
+   to the `H`...
       `handover_keeps_nothing_of_a_silent_file`
    File `src/domain/budget/service_test.rs` (new, 1): `UnboundedBudget` answers `Fits` for every rule
       `an_unbounded_budget_fits_every_rule`
    File `src/domain/population/service_test.rs` (new, 1): `populate` asks the language for each project relation once
-   per
-   project
+   per project
       `population_reads_each_relation_once`
    File `src/domain/carry/service_test.rs` (carried, 1): `FileHandover` passes execute's `CrossFileSink` contract cases
-   (the
-   por...
+   (the por...
       `cross_file_sink_contract`
    File `src/inbound/use_cases/cross_file/use_case_test/cross_file/test.rs` (new, 2): over two requests of three files
-   each,
-   wit...
+   each, wit...
       `cross_file_rules_run_once_per_run`, `nothing_is_carried_between_runs`
    checks (every gate) (new, 1): the built listing equals api.txt: cross_file answers execute's RuleAnswer per rule
    plus...
       `listing: one answer type`
    File `src/inbound/use_cases/cross_file/use_case_test/lineage/test.rs` (restated, 1): through `cross_file`: a step
-   each file
-   h...
+   each file h...
       `lineage::succeeds`
    File `tests/points.rs` (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run
-   the
-   cra...
+   the cra...
       `project_enters_every_point`
    File `src/domain/spread/service_test.rs` (new, 1): `SpreadService` over the scheduler's fixture runs
    `src/domain/spread/fixtu`...
       `spread_service_passes_the_cross_file_spread_contract`
    File `src/inbound/use_cases/cross_file/use_case_test.rs` (new, 1): a recording `CrossFileSpread` fixture swapped in
-   through
-   a...
+   through a...
       `cross_file_calls_the_injected_spread_once_per_call`
 
 6. PROFILE (locked spec profiling-beads/11-project.md; read by checks/profiling.py)
@@ -594,14 +567,7 @@ Decisions already made (spec.md section 10; build as written):
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a
       crate-private service
-   DONE WHEN: (the Integrator runs these after benchmarks (.25) joins; item 9's INTEGRATOR lines 7-9)
-   cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3   exits 0 and prints the three
-      growth measures for each bench
-   benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile   exits
-      0 and writes /tmp/ryo_cross_file-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static application/project
-      && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-      /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
+   DONE WHEN: I7, I8, I9 (section 5; the Integrator runs them after benchmarks (.25) joins)
 
 7. HOLD THE PERFORMANCE
    Rows 4, 7, 23 (perf-gains.tsv; sheet.md section 7), and 18, 1, 13, 2, 14, 53 touched.
@@ -794,49 +760,92 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cross_file --all-targets --all-features --offline   exits 0
-         with no warning
-      cargo public-api -p idiomatic-sh-ryo-cross_file -sss > /tmp/ryo_cross_file.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_cross_file
-         /tmp/ryo_cross_file.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-cross_file --no-fail-fast   every test that reaches no generated stub body passes,
-         none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and
-         build-notes.md lists it by name as STUB-GAP
-      cargo test -p idiomatic-sh-ryo-cross_file -- --list > /tmp/project-tests.txt; awk -F'\t' 'NR>2 && $4 ~
-         /(_test|_test\/[a-z_\/]+|\/tests\/[a-z_]+)\.rs$/ {print $3}'
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/application/project/tests.tsv | sed 's/.*:://' |
-         sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done   prints
-         nothing
-      cargo clippy -p idiomatic-sh-ryo-cross_file --all-targets --all-features -- -D warnings   exits 0
-      git grep -n -E 'std::fs|rayon|restore_frontier|SharedWords' --
-         crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src   prints nothing
-      git grep -n -E 'Option<' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src/inbound   prints nothing
-      git grep -n -E 'thread_cpu\(|cpu_time|Instant::now|ryo_profile' --
-         crates/ryo/crates/application/idiomatic-sh-ryo-cross_file   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static
-         application/project   prints nothing
-   INTEGRATOR (bead .26 runs these per layer once this crate joins; they need real dependencies, tm or images):
-      cargo tree -p idiomatic-sh-ryo-cross_file -e normal --depth 1 --prefix none | sort -u   lists the crate itself,
-         exactly the 12 Ryo crates of item 1 (measure among them) and rustc-hash
-      cargo test -p idiomatic-sh-ryo-cross_file   passes, no test ignored, the 8 compile_fail doctests included
-      cargo test -p idiomatic-sh-ryo-cross_file --test allocations --test crossings   passes
-      (cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-cross_file)   exits 0 with the tree-built tm
-      python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py   prints Django warm rerun and one
-         edit CPU no worse than build 139 in the same window beyond their noise floor (gate-outcome.md:181-182; build
-         139's earlier 68.8 ms and 2,469 ms, stub-compile.md section 4)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
-         HEAD)" || echo "BREACH $p"; done   prints a `CRATE ryo_cross_file` line within +0.2% for each workload and no
-         BREACH line (gate-nocopy.md G1; run from the worktree)
-      cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3   exits 0 and prints the three
-         growth measures for each bench
-      benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile
-         exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static
-         application/project && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo_cross_file-profile --crate ryo_cross_file   prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | the crate's tests pass | see B3 below | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | every tests.tsv test exists in the crate | see B4 below | prints nothing |
+| B5 | clippy passes with warnings as errors | see B5 below | exits 0 |
+| B6 | no withdrawn name, disk read or second spreading is left | see B6 below | prints nothing |
+| B7 | no `Option` in the use-case code | see B7 below | prints nothing |
+| B8 | the crate reads no clock and names no real tool | see B8 below | prints nothing |
+| B9 | the profiling contract holds in the sources | see B9 below | prints nothing |
+
+```bash
+# B1: the crate compiles with every warning as an error.
+RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cross_file --all-targets --all-features --offline
+
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-cross_file -sss > /tmp/ryo_cross_file.api && python3 $C/checks/listing-diff.py ryo_cross_file /tmp/ryo_cross_file.api
+
+# B3: the crate's tests pass.
+cargo test -p idiomatic-sh-ryo-cross_file --no-fail-fast
+
+# B4: every tests.tsv test exists in the crate.
+cargo test -p idiomatic-sh-ryo-cross_file -- --list > /tmp/project-tests.txt; awk -F'\t' 'NR>2 && $4 ~ /(_test|_test\/[a-z_\/]+|\/tests\/[a-z_]+)\.rs$/ {print $3}' $C/application/project/tests.tsv | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/project-tests.txt || echo "MISSING $t"; done
+
+# B5: clippy passes with warnings as errors.
+cargo clippy -p idiomatic-sh-ryo-cross_file --all-targets --all-features -- -D warnings
+
+# B6: no withdrawn name, disk read or second spreading is left.
+git grep -n -E 'std::fs|rayon|restore_frontier|SharedWords' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src
+
+# B7: no `Option` in the use-case code.
+git grep -n -E 'Option<' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file/src/inbound
+
+# B8: the crate reads no clock and names no real tool.
+git grep -n -E 'thread_cpu\(|cpu_time|Instant::now|ryo_profile' -- crates/ryo/crates/application/idiomatic-sh-ryo-cross_file
+
+# B9: the profiling contract holds in the sources.
+python3 $C/checks/profiling.py static application/project
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the crate depends only on its listed crates | see I1 below | lists the crate itself, exactly the 12 Ryo crates of item 1 (measure among them) and rustc-hash |
+| I2 | the crate's tests pass | see I2 below | passes, no test ignored, the 8 compile_fail doctests included |
+| I3 | the allocation and crossing tests pass, alone in their process | see I3 below | passes |
+| I4 | Tastemaker passes on the crate | see I4 below | exits 0 with the tree-built tm |
+| I5 | warm rerun and one edit no worse than build 139 | see I5 below | prints Django warm rerun and one edit CPU no worse than build 139 in the same window beyond their noise floor (gate-outcome.md:181-182; build 139's earlier 68.8 ms and 2,469 ms, stub-compile.md section 4) |
+| I6 | instructions in the crate within +0.2% of build 139 (G1) | see I6 below | prints a `CRATE ryo_cross_file` line within +0.2% for each workload and no BREACH line (gate-nocopy.md G1; run from the worktree) |
+| I7 | the bench runs and prints its growth measures | see I7 below | exits 0 and prints the three growth measures for each bench |
+| I8 | the crate's profile is written | see I8 below | exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json |
+| I9 | the crate is in every per-crate measure | see I9 below | prints nothing |
+
+```bash
+# I1: the crate depends only on its listed crates.
+cargo tree -p idiomatic-sh-ryo-cross_file -e normal --depth 1 --prefix none | sort -u
+
+# I2: the crate's tests pass.
+cargo test -p idiomatic-sh-ryo-cross_file
+
+# I3: the allocation and crossing tests pass, alone in their process.
+cargo test -p idiomatic-sh-ryo-cross_file --test allocations --test crossings
+
+# I4: Tastemaker passes on the crate.
+(cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-cross_file)
+
+# I5: warm rerun and one edit no worse than build 139.
+python3 $G/window-warm.py
+
+# I6: instructions in the crate within +0.2% of build 139 (G1).
+for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"; done
+
+# I7: the bench runs and prints its growth measures.
+cargo bench -p idiomatic-sh-ryo-cross_file --bench performance -- --sample-count 3
+
+# I8: the crate's profile is written.
+benchmark-collector profile crate:ryo_cross_file --by-crate --observers all --out /tmp/ryo_cross_file-profile
+
+# I9: the crate is in every per-crate measure.
+python3 $C/checks/profiling.py static application/project && python3 $C/checks/profiling.py outputs /tmp/ryo_cross_file-profile --crate ryo_cross_file
+```
 
 ## 6. If the work order is wrong
 

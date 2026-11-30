@@ -117,15 +117,15 @@ Decisions already made (spec.md section 10; build as written):
    ├── Cargo.toml                                 # the manifest of this step: exact dependencies, `fixtures` only
    ├── LICENSE                                    # the crate's licence, as at build 139
    ├── README.md                                  # the crate's readme, as at build 139
-   ├── benches/                                   # the crate's benches
+   ├── benches/
    │   └── performance.rs                         # the divan bench: every measured method at N and 4N
-   ├── tests/                                     # the integration tests
+   ├── tests/
    │   ├── bdd.rs                                 # runs the walk and project acceptance features
    │   ├── compile_fail.rs                        # runs the ui cases
    │   ├── allocation.rs                          # a walk allocates as the parser library does; a second fill no column
    │   ├── points.rs                              # the services enter every point over `RecordingInstruments`
    │   └── ui/                                    # *.rs + .stderr: the 8 fail_/pass_ cases, the SDK's 14, decision 12.3's case
-   └── src/                                       # the crate's source
+   └── src/
        ├── lib.rs                                 # pub mod inbound, outbound, domain; the kit behind fixtures; the 78 re-exports
        ├── cases.rs                               # the case harness, #[cfg(test)]
        ├── inbound.rs                             # pub mod use_cases
@@ -322,8 +322,7 @@ Decisions already made (spec.md section 10; build as written):
    Fakes: the fixture languages (walk/fixtures.rs), the fake `LanguagePort`. Each test by name, grouped by file and what
    it proves:
    File `src/inbound/use_cases/walk/use_case_test.rs` (restated, 3): rows
-   a_file_of_words_is_walked_and_lent_with_its_fillers,
-   a...
+   a_file_of_words_is_walked_and_lent_with_its_fillers, a...
       `succeeds`, `refuses`, `fails`
    File `src/inbound/use_cases/project/use_case_test.rs` (carried, 2): row a_language_without_manifests_refuses_none
       `succeeds`, `refuses`
@@ -357,104 +356,83 @@ Decisions already made (spec.md section 10; build as written):
    interface:...
       `succeeds`
    File `src/domain/diagnostics/service_test.rs` (carried, 1): the author library's diagnostics concept, called through
-   its
-   inte...
+   its inte...
       `succeeds`
    File `src/domain/element_reads/service_test.rs` (restated, 1): the author library's elements concept, called through
-   its
-   inte...
+   its inte...
       `succeeds`
    File `src/domain/element_reads/types/children/value_test.rs` (carried, 1): the author library's elements concept,
-   called
-   thro...
+   called thro...
       `succeeds`
    File `src/domain/files/service_test.rs` (carried, 1): the author library's files concept, called through its
-   interface: 3
-   rows
+   interface: 3 rows
       `succeeds`
    File `src/domain/flow/service_test.rs` (carried, 1): the author library's flow concept, called through its interface:
    3 rows
       `succeeds`
    File `src/domain/flow_table/service_test.rs` (carried, 1): the author library's flow_table concept, called through
-   its
-   interf...
+   its interf...
       `succeeds`
    File `src/domain/keys/service_test.rs` (restated, 1): the author library's keys concept, called through its
-   interface: 3
-   rows
+   interface: 3 rows
       `succeeds`
    File `src/domain/names/service_test.rs` (carried, 1): the author library's names concept, called through its
-   interface: 2
-   rows
+   interface: 2 rows
       `succeeds`
    File `src/domain/notes/service_test.rs` (carried, 1): the author library's notes concept, called through its
-   interface: 2
-   rows
+   interface: 2 rows
       `succeeds`
    File `src/domain/project_context/service_test.rs` (carried, 1): the author library's project_context concept, called
    through...
       `succeeds`
    File `src/domain/symbol_table/service_test.rs` (restated, 1): the author library's symbols concept, called through
-   its
-   interf...
+   its interf...
       `succeeds`
    File `src/domain/symbol_table/service_test/storage/test.rs` (carried, 1): the author library's symbols concept,
-   called
-   throug...
+   called throug...
       `succeeds`
    File `src/domain/targets/service_test.rs` (carried, 1): the author library's targets concept, called through its
-   interface:
-   1...
+   interface: 1...
       `succeeds`
    File `src/domain/trees/service_test.rs` (carried, 1): the author library's trees concept, called through its
-   interface: 7
-   rows
+   interface: 7 rows
       `succeeds`
    File `src/domain/words/service_test.rs` (carried, 1): the author library's words concept, called through its
-   interface: 3
-   row...
+   interface: 3 row...
       `succeeds`
    File `tests/ui/fail_manifest_reader_writes_another_relation.rs` (carried, 1): compiler case run
-   by tests/compile_fail.rs
-   (.st...
+   by tests/compile_fail.rs (.st...
       `fail_manifest_reader_writes_another_relation`
    File `tests/ui/fail_project_missing_a_manifest_relation.rs` (carried, 1): compiler case run by tests/compile_fail.rs
    (.stderr...
       `fail_project_missing_a_manifest_relation`
    File `tests/ui/fail_fillers_missing_a_relation.rs` (restated, 1): a relation added to the catalog stops every
-   language
-   until...
+   language until...
       `fail_parse_missing_a_relation`
    File `tests/ui/fail_filler_writes_another_relation.rs` (restated, 1): a FillItem cannot write another relation's rows
-   (as
-   fai...
+   (as fai...
       `fail_reader_writes_another_relation`
    File `tests/ui/fail_walk_reaches_the_tree_layout.rs` (restated, 1): a walk cannot name FileTree's columns (as
    fail_walk_reach...
       `fail_builder_reaches_the_table`
    File `tests/ui/pass_every_filled_relation_answered.rs` (restated, 1): a language answering every Filled relation
-   compiles
-   (as...
+   compiles (as...
       `pass_every_relation_answered`
    File `tests/ui/fail_key_clause_on_an_undeclared_column.rs` (new, 1): decision 12.3: a fills! key clause on a column
-   the
-   catal...
+   the catal...
       `fail_key_clause_on_an_undeclared_column`
    File `tests/allocation.rs` (new, 2): a walk allocates as the parser library does; a second file's fill allocates no
    column
       `allocation::language::reading_allocates_as_the_parser_library_does`, `a_second_files_fill_allocates_no_column`
    File `src/domain/connection/service_test.rs` (new, 3): under Demand::Columns an undemanded column is handed empty
-   (one
-   column...
+   (one column...
       `a_fill_writes_only_the_demanded_columns`, `a_fixed_word_is_its_place_in_each_languages_own_words`,
       `a_fill_crosses_once_per_column`
    File `src/outbound/language/fixtures/contract.rs` (new, 1): LanguagePort cases run over linked(Languages) and the
-   fake:
-   conne...
+   fake: conne...
       `the_language_port_contract`
    File `src/outbound/language/adapters/linked/adapter_test.rs` (new, 1): the contract over linked(Languages) of the
-   fixture
-   lan...
+   fixture lan...
       `succeeds`
    File `src/outbound/language/fixtures/fake.rs` (restated, 1): the contract over the fake (connections in place of
    walks)
@@ -465,45 +443,37 @@ Decisions already made (spec.md section 10; build as written):
    languages
       `reads_and_skipped_over_linked_languages`
    File `src/domain/connection/fixtures/contract.rs` (restated, 1): routes against frozen rows and the growth harness,
-   run by
-   ea...
+   run by ea...
       `conformance / conformance_with (the kit)`
    File `tests/ui/fail_declaration_without_kinds.rs` (restated, 1): the macros reject this use at compile time, with the
    recorde...
       `fail_declaration_without_kinds`
    File `tests/ui/fail_each_without_an_item.rs` (restated, 1): the macros reject this use at compile time, with the
-   recorded
-   err...
+   recorded err...
       `fail_each_without_an_item`
    File `tests/ui/fail_expression_column.rs` (restated, 1): the macros reject this use at compile time, with the
-   recorded
-   errors...
+   recorded errors...
       `fail_expression_column`
    File `tests/ui/fail_manifest_item_written_by_hand.rs` (restated, 1): the macros reject this use at compile time, with
-   the
-   rec...
+   the rec...
       `fail_manifest_item_written_by_hand`
    File `tests/ui/fail_read_item_written_by_hand.rs` (restated, 1): the macros reject this use at compile time, with the
    recorde...
       `fail_read_item_written_by_hand`
    File `tests/ui/fail_row_with_a_column_of_another_relation.rs` (restated, 1): the macros reject this use at compile
-   time,
-   with...
+   time, with...
       `fail_row_with_a_column_of_another_relation`
    File `tests/ui/fail_row_with_an_unknown_form.rs` (restated, 1): the macros reject this use at compile time, with the
    recorded...
       `fail_row_with_an_unknown_form`
    File `tests/ui/fail_row_without_a_column.rs` (restated, 1): the macros reject this use at compile time, with the
-   recorded
-   err...
+   recorded err...
       `fail_row_without_a_column`
    File `tests/ui/fail_unknown_statement.rs` (restated, 1): the macros reject this use at compile time, with the
-   recorded
-   errors...
+   recorded errors...
       `fail_unknown_statement`
    File `tests/ui/fail_when_branch_without_a_block.rs` (restated, 1): the macros reject this use at compile time, with
-   the
-   recor...
+   the recor...
       `fail_when_branch_without_a_block`
    File `tests/ui/pass_declared_readers.rs` (restated, 1): the macros accept this use (from the SDK, run...
       `pass_declared_readers`
@@ -514,55 +484,44 @@ Decisions already made (spec.md section 10; build as written):
    File `tests/ui/pass_rule_policies.rs` (restated, 1): the macros accept this use (from the SDK, run by...
       `pass_rule_policies`
    File `src/inbound/use_cases/walk/fixtures/kit/frozen.rs` (restated, 3): the frozen samples are the routes samples
-   (restated
-   w...
+   (restated w...
       `the_frozen_samples_are_the_routes_samples`, `the_tag_a_failure_names_exists`,
       `a_failure_names_the_tag_and_the_first_differing_line`
    File `src/inbound/use_cases/walk/fixtures/kit/routes.rs` (restated, 4): a spelled kind without text must be listed
-   with a
-   rea...
+   with a rea...
       `a_spelled_kind_without_text_must_be_listed_with_a_reason`, `a_stale_entry_is_refused`,
       `two_numberings_of_the_same_embedded_segments_give_the_same_rows`, `two_classes_stay_apart`
    File `tests/compile_fail.rs` (carried, 1): ui
       `ui`
    File `src/domain/kind_index/service_test.rs` (restated, 1): succeeds: its 4 succeeds case rows: a language's kinds
-   are
-   number...
+   are number...
       `succeeds`
    File `src/inbound/use_cases/walk/use_case_test.rs` (new, 1): with a counting fixture parser: one visit of a file
-   parses it
-   on...
+   parses it on...
       `visit_parses_once_per_file`
    File `tests/ui/fail_walk_missing_capabilities.rs` (restated, 1): a language whose walk does not answer
    `WalkUseCase::capabili`...
       `fail_parse_missing_capabilities`
    File `tests/ui/fail_support_built_without_an_item.rs` (restated, 1): `Support<T>` cannot be built beside the item
-   (E0423,
-   pri...
+   (E0423, pri...
       `fail_support_built_without_an_item`
    File `tests/ui/pass_crate_private_file_model.rs` (restated, 1): a language and its `Fillers::File` model private to
-   their
-   cra...
+   their cra...
       `pass_crate_private_file_model`
    File `src/domain/builders/service_test.rs` (restated, 1): the builders write the element table as build 139 still
-   does
-   (rust,...
+   does (rust,...
       `succeeds (3 case rows)`
    File `src/domain/completion/service_test.rs` (restated, 1): completion over the element table: build 133's case rows
-   of a
-   ser...
+   of a ser...
       `succeeds (1 case rows)`
    File `src/domain/expansion_marks/service_test.rs` (restated, 1): expansion marks: build 133's case rows of a service
-   build
-   13...
+   build 13...
       `succeeds (3 case rows)`
    File `src/domain/shapes/service_test.rs` (restated, 1): the expression-shape index: build 133's case rows of a
-   service
-   build...
+   service build...
       `succeeds (14 case rows)`
    File `tests/points.rs` (new, 1): the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run
-   the
-   cra...
+   the cra...
       `language_enters_every_point`
 
 6. PROFILE (locked spec profiling-beads/12-language.md; read by checks/profiling.py)
@@ -619,14 +578,7 @@ Decisions already made (spec.md section 10; build as written):
       idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: (the Integrator runs these after benchmarks (.25) joins; item 9's INTEGRATOR lines 11-13)
-   cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3   exits 0 and prints the three
-      growth measures for each bench
-   benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits 0
-      and writes /tmp/ryo_language-profile/by-crate.json
-   python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/language
-      && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-      /tmp/ryo_language-profile --crate ryo_language   prints nothing
+   DONE WHEN: I12, I13, I14 (section 5; the Integrator runs them after benchmarks (.25) joins)
 
 7. HOLD THE PERFORMANCE
    Rows 3, 4, 5, 12, 24, 31, 33, 39, 44, 45 (perf-gains.tsv; sheet.md section 7; rows 3, 31, 33, 45 name
@@ -816,62 +768,100 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-language --all-targets --all-features --offline   exits 0
-         with no warning
-      cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss > /tmp/ryo_language.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_language
-         /tmp/ryo_language.api   prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-language --features fixtures --no-fail-fast   every test that reaches no generated
-         stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub
-         workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo clippy -p idiomatic-sh-ryo-language --all-targets --all-features -- -D warnings   exits 0
-      git grep -n -E
-         'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::|RYO_ROUTES'
-         -- crates/ryo/crates/outbound/idiomatic-sh-ryo-language   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static
-         outbound/language   prints nothing
-   INTEGRATOR (bead .26 runs these per layer once this crate joins; they need real dependencies, tm or images):
-      cargo test -p idiomatic-sh-ryo-language --features fixtures   passes the 95 rows of tests.tsv, bdd and
-         compile_fail included; none ignored
-      cargo test -p idiomatic-sh-ryo-language --test allocation   passes, alone in its process
-      cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'   prints itself, table,
-         tree, symbols, relations, operators, measure only
-      git grep -n -E
-         'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::'
-         -- crates/ryo/crates   prints nothing
-      tm check crates/ryo   passes crate-language, nu-hex-language, the allowlist, no-default-trait-methods and the
-         re-pointed entries with no new violation
-      PRICE_COMPARE_TAG=<tag> python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-line-run.py REV
-         OUTDIR cg fastapi dagster hono ripgrep root   prints findings equal to build 139's on all five or it stops
-         (<tag>, REV and OUTDIR are the gate's, gate-nocopy.md G1)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py <tag> || exit 1; done   exits 0:
-         CRATE ryo_language delta no more than +0.2% on each (G1)
-      for p in fastapi dagster hono ripgrep root; do python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py <tag> $p || exit 1; done
-         exits 0: MALLOC delta no more than +0.5% on each (G3)
-      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only OUTDIR/$i | grep -cE
-         'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times (G4,
-         G5)
-      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh <tag>
-         "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-table.py <tag>-new   prints every wall, cpu and
-         peak cell of new at or below b139's median x (1 + that cell's NF from nf139) on Python, TypeScript and Rust
-      bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py <tag>-new OUTDIR django pandas fastapi
-         dagster hono vite ripgrep clap check
-         prints, over three repetitions with medians against build 139 re-measured in the same window, the warm and
-            one-edit
-         cells no worse beyond each cell's nf139 noise floor
-      cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3   exits 0 and prints the three
-         growth measures for each bench
-      benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile   exits
-         0 and writes /tmp/ryo_language-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static
-         outbound/language && python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py
-         outputs /tmp/ryo_language-profile --crate ryo_language   prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | the crate's tests pass | see B3 below | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | clippy passes with warnings as errors | see B4 below | exits 0 |
+| B5 | no withdrawn name, disk read or second spreading is left | see B5 below | prints nothing |
+| B6 | the profiling contract holds in the sources | see B6 below | prints nothing |
+
+```bash
+# B1: the crate compiles with every warning as an error.
+RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-language --all-targets --all-features --offline
+
+# B2: the public interface equals api.txt.
+cargo public-api -p idiomatic-sh-ryo-language --features fixtures -sss > /tmp/ryo_language.api && python3 $C/checks/listing-diff.py ryo_language /tmp/ryo_language.api
+
+# B3: the crate's tests pass.
+cargo test -p idiomatic-sh-ryo-language --features fixtures --no-fail-fast
+
+# B4: clippy passes with warnings as errors.
+cargo clippy -p idiomatic-sh-ryo-language --all-targets --all-features -- -D warnings
+
+# B5: no withdrawn name, disk read or second spreading is left.
+git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::|RYO_ROUTES' -- crates/ryo/crates/outbound/idiomatic-sh-ryo-language
+
+# B6: the profiling contract holds in the sources.
+python3 $C/checks/profiling.py static outbound/language
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | the crate's tests pass | see I1 below | passes the 95 rows of tests.tsv, bdd and compile_fail included; none ignored |
+| I2 | the allocation and crossing tests pass, alone in their process | see I2 below | passes, alone in its process |
+| I3 | the crate depends only on its listed crates | see I3 below | prints itself, table, tree, symbols, relations, operators, measure only |
+| I4 | no withdrawn name, disk read or second spreading is left | see I4 below | prints nothing |
+| I5 | Tastemaker passes on the crate | see I5 below | passes crate-language, nu-hex-language, the allowlist, no-default-trait-methods and the re-pointed entries with no new violation |
+| I6 | findings equal build 139's on the five price workloads | see I6 below | prints findings equal to build 139's on all five or it stops (<tag>, REV and OUTDIR are the gate's, gate-nocopy.md G1) |
+| I7 | instructions in the crate within +0.2% of build 139 (G1) | see I7 below | exits 0: CRATE ryo_language delta no more than +0.2% on each (G1) |
+| I8 | allocator calls within +0.5% of build 139 (G3) | see I8 below | exits 0: MALLOC delta no more than +0.5% on each (G3) |
+| I9 | no test-only or real-tool symbol in the images (G4, G5) | see I9 below | prints 0 five times (G4, G5) |
+| I10 | every bar-table cell holds against build 139 | see I10 below | prints every wall, cpu and peak cell of new at or below b139's median x (1 + that cell's NF from nf139) on Python, TypeScript and Rust |
+| I11 | warm rerun and one edit no worse than build 139 | see I11 below | exits 0 |
+| I12 | the bench runs and prints its growth measures | see I12 below | exits 0 and prints the three growth measures for each bench |
+| I13 | the crate's profile is written | see I13 below | exits 0 and writes /tmp/ryo_language-profile/by-crate.json |
+| I14 | the crate is in every per-crate measure | see I14 below | prints nothing |
+
+```bash
+# I1: the crate's tests pass.
+cargo test -p idiomatic-sh-ryo-language --features fixtures
+
+# I2: the allocation and crossing tests pass, alone in their process.
+cargo test -p idiomatic-sh-ryo-language --test allocation
+
+# I3: the crate depends only on its listed crates.
+cargo tree -p idiomatic-sh-ryo-language --edges normal --depth 1 | grep 'idiomatic-sh-ryo'
+
+# I4: no withdrawn name, disk read or second spreading is left.
+git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseEngine|NodeTable|FilledColumns|FileWords|FixedIds|Wanted::' -- crates/ryo/crates
+
+# I5: Tastemaker passes on the crate.
+tm check crates/ryo
+
+# I6: findings equal build 139's on the five price workloads.
+PRICE_COMPARE_TAG=<tag> python3 $S/price-line-run.py REV OUTDIR cg fastapi dagster hono ripgrep root
+
+# I7: instructions in the crate within +0.2% of build 139 (G1).
+for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py <tag> || exit 1; done
+
+# I8: allocator calls within +0.5% of build 139 (G3).
+for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py <tag> $p || exit 1; done
+
+# I9: no test-only or real-tool symbol in the images (G4, G5).
+for i in tm vec vec_ts vec_rust ryo; do nm --defined-only OUTDIR/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done
+
+# I10: every bar-table cell holds against build 139.
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3 $G/window-table.py <tag>-new
+
+# I11: warm rerun and one edit no worse than build 139.
+bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing python3 $G/window-warm.py <tag>-new OUTDIR django pandas fastapi dagster hono vite ripgrep clap check prints, over three repetitions with medians against build 139 re-measured in the same window, the warm and one-edit cells no worse beyond each cell's nf139 noise floor
+
+# I12: the bench runs and prints its growth measures.
+cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3
+
+# I13: the crate's profile is written.
+benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile
+
+# I14: the crate is in every per-crate measure.
+python3 $C/checks/profiling.py static outbound/language && python3 $C/checks/profiling.py outputs /tmp/ryo_language-profile --crate ryo_language
+```
 
 ## 6. If the work order is wrong
 
