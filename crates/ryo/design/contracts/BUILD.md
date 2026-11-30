@@ -135,9 +135,9 @@ code lost.
 | 2. Fix build 139's failing tests | .2 | one builder | 4 named tests pass |
 | 3. Build every crate | .3 to .25, .28 | 24 builders, 5 at a time | each brief's BUILDER half passes |
 | 4. Integrate, layer by layer | .26 | the integrator | each layer's checks pass; old crates deleted |
-| 5. Gate | .27 | the integrator | `gate-outcome.md` holds on the top of the PR stack; the owner merges the stack |
+| 5. Gate | .27 | the integrator | `gate-outcome.md` holds on `claude/ryo-tree-integration`; one PR from it goes to the owner |
 
-## Pull requests: one per crate, stacked
+## Pull requests: one per crate, stacked, brought together on one integration branch
 
 Owner, 30 Nov: "for the crates work, we want to use a github stacked PR. one pr for each crate".
 
@@ -150,16 +150,22 @@ Owner, 30 Nov: "for the crates work, we want to use a github stacked PR. one pr 
 
 - **Building stays parallel.** Builders work against stubs, five at a time, each on `claude/ryo-tree-<crate>` cut from
   `claude/ryo-tree`.
-- **Stacking.** Bead .26 stacks the PRs in order. When a crate is built, .26 rebases its branch onto the previous PR's
-  branch, swaps that crate's stub for the real crate (its manifest rewritten to the tree's form, the crate added to the
-  workspace members), runs that crate's INTEGRATOR half and the layer checks of step 4, and opens or updates its PR.
-  The command is `gh pr create --draft --base <previous branch> --head claude/ryo-tree-<crate> --title "ryo tree NN/24: <folder>/<crate>"`.
-  The deletions of build 139's old crates ride on the PR that completes the domain layer (domain/programs).
-- **Each PR's description** says: the crate's brief (link); its success table with what passed; its checklist result A to
-  N; the PR below and the PR above.
-- **Nothing merges before the gate.** The gate (step 5) runs on the top of the stack, `claude/ryo-tree-benchmarks`. The
-  owner merges the stack from the bottom up; agents never merge.
-- **A fix found later** goes into the PR of the crate it belongs to, and the PRs above it are rebased.
+- **Stacking for review.** Bead .26 keeps the stack: when a crate is built, it rebases the crate's branch onto the branch
+  of the PR below and opens or updates its draft PR:
+  `gh pr create --draft --base <previous branch> --head claude/ryo-tree-<crate> --title "ryo tree NN/24: <folder>/<crate>"`.
+  Each PR shows one crate's change, for review.
+- **One integration branch instead of a series of merges** (owner, 30 Nov: "instead of doing a series of merges, what
+  we'll do is bring them all into an integration branch"). Bead .26 brings every crate branch into
+  `claude/ryo-tree-integration` (cut from `claude/ryo-tree`), in wave order. As each comes in, .26 swaps that crate's stub
+  for the real crate (manifest rewritten to the tree's form, crate added to the workspace members), runs its INTEGRATOR
+  half, and after each layer runs the layer checks of step 4. The deletions of build 139's old crates happen on the
+  integration branch when the domain layer is in. Nobody merges the crate PRs one by one.
+- **Each crate PR's description** says: the crate's brief (link); its success table with what passed; its checklist result
+  A to N; the PR below and above; and the integration commit that brought it in.
+- **The gate and the one merge.** The gate (step 5) runs on `claude/ryo-tree-integration`. When it passes, one PR,
+  `claude/ryo-tree-integration` into `claude/tm-one-path`, goes to the owner to merge, linking all 25 crate PRs; the crate
+  PRs are then closed as brought in through it. Agents never merge.
+- **A fix found later** goes onto the crate's own branch (and its PR), and .26 brings it into the integration branch again.
 
 ## Step 1: prepare the branch (bead .1, brief `builds/1-prep-branch.txt`)
 
@@ -302,7 +308,7 @@ SDK and needs no Tastemaker product code. The product's own live cells (warm rer
 Tastemaker moves onto the new SDK, after this gate. The replay cells need their noise floor measured against build 139
 first.
 
-Then the owner merges the stack of PRs (section "Pull requests: one per crate, stacked"), bottom up.
+Then one PR, `claude/ryo-tree-integration` into `claude/tm-one-path`, goes to the owner to merge (section "Pull requests").
 
 ## Rules every builder follows
 

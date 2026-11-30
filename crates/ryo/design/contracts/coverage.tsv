@@ -194,10 +194,10 @@ crates/ryo/cli/src/resources/relation/list/command_test.rs	edges/cli	left-behind
 crates/ryo/cli/src/resources/relation/list/composition.rs	edges/cli	left-behind
 crates/ryo/cli/src/resources/relation/list/schemas.rs	edges/cli	left-behind
 crates/ryo/cli/src/resources/relation/list/schemas_test.rs	edges/cli	left-behind
-crates/ryo/cli/src/timings.rs	edges/cli	signature
-crates/ryo/cli/src/timings/phases.rs	edges/cli	path-only
-crates/ryo/cli/src/timings/phases_test.rs	edges/cli	path-only
-crates/ryo/cli/src/timings_test.rs	edges/cli	path-only
+crates/ryo/cli/src/timings.rs	edges/cli	left-behind+signature
+crates/ryo/cli/src/timings/phases.rs	edges/cli	left-behind
+crates/ryo/cli/src/timings/phases_test.rs	edges/cli	left-behind
+crates/ryo/cli/src/timings_test.rs	edges/cli	left-behind
 crates/ryo/cli/tests/command_line.rs	edges/cli	path-only
 crates/ryo/cli/tests/command_tree.rs	edges/cli	path-only
 crates/ryo/cli/tests/command_tree/surface.txt	edges/cli	signature
