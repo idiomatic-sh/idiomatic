@@ -309,7 +309,6 @@ every request before every call (row 17's rounds). Build 139 words the refusal i
     match validate(linked, ValidateRequest { query, hosted, observations: Vec::new() }) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200
 ```
 
-
 ### 5e. The author surface leaves
 
 The 569 author re-exports, the four macros and `languages::contract` go to outbound/language, as its listing records
@@ -451,11 +450,11 @@ mechanism.
 3. Six private marker types in `src/domain/wiring/types.rs` (Files, below), named by this edge and no library crate
    (PATTERN.md section 7): `SdkSyntax: SyntaxEnv { Operators = OperatorCatalogService }`; `SdkLower: LowerEnv { Compare
    = CompareService, Catalog = CatalogService, Operators = OperatorCatalogService }`; `SdkLoad: LoadEnv { Parse =
-   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`; `SdkCheck:
-   CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
+   ParseService<SyntaxService<SdkSyntax>>, Lower = LowerService<SdkLower>, Prepare = PrepareService }`;
+   `SdkCheck: CheckEnv { Syntax = SyntaxService<SdkSyntax>, Catalog = CatalogService }` (for validate, below); `SdkScan: ScanEnv {
    Stores = ryo_store::Stores, Screen = ScreenUseCaseImpl, Run = RunService }`; `SdkLint: LintEnv { Scan =
-   ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores>, Spread =
-   SpreadUseCaseImpl, Instruments = the kit }`; `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type
+   ScanUseCaseImpl<SdkScan>, Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores>, Spread
+   = SpreadUseCaseImpl, Instruments = the kit }`; `SdkBind: BindEnv` and `SdkCrossFile: CrossFileEnv` (one marker type
    each).
 4. `LintPorts<SdkLint>`, each field built once:
    - `languages: Arc::clone(&port)`;
@@ -648,8 +647,8 @@ CROSSED: per request
    each, and the lint and validate sheets already assume it. One inconsistency had to be settled either way: lint's
    `LintError::Rule` and `query::validate`'s `ValidateError::Refused` must carry one shape for one refused query. The
    lint listing now carries `RefusedQuery` in `Rule`, as validate does, so `ryo::linter::CheckError` is not re-exported.
-   **Pick: re-export.** The review confirms it for validate (section B, "SDK wins": `ryo::query::{ValidateRequest,
-   ValidateReport, ValidateError}` are validate's, `StepCount` plan's). Accepted (owner: accept all picks for now): the
+   **Pick: re-export.** The review confirms it for validate (section B, "SDK wins":
+   `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` are validate's, `StepCount` plan's). Accepted (owner: accept all picks for now): the
    SDK re-exports the lower crates' types; the mapping code goes.
 2. **Keep `From<Arc<rayon::ThreadPool>> for WorkerPool`?** Example: Tastemaker builds the linter over its own pool
    (`adapter.rs:75`), so one pool serves the whole check. Why: it puts a rayon type in the SDK's public API (the
@@ -715,8 +714,8 @@ CROSSED: per request
    ryo_relations::LanguageName` (five: added `SourcePath` and `PrimaryFileRole`, which the benchmarks write, before the
    acceptance named three). Why it matters: a file of only imports is what the `sdk` spec's `hollow-artifacts` rule
    refuses, so the work order's `tm check` line cannot pass, and check-files.py (review D2) finds no `languages/`
-   directory beside it; a resource with no verb is also what the spec's `verb-resolves` does not expect. What we get by
-   folding: the five names at `ryo::linter::{LanguageConnection, LanguageName, Recognition, SourcePath,
+   directory beside it; a resource with no verb is also what the spec's `verb-resolves` does not expect. What we get
+   by folding: the five names at `ryo::linter::{LanguageConnection, LanguageName, Recognition, SourcePath,
    PrimaryFileRole}`, beside `ryo::linter::Languages`, whose items they are; one file and one resource fewer; every
    caller already rewrites these paths (`Language` becomes `LanguageConnection`, Tastemaker stays pinned). The cost:
    `ryo::languages::*` paths users write today change. **Pick: fold them into `ryo::linter`.** Until the owner answers,

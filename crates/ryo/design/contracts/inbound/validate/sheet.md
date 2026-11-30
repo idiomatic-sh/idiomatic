@@ -340,8 +340,8 @@ their one user). FACTORIES: the service and the two adapter factories. Nothing g
   `crates/ryo/crates/execution_domain/src/domain/operator/constants.rs` (`describe`, line 47), because the operator
   descriptions were dropped with describe; edges/sdk carries it, review.md "Needs other crates"). The SDK's
   `schemas_test.rs` `succeeds` (11 rows) and `fails` (1 row) prove the mapping that goes, and edges/sdk/tests.tsv:82-83
-  restate them in this crate's `use_case_test.rs`: they are rows of `succeeds` and `fails` here. Planted bugs each
-  catches: a check refusal mapped to the wrong variant; a judge refusal swallowed; the unknown kind's origin dropped;
+  restate them in this crate's `use_case_test.rs`: they are rows of `succeeds` and `fails` here. Planted bugs
+  each catches: a check refusal mapped to the wrong variant; a judge refusal swallowed; the unknown kind's origin dropped;
   `reads`/`operators` taken from the wrong program; `steps` not `JudgedQuery.steps`; a `PlanError::Refused` mapped to
   anything but `Refused`
  ; an `Uncompilable` span other than the whole root text.
@@ -444,16 +444,16 @@ CROSSED: per request
 5. **The SDK's second family of validate types: the SDK re-exports this crate's (review B, "SDK wins").** Example: the
    SDK defines its own `StepCount` and `ValidateReport` (`sdk/src/resources/query/validate/types.rs:10,15`),
    `ValidateRequest`, a six-variant `ValidateError`, and 318 lines of `schemas.rs` mapping core's to its own. Why: one
-   definition per concept (criterion 6). The SDK sheet's decision 1 agrees: `ryo::query::{ValidateRequest,
-   ValidateReport, ValidateError}` re-export this crate's types and `StepCount` re-exports operators'; the 318 lines of
+   definition per concept (criterion 6). The SDK sheet's decision 1 agrees:
+   `ryo::query::{ValidateRequest, ValidateReport, ValidateError}` re-export this crate's types and `StepCount` re-exports operators'; the 318 lines of
    mapping go. Cost: Tastemaker's matched `ValidateError::Catalog` and `UnknownRelation` become `ValidateError::Refused
    { error }` (sdk sheet section 8). **Recommend: re-export.** Accepted (owner: accept all picks for now): the SDK
    re-exports this crate's types; each old answer is proved equal in meaning (kind, message, span, origin) by the
    oracle's generator.
 6. **Byte identity of `ryo::query::validate` under decision 5.** Example: the oracle row for `declarations-prose`
    `#replace8` prints today ``ERR Invalid { span: QuerySpan { start: ByteOffset(34), end: ByteOffset(66) }, message: "no
-   column named `zzz` here" }`` (validate_contract.rs:119); with the SDK re-exporting this crate's error it prints `ERR
-   Refused { error: RefusedQuery { kind: Invalid, message: RefusalMessage(..), span: .., origin: .. } }`. Two meanings
+   column named `zzz` here" }`` (validate_contract.rs:119); with the SDK re-exporting this crate's error it prints
+   `ERR Refused { error: RefusedQuery { kind: Invalid, message: RefusalMessage(..), span: .., origin: .. } }`. Two meanings
    move too: the SDK hid an origin at `<query>` with no trace (schemas.rs:207-222), and printed an unlocated
    `UnknownKind` or `Uncompilable` as `Invalid` over the whole text (schemas.rs:229-260). Why: review criterion 7 asks
    byte identity; one definition per concept (criterion 6) asks the re-export; both cannot hold for the 29 refusal rows.

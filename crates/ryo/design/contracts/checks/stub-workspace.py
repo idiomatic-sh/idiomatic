@@ -38,6 +38,7 @@ STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py,
 RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --offline
 --target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
 import os, re, sys, shutil, collections
+from sheet_lines import line_value
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/workspaces/idiomatic-target/ryo-contract-stubs"
@@ -211,8 +212,9 @@ def read_listing(path):
 
 def imports_of(sheet):
     text = open(sheet, errors="replace").read()
-    m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", text, re.M)
-    body = re.sub(r"\(.*?\)", "", m.group(1)).replace("`", "")
+    value = line_value(text, "IMPORTS")
+    if not value: sys.exit(f"{sheet}: no IMPORTS: line")
+    body = re.sub(r"\(.*?\)", "", value).replace("`", "")
     if re.match(r"\s*none\b", body, re.I): return []
     return [re.sub(r"[^a-z_]", "", w.strip().split("/")[-1].lower()) for w in re.split(r"[,;]", body) if w.strip()]
 

@@ -35,6 +35,8 @@ import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import done_when as done_table
+import sheet_lines
+from sheet_lines import line_value
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAYERS = ("domain", "application", "outbound", "inbound", "edges")
@@ -183,8 +185,7 @@ def check_ids(body, brief, say):
 
 
 def imports_line(sheet):
-    m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", sheet, re.M)
-    return m.group(1) if m else ""
+    return line_value(sheet, "IMPORTS")
 
 
 def may_import(brief):
@@ -442,7 +443,13 @@ def plant(root):
     check_static("domain/x", eng, out)
     if not any(" N58 " in l for l in out):
         missed.append("a `LintRound` line (N58)")
-    return [f"plant not caught: {m}" for m in missed]
+    eng["sheet.md"] = "IMPORTS: table,\n  measure\n"
+    eng["api.txt"] = ""
+    out = []
+    check_static("domain/x", eng, out)
+    if any("measure" in l and "IMPORTS" in l for l in out):
+        missed.append("a wrapped IMPORTS line naming measure on its second line (read as not importing it)")
+    return [f"plant not caught: {m}" for m in missed] + sheet_lines.plant()
 
 
 def main():

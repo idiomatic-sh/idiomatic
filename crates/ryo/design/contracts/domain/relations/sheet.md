@@ -983,11 +983,11 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
   load or program: `assemble` (`check_session.rs:110`), `Catalog::from_readers` (`named.rs:17`), `prepare`
   (`replay/batch.rs:153`), `local_class` (`finish/session/demand.rs:28`), `extent_of` (`finish.rs:597`, when a native
   base is resolved).
-- Perf gains 31, 44, 39, 3 and their commits, from `engine/STATE.md` (evidence repository) at the lines perf-gains.tsv
-  cites: row 31 is the c42 to c44 rounds of (:4040-4051, :4175-4183) over `binding-resolution` (57df0568c7) and
-  `lookup-scope` (7f03f3068b); row 39 the start to c5 series of (:3320-3332); row 44 the m1 to c6 series of (:1985-1996,
-  :2875-2885); row 3 is bead ryo-fmx3.1.16.13. So `baee62831b` (`annotation-evaluation`) is row 3's relation, not rows
-  31 and 44's.
+- Perf gains 31, 44, 39, 3 and their commits, from `engine/STATE.md` (evidence repository) at the lines
+  perf-gains.tsv cites: row 31 is the c42 to c44 rounds of (:4040-4051, :4175-4183) over `binding-resolution`
+  (57df0568c7) and `lookup-scope` (7f03f3068b); row 39 the start to c5 series of (:3320-3332); row 44 the m1 to c6
+  series of (:1985-1996, :2875-2885); row 3 is bead ryo-fmx3.1.16.13. So `baee62831b` (`annotation-evaluation`) is
+  row 3's relation, not rows 31 and 44's.
 - The SDK's re-export of `NodeExtent`, `RelationSize`, `FactColumn` (tip only): in `crates/ryo/languages/` at 2a207464c
   `NodeExtent` and `RelationSize` have no user; `FactColumn` is named in 9 files (`git grep -lw`).
 - Build 133: `git diff --stat f0219b3b3 2a207464c -- crates/ryo/crates/relations` is 6 files, +8 -169: build 133 still

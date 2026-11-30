@@ -269,8 +269,8 @@ names `crates/core/tests/allocation.rs`, absent at the tip (stale); the call-cou
   memory budget left the linter and survives only on the rows path; the rule's refusal is worded through `validate`
   instead of core's `Query`/`UnknownKind` variants (21 core variants against the SDK's 16).
 - **Lost that should not have been.**
-  1. A lint use case behind a contract. Main had `LintUseCase` with one implementor and a contract test; the tip has the
-     trait with none and puts the whole call in a 911-line SDK file over the executor's `Batch`, reached through a
+  1. A lint use case behind a contract. Main had `LintUseCase` with one implementor and a contract test; the tip has
+     the trait with none and puts the whole call in a 911-line SDK file over the executor's `Batch`, reached through a
      thread-local map.
   2. Its proof: 19 tests over 97 rows, 4 scenario examples, the contract fixture, the call-count test.
   3. `OpenUseCase`, deleted on "nothing calls it" evidence the day the owner stopped exactly that ("contracts are not
@@ -785,8 +785,8 @@ CROSSED: per request
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 
 1. **The request vocabulary: one definition per concept.** Example: the SDK's `linter` module re-exports 36 lines of its
-   own `domain` types beside the lint types (`sdk/src/resources/linter.rs`); several repeat a concept another crate
-   defines: the SDK's `RuleId` beside plan's `RuleId`, `ParameterName` beside programs', `ObservationKind` (six
+   own `domain` types beside the lint types (`sdk/src/resources/linter.rs`); several repeat a concept another
+   crate defines: the SDK's `RuleId` beside plan's `RuleId`, `ParameterName` beside programs', `ObservationKind` (six
    variants) beside `CellKind`, `ProviderCode` beside the executor's `ProviderFault`, `LintError::Rule` carrying
    validate's error where ryoql's `RefusedQuery` is what validate itself carries, the SDK's `RelativePath` beside the
    language contract's `FilePath`, its `ExecutablePermission` beside corpus', `RowNumber` meaning a host row while the
@@ -812,8 +812,8 @@ CROSSED: per request
 
 3. **The whole-call memo.** Example: `completed_calls` keeps up to 128 small reports per pool and answers an identical
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls
-   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping
-   it: one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
+   out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by
+   dropping it: one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
    leaned on it; the check's bar (5 s) is the measure. **Recommend: drop it.** Made (owner: make it now): dropped.
    Measured at the gate: the Tastemaker check on build 139 and on the draft in one quiet window (CPU and wall, one and
    ten workers), no cell worse than build 139 beyond its noise floor (gate-outcome.md); a miss is a perf bead, not a
@@ -821,16 +821,16 @@ CROSSED: per request
 4. **What one call leaves for the next.** Example: the tip keeps a `Live` session per linter in a thread-local map
    (entry.rs:4) with the `Batch`, the prepared programs, the file versions, the glob filters and the memo, and runs the
    whole call on the pool's owner thread to reach it. Why: the SDK promises that "every lint over it shares its session
-   (the plans, the files read, the answers kept in cache)" (the doc of `Linter::new`, the SDK's
-   lint/entry.rs:15-16), and the Tastemaker rounds reuse plans. What we
-   get: the kept answers live in the cache; file versions and the disk observation memo live in a corpus value for one
-   call (corpus review C2: the tip clears its memo once per call too, entry.rs:375); lint itself keeps, privately, the
-   last `Programs` for an equal deduplicated rule set (programs decision 1: `Programs` is `Clone`) and its compiled glob
-   matchers in a thread-local session reached on the pool's owner thread (`SchedulerPort::on_owner`), as build 139's
-   `SESSIONS` (`session/entry.rs:3-5`; mechanisms.md M19); a nested call from inside a scheduler job does not deadlock
-   (a seam test at 1, 2 and 10 workers, section 6). Owner: "take what we already learned and just put it into a sensible
-   architecture": the mechanism moves; a lock with no owner thread is a later perf iteration.
-   **Outcome: the thread-local session on the owner thread (M19); kept answers in the cache; nothing of it public.**
+   (the plans, the files read, the answers kept in cache)" (the doc of `Linter::new`, the SDK's lint/entry.rs:15-16),
+   and the Tastemaker rounds reuse plans. What we get: the kept answers live in the cache; file versions and the disk
+   observation memo live in a corpus value for one call (corpus review C2: the tip clears its memo once per call too,
+   entry.rs:375); lint itself keeps, privately, the last `Programs` for an equal deduplicated rule set (programs
+   decision 1: `Programs` is `Clone`) and its compiled glob matchers in a thread-local session reached on the pool's
+   owner thread (`SchedulerPort::on_owner`), as build 139's `SESSIONS` (`session/entry.rs:3-5`; mechanisms.md M19); a
+   nested call from inside a scheduler job does not deadlock (a seam test at 1, 2 and 10 workers, section 6). Owner:
+   "take what we already learned and just put it into a sensible architecture": the mechanism moves; a lock with no
+   owner thread is a later perf iteration. **Outcome: the thread-local session on the owner thread (M19); kept answers
+   in the cache; nothing of it public.**
 
 5. **Fates of main's contracts lint no longer calls.** Examples: `OpenUseCase` (main open/interface.rs:7; deleted at
    `35b6eaf0cf` on "nothing calls it"), `RowSinkPort` (main row_sink/interface.rs:10; at the tip implemented and called
@@ -961,8 +961,8 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   `Retained` in each shard's `ReaderState` and calls `state.screens.merged(..)` per visit, check_session.rs:843-847,
   :904); lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`, and its M19 session keeps the last
   `Programs` and glob matchers, no `Screens` (screen's item 2, lint's item 4).
-- `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal {
-  Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and
+- `LintPorts` gains `refusal: Arc<dyn RefusalPort>` (`RefusalPort::refusal(RyoQlQuery, &[HostedRelation]) -> Refusal
+  { Spanned(RefusedQuery), Unspanned }`, the SDK's item 1): lint asks it for a rule it refuses past `MissingParameter` and
   the kind check (build 139's `rule_error` order) and answers `LintError::Rule { id, error }` for `Spanned`,
   `Unrunnable` for `Unspanned`; section 5s's "the edge calls validate on the text of each `Unrunnable` rule" (and lines
   246, 408, 438-439, 633) is superseded. `spread: E::Spread` (scheduler's item 1) and `profile: E::Profile` (operators'

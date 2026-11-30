@@ -4,4 +4,4 @@ level: error
 scope: raw
 nonword: true
 raw:
-  - '///[^\n]*(?:quoted as|quoted for|quoted in section|the evidence this section|as the code section|quoted here)'
+  - '///[^\n]*(?:quoted as|quoted for|quoted from|quoted in section|quoted here|evidence (?:this|the) section|the evidence|as the code section)'

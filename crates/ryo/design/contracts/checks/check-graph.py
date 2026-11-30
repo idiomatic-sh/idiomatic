@@ -4,6 +4,7 @@ the directions, and on an import of a crate with no sheet. PROFILING 29 Nov (bea
 we're injecting in are just part of the logic. we noop them when we dont want to measure"): `domain/measure` is first in
 the domain order: it imports nothing and every crate may import it."""
 import os, re, sys
+from sheet_lines import line_value
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDER = {"domain": ["measure", "table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
          "application": ["screen", "execute", "project"]}
@@ -19,9 +20,9 @@ for dirpath, _, files in os.walk(ROOT):
     folder = rel.split("/")[0]; name = rel.split("/")[-1]
     crates[name] = folder
     text = open(os.path.join(dirpath, "sheet.md"), errors="replace").read()
-    m = re.search(r"^\s*-?\s*\**IMPORTS:?\**\s*:?\s*(.+)$", text, re.M)
-    if not m: print(f"{rel}: no IMPORTS: line"); fails += 1; imports[name] = []; continue
-    body = re.sub(r"\(.*?\)", "", m.group(1)).replace("`", "")
+    value = line_value(text, "IMPORTS")
+    if not value: print(f"{rel}: no IMPORTS: line"); fails += 1; imports[name] = []; continue
+    body = re.sub(r"\(.*?\)", "", value).replace("`", "")
     imports[name] = [] if re.match(r"\s*none\b", body, re.I) else [w.strip().split("/")[-1] for w in re.split(r"[,;]", body) if w.strip()]
 for name, deps in imports.items():
     f = crates[name]

@@ -46,19 +46,19 @@ packed column layout of carried rows (`population::Words`, `ColumnBlock`: outbou
 occurrences:
 
 ```text
-/// The trait `ProjectRootExecution` at main (interface.rs:48), quoted as the code section 2 (On main) describes.
+/// Main's seam for running a project root's cross-file rules; the contract this crate restates as its use cases.
 pub trait ProjectRootExecution {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/interface.rs:48
-/// The fn `evaluate_rules` at main (interface.rs:53), quoted as the code section 2 (On main) describes.
+/// Main's call that evaluates a project root's cross-file rules over held hand-overs; `cross_file` takes its place.
 fn evaluate_rules<H, T, E>(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/interface.rs:53
-/// The trait `ProgramProjectPhasePort` at main (interface.rs:77), quoted as the code section 2 (On main) describes.
+/// Main's port the program drove the project phase through; shows the phase had a designed contract on main.
 pub trait ProgramProjectPhasePort: ProjectRootExecution {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/interface.rs:77
-/// The fn `finish` at main (interface.rs:84), quoted as the code section 2 (On main) describes.
+/// Main's end of the project phase, releasing what it held; `cross_file` now releases inside the run.
 fn finish(self) -> Result<(), OperatingError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/interface.rs:84
-/// The fn `project_phase` at main (interface.rs:49), quoted as the code section 2 (On main) describes.
+/// Main's entry into the project phase from a request; this crate's `cross_file` replaces it once per call.
 fn project_phase(&self) -> Result<ProjectPhase<'_>, OperatingError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/request_execution/interface.rs:49
-/// The trait `ProgramObservationStagePort` at main (interface.rs:55), quoted as the code section 2 (On main) describes.
+/// Main's port for the observation stage that ran cross-file jobs in batches; the scheduler now runs them.
 pub trait ProgramObservationStagePort {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/observation_stage/interface.rs:55
-/// The fn `run_batches` at main (interface.rs:67), quoted as the code section 2 (On main) describes.
+/// Main's batched run of observation jobs; the shape `CrossFileSpread` keeps behind the scheduler.
 fn run_batches<H, T, E: From<OperatingError>>(  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/observation_stage/interface.rs:67
 ```
 
@@ -66,23 +66,23 @@ fn run_batches<H, T, E: From<OperatingError>>(  @f4ae3bd802:crates/ryo/crates/ex
 occurrence and answers `ProjectBatch<Result<T, PhaseStop<E>>, E>`. Its types:
 
 ```text
-/// The struct `OccurrenceNumber` at main (types.rs:17), quoted as the code section 2 (On main) describes.
+/// Main's number for one occurrence of a project rule; the per-occurrence protocol this crate no longer needs.
 pub struct OccurrenceNumber(pub usize);  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/types.rs:17
-/// The struct `PhaseRules` at main (types.rs:31), quoted as the code section 2 (On main) describes.
+/// Main's rules of one project phase with their corpus and coverage lists; now carried through execute's `CrossFileSink`.
 pub struct PhaseRules<'a> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/types.rs:31
-/// The struct `PhasePartials` at main (types.rs:63), quoted as the code section 2 (On main) describes.
+/// Main's partial reads of a project phase; `CrossFileAnswer.partial` carries them now.
 pub struct PhasePartials {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/types.rs:63
-/// The enum `PhaseStop` at main (types.rs:71), quoted as the code section 2 (On main) describes.
+/// Main's reasons a project phase stopped (a withheld frontier among them); restated as execute's `FileRefusal`.
 pub enum PhaseStop<E> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/types.rs:71
-/// The struct `ProjectPhase` at main (types.rs:105), quoted as the code section 2 (On main) describes.
+/// Main's handle on a running project phase; replaced by `CrossFileRun`.
 pub struct ProjectPhase<'a> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/project_phase/types.rs:105
-/// The struct `ProjectOutputOutcome` at main (types.rs:43), quoted as the code section 2 (On main) describes.
+/// Main's outcome of one project rule's output; `CrossFileAnswer` takes its place.
 pub struct ProjectOutputOutcome {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/rule_outcome/types.rs:43
-/// The enum `ProjectObservation` at main (types.rs:60), quoted as the code section 2 (On main) describes.
+/// Main's statement of how much of the project was observed; restated as `RequestProject` and the population's reach.
 pub enum ProjectObservation {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/rule_outcome/types.rs:60
-/// The enum `ProjectBatch` at main (types.rs:80), quoted as the code section 2 (On main) describes.
+/// Main's batch of project answers or errors; `CrossFileAnswers` and `CrossFileError` replace it.
 pub enum ProjectBatch<T, E> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/program/rule_outcome/types.rs:80
-/// The enum `FrontiersError` at main (errors.rs:16), quoted as the code section 2 (On main) describes.
+/// Main's refusals of a withheld frontier; restated as `FileRefusal::InputWithheld`.
 pub enum FrontiersError {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/frontiers/errors.rs:16
 ```
 
@@ -102,11 +102,11 @@ ProjectOutputOutcome}` (3), `FrontiersError` (1), and core's `CrossFile` with `C
 with a memory and a spill adapter) and read back after the files:
 
 ```text
-/// The fn `keep` at main (interface.rs:56), quoted as the code section 2 (On main) describes.
+/// Main's facts port call that kept frontier words in a spill bucket; no spill adapter is built here.
 fn keep(&self, bucket: Bucket, words: WordsToKeep<'_>) -> Result<(), FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:56
-/// The fn `finished` at main (interface.rs:70), quoted as the code section 2 (On main) describes.
+/// Main's facts port call that ended keeping; gone with the spill adapter.
 fn finished(self: Box<Self>) -> Result<Box<dyn FactsFinish>, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:70
-/// The fn `kept` at main (interface.rs:80), quoted as the code section 2 (On main) describes.
+/// Main's facts port call that read a kept bucket back; gone: carried tables live in the worker's store.
 fn kept(&self, bucket: Bucket) -> Result<super::types::KeptBucket, FactsError>;  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/interface.rs:80
 ```
 
@@ -114,15 +114,15 @@ The phase decodes each rule's hand-over once, lends it to operators through `Pla
 the rule's last occurrence:
 
 ```text
-/// The struct `HandedOver` at main (types.rs:42), quoted as the code section 2 (On main) describes.
+/// Main's rows each file handed over; the hand-over this crate holds as `Handover`.
 pub(crate) struct HandedOver(pub(crate) Vec<FrontierRows>);  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/frontiers/types.rs:42
 impl PlanInputs for PhaseInputs<'_> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/project_pass/service/inputs/service.rs:31
-/// The fn `frontier` at main (service.rs:41), quoted as the code section 2 (On main) describes.
+/// Main's read of a held frontier for one cross-file input; the joined input reads the store's blocks instead.
 fn frontier(&self, place: FrontierPlace) -> HeldRows<'_> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/project_pass/service/inputs/service.rs:41
 impl Resources for PhaseResources<'_> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/project_pass/service/inputs/service.rs:67
-/// The fn `held_frontier` at main (service.rs:239), quoted as the code section 2 (On main) describes.
+/// Main's lookup of a held frontier by place; the same job `Joined::inputs` does over packed blocks.
 pub(crate) fn held_frontier(handed: &HandedOver, place: FrontierPlace) -> HeldRows<'_> {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/frontiers/service.rs:239
-/// The fn `uses_of` at main (service.rs:61), quoted as the code section 2 (On main) describes.
+/// Main's count of readers per frontier, used to release after the last one; `LastReader::count` restates it.
 pub(crate) fn uses_of(rules: impl IntoIterator<Item = RuleIndex>) -> RuleUses {  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/application/file_dag/project_pass/service.rs:61
 ```
 
@@ -135,9 +135,9 @@ So main already released a hand-over after its last reader, and a project relati
 **Who calls it.** core's cross-file application, a per-rule memory budget guard included:
 
 ```text
-/// The struct `CrossFile` at main (service.rs:47), quoted as the code section 2 (On main) describes.
+/// Main's cross-file application service; its budget guard comes back as the injected `RuleBudget`.
 pub struct CrossFile {  @f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/service.rs:47
-/// The fn `new` at main (service.rs:62), quoted as the code section 2 (On main) describes.
+/// Main's constructor of the cross-file service from the corpus and publication ports; replaced by `CrossFileUseCaseImpl::new`.
 pub fn new(corpus: Arc<dyn CorpusPort>, publication: Arc<dyn PublicationUseCase>) -> Self {  @f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/service.rs:62
 within(memory.resident_bytes()?, run.budget, || {  @f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/ordinary/service.rs:34
 Budget(#[from] crate::domain::budget::errors::BudgetError),  @f4ae3bd802:crates/ryo/crates/core/src/application/cross_file/errors.rs:5
@@ -174,9 +174,9 @@ name: CaseName("ordinary_budget_after_actual_first_cohort"),  @f4ae3bd802:crates
 on both sides and at build 133:
 
 ```text
-/// The trait `ProjectUseCase` at main (interface.rs:27), quoted as the code section 2 (On main) describes.
+/// The language contract's own `ProjectUseCase`, the manifest read; why this crate's trait is named `CrossFileUseCase`.
 pub trait ProjectUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/project/interface.rs:27
-/// The trait `ProjectUseCase` at build 139 (interface.rs:27), quoted as the code section 2 (On main) describes.
+/// The same trait at build 139; the name clash decision 1 settles.
 pub trait ProjectUseCase: Send + Sync {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/project/interface.rs:27
 ```
 
@@ -195,7 +195,7 @@ The plan's cut (`X/finish/partition.rs`, 525) is domain/plan's and not counted.
 
 ```text
 self.finish_projects(languages, reader_states, contributions, world, answers, populations, project_unread, store.as_deref_mut());  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:552
-/// The fn `finish_projects` at build 139 (batch.rs:664), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's 223-line driver of the cross-file phase; becomes the body of `cross_file`.
 pub fn finish_projects<L: session::source::Source>(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:664
 ```
 
@@ -203,12 +203,12 @@ It reads the project population (`project::collect`), groups the closed requests
 inputs, evaluates, places the rows, offers the answer to the kept store, then releases:
 
 ```text
-/// The fn `collect` at build 139 (project.rs:403), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's project read once per project; moves into `project_population`.
 pub fn collect<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:403
 |readable, steps| readers.inputs(i, || world.joined(readable, steps)));  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:808
-/// The fn `execute_ids` at build 139 (hosted.rs:136), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's run of one cross-file program over hosted tables; moves into `evaluate/`.
 pub fn execute_ids(  @2a207464c:crates/ryo/crates/executor/src/check_session/hosted.rs:136
-/// The fn `evaluate_covered` at build 139 (session.rs:33), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's evaluation of a covered cross-file program; moves into `evaluate/`.
 pub fn evaluate_covered(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:33
 s.closed(i,&answer,pop,project.map(|id| (id, &self.projects[id].authority)));  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:860
 if let Some(finished)=readers.release(i,pairs,*project,|slot| {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:864
@@ -218,12 +218,12 @@ With more than one worker and no store, the same work goes through `closed_worke
 (`jobs.rs` imports `rayon::prelude`), not through the scheduler port:
 
 ```text
-/// The fn `run` at build 139 (closed_workers.rs:202), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's cross-file jobs on workers; moves behind `CrossFileSpread` as `SpreadService`.
 pub fn run(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:202
 let (parts, cpu) = session::jobs::run(0..count.min(programs.len()), run_shard);  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/closed_workers.rs:312
-/// The fn `run` at build 139 (jobs.rs:5), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's rayon job runner beside the scheduler; replaced by `SchedulerPort::run` through `SpreadService`.
 pub fn run<I, T, F>(jobs: I, work: F) -> (Vec<T>, f64)  @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:5
-/// The trait `SchedulerPort` at build 139 (interface.rs:8), quoted as the code section 3 (On the perf branch) describes.
+/// The scheduler port this crate's `SpreadService` runs the cross-file jobs on.
 pub trait SchedulerPort: Send + Sync + std::fmt::Debug {  @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/interface.rs:8
 ```
 
@@ -232,31 +232,31 @@ nothing
 gets a certified empty frontier; workers move their `World` to the coordinator as a `Transfer`:
 
 ```text
-/// The fn `contribute` at build 139 (frontier.rs:61), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's per-file contribution to the project phase; becomes `FileHandover`'s `CrossFileSink` calls.
 pub fn contribute(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:61
 let value = shared.as_mut().expect("project output was bound").contribute(b, &mut exec, current, &mut run, id.0, &mut facts_view, cut,  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1563
 world.insert_empty(slot, &source.path, b, &mut run, cut);  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1166
-/// The struct `World` at build 139 (frontier.rs:204), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's per-worker hand-over store; made opaque as `Handover`.
 pub struct World {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:204
-/// The fn `carry` at build 139 (frontier.rs:304), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's packing of one carried table into the worker's blocks (M3); now `Tables::pack` at `CrossFileSink::rows`.
 pub fn carry(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:304
-/// The fn `insert_empty` at build 139 (frontier.rs:290), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's record that a file handed nothing for an input; the `CrossFileSink::none` arm.
 pub fn insert_empty(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:290
-/// The struct `Transfer` at build 139 (frontier.rs:437), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's blocks moved from a worker to the coordinator; the joined hand-overs of `Carry::join`.
 pub struct Transfer {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:437
-/// The fn `transfer` at build 139 (frontier.rs:449), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's handing of a worker's blocks over for the join; part of `Carry::join`.
 pub fn transfer(mut self, prefix: usize) -> Transfer {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:449
-/// The fn `receive` at build 139 (frontier.rs:498), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's join of the workers' hand-overs in file order, so answers never depend on worker timing (M4).
 pub fn receive(&mut self, parts: Vec<Transfer>, sources: &[super::Source]) {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:498
-/// The fn `receive_blocks` at build 139 (frontier.rs:531), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's renumbering of one worker's blocks at the join; now `Tables::renumber`.
 pub fn receive_blocks(&mut self, part: Transfer, files: &[u32], symbols: &[u32]) {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:531
 (a, links, slots, owned, part.transfer(prefix), time, local.bytes, wall.elapsed().as_secs_f64())  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:190
 world.receive(transfers, sources);  @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:236
-/// The fn `joined` at build 139 (frontier.rs:407), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's joined input of one rule over every file's hand-over; `Joined::inputs` keeps it.
 pub fn joined(&self, slots: &[usize], cut: &[usize]) -> Result<finish::population::Inputs> {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:407
-/// The fn `release` at build 139 (frontier.rs:429), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's release of a carried table; now private, after the last reader.
 pub fn release(&mut self, slot: usize) {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:429
-/// The fn `restore_frontier` at build 139 (frontier.rs:270), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's restore of a carried table from the cache; gone, since nothing carried crosses the cache.
 pub fn restore_frontier(&mut self, slot: usize, parts: Vec<Part>) {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:270
 world.restore_frontier(slot, parts);  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:1160
 ```
@@ -265,53 +265,53 @@ The joined input of a cut input is a list of per-file pieces, read by key withou
 once only when an operator needs it:
 
 ```text
-/// The struct `Population` at build 139 (population.rs:374), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's joined input over packed pieces, read in place (M5); moves to outbound/store.
 pub struct Population {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:374
-/// The fn `matching_rows` at build 139 (population.rs:449), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's keyed read of a joined input; the store's `TableRead::matching`, so no whole table is built per key.
 pub fn matching_rows(&self, col: usize, key: u64, hits: &mut Vec<u32>) {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:449
-/// The fn `full` at build 139 (population.rs:415), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's whole form of a joined input, made once on demand; kept inside the store.
 pub fn full(&self, names: &Names, tys: &Tys) -> Rc<Table> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:415
-/// The enum `Words` at build 139 (population.rs:40), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's packed column words of carried rows; the store's layout, never named here.
 pub enum Words {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:40
-/// The struct `ColumnBlock` at build 139 (population.rs:158), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's packed column block; the store's layout, never named here.
 pub struct ColumnBlock<C> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:158
-/// The struct `SharedBlock` at build 139 (population.rs:172), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's shared read-only block; the store's packed form crossing threads.
 pub struct SharedBlock<'a> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:172
-/// The struct `CarriedBlock` at build 139 (population.rs:572), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's carried block received on the coordinator; the store's renumbered block.
 pub struct CarriedBlock {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:572
 ```
 
 Last-reader release and repeat answers live in `readers`:
 
 ```text
-/// The struct `Closed` at build 139 (readers.rs:25), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's last-reader bookkeeping for closed readers; restated as `LastReader`.
 pub struct Closed {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/readers.rs:25
-/// The fn `release` at build 139 (readers.rs:159), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's release after the last closed reader; the release `cross_file` does inside the run.
 pub fn release(  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/readers.rs:159
-/// The struct `Evaluated` at build 139 (readers.rs:249), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's memo of whole answers across requests; `Repeats` keeps it so an equal rule answers once.
 pub struct Evaluated {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/readers.rs:249
-/// The struct `Reuse` at build 139 (reuse.rs:13), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's node result seeded from the reuse memo; carried through `FileBuffers::seed` (M17).
 pub struct Reuse {  @2a207464c:crates/ryo/crates/executor/src/finish/session/reuse.rs:13
 ```
 
 The project's relations and the disk:
 
 ```text
-/// The struct `Population` at build 139 (project.rs:342), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's project population; becomes `ProjectPopulation`, held in the store (decision 11).
 pub struct Population {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:342
-/// The struct `Layout` at build 139 (project.rs:21), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's per-file layout of the project relations; made opaque inside `ProjectPopulation`.
 pub struct Layout {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:21
-/// The fn `read_file` at build 139 (project.rs:196), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's read of one file's slice of the project; the body of `ProjectTables::file_tables`.
 pub fn read_file<L: super::FileSource>(  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:196
-/// The struct `Contribution` at build 139 (project.rs:277), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's notes and manifest a file contributes to the project; carried by `CrossFileSink::notes` and `manifest`.
 pub struct Contribution {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:277
-/// The enum `Authority` at build 139 (project.rs:284), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's disk authority for the project's entries; moves to outbound/corpus (decision 4).
 pub enum Authority {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:284
-/// The fn `observe` at build 139 (project.rs:313), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's disk lookup of one project entry; reached only through `FileProject` now.
 pub fn observe(&self, files: &[l::FilePath], path: l::FilePath) -> EntryObservation {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:313
-/// The struct `Environment` at build 139 (project.rs:583), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's project environment built from the disk; moves to outbound/corpus as the language's `FileProject`.
 pub struct Environment {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:583
-/// The fn `physical` at build 139 (project.rs:615), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's physical state of one path on disk; outbound/corpus answers it now.
 pub fn physical(&self, path: &Path) -> l::ObservedEntryState {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:615
 ```
 
@@ -335,7 +335,7 @@ plus the SDK, which builds the project's disk memo and names its authority:
 use ryo_executor::check_session::project::Authority;  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:22
 environments: HashMap<Arc<str>, Arc<ryo_executor::check_session::project::Environment>>,  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:107
 let mut environment = ryo_executor::check_session::project::Environment::new(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:432
-/// The fn `takes_environment` at build 139 (source.rs:66), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's check whether a file's language uses the project (perf row 4); the language's `uses_project` at link.
 pub fn takes_environment<L: Source>(languages: &[L], reader: Option<&str>, path: &str) -> bool {  @2a207464c:crates/ryo/crates/executor/src/check_session/source.rs:66
 ```
 
@@ -343,22 +343,22 @@ The language contract's project view exists at the tip but nothing calls it; the
 executor's own 19-method `FileSource` and core's `LanguagePort::project`:
 
 ```text
-/// The struct `ProjectFacts` at build 139 (types.rs:69), quoted as the code section 3 (On the perf branch) describes.
+/// The language contract's project facts a language hands back; what the population reads through `LanguagePort::project`.
 pub struct ProjectFacts<'p> {  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:69
-/// The fn `project` at build 139 (interface.rs:59), quoted as the code section 3 (On the perf branch) describes.
+/// Core's port call that reads a project through the languages; the call `project_population` makes.
 fn project(  @2a207464c:crates/ryo/crates/core/src/outbound/language/interface.rs:59
 ```
 
 **Proof at the tip: 4 `#[test]`** that are about this concept; no acceptance scenario, no `compile_fail`:
 
 ```text
-/// The fn `a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it` at build 139 (project_test.rs:127), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's test that a file's slice equals what the project phase gives it; carried here (promise 4).
 fn a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it() {  @2a207464c:crates/ryo/crates/executor/src/check_session/project_test.rs:127
-/// The fn `a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path` at build 139 (project_test.rs:158), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's test that a relation a language cannot answer per file stays on the closed path; carried as `per_file`.
 fn a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path() {  @2a207464c:crates/ryo/crates/executor/src/check_session/project_test.rs:158
-/// The fn `a_declaration_is_told_by_its_content_not_by_the_room_it_was_in` at build 139 (population.rs:681), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's test that a carried schema is told by content; goes to outbound/store with the layout.
 fn a_declaration_is_told_by_its_content_not_by_the_room_it_was_in() {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:681
-/// The fn `a_shared_frontier_lives_until_its_last_closed_reader` at build 139 (readers.rs:215), quoted as the code section 3 (On the perf branch) describes.
+/// Build 139's test that a shared frontier lives until its last reader; carried here (promise 2).
 fn a_shared_frontier_lives_until_its_last_closed_reader() {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/readers.rs:215
 ```
 
@@ -371,19 +371,19 @@ the whole-run images and the Ruff, Oxlint, Clippy and Tastemaker parity suites c
 **Build 133 (on neither side): the designed one-call contract.**
 
 ```text
-/// The trait `ProjectUseCase` at build 133 (interface.rs:23), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's one-call cross-file contract; restored and renamed `CrossFileUseCase::cross_file`.
 pub trait ProjectUseCase: Send + Sync {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/interface.rs:23
-/// The fn `project` at build 133 (interface.rs:29), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's single call over every hand-over; the shape `cross_file` takes.
 fn project(  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/interface.rs:29
-/// The enum `ProjectPassError` at build 133 (errors.rs:21), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's refusals of the project pass; restated as `CrossFileError` and execute's `FileRefusal`.
 pub enum ProjectPassError {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/errors.rs:21
-/// The trait `FrontierSource` at build 133 (types.rs:121), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's source of frontier rows; replaced by execute's `CrossFileSink`.
 pub trait FrontierSource {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:121
-/// The trait `FoundRows` at build 133 (types.rs:30), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's per-row callback for found rows; replaced by one packed `RuleAnswer` table per rule (perf row 18).
 pub trait FoundRows {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:30
-/// The struct `ScanCounters` at build 133 (types.rs:172), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's scan counters; `visit_projects` stays counted by execute's scan.
 pub struct ScanCounters {  @f0219b3b3:crates/ryo/crates/engine/src/domain/findings/types.rs:172
-/// The struct `ProjectFacts` at build 133 (types.rs:69), quoted as the code section 3 (On the perf branch) describes.
+/// The language contract's project facts at build 133; the same type the population reads.
 pub struct ProjectFacts<'p> {  @f0219b3b3:crates/ryo/crates/language/src/domain/facts/types.rs:69
 ```
 
@@ -391,7 +391,7 @@ pub struct ProjectFacts<'p> {  @f0219b3b3:crates/ryo/crates/language/src/domain/
 `FrontierSource::rows` calls back once per row, `FoundRows::found` once per found row. Proof: 1 test, 2 scenarios:
 
 ```text
-/// The fn `succeeds` at build 133 (use_case_test.rs:53), quoted as the code section 3 (On the perf branch) describes.
+/// Build 133's cross-file use case test; restated as this crate's acceptance test.
 fn succeeds() {  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/use_case_test.rs:53
 Scenario: an empty rule set's project pass finds nothing  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feature:6
 Scenario: a frontier row emitted by a file reaches the project pass  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feature:12

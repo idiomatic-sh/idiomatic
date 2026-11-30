@@ -36,34 +36,34 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
   and one generated reader method per baseline relation (39 on main), with the tree built through a builder:
 
   ```text
-  /// The trait `ParseUseCase` at main (interface.rs:34), quoted as the code section 2 (On main) describes.
+  /// Main's per-file parse contract a language implemented; replaced by the walk, the one per-file contract (decision 1).
   pub trait ParseUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs:34
-      /// The fn `read_tree` at main (interface.rs:111), quoted as the code section 2 (On main) describes.
+      /// Main's read of one file into a node tree; the walk now writes the caller's `FileTree` instead.
       fn read_tree(  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs:111
       ryo_relations::each_relation!(@declared ryo_relations::baseline_relations, syntax_methods);  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs:121
-  /// The trait `ProjectUseCase` at main (interface.rs:27), quoted as the code section 2 (On main) describes.
+  /// Main's project read a language implemented; kept as this crate's `ProjectUseCase`.
   pub trait ProjectUseCase: Send + Sync {  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/project/interface.rs:27
   ```
 
   A reader is a declared item visited once per element, writing rows one at a time through `dyn`:
 
   ```text
-  /// The trait `ReadItem` at main (types.rs:38), quoted as the code section 2 (On main) describes.
+  /// Main's collection member for a relation a language reads; left behind, replaced by `reads_manifests::<I>()`.
   pub trait ReadItem: declared::Syntax {  @f4ae3bd802:crates/ryo/crates/language/src/domain/answers/types.rs:38
-  /// The trait `Visiting` at main (types.rs:64), quoted as the code section 2 (On main) describes.
+  /// Main's per-relation visitor over a file; the generated `Fillers` functions replace it.
   pub trait Visiting<R: RelationsItem, M>: Sync {  @f4ae3bd802:crates/ryo/crates/language/src/domain/answers/types.rs:64
-          /// `out` at main (types.rs:72), quoted as the code section 2 (On main) describes.
+          /// Main's row writer handed to a visitor; rows now go through a generic `impl Rows` so a row costs no indirect call.
           out: &mut dyn Rows<<R as RelationsItem>::Row>,  @f4ae3bd802:crates/ryo/crates/language/src/domain/answers/types.rs:72
   ```
 
   The engine reads a language through the erased twin, a file at a time, rows through `dyn RowWriter`:
 
   ```text
-  /// The trait `ParseEngine` at main (types.rs:145), quoted as the code section 2 (On main) describes.
+  /// Build 139's erased parse engine the engine held; one of the twins `WalkEngine` replaces.
   pub trait ParseEngine: Send + Sync {  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/types.rs:145
-      /// The fn `read_file` at main (types.rs:213), quoted as the code section 2 (On main) describes.
+      /// Build 139's read of one file through the parse engine; replaced by `open` then `visit` (decision 9).
       fn read_file(  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/types.rs:213
-          /// `out` at main (types.rs:219), quoted as the code section 2 (On main) describes.
+          /// Build 139's row writer on the parse path; columns now cross through `TableFill`, never rows.
           out: &mut dyn RowWriter,  @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/types.rs:219
   ```
 
@@ -74,11 +74,11 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
 - **The linked language, two shapes on main.**
 
   ```text
-  /// The trait `LanguagePort` at main (interface.rs:17), quoted as the code section 2 (On main) describes.
+  /// Core's language port at main; moved here as `LanguagePort`, the outbound port project, lint and validate hold.
   pub trait LanguagePort: Send + Sync {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/language/interface.rs:17
-  /// The struct `LanguageConnection` at main (connection.rs:8), quoted as the code section 2 (On main) describes.
+  /// Core's linked-language value at main; moved here as `LanguageConnection`, the one value a linked language is.
   pub struct LanguageConnection {  @f4ae3bd802:crates/ryo/crates/core/src/outbound/language/adapters/use_case/connection.rs:8
-  /// The struct `Language` at main (types.rs:35), quoted as the code section 2 (On main) describes.
+  /// The SDK's language value at main; folded into `LanguageConnection`, so there is one value, not two.
   pub struct Language {  @f4ae3bd802:crates/ryo/crates/sdk/src/domain/language/types.rs:35
   ```
 
@@ -112,19 +112,19 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
 - **The contract actually called, and the three beside it.** A language now implements a walk over its fillers:
 
   ```text
-  /// The trait `WalkUseCase` at build 139 (interface.rs:25), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's walk contract a language implements; kept as `WalkUseCase`, writing the tree through `FileTreeWriter`.
   pub trait WalkUseCase: Fillers {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/interface.rs:25
-          /// `builder` at build 139 (interface.rs:44), quoted as the code section 3 (On the perf branch) describes.
+          /// Build 139's own node-table builder handed to the walk; replaced by domain/tree's writer (decision 2).
           builder: &mut NodeTableBuilder<'_>,  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/interface.rs:44
-          /// `visit` at build 139 (interface.rs:46), quoted as the code section 3 (On the perf branch) describes.
+          /// The visit the walk lends the walked file to; kept so a file is one numbered visit.
           visit: &mut dyn FileVisit,  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/interface.rs:46
-  /// The trait `Fillers` at build 139 (types.rs:157), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's per-relation fills of a language; kept as `Fillers`, one function per catalog relation.
   pub trait Fillers: Send + Sync + 'static {  @2a207464c:crates/ryo/crates/language/src/domain/fillers/types.rs:157
-              /// `rows` at build 139 (types.rs:222), quoted as the code section 3 (On the perf branch) describes.
+              /// Build 139's `dyn` row writer handed to each fill; now a generic `impl Rows`, so no indirect call per row.
               rows: &mut dyn ::ryo_relations::domain::relations::types::Rows<  @2a207464c:crates/ryo/crates/language/src/domain/fillers/types.rs:222
-  /// The trait `FactSource` at build 139 (types.rs:109), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's per-file view the engine fills from; kept as `FactSource`, writing whole columns.
   pub trait FactSource {  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:109
-          /// `out` at build 139 (types.rs:118), quoted as the code section 3 (On the perf branch) describes.
+          /// Build 139's filled-columns buffer of the executor; replaced by the store's pooled `TableFill` (perf row 24).
           out: &mut FilledColumns,  @2a207464c:crates/ryo/crates/language/src/domain/facts/types.rs:118
   ```
 
@@ -133,26 +133,26 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
   trait, `ParseUseCase`, whose 11 methods are mostly the walk's again:
 
   ```text
-  /// The trait `ParseUseCase` at build 139 (interface.rs:11), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's parse contract kept beside the walk; one of the duplicate hand-offs that goes.
   pub trait ParseUseCase: Send + Sync {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs:11
-      /// The fn `file_relations` at build 139 (interface.rs:17), quoted as the code section 3 (On the perf branch) describes.
+      /// Build 139's accessor for a file's relations on the parse side; goes with `ParseUseCase`.
       fn file_relations(&self) -> &dyn super::named::FileRelations;  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/interface.rs:17
-  /// The trait `FileRelations` at build 139 (named.rs:99), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's second per-file hand-off; goes, the walk is the one contract.
   pub trait FileRelations: Send + Sync {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:99
-  /// The trait `NumberedVisit` at build 139 (named.rs:139), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's numbered visit port; folded into `WalkEngine::open`.
   pub trait NumberedVisit: Send + Sync {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:139
-      /// The fn `open` at build 139 (named.rs:151), quoted as the code section 3 (On the perf branch) describes.
+      /// Build 139's per-worker reader factory; kept as `WalkEngine::open`, once per worker.
       fn open(&self) -> Box<dyn NumberedReader + '_>;  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:151
-  /// The trait `NumberedReader` at build 139 (named.rs:155), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's per-file reader; kept as `NumberedReader::visit`, one `dyn` call per file.
   pub trait NumberedReader {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:155
-  /// The trait `NumberedFacts` at build 139 (named.rs:74), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's forwarding facts trait; replaced by `FactSource`, which it only forwarded to.
   pub trait NumberedFacts {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/parse/named.rs:74
   ```
 
   The one adapter from the first to the second, which every language builds inside its `Parse` contract:
 
   ```text
-  /// The struct `NumberedWalk` at build 139 (numbered.rs:46), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's one wrapper of a walk into the engine's numbered visit; kept as `NumberedWalk`, now with the kit.
   pub struct NumberedWalk<W: WalkUseCase> {  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:46
           self.facts.fill(relation, wanted, words, columns)  @2a207464c:crates/ryo/crates/language/src/inbound/use_cases/walk/numbered.rs:204
   ```
@@ -169,9 +169,9 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
   (through `fills!`), and `Project`; and builds its walk twice, once inside `Parse` and once for `link!`:
 
   ```text
-      /// `numbered` at build 139 (contract.rs:20), quoted as the code section 3 (On the perf branch) describes.
+      /// A language's contract test building its walk inside `NumberedWalk`; why every language reads one shared wrapper.
       numbered: languages::NumberedWalk<crate::domain::file_view::types::GoWalk<crate::inbound::contracts::walk::contract::WalkPorts>>,  @2a207464c:crates/ryo/languages/go/src/inbound/contracts/parse/contract.rs:20
-          /// `walk` at build 139 (lib.rs:40), quoted as the code section 3 (On the perf branch) describes.
+          /// A language's link of its walk with its parser; the shape `link!` writes for each of the nine.
           walk: Arc::new(GoWalk { ports: WalkPorts { syntax: Arc::new(tree_sitter_go()) } }),  @2a207464c:crates/ryo/languages/go/src/lib.rs:40
   ```
 
@@ -188,11 +188,11 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
   absences:
 
   ```text
-  /// The struct `Linked` at build 139 (linked.rs:14), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's executor-side linked language; folded into `LanguageConnection`.
   pub struct Linked {  @2a207464c:crates/ryo/crates/executor/src/check_session/linked.rs:14
-      /// The fn `scoped` at build 139 (linked.rs:39), quoted as the code section 3 (On the perf branch) describes.
+      /// Build 139's second route from the executor to a language's visit; why the engine read each walk through a copy.
       fn scoped(&self) -> &dyn l::NumberedVisit { self.parser.file_relations().numbered() }  @2a207464c:crates/ryo/crates/executor/src/check_session/linked.rs:39
-  /// The trait `Source` at build 139 (source.rs:10), quoted as the code section 3 (On the perf branch) describes.
+  /// Build 139's executor view of a file source; read through `LanguagePort` now.
   pub trait Source: Clone + Sync {  @2a207464c:crates/ryo/crates/executor/src/check_session/source.rs:10
   ```
 
@@ -200,11 +200,11 @@ spike counters, and the three duplicate per-file hand-offs that sit beside the o
   query_language 2, execution 1. The three shapes of one linked language:
 
   ```text
-  /// The struct `LanguageConnection` at build 139 (connection.rs:8), quoted as the code section 3 (On the perf branch) describes.
+  /// Core's linked-language value at build 139; moved here as `LanguageConnection`.
   pub struct LanguageConnection {  @2a207464c:crates/ryo/crates/core/src/outbound/language/adapters/use_case/connection.rs:8
-  /// The struct `Language` at build 139 (types.rs:36), quoted as the code section 3 (On the perf branch) describes.
+  /// The SDK's language value at build 139; folded into `LanguageConnection`.
   pub struct Language {  @2a207464c:crates/ryo/crates/sdk/src/domain/language/types.rs:36
-  /// The trait `LanguagePort` at build 139 (interface.rs:15), quoted as the code section 3 (On the perf branch) describes.
+  /// Core's language port at build 139; moved here as `LanguagePort` with its one adapter, `factory::linked`.
   pub trait LanguagePort: Send + Sync {  @2a207464c:crates/ryo/crates/core/src/outbound/language/interface.rs:15
   ```
 
