@@ -1,37 +1,86 @@
-# Index of the contract sheets (bead ryo-fmx3.1.13.23.4.50)
+# Index of the contract sheets
 
-Generated 28 Nov from the sheets. Read in this order (dependency order). "Listing lines" counts `pub` lines above `# NO LONGER PUBLIC` in api.txt (trait members and enum variants count as lines). "Unproven": the sheet names a type of the table contract, which the table spike decides.
+## 1. Purpose
 
-System review (28 Nov, bead ryo-fmx3.1.13.23.4.76): [system-review.md](system-review.md) settles the cross-sheet contradictions once each (table S1-S3, programs' input map, operators' accessors, the renames); after it: quotes 1,645 / 0, types 597 / 0, graph 21 / 0, ledger 305 / 0. The table below predates it.
+Lists every crate's contract sheet in dependency order, with the size of its public listing and its status, and points to
+the pages that support the sheets.
 
-Checks (all four over every sheet): quotes 1,510 / 0 failures; import graph 21 sheets / 0 failures; types 552 / 0 owned twice, 0 named-but-undefined; ledger 305 trait declarations (161 main, 144 tip) / 0 without a sheet and fate (17 rows still marked "named, to confirm").
+## 2. Scope
 
-Profiling (29 Nov, bead ryo-fmx3.1.13.23.4.166): [profiling.md](profiling.md) (every measure, the kit design the owner chose, checklist N's source; `checks/profiling.py`) · Supporting: [PLAN.md](PLAN.md) · [perf-gains.tsv](perf-gains.tsv) (57 changes; SYS 28 Nov) · [ledger.tsv](ledger.tsv) · [shared-vocabulary.md](shared-vocabulary.md) · [review.md](review.md) · [domain/table/spike.md](domain/table/spike.md) (the table spike) · [mechanisms.md](mechanisms.md) (MOVE 29 Nov, bead ryo-fmx3.1.13.23.4.136: every mechanism the drafts changed against build 139, and its fate) · [gate-nocopy.md](gate-nocopy.md) (hot data stays in the store: the gate; NOCOPY 28 Nov, bead ryo-fmx3.1.13.23.4.116) · [gate-outcome.md](gate-outcome.md) (every bar cell: build 139, best measured, noise floor, the rule "no cell worse than build 139 beyond noise", the plan's expected figures; bead ryo-fmx3.1.13.23.4.135)
+| In | Out |
+|---|---|
+| One row per sheet; the checks that hold over all sheets; the supporting pages | The crates' decisions (START.md and DECISIONS.md count and list them) |
 
-| Sheet | Bead | Owns | Listing lines | Decisions | Unproven | Status |
-|---|---|---|---|---|---|---|
-| `domain/measure` | ryo-fmx3.1.13.23.4.166.22 | The measuring kit every service is handed through `new`: `Instruments`, one slot per tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), each tool's contract and its zero-sized Off, `Kit`, `InstrumentsOff`, the test doubles under `fixtures`; imports nothing (PROFILING 29 Nov; profiling.md) | 254 | 7 |  | drafted 29 Nov; awaiting the owner's audit | [changed: SIMPLER 29 Nov: owner "simplify it"]
-| `domain/table` | ryo-fmx3.1.13.23.4.3 | What a table is, in logical words only: its columns, their kinds, its rows, and its cells. (One thing. It does not own how cells are laid out; that is the store | 86 | 4 | yes | revised; awaiting the owner's audit |
-| `domain/tree` | ryo-fmx3.1.13.23.4.105 | The syntax tree of one file: its elements (nodes and tokens) in pre-order, their kinds, fields, spans, parents and children, the properties and decoded texts a parser records, its diagnostics, its embedded segments, and the one-pass writer (split from `domain/table`, 28 Nov) | 132 | 5 |  | drafted 28 Nov (the owner: "just make the split now"); awaiting the owner's audit |
-| `domain/symbols` | ryo-fmx3.1.13.23.4.4 | The run's text dictionary: each distinct text gets one dense number, and a number gives its text back. (One thing. Case folding, the language-code tables, the r | 56 | 5 |  | revised; awaiting the owner's audit |
-| `domain/relations` | ryo-fmx3.1.13.23.4.5 | The catalog of tables: which relations exist, their columns, what each column holds, and what each relation declares of where its rows come from. One thing. Its | 231 | 5 | yes | revised; awaiting the owner's audit |
-| `domain/operators` | ryo-fmx3.1.13.23.4.6 | What each query operator means: its name, its typed arguments, its output columns, what it needs of its inputs, and the kernel that computes it, together with t | 305 | 5 | yes | revised; awaiting the owner's audit |
-| `domain/ryoql` | ryo-fmx3.1.13.23.4.7 | RyoQL text in, checked query out. One thing: reading RyoQL, whose steps are the syntax, the parse and the typed checks (the refusals a person reads, with their  | 105 | 5 |  | revised; awaiting the owner's audit |
-| `domain/plan` | ryo-fmx3.1.13.23.4.8 | The plan: a request's checked rule programs lowered to one plan of shared steps, with what that plan decides before the first file is read (the passes' marks, e | 83 | 5 |  | revised; awaiting the owner's audit |
-| `domain/programs` | ryo-fmx3.1.13.23.4.9 | A request's rules prepared to run: made once before the first file, frozen, and read by every worker. (One thing. Parsing is ryoql's, lowering and the file/cros | 103 | 5 |  | revised; awaiting the owner's audit |
-| `application/screen` | ryo-fmx3.1.13.23.4.10 | Which of a file's programs can produce a row in that file, decided before they run. (One thing. "Can produce" has four answers: no, maybe, only from these carri | 49 | 6 | yes | revised; awaiting the owner's audit |
-| `application/execute` | ryo-fmx3.1.13.23.4.11 | Running a request's prepared programs over one file, and handing that file's answers up once. One thing. "Run" and "hand up" are the two ends of the same per-fi | 87 | 7 | yes | revised; awaiting the owner's audit |
-| `application/project` | ryo-fmx3.1.13.23.4.12 | The cross-file phase of a request: the facts that span files (what each file hands over, and the project's own relations), held until their last reader, and the | 59 | 7 | yes | revised; awaiting the owner's audit |
-| `outbound/language` | ryo-fmx3.1.13.23.4.13 | The contract a language implements: how a file is recognised, walked into the tree, and its relations filled when the engine asks, and how a repository's manife | 421 | 8 | yes | revised; awaiting the owner's audit |
-| `outbound/store` | ryo-fmx3.1.13.23.4.14 | The tables during a run: how their cells are laid out in memory, and where that memory comes from and goes back to. (One thing: layout and memory are one concer | 67 | 6 | yes | revised; awaiting the owner's audit |
-| `outbound/cache` | ryo-fmx3.1.13.23.4.15 | What a run keeps for the next run: kept records under kept keys, read once and kept once per lint call. One thing. It does not own what a record says (a file's  | 49 | 6 |  | revised; awaiting the owner's audit |
-| `outbound/corpus` | ryo-fmx3.1.13.23.4.16 | The files a request covers, as the disk or the caller has them. One thing. Listing them, reading one, telling whether a path is there and choosing which of them | 77 | 5 |  | revised; awaiting the owner's audit |
-| `outbound/scheduler` | ryo-fmx3.1.13.23.4.17 | Running a set of numbered jobs on workers. One thing. The worker count is decided once at the edge and handed to the factory; how jobs are cut (by file, by shar | 20 | 6 |  | revised; awaiting the owner's audit |
-| `outbound/profile` | ryo-fmx3.1.13.23.4.166 (build: ryo-fmx3.1.13.23.5.28) | [summary](outbound/profile/summary.md). Now (SIMPLER and ADAPTERS 29 Nov): ten adapters of the one trait `ryo_measure::Instruments`, one per tool plus `InstrumentsOnAdapter`; an edge measures by passing one to `new`; no feature, no runtime tool list [changed: SIMPLER 29 Nov: owner "simplify it"] [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: HANDOFF 29 Nov: summary link and build bead]. Was: Every real measuring tool: one adapter per `ryo_measure` tool contract (clock .. hardware, and RunCounters' `InstrumentsRunCountersAdapter`, moved from the scheduler) and `ryo_profile::outbound::instruments::factory::on()`; published; a caller opts in (SDK `Linter::instrumented`, the command line package's second binary `ryo-profile`, the `*_metered` images); no default build links it (OPT-IN 29 Nov, owner: "they can turn it on if they want sure but the default must not be that"; PRODUCT-ALLOFF 29 Nov, owner on O8: "wrong") | 47 | 1 |  | drafted 29 Nov; awaiting the owner's audit | [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters]
-| `inbound/lint` | ryo-fmx3.1.13.23.4.18 | One lint call: a list of rule requests in, one report (or one refusal) per request out, in request order. One thing. Everything it does is in service of that ca | 141 | 6 | yes | revised; awaiting the owner's audit |
-| `inbound/validate` | ryo-fmx3.1.13.23.4.19 | The verdict on one RyoQL query: whether it is valid against the relations ryo owns, the relations the host declares and the kinds of the linked languages, and,  | 18 | 5 |  | revised; awaiting the owner's audit |
-| `inbound/describe` | ryo-fmx3.1.13.23.4.20 | Ryo's catalog as a reader sees it: each relation (with what every linked language says of it) or operator, listed whole or described one at a time. One thing: t | 49 | 5 | yes | DROPPED 29 Nov (owner: "crate? delete both."); bead .20 to close with those words (not closed here) |
-| `edges/sdk` | ryo-fmx3.1.13.23.4.21 | What a user of Ryo calls, and the composition behind it: the SDK builds every port and use case once and hands them down ("the edge owned by the sdk composes",  | 131 | 5 | yes | revised; awaiting the owner's audit |
-| `edges/cli` | ryo-fmx3.1.13.23.4.22 | One `ryo` command line turned into one call of an inbound use case, its answer printed in the format the line chose. One thing: the shell. Composition (building | 117 | 5 | yes | revised; awaiting the owner's audit |
-| `languages` | ryo-fmx3.1.13.23.4.23 | Each crate owns the facts of one language: how its files are recognised, parsed by its parser library, walked into the tree and filled into the catalog's relati | 128 | 5 | yes | revised; awaiting the owner's audit |
-| `benchmarks` | ryo-fmx3.1.13.23.4.24 | The measurement of Ryo: the linter benchmarks (Python Ruff, TypeScript Oxlint, Rust Clippy) with their rule packs and case suites, the shared harness that runs  | - | 7 |  | revised; awaiting the owner's audit |
+## 3. Definitions
+
+| Term | Meaning |
+|---|---|
+| Sheet | A crate's `sheet.md`: its full contract for builders. |
+| Listing lines | Non-blank, non-comment lines of `api.txt` above the `# NO LONGER PUBLIC` marker (trait members and enum variants count as lines). |
+| Uses table contract | The sheet names a type of the `domain/table` contract, whose cost is measured at the gate (DECISIONS.md 1.3). |
+| Build 139 | The reference build of today's engine, commit `2a207464c`. |
+| Audit | The owner's reading of a crate's `summary.md`, after which the crate may be built. |
+
+## 4. Requirements
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-INDEX-1 | Every signature quoted in a sheet or `api.txt` MUST match its cited source line. | `python3 checks/check-quotes.py`: 1,684 quotes, 0 failures |
+| REQ-INDEX-2 | The sheets' `IMPORTS:` lines MUST form an acyclic graph that follows the layer rules. | `python3 checks/check-graph.py`: 23 sheets, 0 failures |
+| REQ-INDEX-3 | Every type MUST be defined by exactly one sheet. | `python3 checks/check-types.py`: 893 types, 0 defined twice |
+| REQ-INDEX-4 | Every trait declaration at main (`f4ae3bd802`) and build 139 MUST have a sheet and a fate in `ledger.tsv`. | `python3 checks/check-ledger.py`: 305 declarations (161 main, 144 build 139), 0 failures; 13 rows still read "to confirm" |
+
+```gherkin
+Feature: the sheet checks
+  Scenario: a quote drifts from its source
+    Given a sheet quotes a signature as "@2a207464c:<path>:<line>"
+    When that line at 2a207464c differs from the quote
+    Then python3 checks/check-quotes.py prints the sheet, the line and the mismatch
+    And exits non-zero
+```
+
+## 5. Sheets
+
+| Sheet | Owns | Listing lines | Uses table contract | Status |
+|---|---|---|---|---|
+| `domain/measure` | The measuring kit every service is handed through `new`: the one trait `Instruments` (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), `InstrumentsOff`, and the test doubles under `fixtures`; imports nothing ([profiling.md](profiling.md)). | 84 |  | awaiting audit |
+| `domain/table` | What a table is, in logical words only: its columns, their kinds, its rows and its cells. Cell layout belongs to the store. | 93 | yes | awaiting audit |
+| `domain/tree` | The syntax tree of one file: nodes and tokens in pre-order, their kinds, fields, spans, parents and children, the properties and decoded texts a parser records, its diagnostics, its embedded segments, and the one-pass writer. | 198 |  | awaiting audit |
+| `domain/symbols` | The run's text dictionary: each distinct text gets one dense number, and a number gives its text back. | 39 |  | awaiting audit |
+| `domain/relations` | The catalog of tables: which relations exist, their columns, what each column holds, and where each relation's rows come from. | 401 | yes | awaiting audit |
+| `domain/operators` | What each query operator means: its name, typed arguments, output columns, what it needs of its inputs, and the kernel that computes it. | 396 | yes | awaiting audit |
+| `domain/ryoql` | RyoQL text in, checked query out: the syntax, the parse and the typed checks, with refusals a person can read. | 210 |  | awaiting audit |
+| `domain/plan` | A request's checked rule programs lowered to one plan of shared steps, and what that plan decides before the first file is read. | 152 |  | awaiting audit |
+| `domain/programs` | A request's rules prepared to run: made once before the first file, frozen, and read by every worker. | 110 |  | awaiting audit |
+| `application/screen` | Which of a file's programs can produce a row in that file, decided before they run: no, maybe, only from carried inputs, or exactly these nodes. | 102 | yes | awaiting audit |
+| `application/execute` | Running a request's prepared programs over one file, and handing that file's answers up once. | 85 | yes | awaiting audit |
+| `application/project` | The cross-file phase: the facts that span files, held until their last reader, and the rules that read them. | 69 | yes | awaiting audit |
+| `outbound/language` | The contract a language implements: recognise a file, walk it into the tree, fill its relations when asked, and read a repository's manifests. | 875 | yes | awaiting audit |
+| `outbound/store` | The tables during a run: how their cells are laid out in memory, where that memory comes from and where it goes back to. | 104 | yes | awaiting audit |
+| `outbound/cache` | What a run keeps for the next: records under keys, read once and kept once per lint call. | 59 |  | awaiting audit |
+| `outbound/corpus` | The files a request covers, as the disk or the caller has them: list, read, test a path, and choose by a rule's globs. | 66 |  | awaiting audit |
+| `outbound/scheduler` | Running a set of numbered jobs on workers; the worker count is decided once at the edge. | 43 |  | awaiting audit |
+| `outbound/profile` | Ten adapters of `ryo_measure::Instruments`, one per tool plus `InstrumentsOnAdapter`; an edge measures by passing one to `new`; no feature flag, no default build links it. Build bead `ryo-fmx3.1.13.23.5.28`. | 18 |  | awaiting audit |
+| `inbound/lint` | One lint call: a list of rule requests in, one report or refusal per request out, in request order. | 192 | yes | awaiting audit |
+| `inbound/validate` | The verdict on one RyoQL query against Ryo's relations, the host's relations and the linked languages' kinds, and what a valid query uses. | 35 |  | awaiting audit |
+| `inbound/describe` | Dropped; its number (19) stays unused. | - |  | dropped |
+| `edges/sdk` | What a user of Ryo calls, and the composition behind it: the SDK builds every port and use case once and hands them down. | 116 | yes | awaiting audit |
+| `edges/cli` | One `ryo` command line turned into one call of an inbound use case, its answer printed in the chosen format. | 5 | yes | awaiting audit |
+| `languages` | One crate per language: how its files are recognised, parsed, walked into the tree and filled into the catalog's relations. | 63 | yes | awaiting audit |
+| `benchmarks` | The measurement of Ryo: the linter benchmarks (Python against Ruff, TypeScript against Oxlint, Rust against Clippy), their rule packs and case suites, and the shared harness. | - |  | awaiting audit |
+
+## 6. Supporting pages
+
+| Page | What it holds |
+|---|---|
+| [system-review.md](system-review.md) | The cross-sheet contradictions settled once each (table, the programs' input map, the operators' accessors, renames) |
+| [profiling.md](profiling.md) | Every measure, the measuring kit design, the source of review checklist section N (`checks/profiling.py`) |
+| [PLAN.md](PLAN.md) | The rebuild plan |
+| [perf-gains.tsv](perf-gains.tsv) | 57 measured performance changes |
+| [ledger.tsv](ledger.tsv) | Every trait declaration and its fate |
+| [shared-vocabulary.md](shared-vocabulary.md) | Words shared across crates |
+| [review.md](review.md) | The sheet review |
+| [domain/table/spike.md](domain/table/spike.md) | The table spike |
+| [mechanisms.md](mechanisms.md) | Every mechanism the drafts changed against build 139, and its fate |
+| [gate-nocopy.md](gate-nocopy.md) | The gate that hot data stays in the store |
+| [gate-outcome.md](gate-outcome.md) | Every bar cell: build 139, best measured, noise floor, the rule "no cell worse than build 139 beyond noise", the expected figures |

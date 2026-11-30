@@ -1,6 +1,62 @@
 # Ryo crate contracts: start here
 
-Read in this order. Each page is one crate (24 since the HANDOFF pass of 29 Nov, `outbound/profile` added as number 25 [changed: HANDOFF 29 Nov: outbound/profile added as number 25 (OPT-IN 29 Nov; build bead ryo-fmx3.1.13.23.5.28); 24 crates since then, benchmarks among them]; 23 since 29 Nov, PROFILING: `domain/measure` added as number 24, read first in dependency order since every crate imports it; 22 before that: `inbound/describe` and its capability dropped, owner: "crate? delete both."; its number 19 stays unused so no decision number moves; 23 from 28 Nov, when `domain/tree` split out of `domain/table`): what it does, its public API, its promises, how they're enforced, and your decisions. Since 28 Nov (surface, bead .115) each public API is shown as three kinds: USE CASES (the contract the crate offers), PORTS (the contract it needs or implements) and FACTORIES (not a contract: the wiring an edge calls); everything else is private.
+Each Ryo crate has one page, its `summary.md`. Read the pages in the order of the table below; each crate only depends on
+crates listed above it. A page says what the crate does, its public API, the promises it makes, how each promise is
+checked, and the decisions it needed. The public API comes in three kinds: **use cases** (what the crate offers),
+**ports** (what it needs, or implements for others) and **factories** (the wiring an edge calls, not a contract).
+Everything else in a crate is private.
+
+## 1. Purpose
+
+This page is the entry point to the contract set: it lists every crate, says what each one does and how many decisions it
+carries, and links to its page.
+
+## 2. Scope
+
+| In | Out |
+|---|---|
+| The crate list, in dependency order, with a one-line description each | The full contract of a crate (its `sheet.md` and `api.txt`, written for builders) |
+| The count of decisions per crate and how many are open | The decisions themselves (see [DECISIONS.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/DECISIONS.md)) |
+
+## 3. Definitions
+
+| Term | Meaning |
+|---|---|
+| Crate | One Rust package of Ryo, named `<layer>/<name>`; the layers are `domain`, `application`, `outbound`, `inbound`, `edges`, plus `languages` and `benchmarks`. |
+| `summary.md` | A crate's one-page description, for the owner deciding. |
+| `sheet.md`, `api.txt` | A crate's full contract and its exact public listing, for builders. |
+| Use case | A contract the crate offers to callers. |
+| Port | A contract the crate needs from another crate, or implements for one. |
+| Factory | The code an edge calls to build a crate's services; wiring, not a contract. |
+| Edge | A program or library at the outside (`edges/sdk`, `edges/cli`) that composes the crates. |
+| Decision | A question a crate's design needed answered, numbered `<crate>.<N>` (crate number from the table, `N` from the crate's list). |
+| Build 139 | The reference build of today's engine (commit `2a207464c`); every crate must match or beat it. |
+
+## 4. Requirements
+
+| Id | Requirement | Verified by |
+|---|---|---|
+| REQ-START-1 | Every crate MUST have a row here with its number, folder, one-line description, decision count and page link. | Review against the crate folders |
+| REQ-START-2 | The Decisions column MUST equal the crate's decision count and its number still open. | `python3 checks/decisions.py` rewrites the column |
+| REQ-START-3 | A dropped crate MUST keep its number unused, so no later decision number moves. | `checks/decisions.py` (number 19, `inbound/describe`, is unused) |
+
+```gherkin
+Feature: the Decisions column stays true
+  Scenario: a crate's summary gains a decision
+    Given domain/table has 7 decisions in its sheet section 10 and summary
+    When an eighth decision is added to both
+    And python3 checks/decisions.py runs
+    Then the domain/table row reads "8 (1 open)"
+```
+
+## 5. How to read
+
+1. Pick a crate from the table, starting at the top.
+2. Open its summary page; read "What it does" and the public API.
+3. Read "Your decisions": each entry states the question, the pick, and its state.
+4. Open the crate's `sheet.md` or `api.txt` only to build or review the crate.
+
+## 6. Crates
 
 | # | Crate | What it does | Decisions | Page |
 |---|---|---|---|---|
@@ -26,9 +82,19 @@ Read in this order. Each page is one crate (24 since the HANDOFF pass of 29 Nov,
 | 21 | `edges/cli` | The `ryo` program. | 9 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/edges/cli/summary.md) |
 | 22 | `languages` | One crate per language (python, typescript, rust, go, html, css, markdown, json, toml). | 5 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/languages/summary.md) |
 | 23 | `benchmarks` | Measures Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and the speed, memory, start-up and warm figures of every cell in the plan's bar table. | 9 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/benchmarks/summary.md) |
-| 24 | `domain/measure` | Holds the measuring kit every service is handed through `new`: one slot per tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), each real or switched off; the product and gate images get every slot off but build 139's run counters. | 9 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/domain/measure/summary.md) | [changed: SIMPLER 29 Nov: owner "simplify it": now one trait `Instruments` and one Off, `InstrumentsOff`; the real tools are `ryo_profile`'s adapters]
-| 25 | `outbound/profile` | Every real measuring tool, each one adapter of the one trait `Instruments` (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters) plus `InstrumentsOnAdapter` (all of them); an edge measures by passing one to `new`; no default build links it. [changed: ADAPTERS 29 Nov: owner "feature flags should be different adapters passed in"] [changed: HANDOFF 29 Nov: outbound/profile added as number 25 (OPT-IN 29 Nov; build bead ryo-fmx3.1.13.23.5.28); 24 crates since then, benchmarks among them] | 2 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/outbound/profile/summary.md) [changed: ON-ADAPTER 29 Nov: owner "simplify it": was `InstrumentsOnService`, an application service over nine adapters] |
+| 24 | `domain/measure` | The measuring kit every service is handed through `new`: one trait, `Instruments`, with one slot per tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), and `InstrumentsOff`, every slot switched off. The product and gate images run with every slot off except build 139's run counters. | 9 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/domain/measure/summary.md) |
+| 25 | `outbound/profile` | Every real measuring tool, each one an adapter of `Instruments`, plus `InstrumentsOnAdapter` (all tools at once). An edge measures by passing one to `new`; no default build links this crate. | 2 (0 open) | [summary](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/outbound/profile/summary.md) |
 
-Also: [the reconcile after the re-review, 29 Nov: every "Needs other crates" line and its state](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/reconcile.md) · [every decision on one page](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/DECISIONS.md) · [system review, 4 system-wide decisions](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/system-review.md) · [prior art: Ruff, rust-analyzer, Oxc](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/prior-art.md) · [table spike variant C](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/domain/table/spike-c.md) · [one pattern for every crate, with the injection rule](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/PATTERN.md) · [the contracts compiled together](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/stub-compile.md)
+Number 19 (`inbound/describe`) was dropped and stays unused.
 
-The full sheets (`sheet.md`, `api.txt`) are for builders; you don't need them to decide.
+## 7. Further reading
+
+| Page | What it holds |
+|---|---|
+| [DECISIONS.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/DECISIONS.md) | Every decision on one page, with its state |
+| [PATTERN.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/PATTERN.md) | The one pattern every crate follows, including the injection rule |
+| [reconcile.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/reconcile.md) | Every place one crate needs another, and its state |
+| [system-review.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/system-review.md) | The four system-wide decisions |
+| [prior-art.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/prior-art.md) | How Ruff, rust-analyzer and Oxc solve the same problems |
+| [domain/table/spike-c.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/domain/table/spike-c.md) | The measured table design (variant C) |
+| [stub-compile.md](https://github.com/idiomatic-sh/idiomatic/blob/claude/ryo-contract-sheets/crates/ryo/design/contracts/stub-compile.md) | All contracts compiled together as stubs |
