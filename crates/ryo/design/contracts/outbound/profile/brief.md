@@ -264,10 +264,7 @@ by passing one of these adapters).
    MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, tracing, tikv-jemalloc-ctl, crabgrind,
       perf-event2,
       each in its tool module only. Dev: idiomatic-sh-ryo-measure with features ["fixtures"].
-   DONE WHEN:
-      cargo test -p idiomatic-sh-ryo-profile   passes the 12 rows of tests.tsv
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile
-         prints nothing
+   DONE WHEN: B3, B5 (section 5)
 
 7. HOLD THE PERFORMANCE
 
@@ -400,31 +397,43 @@ N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-profile --all-targets --all-features --offline   exits 0 with
-         no warning
-      cargo public-api -p idiomatic-sh-ryo-profile --features fixtures -sss > /tmp/ryo_profile.api && python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_profile
-         /tmp/ryo_profile.api /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/outbound/profile/api.txt
-         prints nothing
-      cargo test -p idiomatic-sh-ryo-profile --no-fail-fast   every test that reaches no generated stub body passes,
-         none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and
-         build-notes.md lists it by name as STUB-GAP
-      cargo metadata --format-version 1 --no-deps --manifest-path
-         crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | python3 -c 'import json,sys;
-         print([p["features"] for p in json.load(sys.stdin).get("packages") if p["name"]=="idiomatic-sh-ryo-profile"][0])'
-         prints {'fixtures': []} (the test-only feature, nothing else)
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-profile   passes: the 12 rows of tests.tsv, none ignored
-      cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1   exits
-         0 (measure is the one Ryo dependency)
-      nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | grep -cE
-         'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsPort|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'
-         prints 0 (G5, G6; OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26)
-      tm check crates/ryo   passes crate-profile, nu-hex-profile (once the three spec changes of tm-entries.md 10d are
-         released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static outbound/profile
-         prints nothing
+
+### Builder checks (in your worktree, against the generated stubs, BUILD.md step 3; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-profile --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-profile --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B4 | the crate has no feature but the test-only `fixtures` | see B4 below | prints {'fixtures': []} |
+| B5 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/profile` | prints nothing |
+
+```bash
+# B2: list the built crate's public items (with the test-only fixtures feature) and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-profile --features fixtures -sss > /tmp/ryo_profile.api && \
+  python3 $C/checks/listing-diff.py ryo_profile /tmp/ryo_profile.api $C/outbound/profile/api.txt
+# B4: the package's features, from cargo metadata.
+cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml | \
+  python3 -c 'import json,sys; print([p["features"] for p in json.load(sys.stdin).get("packages") if p["name"]=="idiomatic-sh-ryo-profile"][0])'
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo-profile` | passes: the 12 rows of tests.tsv, none ignored |
+| I2 | measure is the one Ryo dependency | see I2 below | exits 0 |
+| I3 | no tool symbol in a default binary (G5, G6) | see I3 below | prints 0 (OUTDIR is the image directory of `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26) |
+| I4 | the Tastemaker entries hold | `tm check crates/ryo` | passes crate-profile, nu-hex-profile (once the three spec changes of tm-entries.md 10d are released), instruments-composed-at-edge, no-local-timing and test-only-features with no new violation |
+| I5 | the PROFILE item and the listing still agree | `python3 $C/checks/profiling.py static outbound/profile` | prints nothing |
+
+```bash
+# I2: exactly one idiomatic-sh-ryo- crate among the direct dependencies.
+cargo tree -p idiomatic-sh-ryo-profile --edges normal --depth 1 | grep -c 'idiomatic-sh-ryo-' | grep -qx 1
+# I3: no symbol of this crate or a real tool in the five default binaries.
+nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust "$OUTDIR"/ryo | \
+  grep -cE 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsPort|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'
+```
 
 ## 6. If the work order is wrong
 

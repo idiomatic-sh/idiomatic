@@ -512,7 +512,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
          with InstrumentsOff.
    MAY IMPORT: table, tree, symbols, measure (the injected kit); dev: measure with ["fixtures"] (RecordingInstruments,
       CountingAllocator); every one as package idiomatic-sh-ryo-<name>
-   DONE WHEN: (run by the integrator once benchmarks (.25) has joined; listed again in section 5's INTEGRATOR half)
+   DONE WHEN: (run by the integrator once benchmarks (.25) has joined; section 5's I13, I14, I15)
       cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3
          exits 0 and prints the three growth measures for each bench
       benchmark-collector profile crate:ryo_operators --by-crate --observers all --out /tmp/ryo_operators-profile
@@ -561,7 +561,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | G1 per crate and total | `PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $E/build/one-engine/scripts/price-root-split.py gate-operators` per project | Integrator |
    | G3 allocator calls | `python3 $E/build/one-engine/scripts/price-malloc-calls.py gate-operators $p` per project | Integrator |
    | G4, G5 | `nm --defined-only IMG/$i` for tm, vec, vec_ts, vec_rust | Integrator |
-   | G2 and the bar cells | `window-nine.sh gate-operators ... cold` then `window-table.py gate-operators-new` (section 5) | Integrator, gate |
+   | G2 and the bar cells | `window-nine.sh gate-operators ... cold` then `window-table.py gate-operators-new` (section 5, I12) | Integrator, gate |
    | Landing gates | the per-crate price line on fastapi and dagster with InstrumentsOff | Integrator |
    | Allocations independent of N | `cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures` | Integrator |
    | Growth per method | `cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3` | Integrator |
@@ -573,9 +573,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | The crate's `benches/performance.rs` (divan: main's `kernels`, `graphs`, plus `prepare/*`, `run/*`, one per kernel, at N and 4N; Asymptote lock `performance/operators`) | each kernel and call grows no worse than linearly | `cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run`, then `-- --sample-count 3` | builds; exits 0 with three growth measures per bench; the lock holds | Builder compiles it; Integrator runs it |
    | Ruff, Oxlint, Clippy parity | every rule gives the reference linter's answers (operators compute every rule) | `cd crates/ryo && benchmark-collector bench crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff && benchmark-collector bench crates/languages/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint && benchmark-collector bench crates/languages/idiomatic-sh-ryo-rust/benchmarks/linters/clippy`, then `three-scores.py gate<rev>` (benchmarks/brief.md) | same PASS, FAIL, DEFERRED counts as build 139; SCORES ruff 12770 of 13167, oxlint 2644 of 2687, clippy 1015 of 1015 | Integrator, gate |
    | 12-workload findings | findings identical to build 139 | `bash $E/build/ports/short-check.sh <rev>` | every step PASS, exit 0 | Integrator after the domain layer, gate |
-   | Price line (findings on five workloads, Callgrind by crate) | findings equal; G1, G3, landing gates | section 5 INTEGRATOR price lines | exit 0 within +0.2% / +0.5% | Integrator |
-   | Bar-table window (`window-nine.sh`: quiet-nine, startup-nine, window-warm) | every cpu1, wall10, heap1, heap10, warm and one-edit cell above | section 5 INTEGRATOR window line | every cell at build 139 or better beyond NF | Integrator, gate |
-   | Release images (`nm`) | no test-only code or real tool shipped | section 5 INTEGRATOR `nm` line | 0 four times | Integrator |
+   | Price line (findings on five workloads, Callgrind by crate) | findings equal; G1, G3, landing gates | section 5, I8 to I10 | exit 0 within +0.2% / +0.5% | Integrator |
+   | Bar-table window (`window-nine.sh`: quiet-nine, startup-nine, window-warm) | every cpu1, wall10, heap1, heap10, warm and one-edit cell above | section 5, I12 | every cell at build 139 or better beyond NF | Integrator, gate |
+   | Release images (`nm`) | no test-only code or real tool shipped | section 5, I11 | 0 four times | Integrator |
    | Allocation test | allocations independent of the cell count N | `cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures` | passes | Integrator |
    | Crossing test | `crossings_per_kernel_run`: one reader per input per kernel run, no `owned_cell` | `cargo test -p idiomatic-sh-ryo-operators --features fixtures` | passes | Integrator |
 
@@ -606,7 +606,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | A4 | everything to implement a port is public | listing-diff clean; run/fixtures/contract.rs implements both ports | Builder |
 | A5 | everything else private, with a reason | the three item collections and `FileBuffers::store` are `pub(crate)` | Builder |
 | A6 | one factory per adapter, only edges call factories | one `new` per service; `with` is the kernels adapter's swap builder; Integrator's `tm check` (`factory-calls`) | Builder; Integrator |
-| A7 | built public API equals api.txt line for line | section 5 BUILDER `cargo public-api` + `listing-diff.py` prints nothing | Builder |
+| A7 | built public API equals api.txt line for line | section 5 B2 prints nothing | Builder |
 | B1 | no public `Option` | listing-diff clean (api.txt passes check-plain.py) | Builder |
 | B2 | no bare primitives in public signatures | listing-diff clean | Builder |
 | B3 | one definition per concept | listing-diff clean; `StepCount` defined here only | Builder |
@@ -616,7 +616,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | C2 | no method takes or returns a store type | `PlanInputs::fill` takes `&mut FileBuffers<S>`; `FileBuffers::store` `pub(crate)` | Builder |
 | C3 | methods take only what they act on | `prepare(&LogicalProgram, &mut impl Intern)`, `run(plan, node, buffers, inputs, resources)`: lent within one call | Builder |
 | C4 | injected types generic; one environment trait past three dependencies | `PrepareService<K, C, I>`, `RunService<K, T, I>` three each; the others one | Builder |
-| C5 | `dyn` only where crossed once per call or file, never on a domain trait | section 5 INTEGRATOR `git grep` of `dyn` on the six traits prints nothing; only `&mut dyn TableFill` | Builder; Integrator |
+| C5 | `dyn` only where crossed once per call or file, never on a domain trait | section 5 I6 prints nothing; only `&mut dyn TableFill` | Builder; Integrator |
 | C6 | only edges name concrete implementations | services named only by compositions | Integrator (`tm check`) |
 | C7 | a fixture can implement each use case in a few lines; a test drives the crate | run/fixtures/contract.rs; `swapped_kernel_answers_its_operator`, `proceeding_stops_keep_findings` | Builder |
 | D1 | spec matches namespace (`domain`) | tm-entries.md:59 `domain-operators` | Integrator (`tm check`) |
@@ -667,7 +667,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | N9 | latency distribution per point | clock rows with `p50_ns p90_ns p99_ns max_ns` | Integrator |
 | N10 | thread utilisation | n/a: runs no workers | - |
 | N11 | start-up by crate (P12) | `profiling.py outputs` | Integrator |
-| N12 | instructions (P13) within +0.2% (G1); `PRICE_BY_CRATE=1` carried | section 5 INTEGRATOR price line | Integrator |
+| N12 | instructions (P13) within +0.2% (G1); `PRICE_BY_CRATE=1` carried | section 5 I9 | Integrator |
 | N13 | inclusive instructions (P14); counts rows carry `calls` | `profiling.py outputs` | Integrator |
 | N14 | simulated cache misses (P15) | `profiling.py outputs` | Integrator |
 | N15 | branch mispredictions (P16) | `profiling.py outputs` | Integrator |
@@ -675,7 +675,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | N17 | peak RSS (P18) | `profiling.py outputs` | Integrator |
 | N18 | peak heap (P19) | `profiling.py outputs` | Integrator |
 | N19 | heap at peak by crate (P20) | `profiling.py outputs` | Integrator |
-| N20 | allocator calls (P21), G3 +0.5% | `profiling.py outputs`; section 5 `price-malloc-calls.py` | Integrator |
+| N20 | allocator calls (P21), G3 +0.5% | `profiling.py outputs`; section 5 I10 | Integrator |
 | N21 | allocated bytes (P22) | `profiling.py outputs` | Integrator |
 | N22 | allocations independent of N (P23) | `allocations_independent_of_cell_count`; `cargo test --test allocation` | Builder writes, Integrator runs |
 | N23 | cell crossings (P24) | `crossings_per_kernel_run` (`owned_cell` 0, reads in place) | Builder writes, Integrator runs |
@@ -709,7 +709,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | N51 | no point in a per-cell, per-row, per-element or per-token loop | the seven NOT MEASURED lines; points only where step 6 places them | Builder |
 | N52 | every part worth swapping injected | SWAPPABLE PARTS equals profiling-beads/5-operators.md (kernels, stops, compare) | Builder (read) |
 | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing; `step_clock` left behind | Builder |
-| N54 | zero cost off | G1, G4, G5 (section 5 price and `nm` lines) | Integrator |
+| N54 | zero cost off | G1, G4, G5 (section 5 I9 and I11) | Integrator |
 | N55 | per-step point landing-gate line | LANDING GATE lines in step 6 | Builder (read); Integrator measures |
 | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/operators` prints nothing | Builder |
 | N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | sheet IMPORTS and step 6 MAY IMPORT name measure | Builder |

@@ -365,7 +365,8 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
       call per file);
       python crate: module context, manifest readers, notes codec, through `ProjectContract::new(adapters, notes,
          module_context)` inside `linked`;
-      rust crate: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside `linked`
+      rust crate: the job scheduler, through `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>)` inside
+         `linked`
          (scheduler decision 16.5)
    OWNS: P34 rows in and out (the elements written at the walk points), P36 growth (the provider benches)
    BENCH: benchmarks/provider/bench.rs (`[[bench]] name = "provider"`, divan, harness = false) through the public
@@ -384,17 +385,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
          provider benches: the bench at N and 4N no worse than build 139's).
    MAY IMPORT: language (ryo_language) only; the kit is `ryo_language::Instruments`, and `RecordingInstruments`,
       `CountingAllocator` are its re-exports
-   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in section 5)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
-         provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no
-         FAIL line
-      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L
-         --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes
-         /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages && for
-         L in css go html json markdown python rust toml typescript; do python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile
-         --crate ryo_$L; done   prints nothing
+   DONE WHEN: B6, I11, I12, I13 (section 5)
 
 7. HOLD THE PERFORMANCE
 
@@ -580,57 +571,101 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      for L in css go html json markdown python rust toml typescript; do RUSTFLAGS=-Dwarnings cargo check -p
-         idiomatic-sh-ryo-$L --all-targets --all-features --offline || echo "FAIL $L"; done   prints no FAIL line and no
-         warning
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features
-         fixtures --no-fail-fast; done   every test that reaches no stub body passes, none ignored; each that panics at
-         a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md
-      for L in css go html json markdown python rust toml typescript; do cargo public-api -p idiomatic-sh-ryo-$L
-         --features fixtures -sss > /tmp/ryo_$L.api && python3 $C/checks/listing-diff.py ryo_$L /tmp/ryo_$L.api; done
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      git grep -n -E 'ryo::languages|ryo::(fills|reads|link)!|ParseContract|NodeTableBuilder|FileWords|dyn
-         (languages::)?Rows' -- crates/ryo/crates/languages   prints nothing
-      git grep -n -E 'pub fn walk(_with_settings)?\(' -- 'crates/ryo/crates/languages/*/src/lib.rs'   prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static languages
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crates join; not yours):
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --features
-         fixtures || echo "FAIL $L"; done   prints no FAIL line: that language's rows of tests.tsv pass, none ignored
-      for L in css go html json markdown python rust toml typescript; do cargo test -p idiomatic-sh-ryo-$L --test
-         allocation || echo "FAIL $L"; done   prints no FAIL line (the test runs alone in its process)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
-         provider --no-run || echo "FAIL $L"; done   prints no FAIL line (python and typescript build their performance
-         workloads in the same target)
-      for L in css go html json markdown python rust toml typescript; do cargo tree -p idiomatic-sh-ryo-$L --edges
-         normal --depth 1 --prefix none | grep '^idiomatic-sh-ryo' | sort -u; done   prints, for each L,
-         `idiomatic-sh-ryo-$L` and `idiomatic-sh-ryo-language` only
-      git grep -n -E 'IndentRegion|\bMention\b' -- crates/ryo/crates/domain
-         crates/ryo/crates/outbound/idiomatic-sh-ryo-language/src   prints nothing (the two relations are python's and
-         rust's own)
-      bash $E/build/ports/landing/landing-gate.sh HEAD $TREE $IMAGES   prints "step 1 exit 0" .. "step 5 exit 0" and
-         exits 0 (step 1: findings identical to build 139, Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687,
-         Clippy 1,015/1,015, Tastemaker 294/294)
-      (cd crates/ryo && ../../target/release/tm check)   exits 0 with no finding under crates/languages/ (the entries of
-         section 3 item 8)
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         $E/build/one-engine/scripts/price-root-split.py $TAG || echo "BREACH $p"; done   prints no BREACH line and
-         every CRATE ryo_<language> line of at least 1% within +0.2% of build 139 (G1)
-      for p in fastapi dagster hono ripgrep root; do python3 $E/build/one-engine/scripts/price-malloc-calls.py $TAG $p
-         || echo "BREACH $p"; done   prints one MALLOC line per project with delta at most +0.5% and no BREACH line (G3)
-      for i in tm vec vec_ts vec_rust ryo; do nm --defined-only "$IMAGES/$i" | grep -cE
-         'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done   prints 0 five times (G4,
-         G5)
-      for L in css go html json markdown python rust toml typescript; do cargo bench -p idiomatic-sh-ryo-$L --bench
-         provider -- --sample-count 3 || echo "FAIL $L"; done   prints the three growth measures for each bench and no
-         FAIL line
-      for L in css go html json markdown python rust toml typescript; do benchmark-collector profile crate:ryo_$L
-         --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"; done   writes
-         /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line
-      for L in css go html json markdown python rust toml typescript; do python3
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs /tmp/ryo_$L-profile
-         --crate ryo_$L; done   prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | each of the nine crates compiles with every warning as an error | see B1 below | prints no FAIL line and no warning |
+| B2 | every test that reaches no stub body passes | see B2 below | none ignored; each that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B3 | each crate's public interface equals api.txt | see B3 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B4 | no SDK path, old macro, `ParseContract`, `NodeTableBuilder`, `FileWords` or `dyn Rows` is left | see B4 below | prints nothing |
+| B5 | `walk()` is off the product surface | see B5 below | prints nothing |
+| B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static languages` | prints nothing |
+
+```bash
+# B1: compile the nine crates with every warning as an error, against the stubs.
+for L in css go html json markdown python rust toml typescript; do
+  RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-$L --all-targets --all-features --offline || echo "FAIL $L"
+done
+# B2: run every test of the nine with the test-only fixtures.
+for L in css go html json markdown python rust toml typescript; do
+  cargo test -p idiomatic-sh-ryo-$L --features fixtures --no-fail-fast
+done
+# B3: list each built crate's public items and compare them with api.txt.
+for L in css go html json markdown python rust toml typescript; do
+  cargo public-api -p idiomatic-sh-ryo-$L --features fixtures -sss > /tmp/ryo_$L.api && \
+    python3 $C/checks/listing-diff.py ryo_$L /tmp/ryo_$L.api
+done
+# B4: nothing of the SDK, the second contract, the old tree writer, the old words or a per-row dyn remains.
+git grep -n -E 'ryo::languages|ryo::(fills|reads|link)!|ParseContract|NodeTableBuilder|FileWords|dyn (languages::)?Rows' \
+  -- crates/ryo/crates/languages
+# B5: no lib.rs offers walk() or walk_with_settings().
+git grep -n -E 'pub fn walk(_with_settings)?\(' -- 'crates/ryo/crates/languages/*/src/lib.rs'
+```
+
+### Integrator checks (bead .26, when the crates join the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | each language's tests.tsv rows pass against the real crates | see I1 below | prints no FAIL line, none ignored |
+| I2 | the allocation tests hold, each alone in its process | see I2 below | prints no FAIL line |
+| I3 | the provider benches build (python and typescript build their workloads in the same target) | see I3 below | prints no FAIL line |
+| I4 | each language depends on `ryo_language` alone | see I4 below | prints, for each L, `idiomatic-sh-ryo-$L` and `idiomatic-sh-ryo-language` only |
+| I5 | `indent-region` and `mention` are python's and rust's own | see I5 below | prints nothing |
+| I6 | findings identical to build 139 and the parity scores hold | `bash $P/landing/landing-gate.sh HEAD $TREE $IMAGES` | prints "step 1 exit 0" .. "step 5 exit 0" and exits 0 (step 1: Ruff 412/413 and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294) |
+| I7 | the Tastemaker entries of section 3 item 8 hold | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/languages/ |
+| I8 | instructions per language crate within +0.2% of build 139 (G1) | see I8 below | prints no BREACH line; every CRATE ryo_<language> line of at least 1% within +0.2% |
+| I9 | allocator calls within +0.5% (G3) | see I9 below | one MALLOC line per project, delta at most +0.5%, no BREACH line |
+| I10 | no test-only or profiling symbol in a default binary (G4, G5) | see I10 below | prints 0 five times |
+| I11 | the provider benches grow linearly from N to 4N | see I11 below | prints the three growth measures for each bench and no FAIL line |
+| I12 | the run profile covers each of the nine crates | see I12 below | writes /tmp/ryo_<L>-profile/by-crate.json for each of the nine and prints no FAIL line |
+| I13 | every per-crate measure names each crate | see I13 below | prints nothing |
+
+```bash
+# I1: every test of the nine, with fixtures.
+for L in css go html json markdown python rust toml typescript; do
+  cargo test -p idiomatic-sh-ryo-$L --features fixtures || echo "FAIL $L"
+done
+# I2: the allocation test alone.
+for L in css go html json markdown python rust toml typescript; do
+  cargo test -p idiomatic-sh-ryo-$L --test allocation || echo "FAIL $L"
+done
+# I3: the provider benches compile.
+for L in css go html json markdown python rust toml typescript; do
+  cargo bench -p idiomatic-sh-ryo-$L --bench provider --no-run || echo "FAIL $L"
+done
+# I4: each crate's direct Ryo dependencies.
+for L in css go html json markdown python rust toml typescript; do
+  cargo tree -p idiomatic-sh-ryo-$L --edges normal --depth 1 --prefix none | grep '^idiomatic-sh-ryo' | sort -u
+done
+# I5: the engine names neither relation.
+git grep -n -E 'IndentRegion|\bMention\b' -- crates/ryo/crates/domain crates/ryo/crates/outbound/idiomatic-sh-ryo-language/src
+# I8: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $TAG || echo "BREACH $p"
+done
+# I9: allocator calls per workload.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py $TAG $p || echo "BREACH $p"
+done
+# I10: no test-only or profiling symbol in the five default binaries.
+for i in tm vec vec_ts vec_rust ryo; do
+  nm --defined-only "$IMAGES/$i" | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'
+done
+# I11: the provider benches at N and 4N.
+for L in css go html json markdown python rust toml typescript; do
+  cargo bench -p idiomatic-sh-ryo-$L --bench provider -- --sample-count 3 || echo "FAIL $L"
+done
+# I12: the run profile of each crate.
+for L in css go html json markdown python rust toml typescript; do
+  benchmark-collector profile crate:ryo_$L --by-crate --observers all --out /tmp/ryo_$L-profile || echo "FAIL $L"
+done
+# I13: every per-crate measure names the crate.
+for L in css go html json markdown python rust toml typescript; do
+  python3 $C/checks/profiling.py outputs /tmp/ryo_$L-profile --crate ryo_$L
+done
+```
 
 ## 6. If the work order is wrong
 

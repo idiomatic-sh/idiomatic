@@ -624,56 +624,60 @@ C = the contracts folder (`$SHEETS`).
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the generated stubs, BUILD.md step 3; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_relations \
-         /tmp/ryo_relations.api
-         prints nothing
-      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP
-      cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast
-         every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's
-         `todo!()`, and build-notes.md lists it by name as STUB-GAP
-      tail -n +3 $SHEETS/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read \
-         n; do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"; done
-         prints nothing
-      cargo clippy -p idiomatic-sh-ryo-relations --all-targets --features fixtures -- -D warnings   passes
-      ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations | grep -c '\.rs$'
-         prints 79 (78 item module files + interface.rs)
-      git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE|fn \
-         (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' -- \
-         crates/ryo/crates/domain/idiomatic-sh-ryo-relations
-         prints nothing
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         domain/relations
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; they need real dependencies, the tree-built tm or images):
-      cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures
-         passes (79 item rows, the service rows, tests/ui, tests/allocations.rs)
-      cargo test --doc -p idiomatic-sh-ryo-relations   passes
-      cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1
-         lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only
-      (cd crates/ryo && tm check)   with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-relations
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $(git rev-parse HEAD) || echo \
-         "BREACH $p"; done
-         prints no BREACH line (the script exits 1 when `ryo_relations`, any crate of at least 1% of build 139's
-         total, or the total is past +0.2%; below that floor `ryo_relations` is judged inside the total; run after
-         gate-nocopy.md G1 step 1 has traced HEAD)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $(git rev-parse HEAD) $p || \
-         echo "BREACH $p"; done
-         prints MALLOC delta no more than +0.5% on each and no BREACH line
-      cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile
-         exits 0 and writes /tmp/ryo_relations-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_relations-profile --crate ryo_relations
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing |
+| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | every doctest that reaches no stub body passes | `cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast` | none ignored; each failing doctest panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B5 | every tests.tsv test exists by name | see B5 below | prints nothing |
+| B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-relations --all-targets --features fixtures -- -D warnings` | exits 0 with no warning |
+| B7 | all 78 items are present | `ls crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations \| grep -c '\.rs$'` | prints 79 (78 item module files + interface.rs) |
+| B8 | no layout word, no `EXTENT`/`SIZE` const, no replaced `Option` function | see B8 below | prints nothing |
+| B9 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/relations` | prints nothing |
+
+```bash
+# B2: list the built crate's public items and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-relations -sss > /tmp/ryo_relations.api && \
+  python3 $C/checks/listing-diff.py ryo_relations /tmp/ryo_relations.api
+# B5: every test name in tests.tsv appears in the crate.
+tail -n +3 $C/domain/relations/tests.tsv | cut -f3 | sed 's/^[a-z_]*: //' | grep -v ' (' | while read n; do
+  grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-relations || echo "MISSING $n"
+done
+# B8: none of the removed layout words, consts or Option-answering functions is back.
+git grep -n -E 'pub struct (Bits|FactColumn|ColumnsView|Words)\b|const EXTENT|const SIZE' \
+  -e 'fn (node_extent|relation_size|term_text|unknown_reason|optional_capability)\b' \
+  -- crates/ryo/crates/domain/idiomatic-sh-ryo-relations
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every tests.tsv row passes against the real crates | `cargo nextest run -p idiomatic-sh-ryo-relations --features fixtures` | passes: 79 item rows, the service rows, tests/ui, tests/allocations.rs |
+| I2 | the doctests pass | `cargo test --doc -p idiomatic-sh-ryo-relations` | passes |
+| I3 | the crate imports only table, tree and strum | `cargo tree -p idiomatic-sh-ryo-relations -e normal --depth 1` | lists idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, strum only |
+| I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-relations |
+| I5 | instructions within +0.2% of build 139 (G1) | see I5 below | no BREACH line (the script exits 1 when `ryo_relations`, any crate of at least 1% of build 139's total, or the total is past +0.2%; below that floor `ryo_relations` is judged inside the total) |
+| I6 | allocator calls within +0.5% of build 139 (G3) | see I6 below | MALLOC delta no more than +0.5% on each and no BREACH line |
+| I7 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-relations --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I8 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_relations --by-crate --observers all --out /tmp/ryo_relations-profile` | exits 0 and writes /tmp/ryo_relations-profile/by-crate.json |
+| I9 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_relations-profile --crate ryo_relations` | prints nothing |
+
+```bash
+# I5: instruction counts by crate on each gate workload, compared with build 139
+# (run after gate-nocopy.md G1 step 1 has traced HEAD).
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $(git rev-parse HEAD) || echo "BREACH $p"
+done
+# I6: allocator calls on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py $(git rev-parse HEAD) $p || echo "BREACH $p"
+done
+```
 
 ## 6. If the work order is wrong
 

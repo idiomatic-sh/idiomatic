@@ -316,17 +316,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
          with InstrumentsOff; the warm cells (P5) hold.
    MAY IMPORT: language (idiomatic-sh-ryo-language), measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure
       with features ["fixtures"] (RecordingInstruments, CountingAllocator)
-   DONE WHEN: (INTEGRATOR, bead .26, once benchmarks (.25) has joined; repeated in section 5)
-      cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3
-         exits 0 and prints the three growth
-         measures for each bench
-      benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile
-         exits 0 and
-         writes /tmp/ryo_corpus-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         outbound/corpus &&
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo_corpus-profile --crate ryo_corpus   prints nothing
+   DONE WHEN: B5, I10, I11, I12 (section 5)
 
 7. HOLD THE PERFORMANCE
 
@@ -505,53 +495,59 @@ line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` 
 ## 5. Done when
 
 9. DONE WHEN:
-   BUILDER (in your worktree, against the stubs; these and only these finish the bead):
-      RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-corpus --all-targets --all-features --offline
-         exits 0 with no warning
-      cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && python3 \
-         /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/listing-diff.py ryo_corpus \
-         /tmp/ryo_corpus.api
-         prints nothing (rustdoc JSON of the crate may stand in for the text)
-      cargo test -p idiomatic-sh-ryo-corpus --features fixtures --no-fail-fast
-         every test that reaches no stub body passes, none ignored; each that panics at a stub's `todo!()` is listed by
-         name as STUB-GAP in build-notes.md
-      git grep -n -E 'globset' -- 'crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml'
-         prints nothing (the one path-glob implementation is lint's)
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static \
-         outbound/corpus
-         prints nothing
-   INTEGRATOR (bead .26 runs these when the crate joins; not yours):
-      cargo test -p idiomatic-sh-ryo-corpus --features fixtures
-         exits 0: the 27 in-crate test rows of tests.tsv pass by name, none ignored
-      cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run   exits 0
-      cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 | grep 'idiomatic-sh-ryo'
-         prints itself, idiomatic-sh-ryo-language and idiomatic-sh-ryo-measure only
-      git grep -n -E 'std::fs::(read|metadata|File::open)' -- crates/ryo/crates/application crates/ryo/crates/inbound
-         prints nothing (one place reads the disk)
-      for arm in b139:/workspaces/ryo-reference-images/2a207464c new:$NEW_IMAGES; do eval "$(bash \
-         /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/tip-pack.sh 2a207464c)"; ONE_PATH_IMAGES=${arm#*:} \
-         strace -f -c -e trace=%stat,statx,newfstatat,fstat -o /tmp/ryo_corpus.stat.${arm%%:*} python3 -IB \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price.py gate ryo-corpus-stat-${arm%%:*} fastapi \
-         hono ripgrep; done   both runs exit 0 (findings equal), and the `total` calls of /tmp/ryo_corpus.stat.new are \
-         at or below those of /tmp/ryo_corpus.stat.b139
-      tm check crates/ryo   passes crate-corpus, nu-hex-corpus and the allowlist with no new violation
-      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py $TAG; done
-         prints the ryo_corpus:: row within +0.2% of build 139 on each (a crate under 1% of the total is judged inside
-         the total; G1)
-      for p in fastapi dagster hono ripgrep root; do python3 \
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-malloc-calls.py $TAG $p; done
-         exits 0 on each (allocator calls no more than +0.5%, G3)
-      nm --defined-only $NEW_IMAGES/tm $NEW_IMAGES/vec $NEW_IMAGES/vec_ts $NEW_IMAGES/vec_rust | grep -cE \
-         'CorpusFake|Crossings|CountingStore|CountingAllocator'
-         prints 0 (G4)
-      cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3
-         exits 0 and prints the three growth measures for each bench
-      benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile
-         exits 0 and writes /tmp/ryo_corpus-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs \
-         /tmp/ryo_corpus-profile --crate ryo_corpus
-         prints nothing
+
+### Builder checks (in your worktree, against the stubs; these finish the bead)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-corpus --all-targets --all-features --offline` | exits 0 with no warning |
+| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-corpus --features fixtures --no-fail-fast` | none ignored; each that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B4 | the crate does not depend on globset (the one path-glob implementation is lint's) | `git grep -n -E 'globset' -- 'crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml'` | prints nothing |
+| B5 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/corpus` | prints nothing |
+
+```bash
+# B2: list the built crate's public items (with the test-only fixtures feature) and compare them with api.txt.
+cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_corpus.api && \
+  python3 $C/checks/listing-diff.py ryo_corpus /tmp/ryo_corpus.api
+```
+
+### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
+
+| ID | Proves | Command | Passes when |
+|---|---|---|---|
+| I1 | every in-crate tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo-corpus --features fixtures` | exits 0: the 27 in-crate test rows pass by name, none ignored |
+| I2 | the bench builds | `cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run` | exits 0 |
+| I3 | the crate depends on language and measure only | `cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 \| grep 'idiomatic-sh-ryo'` | prints itself, idiomatic-sh-ryo-language and idiomatic-sh-ryo-measure only |
+| I4 | one place reads the disk | `git grep -n -E 'std::fs::(read\|metadata\|File::open)' -- crates/ryo/crates/application crates/ryo/crates/inbound` | prints nothing |
+| I5 | stat-family syscalls at or below build 139's (perf row 51) | see I5 below | both runs exit 0 (findings equal), and the `total` calls of /tmp/ryo_corpus.stat.new are at or below those of /tmp/ryo_corpus.stat.b139 |
+| I6 | the Tastemaker entries hold | `tm check crates/ryo` | passes crate-corpus, nu-hex-corpus and the allowlist with no new violation |
+| I7 | instructions in `ryo_corpus` within +0.2% of build 139 (G1) | see I7 below | the ryo_corpus:: row within +0.2% on each (a crate under 1% of the total is judged inside the total) |
+| I8 | allocator calls within +0.5% (G3) | see I8 below | exits 0 on each |
+| I9 | no test-only symbol in a default image (G4) | see I9 below | prints 0 |
+| I10 | the bench grows linearly from N to 4N | `cargo bench -p idiomatic-sh-ryo-corpus --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I11 | the run profile covers the crate | `benchmark-collector profile crate:ryo_corpus --by-crate --observers all --out /tmp/ryo_corpus-profile` | exits 0 and writes /tmp/ryo_corpus-profile/by-crate.json |
+| I12 | every per-crate measure names the crate | `python3 $C/checks/profiling.py outputs /tmp/ryo_corpus-profile --crate ryo_corpus` | prints nothing |
+
+```bash
+# I5: stat-family syscalls of the fastapi, hono and ripgrep linter runs, build 139's images against the new ones.
+for arm in b139:/workspaces/ryo-reference-images/2a207464c new:$NEW_IMAGES; do
+  eval "$(bash $G/tip-pack.sh 2a207464c)"
+  ONE_PATH_IMAGES=${arm#*:} strace -f -c -e trace=%stat,statx,newfstatat,fstat -o /tmp/ryo_corpus.stat.${arm%%:*} \
+    python3 -IB $S/price.py gate ryo-corpus-stat-${arm%%:*} fastapi hono ripgrep
+done
+# I7: instruction counts by crate on each gate workload, compared with build 139.
+for p in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $TAG
+done
+# I8: allocator calls per workload.
+for p in fastapi dagster hono ripgrep root; do
+  python3 $S/price-malloc-calls.py $TAG $p
+done
+# I9: no fake or counting symbol in the four default images.
+nm --defined-only $NEW_IMAGES/tm $NEW_IMAGES/vec $NEW_IMAGES/vec_ts $NEW_IMAGES/vec_rust | \
+  grep -cE 'CorpusFake|Crossings|CountingStore|CountingAllocator'
+```
 
 ## 6. If the work order is wrong
 
