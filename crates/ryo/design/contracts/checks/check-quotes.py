@@ -14,7 +14,7 @@ def lines(rev, path):
     return cache[key]
 norm = lambda s: re.sub(r"\s+", " ", s.strip().strip("`").strip())
 for dirpath, _, files in os.walk(ROOT):
-    if "/inputs" in dirpath or "/briefs" in dirpath: continue
+    if "/inputs" in dirpath: continue
     for name in files:
         if name not in ("sheet.md", "api.txt"): continue
         f = os.path.join(dirpath, name)

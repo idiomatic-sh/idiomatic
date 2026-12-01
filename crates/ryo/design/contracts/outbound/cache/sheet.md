@@ -385,7 +385,7 @@ The listing is `api.txt` beside this sheet: 64 public lines (14 USE CASES: `Cach
 api.txt's COUNT) ; before PROFILING and PICKS: 34 public items, 40 lines (ADV: + the `Box` forwarding impl; +
 `ScopeLookup` and `RecordTruncated`, no `Option` in any public line). This part explains each changed or new line.
 
-**The claim it starts from** (PLAN.md Appendix A 3.13): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
+**The claim it starts from** (the plan's first draft): `CachePort { keeps, answers(&AnswerKey) -> Option<KeptAnswers>,
 keep(AnswerKey, &KeptAnswers) }`with `AnswerKey { Request(Key), File(Key) }`, keyed "from the corpus's file identity,
 the rule text and the build". Checked against the code: (1) the small store's code exists (K), contrary to the
 appendix's "NOT FOUND"; (2) K reads the whole store once and writes it once per lint call, and so did main
@@ -473,7 +473,7 @@ I/O of its own and no corpus call lists a tree. The draft drops the walk: lint r
 corpus's `observed` reports (`CorpusPort::observed`, "for the kept store's proof") with its state, and a scope hits
 only while each re-observes the same (`observe_entry`), as K's `dependencies` do for files read. That is cheaper than
 K's walk on every rerun. If the project read ever enumerates a directory (a new sibling must miss), corpus needs a call
-that proves a directory's population; listed under "Needs other sheets" in adversarial-review.md. The corpus draft
+that proves a directory's population; listed under "Needs other sheets" in the adversarial review. The corpus draft
 says the stamp's hashing "stays with outbound/cache" (its NO LONGER PUBLIC line for the tip's `Stamp`): the draft has no
 stamp shortcut (K reads and hashes every listed file on every run: fastapi warm 23 ms). If one is wanted, it is a record
 lint keeps in `whole` (path and stamp to the last digest), with the stamp deciding only whether to hash again
@@ -494,7 +494,7 @@ K's `text`, `slot`, `unreadable` and `rule` helpers are lint's; text is `bytes` 
 adapter's). `CacheLocation { directory, build }` is main's `Store` renamed. The SDK edge maps its unchanged public
 switch: `Cache::None` -> `discard()`, `Cache::At(dir)` -> `file(..)`; the edge also adds the directory to the corpus's
 skipped directories (main `cli/src/resources.rs:59-68`; the tip's `walk.rs:32`). ADV: lint is generic over
-`Ca: CachePort` (lint api.txt:39, not Appendix A 3.16's `Arc<dyn CachePort>`); the SDK hands it `Box<dyn CachePort>`
+`Ca: CachePort` (lint api.txt:39, not the plan's first draft's `Arc<dyn CachePort>`); the SDK hands it `Box<dyn CachePort>`
 through the forwarding impl (5a), because its `Cache` switch picks the adapter at run time. It is crossed once per lint
 call, so `dyn` costs nothing measurable here. `query run` keeps nothing: it composes `discard()`, not `memory()`. lint
 holds `Arc<dyn CachePort>`; the SDK composes `file(location)` (`sdk_cache` in checks/dataflow_paths.py) and the command
@@ -547,7 +547,7 @@ program is prepared. Crossed once per lint call (read, keep); scope and file loo
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-cache`, `nu-hex-cache`, `idiomatic-rust`;
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-cache`, `nu-hex-cache`, `idiomatic-rust`;
 tm-entries.md):
 rows V12, V67 (cache's part) and V85 FIXED.
 
@@ -663,7 +663,7 @@ blocks: no home under the draft).
 | the `tm` image and Tastemaker's check | `ryo::linter::Cache::At(...join(RYO_STORE))`, `None` on a dry run (`tastemaker/.../adapters/ryo/schemas.rs:533-535`); `TM_CHECK_SESSION=retained` uses the whole-session store (bead) | unchanged for `At`; the `retained` mode has nothing to open if decision 1 is taken |
 | the benchmark crate's local engine adapter | `WorkerState::Retained(path)` -> `Cache::At(path.clone())` (`benchmark/.../local/adapter.rs:190-192`) | unchanged |
 | main's adapter bench `core/benches/performance/lint_store` | the three factories | **restore**, over `file`, `memory`, `discard`: `read` and `keep` of a store of N scopes and M file records |
-| the retention matrix `crates/ryo/benchmarks/retention/edit_matrix.py` | reads `.ryo_cache/findings.postcard` (stale on the tip and on K) | point it at the file `file()` writes; until then it measures nothing of the cache; the file it must read is `.ryo_cache/findings.bin` (the file adapter's `FILE`, constants.rs from `kept.rs:25-29`); the script is benchmarks' (its moves.tsv row, path-only today), listed for the reconcile pass in review.md |
+| the retention matrix `crates/ryo/benchmarks/retention/edit_matrix.py` | reads `.ryo_cache/findings.postcard` (stale on the tip and on K) | point it at the file `file()` writes; until then it measures nothing of the cache; the file it must read is `.ryo_cache/findings.bin` (the file adapter's `FILE`, constants.rs from `kept.rs:25-29`); the script is benchmarks' (its moves.tsv row, path-only today), listed for the reconcile pass in the contract review |
 | Tastemaker `benchmarks/project/store_matrix.py` | a "closed-contribution" row of the kept store (project sheet) | changes meaning: no carried rows are kept |
 | Ruff, Oxlint, Clippy parity suites | `Cache::None` | unchanged |
 
@@ -682,7 +682,7 @@ directory, so the store cell measures this crate's file. K's `files_evaluated` c
 
 IMPORTS: measure
 IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
-(profiling-beads/; PATTERN.md section 9)
+(each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per request
 
 - Imports: `measure` alone (the injected kit; J3: was "no Ryo crate", stale since the IMPORTS line above) (the draft
@@ -744,8 +744,8 @@ CROSSED: per request
    the size bar holds and the port stays small. **My pick: confirm.** Made (owner: make it now): confirmed; no
    contribution is kept. Measured at the gate: one edit on Django no worse than build 139's own 2,469 ms CPU beyond its
    noise floor (gate-outcome.md;
-   stub-compile.md; the stage-3 bar is 177 ms; K measured 475 ms, so the cross-file phase must close that gap, a check
-   on project, not a choice here).
+   checks/stub-workspace.py; the stage-3 bar is 177 ms; K measured 475 ms, so the cross-file phase must close that gap,
+   a check on project, not a choice here).
 
 6. **The warm and one-edit cells are measured at the gate.** Example: the warm and one-edit cells of the bar table, run
    on ba657e79b (K)
@@ -754,9 +754,10 @@ CROSSED: per request
    build 139 or better, and 5b' is unmeasured; the project sheet's decision 3 depends on the same figure. What we get:
    this sheet and the project sheet agreed on figures.
    Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469
-   ms CPU, one worker, window-warm.py, stub-compile.md) beyond their measured noise floor, build 139 re-measured in the
-   same window (gate-outcome.md), with 5b'; a check, not a choice (the stage-3 bars 32 ms and 177 ms are not the gate).
-7. **Tests of the dropped whole-session store (UNKNOWNS.md U11-03).** Example: ten dropped rows (`stored.rs` 3,
+   ms CPU, one worker, window-warm.py, checks/stub-workspace.py) beyond their measured noise floor, build 139
+   re-measured in the same window (gate-outcome.md), with 5b'; a check, not a choice (the stage-3 bars 32 ms and 177 ms
+   are not the gate).
+7. **Tests of the dropped whole-session store.** Example: ten dropped rows (`stored.rs` 3,
    `request_answers.rs` 2, `observations` 2, `validated_frontiers` 2, `stores` 1) rest on "Accept all picks for now is
    good"
    applied to decisions 14.1 (drop the whole-session store) and 14.4 (the store holds findings only). **Recommend:
@@ -857,7 +858,7 @@ What the other crates' sheets need from this one, as it stands in api.txt:
 
 ## Profiling
 
-The spec is profiling-beads/14-cache.md; PATTERN.md section 9. Takes the measuring adapter: `factory::discard`,
+The spec is spec.md section 9; PATTERN.md section 9. Takes the measuring adapter: `factory::discard`,
 `factory::file`, `factory::memory` (api.txt). Points: one `CachePoint` enum on the listing with
 `From<CachePoint> for PointName` (no `cache.keeps` point: `keeps` is removed, F4):
 

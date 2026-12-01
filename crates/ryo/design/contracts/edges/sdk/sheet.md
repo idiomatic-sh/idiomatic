@@ -230,7 +230,7 @@ text 1, given and text files 2, keeps nothing 1, placed file 1, shared linter 1,
 The listing is `api.txt`: 117 public lines above NO LONGER PUBLIC, all USE CASES: 94 re-exports and 23 of the SDK's own
 (`Linter` with `new`, `instrumented`, `lint` and a hand-written `Debug`; `WorkerPool` with `From<Workers>` and `over`;
 `Workers`; `cache::{off, at}`; `report::{off, check_session_line}`; `query::{run, validate}`; `RunError` and its 7
-variants). 0 PORTS, 0 FACTORIES: an edge declares no port and is no factory. Appendix A 3.19 (`PLAN.md:1458-1473`) is
+variants). 0 PORTS, 0 FACTORIES: an edge declares no port and is no factory. The plan's first draft is
 the claim: the SDK "becomes thin". This part says what the SDK still defines, what it re-exports from whom, and how
 `Linter` holds the composed use case.
 
@@ -238,7 +238,7 @@ the claim: the SDK "becomes thin". This part says what the SDK still defines, wh
 
 `Linter::new` and `Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>` keep the owner's two
 calls. `new(Languages, WorkerPool, C: KeptRunPort)` takes the caller's kept-run adapter in place of build 139's `Cache`
-enum (flags-audit F5); `instrumented(.., C, K: Instruments, R: SessionReportPort)` is `new` with the caller's kit and
+enum (spec.md section 9); `instrumented(.., C, K: Instruments, R: SessionReportPort)` is `new` with the caller's kit and
 session report (the metered images; `new` passes `InstrumentsOff` and `report::off()`). `Linter` holds one private
 field, `Box<dyn ryo_lint::LintUseCase>`, built in `new` (5r) and crossed once per `lint` call; `lint` is
 `self.0.lint(requests)` and nothing after it. Every handle the composition hands down is crossed once per call, per
@@ -317,7 +317,7 @@ SDK's public items.
 
 ### 5f. Features
 
-None. `bench-hooks` goes (flags-audit F1: the session report is an adapter passed to `instrumented`); `fixtures` goes
+None. `bench-hooks` goes (spec.md section 9: the session report is an adapter passed to `instrumented`); `fixtures` goes
 (F16: its users were the SDK's own tests, `ryo::cases`, the conformance kit, which moves to outbound/language, and
 core/values fixtures that leave with those crates).
 
@@ -353,7 +353,7 @@ duplicate paths (`query::{Cell, Slot}`, the observation types under `query`); `r
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-sdk`, the `sdk` spec with its regenerated
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-sdk`, the `sdk` spec with its regenerated
 `reexports`, `idiomatic-rust`; tm-entries.md): rows V69 and V88 FIXED, and the six `RunError` lines the owner's rule
 adds.
 
@@ -540,7 +540,7 @@ accepted as pick 10), so Tastemaker's `hollow-artifacts` has no file of only imp
 
 **Manifest (moves row 3).** `[dependencies]`: the 18 Ryo crates of section 9 and `thiserror`; no `[features]` (F1, F16);
 `[dev-dependencies]`: `tempfile`, `idiomatic-sh-ryo-toml` (the carried integration tests' language; an edge's tests may
-link a language, leaks.md allow-list entry 9), `idiomatic-sh-ryo-lint` with `fixtures` (the lint contract, tests.tsv),
+link a language, checks/leaks.py), `idiomatic-sh-ryo-lint` with `fixtures` (the lint contract, tests.tsv),
 `idiomatic-sh-ryo-scheduler` with `fixtures` (its `CountingSchedulerFake` for the `WorkerPool::over` test),
 `idiomatic-sh-ryo-measure` with `fixtures` (`RecordingInstruments`: the active-workers test counts
 `store.factory.worker`, and `sdk_enters_every_point`), `divan` (the PROFILE bench); `[[bench]] name = "performance",
@@ -556,7 +556,7 @@ run, validate}`; renamed: `ryo::languages::Language` -> `ryo::languages::Languag
 `ryo::query::ValidateError::Invalid` -> `ryo::query::ValidateError::Refused`, `ryo::linter::Cache` ->
 `ryo::linter::cache::{off, at}`; gone: `ryo::languages::ReadItem` (outbound/language's),
 `ryo::operator::{DescribeRequest, describe, list}`, `ryo::relation::{DescribeRequest, describe, list}` ("crate? delete
-both."). The entry is shared (tm-entries.md), so the edit is listed in review.md, "Needs other crates".
+both."). The entry is shared (tm-entries.md), so the edit is listed in the contract review, "Needs other crates".
 
 **The rule tests.tsv's Tastemaker row relies on (E4), drafted.** `the-sdk-picks-nothing-below` 0.1.0, a product rule
 beside `env-beside-struct` (tm-assets/tastemaker/rules): intent: the edge keeps no process-global state and picks no
@@ -622,7 +622,7 @@ caller's kit in `Linter::instrumented` for the metered images.
 
 CROSSED: per request
 
-- Imports: an edge imports inbound and "the factories of the crates they compose" (Appendix A section 2). Every Ryo
+- Imports: an edge imports inbound and "the factories of the crates they compose" (the plan's first draft). Every Ryo
   crate above is either inbound or composed here; `table` and `relations` are named only through re-exports. Outside
   Ryo: thiserror (`RunError`) only; globset, blake3, rustc-hash
   and tracing leave with the code that used them (to corpus, cache, lint and lint). Not `ryo_symbols`, not the
@@ -701,8 +701,8 @@ CROSSED: per request
    `ryo_relations` (whose `host_cell_kind` already answers `CellKind`), never back to SDK copies.**
    Accepted (owner: accept all picks for now): the eight table names stay in `table`; never SDK copies.
 
-7. **The edges row: may an edge re-export the lower types its inbound requests and reports name?** Example: PLAN
-   Appendix A section 2 allows an edge "inbound, plus the factories of the crates they compose", yet `ryo::linter`
+7. **The edges row: may an edge re-export the lower types its inbound requests and reports name?** Example: the plan's
+   first draft allows an edge "inbound, plus the factories of the crates they compose", yet `ryo::linter`
    re-exports `ryo_plan::RuleId`, `ryo_table::{CellKind, ColumnName, RowCount}`, twelve ryoql types and, after this
    review, `ryo_corpus::CorpusListing`, `ryo_language::{SourcePath, PrimaryFileRole}` (35+ lines). Why: a user cannot
    build a `LintRequest` without naming them, and a private SDK copy of each is the translation layer the owner removed.
@@ -722,10 +722,10 @@ CROSSED: per request
    PrimaryFileRole}`, beside `ryo::linter::Languages`, whose items they are; one file and one resource fewer; every
    caller already rewrites these paths (`Language` becomes `LanguageConnection`, Tastemaker stays pinned). The cost:
    `ryo::languages::*` paths users write today change. **Pick: fold them into `ryo::linter`.** Until the owner answers,
-   the listing keeps decision 4 as accepted, and D2 stays FAIL for this one file (review.md). Accepted (owner: "sure
-   whatever those look fine"): fold them into `ryo::linter`: the five names are re-exported there beside `Languages`;
-   `src/resources/languages.rs` goes, so `hollow-artifacts` has nothing to refuse; today's `ryo::languages::*` paths
-   change.
+   the listing keeps decision 4 as accepted, and D2 stays FAIL for this one file (the contract review). Accepted (owner:
+   "sure whatever those look fine"): fold them into `ryo::linter`: the five names are re-exported there beside
+   `Languages`; `src/resources/languages.rs` goes, so `hollow-artifacts` has nothing to refuse; today's
+   `ryo::languages::*` paths change.
 9. **Review check A2 for an edge.** Example: A2 reads "each use case is one trait with one method named like it"; the
    SDK's USE CASES are entry functions (`Linter::new`, `Linter::lint`, `query::run`, `query::validate`), as the `sdk`
    spec places them ("one public function per resource and entry"; PATTERN.md section 4) and as the owner set ("i want
@@ -756,7 +756,7 @@ CROSSED: per request
 - Line counts are mechanical (`wc -l` of `git show` output) and the public-item counts follow the method of 5g; a
   different method gives different totals.
 
-## Reconciled with the other crates (reconcile.md)
+## Reconciled with the other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists; the lines above agree with it.
 
@@ -771,7 +771,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   names `ryo_lint::PathGlobsError`, `test-contracts` lists 5r's paths, `the-sdk-picks-nothing-below` is placed.
   check-files.py admits the sdk spec's `resource` template. DECIDED 20.8, 20.9.
 
-## Profiling (profiling-beads/20-sdk.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Composes the kit and opens two private points on the kit `Linter` holds, `sdk.linter.new` and `sdk.linter.lint`
 (`SdkPoint`, `src/domain/wiring/types.rs`); see the work order's PROFILE item.

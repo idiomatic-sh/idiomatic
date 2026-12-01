@@ -238,7 +238,7 @@ The listing is `languages/api.txt` beside this sheet. **Product surface: 15 item
 113 items** behind the `fixtures` feature (main 111, tip 115; 60 of them the per-crate case harness `cases`, unchanged;
 python's walk and grown fixtures 20). Counted by `pub` lines, enum variants not counted.
 
-**The claim it starts from.** Appendix A 3.21: `pub fn linked() -> LanguageConnection` (today `->
+**The claim it starts from.** The plan's first draft: `pub fn linked() -> LanguageConnection` (today `->
 ryo::languages::Language`); `walk()` on python, typescript and rust "stays or goes on the owner's word". Checked: true,
 and it is not all that changes in the nine, because the outbound/language draft removes `ParseUseCase` and moves the
 author surface out of the SDK.
@@ -398,8 +398,9 @@ pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach the nine crates (one `crate-<lang>` and the ryo `language` spec per
-crate, `provider-imports`, `idiomatic-rust`; the new lines are in tm-entries.md): rows V89-V92 in tm-entries.md.
+Every line obeys the rules of tm-entries.md section 5.14 that reach the nine crates (one `crate-<lang>` and the ryo
+`language` spec per crate, `provider-imports`, `idiomatic-rust`; the new lines are in tm-entries.md): rows V89-V92 in
+tm-entries.md.
 
 - **One dependency** (V89): every fixture line names its words through `ryo_language::` (the language crate's re-exports
   of `Relation`, `Column`, `CellKind`, `Count`, `Dictionary`, `FileTree`, `KindSet`, ..), so a language names no other
@@ -510,7 +511,7 @@ language contract, behind `fixtures` (`fixtures::walk`, `expected`, python's `wa
 implements the walk and project use cases privately. Private: each crate's own case harness (`cases`), python's `grown`,
 `walking` and `configuration::select` helpers (its own tests reach them in the crate).
 
-### 5L. Leaks (leaks.md)
+### 5L. Leaks (checks/leaks.py)
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
 dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's
@@ -536,7 +537,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   the declared names, counts and digests unchanged, which needs the kit's `routes_frozen` to digest named relations
   (5r).
 
-### 5r. Needs other crates (review.md)
+### 5r. Needs other crates
 
 For the reconcile pass; nothing here edits them:
 
@@ -616,7 +617,7 @@ no bar cell of their own.
 
 G2: the gate reads no stderr key or tracing event of these crates: at the tip no language crate writes one (`git grep -l
 -E 'Instant::now|cpu_time|RYO_X_|thread_cpu|tracing::' 2a207464c -- crates/ryo/languages` outside tests and benches
-prints nothing, profiling-beads/17-languages.md:121); the gate reads them through the lint images' cells only.
+prints nothing, spec.md section 9); the gate reads them through the lint images' cells only.
 
 ## 9. Checks
 
@@ -627,7 +628,7 @@ CROSSED: per file
 
 - **Imports.** Today the SDK in all nine (tip line 22), and python `relations` optionally against that rule. Drafted:
   the language contract only (owner: "a language crate imports the language contract, not the SDK",
-  engine/STATE.md:11655; Appendix A 2: languages import `outbound/language`, "and through it the catalog's words").
+  engine/STATE.md:11655; the plan's first draft: languages import `outbound/language`, "and through it the catalog's words").
   `ryo_language` re-exports the names a language writes (the catalog's relations, columns, rows and `each_relation!`;
   `Count`, `KindBits`, `CellWord` and the table's traits; the run's `Dictionary`; `Demand` and the render types;
   `ryo_tree::FileTree`, `FileTreeWriter`, `KindSet` and the tree's traits and words): 37 `pub use` lines in the language
@@ -680,9 +681,9 @@ re-pointed at the walk, plus python's and typescript's extra workloads.
 `languages::Annotates`, `CatalogRelation`, `Count`, `FileWords`, `NodeTableBuilder` today, all through the SDK. Options:
 (a) the language crates depend on `language` only and it re-exports the catalog, table, symbols, operators and tree
 names its signatures use; (b) each language depends on `language`, `relations`, `table`, `tree`, `symbols` and
-`operators` directly. Why: (a) is the owner's words and Appendix A; (b) makes five more edges to hold. **My pick:** (a);
-the outbound/language listing has the re-export section (its 4b and its decision 8). Accepted: `ryo_language` re-exports
-the words a language writes.
+`operators` directly. Why: (a) is the owner's words and the plan's first draft; (b) makes five more edges to hold. **My
+pick:** (a); the outbound/language listing has the re-export section (its 4b and its decision 8). Accepted:
+`ryo_language` re-exports the words a language writes.
 
 **5. The 96 comment-only files go with the move** (section 4). Example: `domain/binding_resolution/service.rs` (8 lines,
 a doc comment), named by perf rows 31 and 44 as where a gain lives. Why: they hold no code and mislead (the rule against
@@ -726,13 +727,13 @@ during the move.
   `TreeImpact`, tree api.txt:136-179), which a language may import directly (check-graph: languages may import domain).
 - Closed: `KindSet` is defined on `domain/tree` with the tree it configures; the conformance kit (`Fixtures`,
   `ConfiguredFixture`, `conformance`) has its lines on the language listing.
-- Ledger (review.md section D, "named ... to confirm"): these crate-internal traits are this sheet's, not the sheets the
-  ledger names, fate carried: the four syntax adapters' `Output` writers, markdown's `Tree`, python's `Shape`, rust's
-  `Cell`, rust's `JobSchedulingPort` (the scheduler sheet's decision 5 leaves it in rust); rust's fixture `Run` and
-  `CacheKey` are source text the rust language reads in its tests (section 2), fate "fixture". Needs ledger.tsv: the
-  sheet column of those rows.
-- Same-layer imports: this sheet's only edge is to `language`, which Appendix A 2 allows; the language imports no store
-  (its decision 7).
+- Ledger (the contract review section D, "named ... to confirm"): these crate-internal traits are this sheet's, not the
+  sheets the ledger names, fate carried: the four syntax adapters' `Output` writers, markdown's `Tree`, python's
+  `Shape`, rust's `Cell`, rust's `JobSchedulingPort` (the scheduler sheet's decision 5 leaves it in rust); rust's
+  fixture `Run` and `CacheKey` are source text the rust language reads in its tests (section 2), fate "fixture". Needs
+  ledger.tsv: the sheet column of those rows.
+- Same-layer imports: this sheet's only edge is to `language`, which the plan's first draft allows; the language imports
+  no store (its decision 7).
 - The language spec's "unwritten scaffolds" exclusion (tip line 184): who is held by which placement was read from the
   comment, not from Tastemaker's own resolution. Read: the comment is stale: none of the three placements below it has
   an `exclude` (tip lines 185-187: `provider-imports` and `language` include `languages/{lang}` for every directory),
@@ -751,7 +752,7 @@ during the move.
   `enter_node`, `finished`, `leave_node`, `node_property`, `set_syntax_acceptance`), all on domain/tree's listing; so
   the 14 are the count.
 
-## Reconciled with the other crates (reconcile.md)
+## Reconciled with the other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists; the lines above and the listing (api.txt) carry
 each.
@@ -762,7 +763,7 @@ each.
   `collections/relations/indent_region.rs` and `mention.rs`; this crate's own module files declare each relation with
   their `mod` lines (relations' item 4). tm-entries.md 9b: the nine `crate-<lang>` and `nu-hex-<lang>` entries.
 
-## Profiling (profiling-beads/17-languages.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_json::linked`, `ryo_markdown::linked`,
 `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked` (api.txt). Points: one
@@ -771,7 +772,7 @@ Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_jso
 - none of its own type; each language enters `ryo_language::LanguagePoint` variants in its own walk and project reader:
   python `WalkSyntax`, `WalkModel`, `ProjectManifest`, `ProjectContext`; typescript `WalkRecognize`, `WalkSyntax`; rust
   `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; html, css, markdown, json, toml `WalkSyntax`
-  (profiling-beads/17-languages.md:103-109)
+  (spec.md section 9)
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 

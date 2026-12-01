@@ -272,7 +272,7 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
 
 ### 5g. Domain pattern: concepts, no signature changed
 
-`PATTERN.md` and `domain-interfaces.md` section 2 applied:
+`PATTERN.md` and the domain pattern applied:
 
 - **Every line's path shows its concept and primitive file.** `TreeRead` is `ryo_tree::tree_read::interface::TreeRead`,
   `TreeWrite` `ryo_tree::tree_write::interface::TreeWrite`: each trait is the interface of its own concept, named the
@@ -290,10 +290,10 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
 - **The words are one `types.rs`, the constants one `constants.rs`, both in `tree_read/`.** `TreeWrite` names
   `DiagnosticMetadata`, `EmbeddedText` and `EmbeddedRoot` too, but every word has one home and the reads define most of
   them; `tree_write` imports them from `tree_read`. `KindSet` (the configuration of `structured_writer`) sits there as
-  domain-interfaces.md section 2 places it.
+  the domain pattern places it.
 - **No `errors.rs`**: reads never fail and writes take what the parser gives.
 - **The root re-exports every listed item flat** (the tree's names and `locate/`'s; PATTERN.md section 2, `domain-root`
-  template), so callers keep `ryo_tree::TreeRead`, `ryo_tree::FileTree`, `ryo_tree::KindBits`: domain-interfaces.md
+  template), so callers keep `ryo_tree::TreeRead`, `ryo_tree::FileTree`, `ryo_tree::KindBits`: the domain pattern
   section 0 has no tree row and no caller line changes.
 - **Test support** (not public API): `tree_write/fixtures.rs`, a recording `TreeWrite` (a dozen lines) that pushes each
   call into a list, so a walk's test asserts the calls, not the columns. Reads need no fixture: the real `FileTree`
@@ -350,10 +350,10 @@ No bare primitive, `Option` or `Arc` is in a public line; no signature changed.
 
 - Nothing to type: `KindSet(pub [u64; 4])` is a newtype, the one place a primitive is named.
 - Rows V61 (`TreeRead`/`TreeWrite` as handed-in traits) and V84 (`FileTree`/`FileTreeWriter` inherent calls) of
-  tm-violations.md: resolved by the domain pattern (section 5g; domain-interfaces.md section 9): each trait the
+  tm-entries.md section 5.15: resolved by the domain pattern (section 5g; the domain pattern): each trait the
   interface of its concept, implemented in its `service.rs`; the inherent calls in each value's `value.rs`.
 - tm-entries.md: `domain-tree` names the concepts and `test-only-features` lists `idiomatic-sh-ryo-tree/fixtures`;
-  domain-interfaces.md section 2 has `locate/` and `TreeRead::ordinal_of`.
+  the domain pattern has `locate/` and `TreeRead::ordinal_of`.
 
 **Files.** The concept tree; every file named only by its primitive (PATTERN.md section 2), the module file `<dir>.rs`
 beside each directory holding only `mod` lines:
@@ -489,7 +489,7 @@ confirms the IMPORTS line. Crossing: the `TreeRead` reads per node (per cell), `
   str)` and the `pub u16`/`pub u32` newtypes are the named types themselves.
 - One definition each: `check-types.py` finds every type of this listing defined here only.
 
-**Measuring** (profiling-beads/2-tree.md; PATTERN.md section 9). `LocateService<I>::new(I)` takes the kit: `Locate` is
+**Measuring** (spec.md section 9; PATTERN.md section 9). `LocateService<I>::new(I)` takes the kit: `Locate` is
 crossed per file (`next_file`, and the line-start fill on a file's first `place_of`), so the edges inject it (execute's
 `ScanEnv::Locate`, project's cross-file run) and it places its own points, `tree.locate.next_file` and
 `tree.locate.line_starts` (`TreePoint`). `FileTree` and `FileTreeWriter` take no kit: every `TreeRead` and `TreeWrite`
@@ -533,7 +533,7 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
    (operators decision 5) are here; `Half` is the table's, beside `CellWord` (relations decision 5).
 5. **No bool, no bare integer, no call left out.** Made by the owner: `form_of -> ElementForm`,
    `kind_codes -> &[KindBits]`, `KIND_LIMIT: Count`, and `acceptance_of`, `enter_implied_node` added (section 5f).
-6. **`ElementSets` (UNKNOWNS.md U-OWN-04).** `ElementSets` (each element's children's kinds and fields and its parent's
+6. **`ElementSets`.** `ElementSets` (each element's children's kinds and fields and its parent's
    kind, in one cache line, @2a207464c:crates/ryo/crates/language/src/domain/node_table/types.rs:99-122) is on the tip
    SDK's surface (`pub use ryo::languages::ElementSets`) but no language and no drafted listing uses it. A public SDK
    item is not dropped without the owner's word, and the screen's per-node tests can read it. Accepted (owner: "sure."):

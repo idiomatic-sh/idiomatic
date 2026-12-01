@@ -8,10 +8,10 @@ front end) and `check/` (`Check`, the front checks validate and `query run` call
 no grammar description (`Syntax::grammar` and its types are not built); the crate-private grammar rows stay for
 `grammar-lists-every-parser` and the examples test. Sections below that name `describe`, `Describe` or `Grammar` are the
 record of the code, not the design. The older lowering is deleted; the typed checks are plan's (section 5p,
-design-ryoql-lowering.md). `ObservationBindingName`, `ObservationColumn`, `ObservationName`, `RyoQlQuery`,
+domain/plan/spec.md). `ObservationBindingName`, `ObservationColumn`, `ObservationName`, `RyoQlQuery`,
 `QueryModuleCatalog` and `CatalogContent` are defined here; operator words are read through
-`ryo_operators::OperatorName::named`/`word`, and `ParameterName` is operators'. The changes other sheets need are listed
-in adversarial-review.md.
+`ryo_operators::OperatorName::named`/`word`, and `ParameterName` is operators'. The changes other sheets needed are applied
+on those sheets.
 
 ## 1. Owns
 
@@ -162,7 +162,7 @@ and
   `&& let Some(word) = unknown_word(&plan, kinds)  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:148`,
   with
   `use crate::domain::plan_lowering::service::{lowered, mark_through};  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/keeper.rs:4`.
-  So both validate-report methods need the plan, not only the second (Appendix A 3.5 says only the second).
+  So both validate-report methods need the plan, not only the second (the plan's first draft says only the second).
 - `check` runs only the checks and stops:
   `self.checked(&request).map(|(checked, ..)| checked)  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:176`.
   `checked` builds four things and `check` keeps one:
@@ -269,7 +269,7 @@ Main has had no commit on this crate since the branch point `f4a32acb56`; everyt
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
 The listing is `api.txt` beside this sheet: 43 public items plus 10 trait methods. The starting claim was plan
-Appendix A 3.5 (`ParseUseCase`, `CheckUseCase`, `DescribeUseCase`, `SyntaxPort`, `CatalogPort`, with typecheck and
+The plan's first draft (`ParseUseCase`, `CheckUseCase`, `DescribeUseCase`, `SyntaxPort`, `CatalogPort`, with typecheck and
 typecheck_kinds moving to `inbound/validate`). Checked against the code, three corrections: both validate-report
 methods need the plan, not one (section 3); they cannot go to `inbound/validate`, because the lint path reaches
 validate (`entry.rs:200`) and inbound crates may not import each other, and they cannot stay in ryoql, because ryoql
@@ -278,7 +278,7 @@ the plan's `PackPrograms` (both are lowering inputs), and today it returns no er
 
 ### 5p. Domain pattern
 
-Applied from PATTERN.md, domain-interfaces.md section 6 and design-ryoql-lowering.md (its ryoql half). Every change,
+Applied from PATTERN.md, the domain pattern and domain/plan/spec.md (its ryoql half). Every change,
 with why:
 
 - **Four concepts, one interface each.** `CheckUseCase` -> `check::interface::Check`, `ParseUseCase` ->
@@ -295,7 +295,7 @@ with why:
 - **`CatalogPort`, its adapter `catalog::language()`, `Relations`, `CatalogError`, `CheckError::Catalog` removed.** The
   adapter only ever answered relations' `all()` (5c); `check` reads the catalog through relations' `Catalog` interface,
   which cannot fail, so the failure variant, `RefusedKind::Catalog` and the typecheck failing-catalog row go with it.
-- **The older lowering is deleted** (design-ryoql-lowering.md, decision 1 settled): `Checked` and its two variants
+- **The older lowering is deleted** (domain/plan/spec.md, decision 1 settled): `Checked` and its two variants
   leave; `CheckedQuery` drops `outcome` and gains `source: QuerySourceId` (the root's id: the frame plan's expansion
   places a typed refusal in) and `hosted: Vec<HostedRelation>` (plan's typing reads hosted columns, as the old Builder
   did). `steps` and `headings` are plan's `JudgedQuery`; a typed refusal is plan's `PlanError::Refused(CheckError)`,
@@ -504,10 +504,10 @@ included).
   (`no-sync-in-public-api`): `RuleProgram::Parsed(SharedProgram)` with `SharedProgram::program`, `ParsedModules` with
   `fragments()`, `QuerySourceId` with `text()`.
 - Rows V21 (root re-export of the use-case traits), V37 and V38 (`Check`, `Parse` methods), V74 (where the validations
-  are written) and V82 (inherent calls) of tm-violations.md are PENDING: logic-crate pattern; the listing keeps its
-  shape for them.
+  are written) and V82 (inherent calls) of tm-entries.md section 5.15 are PENDING: logic-crate pattern; the listing
+  keeps its shape for them.
 
-**Files.** The concept tree (domain-interfaces.md section 6; every file named by its primitive):
+**Files.** The concept tree (the domain pattern; every file named by its primitive):
 
 ```text
 crates/domain/idiomatic-sh-ryo-ryoql/src/
@@ -580,8 +580,8 @@ Check). The tip's `inbound/use_cases/{typecheck, describe}`, `outbound/{syntax, 
 observation_inputs) are crate-private sibling concepts, as are the parser's three parts and the grammar's operation
 shapes, and the vocabulary is split by its three tip modules (`program`, `query_syntax`, `query_tokens`), so no moved
 file is over the file-length rule and no public item changes (only the module path of the vocabulary's api.txt lines,
-which listing-diff.py normalises). Rows V21, V37, V38, V67, V74, V82 of tm-violations.md, PENDING above, are resolved by
-this pattern (domain-interfaces.md section 9).
+which listing-diff.py normalises). Rows V21, V37, V38, V67, V74, V82 of tm-entries.md section 5.15, PENDING above, are
+resolved by this pattern (the domain pattern).
 
 **Drafted rule `lint-path-never-checks`.** Intent: the lint path reads RyoQL through `Parse` only, so the front checks
 (`Check`, about 62.5% of a one-file run when fused, perf row 48) never run per lint call (perf row 1). A workspace line
@@ -620,7 +620,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
 
 ### 5r. Review
 
-Every check of REVIEW-CHECKLIST.md, with what changed (the table and the reasons are in review.md):
+Every check of REVIEW-CHECKLIST.md, with what changed:
 
 - **`Syntax` is a port** (A2, A3): ParseService and CheckService need it; SyntaxService is its adapter, a fixture the
   other; no caller outside ryoql calls its methods. USE CASES keeps `Parse` and `Check`, each beside a
@@ -752,7 +752,7 @@ CROSSED: per request
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 
-1. [SETTLED, deleted; design-ryoql-lowering.md, applied in 5p. Its open items A (the computed-column stop) and D
+1. [SETTLED, deleted; domain/plan/spec.md, applied in 5p. Its open items A (the computed-column stop) and D
    (start-up of `typing` on the lint path) are plan's.] **The older lowering: keep it as ryoql's private typed checks,
    or delete it.** Example: `check` gets its outcome
    from `lower_with_observations` (use case line 120): 18 modules, 5,625 lines, its own step type `PlanStep`/
@@ -778,7 +778,7 @@ CROSSED: per request
    45 frozen `query run` answers; it goes in that landing, on your word, not before. If you rule
    "no half-way state" here as in B4: the spans bead becomes part of this build, `Checked::Lowered` loses `headings`
    and `steps` (both plan's), and `check` answers `CheckedQuery` or a `CheckError`.**
-2. [SETTLED, plan's (domain-interfaces.md section 7); `locate` stays as `Check::locate`.] **Where the validate report
+2. [SETTLED, plan's (the domain pattern); `locate` stays as `Check::locate`.] **Where the validate report
    and the kind check go.** Example: `typecheck` and `typecheck_kinds` lower through the
    running plan (use case lines 136, 143) and run `unknown_word` over the `FinishPlan` (line 148); `names_kind`
    compares with glob, prefix, suffix and regex through `ryo_matching`. Why: in ryoql they make a cycle with plan;
@@ -832,12 +832,13 @@ CROSSED: per request
    (`program`, `query_syntax`, `query_tokens`) re-exported flat; no file over the length rule, no public item changed.
 7. **A2 (one method per use case) for a domain interface**. Example: `Parse` has `modules` and `rules` (as the executor
    does it, adv B2), `Check` has `check`, `check_parsed` (decision 4, accepted) and `locate`. Why: the checklist's A2
-   says one method; Tastemaker's `use-case-methods` admits several beside a `fixtures/contract.rs`, and tm-violations
-   V34 says it does not reach a domain crate. What we get: the shapes the code and decision 4 already have. **Recommend:
-   keep both, each with its `fixtures/contract.rs` (Parse's drafted, Check's added in this review), and read A2 for
-   domain crates as use-case-methods reads it.** Accepted (owner: "sure whatever those look fine"): `Parse` keeps two
-   methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`);
-   checklist A2 now reads several methods per use case, one trait per concept for a domain crate.
+   says one method; Tastemaker's `use-case-methods` admits several beside a `fixtures/contract.rs`, and tm-entries.md
+   section 5.15 V34 says it does not reach a domain crate. What we get: the shapes the code and decision 4 already have.
+   **Recommend: keep both, each with its `fixtures/contract.rs` (Parse's drafted, Check's added in this review), and
+   read A2 for domain crates as use-case-methods reads it.** Accepted (owner: "sure whatever those look fine"): `Parse`
+   keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`,
+   `check/fixtures/contract.rs`); checklist A2 now reads several methods per use case, one trait per concept for a
+   domain crate.
 
 ## 11. Not checked
 
@@ -884,7 +885,7 @@ CROSSED: per request
   `written(&QueryBundle, StepId) -> Option<WrittenStatement>`
   (`@f0219b3b3:crates/ryo/crates/execution/src/outbound/query_language/interface.rs:57` to :61), where a step was
   written, asked only by the work-allowance warning (core `file_analysis/noticing/service.rs:40`); build 139 has no
-  `WrittenStatement`. Its fate is that warning's, U-OWN-05.
+  `WrittenStatement`. Its fate is that warning's (application/execute decision 10).
 - The Tastemaker benchmark project and the per-language benches, searched for ryoql names: no file under
   `crates/tastemaker` or the languages' `benches`/`benchmarks` names `ryo_query_language` at 2a207464c.
 
@@ -897,13 +898,13 @@ CROSSED: per request
   with today's `module {id}: {error}`; then `FragmentText` leaves this listing; `ParameterName` imported, not
   defined), plan and validate (who refuses a query with observations whose `outcome` is `Deferred`; `judge` reads
   `CheckedQuery.parameters`), relations (`Span` for `RefusedQuery.span`), operators (`ParameterName`), lint and the SDK
-  (the catalog through `RyoQlQuery::modules`). Details in adversarial-review.md.
+  (the catalog through `RyoQlQuery::modules`), each applied on that sheet.
 - Whether programs' load spans one request or one round of the Tastemaker check (row 17) is programs'; the split
   `modules`/`rules` keeps row 8 either way.
 - Whether `PreparedProgram::shape(emit node)` gives exactly the headings `Checked::Lowered.headings` gives today (column
   names and order for every Ruff, Oxlint and Clippy rule) is not checked; decision 1 (a) assumes it.
 
-## Reconciled with other crates (reconcile.md)
+## Reconciled with other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this
 section holds.
@@ -913,7 +914,7 @@ section holds.
   `lint-path-never-checks` is placed (tm-entries.md 9d). The DONE WHEN oracle line is plan's command (plan's item 6).
   DECIDED 6.6 and 6.7.
 
-## Profiling (profiling-beads/6-ryoql.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `SyntaxService::new`, `ParseService::new`, `CheckService::new` (api.txt). Points: one
 `<Crate>Point` enum on the listing with `From<..> for PointName`:

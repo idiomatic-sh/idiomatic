@@ -471,7 +471,7 @@ has no bound on the struct. Only the eight crate-private front concepts are buil
 |---|---|
 | none in this code (no `env::var`, no feature but `fixtures` in query_language, the executor's lowering or its query module) | nothing to replace; the parser is swappable behind `Syntax` |
 
-The only cargo feature is the test-only `fixtures` (flags-audit F15; listed in `test-only-features`).
+The only cargo feature is the test-only `fixtures` (F15; listed in `test-only-features`).
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -498,7 +498,7 @@ while parsing (`OperatorCatalog::find`; per token). Both are measured out of pro
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | the older lowering (18 modules, 5,625 lines) | deleted, as design-ryoql-lowering.md applies it; its texts move to plan's `typing/errors.rs`; its computed-column stop and start-up items are plan's | Settled | one lowering, plan's |
+| 1 | the older lowering (18 modules, 5,625 lines) | deleted, as domain/plan/spec.md applies it; its texts move to plan's `typing/errors.rs`; its computed-column stop and start-up items are plan's | Settled | one lowering, plan's |
 | 2 | where the validate report and the kind check go | plan's; `locate` stays here as `Check::locate` | Settled | in ryoql they make a cycle with plan; in validate the lint path would import another inbound crate |
 | 3 | parsing as its own step | `Parse` is a concept of its own: modules once per catalog, rules once per load | Settled | the lint path needs parsing without the checks; only edges call factories |
 | 4 | `read_root` and "modules already parsed" | both kept, as two calls: `check(QueryRequest)` parses the query's modules, `check_parsed(QueryRequest, &ParsedModules)` reads only the root; `QueryRequest` has no `modules` field | Accepted | a designed contract is not dropped for having no caller; it is the room to stop re-parsing 410 rule texts at start-up (64 ms); no optional field |

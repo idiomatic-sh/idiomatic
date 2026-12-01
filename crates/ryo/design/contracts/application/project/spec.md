@@ -415,7 +415,7 @@ Feature: the cross-file phase of a lint call
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> BudgetCheck` (behaviour as request data, flags-audit F6) | the injected `CrossFileEnv::Budget: RuleBudget` |
+| `CrossFileRun.budget: &dyn Fn(RuleOrdinal) -> BudgetCheck` (behaviour as request data, F6) | the injected `CrossFileEnv::Budget: RuleBudget` |
 | the operators' `Profile` ledger (`enter`/`leave`, `flush`) | dropped; the kit's points replace it |
 | `thread_cpu()` around the cross-file run | dropped; the edge times `cross_file`, the jobs' CPU is the run-counters adapter's reading at `cross_file.spread.job` |
 | the stored-frontier restore (`restore_frontier`, `SharedWords`) | gone: nothing carried crosses the cache |
@@ -433,7 +433,7 @@ Feature: the cross-file phase of a lint call
 | `cross_file.repeats.prior` | an equal rule over equal inputs answered once (counts 1 on a hit, 0 on a miss) | no |
 | `cross_file.evaluate.program`, `.bind_hosted`, `.setup`, `.frame`, `.publish` | one cross-file program evaluated | out where rows are made |
 | `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss` | per plan node, each answer its own point | no |
-| `cross_file.locate`, `cross_file.locate.next_file` | a report's rows located; per carried file located (`Locate::next_file`, tree's locked spec profiling-beads/2-tree.md) | in: rows located |
+| `cross_file.locate`, `cross_file.locate.next_file` | a report's rows located; per carried file located (`Locate::next_file`, tree's locked spec domain/tree/spec.md section 9) | in: rows located |
 | `cross_file.spread`, `cross_file.spread.job` | `SpreadService`, per call and per job | out: answer rows |
 | `cross_file.share` | `Dictionary::share` once per cross-file phase | no |
 

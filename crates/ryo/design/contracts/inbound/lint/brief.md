@@ -334,7 +334,7 @@ change, not the bar); 7 generic ports, form B; 8 the four unfilled report counts
    `SchedulerPort`.
 
    c) No config flags. No cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument
-   that picks an algorithm; no cfg switch. Build 139's flags in this code and what replaced them (flags-audit.md):
+   that picks an algorithm; no cfg switch. Build 139's flags in this code and what replaced them (spec.md section 9):
 
    | Flag at build 139 | Replaced by |
    |---|---|
@@ -535,7 +535,7 @@ Verify every line before you say done.
 | D3 | one trait per concept, no I/O in domain | `domain/{admit,route,decode}/interface.rs` + `service.rs`, no I/O | Builder |
 | D4 | file length; no catch-all names | `wc -l src/domain/*/service.rs src/inbound/use_cases/*/service.rs` each at most 400 | Builder |
 | D5 | imports per directions; IMPORTS = MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing; Cargo.toml lists the 16 crates | Builder |
-| E1 | no open tm-violations row | tm-violations.md V50 FIXED (line 130) | Integrator |
+| E1 | no open tm-entries.md section 5.15 row | tm-entries.md section 5.15 V50 FIXED (line 130) | Integrator |
 | E2 | `crate-lint` and spec entry exist | tm-entries.md:155-158 | Integrator |
 | E3 | rules with old paths re-pointed | `pipeline` (tip 113), `lint-allocation-test` (tip 88) re-pointed | Integrator |
 | E4 | new rules drafted | `no-cell-copies`, `static-domain-interfaces`, `env-beside-struct`, `test-only-features` in tm-entries.md section 6 | Integrator |
@@ -554,7 +554,7 @@ Verify every line before you say done.
 | I5 | contracts compile together | `stub-workspace.py` cold check 0 errors 0 warnings | Builder |
 | J1 | quotes match | `python3 C/checks/check-quotes.py C` 0 failures | Builder |
 | J2 | ledger complete | `python3 C/checks/check-ledger.py C` 0 failures | Builder |
-| J3 | summary matches listing | summary.md shows `lint -> Vec<Result<..>>`, `RowsUseCase`, `LintEnv` with `Spread`, `Instruments` | Builder |
+| J3 | summary matches listing | spec.md section 5 shows `lint -> Vec<Result<..>>`, `RowsUseCase`, `LintEnv` with `Spread`, `Instruments` | Builder |
 | K1 | dataflow nodes match listing | dataflow.dot:22-38 against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, 0 errors 0 warnings | Builder |
@@ -618,7 +618,7 @@ Verify every line before you say done.
 | N49 | the kit in every service | `LintUseCaseImpl::new`, `RowsUseCaseImpl::new` take `E::Instruments`; the three factories named under NOT MEASURED AT A POINT | Builder |
 | N50 | typed points | `LintPoint` in lint/types.rs with `From<LintPoint> for PointName`; no `PointName(` elsewhere | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
-| N52 | swappable parts injected | SWAPPABLE PARTS of item 6 (profiling-beads/18-lint.md) | Builder |
+| N52 | swappable parts injected | SWAPPABLE PARTS of item 6 (spec.md section 9) | Builder |
 | N53 | only edges pick tools | no `ryo_profile`, real tool or clock in lint; `profiling.py static inbound/lint` prints nothing | Builder |
 | N54 | zero cost off | product and gate images pass `InstrumentsOff`; `lint_with_all_off_answers_as_before`; G1, G4, G5 | Integrator |
 | N55 | per-step landing-gate line | `lint.lint.read` LANDING GATE line in item 6 | Builder |

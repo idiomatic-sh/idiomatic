@@ -7,7 +7,6 @@ STATUS: drafted and reviewed; not agreed by the owner. Bead ryo-fmx3.1.13.23.4.4
 Domain pattern: two concepts, `lookup/` (`Lookup`) and `intern/` (`Intern`), each an interface and its service, with
 `FrozenDictionary` and `Dictionary` as values implementing them (section 5d). The run's number is `TextId`
 (decision 1); the language's `fixed` is place + 1 in the file's own words (section 5).
-Findings of the adversarial review are in `adversarial-review.md`; of the re-review in `review.md`.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. Parked: b4210de05c, fae1469dd7, 89d13a19ee.
 Every quote is one line, two spaces, `@rev:path:line`; all were re-checked with `git show "REV:PATH" | sed -n 'Np'`
@@ -453,13 +452,13 @@ of api.txt has its concept path; no signature changes shape.
 | `pub trait ryo_symbols::DictionaryUseCase: sealed::Sealed` | `pub trait ryo_symbols::lookup::interface::Lookup` | a domain interface is named for its concept directory, no kind suffix (kind-suffix 0.2.0, kind `concept`); a domain crate names no `*UseCase` (V28). The read trait cannot take the value's name `Dictionary` |
 | `pub trait ryo_symbols::InternUseCase: DictionaryUseCase` | `pub trait ryo_symbols::intern::interface::Intern: Lookup` | same; `Lookup` is its supertrait, a handle in `kind-suffix` 0.2.0's sense |
 | `count`, `find`, `text`; `intern`, `reserve` | the same five methods on `Lookup`, `Intern` | a concept interface may hold several methods (use-case-methods does not reach a domain crate: V39, V40) |
-| both traits sealed | not sealed | PATTERN.md rule 3 and test 4: a fixture and a second backend (domain-interfaces.md 3: a per-file arena that forgets its additions per file, the language's `FileWords` form) implement the same trait; `no-default-trait-methods` makes every implementer answer each method |
+| both traits sealed | not sealed | PATTERN.md rule 3 and test 4: a fixture and a second backend (the domain pattern: a per-file arena that forgets its additions per file, the language's `FileWords` form) implement the same trait; `no-default-trait-methods` makes every implementer answer each method |
 | `FrozenDictionary`, `Dictionary` with inherent methods at the root | values: `lookup/frozen_dictionary/value.rs` (`layer`, `same`), `intern/dictionary/value.rs` (`seeded`, `share`, `base`, `clear`, `freeze`) | a struct with private fields and its own behaviour is a value (V83); `types.rs` holds no inherent impl |
 | `impl DictionaryUseCase for FrozenDictionary`, `.. for Dictionary`; `impl InternUseCase for Dictionary` | `lookup/service.rs`: `impl Lookup for FrozenDictionary`, `impl Lookup for Dictionary`; `intern/service.rs`: `impl Intern for Dictionary` | a value implementing a concept's interface is the pattern (V53, V54); no `<Dir>Service` struct, since the values carry the state |
 | `TextId`, `TextBytes`, `TextCount`, `TextLookup`, `BodyMatch` at the root | `lookup/types.rs` | the published language of the read concept; `Intern` uses them through its supertrait's concept, so one definition each |
 | every definition at `ryo_symbols::<Name>` | `src/lib.rs` re-exports the nine names flat (`pub use` lines in api.txt) | the root holds only `mod` and `pub use` lines (`root-declares`); callers keep writing `ryo_symbols::TextId`; project, screen, lint, languages, operators and outbound/language (`pub use ryo_symbols::{Intern, Lookup}`) write the two trait names |
 
-The five interface tests, as domain-interfaces.md section 3 answers them: callers (screen, operators' kernels, lint, the
+The five interface tests, as the domain pattern answers them: callers (screen, operators' kernels, lint, the
 languages for `Lookup`; operators' `Prepare`, the languages' fillers, execute, programs' load for `Intern`); crossed per
 probe or per new text, statically (`&impl Lookup`, `&mut impl Intern`); fixture `FrozenDictionary::default().layer()`
 and two interns; second backend frozen or layered (both live) and a per-file arena; no `Option`, no bare primitive, no
@@ -476,7 +475,7 @@ No bare primitive, `Option` or `Arc` is left in a public line.
   `root-declares`, `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`,
   `hollow-artifacts`; the workspace rule `static-domain-interfaces`; `crate-symbols`. Callers write
   `ryo_symbols::Lookup` and `ryo_symbols::Intern`.
-- Rows V22, V28, V39, V40, V53, V54, V83 of tm-violations.md: resolved by the domain pattern (domain-interfaces.md
+- Rows V22, V28, V39, V40, V53, V54, V83 of tm-entries.md section 5.15: resolved by the domain pattern (the domain pattern
   section 9): `Lookup` and `Intern` are concept interfaces (no `*UseCase`, several methods allowed), the values
   implement them in their concepts' `service.rs`, and the values keep their methods in `value.rs`.
 
@@ -544,7 +543,7 @@ Every row of `perf-gains.tsv` whose crate column names `domain/symbols`: 13, 21,
 
 | Row | State, crates (tsv) | Measured (tsv) | What the tsv says the interface must keep | What in the draft keeps it |
 |---|---|---|---|---|
-| 13 | `parked:89d13a19e`; programs, symbols, scheduler | ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB; django 12.635 -> 6.866; prep CPU 1.637 against 0.351 s; the port failed (19 of 20 picks conflicted) | "the prepared set (plan, layout, constants, patterns, symbol tables) is built once, frozen (Send + Sync, no Rc) and read by every worker; a worker adds only its own symbols on top" | not carried in this build: each worker is seeded with a copy (mechanisms.md M8, M12). Room kept: `FrozenDictionary` (Send + Sync, `Clone` shares) and `layer` are public, so a later perf iteration makes the shared base with no listing change. PLAN 10.6: the prototype copied rather than shared |
+| 13 | `parked:89d13a19e`; programs, symbols, scheduler | ten cores fastapi 3.619 -> 1.380 CPU-s, 838 -> 387 MiB; django 12.635 -> 6.866; prep CPU 1.637 against 0.351 s; the port failed (19 of 20 picks conflicted) | "the prepared set (plan, layout, constants, patterns, symbol tables) is built once, frozen (Send + Sync, no Rc) and read by every worker; a worker adds only its own symbols on top" | not carried in this build: each worker is seeded with a copy (mechanisms.md M8, M12). Room kept: `FrozenDictionary` (Send + Sync, `Clone` shares) and `layer` are public, so a later perf iteration makes the shared base with no listing change. The plan: the prototype copied rather than shared |
 | 21 | live; operators, symbols, screen | 57.226 -> 36.237 CPU-s; 133,606,432 prepared glob calls in the control | "its answer reused per interned text (symbol id)" | `TextId` dense from zero, one text one id within the worker's dictionary, which is never cleared: what the answer pages index (`id / 512`, `symbol_predicate.rs:43`). The pages hold a `RefCell`, so they stay per worker. The binding and the cache are operators'; the screen's typed test is screen's |
 | 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (paired -5.645 CPU-s); regex calls 325.3 M -> 8.7 M (paired -2.338 CPU-s) | "symbol tests bound once per distinct text" | the same property of `TextId`, same condition; the column and index half is the store's (`matching`), the bound test operators' |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | build 139's translation (decision 3, M13): `Dictionary::base` (`base().count()`), `FrozenDictionary::same` with `BodyMatch` (translate the base once per base), `Lookup::count`/`text` and the run dictionary's `Intern::intern`, all public; the word cache is its caller's |
@@ -597,7 +596,7 @@ CROSSED: per cell
   concrete values; no caller names either as `dyn` (workspace rule `static-domain-interfaces`), so every call stays
   static and inlines.
 
-**Measuring** (profiling-beads/3-symbols.md; PATTERN.md section 9). The crate takes no `I: Instruments`. `Intern` and
+**Measuring** (spec.md section 9; PATTERN.md section 9). The crate takes no `I: Instruments`. `Intern` and
 `Lookup` are crossed per token (`intern`, `find`, `text`, `count`): no point. The value calls that do real work once per
 worker, file or phase (`seeded`, `share`, `freeze`, `clear`, `layer`) are made by services that hold the kit (execute,
 project, outbound/language, lint), and a point at that call site measures exactly that span. Holding a kit in
@@ -678,7 +677,7 @@ ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.
   needs (`@2a207464c:crates/ryo/crates/executor/src/check_session.rs:951-991`), so every worker prepares every program
   again, as plan section 8.2 says; mechanisms.md M8 keeps that, and the 1.637 against 0.351 s is a parked prototype's.
 - `check_spellings` survives only inside `execution_domain/src/domain/spelling/` (service and test; `git grep -lw` at
-  2a207464c), which is left behind (domain/programs work order; UNKNOWNS.md U-OWN-03). Whether anything on the tip
+  2a207464c), which is left behind (domain/programs work order). Whether anything on the tip
   still compares main's `Name` by hash is not checked.
 - The caller counts in section 3 are `git grep` line counts, not call graphs; `.texts` is not separated from other
   structs' fields named `texts`.

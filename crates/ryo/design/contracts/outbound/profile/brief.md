@@ -225,12 +225,12 @@ by passing one of these adapters).
    argument; no cfg switch other than `cfg(test)` and the port module's `cfg(any(test, feature = "fixtures"))` lines.
    `InstrumentsHardwareAdapter` answers `unsupported` where the PMU refuses, decided by the host's answer, never by a
       flag.
-   flags-audit.md F1-F17 touch no code of this crate.
+   spec.md section 9 touch no code of this crate.
 
    | Build 139 flag or switch | What replaces it |
    |---|---|
-   | the lint images' `metered` cargo feature (flags-audit.md section 4) | an adapter passed in by the `*_metered` images |
-   | the cli's `profile` feature (flags-audit.md section 4) | an adapter passed in by the `ryo-profile` binary |
+   | the lint images' `metered` cargo feature (spec.md section 9) | an adapter passed in by the `*_metered` images |
+   | the cli's `profile` feature (spec.md section 9) | an adapter passed in by the `ryo-profile` binary |
    | a runtime tool list (`RYO_INSTRUMENTS`) | `factory::on()` reads nothing; one factory per tool |
 
    Swappable parts it offers: each of the ten adapters. Measuring: this crate is the real adapters; it takes no
@@ -334,7 +334,7 @@ by passing one of these adapters).
 | D3 | one trait per concept, implemented in service.rs | the port's one trait `InstrumentsPort` in interface.rs, implemented in each `adapter.rs` and in `fake.rs` | Builder |
 | D4 | no long file, no catch-all name | small files | Builder |
 | D5 | imports only what directions allow | outbound imports domain: measure only; adapters import `tools`, never another adapter; sheet IMPORTS equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
-| E1 | no open tm-violations.md row | none (new crate) | Integrator |
+| E1 | no open tm-entries.md section 5.15 row | none (new crate) | Integrator |
 | E2 | `crate-profile` and spec entry exist | tm-entries.md:608; `nu-hex-profile` (tm-entries.md 10d) | Integrator |
 | E3 | rules with old paths re-listed | n/a: no old path | - |
 | E4 | new rules drafted | `instruments-composed-at-edge`, `no-local-timing` (tm-entries.md 10b) | Integrator |

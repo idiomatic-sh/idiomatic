@@ -325,8 +325,8 @@ kind_check, finish_plans, lower.rs, partition.rs, demand.rs, kinds.rs: **0 tests
 26 public items, 8 methods, 20 variants, 2 impl lines; the review round removed `rule_plan` and `SharedSteps` and added
 `RuleCut`, `RuleId`'s maker and error; the adversarial round removed `unknown_kind` and `RuleCut::Whole` and added
 the `Lower` impl line, `LowerRequest`, `DeclaredShape`, `FileSlice`, `NodeDomain`, `RuleCut::{FileLocal,
-ProjectOnly}`). Corrections to Appendix A
-§3.6 (`PLAN.md:1223-1237`):
+ProjectOnly}`). Corrections to the plan's first
+draft:
 
 - `FinishPlan.needs: Vec<Demand>` is dropped: what a plan reads of each relation is operators'
   `PreparedProgram::demands()` (operators api.txt), computed in operators' `plan`; a second copy here would be two
@@ -393,7 +393,7 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
   `ReaderPlan::append` does per worker (`let slot = self.steps.append(step, slots);
   @2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:52`),
   so equal steps of different rules are one node (gain 20), and the map from each rule's step to its node is handed to
-  `then` as `StepNodes` (build 139's `Bound.slots`; UNKNOWNS.md U-STEP). Programs' binding calls it at execute's `open`,
+  `then` as `StepNodes` (build 139's `Bound.slots`). Programs' binding calls it at execute's `open`,
   once per worker, with the worker's rules (M8, M9), or with one rule for that rule's program alone (build 139 also
   writes each query's program at load, `from_typed`, lower.rs:202-203). `ReaderPlan::add`'s host aliasing (one `Base`
   per host table, shared.rs:17-40) is binding, not merging: it stays with the binding at `open` (section 11).
@@ -417,7 +417,7 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
   `kinds` names (the tip's `asked` order), and records the rule in `Plan.unplanned` with `PlanError::UnknownKind`. Each
   distinct (comparison, word) is decided once per load (the tip compiles a word's regex once and matches every kind,
   kind_check/service.rs:116-117); the comparison itself (prefix, suffix, glob, regex; equality stays here) is asked of
-  operators' `Compare`, which must offer a bound form for that (adversarial-review.md, needs operators). As
+  operators' `Compare`, which must offer a bound form for that (the adversarial review, needs operators). As
   `kinds::unknown`, `lower` asks the words even when `kinds` is empty (kinds.rs:11-31).
 - `judge` is the plan half of `typecheck_kinds` (ryoql decision 2): lower the checked query with placeholder
   parameters (keeper.rs 19-27), refuse what the lowering refuses, run the kind check when kinds are given (an empty
@@ -435,7 +435,7 @@ pub struct LowerRequest<'a> { pub packs: &'a [PackPrograms], pub hosted: &'a [Ho
 partition: E::Partition, instruments: E::Instruments)`. Handed in: the comparisons the kind check needs, relations'
 `Catalog` and operators' `OperatorCatalog` (the `shape` the typing and the cut read), the marking passes and the cut
 (swappable seams, build 139's are `PassesService` and `PartitionService`) and the measuring adapter. Relations' catalog
-and operators' shapes are those crates' interfaces (domain-interfaces.md sections 4 and 5), so the service holds them
+and operators' shapes are those crates' interfaces (the domain pattern), so the service holds them
 as type parameters through one environment (form B; concept 0.2.0 `service-shape`). The type parameters keep the call
 static (no `dyn`); every method is crossed once per load, per worker or per query. The listing carries the impl line
 (`impl<E: LowerEnv> Lower for LowerService<E>`, each collaborator bound `Send + Sync` for the trait's supertraits):
@@ -612,7 +612,7 @@ query's program written at load at `@2a207464c:crates/ryo/crates/executor/src/lo
 
 ### 5g. Domain pattern
 
-Applied from `PATTERN.md`, `domain-interfaces.md` section 7 and the plan half of `design-ryoql-lowering.md`. Every
+Applied from `PATTERN.md`, the domain pattern and the plan half of spec.md. Every
 listing line now names its concept directory and primitive file (`ryo_plan::lower::types::Plan` is
 `src/lower/types.rs`) and `src/lib.rs` re-exports each item flat, so callers keep `ryo_plan::Plan`. Each change:
 
@@ -643,7 +643,7 @@ listing line now names its concept directory and primitive file (`ryo_plan::lowe
   a shared step is typed once. The design page's `TypedFault` and `ArgumentFault` in one `errors.rs` become one
   `TypingError` (error-name: one enum per `errors.rs`) with `ArgumentFault` (25 reasons) a payload type in
   `typing/types.rs`.
-- **`impl From<LocatedFault> for ryo_ryoql::CheckError`** (`src/typing/errors.rs`; domain-interfaces.md's fix). The
+- **`impl From<LocatedFault> for ryo_ryoql::CheckError`** (`src/typing/errors.rs`; the domain pattern). The
   design page's `impl From<(QueryOrigin, TypedFault)> for CheckError` cannot compile (a foreign trait for a foreign type
   over a tuple, which is not local) and names a bare tuple; `LocatedFault { origin: QueryOrigin, error: TypingError }`
   in `typing/types.rs` is local, so the impl is allowed by the orphan rule. It replaces ryoql's `unresolved`
@@ -682,8 +682,8 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 - `RuleId` is made by `TryFrom<WrittenText>` (refuses blank text, `RuleIdSchemaError`); `AsRef<str>` goes (`Display`
   gives the text).
   Where that conversion is written (a `schemas.rs`, V73) is part of the pending layout.
-- Rows V19, V36, V44 and V73 of tm-violations.md are resolved by the domain pattern (5g): `Lower` re-exported at the
-  root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/rule_id/value.rs`.
+- Rows V19, V36, V44 and V73 of tm-entries.md section 5.15 are resolved by the domain pattern (5g): `Lower` re-exported
+  at the root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/rule_id/value.rs`.
 
 **Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.1.0`):
 
@@ -828,7 +828,8 @@ and this crate's cut); the RUF100 room (ryoql's `Arc`, `RuleRole::Observed` here
   benchmark crates, the lint images, Tastemaker's benchmarks, the SDK and the command line finds only the SDK's
   `PlanConstant` import (operators'). The draft cannot break a benchmark by name.
 - The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) measure it end to end: lowering is 95 to 98 ms of Python's 296 ms
-  start-up (`discovery-inputs/review-performance.md:11`), and the dagster/fastapi CPU and memory cells carry gain 7.
+  start-up (`ryo-poc-evidence:build/ports/stage2/discovery-inputs/review-performance.md:11`), and the dagster/fastapi
+  CPU and memory cells carry gain 7.
 - `build/one-engine/scripts/price-root-split.py:47` (evidence repo) buckets `ryo_query_language|plan_lowering|...|
   Admission|ReaderPlan|::lower|...|planning::service` as "lower". After the regroup it must match `ryo_plan` (and
   `ryo_ryoql` separately) or the start-up split goes blind.
@@ -927,7 +928,7 @@ CROSSED: per request
    change can need a plan change; (b) one more operators method, and the cut follows each operator's own `needs`.
    **Recommend (a), because the passes already need it.** Made (owner: make it now): **(a)**: plan matches the
    typed `OperatorCall` variants it needs (select, axis, antijoin, the joins); no per-call read is added to operators.
-7. The computed-column stop (design-ryoql-lowering.md A): **type computed columns and keep checking**; up to 694 mutant
+7. The computed-column stop (spec.md A): **type computed columns and keep checking**; up to 694 mutant
    oracle rows change from accepted to refused.
    Accepted (owner: accept all picks for now): computed columns are typed and checking continues (design A); up to 694
    mutant oracle rows change from accepted to refused.
@@ -936,8 +937,8 @@ CROSSED: per request
    (`src/lower/interface.rs`) has three methods, `lower`, `logical` and `judge`, with three callers (programs at load,
    programs' binding per worker, validate per query). REVIEW-CHECKLIST.md A2 reads "each use case is one trait with one
    method named like it"; PATTERN.md section 2 lets a domain concept's one interface hold several methods, and
-   Tastemaker's `use-case-methods` reaches nu-hex use cases only (tm-violations.md V36, fixed that way). Why: `lower`
-   and
+   Tastemaker's `use-case-methods` reaches nu-hex use cases only (tm-entries.md section 5.15 V36, fixed that way). Why:
+   `lower` and
    `judge` must run the same typed checks (promise 4, one path); three services over one lowering would share every
    private stage and invite a judge-only path. What we get: the listing as it stands. **Recommend: A2 reads, for a
    domain
@@ -951,7 +952,7 @@ CROSSED: per request
 
 ## 11. Not checked
 
-- Needs other sheets (adversarial-review.md, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a
+- Needs other sheets (the adversarial review, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a
   renumbering of a call's input steps. Without them, the plan's hash-consing, reach, cut and kind check (today
   `finish_plans::service::{inputs, extend_inputs}` and `SharedSteps::append`'s match over every variant) need a sixth
   operator list; this blocks building. Also a bound form of `Compare`, so a word's regex is compiled once.
@@ -974,10 +975,10 @@ CROSSED: per request
   `LinkedLanguage` (mechanisms.md M10). (2) `with_file_slice`
   (`@2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:8-34`, called at `check_session/replay/batch.rs:195`)
   reads the held project relations' kinds and the request's hosted tables (names, whether they hold files), so it
-  depends on the call's host declarations, the question U-HOST measures (S4); `local_class` reads the plan's steps and
-  `relation_named` only (`@2a207464c:crates/ryo/crates/executor/src/finish/session/demand.rs:11-30`). (3) demand.rs
-  touches the run only for `run.supplier` (provider or not, :487) and `run.texts`/`run.sym` (a column test's literal as
-  a word, :243, :447): `ancestor_domains` is `CrossingRows::BelowAncestorDomain`, `reach_domains` is
+  depends on the call's host declarations, the question the landing gate measured on build 139; `local_class` reads the
+  plan's steps and `relation_named` only (`@2a207464c:crates/ryo/crates/executor/src/finish/session/demand.rs:11-30`).
+  (3) demand.rs touches the run only for `run.supplier` (provider or not, :487) and `run.texts`/`run.sym` (a column
+  test's literal as a word, :243, :447): `ancestor_domains` is `CrossingRows::BelowAncestorDomain`, `reach_domains` is
   `Reachable(NodeDemand)`, a column test's literal is `NodeDemand::Column.keys`.
 - That every operator's output shape follows from its inputs' shapes alone (operators' `OperatorCatalog::shape`): the
   tip's `Exec::schema` also reads the run for host and observation schemas; not checked arm by arm. Host shapes
@@ -986,7 +987,7 @@ CROSSED: per request
 - Not an open item: `Cut.steps` indexes the
   rule's own plan, as build 139's per-program `Partition` does.
 - That `logical` belongs here rather than in programs: operators' listing says "the program the `plan` crate writes";
-  PLAN 8.2 gives `from_typed` to programs. The programs sheet does not exist yet.
+  The plan gives `from_typed` to programs. The programs sheet does not exist yet.
 - `StepNumber`, `PlanConstant`, `ColumnSet`, `StepScope`, `LogicalProgram`, `Compare` are named from operators'
   listing; `StepNumber` was added there in the review round (B1). Needs domain/relations: `RelationName`,
   `HostedRelation`, `NodeExtent`, `KindVocabularies`, `KindVocabulary`, `KindWord`, `LanguageName` on its listing
@@ -1044,7 +1045,7 @@ the cut and the kit added.
 
 ## Profiling
 
-The locked spec is profiling-beads/7-plan.md (PATTERN.md section 9).
+The locked spec is spec.md section 9 (PATTERN.md section 9).
 
 Takes the kit: `LowerService::new`, `PassesService::new`, `PartitionService::new`; the passes and the cut are injected
 into `LowerService` through `LowerEnv::Passes`, `LowerEnv::Partition` (N52) (api.txt). Points: one `<Crate>Point` enum

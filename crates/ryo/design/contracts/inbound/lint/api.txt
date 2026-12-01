@@ -11,7 +11,7 @@
 # Paths are written flat (ryo_lint::Item); the built crate keeps its nu-hex modules (inbound/use_cases/{lint, rows},
 # outbound/{memory, load, population, kept_run, session_report, path_globs}, domain/{admit, route, decode}; sheet 5t Files).
 # No layout word appears in any signature: no table, column store, row slot, `Batch`, `World`, `Run` or `Live`.
-# Lines marked UNPROVEN name a type of ryo_table and stand only once domain/table/spike.md records a pass.
+# Lines marked UNPROVEN name a type of ryo_table and stand only once the table spike (gate-outcome.md section 8.9, S1) records a pass.
 # COUNT (counted by script): 192 public lines above NO LONGER PUBLIC: 128 USE CASES, 33 PORTS, 31 FACTORIES.
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), build 139 34 in
 # core beside the SDK lint module's 38 (section 3); the SDK's types that are not lint's move to their concepts' sheets.
@@ -134,7 +134,7 @@ pub enum ryo_lint::Port::Memory
 pub enum ryo_lint::Port::Scheduler
 pub enum ryo_lint::Port::Store
 
-# the crate's measuring points (profiling-beads/18-lint.md)
+# the crate's measuring points (spec.md section 9)
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Lint
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Rows
@@ -272,7 +272,7 @@ pub enum ryo_lint::MemoryBudget::Machine
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Instruments: ryo_measure::instruments::interface::Instruments
 
 # NO LONGER PUBLIC
-pub fn ryo_lint::print_measurement()  -- removed (flags-audit F1: the injected session-report adapter `check_session_line()` writes the same lines; no `bench-hooks`, no `MEASURED` static)
+pub fn ryo_lint::print_measurement()  -- removed (spec.md section 9: the injected session-report adapter `check_session_line()` writes the same lines; no `bench-hooks`, no `MEASURED` static)
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub cache: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount }  -- replaced by the generic form above, which takes the kit
 pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced by the generic form above, which takes the kit
 pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced by the generic form above, which takes the kit

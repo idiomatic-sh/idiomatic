@@ -7,9 +7,9 @@ Needs vale 3.28.1 on PATH (`uv tool install vale==3.28.1.0`)."""
 import glob, os, subprocess, sys, tempfile
 
 ROOT = next((a for a in sys.argv[1:] if not a.startswith("--")), os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-SHARED = ["BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "flags-audit.md", "gate-outcome.md",
-          "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "shared-vocabulary.md", "domain-interfaces.md",
-          "semantic.md", "templates/spec.md", "templates/brief.md"]
+SHARED = ["BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "gate-outcome.md",
+          "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "scope-build.md", "templates/spec.md",
+          "templates/brief.md"]
 files = sorted(glob.glob(os.path.join(ROOT, "*/*/spec.md")) + glob.glob(os.path.join(ROOT, "*/spec.md"))
                + glob.glob(os.path.join(ROOT, "*/*/brief.md")) + glob.glob(os.path.join(ROOT, "languages/brief.md"))
                + glob.glob(os.path.join(ROOT, "benchmarks/brief.md"))

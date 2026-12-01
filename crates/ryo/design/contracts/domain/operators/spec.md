@@ -512,7 +512,7 @@ Every collaborator is a generic parameter, never `dyn` (only `&mut dyn TableFill
 | the `profile` cargo feature (`take_counters`) | `operators.kernel.<word>` at the injected kit |
 | text dispatch on an operator's name (`Exec::step`, `visit_slots`, `frame::Op`) | the generated match over `OperatorCall` in `KernelsService` |
 
-The only cargo feature is the test-only `fixtures` (flags-audit F15; listed in `test-only-features`).
+The only cargo feature is the test-only `fixtures` (F15; listed in `test-only-features`).
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -558,4 +558,4 @@ process, by crate.
 | 8 operators still have no test on either side | builder (tests.tsv new case tables) | one case table each is drafted |
 | whether a per-step enter and leave on `InstrumentsOff` is free inside the kernels | integrator | the landing-gate lines measure it |
 | whether `prepare` over a whole load's logical program stays within the start-up bar | integrator | not measured; `PreparedProgram` is made per worker in this build (M8) |
-| lines naming a `ryo_table` type | domain/table spike | unproven until `domain/table/spike.md` records a pass |
+| lines naming a `ryo_table` type | domain/table spike | unproven until the table spike (gate-outcome.md section 8.9, S1) records a pass |

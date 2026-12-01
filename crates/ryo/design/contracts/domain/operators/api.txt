@@ -20,7 +20,7 @@
 # them; every argument struct lists the tip's fields. There is no describe method and no step ledger.
 # No layout word appears in any signature: `Table`, `Value`, `ColumnsView`, `Vec<Vec<u64>>`, `cols`, `cells`, `&[Value]`
 # and the tip's `Rc<Table>` are absent on purpose (sheet section 9; the table sheet's decision 1).
-# Every line that names a type of ryo_table is UNPROVEN until domain/table/spike.md records a pass.
+# Every line that names a type of ryo_table is UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) records a pass.
 # Imports: ryo_table, ryo_tree, ryo_symbols, ryo_measure only (sheet section 9, decision 5).
 #
 # Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer, error and value

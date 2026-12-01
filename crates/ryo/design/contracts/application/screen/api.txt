@@ -10,7 +10,7 @@
 # No layout word appears in any signature: bit masks (`&[u64]`, `Rc<Vec<u64>>`), `NodeTable`, `FactColumn`,
 # `FilledColumns` and the run dictionary's maps are absent on purpose (sheet section 9).
 # Lines that name a table type (Position, NameText, CellWord, ColumnNumber, `ryo_tree::TreeRead`) depend on the table
-# contract; domain/table/spike.md records its measurement.
+# contract; the table spike (gate-outcome.md section 8.9, S1) records a pass.
 # Names from other sheets: ryo_programs::{Programs, BoundPrograms} (domain/programs: `plan()`, `cut(RuleOrdinal)`,
 # `reads(RuleOrdinal, LanguageNumber)`, `reads_unclaimed(RuleOrdinal)`), ryo_language::{SourceWords, SourcePath,
 # ByteSlice} (outbound/language), ryo_symbols::{Intern, TextId}, ryo_operators::RuleOrdinal (the rule key execute,

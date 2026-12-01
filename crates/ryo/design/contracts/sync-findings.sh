@@ -6,11 +6,10 @@ set -euo pipefail
 SRC=/workspaces/ryo-poc-evidence/next/build/ports/stage2
 W=/workspaces/ryo-contract-findings
 DST=$W/crates/ryo/design/contracts
-mkdir -p "$DST/inputs/discovery" "$DST/inputs/mapping"
 # .vale/ is the evidence folder's own copy of the repository's style; the tree reads the root's .vale/styles.
-rsync -a --delete --exclude __pycache__ --exclude inputs --exclude /.vale/ "$SRC/contracts/" "$DST/"
-rsync -a --delete "$SRC/discovery-inputs/" "$DST/inputs/discovery/"
-rsync -a --delete "$SRC/mapping/" "$DST/inputs/mapping/"
+# The discovery inputs and the mapping stay in the evidence repository ($SRC/discovery-inputs, $SRC/mapping); they are
+# not synced.
+rsync -a --delete --exclude __pycache__ --exclude /.vale/ "$SRC/contracts/" "$DST/"
 # The owner (2026-11-28): quotes are fine in the public PR, vulgarities are not. Scrub the copy, never the record.
 grep -rlZ -i -E '[…]|[…]|[…]' "$DST" 2>/dev/null | xargs -0 -r sed -i -E \
   -e 's/[Ff]ucking //g; s/[Ff]ucking/[…]/g; s/[Ff]uck/[…]/g' \

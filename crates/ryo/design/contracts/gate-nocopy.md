@@ -12,7 +12,7 @@
 
 Hot data (table cells) is never copied outside the store, because the store is injected into every crate that reads it.
 Owner: "how can we promise this will actually be implemented like that". The design rule is `PATTERN.md` section 8; this
-page is its measurement gate (layer 5). It adds six lines (G1 to G6) to PLAN.md section 9's one gate, run on the new
+page is its measurement gate (layer 5). It adds six lines (G1 to G6) to BUILD.md's one gate, run on the new
 tree
 before it lands.
 
@@ -26,7 +26,7 @@ Status: drafted, not reviewed. The G1 and G3 scripts are written and self-checke
 
 | Layer | Gate |
 |---|---|
-| 2 | PLAN.md section 9, "every crate's generated listing equals its `api.txt`" (`cargo public-api`, prior-art.md row 11; no script yet). |
+| 2 | BUILD.md, "every crate's generated listing equals its `api.txt`" (`cargo public-api` plus `checks/listing-diff.py`). |
 | 3 | The direction rules with the tree-built `tm`, which carry `no-cell-copies` and `test-only-features` (tm-entries.md section 6). |
 | 4 | The contract tests run by `landing/package-tests.py` over `$TEST_WORKSPACES`; a failing NOCOPY test is never added to `landing/known-test-failures.txt`. |
 
@@ -49,7 +49,7 @@ Every figure is paired: the build under test and build 139 are measured in the s
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| None: it measures built images | Callgrind, `nm`, `cargo` | PLAN.md section 9's one gate | landing |
+| None: it measures built images | Callgrind, `nm`, `cargo` | BUILD.md's one gate | landing |
 
 ## 5. Contract
 
@@ -178,7 +178,7 @@ Every line is measured paired, build 139 beside the build under test, as below.
 
 4. **Total.** The `totals` line of both traces, against the same +0.2% bar. The table spike's noise between two counts
    of
-   one binary was 0.053% (spike-c.md), well inside it.
+   one binary was 0.053% (domain/table/spec.md section 8), well inside it.
 
 ### 8.2 G2: peak memory
 

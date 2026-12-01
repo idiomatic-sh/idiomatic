@@ -17,7 +17,7 @@ Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; bi
 Revisions: MAIN = f4ae3bd802 (release 0.2.0), TIP = 2a207464c (build 139), B133 = f0219b3b3 (not needed on this sheet).
 Every read was `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log` at a fixed revision.
 
-No flags (flags-audit.md): F8: no global `QUIET` AtomicBool; `layer` and `planned` take the render. F9: one private
+No flags (spec.md section 9): F8: no global `QUIET` AtomicBool; `layer` and `planned` take the render. F9: one private
 `Render` adapter (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked once from `--format` by
 `output::render::factory::render`; nothing else matches `Format`. F10: no `--timings` and no `TimingsView` (next
 paragraph). F17: no per-language cargo features: the `ryo` composition passes all nine languages' `linked(..)`
@@ -34,14 +34,14 @@ behind; tests.tsv: the 14 timings tests dropped). `ryo` passes `InstrumentsOff` 
 (`ryo_profile::outbound::instruments::factory::on()` or the one `--tool <name>` adapter) to `resources::run`, and its
 output prints that adapter's `lines()`; it reads no clock of its own. Build 139's views map to adapters: `tree` to
 `--tool clock`, `chrome` to `--tool trace`, `phases` to `--tool run_counters`; no view behaviour is kept in the command
-line (flags-audit.md F10). The crate is inside `no-local-timing` (tm-entries.md 10b); only `idiomatic-sh-ryo-profile`
+line (spec.md section 9). The crate is inside `no-local-timing` (tm-entries.md 10b); only `idiomatic-sh-ryo-profile`
 stays outside.
 
 ## 1. Owns
 
 One `ryo` command line turned into one call of an inbound use case, its answer printed in the format the line chose.
 One thing: the shell. Composition (building the ports and use cases a command calls) is part of it because the agreed
-rule puts composition at the edges (Appendix A section 2: "the worker pool, the memory probe, the file walker, the store
+rule puts composition at the edges (the plan's first draft: "the worker pool, the memory probe, the file walker, the store
 and the cache are built in the SDK and again in the command line, and handed in"). Printing (`output`) and exit codes
 (`outcome`) are the shell's own parts, placed by the shared Tastemaker spec `idiomatic.arch/cli`; neither
 is a concept another crate needs.
@@ -376,7 +376,7 @@ outside this listing, the test `outcome/remedy_test.rs:52` writes `origin: Attri
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-cli`, `cli`, `command`, `edges-apart`,
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-cli`, `cli`, `command`, `edges-apart`,
 `distribution-wiring`, `idiomatic-rust`; tm-entries.md re-points them to the command line's new folder), with the
 owner's rule over Tastemaker's: the command line keeps no bare primitive either (the `allowed-paths` entry for
 `cli/src/**` goes, tm-entries.md), so the 9 lines Tastemaker allowed are typed, and V67's flat factories are gone from
@@ -459,7 +459,7 @@ Every other item is private, each listed with its reason: the command modules, `
 formats, progress and the remedies. No other crate imports ryo_cli (import-directions), and its binary and tests reach
 them in the crate. Its compositions change as the SDK's do.
 
-### 5L. Leaks (leaks.md)
+### 5L. Leaks (checks/leaks.py)
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
 dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's
@@ -480,7 +480,7 @@ are moved, not redesigned.
 - **The composition's `globs`** is `Arc::new(ryo_lint::outbound::path_globs::factory::globset())` (the path globs are
   lint's, dataflow.md D19).
 
-### 5r. Composition (review.md beside this sheet)
+### 5r. Composition
 
 This section is build 139's wiring moved (the tip's `query run` through the SDK's entry, main's `composition.rs` shape),
 written against the listings: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's
@@ -700,7 +700,7 @@ CROSSED: per request
    `let report = ryo_sdk::query::run(` (command.rs:50) with the SDK as a normal dependency (Cargo.toml:22), against
    `edges-apart` (tastemaker.toml:36); on main the command built core's lint use case with fourteen ports
    (composition.rs:23-91). Why: two edges that share nothing is the existing rule, and "built in the SDK and again in
-   the command line" is Appendix A section 2. What we get: the command line names 15 Ryo crates in its composition
+   the command line" is the plan's first draft. What we get: the command line names 15 Ryo crates in its composition
    instead of one, and a constructor change in `LintParts` is made in both edges. My pick: compose here, as main did.
    Accepted (owner: accept all picks for now): the command line builds `query run` itself, as the released version did.
 2. **Where `query run`'s table is shaped.** Example: the tip's SDK `query::run` (entry.rs:20-106) turns texts into
@@ -760,13 +760,13 @@ CROSSED: per request
    `remedy_test.rs` names every variant known today so a new one shows as `Report` in review. Accepted (owner: accept
    all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known
    today.
-7. **The tip's distribution proof (UNKNOWNS.md U11-01).** Example: six tests of
+7. **The tip's distribution proof.** Example: six tests of
    `crates/ryo/distribution/target_test.rs`, `proof/contract_test.rs` and `proof/summary_test.rs` prove what main's
    `tests/smoke.rs` does not (registries have targets and are declared, findings mismatches refused whatever the speed,
    dependencies isolated, symlinks cannot escape, a summary independent of order). **Recommend: keep it in place until
    release work (distribution last); it costs nothing at runtime.** Accepted (owner: sure.): kept in place (tests.tsv,
    the six rows carried) until release work.
-8. **The three cargo smoke tests (UNKNOWNS.md U11-02).** Example: `registries/cargo/smoke_test.rs` is restated onto
+8. **The three cargo smoke tests.** Example: `registries/cargo/smoke_test.rs` is restated onto
    main's `tests/smoke.rs`, which is `test = false`, so they stop running in the suite. **Recommend: release-only, as
    the cli spec places it.** Accepted (owner: sure.): release-only.
 9. **The `idiomatic.arch/cli` version the listing needs.** Example: the cli spec 0.13.0 templates write the files whole,
@@ -791,9 +791,9 @@ CROSSED: per request
 
 ## 11. Not checked
 
-- The languages sheet was not read; each language's `linked() -> LanguageConnection` is Appendix A 3.21's claim. Of the
-  lint and validate sheets only the parts named here were read (their listings, lint's decisions 2 and 5, validate's
-  constructor).
+- The languages sheet was not read; each language's `linked() -> LanguageConnection` is the plan's first draft's claim.
+  Of the lint and validate sheets only the parts named here were read (their listings, lint's decisions 2 and 5,
+  validate's constructor).
 - Whether Tastemaker passes at the tip (the `edges-apart` finding of section 3 is from reading, not from a run). No
   test, bench or check was run.
 - Tastemaker's and Asymptote's command lines against the cli spec (decision 9): all three products' `tastemaker.toml`
@@ -842,7 +842,7 @@ Parts of the composition that come from the other crates' listings:
 ## Profiling
 
 Composes the kit (no point of its own); see the work order's PROFILE item and the locked profiling spec
-profiling-beads/21-cli.md.
+in spec.md section 9.
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 

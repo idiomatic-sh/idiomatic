@@ -495,7 +495,7 @@ Feature: one language contract
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| the kit's `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` env reads (flags-audit F11) | `routes_frozen` verifies only; `record_routes(&LanguageConnection, ManifestDir, &LanguageName, RecordReason)` rewrites and `routes_corpus_frozen(.., CorpusRoots, CorpusName)` adds a corpus; `routes-rerecord.sh` calls the tools binary `tools/routes_record` |
+| the kit's `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` env reads (F11) | `routes_frozen` verifies only; `record_routes(&LanguageConnection, ManifestDir, &LanguageName, RecordReason)` rewrites and `routes_corpus_frozen(.., CorpusRoots, CorpusName)` adds a corpus; `routes-rerecord.sh` calls the tools binary `tools/routes_record` |
 | `RYO_X_FILLS` (the spike fill counters) | left behind |
 | `WalkRequest.explicit: bool` and the other bools | named types (`LanguageNaming`, ...) set from data |
 

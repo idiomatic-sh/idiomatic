@@ -4,7 +4,7 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 only for the designed `engine` contract that existed on neither side. All reads through `git -C
 /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log`. "X" below is `crates/ryo/crates/executor/src` at the tip;
 "RT" is `crates/ryo/crates/execution_runtime/src/application/file_dag` on main. Every line naming a table type is
-UNPROVEN until `domain/table/spike.md` records a pass.
+UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) records a pass.
 
 `Instruments` has no clock read (`enter`, `leave`, `outcome` only), so this crate reads no thread CPU: build 139's clock
 keys it fed (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are
@@ -438,13 +438,13 @@ execute and programs sheets drafted (`CrossFileSink`, `PartialRead`, `RuleAnswer
 
 ### 5a. The claim it starts from, checked
 
-Appendix A §3.10 drafts `ProjectUseCase { receive(state, file, carried), project(programs, state, project, out) }`.
+The plan's first draft drafts `ProjectUseCase { receive(state, file, carried), project(programs, state, project, out) }`.
 Checked against the code, five corrections (eight after the adversarial review, ADV):
 
 1. **The name clashes** (the language contract's `ProjectUseCase`, quoted above). Drafted as `CrossFileUseCase`
    (decision 1); main's own word for this concept was `cross_file` (`CrossFile`, `CrossFileError`).
 2. **The hand-over crosses workers.** Each worker fills its own `World` and the coordinator joins them in path order
-   (`World::receive`, "Worker completion order has no effect", `frontier.rs:495-497`). Appendix A's single `state`
+   (`World::receive`, "Worker completion order has no effect", `frontier.rs:495-497`). The plan's first draft's single `state`
    cannot say that. Drafted: one `Handover` per worker, all of them given to `run` as `Handovers`.
 3. **Symbols cross too.** `World::carry` translates the file's symbol cells into the worker's own dictionary
    (`frontier.rs:315-320`), and `receive_blocks(part, files, symbols)` renumbers them on the coordinator. Drafted:
@@ -460,7 +460,7 @@ Checked against the code, five corrections (eight after the adversarial review, 
    it, as the tip's `project_keys` and `layout_ids`), whose value implements execute's `ProjectTables` and is read
    again by `run`.
 
-Three more corrections (adversarial-review.md):
+Three more corrections (the adversarial review):
 
 6. **`run` sees every request of the call.** Lint scans a file version once for all requests and calls `run` once per
    call (lint sheet.md:259, :269); the tip groups closed work across requests and releases after the last reader in any
@@ -602,12 +602,12 @@ finish::Ty::Sym if cell != finish::NULL => u64::from(run.sym(&self.words[cell as
   its file and is read on another worker: the tip copies it into a `CarriedBlock` and back (`population.rs:618, 629`)
   or shares it read-only as an `Arc<[Words]>` (`SharedBlock`); main kept it through `FactsWorker::keep` / `finished` /
   `FactsFinish::kept` with a spill adapter. The plan says "one per worker; a table is released on the worker that made
-  it" (Appendix A §3.12) and execute's `close` hands a worker's store back for exactly that reason, which carried tables
-  break (decision 2). (b) A reader over many tables as one, without a copy, keyed through `TableRead::matching`: the
-  tip's `Population { pieces }` with `matching_rows` and `full()` made once on demand. `Population::matching_rows` is a
-  live equivalent of the table sheet's `matching`, which that sheet records as having none. ADV: (b) cannot be built in
-  this crate: the tip's joined input keeps a lazy whole table, offsets and per-block postings across kernels and
-  requests, and a reader over pieces made here would search pieces per `ColumnRead::at` (a per-cell cost) or hold a
+  it" (the plan's first draft) and execute's `close` hands a worker's store back for exactly that reason, which carried
+  tables break (decision 2). (b) A reader over many tables as one, without a copy, keyed through `TableRead::matching`:
+  the tip's `Population { pieces }` with `matching_rows` and `full()` made once on demand. `Population::matching_rows`
+  is a live equivalent of the table sheet's `matching`, which that sheet records as having none. ADV: (b) cannot be
+  built in this crate: the tip's joined input keeps a lazy whole table, offsets and per-block postings across kernels
+  and requests, and a reader over pieces made here would search pieces per `ColumnRead::at` (a per-cell cost) or hold a
   column layout of its own, and cannot write the whole form from `TableRead::column(&self)` (no store). Asked: a table
   the store makes from pieces, postings and whole form lazy inside it; `matching` was crossed 0 times in the spike, so
   this path is unproven. (c) A column with no payload: the tip carries an unobserved column as one constant and an
@@ -680,7 +680,7 @@ phase's gains (section 7) are what is held and when it is released, not how it i
 
 ### 5u. Domain pattern (, bead ryo-fmx3.1.13.23.4.107 phase C)
 
-- **Renames followed** (domain-interfaces.md section 0): `S: TablePort` -> `S: Tables` on every generic line,
+- **Renames followed** (the domain pattern): `S: TablePort` -> `S: Tables` on every generic line,
   `TablePort::{pack, lend}`
   -> `Tables::..`, `&impl DictionaryUseCase` -> `&impl Lookup`, `InternUseCase::intern` -> `Intern::intern`,
   `RunUseCase::run` ->
@@ -742,7 +742,7 @@ Left as is: `ProjectPopulation::per_file -> bool` is a yes/no about a rule, not 
 
 ### 5t. Tastemaker (, bead ryo-fmx3.1.13.23.4.104)
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-cross_file`, `nu-hex-cross_file`,
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-cross_file`, `nu-hex-cross_file`,
 `idiomatic-rust`; tm-entries.md) :
 rows V2, V16, V32, V43, V78 FIXED.
 
@@ -918,7 +918,7 @@ One cross-file rule joins the four on a key column and keeps the rows whose subj
 | Test | What it asserts | Why |
 |---|---|---|
 | `cross_file_allocates_nothing_per_cell` | one warm-up run at N = 100,000 per file; then the allocations of `receive` for the four files, and of `cross_file`, are equal at N = 1,000 and at N = 100,000 per file. The answer equals a plain expected table | a hand-over is packed by the store and lent back by the store; neither the phase nor its kernels copy a cell into anything project owns |
-| `cross_file_crossings_equal_the_cells_read` | per run: `owned_cell == 0`; `fact_cell + fact_at == 4 * N` (the key column of each lent table, each cell read once); `pack == 4` at the four files' `CrossFileSink::rows`, `renumber` once per block at the join and `population` once per joined input, no `lend`; `read`, `write`, `distinct` and the cursors are equal at both N | the table spike C's counters (spike-c.md): a lent table is read in place, and set calls never scale with rows |
+| `cross_file_crossings_equal_the_cells_read` | per run: `owned_cell == 0`; `fact_cell + fact_at == 4 * N` (the key column of each lent table, each cell read once); `pack == 4` at the four files' `CrossFileSink::rows`, `renumber` once per block at the join and `population` once per joined input, no `lend`; `read`, `write`, `distinct` and the cursors are equal at both N | the table spike C's counters (domain/table/spec.md section 8): a lent table is read in place, and set calls never scale with rows |
 | `project_tables_allocate_nothing_per_cell` | after one warm-up file, the allocations of `ProjectTables::file_tables` for one file are equal at 1,000 and 100,000 project rows of that file; `owned_cell == 0` | the file's slice of the project is written into the worker's store once per file, never through a cell list of this crate's F3: `file_tables` touches hot data once per file and had no test |
 
 `PlanInputs::Input<'a>` is `TableRead + Copy` (operators listing, ). Project's inputs therefore give the reader of a
@@ -995,7 +995,7 @@ No divan bench measures the phase on either side.
 
 IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure
 IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
-(profiling-beads/; PATTERN.md section 9)
+(each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per file
 
 - Directions: domain (`table`, `tree` for `ryo_tree::Locate`, the one locate code, decision 8, `symbols`, `relations`,
@@ -1019,8 +1019,8 @@ CROSSED: per file
   (a newtype for that reason) and `CrossFileAnswers.rules: Vec<CrossFileAnswer<S>>`, a public field of answers, not a
   layout.
 - Same-layer import (review B10): this crate imports application/execute (`CrossFileSink`, `RuleAnswer`,
-  `ProjectTables`), an edge PLAN section 4 does not allow and `check-graph.py`'s MAY does. The draft assumes the owner
-  ratifies "same-layer imports allowed when acyclic" (decision 7).
+  `ProjectTables`), an edge the plan's direction table does not allow and `check-graph.py`'s MAY
+  does. The draft assumes the owner ratifies "same-layer imports allowed when acyclic" (decision 7).
 - Crossings (ADV): `project_population` once per project per call; `receive` once per file; `file_tables` (execute's
   port, implemented
   here) once per file; `run` once per call; inside `run`, operators' `run` once per node per cross-file program and
@@ -1098,15 +1098,15 @@ CROSSED: per file
    cell at build 139 or better; decision 3 above and the cache's decision 3 are unmeasured. What we get: the owner
    agrees this sheet and the cache sheet on figures, not on a claim. **Recommend (the review's): measure both cells.**
    Measured at the gate: Django warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU,
-   one worker, measured with window-warm.py, stub-compile.md) beyond their noise floor (gate-outcome.md), with
+   one worker, measured with window-warm.py, checks/stub-workspace.py) beyond their noise floor (gate-outcome.md), with
    the cache's decision 3; a check, not a choice (not the stage-3 bars 32 ms and 177 ms).
 7. **Same-layer imports (review B10).** Example: `impl ryo_execute::CrossFileSink<S> for FileHandover` and
-   `impl ryo_execute::ProjectTables<S> for ProjectPopulation` import application/execute; PLAN section 4 lets
-   application import domain and outbound only, `check-graph.py` lets application import application. Why: one type
-   for the hand-over on both sides, one population builder (execute's decision 3). **Recommend (the review's first
-   option): ratify "same-layer imports allowed when acyclic" and write it into PLAN section 4.**
-   Accepted (owner: accept all picks for now): same-layer imports are allowed when there is no loop (`project` imports
-   `execute`), written into the plan.
+   `impl ryo_execute::ProjectTables<S> for ProjectPopulation` import application/execute; the plan's direction
+   table lets application import domain and outbound only, `check-graph.py` lets application import
+   application. Why: one type for the hand-over on both sides, one population builder (execute's decision 3).
+   **Recommend (the review's first option): ratify "same-layer imports allowed when acyclic" and write it into the
+   directions of `checks/check-graph.py`.** Accepted (owner: accept all picks for now): same-layer imports are allowed
+   when there is no loop (`project` imports `execute`), written into the plan.
 8. **Who locates a cross-file row (ADV, adversarial review V7).** Example: the tip locates closed rows after the run,
    from the bytes each file's visit verified (`locate_closed`, `check_session.rs:284`, called at `batch.rs:849`);
    execute
@@ -1127,11 +1127,11 @@ CROSSED: per file
    carrying it adds a seeding call to operators that only this would use. What we get: a smaller operators surface;
    row 23's measured subject restriction is carried (plan `Crossing.subject`, operators `subject_scope` and
    `RunPhase::AfterLastFile(AdmittedSubjects)`). Pick:
-   **not carried** (system-review.md O4). Made (owner: make it now): `Reuse` is not on any listing; nothing of
+   **not carried**. Made (owner: make it now): `Reuse` is not on any listing; nothing of
    it is built.
    `Reuse` is carried: a node result seeded from the reuse memo (`session.rs:205-221`) through operators'
    `FileBuffers::seed`; dropping it is a later perf iteration. The pick above is withdrawn.
-10. **Unread files of a cross-file rule: per call or per request (UNKNOWNS.md U-OWN-06).** Example:
+10. **Unread files of a cross-file rule: per call or per request.** Example:
     `CrossFileAnswers.unread`
    was one list for the whole call; the tip keys it by project (`project_unread`). Why: each lint request gets its own
    report; one list per call loses which request asked. **Recommend: per request.**
@@ -1171,8 +1171,8 @@ CROSSED: per file
 
 - Nothing was compiled or run. The draft's signatures are not type-checked: `ProjectPopulation<'a>` borrowing both
   `self` and `Programs`, `CrossFileRun`'s lifetimes, and the generic `CrossFileUseCaseImpl<L, W>` are proposals. J3: the
-  listings type-check together and the composition probe passes, 0 errors, 0 warnings (stub-compile.md; dataflow.md line
-  3, after the last api.txt change); `CrossFileUseCaseImpl<F>` since
+  listings type-check together and the composition probe passes, 0 errors, 0 warnings (checks/stub-workspace.py;
+  dataflow.md line 3, after the last api.txt change); `CrossFileUseCaseImpl<F>` since
 - Run over the whole folder: `check-quotes.py` 0 failures; `check-types.py` no type of this sheet defined twice;
   `check-graph.py` fails for this sheet only on `scheduler` (no sheet yet). Every quote was also re-checked by hand
   (count in the final report).
@@ -1277,7 +1277,7 @@ pick 4 had made the request's population `&dyn ryo_execute::ProjectTables` (form
   sheet,
   form C). The cross-file use case is held as `LintEnv::CrossFile` (form B), so a generic method costs no object safety.
 
-## Profiling (profiling-beads/11-project.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`,
 `SpreadService::new` (api.txt, each line tagged `..`). Points: one `<Crate>Point` enum on the listing with `From<..> for
@@ -1344,5 +1344,5 @@ unit services (`PopulationService`, `CarryService`, `JoinedService`, `LastReader
 `cross_file.population.*`, `ReceiveUseCaseImpl` enters `cross_file.receive`, `SpreadService` enters `cross_file.spread`
 and `cross_file.spread.job` (and sums each job's `run_counters().thread_cpu()` delta into
 `CrossFileAnswers.workers_cpu`, O8), and `CrossFileUseCaseImpl` the rest, around its calls into the private services.
-profiling-beads/11-project.md:58-60 (each gains `pub(crate) fn new(I)` from a clone of the kit) is not followed here;
+spec.md section 9 (each gains `pub(crate) fn new(I)` from a clone of the kit) is not followed here;
 reported as a shared-file change. `CrossFileSpread` sits under PORTS (A2).

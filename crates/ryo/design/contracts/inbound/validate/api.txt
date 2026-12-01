@@ -33,7 +33,7 @@ impl std::error::Error for ryo_validate::ValidateError
 impl core::fmt::Debug for ryo_validate::ValidateError
 impl core::fmt::Display for ryo_validate::ValidateError
 
-# the crate's measuring points (profiling-beads/19-validate.md)
+# the crate's measuring points (spec.md section 9)
 pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint
 pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Validate
 pub enum ryo_validate::inbound::use_cases::validate::types::ValidatePoint::Kinds

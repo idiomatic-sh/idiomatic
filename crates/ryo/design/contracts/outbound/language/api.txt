@@ -957,11 +957,11 @@ pub struct ryo_language::CollectedWord(pub u64)  -- owner "no exceptcion": a cel
 pub struct ryo_language::CollectedRow { pub relation: ryo_relations::Relation, pub words: Vec<ryo_language::CollectedWord> }  -- owner "no exceptcion": an owned list of cells; gone, `Collect::read` lends the store's reader
 pub fn ryo_language::Collect::count(&self, ryo_relations::Relation) -> ryo_table::Count  -- owner "no exceptcion": `Collect::read(relation)` then `TableRead::rows`
 pub fn ryo_language::Collect::rows(&self) -> Vec<ryo_language::CollectedRow>  -- owner "no exceptcion": `Collect::read(relation)` then `TableRead::cell`/`column`
-impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase> ryo_language::ProjectEngine for P  -- N49, N52: replaced by `impl ProjectEngine for LinkedProject<P, I>` (FACTORIES, profiling-beads/12-language.md:54 and its Done when :133: "no longer carries `impl<P: ProjectUseCase> ProjectEngine for P`"); the blanket impl let a language link a project engine that holds no kit, so its project points would be skipped; `link!` hands `LinkedProject::new(project, instruments)`
-pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  -- replaced in place by the line that takes the kit (profiling-beads/12)
-pub fn ryo_language::NumberedWalk::new(W) -> Self  -- replaced in place by the line that takes the kit (profiling-beads/12)
-impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  -- replaced in place by the line that takes the kit (profiling-beads/12)
-pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  -- replaced in place by the line that takes the kit (profiling-beads/12)
+impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase> ryo_language::ProjectEngine for P  -- N49, N52: replaced by `impl ProjectEngine for LinkedProject<P, I>` (FACTORIES, spec.md section 9 and its Done when :133: "no longer carries `impl<P: ProjectUseCase> ProjectEngine for P`"); the blanket impl let a language link a project engine that holds no kit, so its project points would be skipped; `link!` hands `LinkedProject::new(project, instruments)`
+pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>  -- replaced in place by the line that takes the kit (spec.md section 9)
+pub fn ryo_language::NumberedWalk::new(W) -> Self  -- replaced in place by the line that takes the kit (spec.md section 9)
+impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase> ryo_language::WalkEngine for ryo_language::NumberedWalk<W>  -- replaced in place by the line that takes the kit (spec.md section 9)
+pub fn ryo_language::outbound::language::factory::linked(ryo_language::Languages) -> impl ryo_language::LanguagePort  -- replaced in place by the line that takes the kit (spec.md section 9)
 # left the public listing in the re-review:
 pub fn ryo_language::fixed(&ryo_language::FixedIds, ryo_language::FixedWord) -> ryo_symbols::TextId  -- D3: now `Connection::fixed` on `ConnectionService` (`&self` first)
 pub fn ryo_language::syntax_error_rows(&ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)  -- D3: now `Connection::syntax_error_rows` on `ConnectionService` (`&self` first)
@@ -1032,7 +1032,7 @@ pub mod ryo_language::domain::node_table  -- 54 public items at the tip (NodeTab
 # The spike counters ("SPIKE (2026-11-21, never a contract)"):
 pub fn ryo_language::domain::fillers::service::{fill_begun, fill_counted, fill_counts_taken, fill_need_asking, fill_read, file_fills_settled}; pub struct ryo_language::domain::fillers::service::FillCounts  -- private to the crate, or to `ryo_profile` (outbound/profile) if a profile still reads them (no reader found outside the crate)
 # 25 library items of the first draft's kept list that no language imports, no engine crate calls and no kept signature
-# returns (by the nine languages' real imports at the tip, review.md section C; sheet 5f; `Noted` moved back):
+# returns (by the nine languages' real imports at the tip, the contract review section C; sheet 5f; `Noted` moved back):
 pub ryo_language::domain::builders::{Parent, diagnose_with_metadata, set_syntax_acceptance}; pub ryo_language::domain::completion::completion; pub ryo_language::domain::diagnostics::UNSPECIFIED_CODE  -- private
 pub ryo_language::domain::elements::{Numbers, child_of_kind, element_count, has_incomplete_lexical_stream, has_incomplete_syntax, kind_names, notes_of, source_order}  -- private (`element_count` is called only as the tree's, `node_table::element_count`)
 pub ryo_language::domain::names::name_of; pub ryo_language::domain::project_context::{observed, state}; pub ryo_language::domain::symbols::{file_in, intern}  -- private (`symbols::intern` is called only as `facts::intern`, which goes to symbols)
@@ -1048,7 +1048,7 @@ pub ryo_language::domain::keys::{BucketLink, KeyDigest, KeyRecord, KeyRecordInde
 pub ryo_language::domain::kind_index::index_kinds; pub ryo_language::domain::project_context::ProjectInventoryCompleteness  -- private
 pub ryo_language::domain::shapes::{KeptShapeWords, rewrite_shape_words}; pub ryo_language::domain::symbols::{Generation, QuerySymbols, hash_in, hash_of, name_made_across, places_mut}  -- private
 pub ryo_language::domain::targets::{PathPart, Scheme}  -- private
-# Two old contracts given their fate here by review.md section D (ledger "no-home" rows):
+# Two old contracts given their fate here by the contract review section D (ledger "no-home" rows):
 pub trait ryo_execution_runtime::outbound::facts::types::fact_sources::value::TreeSource  -- main; replaced-by `ryo_language::FileFacts.tree` (`ryo_tree::FileTree`, read through `ryo_tree::TreeRead`)
 pub trait ryo_executor::finish::TokenOrder  -- tip; replaced-by each language's `token-link` fill (`Fillers::<relation>`), which reads `&FileTree` where it took `&NodeTable`
 # Outside this crate, the concept's other homes, which this crate replaces:

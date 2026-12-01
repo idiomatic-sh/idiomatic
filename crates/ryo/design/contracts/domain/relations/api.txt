@@ -571,7 +571,7 @@ pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`
 pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`
 pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`
 # 7. No free function stays public; each of the 43 is a method of its concept's interface, same name and
-# argument order with `&self` first (domain-interfaces.md section 0). Five were `const fn`; their const forms are private in service.rs.
+# argument order with `&self` first (the domain pattern). Five were `const fn`; their const forms are private in service.rs.
 pub fn ryo_relations::all  -- `ryo_relations::Catalog::all` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::relation_named  -- `ryo_relations::Catalog::relation_named` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::column_named  -- `ryo_relations::Catalog::column_named` on `CatalogService` (`src/catalog/interface.rs`)

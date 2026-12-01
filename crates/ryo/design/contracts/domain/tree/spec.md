@@ -407,7 +407,7 @@ Feature: Locating an offset
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| none in this code (flags-audit.md F1-F17 name no tree code) | `fixtures` stays a test-only feature: the recording `TreeWrite`, no behaviour |
+| none in this code | `fixtures` stays a test-only feature: the recording `TreeWrite`, no behaviour |
 | `is_token -> bool` | `form_of -> ElementForm` |
 
 | Measuring point | Where | Rows in / out |

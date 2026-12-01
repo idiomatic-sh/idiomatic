@@ -36,7 +36,6 @@ and the `I: Instruments` adapter, and pass `Stores` as the `StoreFactory` to eve
 | tests.tsv | every test that must pass (35 rows) |
 | sheet.md | the evidence: sections 5 (the interface), 5j (injection), 5t (files: every path), 5u (domain pattern), 6 (proof), 7 (perf gains), 8, 9, 10, Reconciled, Profiling |
 | mechanisms.md | M1, M3, M4, M5, M6 (removed), M13, M47 |
-| profiling-beads/13-store.md | the measuring spec |
 | domain/table/api.txt | the contract you implement |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
@@ -64,7 +63,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | Peak memory (G2), ten workers | window-nine, heap high water | as above; dagster 1,492.5 MiB NF 0.19% (gate-outcome.md:172); Django 1,411.6 NF 1.18% (:179); fastapi 704.8 NF 0.52% (:193) | Integrator, gate | quiet window |
 | Row 18 held | dagster | peak no more than 1,510.0 MiB; retained answer bytes no more than 58,324,039 (execute's P25 line measures it) | Integrator (execute's section 5) | after benchmarks joined |
 | Test-only and real-tool symbols (G4, G5) | `nm --defined-only` over tm, vec, vec_ts, vec_rust, ryo | 0 symbols matching `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16-17) | Integrator | images built |
-| Per-step seams' landing gate | Callgrind with `InstrumentsOff`, `PRICE_BY_CRATE=1`, `CRATE ryo_store` | `store.tables.prepare` (per step), and every other point of the locked spec (profiling-beads/13-store.md:110-125): each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
+| Per-step seams' landing gate | Callgrind with `InstrumentsOff`, `PRICE_BY_CRATE=1`, `CRATE ryo_store` | `store.tables.prepare` (per step), and every other point of the locked spec (spec.md section 9): each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
 | Expected improvement: variant C's reads behind the store | G1 | -0.068% fastapi, -0.294% dagster instructions against build 139 (gate-outcome.md:473); inside the window's noise, so shown in G1 only | Integrator | with G1 |
 | Expected improvement: no column copies | the dagster CPU cell and G3 | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go (gate-outcome.md:474); not timed; dagster CPU b139 18.167 CPU-s NF 0.75% | Integrator, gate | with G1, G3 |
 | Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
@@ -389,7 +388,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          `store.tables.write` and `store.tables.release`
    SWAPPABLE PARTS: swap the store as a whole (columnar, packed, another pool policy) -> injected: `Stores` is the
       `ryo_table::StoreFactory` the edge hands to execute, project and operators at `new`
-      (profiling-beads/13-store.md:42)
+      (spec.md section 9)
       the column pool -> injected through `Stores::new(P, I)`: `P: ColumnPool`
          (`ryo_store::domain::column_pool::interface::ColumnPool`, `take`/`give`), build 139's thread-local size-class
          pool `ColumnPoolService` the one implementation the edges pass; levers L34, L35 become a second `ColumnPool`,
@@ -400,7 +399,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
       `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: `store.tables.prepare` (per step): +0.2% instructions or less against build 139 on fastapi and dagster,
       with InstrumentsOff (`PRICE_BY_CRATE=1`, `CRATE ryo_store`)
-      and the same bar, as the locked spec gives it (profiling-beads/13-store.md:110-125), for `store.factory.worker`
+      and the same bar, as the locked spec gives it (spec.md section 9), for `store.factory.worker`
          (per job per worker), `store.tables.write`, `write_retained`, `write_filled`, `release` (per table),
          `store.tables.distinct` (per set), `store.tables.pack` (per file per crossing), `store.tables.renumber` (per
          carried block), `store.tables.population` (per cross-file run), `store.tables.answers` (per rule per file),
@@ -503,7 +502,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | contract concept `tables/` (interface is `ryo_table::Tables`), `column_pool/`, `kept_room/`, `poolable/` each one trait implemented in service.rs | Builder |
 | D4 | no file over the length rule; no catch-all names | every file under the 400-line rule (sheet 5t); section 5 Integrator checks `tm check` passes | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for outbound/store | Builder |
-| E1 | no open row in tm-violations.md for the crate | tm-violations.md V66, V87 FIXED; the entries present at tm-entries.md:123-125 | Builder |
+| E1 | no open row in tm-entries.md section 5.15 for the crate | tm-entries.md section 5.15 V66, V87 FIXED; the entries present at tm-entries.md:123-125 | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-store`, `nu-hex-store`, the allowlist with `idiomatic-sh-ryo-measure` | Builder |
 | E3 | any rule hard-coding an old path has its new version | no old-path entry (a new crate) | Builder |
 | E4 | every new rule the crate relies on is drafted | `no-cell-copies` (excludes the store), `test-only-features`, the three profiling rules drafted in tm-entries.md | Builder |
@@ -568,7 +567,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | N31 | session counters P32 keep build 139's names | n/a: feeds no session counter (P32 `n`) | - |
 | N32 | node counters P33 | n/a: counts no node runs (P33 `n`) | - |
 | N33 | rows in and out P34 at row-making points | section 5 Integrator checks: `profiling.py outputs /tmp/ryo_store-profile --crate ryo_store` prints no MISSING line for it | Integrator |
-| N34 | outcomes P35 counted at a point | the one answer, a pool hit or miss, is `store.pool.take`'s rows out (profiling-beads/13-store.md:39) | Integrator |
+| N34 | outcomes P35 counted at a point | the one answer, a pool hit or miss, is `store.pool.take`'s rows out (spec.md section 9) | Integrator |
 | N35 | growth P36: N and 4N | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N36 | micro-bench P37 over every public method | `python3 C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N37 | per-rule compile and case times P38 | n/a: compiles no rules (P38 `n`) | - |

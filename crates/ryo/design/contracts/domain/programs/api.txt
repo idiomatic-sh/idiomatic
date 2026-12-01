@@ -12,7 +12,7 @@
 # No layout word appears in any signature (no Rc, Vec of rows, column).
 # Names borrowed from domain/plan: ryo_plan::{Lower, RuleCut, RuleId, RuleRole, ContextObservation, PlanError, PlanEmit}.
 # One language's kind vocabulary is ryo_relations::KindVocabulary, beside KindVocabularies.
-# Lines naming ryo_table::Shape or ryo_table::ColumnNumber are UNPROVEN until the table spike (domain/table/spike.md) passes.
+# Lines naming ryo_table::Shape or ryo_table::ColumnNumber are UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) passes.
 # COUNT: 46 public items (4 traits, 2 trait methods, 10 inherent functions, 20 structs, 5 enums, 5 associated types) plus
 # 19 enum variants, 8 impl lines and 27 root re-exports.
 #
@@ -164,7 +164,7 @@ pub fn ryo_programs::load::programs::value::Programs::input_unclaimed(&self, ryo
 pub fn ryo_programs::load::programs::value::Programs::plan(&self) -> &ryo_operators::PreparedProgram  -- not in the crate: moved to `BoundPrograms::plan`: the merged plan is prepared per worker (mechanisms.md M8, M9; operators' `PreparedProgram`)
 pub fn ryo_programs::load::programs::value::Programs::reads(&self, ryo_operators::RuleOrdinal, ryo_programs::load::types::LanguageNumber) -> Result<&ryo_programs::bind::types::RuleReads, &ryo_programs::load::types::RuleRefusal>  -- not in the crate: moved to `BoundPrograms::reads`: bound per worker and language (mechanisms.md M8, M10)
 pub fn ryo_programs::load::programs::value::Programs::reads_unclaimed(&self, ryo_operators::RuleOrdinal) -> Result<&ryo_programs::bind::types::RuleReads, &ryo_programs::load::types::RuleRefusal>  -- not in the crate: moved to `BoundPrograms::reads` over `BindLanguage::Unclaimed` (mechanisms.md M8)
-pub struct ryo_programs::load::types::LanguageNumber(pub u32)  -- not in the crate: named by no signature once `reads` and `input` are per language at `Bind::bind`; execute and screen number their own languages (review.md, needs other crates)
+pub struct ryo_programs::load::types::LanguageNumber(pub u32)  -- not in the crate: named by no signature once `reads` and `input` are per language at `Bind::bind`; execute and screen number their own languages (the contract review, needs other crates)
 pub use ryo_programs::load::types::LanguageNumber  -- not in the crate: a re-export of the item above
 # On the perf tip (2a207464c): 42 public items of the executor are this concept (sheet section 5g). All stop being public;
 # what they did is `load` or a `Programs` read, or it leaves for the crate named:

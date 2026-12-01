@@ -232,7 +232,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    Decisions this build follows:
    - DECISIONS.md 3.2 (mechanisms.md M12): each worker's dictionary is seeded (`Dictionary::seeded`), no frozen base
      under it.
-   - DECISIONS.md 3.3 (M13): two dictionaries as build 139; the caller translates a lent column. Pick 6 (PENDING.md):
+   - DECISIONS.md 3.3 (M13): two dictionaries as build 139; the caller translates a lent column. Pick 6 (DECISIONS.md):
      the
      store translates a lent Symbol column (`Tables::write_filled` with execute's `WordMap`); execute builds the map
         from
@@ -259,8 +259,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
       (`&mut Dictionary`) and never kept by the callee (PATTERN.md section 7).
    c) No config flags: no cargo feature, no environment read, no mode or boolean argument that picks an algorithm, no
       `cfg`
-      switch (only `#[cfg(test)]` on test modules). Build 139 had no flag in this code: no row F1-F17 of flags-audit.md
-      names domain/symbols. The swappable part instead: the dictionary's layout (a per-file arena, a frozen base with a
+      switch (only `#[cfg(test)]` on test modules). Build 139 had no flag in this code: no row F1-F17 of spec.md section
+      9 names domain/symbols. The swappable part instead: the dictionary's layout (a per-file arena, a frozen base with
+      a
          layer
       per worker), already swappable because callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the
       listing (`seeded` and `layer`), so the caller picks one (levers.md L8: one crate, no line changes).
@@ -292,7 +293,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
          `freeze`, `clear`, `layer`) are made by services that hold the kit, and a point at that call site measures that
             span:
          `execute.open.seeded`, `language.open.layer`, `execute.scan.clear`, `language.walk.clear`, `cross_file.share`,
-         `execute.share.freeze`, `language.vocabulary.freeze` (profiling-beads/10-execute.md, 11-project.md,
+         `execute.share.freeze`, `language.vocabulary.freeze` (application/execute/spec.md section 9, 11-project.md,
             12-language.md).
          A kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`,
             programs'
@@ -399,7 +400,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | src/lookup and src/intern each hold interface.rs + service.rs; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
    | D4 | no file over the length rule, no catch-all names | Integrator's `tm check` prints no finding under the crate | Integrator |
    | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | Cargo.toml `[dependencies]` holds hashbrown and rustc-hash only; sheet IMPORTS: none | Builder; Integrator `cargo tree` |
-   | E1 | no open row in tm-violations.md | every row for symbols is FIXED (tm-violations.md) | Builder (read) |
+   | E1 | no open row in tm-entries.md section 5.15 | every row for symbols is FIXED (tm-entries.md section 5.15) | Builder (read) |
    | E2 | `crate-symbols` and its spec entry exist at the new path | tm-entries.md:41-42 | Builder (read) |
    | E3 | any rule hard-coding an old path has its new version | no rule of this crate hard-codes an old path (item 7) | Builder (read) |
    | E4 | new rules relied on are drafted | `static-domain-interfaces`, `no-cell-copies` drafted in tm-entries.md (no fixtures feature here) | Builder (read) |
@@ -418,7 +419,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
    | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
    | J2 | ledger has no trait without a fate | ledger.tsv rows for `BaseWords`, `FileWords`, `Run` items have fates (check-ledger.py passes) | Builder (read) |
-   | J3 | the summary matches the listing | summary.md:26-80 against the built listing | Builder (read) |
+   | J3 | the summary matches the listing | spec.md section 5 against the built listing | Builder (read) |
    | K1 | dataflow.dot nodes match the listing | dataflow.dot:341-345 | Builder (read) |
    | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for symbols | Integrator |
    | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings (stub-workspace.py) | Integrator |
@@ -482,7 +483,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | N49 | every crossed constructor takes the kit | n/a: no service and no constructor of one (api.txt:91-92) | - |
    | N50 | typed points enum | n/a: POINTS none, so no `SymbolsPoint`; no `PointName(` in src | - |
    | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 6; `grep -rn 'ryo_measure' src` prints nothing | Builder |
-   | N52 | every part worth swapping injected | SWAPPABLE PARTS equals profiling-beads/3-symbols.md:27 | Builder (read) |
+   | N52 | every part worth swapping injected | SWAPPABLE PARTS equals spec.md section 9 | Builder (read) |
    | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing | Builder |
    | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
    | N55 | per-step point landing-gate line | n/a: no per-step point | - |

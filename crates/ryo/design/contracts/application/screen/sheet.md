@@ -449,7 +449,7 @@ pub enum Verdict {
 - `Run`: evaluate it.
 - `Absent`: a cross-file rule; `ScreenScratch::absent(rule) -> &[Presence]` says, per carried input, whether this file
   has none (build 139: `b.absent`, written at `CS/pairs.rs:336-346`, read by `CS/frontier.rs:93`). Every input absent
-  is `Skip`. Build 139's `Verdict { Skip, Run, Answered(Located) }` sketch (plan Appendix A 3.8, `PLAN.md:1261-1275`)
+  is `Skip`. Build 139's `Verdict { Skip, Run, Answered(Located) }` sketch (the plan's first draft)
   lacked this case.
 - `Answered`: the screen proved the rows; `ScreenScratch::located(&screens, rule)` (it needs the prepared certificate
   columns, `CS/pairs.rs:386`) yields one `LocatedNodes { columns, nodes }` per emit, which execute writes through
@@ -504,9 +504,9 @@ main, the three `presence` items go to `domain/operators` (decision 1), not to t
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-screen`, `nu-hex-screen`, `idiomatic-rust`;
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-screen`, `nu-hex-screen`, `idiomatic-rust`;
 tm-entries.md):
-rows V3, V17, V33, V52, V58, V79 of tm-violations.md.
+rows V3, V17, V33, V52, V58, V79 of tm-entries.md section 5.15.
 
 - **Two use cases** (`use-case-methods`, V33): `PrepareScreensUseCase::prepare_screens`, with `ScreenTarget` telling a
   language's screens from the unclaimed files'; `ScreenUseCase` with its two passes, generic over the file `F:
@@ -605,9 +605,9 @@ into a store table with `TableWrite::column` and `facts` lends its reader (`type
 screen reads it by cursor (`TableRead::column`, `ColumnRead::at`) as every caller of a table does; `ScreenScratch`
 holds no cells. Execute keeps each filled table in a slot that never moves once filled (one slot per relation, set
 once), so a reader of an earlier relation stays valid while a later fill writes the store (the table contract's A5:
-`Tables::read<'t>(&self, &'t Table) -> Reader<'t>` borrows the table, not the store; spike-c.md). Build 139's
-`Table.index` is cleared and never read (`pair_checks.rs:190`), so it is dropped; `allowed` (`pair_checks.rs:1062`) is
-read by cursor, not collected. Reading in place without the copy is a later perf iteration.
+`Tables::read<'t>(&self, &'t Table) -> Reader<'t>` borrows the table, not the store; domain/table/spec.md section 8).
+Build 139's `Table.index` is cleared and never read (`pair_checks.rs:190`), so it is dropped; `allowed`
+(`pair_checks.rs:1062`) is read by cursor, not collected. Reading in place without the copy is a later perf iteration.
 
 Where build 139 copies a relation's columns for the screen:
 
@@ -642,7 +642,7 @@ probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) cover this crat
 
 ### 5r. Review findings that shaped the listing
 
-Each holds now (review.md, adversarial-review.md):
+Each holds now (the contract review, the adversarial review):
 
 - **Two passes (M15):** `contents` and `checks`, execute's fill between them (section 5, the calls).
 - **Prepared per worker (M14):** `prepare_screens` at execute's `open`; row 13 (one shared set) is not carried; the work
@@ -717,7 +717,7 @@ row 21 (operators' bound predicate, symbols, screen), row 35 (plan's step shapes
 - **The lint images** (`vec`, `vec_ts`, `vec_rust`, `tm`; `crates/ryo/crates/executor/benches/lint_image`) run the
   screen end to end through the SDK and name nothing here. With the screen switched off, CPU rises about 30% on fastapi
   and dagster and 14% on the Tastemaker check (screening is 9 to 13% of CPU;
-  `discovery-inputs/review-performance.md:24`;
+  `ryo-poc-evidence:build/ports/stage2/discovery-inputs/review-performance.md:24`;
   measured on the probe branch, section 11).
 - **Counters.** Build 139's driver `Clock` (`screen`, `bound_proofs`, `bulk_screen_files`, `exact_inputs`, `skipped`,
   `certified`, `literal_positions`, `requirement_programs`) is printed as one `CHECK_SESSION` line (`CS/replay.rs:278`)
@@ -775,10 +775,10 @@ CROSSED: per file
    Accepted (owner: accept all picks for now).
 2. **Whether the screen may answer a rule.** Example: `exact_locations` (`CS/pairs.rs:371`) feeds
    `publish_locations` (`X/check_session.rs:1305`), so a rule is answered from the tree without evaluation; one run
-   certifies 387 of 7,379 pairs (`discovery-inputs/rows-trace.md:90`). Why: with it, "Owns" reads "can produce a row,
-   and which"; without it the screen is a pure filter. Outcome: `Verdict::Answered` stays; the screen gives the nodes
-   and execute writes the rows; the case table (answered rows equal the evaluated rows) is one of this crate's contract
-   tests, written in the same landing. Made (owner: make it now).
+   certifies 387 of 7,379 pairs (`ryo-poc-evidence:build/ports/stage2/discovery-inputs/rows-trace.md:90`). Why: with it,
+   "Owns" reads "can produce a row, and which"; without it the screen is a pure filter. Outcome: `Verdict::Answered`
+   stays; the screen gives the nodes and execute writes the rows; the case table (answered rows equal the evaluated
+   rows) is one of this crate's contract tests, written in the same landing. Made (owner: make it now).
 3. **Where the screens are prepared.** Example: `Retained` lives in each shard's `ReaderState`
    (`X/check_session.rs:846`) and `Program` holds a `RefCell` (`pair_summary.rs:110`); clause words are bound by
    `run.sym` per worker (`X/check_session.rs:966`); row 35 measured preparation at 0.045 to 0.05 CPU-s per set, paid per
@@ -798,11 +798,12 @@ CROSSED: per file
    report. Accepted (owner: accept all picks for now).
 
 6. **Same-layer imports.** Example: execute's `ScanEnv::PrepareScreens` and its `ScreeningPassService` over
-   `ScreenUseCase` import this crate, application -> application; PLAN section 4 allowed application to import domain
-   and outbound only, while `checks/check-graph.py` allows it. Why: the screen is called from inside the file's lend,
-   so execute must name it; the alternative is a port execute declares and this crate implements, a trait with one
-   implementation. Outcome: same-layer imports are allowed when there is no loop, written into the plan's import rules;
-   the graph stays acyclic (screen < execute < project). Accepted (owner: accept all picks for now).
+   `ScreenUseCase` import this crate, application -> application; the plan's direction table
+   allowed application to import domain and outbound only, while `checks/check-graph.py` allows it. Why: the screen is
+   called from inside the file's lend, so execute must name it; the alternative is a port execute declares and this
+   crate implements, a trait with one implementation. Outcome: same-layer imports are allowed when there is no loop,
+   written into the plan's import rules; the graph stays acyclic (screen < execute < project). Accepted (owner: accept
+   all picks for now).
 
 7. **How the screen's clause words reach the worker's dictionary** (mechanisms.md M8, M12, M14). Example: build 139
    seeds each shard's `run` with the declared words (`check_session.rs:883-893`), then binds the screen's clause words
@@ -832,13 +833,13 @@ CROSSED: per file
   only by the screen's own `exact.rs` and `pair_checks.rs` (mechanisms.md M39).
 - A rule's `StepNumber` is not its merged node: build 139 maps each program step to the worker's merged plan through
   `Bound.slots` (`check_session/shared.rs:43-52`), an equal step of two rules sharing one slot; the screen, prepared
-  per worker at `open` (M14), takes that map there through `StepNodes::node` (domain/operators/sheet.md section 11,
-  UNKNOWNS.md U-STEP). Whether `Crossing.bound` carries the file-local origin steps build 139 reads as
-  `Partition.domains`/`reach` (`CS/pairs.rs:406-416`) is plan's and programs'.
+  per worker at `open` (M14), takes that map there through `StepNodes::node` (domain/operators/sheet.md section 11).
+  Whether `Crossing.bound` carries the file-local origin steps build 139 reads as `Partition.domains`/`reach`
+  (`CS/pairs.rs:406-416`) is plan's and programs'.
 - Not measured: `any_word` against build 139's `any_symbol`, and one witness program per language against build 139's
   one per admitted set (`Retained::merged`); per-file work stays bounded by the active pairs' `selected` mask.
 - The perf rows are quoted from `perf-gains.tsv`; no measurement was taken here.
-- `FunctionsItem` for the operators sheet is a name from Appendix A, not checked against that listing.
+- `FunctionsItem` for the operators sheet is a name from the plan's first draft, not checked against that listing.
 - The binding vs program distinction: build 139 keys a screen by (program, target steps, cut domains) per binding
   (`CS/pairs.rs:448-453`); hosted relations make two bindings of one program. `RuleOrdinal` is one per binding only if
   one load has one set of host declarations, which the programs sheet assumes and does not prove (execute sheet 11 says

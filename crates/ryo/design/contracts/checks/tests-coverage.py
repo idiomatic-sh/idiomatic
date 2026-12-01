@@ -29,10 +29,8 @@ Failures:
 - a row at a revision that names a test that revision does not have (a stale or misspelt name);
 - a promise of a crate that no tests.tsv row of that crate proves: a row proves promise N when its what_it_proves cites
   it as `[promise N]` (or `[promises N, M]`). The promises are the rows `REQ-<CRATE>-N` of spec.md "## 6. Requirements"
-  (templates/spec.md; <CRATE> the folder's last name in capitals, else a failure); a crate with no spec.md yet (the
-  rewrite to the templates, bead ryo-fmx3.1.13.23.4.171.2) is read from its summary.md: each numbered item of "The
-  contract: what it promises", or of benchmarks' "The contract: what each benchmark measures"; a summary whose first
-  line is `DROPPED .. (owner: "..")` promises nothing."""
+  (templates/spec.md; <CRATE> the folder's last name in capitals, else a failure); the dropped crate (inbound/describe,
+  owner: "crate? delete both.") has no spec.md and promises nothing. Its sheet.md holds its dropped tests' rows."""
 import collections, os, re, subprocess, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spec_sections import section, table_rows
@@ -232,16 +230,20 @@ fails = []
 rows = []  # (crate, where, rev, path, name, dest, fate, proves)
 for crate in FOLDERS:
     sheet = os.path.join(ROOT, crate, "tests.tsv")
+    # a dropped crate (sheet.md starts DROPPED) has no work order: its sheet.md holds its dropped tests
+    dropped = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")
+    if dropped:
+        sheet = os.path.join(ROOT, crate, "sheet.md")
     if not os.path.exists(sheet):
         fails.append(f"{crate}: no tests.tsv")
         continue
     with open(sheet, encoding="utf-8") as fh:
         for number, line in enumerate(fh, 1):
             cells = line.rstrip("\n").split("\t")
-            if len(cells) < 6 or cells[0] == "source_rev":
+            if len(cells) < 6 or cells[0] == "source_rev" or (dropped and cells[4] != "dropped"):
                 continue
             rev, path, name, dest, fate, proves = cells[:6]
-            where = f"{crate}/tests.tsv:{number}"
+            where = f"{crate}/{os.path.basename(sheet)}:{number}"
             rows.append((crate, where, rev, path, name, dest, fate, proves))
             if fate not in FATES:
                 fails.append(f"{where}: fate `{fate}` is not carried, restated, new or dropped")
@@ -360,7 +362,6 @@ for rev, path in files:
 
 # ---- promises
 CITE = re.compile(r"\[promises? (\d+(?:,\s*\d+)*)\]")
-PROMISE_HEAD = re.compile(r"^#+\s*The contract: what\b.*$", re.M)
 REQ_ID = re.compile(r"REQ-([A-Z0-9-]+)-(\d+)")
 
 
@@ -380,30 +381,11 @@ def spec_promises(crate, text):
     return out
 
 
-def summary_promises(crate, text):
-    """[(n, text)] from summary.md's `The contract: what ...` list, or None when it has no such section."""
-    m = PROMISE_HEAD.search(text)
-    if not m:
-        return None
-    nxt = re.search(r"^#{1,%d}\s" % len(re.match(r"#+", text[m.start():]).group(0)), text[m.end():], re.M)
-    body = text[m.end(): m.end() + nxt.start()] if nxt else text[m.end():]
-    return [(int(pm.group(1)), pm.group(2)) for pm in re.finditer(r"^(\d+)\.\s+(.*)$", body, re.M)]
-
-
 for crate in FOLDERS:
-    spec, summary = os.path.join(ROOT, crate, "spec.md"), os.path.join(ROOT, crate, "summary.md")
-    if os.path.exists(spec):
-        page, promises = "spec.md", spec_promises(crate, open(spec, encoding="utf-8").read())
-    elif os.path.exists(summary):
-        page, text = "summary.md", open(summary, encoding="utf-8").read()
-        if re.match(r"DROPPED .*owner: \"", text):
-            continue  # the owner dropped the crate: it promises nothing
-        promises = summary_promises(crate, text)
-        if promises is None:
-            fails.append(f"{crate}/summary.md: no `The contract: what ...` section")
-            continue
-    else:
-        continue
+    spec = os.path.join(ROOT, crate, "spec.md")
+    if not os.path.exists(spec):
+        continue  # the dropped crate (inbound/describe): it promises nothing
+    page, promises = "spec.md", spec_promises(crate, open(spec, encoding="utf-8").read())
     cited = set()
     for r in rows:
         if r[0] == crate:

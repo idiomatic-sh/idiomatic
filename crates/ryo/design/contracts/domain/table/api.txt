@@ -7,7 +7,7 @@
 # (sheet section 9, "Layout words in signatures"; decision 1). Typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`,
 # `FileId`) are the relations listing's (decision 4). The tree is its own crate (domain/tree, decision 7); this listing keeps
 # the cell words both crates name: `Position`, `Offset`, `ByteSpan`, `Count`, `NameText`.
-# Readers are `Copy` with no shape, `distinct` is one call per set, and `write` takes the room (adversarial-review.md).
+# Readers are `Copy` with no shape, `distinct` is one call per set, and `write` takes the room (the adversarial review).
 # Two contract concepts: `tables/` (`Tables`, the store's contract) and `store_factory/` (`StoreFactory`, its word
 # `WorkerShare`): a service that opens per-worker stores is handed the factory at `new` and makes each worker's store in that
 # worker's scratch; no method of another crate takes a store or is generic over one. outbound/store implements both.
@@ -149,11 +149,11 @@ pub fn ryo_values::domain::rows::service::positions(RowCount) -> impl Iterator<I
 pub fn ryo_values::domain::rows::service::column_in  -- a generic slice helper, not a table call
 pub fn ryo_values::domain::rows::service::cell(&[Value], ColumnIndex) -> Result<Value, RowsError>  -- becomes `TableRead::cell`, without the `Result`
 pub enum ryo_relations::domain::relations::types::Value  -- stays public on the relations listing (relations decision 2); not a table type: a table's reader reads `CellWord` and the column's `CellKind`
-# Also leaving the crate they are in today (plan Appendix A 3.3 says these move down to `table` when it lands):
+# Also leaving the crate they are in today (the plan's first draft says these move down to `table` when it lands):
 pub struct ryo_relations::domain::relations::types::FactColumn(pub Vec<u64>)  -- layout; `Vec<u64>` is the store's business
 pub struct ryo_relations::domain::relations::types::ColumnsView<'a> { pub kinds, pub columns }  -- replaced by `Tables::Reader<'t>`
 pub trait ryo_relations::domain::relations::types::Rows<Row>  -- the typed per-relation row writer stays in `relations` (it names the catalog's row types); it is NOT this crate's
-pub(crate) trait ryo_execution_domain::domain::table_model::collections::representations::interface::RepresentationsItem  -- main's crate-internal cell/row/bulk reads of a table model: replaced-by `ryo_table::TableRead` (review.md section D)
+pub(crate) trait ryo_execution_domain::domain::table_model::collections::representations::interface::RepresentationsItem  -- main's crate-internal cell/row/bulk reads of a table model: replaced-by `ryo_table::TableRead` (the contract review section D)
 # On the perf tip (2a207464c), the executor's table concept has 26 public items in `finish.rs` lines 90-300;
 # 17 of them stop being public (they are the store's inside):
 pub struct ryo_executor::finish::Table { pub names, pub tys, pub cols, pub n }  -- `cols: Vec<Vec<u64>>` is the layout word the contract must not expose

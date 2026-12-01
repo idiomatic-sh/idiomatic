@@ -17,9 +17,11 @@
     // BUILD.md carries moves.tsv rows (tab-separated, read by checks/coverage.py) in ```tsv blocks.
     "MD010": { "ignore_code_languages": ["tsv"] }
   },
+  // A scope report's first two lines (the verdict and `BEADS: <id> ...`) are read by the launch guard, which wants every
+  // bead on line 2: they are the report's front matter, as YAML front matter is any other page's.
+  "frontMatter": "^(?:---[\\s\\S]*?\\n---[^\\S\\n]*|(?:PROCEED|RESHAPE|DEFER|DROP)\\b[^\\n]*\\nBEADS:[^\\n]*)(?:\\r?\\n|$)",
   "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "*/*/sheet.md", "languages/sheet.md", "benchmarks/sheet.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
-            "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "flags-audit.md", "gate-outcome.md",
-            "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "shared-vocabulary.md", "domain-interfaces.md",
-            "semantic.md"],
+            "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "gate-outcome.md",
+            "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "scope-build.md"],
   "ignores": ["inbound/describe/**"]
 }

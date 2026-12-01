@@ -41,8 +41,6 @@ the `I: Instruments` adapter.
 | sheet.md | the evidence: sections 5b-5d (each line, what it needs from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decision 11, and the sections "Reconciled with the other crates' needs", "`RequestProject::Read` crossed per file, so generic" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M3, M4, M5, M12, M17: the mechanisms this crate carries unchanged |
-| ../../profiling-beads/11-project.md | the locked profiling spec of this crate |
-| ../../flags-audit.md | F6: the budget flag this crate replaces |
 
 - Your dependencies are the generated stubs (BUILD.md step 3:
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from
@@ -99,7 +97,7 @@ Decisions already made (spec.md section 10; build as written):
 | S11 | Bar cell dagster total CPU, one worker (row 7) | window-nine | `median(new) <= median(b139) x (1 + NF)`; b139 18.167 CPU-s, NF 0.75% (gate-outcome.md:171); row 7's 22.12 CPU-s was the figure when it landed | gate | quiet window |
 | S12 | Bar cell dagster peak, one worker (row 7) | heap observer high water | as above; b139 419.3 MiB, NF 0.00% (gate-outcome.md:173); row 7's 477.0 MiB was the figure when it landed | gate | quiet window |
 | S13 | Bar cell Django peak, one worker (row 23) | heap observer high water | as above; b139 386.1 MiB, NF 0.00% (gate-outcome.md:180) | gate | quiet window |
-| S14 | Bar cells Django warm rerun and one edit (decision 11.6) | `window-warm.py` | no worse than build 139 in the same window beyond NF; nf139 85.8 ms NF 6.67% (gate-outcome.md:181), 2,313.2 ms NF 6.05% (:182); build 139's own earlier figures 68.8 ms and 2,469 ms CPU (stub-compile.md section 4) | Integrator | quiet window |
+| S14 | Bar cells Django warm rerun and one edit (decision 11.6) | `window-warm.py` | no worse than build 139 in the same window beyond NF; nf139 85.8 ms NF 6.67% (gate-outcome.md:181), 2,313.2 ms NF 6.05% (:182); build 139's own earlier figures 68.8 ms and 2,469 ms CPU (checks/stub-workspace.py) | Integrator | quiet window |
 | S15 | Per-step seams' landing gate | Callgrind with `InstrumentsOff` | `cross_file.receive`, `cross_file.population.file_tables`, `cross_file.evaluate.memo_hit`, `cross_file.evaluate.memo_miss`, the per-rule-per-request points, `cross_file.spread.job` and the injected `CrossFileSpread::spread` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
 | S16 | Expected improvements | none of its own: the one-edit and store cells K improves (Django 2,469 -> 475 ms, pandas 389 ms, fastapi 301 ms; row 53) are outbound/cache's and inbound/lint's | this crate must not widen them | gate | quiet window |
 | S17 | Bar-cell rule | every cell | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | gate | quiet window |
@@ -499,7 +497,7 @@ Decisions already made (spec.md section 10; build as written):
    through a...
       `cross_file_calls_the_injected_spread_once_per_call`
 
-6. PROFILE (locked spec profiling-beads/11-project.md; read by checks/profiling.py)
+6. PROFILE (locked spec: spec.md section 9; read by checks/profiling.py)
    Default compositions pass `InstrumentsOff`.
    `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed
       are
@@ -664,7 +662,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs; no I/O | Builder |
 | D4 | no file over the length rule; no catch-all names | each file within 400 lines (sheet 5t's budgets); item 9 INTEGRATOR `tm check` exits 0 | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for application/project | Builder |
-| E1 | no open row in tm-violations.md for the crate | tm-violations.md V2, V16, V32, V43, V78 FIXED | Builder |
+| E1 | no open row in tm-entries.md section 5.15 for the crate | tm-entries.md section 5.15 V2, V16, V32, V43, V78 FIXED | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-cross_file`, `nu-hex-cross_file`, and the allowlist with `idiomatic-sh-ryo-measure` | Builder |
 | E3 | any rule hard-coding an old path has its new version | tm-entries.md lists the project-to-cross_file renames | Builder |
 | E4 | every new rule the crate relies on is drafted | the rules of item 8 are drafted in tm-entries.md 5c, 6a, 10b | Builder |
@@ -747,7 +745,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
 | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
 | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
-| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `CrossFileSpread` = profiling-beads/11-project.md's `Spread`, and `RuleBudget`, both injected through `CrossFileEnv` | Builder |
+| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `CrossFileSpread` = spec.md section 9's `Spread`, and `RuleBudget`, both injected through `CrossFileEnv` | Builder |
 | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
 | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% per workload, no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static application/project` prints nothing | Builder |
@@ -811,7 +809,7 @@ python3 $C/checks/profiling.py static application/project
 | I2 | the crate's tests pass | see I2 below | passes, no test ignored, the 8 compile_fail doctests included |
 | I3 | the allocation and crossing tests pass, alone in their process | see I3 below | passes |
 | I4 | Tastemaker passes on the crate | see I4 below | exits 0 with the tree-built tm |
-| I5 | warm rerun and one edit no worse than build 139 | see I5 below | prints Django warm rerun and one edit CPU no worse than build 139 in the same window beyond their noise floor (gate-outcome.md:181-182; build 139's earlier 68.8 ms and 2,469 ms, stub-compile.md section 4) |
+| I5 | warm rerun and one edit no worse than build 139 | see I5 below | prints Django warm rerun and one edit CPU no worse than build 139 in the same window beyond their noise floor (gate-outcome.md:181-182; build 139's earlier 68.8 ms and 2,469 ms, checks/stub-workspace.py) |
 | I6 | instructions in the crate within +0.2% of build 139 (G1) | see I6 below | prints a `CRATE ryo_cross_file` line within +0.2% for each workload and no BREACH line (gate-nocopy.md G1; run from the worktree) |
 | I7 | the bench runs and prints its growth measures | see I7 below | exits 0 and prints the three growth measures for each bench |
 | I8 | the crate's profile is written | see I8 below | exits 0 and writes /tmp/ryo_cross_file-profile/by-crate.json |

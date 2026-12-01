@@ -204,7 +204,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.6):
    registry, a store, a scheduler, a clock, a global or static, an `Instruments` adapter. No state kept between calls.
 
    c) No config flags: no cargo feature but the test-only `fixtures`, no environment read, no mode or boolean argument,
-   no cfg switch. Build 139 had none in this code; flags-audit.md F1-F17 touch validate only through F15 (its `fixtures`
+   no cfg switch. Build 139 had none in this code; spec.md section 9 touch validate only through F15 (its `fixtures`
    feature listed in `test-only-features`). Swappable parts it takes instead: the check (`CheckPort`), the judge
    (`JudgePort`), the language port.
 
@@ -336,7 +336,7 @@ Verify every line before you say done.
 | D3 | one trait per concept, no I/O in domain | the use case and two ports with adapters; no domain concept | Builder |
 | D4 | file length; no catch-all names | every file well under the rule; no common/utils | Builder |
 | D5 | imports per directions; IMPORTS = MAY IMPORT | `python3 C/checks/check-graph.py C`; Cargo.toml lists the 6 crates | Builder |
-| E1 | no open tm-violations row | V25, V51 FIXED | Integrator |
+| E1 | no open tm-entries.md section 5.15 row | V25, V51 FIXED | Integrator |
 | E2 | entries exist | tm-entries.md:164-166 (allowlist with measure) | Integrator |
 | E3 | old-path rules re-pointed | none hard-codes core's validate path | Integrator |
 | E4 | new rules drafted | section 10 rules in tm-entries.md | Integrator |
@@ -355,7 +355,7 @@ Verify every line before you say done.
 | I5 | contracts compile together | stub workspace cold check 0 errors 0 warnings | Builder |
 | J1 | quotes match | `python3 C/checks/check-quotes.py C` 0 failures | Builder |
 | J2 | ledger complete | `python3 C/checks/check-ledger.py C` 0 failures | Builder |
-| J3 | summary matches listing | summary.md: `ValidateUseCaseImpl<I>`, `ValidatePorts` with `instruments`, 6 crates | Builder |
+| J3 | summary matches listing | spec.md section 5: `ValidateUseCaseImpl<I>`, `ValidatePorts` with `instruments`, 6 crates | Builder |
 | K1 | dataflow nodes match | dataflow.dot:40-48 against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace | Builder |
@@ -419,7 +419,7 @@ Verify every line before you say done.
 | N49 | the kit in every service | `ValidateUseCaseImpl::new` takes `I`; `ryoql(C)`, `plan(L)` named under NOT MEASURED AT A POINT | Builder |
 | N50 | typed points | `ValidatePoint` in validate/types.rs with `From<ValidatePoint> for PointName` | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT of item 6 | Builder |
-| N52 | swappable parts injected | SWAPPABLE PARTS of item 6 (profiling-beads/19-validate.md) | Builder |
+| N52 | swappable parts injected | SWAPPABLE PARTS of item 6 (spec.md section 9) | Builder |
 | N53 | only edges pick tools | `profiling.py static inbound/validate` prints nothing | Builder |
 | N54 | zero cost off | product and gate images pass `InstrumentsOff`; G1, G5 | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | n/a |

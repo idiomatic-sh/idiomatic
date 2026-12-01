@@ -110,8 +110,14 @@ fails = []
 rows = []  # (crate, file:line, rev, path, lines, change, note)
 for crate in FOLDERS:
     p = os.path.join(ROOT, crate, "moves.tsv")
+    # a dropped crate (sheet.md starts DROPPED) has no work order: its sheet.md holds its left-behind rows
+    dropped = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")
+    if dropped:
+        p = os.path.join(ROOT, crate, "sheet.md")
     for n, raw in enumerate(open(p, encoding="utf-8"), 1):
         line = raw.rstrip("\n")
+        if dropped and (line.count("\t") != 5 or line.split("\t")[4] != "left-behind"):
+            continue
         if not line.strip() or line.lstrip("# ").startswith(("DRAFT", "DROPPED")) or line.startswith("source_rev\t"):
             continue
         c = line.split("\t")

@@ -90,7 +90,7 @@ of them is a designed store port:
 - **The tree of one file**: `language/src/domain/elements` (1,088 lines with tests, 2 `#[test]`):
   `pub struct Elements {`  `@f4ae3bd802:crates/ryo/crates/language/src/domain/elements/types.rs:114` ("its syntax tree
   in pre-order, column by column, 28 bytes for each element"). Decision 1: the tree is `domain/tree`'s (Made).
-- **A memory probe** `MemoryPort` (core, 412 lines with tests, 5 `#[test]`), which the plan's Appendix A 3.12 and
+- **A memory probe** `MemoryPort` (core, 412 lines with tests, 5 `#[test]`), which the plan's first draft and
   section 8.2 list as store code: `pub trait MemoryPort: Send + Sync {`
   `@f4ae3bd802:crates/ryo/crates/core/src/outbound/memory/interface.rs:7`, two methods (`budget`, `resident_bytes`).
   On main it is called by core's file analysis, cross-file phase and storing services and composed by the command
@@ -300,7 +300,7 @@ measured policy (size classes, a total-cell budget per worker) but with no test 
 69 PORTS, 5 FACTORIES). On main: 23 public
 (the facts port) plus 19 crate-internal (`kept_room`). On the tip: 160, of which the tree's 54 are `domain/tree`'s.
 
-**The claim it starts from.** Appendix A 3.12 (`PLAN.md:1349-1359`): `impl Tables for Store`, TreeRead/TreeWrite
+**The claim it starts from.** The plan's first draft: `impl Tables for Store`, TreeRead/TreeWrite
 for its node table, and `pub fn store(budget: MemoryBudget, workers: WorkerCount) -> Store`, "one per worker".
 Checked against the code and corrected in five places (the fifth, Made: the node table is `domain/tree`'s, not the
 store's): (1) there is no memory budget in the pool today: its total
@@ -328,7 +328,7 @@ and replaces its row-shaped words with the table listing's.
   (lint, which hands each job's store to execute's `open`) holds an opener `Fn(WorkerCount) -> S` (the SDK sheet's
   form), or `worker` on a trait: decision 4 (g). **Not `Send`, on purpose:** a `Store` moved to another thread would
   restore the wrong thread's share and fill the wrong pool, so lint's `S: Tables + Send` and project's coordinator
-  slice `&mut [S]` refuse this store as drafted (adversarial-review.md S4; Needs other sheets there).
+  slice `&mut [S]` refuse this store as drafted (the adversarial review S4; Needs other sheets there).
 - Main's `FactsWorker` maps onto `Store` as `Tables`: `columns_mut` -> `write` (and `TableFill`), `rows(relation)`
   -> `read` of the filled table, `release` -> `release`. Its `keep`, `finished` and `FactsFinish::{kept, sources}`
   (words that outlive the worker, met after the files) are the packed sendable table of decision 4 (d), which the
@@ -367,7 +367,7 @@ and replaces its row-shaped words with the table listing's.
 - `WorkerWriter`: `TableWrite` for computed tables, and **`TableFill` for a language's fill**. That replaces the
   language's `FilledColumns(pub Vec<FilledColumn>)`: `FactSource::fill(.., out: &mut FilledColumns)` becomes a fill
   into the store's writer (the language listing holds it as `&mut dyn TableFill`, crossed once per column: `TableFill`
-  has only `column` since review.md), and `finish()` gives a
+  has only `column` since the contract review), and `finish()` gives a
   `WorkerTable` that `read` lends in place. This is how perf row 25 ("provider columns lent without a copy") is kept:
   the filled columns are the store's own from the start, so there is nothing to borrow. The table listing
   hands the column over by value (`TableFill::column(Vec<CellWord>)`, decision 4 (h) taken), which removes the
@@ -408,7 +408,7 @@ project (its packed pieces, `CarriedBlock`, `CarriedSchemas` and the read over m
 behind decision 4 (d), as the project sheet's R3 asks); the version's source bytes, file number and text caches in
 `FileVersion`: execute.
 
-**The two changes the spike forced** (`domain/table/scope-table-spike.md` 2.3, spike.md "Forced changes"), now taken
+**The two changes the spike forced** (gate-outcome.md section 8.9, S1, the table spike "Forced changes"), now taken
 by the table listing (the store's lines are no longer conditional):
 
 - **D1, a column cursor** (`ColumnRead::at(row)`, `TableRead::column(c)`): the store's cursor is the tip's
@@ -440,12 +440,12 @@ store listing has no `Option` in a public line.
 
 ### 5u. Domain pattern
 
-- **Renames followed** (domain-interfaces.md section 0): the store implements `ryo_table::Tables` (was `TablePort`);
+- **Renames followed** (the domain pattern): the store implements `ryo_table::Tables` (was `TablePort`);
   every call,
   associated type and bound is unchanged, and `Tables::Writer` now names `+ TableFill`, which `WorkerWriter` already
   implements
   (`take`, `column`). The impl line carries `..`; the rest of the page says `Tables`.
-- **V66** (tm-violations.md, resolved by domain-interfaces.md section 9): `ryo_table::Tables` is a domain contract, not
+- **V66** (tm-entries.md section 5.15, resolved by the domain pattern): `ryo_table::Tables` is a domain contract, not
   a port, so
   the store is not an adapter: it implements it as a concept of its own domain, names kept.
 - **nu-hex 0.4.0** (tm-entries.md 5b): `src/domain/tables/` is the implementing side of table's contract concept. It
@@ -732,7 +732,7 @@ this crate only through G1's per-crate split, which places instructions by sourc
 
 IMPORTS: table, measure
 IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
-(profiling-beads/; PATTERN.md section 9)
+(each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per cell
 (`scheduler` goes: `Stores::worker` takes the table's `WorkerShare` (it implements `ryo_table::StoreFactory`), so
 decision 6 (the same-layer import) is no longer asked. No `symbols`: decision 5, Made.)
@@ -755,8 +755,8 @@ decision 6 (the same-layer import) is no longer asked. No `symbols`: decision 5,
   caller is generic over the store's type (`S: Tables`), so each per-cell call is a static,
   inlinable call across the crate under the release profile (`lto = "fat"`, `codegen-units = 1`), never `dyn`. The
   spike measures exactly this cost; D1 is the fix if it is too high. The language's fill sink is the one place the
-  plan allows `dyn` (`TableFill`), crossed once per column of a fill (its `row` was dropped after review.md, so no
-  `dyn` call per row).
+  plan allows `dyn` (`TableFill`), crossed once per column of a fill (its `row` was dropped after the contract review,
+  so no `dyn` call per row).
 - **Generics, not `dyn`.** No `dyn` in the listing. Not `Send`: by design (a table is released on its worker, a store
   restores its share on its thread); a caller that bounds `S: Send` cannot hold it (lint and project).
 - **Review criteria.** 1 (a pool or layout change touches this crate only: today it touches `finish.rs`, `recycle.rs`
@@ -784,11 +784,11 @@ Example: `pub trait MemoryPort: Send + Sync {`  `@2a207464c:crates/ryo/crates/co
 answers "how much memory may the run use" and "how much does the process hold"; at the tip its only caller is the
 SDK's `query run` (rows.rs:33), checking the process before and after a request. The pool's limit is a constant
 (`POOL_CELLS`) shared among workers, not read from it.
-Why: Appendix A 3.12 and plan 8.2 list it as store code; the architecture review (B10) and the workshop log (row 11,
-`CRATES-AND-CONTRACTS.md` line 34) place it in the lint use case.
+Why: the plan's first draft and the plan list it as store code; the architecture review (B10) and the workshop log (row
+11, `CRATES-AND-CONTRACTS.md` line 34) place it in the lint use case.
 What we get: the store owns one thing; the memory probe stays a port of the crate that enforces the process budget.
 **My pick:** `MemoryPort` goes to inbound/lint as its own outbound port (with its sysinfo adapter); the lint listing
-already carries it (review.md section C, lint api.txt:29). Nothing of it in this listing.
+already carries it (the contract review section C, lint api.txt:29). Nothing of it in this listing.
    Accepted (owner: accept all picks for now): `lint` measures process memory (`MemoryPort`), not the store.
 
 **3. Where the pools live, what `release` means, and the spill adapter.**
@@ -873,7 +873,7 @@ cursor
 `Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer`, with
 `WordMap` an
 opaque table value made by execute from the file's `Dictionary` and the worker's. Needs table, execute and symbols
-(review.md).
+(the contract review).
    Accepted (owner: "sure whatever those look fine"): the store translates, as `fact_view` does today: execute builds
    the file's `ryo_table::WordMap` from the file's `Dictionary` and the worker's (`Dictionary::base`,
    `FrozenDictionary::same`, as packet.rs:104-120) and hands it once per file through the table listing's one call
@@ -882,7 +882,7 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 
 ## 11. Not checked
 
-- The spike: not run (`domain/table/spike.md` absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell
+- The spike: not run (the table spike absent). Every `impl ryo_table::*` line is UNPROVEN; whether per-cell
   `cell` through the reader costs more than +0.2% instructions is exactly its question.
 - Whether pools inside the `Store` value (decision 3's alternative) cost anything against the thread-local pools: not
   measured.
@@ -892,7 +892,7 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 - `TableFill::take` (decision 4 (i)) and the spare per `PreparedShape`: drafted from `Packet::spare`, not measured; the
   python `fillers` bench's `growth-percent` is the measure once its lock exists.
 - Lint's opener calling `Stores::worker` with the job's active count: lint's listing still has `Fn() -> S` and
-  `S: Send`; the conflict is named in adversarial-review.md, not resolved on lint's sheet. resolved by lint's listing
+  `S: Send`; the conflict is named in the adversarial review, not resolved on lint's sheet. resolved by lint's listing
   has no `Fn() -> S` and no `S: Send` (`grep`), the edge hands `Stores` (the table's `StoreFactory`, store
   api.txt:51-53) to each service at `new`, and execute opens each worker's store with its share,
   `ScanWorkers::open(.., WorkerShare)` (execute api.txt:49, :116), build 139's `PoolBudget::for_workers(shards.len())`
@@ -962,7 +962,7 @@ What the other crates' sheets need from this one, as it stands in api.txt:
 
 ## Profiling
 
-The spec is profiling-beads/13-store.md; PATTERN.md section 9. Takes the measuring adapter: `Stores::new` (api.txt).
+The spec is spec.md section 9; PATTERN.md section 9. Takes the measuring adapter: `Stores::new` (api.txt).
 Points: one `StorePoint` enum on the listing with `From<StorePoint> for PointName`:
 
 - `store.factory.worker` (`FactoryWorker`)

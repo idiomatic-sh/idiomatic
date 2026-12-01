@@ -384,7 +384,7 @@ Feature: One store per worker
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| none in this code (flags-audit.md names no table code) | `fixtures` stays a test-only feature: the case files every store runs |
+| none in this code | `fixtures` stays a test-only feature: the case files every store runs |
 | `Table::retained` against `with`/`with_rows` chosen at the call site | the two calls `write_retained` and `write` |
 
 | Measuring point | Where | Rows in / out |

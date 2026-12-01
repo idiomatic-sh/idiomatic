@@ -101,7 +101,7 @@ Open: none.
 
 ## 6. domain/ryoql
 
-1. [settled] the older lowering (18 modules, 5,625 lines): **deleted, as design-ryoql-lowering.md applies it; its texts move to plan's `typing/errors.rs`; its computed-column stop and start-up items are plan's**. Why: one lowering, plan's
+1. [settled] the older lowering (18 modules, 5,625 lines): **deleted, as domain/plan/spec.md applies it; its texts move to plan's `typing/errors.rs`; its computed-column stop and start-up items are plan's**. Why: one lowering, plan's
 2. [settled] where the validate report and the kind check go: **plan's; `locate` stays here as `Check::locate`**. Why: in ryoql they make a cycle with plan; in validate the lint path would import another inbound crate
 3. [settled] parsing as its own step: **`Parse` is a concept of its own: modules once per catalog, rules once per load**. Why: the lint path needs parsing without the checks; only edges call factories
 4. [accepted] `read_root` and "modules already parsed": **both kept, as two calls: `check(QueryRequest)` parses the query's modules, `check_parsed(QueryRequest, &ParsedModules)` reads only the root; `QueryRequest` has no `modules` field**. Why: a designed contract is not dropped for having no caller; it is the room to stop re-parsing 410 rule texts at start-up (64 ms); no optional field
@@ -254,7 +254,7 @@ Open: none.
 
 ## 19. inbound/describe
 
-Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder stays as the record, each file headed DROPPED.
+Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder keeps only a README.md and a sheet.md, whose rows account for the build 139 files and tests it would have taken.
 
 ## 20. edges/sdk
 

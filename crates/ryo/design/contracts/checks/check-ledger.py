@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""check-ledger.py [CONTRACTS_DIR]: counts trait declarations at main and the perf tip (PLAN.md section 5, both classes)
-and compares with ledger.tsv: same rows, each with a sheet and a fate."""
+"""check-ledger.py [CONTRACTS_DIR]: counts trait declarations at main (f4ae3bd802) and the perf tip (2a207464c) under
+crates/ryo/{crates,cli,languages}, in two classes: public (`pub trait`) and crate-internal (`pub(crate|super|in ..)
+trait`), and compares with ledger.tsv: same rows, each with a sheet and a fate. At the last count main has 161 (123 + 38)
+and the tip 144 (96 + 48)."""
 import os, re, subprocess, sys, collections
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "/workspaces/idiomatic-public-benchmark"

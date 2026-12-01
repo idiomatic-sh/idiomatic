@@ -121,7 +121,7 @@ Why: "one pattern everywhere"; "file names are design primitives".
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| E1 | No open row in `tm-violations.md` for the crate | Read |
+| E1 | No open violation row for the crate in `tm-entries.md` section 5.15 | Read |
 | E2 | `crate-<name>` and its spec entry exist in `tm-entries.md`, pointing at the new path | Read |
 | E3 | Any rule that hard-codes an old path has its new version listed | Read |
 | E4 | Every new rule the crate relies on (`no-cell-copies`, `static-domain-interfaces`, `env-beside-struct`, `test-only-features`) is drafted with its intent and globs | Read |
@@ -183,7 +183,7 @@ Why: "we need to prove the data flow before we commit.".
 |---|---|---|
 | K1 | The crate's nodes and edges in `dataflow.dot` match its listing: each use case, port, environment and factory is a node; each held collaborator a `calls` edge, each impl an `implements` edge, each composition an edge's `builds` edge | Read: `dataflow.dot` against `api.txt`  |
 | K2 | `checks/dataflow.py` passes: no cycle, every interface implemented, every use case reached from an edge, every consumed type made upstream, no hot data leaving the store outside pack/lend, decode-at-the-end and the cache write; every path step on the listings | Script: `checks/dataflow.py` |
-| K3 | The composition probe type-checks: `idiomatic-sh-ryo-probe`, written by `checks/stub-workspace.py` from `checks/dataflow_paths.py`, cold with `-D warnings`, 0 errors 0 warnings; a failure is fixed in the sheets, never in the probe | Script: `stub-workspace.py` + `cargo check -p idiomatic-sh-ryo-probe` (stub-compile.md section 1) |
+| K3 | The composition probe type-checks: `idiomatic-sh-ryo-probe`, written by `checks/stub-workspace.py` from `checks/dataflow_paths.py`, cold with `-D warnings`, 0 errors 0 warnings; a failure is fixed in the sheets, never in the probe | Script: `stub-workspace.py` + `cargo check -p idiomatic-sh-ryo-probe` (the command in `checks/stub-workspace.py`) |
 
 ### 6.L No leaks
 
@@ -207,6 +207,11 @@ Why: "the point is to not box us out of it".
 | M3 | Repository-wide answers can reach the rules that need them; nothing assumes facts are per file only | Read |
 | M4 | A phase before the per-file one (whole-program knowledge first, then per-file rules using it) could be added without breaking this crate's contract | Read |
 | M5 | Nothing semantic is folded or dropped | Read |
+
+How a pass before the per-file phase and a type-checker-backed relation are added is PATTERN.md section 6.10. The
+drafted contracts were assessed against M1 to M5: 22 crates, 110 checks, 107 PASS; the 3 FAIL were promise wordings
+narrower than their signatures (outbound/language promise 2, outbound/corpus promise 1, inbound/lint promise 4), each
+reworded with no signature changed.
 
 ### 6.N Profiling
 
@@ -276,7 +281,7 @@ and its note's reason holds.
 | N49 | Instruments in every service: every public constructor of a service, adapter or use-case implementation whose interface is CROSSED per file, step, worker or request (`Stores::new`, the adapters' factories, every `<Name>UseCaseImpl::new`) takes `I: ryo_measure::Instruments` (form A) or `E::Instruments` (form B), generic, never `dyn`, never built inside the crate; a `..Service::new` without it is named under the brief's NOT MEASURED AT A POINT with its per-element reason | Tastemaker `service-takes-instruments` + Script: `profiling.py static` |
 | N50 | Typed points: the listing has the crate's `<Crate>Point` enum (types.rs) and its `From<<Crate>Point> for PointName`; the brief's POINTS line names each with its stable name; no `PointName(` outside types.rs. An edge's `<Crate>Point` is private (`pub(crate)`), named on its brief's POINTS line, not on its listing | Script: `profiling.py static` |
 | N51 | No point inside a per-cell, per-row, per-element or per-token loop; the brief's NOT MEASURED AT A POINT line names each such place, one per line, measured out of process instead | Read + Script: `profiling.py static` |
-| N52 | Every part worth swapping on its own is injected through `new`, generic (the brief's SWAPPABLE PARTS line, from the crate's locked spec in profiling-beads/); a private part is per cell, per row, per element or per token and says so on one line | Read: profiling-beads/<bead>-<crate>.md against the listing |
+| N52 | Every part worth swapping on its own is injected through `new`, generic (the brief's SWAPPABLE PARTS line, from the crate's `spec.md` section 9); a private part is per cell, per row, per element or per token and says so on one line | Read: `spec.md` section 9 against the listing |
 | N53 | Only edges pick tools: no engine crate names `ryo_profile`, `profile_tools` or a real tool, and no product or gate composition holds a real tool (run counters included); only the `ryo-profile` binary, the `*_metered` images and an SDK user's `Linter::instrumented` compose `ryo_profile`'s adapters; no engine crate calls a clock, an allocator counter, a tracing span or a profiler itself | Tastemaker `instruments-composed-at-edge`, `no-local-timing` + Script: `profiling.py static` |
 | N54 | Zero cost off: the product and every gate image compose `ryo_measure::InstrumentsOff` (every tool off, run counters included); G1 (+0.2% instructions per crate against build 139), G4 (test-only symbols) and G5 (0 real-tool symbols: `ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `InstrumentsRunCountersAdapter`, `RecordingInstruments` in `tm`, `vec`, `vec_ts`, `vec_rust` and the default `ryo`); G6 (the `ryo` binary links no `ryo_profile` code); no METER line on a gate image's stderr | Script: G5 (`nm`) + `price-root-split.py` |
 | N55 | Each per-step point (a kernel run, about 1 µs) has the brief's landing-gate line "+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff" | Script: `profiling.py static` |
@@ -321,7 +326,7 @@ Sections 6.C (injection) and 6.N (measurement) hold each crate to PATTERN.md sec
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | One method per use case? (A2) | Several methods per use case are allowed, each with its contract cases | Accepted | PENDING.md pick 3 |
+| 1 | One method per use case? (A2) | Several methods per use case are allowed, each with its contract cases | Accepted | DECISIONS.md |
 | 2 | Does the store getter stay outside injection? (C2) | No: the buffers do the store's work | Accepted | "that should be DI'd in" |
 
 ## 11. Open items and not checked

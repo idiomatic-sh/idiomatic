@@ -3,15 +3,11 @@
 
 A decision's number is <crate>.<N>: <crate> is the crate's row in START.md, N its number in the crate's sheet.md
 section 10 ("Decisions for the owner"). The crate's spec.md section "## 10. Decisions" (templates/spec.md: a table #,
-Decision, Outcome, State, Why) says the same decisions, row N for sheet decision N; a crate with no spec.md yet (the
-rewrite to the templates, bead ryo-fmx3.1.13.23.4.171.2) is read from its summary.md "Your decisions" list instead. This script
-- fails (prints) when a sheet's section 10 is not numbered 1..n, or the spec's rows (or the summary's list) do not match it
-  entry for entry;
+Decision, Outcome, State, Why) says the same decisions, row N for sheet decision N. This script
+- fails (prints) when a sheet's section 10 is not numbered 1..n, or the spec's rows do not match it entry for entry;
 - reads each decision's state from its spec row's State cell (Accepted, Made, Settled, Measured or Precondition; Open for
-  one still open; any other word fails), or from its summary entry: accepted (an "Accepted 29 Nov" line, the owner's
-  "accept all picks for now"), made ("Made 28 Nov"), settled ("Settled"), measured (a gate check, not a choice),
-  precondition, else open;
-- writes DECISIONS.md from the specs and summaries (its header kept), one section per crate, so each entry reads <crate>.<N> and
+  one still open; any other word fails);
+- writes DECISIONS.md from the specs (its header kept), one section per crate, so each entry reads <crate>.<N> and
   starts with its state in brackets, after a generated "## State" section that counts the states and lists every open
   decision by number (PICKS 29 Nov, bead ryo-fmx3.1.13.23.4.118);
 - writes the Decisions column of START.md's table (the count n and how many are open);
@@ -20,7 +16,7 @@ rewrite to the templates, bead ryo-fmx3.1.13.23.4.171.2) is read from its summar
   that crate's folder; a `DECIDED: DECISIONS.md <crate>.<N>` line must cite one that exists and is not open.
 A dropped crate (its sheet.md starts `DROPPED`: inbound/describe, owner 29 Nov: "crate? delete both.") keeps its number,
 so no later number moves; its DECISIONS.md section is one line, its decisions count in no state, its START.md row is gone,
-and its own BLOCKED/DECIDED lines are not checked (a citation of its number fails).
+and it has no brief.md, moves.tsv or tests.tsv to check (a citation of its number fails).
 Prints nothing when all agree."""
 import os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,20 +44,6 @@ def section(lines, start):
         if on:
             out.append(l)
     return out
-
-
-def summary_entries(lines):
-    entries, cur = [], None
-    for l in section(lines, r"^## Your decisions"):
-        m = re.match(r"^(\d+)\.\s", l)
-        if m:
-            cur = [int(m.group(1)), [l]]
-            entries.append(cur)
-        elif cur and l.startswith("   ") and l.strip():
-            cur[1].append(l)
-        else:
-            cur = None
-    return entries
 
 
 STATES = [("accepted", r"Accepted 29 Nov"), ("applied", r"Applied 29 Nov"),  # PROFILING 29 Nov: my pick applied after the owner's silence
@@ -93,11 +75,6 @@ def spec_entries(crate, text):
     return out
 
 
-def state(ls):
-    text = " ".join(l.strip() for l in ls)
-    return next((s for s, p in STATES if re.search(p, text)), "open")
-
-
 counts, sections, states = {}, [], {}
 for i, crate in enumerate(FOLDERS, 1):
     if crate in DROPPED:
@@ -108,13 +85,7 @@ for i, crate in enumerate(FOLDERS, 1):
     nums = [int(ITEM.match(l).group(1)) for l in section(sheet, r"^## 10\.") if ITEM.match(l)]
     if nums != list(range(1, len(nums) + 1)):
         fails.append(f"{crate}/sheet.md section 10: decisions numbered {nums}, want 1..{len(nums)}")
-    spec = os.path.join(ROOT, crate, "spec.md")
-    if os.path.exists(spec):
-        page, read = "spec.md", spec_entries(crate, open(spec, encoding="utf-8").read())
-    else:
-        page = "summary.md"
-        read = [(n, ls, state(ls)) for n, ls in
-                summary_entries(open(os.path.join(ROOT, crate, "summary.md"), encoding="utf-8").read().split("\n"))]
+    page, read = "spec.md", spec_entries(crate, open(os.path.join(ROOT, crate, "spec.md"), encoding="utf-8").read())
     snums = [n for n, _, _ in read]
     if snums != list(range(1, len(nums) + 1)):
         fails.append(f"{crate}/{page}: decisions numbered {snums}, want the sheet's 1..{len(nums)}")
@@ -149,7 +120,7 @@ for i, crate, entries in sections:
     out.append(f"## {i}. {crate}")
     out.append("")
     if entries is None:
-        out += ['Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder stays as the record, each file headed DROPPED.', ""]
+        out += ['Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder keeps only a README.md and a sheet.md, whose rows account for the build 139 files and tests it would have taken.', ""]
         continue
     for n, ls in entries:
         first = re.sub(r"^(\d+)\.\s", lambda m: f"{m.group(1)}. [{states[(i, n)]}] ", ls[0], count=1)

@@ -252,7 +252,7 @@ Feature: Sharing bodies
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| none in this code (flags-audit.md names no symbols code) | a second layout is a second implementation of `Lookup`/`Intern` |
+| none in this code | a second layout is a second implementation of `Lookup`/`Intern` |
 | `share_words` carrying a `bool` per word | `reserve` and the reserved marks `share` keeps |
 
 | Measuring point | Where | Rows in / out |

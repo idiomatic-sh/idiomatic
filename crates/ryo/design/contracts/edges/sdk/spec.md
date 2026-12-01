@@ -262,8 +262,8 @@ Feature: the query calls
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| `Cache { None, At(PathBuf) }` mode enum (flags-audit F5) | `cache::off()` / `cache::at(path)` passed to `new` as `C: KeptRunPort` |
-| `bench-hooks` feature and `print_measurement` (flags-audit F1) | `report::off()` / `report::check_session_line()` passed to `instrumented` as `R: SessionReportPort` |
+| `Cache { None, At(PathBuf) }` mode enum (F5) | `cache::off()` / `cache::at(path)` passed to `new` as `C: KeptRunPort` |
+| `bench-hooks` feature and `print_measurement` (F1) | `report::off()` / `report::check_session_line()` passed to `instrumented` as `R: SessionReportPort` |
 | `From<Arc<rayon::ThreadPool>> for WorkerPool` | `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)` |
 
 | Measuring point | Where | Rows in / out |

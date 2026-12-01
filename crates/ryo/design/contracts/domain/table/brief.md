@@ -60,7 +60,7 @@ What you build: The table contract: the logical words every crate uses to read a
 | S12 | Bar cell: peak, one worker (G2) | fastapi nf139 240.0 MiB, dagster 419.3 MiB, Django 386.1, pandas 361.3, NF 0.00% (gate-outcome.md:173, :180, :187, :194) | heap observer high water | Integrator (bead .27) (gate) |
 | S13 | Bar-cell rule (every cell) | no cell worse than build 139 beyond that cell's measured noise floor, build 139 re-measured in the same window, medians of three passes, NF from nf139 (gate-outcome.md:40-56); an expected improvement that does not show is OWED (gate-outcome.md:57-60) | gate-outcome.md table | Integrator (bead .27) (gate) |
 | S14 | Row 18 (answers) | peak no more than 1,510.0 MiB; retained answer rows no more than 58,324,039 bytes (perf-gains.tsv row 18; sheet.md section 7) | peak and retained answer rows | Integrator (gate) |
-| S15 | Expected improvement: variant C table contract | -0.068% fastapi, -0.294% dagster Ir against build 139; inside the CPU floors, so it shows in G1 only (gate-outcome.md:473; spike-c.md:35-36) | G1 instructions | Integrator (gate) |
+| S15 | Expected improvement: variant C table contract | -0.068% fastapi, -0.294% dagster Ir against build 139; inside the CPU floors, so it shows in G1 only (gate-outcome.md:473; domain/table/spec.md section 8) | G1 instructions | Integrator (gate) |
 | S16 | Expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:474) | dagster CPU cell and G3 | Integrator (gate) |
 | S17 | Per-step seams | - | n/a: no point in this crate, so no landing-gate line | - |
 
@@ -126,7 +126,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | tables | d98af47df8:executor/src/finish/table_port.rs:24-77 | T/src/tables/interface.rs | from-branch | variant C traits rewritten to api.txt: `TablePort` -> `Tables`; `TableRead::Column` -> `Cursor`; no `column_into`; `Writer` gains `+ TableFill`; `Packed`, `pack`, `renumber`, `write_retained`, `write_filled`, `population`, `Answers`, `answers`; `TableFill { take, column }` |
    | tables | d98af47df8:table_port.rs:9-12 | T/src/tables/types.rs | from-branch | `RowNumber(pub u32)` (main's `RowIndex` renamed and narrowed) |
    | tables | d98af47df8:table_port.rs:14-16 | T/src/tables/types.rs | from-branch | `ColumnName(pub Box<str>)` |
-   | tables | d98af47df8:table_port.rs:18-22 | T/src/tables/shape/value.rs | from-branch | `Shape` becomes a value: field private, `Vec<ShapeColumn>`, `From<Vec<ShapeColumn>>`, `columns()`; shared as one `Rc` so `Clone` is a reference count and `prepare` keeps a clone (sheet.md section 7, spike-c2-diagnosis.md) |
+   | tables | d98af47df8:table_port.rs:18-22 | T/src/tables/shape/value.rs | from-branch | `Shape` becomes a value: field private, `Vec<ShapeColumn>`, `From<Vec<ShapeColumn>>`, `columns()`; shared as one `Rc` so `Clone` is a reference count and `prepare` keeps a clone (sheet.md section 7, the table spike) |
    | tables | 98fd2fdee9:executor/src/finish/table_store.rs:13-32 | T/src/tables/fixtures/crossings.rs | from-branch | the CROSSED counters renamed per sheet 6e (`Crossings`: set-level, per cell, per column, `gathered_cells`); `copied_cells` and the `column_into` counters dropped |
    | tables | 2a207464c:executor/src/finish.rs:273-278 | T/src/tables/shape/value.rs | rewritten | `Table::col` becomes the private `Shape::column_number(&self, NameText) -> Result<ColumnNumber, TableError>` |
    | tables | 2a207464c:values/src/domain/rows/types.rs:5-7 | T/src/tables/types.rs | path-only | `RowCount(pub usize)` |
@@ -198,7 +198,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
    Callers are generic over `S: Tables`; `TableRead` keeps its GAT (not object-safe) on purpose: a `dyn` on the per-cell
       reads
-   would add about +0.7% on dagster (sheet.md section 9, spike.md:112). The one `dyn` is `TableFill`, crossed once per
+   would add about +0.7% on dagster (sheet.md section 9, the table spike). The one `dyn` is `TableFill`, crossed once per
    column of a fill.
    b) This crate must NEVER build or reach for: a store, a pool, a layout (`Vec<Vec<..>>`), the scheduler, a clock, a
       global or
@@ -208,8 +208,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    c) NO CONFIG FLAGS: no cargo feature except the test-only `fixtures`; no environment read; no mode or boolean
       argument; no
       cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module lines. Build 139 flags in this code: none
-         (flags-audit.md
-      F1-F17 name no table code; section 3 keeps `fixtures`: the `tables` and `store_factory` fixture adapters, no
+         (no flag F1-F17 is in table code; `fixtures` stays: the `tables` and `store_factory` fixture adapters, no
          behaviour).
       Swappable part instead: the whole store, injected as `StoreFactory` at `new`; a second store is a second
       `StoreFactory` at the edge.
@@ -337,7 +336,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
 ## 4. Checklist
 
-   C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-table.md.
+   C = the contracts folder; scripts run from C. Reasons and verifications from REVIEW-CHECKLIST.md.
 
    | Line | This crate's pass condition | How to verify | Who |
    |---|---|---|---|
@@ -365,7 +364,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | D3 | one trait per concept, no I/O | contract concepts: interface.rs plus fixtures/contract.rs, no service.rs | Builder |
    | D4 | no long file, no catch-all name | sheet.md 5t tree | Builder |
    | D5 | imports only what directions allow | sheet IMPORTS none equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
-   | E1 | no open tm-violations.md row | every table row FIXED | Integrator |
+   | E1 | no open tm-entries.md section 5.15 row | every table row FIXED | Integrator |
    | E2 | `crate-table`, `domain-table` exist | tm-entries.md:25-26 | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old table path | - |
    | E4 | new rules drafted | `static-domain-interfaces`, `test-only-features`, `no-default-trait-methods` | Integrator |
@@ -384,7 +383,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |
    | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
    | J2 | ledger complete | `python3 checks/check-ledger.py` | Builder |
-   | J3 | summary matches the listing | summary.md against api.txt (`renumber` with `FileRenumbering`, `WordRenumbering`) | Builder |
+   | J3 | summary matches the listing | spec.md section 5 against api.txt (`renumber` with `FileRenumbering`, `WordRenumbering`) | Builder |
    | K1 | dataflow.dot matches | the six interfaces are nodes; the store's `implements` edges (dataflow.dot:325-331) | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
@@ -441,7 +440,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N49 | the kit in every service | n/a: no constructor | - |
    | N50 | typed points | n/a: POINTS none; no `PointName(` on the listing | - |
    | N51 | no point per cell/row/element/token | item 6 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
-   | N52 | swappable parts injected | the store as `StoreFactory` (profiling-beads/1-table.md) | Builder |
+   | N52 | swappable parts injected | the store as `StoreFactory` (spec.md section 9) | Builder |
    | N53 | only edges pick tools | no allocator counter of its own; ryo_measure's `CountingAllocator` as a dev-dependency | Builder |
    | N54 | zero cost off | composes nothing; G1, G4 the gate's | Integrator |
    | N55 | per-step landing-gate line | n/a: no per-step point | - |

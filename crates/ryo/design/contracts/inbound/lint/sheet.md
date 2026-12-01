@@ -284,7 +284,7 @@ Against 41 + 37 on main and 34 + 38 at the tip.
 
 ### 5a. The claim it starts from, checked
 
-Appendix A 3.16 drafts `LintUseCase::lint(Vec<LintRequest>) -> Vec<Result<..>>`, `LintUseCaseImpl::new(languages,
+The plan's first draft drafts `LintUseCase::lint(Vec<LintRequest>) -> Vec<Result<..>>`, `LintUseCaseImpl::new(languages,
 scheduler: Arc<dyn SchedulerPort>, workers, corpus: Arc<dyn CorpusPort>, cache: Arc<dyn CachePort>, memory: Arc<dyn
 MemoryPort>)`, its own ports `MemoryPort` and `RowSinkPort`, and the SDK's one family of types. Checked:
 
@@ -477,7 +477,7 @@ call per call). The SDK's `query::run` and the command line's `query run` compos
   today the SDK's `capacity::MemoryBudget` and values' `runs::{Budget, MemoryBytes}` are two types for one concept.
   `memory::sysinfo(budget)` is main's factory, called only by edges.
 - **Measurement.** `SessionReportPort` with `RoundTally` and its adapters `off()`, `check_session_line()` and
-  `node_counters_event()` (flags-audit F1, F3): no `bench-hooks` feature, no `print_measurement`, no `MEASURED` static.
+  `node_counters_event()` (spec.md section 9): no `bench-hooks` feature, no `print_measurement`, no `MEASURED` static.
 
 ### 5e. What stays private (and is the crate's body)
 
@@ -531,7 +531,7 @@ findings.
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-lint`, `nu-hex-lint`, `pipeline`,
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-lint`, `nu-hex-lint`, `pipeline`,
 `idiomatic-rust`; tm-entries.md): rows V24 and V67 (lint's part) FIXED, V50 in part (decision 7), and the 11 error lines
 the owner's rule adds.
 
@@ -546,7 +546,7 @@ the owner's rule adds.
   CorpusPort>>`: one corpus per distinct root and file set of a call, corpus review C2).
 - **Kept against `use-case-ports`** (decision 7: one environment `LintUseCaseImpl<E: LintEnv>`, PATTERN.md rule 3): the
   scan, receive and cross-file use cases carry the store into per-file calls; none is object safe, and a `dyn` per cell
-  read costs about +0.7% on dagster (table spike.md:112) against perf row 39. Same decision as execute's 7.
+  read costs about +0.7% on dagster (the table spike) against perf row 39. Same decision as execute's 7.
 - **No flat factory** (V67): `ryo_lint::outbound::memory::factory::sysinfo`.
 - **Typed errors** (owner, no exception): reasons are `Message` or `ReadFailure`, byte sizes `MemoryBytes` or
   `ryo_corpus::FileSize`, widths `ryo_table::Count`, the language's name a `LanguageName`.
@@ -638,7 +638,7 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 - **Rows.** `RowsUseCaseImpl<E: LintEnv>` holds the `LintUseCaseImpl<E>` its `new` builds and the
   memory port, `Arc<dyn MemoryPort>` (form C: crossed twice per call); it names no other environment.
 - **Decision 7 settled: generic ports, per PATTERN.md.** The three stay static (`use-case-ports`' generic form); a `dyn`
-  per cell read costs about +0.7% on dagster (table spike.md:112) against perf row 39.
+  per cell read costs about +0.7% on dagster (the table spike) against perf row 39.
 
 **Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections: USE CASES
 (the two use cases and their request, report, error and point types), PORTS (the ports lint alone uses: `MemoryPort`,
@@ -717,7 +717,7 @@ crate owns them.
 | 17 | the Tastemaker check submits its calls in rounds (Ryo part 29.013 -> 25.541 CPU-s) | live | `lint(Vec<LintRequest>) -> Vec<Result<..>>`, one result per request in order; one load, one screen preparation and one spread over workers per call |
 | 14 | warm store: a full hit answered before preparation (rerun Django 62.0 -> 32.1 ms) | live, **at risk (review B6)** | Step 2 of 5b reads the cache's snapshot once and looks each request's scope up before `load`; only for a kept scope are its files read (spread over workers) and hashed, the misses' bytes kept for their scan, so a hit costs one read and no load and a cold run reads nothing early; a request whose files all hit and whose rules are replayable calls neither `load` nor `scan`. For a request with cross-file rules this holds only with cache decision 3 (replay cross-file answers on a full scope hit), which review B6 makes part of the draft, not optional: on a full scope hit lint does not enter the cross-file phase. Unmeasured: K's findings-only store gives 87 ms against the bar's 32 ms (cache sheet.md:441). **Done when**: the warm and one-edit cells are measured on ba657e79b plus cache decision 3, each at build 139 or better, before the owner agrees this sheet (decision 6) |
 | 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | execute's `open` prepares the screens once per language per job over the call's one `Programs`, shared by every request of the call (M14); across calls the thread-local session keeps the last `Screens` (decision 4, M19). |
-| 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | parked | Not built in this rebuild: mechanisms.md M8 makes it the first later perf iteration. Lint hands every job the same `&Programs` through `ScanWorkers::open`, which binds the worker's programs once per worker as build 139's visit does (M8); `gate-outcome.md` still names this crate for the ten-worker cells, so the gate reports them OWED (review.md, Needs other crates). |
+| 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | parked | Not built in this rebuild: mechanisms.md M8 makes it the first later perf iteration. Lint hands every job the same `&Programs` through `ScanWorkers::open`, which binds the worker's programs once per worker as build 139's visit does (M8); `gate-outcome.md` still names this crate for the ten-worker cells, so the gate reports them OWED (the contract review, Needs other crates). |
 | 50, 51 | file versions shared by inode and content; absence known from the read | live | One corpus value per (root, given files) per call, shared by its requests, so the observation memo is the tip's per root; a listed inventory makes no syscall; lint reads each distinct file version once per call through `CorpusPort::read` inside the worker job (the tip reads inside each shard's visit) and passes the `FileVersion` (or its `CorpusError`) to `scan`; one path under two corpus values is grouped by identity with one `stat` per member, as the tip |
 | 55 | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s), prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo) | live, in the SDK | `PathGlobsPort::select` over a sorted `&[FilePath]` in the globset adapter (build 139's `PathFilter`, sdk call_cache.rs:13-114, 161-215), `PathGlobs` concrete; corpus sheet 7 has the figures' sources |
 | 52 | teardown skipped; store 291 MB -> 2.48 MB | live | `keep` before `lint` returns; nothing needs a destructor walk |
@@ -850,15 +850,15 @@ CROSSED: per request
    cell at build 139 or better. What we get: the review makes cache decision 3 part of the draft, and lint is written to
    it (on a full scope hit, the cross-file phase is not entered; section 7 row 14). **Review's recommendation, which
    this draft follows: if a cell is worse than build 139, the sheets change, not the bar.** Measured at the gate: Django
-   warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, stub-compile.md
+   warm rerun and one edit no worse than build 139's own figures (68.8 ms and 2,469 ms CPU, one worker, checks/stub-workspace.py
    section 4; 32 ms and 177 ms are the stage-3 bars; as the summary and DECISIONS.md already read) beyond their noise
    floor (gate-outcome.md), with cache decision 3.
 7. The lint use case keeps its scan, receive and cross-file use cases generic against Tastemaker's `use-case-ports`;
    every other collaborator is an `Arc<dyn ..Port>`. Settled (DI): **generic ports, per PATTERN.md** (rule 3, form B:
    one environment `LintUseCaseImpl<E: LintEnv>`; the store opener `St` goes, since the factory is injected into scan
-   and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (spike.md:112); perf row 39
+   and cross-file). A `dyn` per cell read costs about +0.7% on dagster by the table spike (the table spike); perf row 39
    (django 16.29 -> 13.93 CPU-s) rests on static reads; `use-case-ports`' generic form admits it.
-8. **Main's four report fields with no successor (UNKNOWNS.md U-OWN-02).** Example: main's `LintReport { dependencies,
+8. **Main's four report fields with no successor.** Example: main's `LintReport { dependencies,
    features, work, handovers }` (core/src/inbound/use_cases/lint/types.rs at f4ae3bd802:154-156); at the tip nothing
    fills them, and the drafted `LintReport` has none. Why: `work` and `features` are the per-step observer's output,
    which application/execute decision 7 dropped; `handovers` counts a cross-file implementation detail; `dependencies`
@@ -879,16 +879,16 @@ CROSSED: per request
 
 ## 11. Not checked
 
-- **Open after the adversarial review**, each in `adversarial-review.md` under "Needs other sheets": one `scan` serving
+- **Open after the adversarial review**, each in the adversarial review under "Needs other sheets": one `scan` serving
   requests with different host rows (execute), the language data a load and a screen need (language), cross-file
   hand-overs and answers over a store that is not `Send` (project, store, table decision 4 (d)), the composition of
   `Box<dyn LintUseCase>` (sdk, cli). Not measured: the double read of a missed file on a warm call is avoided by keeping
   its bytes; the cost of grouping a path across corpus values by `stat` is the tip's
- . each item now has its answer on another sheet: (1) one `scan` over requests with different host rows is U-HOST,
- measured in S4 (one host-schema set per call, else lint loads once per set); (2) the language data a load and a screen
- need are asked at `open`, once per worker (mechanisms.md M10, M14); (3) what crosses between threads is packed blocks,
- `Tables::Packed: Send + Sync` (table api.txt:62; M3, M4), never a worker's store; (4) the SDK's `Linter` composes
- lint's use case (sdk api.txt:41), and the stub workspace of all 29 crates type-checks cold with `-D warnings`.
+ . each item now has its answer on another sheet: (1) one `scan` over requests with different host rows is the host-rows
+ question, measured in S4 (one host-schema set per call, else lint loads once per set); (2) the language data a load and
+ a screen need are asked at `open`, once per worker (mechanisms.md M10, M14); (3) what crosses between threads is packed
+ blocks, `Tables::Packed: Send + Sync` (table api.txt:62; M3, M4), never a worker's store; (4) the SDK's `Linter`
+ composes lint's use case (sdk api.txt:41), and the stub workspace of all 29 crates type-checks cold with `-D warnings`.
 
 - **Quotes.** All 82 `@rev:path:line` quotes in this sheet were re-checked by a script running `git show "REV:PATH" |
   sed -n 'LINEp'` and comparing the trimmed line; 82 match, 0 differ. Inline `path:line` references without `@` were
@@ -953,7 +953,7 @@ CROSSED: per request
 - **Line counts** are by `wc -l` per file, tests excluded by file name; public-item counts are by the regex in section 2
   and count methods inside impls.
 
-## Reconciled with the other crates (reconcile.md)
+## Reconciled with the other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists; the lines above agree with it.
 
@@ -988,7 +988,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
 - **The cross-file request.** Step 7 hands each request's population as `RequestProject::Read(&population)` with
   `P = ProjectPopulation<'_, S::Packed>`, statically dispatched.
 
-## Profiling (profiling-beads/18-lint.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `LintUseCaseImpl::new`, `RowsUseCaseImpl::new` (api.txt). Points: one `<Crate>Point` enum on the listing
 with `From<..> for PointName`:

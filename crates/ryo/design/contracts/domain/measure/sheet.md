@@ -125,7 +125,7 @@ CountingAllocator::new(System) -> CountingAllocator<System>;   // const; std onl
 // EnterCount, contract::{reports_every_point, tool_contract}
 ```
 
-How a crate uses it (the pattern every crate follows; its own points come from profiling-beads/):
+How a crate uses it (the pattern every crate follows; its own points come from each crate's spec.md section 9):
 
 ```rust
 /// The crate's own points, in its types.rs; one variant per point.
@@ -290,6 +290,6 @@ Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `fix
 - That `InstrumentsOff` vanishes in every crate's hot path after monomorphisation: G1 and G5 (gate-nocopy.md) prove it
   at the gate,
   not here.
-- Where each crate's points go: profiling-beads/ (one locked spec per crate), not this sheet.
+- Where each crate's points go: each crate's spec.md section 9 (one locked spec per crate), not this sheet.
 - `Instructions`, `Samples`, `Hardware` at a point need a profiler running the process (Callgrind, perf); outside one,
   their real adapters record nothing. Their per-crate figures come out of process first (profiling.md rule 5).

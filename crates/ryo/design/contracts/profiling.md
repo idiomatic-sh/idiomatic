@@ -5,7 +5,7 @@
 | Bead | What it tracks | State |
 |---|---|---|
 | ryo-fmx3.1.13.23.4.166 | every crate profiled every way: checklist N and work-order lines for all crates | open |
-| ryo-fmx3.1.13.23.4.166.1 to .23 | per-crate profiling specs (`profiling-beads/<bead>-<crate>.md`): points, swappable parts, constructors | closed |
+| ryo-fmx3.1.13.23.4.166.1 to .23 | per-crate profiling specs (`<crate>/spec.md section 9`): points, swappable parts, constructors | closed |
 
 ## 1. Purpose
 
@@ -20,7 +20,7 @@ mechanisms that close the gaps, and the checks that hold every crate to it.
 
 | In | Out |
 |---|---|
-| The `Instruments` contract (domain/measure) and its real adapters (outbound/profile) | Each crate's own points, swappable parts and constructors (locked per crate in `profiling-beads/`) |
+| The `Instruments` contract (domain/measure) and its real adapters (outbound/profile) | Each crate's own points, swappable parts and constructors (locked per crate in each crate's spec.md section 9) |
 | Every measurable (section 8.2) and its coverage per crate (section 8.3) | The cost of each real tool at a point (not measured; section 11) |
 | Which image or binary each reading comes from | The one-edit bar (unchanged here) |
 | The brief item every crate carries and the script that checks it | |
@@ -151,7 +151,7 @@ pub fn ryo_measure::fixtures::contract::tool_contract<K: Instruments>(K);
 | REQ-PROF-03 | No point MUST sit inside a per-cell, per-row, per-element or per-token loop; the sheet names each such place on one line. | review; `profiling.py static` (NOT MEASURED AT A POINT) |
 | REQ-PROF-04 | No engine crate MUST import `ryo_profile`, read a clock, count allocations, open a tracing span or call a profiler itself. | `profiling.py static` N53; Tastemaker `no-local-timing`, `measure-is-pure` |
 | REQ-PROF-05 | Only edges MUST pick tools, and every default composition MUST pass `InstrumentsOff`. | Tastemaker `instruments-composed-at-edge`; gate-nocopy.md G5, G6 |
-| REQ-PROF-06 | No cargo feature and no runtime tool list MUST select measurement. | flags-audit.md F10; gate-nocopy.md G6 |
+| REQ-PROF-06 | No cargo feature and no runtime tool list MUST select measurement. | spec.md section 9; gate-nocopy.md G6 |
 | REQ-PROF-07 | Every part worth swapping on its own (a kernel collection, a set of checks, a phase, a stage, a pool, a parse or fill strategy) MUST be injected through `new`, unless it is per cell, row, element or token (said on one line). | the brief's SWAPPABLE PARTS; review |
 | REQ-PROF-08 | Every crate MUST have a bench through its public `new` (with `InstrumentsOff::new()`) and its `fixtures`, each at N and 4N. | the brief's BENCH and DONE WHEN; Asymptote template |
 | REQ-PROF-09 | Every crate MUST be measurable out of process by crate for every observer. | `benchmark-collector profile <target> --by-crate`; `profiling.py outputs` |
@@ -425,11 +425,10 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 
 ### 9.2 Where the numbers come out
 
-- Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (flags-audit.md
-  F1):
-  one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one METER row format:
-  domain/measure's
-  `MeterLine`, profiling-beads/22-measure.md, `checks/profiling.py outputs`); the clock's keys `calls
+- Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (F1,
+  edges/sdk/spec.md section 9): one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one
+  METER row format: domain/measure's
+  `MeterLine`, domain/measure/spec.md section 9, `checks/profiling.py outputs`); the clock's keys `calls
   cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts'
   `calls rows_in rows_out`, the others' as their adapter documents. With `InstrumentsOff`, `lines()` is empty and
   nothing is
@@ -467,7 +466,7 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
    TAKES INSTRUMENTS: <every service and use case whose `new` takes `I: ryo_measure::Instruments` (or `E::Instruments`)>
    POINTS: <the crate's `<Crate>Point` variants, each `<Variant>` = `<crate>.<concept>.<point>`, marked (per step) where it is crossed per step>
    NOT MEASURED AT A POINT: <each per-cell, per-row, per-element or per-token place, one per line, with why; measured out of process by crate>
-   SWAPPABLE PARTS: <each part injected through `new` so an edge or a test can swap it (profiling-beads/<bead>-<crate>.md)>
+   SWAPPABLE PARTS: <each part injected through `new` so an edge or a test can swap it (<crate>/spec.md section 9)>
    OWNS: <run-level measures by key, unchanged from build 139> | none
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()` and its   //
           `fixtures`: <bench names>, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
@@ -488,7 +487,7 @@ tool inside the crate; put a point inside a per-cell, per-row, per-element or pe
 
 **Values per crate.** Each crate's TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A POINT, SWAPPABLE PARTS, its constructors
 after and its landing-gate
-lines are locked in `profiling-beads/<bead>-<crate>.md` (beads ryo-fmx3.1.13.23.4.166.1 to .23, written by read-only
+lines are locked in `<crate>/spec.md section 9` (beads ryo-fmx3.1.13.23.4.166.1 to .23, written by read-only
 researchers from build 139's code, with the dormant ledger's 48 call sites as the first points). Per crate, the specs
 keep: OWNS (build 139's run-level keys: execute P3
 `read_parse first second`, P25, P32, P33; project P3 `project`, P32 `visit_projects`; lint P3 `prep admission assembly`,
@@ -523,8 +522,8 @@ measure
 
 ## 11. Open items and not checked
 
-- Each crate's points, swappable parts and constructors: locked per crate in profiling-beads/ by read-only researchers,
-  applied by the per-crate pass; `profiling.py static` reports any crate not yet applied.
+- Each crate's points, swappable parts and constructors: locked per crate in each crate's spec.md section 9 by read-only
+  researchers, applied by the per-crate pass; `profiling.py static` reports any crate not yet applied.
 - The cost of each real tool at a point was not measured (no timed runs); a thread CPU read is a system call on Linux,
   so a
   per-step point costs more than a per-file one. It changes only the metered images.

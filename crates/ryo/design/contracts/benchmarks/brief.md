@@ -45,7 +45,6 @@ build 139's images measured against a second copy of themselves, which sets each
 | moves.tsv | every file or range to move, from where, and how it changes (1,220 rows) |
 | tests.tsv | every test that must pass (441 rows) |
 | gate-outcome.md, gate-nocopy.md | the bar table, its floors, and the G1-G6 gate lines |
-| flags-audit.md | F1, F5, F13, F16 |
 | ../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
 PRECONDITION (decision 5, before any line below; not a DONE WHEN line): the gate repair batch has landed (G2, G4, G5,
@@ -390,7 +389,7 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
    b) What a benchmark must never name or build: an engine crate (no manifest lists one), a cargo feature that selects a
    tool, a real tool in a plain image's `main` or in the `ryo` binary, a non-Off adapter in a gate image.
 
-   c) No config flags. Build 139's flags here and what replaced them (flags-audit.md):
+   c) No config flags. Build 139's flags here and what replaced them (spec.md section 9):
 
    | Flag at build 139 | Replaced by |
    |---|---|
@@ -577,7 +576,7 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
 | D3 one trait per concept | n/a: no domain concept | n/a | n/a |
 | D4 no catch-all names | sheet 5t | read the built work | Builder |
 | D5 imports per directions | `check-graph.py` 0; IMPORTS `sdk, python, typescript, rust, measure, profile` equals item 6's MAY IMPORT | `check-graph.py` | Builder |
-| E1 no open violation | the tm-violations row done in tm-entries.md:212-222 | read the file and line named | Integrator |
+| E1 no open violation | the tm-entries.md section 5.15 row done in tm-entries.md:212-222 | read the file and line named | Integrator |
 | E2 entries exist | tm-entries.md:598-599 (lint_images allowlist with measure and profile, the tools/profile_tools allowlist) | read the file and line named | Integrator |
 | E3 old-path rules re-pointed | the asymptote run templates and the allowlist paths | read the built work | Integrator |
 | E4 new rules drafted | the front-door allowlists; `benchmark-linter@0.2.6` | read the built work | Integrator |
@@ -660,7 +659,7 @@ no verdict for that cell and is re-run (`gate-compare.py` exit 2).
 | N49 the kit in every service | n/a: not an engine crate (profiling.md:388) | n/a | n/a |
 | N50 typed points | n/a: POINTS none (a tool) | n/a | n/a |
 | N51 no point per element | NOT MEASURED AT A POINT of item 6 | read the built work | Builder |
-| N52 swappable parts injected | SWAPPABLE PARTS of item 6 (profiling-beads/23-benchmarks.md) | read the file and line named | Builder |
+| N52 swappable parts injected | SWAPPABLE PARTS of item 6 (spec.md section 9) | read the file and line named | Builder |
 | N53 only edges pick tools | only tools/*, lint_images and the edges name `ryo_profile`; the `cargo tree` loop of section 5 prints 0 | section 5 commands | Integrator |
 | N54 zero cost off | the six images built; the `nm` G4/G5 check with its planted failure | read the built work | Integrator |
 | N55 per-step landing-gate line | n/a: no per-step point | n/a | n/a |

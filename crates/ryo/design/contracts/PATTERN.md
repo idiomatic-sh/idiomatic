@@ -14,8 +14,8 @@
 
 Every Ryo crate is built to one pattern, so any crate reads like any other and any part can be rewritten or swapped
 quickly. This page states that pattern: how logic is cut into concepts, how files and directories are named, how
-dependencies are injected, how hot data stays in the store, and how every service is measured. `domain-interfaces.md`
-applies it crate by crate; Tastemaker enforces it (`tm-entries.md` section 5).
+dependencies are injected, how hot data stays in the store, how every service is measured, and how semantic analysis
+stays possible. Each crate's `spec.md` applies it; Tastemaker enforces it (`tm-entries.md` section 5).
 
 ## 2. Scope
 
@@ -302,7 +302,7 @@ A `dyn` reader cost +0.7% instructions on dagster in the table spike; everything
 ### 6.7 Injection
 
 Dependency injection makes testing easy and lets the store be swapped without contract changes. The three forms were
-measured by a compile-only prototype (`di-prototype/`, `di-prototype.md` section 6); this rule applies to execute,
+measured by a compile-only prototype (`di-prototype/`); this rule applies to execute,
 project, screen, lint and the operators' run inputs.
 
 | Form | When | How | Example |
@@ -372,8 +372,8 @@ pub trait Tables {
 The five layers that hold the rule, cheapest first:
 
 1. **Shapes the compiler holds.** The `Copy` reader bounds above; no `dyn` on a domain interface (6.6). The stub check
-   type-checks them (`stub-compile.md`), and clippy's `clone_on_copy` refuses a cloned reader.
-2. **The api.txt gate.** Each built crate's generated listing equals its `api.txt` (PLAN.md section 9), so these are the
+   type-checks them (`checks/stub-workspace.py`), and clippy's `clone_on_copy` refuses a cloned reader.
+2. **The api.txt gate.** Each built crate's generated listing equals its `api.txt` (BUILD.md), so these are the
    shapes that ship.
 3. **Tastemaker.** `no-cell-copies`, outside table and store: no owned cell list sits in a type; a local cell list holds
    only cells it makes and ends in the store; nothing lent is cloned, turned into a vector or collected; no reader is
@@ -413,8 +413,47 @@ The trait and the adapters are shown in section 5.
 | REQ-PAT-22 | The product and every gate image MUST compose `InstrumentsOff` (`InstrumentsOff::new()`; run counters off too; no real tool linked): the `ryo` binary, `Linter::new`, every gate image. | G6: the `ryo` binary links no `ryo_profile` code |
 | REQ-PAT-23 | Real tools MUST live only in the published crate `idiomatic-sh-ryo-profile` (`ryo_profile`), opted into by a caller: an SDK user passes an adapter to `Linter::instrumented`; the command line package's second binary `ryo-profile` passes `on()` or the one adapter `--tool <name>` names; the `*_metered` images pass an adapter in their `main`. There is no cargo feature and no runtime tool list. | Tastemaker `instruments-composed-at-edge` |
 | REQ-PAT-24 | An engine crate MUST NOT import `ryo_profile` or call a clock, an allocator counter, a tracing span or a profiler itself. Build 139's printed clock keys are `InstrumentsRunCountersAdapter` readings at the owning crates' points, so execute's `ScanClocks`, the scheduler's `ChildCpu` and project's `workers_cpu` do not exist. | Tastemaker `no-local-timing` (tm-entries.md section 10) |
-| REQ-PAT-25 | A part worth swapping on its own (a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy) MUST be injected through `new` as a generic collaborator, never built privately. A part stays private only when it is per cell, row, element or token, and the sheet says so in one line. Each crate's list is in `profiling-beads/<bead>-<crate>.md`. This changes seams, not mechanisms. | Review checklist section N |
+| REQ-PAT-25 | A part worth swapping on its own (a kernel collection, a set of checks, a phase, a stage, a pool, a parse or a fill strategy) MUST be injected through `new` as a generic collaborator, never built privately. A part stays private only when it is per cell, row, element or token, and the sheet says so in one line. Each crate's list is in its `spec.md` section 9. This changes seams, not mechanisms. | Review checklist section N |
 | REQ-PAT-26 | G1: instructions per crate MUST be +0.2% or less against build 139 with `InstrumentsOff`. G5: 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts` and `vec_rust`. | The gate (`gate-nocopy.md`); review checklist section N holds each crate to every measure |
+
+### 6.10 Semantic analysis is not boxed out
+
+Ryo does no semantic analysis yet, but no contract may prevent it. Owner: "the point is to not box us out of it".
+Every crate is held to REVIEW-CHECKLIST.md section M (M1 to M5).
+
+| ID | Requirement | Verified by |
+|---|---|---|
+| REQ-PAT-27 | A new family of semantic relations (types, resolved references, call targets) MUST enter through the catalog or a language's declarations, with no change to any crate's contract shape; nothing MUST assume the parser fills a relation, that facts are per file only, or that no phase runs before the per-file one; nothing semantic MUST be folded or dropped. | Review checklist section M |
+
+A lint call runs three phases, each moved from build 139: `project_population` (0) reads the manifests and the layout
+into project-scope relations once, before the first file; `scan` (1) walks each file once, fills relations on demand
+and sends the file's notes to `CrossFileSink::notes`; `cross_file` (2) gives the project readers every file's notes
+(`ProjectToRead.notes`) and runs the `ProjectOnly` and `Split` rules. Whole-program facts reach rules from the
+manifests before the files and from every file's notes after them.
+
+A pass before the per-file phase is a `scan` with no enabled rules (notes are sent even when no rule runs), then phase
+0 with those notes, then phase 1:
+
+| Crate | Change |
+|---|---|
+| inbound/lint | Orders the extra pass: an internal step over `LintEnv::Scan` (its promise 4 reads "once per pass"). |
+| application/project | Takes the notes in `project_population`: one field on `ProjectInputs`, handed into `ProjectToRead.notes`. |
+| domain/plan, domain/operators | Only if rules make the whole-program facts: `RuleCut` and `RunPhase` each gain a variant. Both are named enums. |
+| every other crate | Nothing. |
+
+A relation backed by another library (a type checker) takes one of three routes, and in each the walk, fill, screen,
+operators, store, symbols and table contracts, the catalog's shape, the cache and the edges stay unchanged:
+
+| Route | How |
+|---|---|
+| Per file, in the language | A checker goes behind `Fillers::expression_type` and keeps its answer in the language's own `Fillers::File`; coverage stays `Answers`, supply `Filled`. |
+| Project scope, in the project reader | A new relation (scope Project, notes Needed) is one item in relations and one `NotYetRead` line per language, filled by `ProjectUseCase::project` through `dyn RowWriter`; a `Repository::Disk` checker lists what it read in `Resolved.consulted`. |
+| From the host | Tastemaker runs any checker and passes rows as a `HostRelation`. |
+
+Known limits, each a later additive change: a host cell is only File, Number or Text (`HostKind`), so a host-run
+checker cannot point at a node or span; a project relation with a node or span column is not lent per file, so such
+rules run in `cross_file`; no `WalkRequest` field lends the project reader's `Resolved<Derived>` to the walk. A pass
+before the per-file phase reads each file twice, so adding one needs its own gate figures and is an owner decision.
 
 ## 7. Behaviour
 

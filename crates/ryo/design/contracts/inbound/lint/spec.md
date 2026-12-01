@@ -84,12 +84,12 @@ pub trait MemoryPort: Send + Sync {
     /// The bytes the process holds now, or why they cannot be read.
     fn resident_bytes(&self) -> Result<MemoryBytes, MemoryError>;
 }
-/// Where a round's measurement lines go (build 139's `print_measurement`, now an adapter: flags-audit F1).
+/// Where a round's measurement lines go (build 139's `print_measurement`, now an adapter: F1).
 pub trait SessionReportPort: Send + Sync {
     /// Takes one round's tally; the adapter writes it or drops it. Called once per round.
     fn round(&self, tally: &RoundTally);
 }
-/// What the cache keeps between runs, asked first (flags-audit F4: `off()` or `cached(C)`, never a branch).
+/// What the cache keeps between runs, asked first (F4: `off()` or `cached(C)`, never a branch).
 pub trait KeptRunPort: Send + Sync {
     /// Looks a request's scope up before any load; answers which files and rules are kept.
     fn lookup(&self, inputs: &ScopeInputs) -> ryo_cache::ScopeLookup<'_>;

@@ -246,9 +246,9 @@ Notes are given only where the table needs a reason.
   measured waves leave wall time on the table. Rows 13 and 54 are the ten-worker levers on record. This one has no
   measurement.
 - **L13.** M6 was REMOVED by the owner, so the build reads probe keys by cursor and dedups them through the store.
-  Spike arm K2 prices that against build 139's copy (scope-table-spike-c2.md). If the cursor read loses, gathering the
-  key column into a store table (`gather`, then `distinct`) is still operators alone. The cells end in the store, so
-  NOCOPY holds.
+  Spike arm K2 prices that against build 139's copy (gate-outcome.md section 8.9, S1). If the cursor read loses,
+  gathering the key column into a store table (`gather`, then `distinct`) is still operators alone. The cells end in the
+  store, so NOCOPY holds.
 - **L20.** It cannot be one crate. Execute owns the per-file cache, and screen owns the passes. It splits cleanly, in
   this order:
   1. execute makes `ScreenFile::facts` fill on first use;

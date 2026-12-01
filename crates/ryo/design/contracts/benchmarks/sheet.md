@@ -128,7 +128,7 @@ contracts and `values` (`crates/ryo/tastemaker.toml:21` at main), and `idiomatic
 | provider benches | `crates/ryo/languages/go/benchmarks/provider/bench.rs` registered; python `provider/performance/{fillers,manifest_reading}/bench.rs` present but **not registered** | 1 registered | go reading growth; python fill cost per element (unrun) | the fill share; no bar cell | go yes; python **no** |
 | crate micro-benches | `core/benches/performance/{corpus,scheduler}`; `benchmark/benches/performance/{engine,evidence,execution,linter}`; empty mains in `query_language`, `sdk`; `cli/benches/performance` (`commands`); `distribution/benches` | 2 + 14 divan; `commands` prints BMF | corpus and scheduler ports; the harness ports; each CLI command's CPU | `performance` ratchet (CLI) | core bench does **not build** (`sequential` gone at the TIP; the scheduler draft lists it again, so the bench builds there) |
 | Asymptote ratchets | `crates/ryo/asymptote.toml`; 61 lock files | perf entries keyed by tool and benchmark name; 1,121 lines with `path =` in 31 files (2,115 in 32 on main) | each measure's best | holds the in-repo numbers | three operations point at tests that no longer exist (row G10) |
-| evidence gate tools | `build/ports/short-check.sh`, `build/ports/landing/landing-gate.sh`, `build/tm-int/scripts/window-nine.sh` (with `quiet-nine.py`, `startup-nine.py`, `window-warm.py`, `keeper-live.py`), `build/one-engine/scripts/{price.py, three-scores.py, price-line-run.py, price-line-report.py, price-root-split.py}`, `build/tm-int/scripts/{switch-reference.sh, full.py, tip-pack.sh}`, `build/ports/stage2/gates.tsv` | scripts | findings equal on twelve workloads; three scores; identity receipts; the whole bar table; instruction counts by bucket | **every bar cell** (the bar table of PLAN.md section 2 is measured only here) | yes, with the defects of section 4 |
+| evidence gate tools | `build/ports/short-check.sh`, `build/ports/landing/landing-gate.sh`, `build/tm-int/scripts/window-nine.sh` (with `quiet-nine.py`, `startup-nine.py`, `window-warm.py`, `keeper-live.py`), `build/one-engine/scripts/{price.py, three-scores.py, price-line-run.py, price-line-report.py, price-root-split.py}`, `build/tm-int/scripts/{switch-reference.sh, full.py, tip-pack.sh}`, `build/ports/stage2/gates.tsv` | scripts | findings equal on twelve workloads; three scores; identity receipts; the whole bar table; instruction counts by bucket | **every bar cell** (the bar table is measured only here) | yes, with the defects of section 4 |
 | references | pinned bar binaries `/workspaces/ryo-reference-images/5e10c3cbd/{tm,vec,vec_ts,vec_rust}` (SHA256SUMS checked, `build/tm-int/scripts/window-nine.sh:18`); frozen pack `build/redo-binding/packs/c63` (digest checked, `build/tm-int/scripts/linter.py:5`); oracles `build/redo-int/runs/g59latest63-*`, `build/redo-ts/runs/project-final-*`, `build/tm-int/runs/python-cases-reference-build121.findings.jsonl`, `build/redo-honest/runs/cases/cases.json`; receipts reference `9a0c99610`; the build-139 images `/workspaces/idiomatic-target/ryo-redo-ts/landing-139/` and their copy `/workspaces/ryo-reference-images/2a207464c/` (same SHA256SUMS); the four Python corpora at `build/corpora/<c>/root/` (restored by `build/corpora/scripts/restore-corpora.sh`, **unpatched**: the harness applies `patches/<c>.patch` for the edited trial only, never for a reference run; `g59latest63-<c>.root` points there) | files | the fixed points every gate compares against | all | present (checked). Build 139's `vec` (2a207464c references) on the restored fastapi, django, pandas, request built as `price.py` builds it: byte-equal to `g59latest63-<c>.findings.jsonl`, 0 missing, 0 extra each; dagster, TypeScript, Rust not re-run |
 
 **The internal names the TIP's benchmarks reach**, beyond the SDK, the languages' `linked()` and the harness: eight,
@@ -299,23 +299,23 @@ Removed, and what was lost that should not have been:
   rejected_syntax_consumer_test.rs (258), consumer_selection_test.rs (173), constants.rs (62)}` deleted.
 - The harness's diagnostic subscriptions lost their emitters (section 3, (3)).
 
-**The gate's defects, as rows** (PLAN.md section 9 plus what this pass found; G1 to G7 are the plan's, each
+**The gate's defects, as rows** (BUILD.md plus what this pass found; G1 to G7 are the plan's, each
 re-checked here):
 
 | # | Tool | Defect | Evidence | Fix before the gate is trusted |
 |---|---|---|---|---|
-| G1 | `build/one-engine/scripts/build.sh` | builds whatever tree its stage was first linked from, not `INTEGRATOR_TREE`; also runs `link-release.py` and compiles `crates/ryo/crates/engine/tests/image_sources.rs`, neither of which exists at the TIP (the test is in `executor/tests/`; `engine/` holds only `benches/lint_image/Cargo.lock`) | `build/one-engine/scripts/build.sh:4-11, 18`; `discovery-inputs/code-review-gate-scripts.md:14-18` | retire it: `images.sh` is the one builder |
+| G1 | `build/one-engine/scripts/build.sh` | builds whatever tree its stage was first linked from, not `INTEGRATOR_TREE`; also runs `link-release.py` and compiles `crates/ryo/crates/engine/tests/image_sources.rs`, neither of which exists at the TIP (the test is in `executor/tests/`; `engine/` holds only `benches/lint_image/Cargo.lock`) | `build/one-engine/scripts/build.sh:4-11, 18`; `ryo-poc-evidence:build/ports/stage2/discovery-inputs/code-review-gate-scripts.md:14-18` | retire it: `images.sh` is the one builder |
 | G2 | `build/tm-int/scripts/full.py` | the `ryo` workspace's answers are checked by row count (46,831) unless the image's sha is one pinned value | `build/tm-int/scripts/full.py:36-39` | compare against the current reference for every sha, read from `check-session/current-reference.txt` |
 | G3 | `host3/scripts/warm-check` | `findings_same=$?` reads `cat`'s status, so it always prints 0 | `host3/scripts/warm-check:21` | retire (not in any gate); `window-warm.py` replaced it |
 | G4 | `build/ports/landing/landing-gate.sh` | runs no package tests; and every step ends `; echo "step N exit $?"`, so the script always exits 0 | `build/ports/landing/landing-gate.sh:12-19` | add the test step; exit non-zero when any step fails |
 | G5 | `build/ports/short-check.sh` | the identity step compares against the newest pre-switch image, which is `build133` (the folder holds `build129`, `build133`); the two `git archive \| tar` lines run outside `step`, their status unchecked | `build/ports/short-check.sh:51, 53, 56` | pin the pre-switch image by path and digest; check the archives |
 | G6 | five scripts | hard-code today's paths: the three pack folders `crates/ryo/languages/<lang>/benchmarks/linters`, the repository `/workspaces/ryo-redo-empty`, the images package `crates/ryo/crates/executor/benches/lint_image`, the evidence wait script | `build/ports/short-check.sh:22, 53-55`; `build/tm-int/scripts/tip-pack.sh:5-11`; `build/one-engine/scripts/price.py:16, 70`; `build/one-engine/scripts/three-scores.py:16, 41`; `images.sh:18, 25` (TIP, quoted above) | one place for the pack paths: `tip-pack.sh` prints them and the other four read its exports only; `images.sh` reads the images package path from one variable |
 | G7 | instruction counts by bucket | `price-root-split.py`'s rows match module names (`ryo_query_language\|plan_lowering`, `check_session::`, `pair_summary`, `finish::`), `price-line-report.py`'s `own()` buckets by file basenames (`check_session.rs`, `pair_summary.rs`, `reader_run.rs`), and `price-library-callers.py` names paths gone even at the TIP (`python/benchmarks/vec/bench.rs`, `/crates/engine/benches/vec/`) | `build/one-engine/scripts/price-root-split.py:10-22`; `build/one-engine/scripts/price-line-report.py:50-80`; `build/one-engine/scripts/price-library-callers.py:83, 90` | after the rebuild a bucket is a crate: match `ryo_<crate>::` (one row per crate of the tree), and keep one translation table from build 139's buckets to crates so the two sides can be compared |
-| G8 | the plan | PLAN.md section 7 step 0 and section 9 say instruction counts come from `price.py`; `price.py` measures findings equality, CPU and peak (`wait4`), no instructions; the instructions come from Callgrind in `price-line-run.py` | `build/one-engine/scripts/price.py:91-99`; `build/one-engine/scripts/price-line-run.py:71-73` | correct the plan; the spike's "+0.2% instructions" is measured with `price-line-run.py` |
+| G8 | the plan | the plan says instruction counts come from `price.py`; `price.py` measures findings equality, CPU and peak (`wait4`), no instructions; the instructions come from Callgrind in `price-line-run.py` | `build/one-engine/scripts/price.py:91-99`; `build/one-engine/scripts/price-line-run.py:71-73` | correct the plan; the spike's "+0.2% instructions" is measured with `price-line-run.py` |
 | G9 | Tastemaker check bench | its candidate build asks for `--bench vec-readers` of the command line, which has only `commands` and `distribution` at the TIP; the project README names `link-release.py` and `vec-readers`, absent too | quoted below the table | build the candidate from `images.sh tm` (the same binary the gate measures) |
 | G10 | Asymptote | three operations name tests deleted on the branch: `memory-allocation` (`core/tests/allocation.rs`), `test-boundary-contract`, `test-execution-use-case` (`execution/tests/boundary_contract`, `inbound::use_cases::execution`); the last two are `--no-tests=fail` | quoted below the table | point each at the restored test of its new crate, never delete the operation. `memory-allocation` runs core's whole-per-file allocation test (`lint` over a fixture corpus and the fake language, measure `fake/blocks-per-file-beyond-parser`), which no drafted sheet restores (the store sheet carries operators' and language's, not this): its home is inbound/lint (`--package idiomatic-sh-ryo-lint --test allocation`), needs lint. `test-boundary-contract` points at execute's and project's restated `boundary_contract` binaries (execute sheet 6, project sheet 6); `test-execution-use-case` at execute's unit tests |
 | G11 | python `fillers` | unregistered; no lock holds its measures | section 4 above | register it as `[[bench]]` of the python crate and seed its lock: one Asymptote operation `performance` entry per measure, keyed like the existing perf entries (`{ tool = "performance", benchmark = "<registered bench name>", measure = "ns-per-element", best = .. }` and the same with `measure = "ns-per-element-4n"` and `measure = "growth-percent"`, the three the bench prints, `fillers/bench.rs:178-180` at TIP), in `crates/ryo/.asymptote/operations/`; these entries are the lock the table, relations, language and store sheets name in place of "held by Asymptote" (review B9). The bench name is fixed when it is registered; the entries are seeded from build 139's run (registered on a measurement branch off build 139). The bench names `NodeTable`, `FilledColumns`, `Wanted`, which the language draft removes: it is ported with the languages sheet (section 8) and must write through the store's real column writer, never a bench-only counting sink, or `ns-per-element` measures a different write |
-| G12 | the reference images | the build-139 images live in a cargo target folder (`/workspaces/idiomatic-target/ryo-redo-ts/landing-139/`); PLAN.md section 3 calls the folder `landing-13x/`, which does not exist | `ls` | done before this sheet: `/workspaces/ryo-reference-images/2a207464c/` exists with `SHA256SUMS` equal to landing-139's (vec `e7917459...`, tm `19a64d6f...`); what remains is G13 (the gate reads it and checks the digest) and PLAN.md section 3's folder name |
+| G12 | the reference images | the build-139 images live in a cargo target folder (`/workspaces/idiomatic-target/ryo-redo-ts/landing-139/`); the plan calls the folder `landing-13x/`, which does not exist | `ls` | done before this sheet: `/workspaces/ryo-reference-images/2a207464c/` exists with `SHA256SUMS` equal to landing-139's (vec `e7917459...`, tm `19a64d6f...`); what remains is G13 (the gate reads it and checks the digest) and the plan's folder name |
 | G13 | `window-nine.sh` | its bar is the pinned `5e10c3cbd` binaries, not build 139; nothing computes "new tree against build 139, a cell worse beyond its noise floor fails" (gate-outcome.md) | `build/tm-int/scripts/window-nine.sh:9, 18` | run both image sets in one window (`b139=landing-139@2a207464c,new=DIR@REV`, the script's list form, `:5`) and add the one comparison that fails a cell |
 | G14 | dagster | the goal bench is not in the in-repo suite: `benchmark.toml` lists django, pandas, fastapi; dagster exists only in the evidence scripts | `crates/ryo/languages/python/benchmarks/benchmark.toml` at both revisions | none for the rebuild (the gate is the evidence scripts); recorded so nobody reads the in-repo ratchet as covering the goal |
 | G15 | Ruff score | `three-scores.py` scores Ruff from the frozen `redo-honest/runs/cases/cases.json` (13,167), not from the pack's own 13,186 cases; Oxlint and Clippy are scored from the pack's `cases.toml` | `build/one-engine/scripts/three-scores.py:28-37, 40-54` | keep it (it is a fixed yardstick); state it beside the score |
@@ -421,14 +421,14 @@ benchmark.
 | `ryo_cli::{edge::Edge, resources::edge_at, output::Format::Quiet, outcome::Outcome::Success, six command::run}` | cli `commands` bench | **not carried**: removed on main by the owner (cli spec 0.13.0) | cli (decision of record) |
 | `ryo_executor::{request_input, check_session::{replay, linked::Linked}}`, `Language::{parse_engine, walk_engine, project}` | linter benches, `tm` image | `serde_json`; decision 1 | none needed |
 | `ryo_values` three constants | harness | the harness's literals (decision 3) | none needed |
-| `ryo_core::inbound::use_cases::lint::types::{Rule, RuleParameter, ParameterValue}`, `ryo_values::domain::{files::types::Glob, plan_parts::types::{QueryText, ParameterName, LiteralText, WholeNumber, FlagState}, runs::types::{RuleId, RuleApplicability}, query_tokens::types::QueryBundle, hosted::types::*, row_texts::types::Cell}`, `ryo_cli::{linked_sdk, resources::edge_at}`, `ryo_language::...::RootPath` A1: the moved Ryo tests and the cli test support they used; not in the first count | the replay files moved from the cli (leaks.md item 25) | the SDK's `Rule`, `RuleId`, `ParameterName`, `ParameterValue`, `FlagState`, `Glob`, `RuleApplicability`, `HostRelation`/`HostedRelation`/`HostedColumn`, `Cell`, `RyoQlQuery`; the nine `linked()` for `linked_sdk`; `edge_at` (the store directory) not carried | sdk, languages |
-| `ryo::query::ValidateRequest { query, .. }`, `ryo_toml::linked` A1 | the validate oracle moved from the SDK (leaks.md item 24) | `ValidateRequest { text, .. }`; `ryo_toml::linked()` | sdk -> validate; languages |
+| `ryo_core::inbound::use_cases::lint::types::{Rule, RuleParameter, ParameterValue}`, `ryo_values::domain::{files::types::Glob, plan_parts::types::{QueryText, ParameterName, LiteralText, WholeNumber, FlagState}, runs::types::{RuleId, RuleApplicability}, query_tokens::types::QueryBundle, hosted::types::*, row_texts::types::Cell}`, `ryo_cli::{linked_sdk, resources::edge_at}`, `ryo_language::...::RootPath` A1: the moved Ryo tests and the cli test support they used; not in the first count | the replay files moved from the cli (checks/leaks.py) | the SDK's `Rule`, `RuleId`, `ParameterName`, `ParameterValue`, `FlagState`, `Glob`, `RuleApplicability`, `HostRelation`/`HostedRelation`/`HostedColumn`, `Cell`, `RyoQlQuery`; the nine `linked()` for `linked_sdk`; `edge_at` (the store directory) not carried | sdk, languages |
+| `ryo::query::ValidateRequest { query, .. }`, `ryo_toml::linked` A1 | the validate oracle moved from the SDK (checks/leaks.py) | `ValidateRequest { text, .. }`; `ryo_toml::linked()` | sdk -> validate; languages |
 
 Every benchmark builds against the drafted listings once the renames are made and the four "needs" rows are added by
 their sheets.
 
-Homes in the agreed tree (PLAN.md section 4, Appendix A section 1: tools go to top-level `tools/`, unpublished; each
-crate folder carries its package name):
+Homes in the agreed tree (the import directions of `checks/check-graph.py`; the plan's first draft: tools go to top-level
+`tools/`, unpublished; each crate folder carries its package name):
 
 | What | Home after the draft | Why |
 |---|---|---|
@@ -453,7 +453,7 @@ crate folder carries its package name):
 
 `tastemaker/specs/cli/0.13.0/CHANGELOG.md:5` at main: "The never-run `commands` bench is gone ... (owner, option 1)".
 
-### 5L. Leaks (leaks.md)
+### 5L. Leaks (checks/leaks.py)
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
 dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's
@@ -640,7 +640,7 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   (`authored_queries_test.rs:88` at TIP); needs sdk, ryoql, lint (part 5 (e)). The SDK also re-exports neither
   `SourcePath` nor `PrimaryFileRole`, which the harness's `configuration_files` names; needs sdk.
 - store sheet and inbound/lint: core's allocation test (G10) has no home on either; needs lint.
-- N37 (recheck/domain-programs.md shared change 2) ryoql, plan and programs (the crates that compile rules, P38): the
+- N37 (the programs recheck, shared change 2) ryoql, plan and programs (the crates that compile rules, P38): the
   per-rule times still run as build 139 runs them: `bench/<lang>/<linter>` `python/verify/<rule>` `compile-ms`,
   `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745 and 1,744 entries), through `verify_cases`, moved path-only
   (moves.tsv:428-432), whose calls reach the three crates only through the SDK.
@@ -751,7 +751,7 @@ CROSSED: per request
    built against the gate before this lands.
 6. **The three failing tests (review B9; the owner decides).** Example: the harness's `measure_corpus`
    (`build/ports/stage2/gates.tsv:3`) and the Ruff bench's two `succeeds` (`engine_test.rs:223`, `schemas_test.rs:143`
-   at TIP) fail at build 139; PLAN.md section 9 carries them as known, compared by name. Why: the owner's rule is no
+   at TIP) fail at build 139; BUILD.md carries them as known, compared by name. Why: the owner's rule is no
    record-as-known: a failing test is fixed in the code, never baselined; and a gate that tolerates three named failures
    cannot tell a fourth from noise in the same test. What we get by fixing: a green suite at build 139 to hold the new
    tree against. **Review's recommendation, which this draft follows: fix all three before the build; if one cannot be
@@ -805,7 +805,7 @@ CROSSED: per request
    | the clock keys and `worker_cpu`; the per-phase comparison against build 139 | `*_metered` (its `CHECK_SESSION clocks` line; diagnosis, never a judged cell) |
    | METER rows | `*_metered` (every tool, `InstrumentsOnAdapter`) |
 
-9. **Costs only the built crates can show (UNKNOWNS.md U-OWN-08).** Example: fourteen costs of UNKNOWNS.md section 2 S6
+9. **Costs only the built crates can show.** Example: fourteen costs of gate-outcome.md section 8.9, S6
    (plan size per rule, the load's plan at start-up, per-file probes and interning, ..). Options: named lines of each
    crate's landing-gate report, or a throwaway spike each before the build. Why: each is bounded by the bar table, the
    gate fails a landing whose cell is worse than build 139, and a spike per item would rebuild most of the crate it
@@ -819,7 +819,7 @@ CROSSED: per request
 - Why each of the three failing tests fails (decision 6): not traced; the fix is not designed here.
 - Whether the in-repo `bench` and `bench-timing` operations pass at the TIP today, and whether their lock entries were
   seeded on this machine or a CI runner: not run (no Cargo).
-- The 1,073 path-keyed entries in 30 files of PLAN.md section 8.2: not reproduced; counting lines with `path =` gives
+- The 1,073 path-keyed entries in 30 files the plan counted: not reproduced; counting lines with `path =` gives
   2,115 in 32 files on main and 1,121 in 31 at TIP, which also counts removals. Computed (a script over the 61 lock
   files of `crates/ryo/.asymptote/operations/` at 2a207464c, one chain from one root to one head by `parents`, adding
   `suppressed` entries and `accepted` records and dropping on `suppressed-removed`/`removed`): 1,121 path-keyed entries
@@ -844,7 +844,7 @@ CROSSED: per request
 - `replay.py` and the rest of `crates/tastemaker/benchmarks/project`: only `live/`, `check_scope.py` and
   `store_matrix.py` (for their flags) were read.
 - The harness's lines "outside tests" (35,486 at TIP) use my filter (`_test.rs`, `/tests/`, `_test/`, `fixtures`);
-  PLAN.md's 35,008 uses another; neither is authoritative.
+  the plan's 35,008 uses another; neither is authoritative.
 - Answered: `ryo::adapter::LinterRyoAdapter` and `ryo::identity::schemas` are the harness's own module paths
   (`crate::outbound::linter::adapters::ryo::...`), not the SDK.
 - The capture-equivalence probe of decision 1 is designed, not run (the bench package does not exist yet).
@@ -875,7 +875,7 @@ Parts that come from the other crates' listings:
 ## Profiling
 
 Composes the kit (no point of its own); see the work order's PROFILE item and the locked spec
-profiling-beads/23-benchmarks.md. The by-crate attribution, the metered images and the build profile are new files
+in spec.md section 9. The by-crate attribution, the metered images and the build profile are new files
 (moves.tsv), proved by the profile_tools rows of tests.tsv and the PROFILE item's DONE WHEN (N52, N54).
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):

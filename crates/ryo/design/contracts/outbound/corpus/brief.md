@@ -246,7 +246,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    service; the `FileProject` bridge (execute's: language may not import corpus); the path-glob selection memo (lint's);
    a global or static (the disk-call counter is an instance field, `stateless-adapters`).
 
-   No flags. The only feature is the test-only `fixtures` (listed in `test-only-features`, flags-audit F15). No
+   No flags. The only feature is the test-only `fixtures` (listed in `test-only-features`, spec.md section 9). No
    environment read, no mode or boolean argument, no `cfg` switch beyond `test` and `fixtures`.
 
    | Build 139 mechanism | What replaces it |
@@ -254,7 +254,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | the executor's `Authority::{Disk, Given}` enum, switched per request | two adapters, `ignore` and `memory`, picked by the edge |
    | `listed` (a stat per named file) | a listed inventory is the caller's paths, no syscall |
    | the before-and-after `fstat` pair (main) | one `fstat` per read (decision 15.5) |
-   | `CorpusListing::{Listed, Walked}`, lint's `Corpus::{Given, Disk}` | kept: data (the request's files), not a switch (flags-audit section 6) |
+   | `CorpusListing::{Listed, Walked}`, lint's `Corpus::{Given, Disk}` | kept: data (the request's files), not a switch (spec.md section 9) |
    | F7: the whole-call memo conditioned on `Corpus::Given` | lint's (latent), nothing here |
 
    Swappable part taken instead: the corpus itself (disk or given), picked by the edge. Measuring: item 6. Default
@@ -301,7 +301,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
       `FileBytes::bytes` (the bytes lent): none: per-element
    SWAPPABLE PARTS: the corpus itself (disk or given): the edge picks `ignore` or `memory`; callers hold `Box<dyn
       CorpusPort>`;
-      the walker stays private: one implementation (profiling-beads/15-corpus.md:27-28)
+      the walker stays private: one implementation (spec.md section 9)
    OWNS: P29 (stat family, perf row 51)
    BENCH: benches/performance.rs (divan, harness = false) through the public factories (`ignore`, `memory`) with
       `InstrumentsOff::new()` and the fixtures: `inventory_and_read`, `stat`, `observe_entry`, `observed`, over both
@@ -400,7 +400,7 @@ line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` 
 | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | a port and its adapters; no domain concept | Builder |
 | D4 | no file over the length rule, no catch-all names | ignore/adapter.rs under 400 lines (two impls in ignore/types.rs) | Integrator (`tm check`) |
 | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language, measure` = MAY IMPORT | Builder |
-| E1 | no open tm-violations row | V13, V26, V41, V63, V64, V75 FIXED | Builder |
+| E1 | no open tm-entries.md section 5.15 row | V13, V26, V41, V63, V64, V75 FIXED | Builder |
 | E2 | `crate-corpus` and spec entry exist at the new path | section 3 item 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | none; `io-at-boundary` reads `**/adapters/**` | Builder |
 | E4 | new rules relied on are drafted | `io-at-boundary` exists; section 10 rules drafted in tm-entries.md | Builder |

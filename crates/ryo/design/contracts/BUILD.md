@@ -63,14 +63,12 @@ Everything they build was scoped and agreed beforehand; builders design nothing.
 | `<folder>/<crate>/sheet.md`, `api.txt` | Each crate's full contract against build 139 and main, and its exact public interface |
 | `<folder>/<crate>/brief.md`, `moves.tsv`, `tests.tsv` | Each crate's work order: every file moved, every test carried, the done-when commands |
 | [PATTERN.md](PATTERN.md) | How every crate is written: file names, injection through `new`, no `Option`, no bare primitives, measuring |
-| [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md), results in [recheck/](recheck/) | The pass/fail checklist, sections A to N (115 lines), and each crate's result on paper |
-| [DECISIONS.md](DECISIONS.md), [PENDING.md](PENDING.md) | Every owner decision (191, 0 open) |
+| [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md) | The pass/fail checklist, sections A to N (115 lines) |
+| [DECISIONS.md](DECISIONS.md) | Every owner decision (191, 0 open) |
 | [profiling.md](profiling.md) | Measuring: one `Instruments` trait, `InstrumentsOff` by default, real adapters in `ryo_profile` |
-| [flags-audit.md](flags-audit.md) | Build 139's 17 flags and special cases, each replaced by an adapter passed through `new` |
-| [domain/table/spike-c2-diagnosis.md](domain/table/spike-c2-diagnosis.md), `domain/table/scope-table-spike-c3.md` | The table contract's speed: the cause of the C2 failure and its fix; C3's early read is about 0.17% fewer instructions than build 139 on fastapi |
-| [domain/operators/trial.md](domain/operators/trial.md), [trial-sweep.md](trial-sweep.md) | 24 work-order fixes found by building operators, applied to every crate |
-| [tm-entries.md](tm-entries.md) | Every crate's Tastemaker entries and the workspace lines |
-| [gate-outcome.md](gate-outcome.md), [gate-nocopy.md](gate-nocopy.md) | What "no worse than build 139" means, cell by cell, with measured noise floors |
+| `<folder>/<crate>/spec.md` section 9 | What the crate is handed through `new`, its measuring points, and build 139's flags and special cases in its code (17 in all), each replaced by an adapter |
+| [tm-entries.md](tm-entries.md) | The Tastemaker rules that reach Ryo, the drafts' violations of them (all fixed), every crate's entries and the workspace lines |
+| [gate-outcome.md](gate-outcome.md), [gate-nocopy.md](gate-nocopy.md) | What "no worse than build 139" means, cell by cell, with measured noise floors; the measurements still open (gate-outcome.md section 8.9: the table contract's speed, S1) |
 | [levers.md](levers.md) | Perf work after the build: 45 levers, 37 of them inside one crate |
 | [scope-build.md](scope-build.md), [scope-review-build.json](scope-review-build.json) | This build's scope and its passed review |
 | [builds/](builds/) | One launch brief per bead, with the lines the launch guard needs |
@@ -151,7 +149,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    2. It works in worktree `/workspaces/ryo-build/<crate>`, on branch `claude/ryo-tree-<crate>` cut from
       `claude/ryo-tree`
       after steps 1 and 2.
-   3. Every other crate is a stub generated from its agreed `api.txt` (as the operators trial did, trial.md:880-881):
+   3. Every other crate is a stub generated from its agreed `api.txt` (as the operators trial did):
 
       ```text
       git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock
@@ -197,7 +195,7 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       (`checks/coverage.py` reads them here):
 
       ```tsv
-      2a207464c	crates/ryo/Cargo.toml		crates/ryo/Cargo.toml	rewritten	the product's workspace: members the new crates' folders under crates/<layer>/ (PLAN section 4) and `crates/languages/*/benchmarks/linters/*`, the three linter-bench packages (members at build 139, 2a207464c:crates/ryo/Cargo.toml:2; benchmarks brief 7 tests them through this workspace); the old members (core, executor, execution, execution_domain, query_language, matching, values, sdk, language, relations, cli, languages/*) go; [workspace.dependencies] as at build 139
+      2a207464c	crates/ryo/Cargo.toml		crates/ryo/Cargo.toml	rewritten	the product's workspace: members the new crates' folders under crates/<layer>/ (the import directions of `checks/check-graph.py`) and `crates/languages/*/benchmarks/linters/*`, the three linter-bench packages (members at build 139, 2a207464c:crates/ryo/Cargo.toml:2; benchmarks brief 7 tests them through this workspace); the old members (core, executor, execution, execution_domain, query_language, matching, values, sdk, language, relations, cli, languages/*) go; [workspace.dependencies] as at build 139
       2a207464c	crates/ryo/Cargo.lock		crates/ryo/Cargo.lock	rewritten	regenerated offline for the new members
       2a207464c	crates/ryo/release-plz.toml		crates/ryo/release-plz.toml	rewritten	its crate list becomes the new packages
       ```
@@ -298,7 +296,7 @@ has no such crates: that comparison is made on the integration branch, with inst
 | Rule | What it means for a builder |
 |---|---|
 | Everything a crate uses is handed in through `new` | a crate never builds its own store, scheduler, clock, cache or another crate's service; the edges (SDK, cli) compose everything once and hand it down (PATTERN.md section 7; `check-di.py`) |
-| Behaviour is chosen by the adapter passed in | no cargo feature, environment variable, mode or boolean argument that picks an algorithm, or `cfg` switch; the only feature is the test-only `fixtures`. Build 139's 17 flags are gone ([flags-audit.md](flags-audit.md)): for example the cache is `cache::off()` or `cache::at(path)`, never a `Cache` enum |
+| Behaviour is chosen by the adapter passed in | no cargo feature, environment variable, mode or boolean argument that picks an algorithm, or `cfg` switch; the only feature is the test-only `fixtures`. Build 139's 17 flags are gone ([spec.md section 9](spec.md section 9)): for example the cache is `cache::off()` or `cache::at(path)`, never a `Cache` enum |
 | Measuring is an adapter too | every measured service takes `I: Instruments`; default builds pass `InstrumentsOff`, which compiles to nothing; `ryo-profile` and `Linter::instrumented` pass real ones from `ryo_profile` |
 | Generic, never `dyn`, on hot paths | collaborators are type parameters; `dyn` only at once-per-call seams |
 
@@ -329,14 +327,14 @@ lint tables. Its harness root therefore copies build 139's `[workspace.lints.rus
 tables (`crates/ryo/Cargo.toml` at `2a207464c`, lines 80 onwards) and `rust-toolchain.toml`, and the crate's manifest
 says `[lints] workspace = true`. The crate then meets exactly the lints it will meet in the tree. The stubs carry no
 `[lints]` table, so the tables apply to the builder's crate only; the stubs themselves already compile with
-`-D warnings` (0 errors, 0 warnings, `stub-compile.md`). Run clippy with `-p <package>` so it reports the builder's
+`-D warnings` (0 errors, 0 warnings, `checks/stub-workspace.py`). Run clippy with `-p <package>` so it reports the builder's
 crate.
 
 ## 4. Checklist
 
 A crate passes only when every row holds. Each crate's brief gives that crate's pass condition and the exact command or
 file that proves each line; the full wording is in [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md). The built crate must pass
-it again, beyond its result on paper in [recheck/](recheck/).
+it again on the built code.
 
 | # | Area | PASS when | FAIL when (examples) |
 |---|---|---|---|

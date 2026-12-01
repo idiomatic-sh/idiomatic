@@ -458,7 +458,7 @@ against 29 public items on main (plus 75 re-exports) and about 205 on build 139.
 
 ### 5a. The claim it starts from, checked
 
-Appendix A 3.9 sketched `ScanUseCase::scan(&self, programs, enabled, file: FileFacts<'_>, scratch, out) ->
+The plan's first draft sketched `ScanUseCase::scan(&self, programs, enabled, file: FileFacts<'_>, scratch, out) ->
 Result<ScanCounters, ScanError>` and `FileAnswers<S> { rows, carried, notices }`, with the screen, the run and the store
 handed in. Checked against the code:
 
@@ -622,7 +622,7 @@ repository: Some(authority.clone()),  @2a207464c:crates/ryo/crates/sdk/src/resou
   Vec<PartialRead>` is build 139's per-answer "unknowns". The located table's columns are the emit's
   (`PreparedProgram::shape(emit.node)`) followed by two `CellKind::Number` columns, the finding's line and column (build
   139's `Row.place`), written with `gather` over the emit node's rows and one `TableWrite::column` per place column,
-  reading through column cursors, never `cell` per cell (the table spike's lesson, spike.md F8/F9):
+  reading through column cursors, never `cell` per cell (the table spike's lesson, the table spike F8/F9):
 
 ```rust
 /// A finding's line and column on the answer row; two place columns of the located table now.
@@ -771,7 +771,7 @@ width
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-execute`, `nu-hex-execute`, `idiomatic-rust`;
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-execute`, `nu-hex-execute`, `idiomatic-rust`;
 tm-entries.md):
 rows V1, V15, V31, V56, V57, V77 FIXED; V42 is settled by decision 9.
 
@@ -789,7 +789,7 @@ rows V1, V15, V31, V56, V57, V77 FIXED; V42 is settled by decision 9.
 - **Generic ports against `use-case-ports`** (V42, decision 9): the screen and the run are called per file and are
   generic
   over the store, so an `Arc<dyn ..Port>` would need a `dyn` per cell read; the table spike computes about +0.7% on
-  dagster for that (domain/table/spike.md:112), and perf row 39 (native reads as columns, django 16.29 -> 13.93 CPU-s)
+  dagster for that (the table spike), and perf row 39 (native reads as columns, django 16.29 -> 13.93 CPU-s)
   rests on static per-cell reads.
 
 **Files.**
@@ -841,7 +841,7 @@ method takes only what it acts on; only edges name concrete types.
   locate and the store factory, so its collaborators are one environment `E: ScanEnv`
   (`src/inbound/use_cases/scan/use_case.rs`,
   beside the struct). The edge names one marker type that implements it; a test names its own (`type Stores =
-  RecordingStores`), as the DI prototype's `TestEnv` (di-prototype.md section 3).
+  RecordingStores`), as the DI prototype's `TestEnv` (di-prototype/).
 - **The factory opens the worker.** `ScanWorkers::open` makes the worker's store (`E::Stores::worker(share)`), its
   `FileBuffers` and its dictionary into the scratch on the worker's thread; `close(self)` hands nothing back.
 - **No method takes or returns a store** (checks/check-di.py): `scan` is not generic over the store (it is
@@ -934,7 +934,7 @@ The scheduler fixture runs one worker on the test's thread. The table fixtures' 
 | Test | What it asserts | Why |
 |---|---|---|
 | `scan_allocates_nothing_per_cell` | one warm-up `scan` of a file at N = 100,000; then the allocations of `scan` for a file at N = 1,000 equal those for a file at N = 100,000 (`AllocationCount::during`). The findings equal a plain expected table | allocations independent of N: no cell of the file is copied into anything `scan` owns |
-| `scan_crossings_equal_the_cells_read` | on the same two files, per file: `owned_cell == 0`; `fact_cell + fact_at == 3 * N` (the select's two predicate columns plus the key column, each cell read once; the gathered output is the store's `gathered_cells`, not a read); `cell == fact_cell`; and `read`, `write`, `prepare`, `distinct`, `column` (the cursors) and `fact_read` are equal at N = 1,000 and N = 100,000 | the table spike C's counters (spike-c.md H10: `owned_cell` 0, `fact_cell` = `cell`): every per-cell crossing is an in-place read of a filled table, and set calls never scale with rows |
+| `scan_crossings_equal_the_cells_read` | on the same two files, per file: `owned_cell == 0`; `fact_cell + fact_at == 3 * N` (the select's two predicate columns plus the key column, each cell read once; the gathered output is the store's `gathered_cells`, not a read); `cell == fact_cell`; and `read`, `write`, `prepare`, `distinct`, `column` (the cursors) and `fact_read` are equal at N = 1,000 and N = 100,000 | the table spike C's counters (domain/table/spec.md section 8 H10: `owned_cell` 0, `fact_cell` = `cell`): every per-cell crossing is an in-place read of a filled table, and set calls never scale with rows |
 | `screen_file_lends_filled_relations` | execute's per-file view as `ScreenFile`: `facts(a)` then `facts(b)` (which fills `b`) leaves `a`'s reader readable. A second `facts(a)` fills nothing. Neither call allocates per cell | earlier readers survive a later fill (the table contract's A5; screen sheet 5n) |
 
 Never in a release build: `CountingStore`, `Crossings` and `CountingAllocator` exist only under `ryo_table`'s `fixtures`
@@ -1038,7 +1038,7 @@ CROSSED: per file
   file:
   spike F8, D2), and no symbol cell is translated (symbols decision 3; measured at the gate, row 39).
 - nu-hex inside: `src/inbound/use_cases/scan` (the traits and impl), `src/domain` (scanning and the five concepts). The
-  crate takes the workspace's lints, not build 139's executor table (PLAN 10.5).
+  crate takes the workspace's lints, not build 139's executor table.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; the outcome)
 
@@ -1084,11 +1084,11 @@ CROSSED: per file
    (owner: make it now).
 
 6. **Same-layer imports.** Example: `ScanEnv::PrepareScreens` and `ScreeningPassService<Sc: ScreenUseCase, I>` name
-   application/screen, and project's `CrossFileSink` and `ProjectTables` impls name this crate; PLAN section 4 let
-   application import domain and outbound only, while `checks/check-graph.py` allows application -> application. Why:
-   the screen runs inside the file's lend (decision 1), and the cross-file hand-over must have one type on both sides
-   (decision 3). Outcome: same-layer imports are allowed when there is no loop (screen < execute < project), written
-   into
+   application/screen, and project's `CrossFileSink` and `ProjectTables` impls name this crate; the plan's direction
+   table let application import domain and outbound only, while `checks/check-graph.py` allows
+   application -> application. Why: the screen runs inside the file's lend (decision 1), and the cross-file hand-over
+   must have one type on both sides (decision 3). Outcome: same-layer imports are allowed when there is no loop (screen
+   < execute < project), written into
    the plan's import rules. Accepted (owner: accept all picks for now).
 7. **Main's observer port: not carried.** Example: `ObserverPort { fed, totals, handed, handovers }`
    (`execution_runtime/src/outbound/observer/interface.rs:25` on main, ledger row 85), set by core's lint use case
@@ -1107,20 +1107,19 @@ CROSSED: per file
 9. **Generic ports against `use-case-ports`.** The scan use case holds its collaborators as type parameters, against
    Tastemaker's `use-case-ports` (a use case holds each collaborator as `Arc<dyn ..Port>`). Outcome: generic ports, per
    PATTERN.md rule 3, one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it. A `dyn` per cell read
-   costs about +0.7% on dagster by the table spike (spike.md:112), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests
+   costs about +0.7% on dagster by the table spike (the table spike), and perf row 39 (django 16.29 -> 13.93 CPU-s) rests
    on
    static reads; `use-case-ports`' generic form admits it. Settled.
-10. **Build 133's `WorkNotice` and work allowance (UNKNOWNS.md U-OWN-05).** Example: build 133 told a rule when its work
+10. **Build 133's `WorkNotice` and work allowance.** Example: build 133 told a rule when its work
    in a file passed a budget; neither main nor build 139 has the code. Why: the memory budget (`MemoryPort`) and the
    per-file counts (decision 7) cover the need. Outcome: not brought back; a later feature, measured on its own when it
    comes. Accepted (owner: sure.).
-11. **Three build 133 contracts with no fate (UNKNOWNS.md U-OWN-07).** Example: `FileScanUseCase` (the per-file scan),
+11. **Three build 133 contracts with no fate.** Example: `FileScanUseCase` (the per-file scan),
    `TextIds` (the SDK's text ids for a provider) and `PlanCodecPort` (a plan's bytes) exist only at f0219b3b3. Outcome:
    `FileScanUseCase` is this crate's `ScanUseCase`, `TextIds` is domain/symbols' intern (`TextId`), `PlanCodecPort` is
    dropped (plans are prepared once per load in memory; the cache keeps findings only, outbound/cache 14.4); each fate
-   is a
-   row of PLAN.md section 4. Accepted (owner: sure.).
-12. **Build 133 scenarios of the restored files (UNKNOWNS.md U11-06).** Example: 16 of build 133's scan scenarios and 8
+   is stated here. Accepted (owner: sure.).
+12. **Build 133 scenarios of the restored files.** Example: 16 of build 133's scan scenarios and 8
    of its load scenarios (application/execute moves.tsv:26, domain/programs moves.tsv:14, :43). Why: a behaviour that
    still exists keeps its proof. Outcome: restated: as-of (3), group-max, group-ordinal and follow as domain/operators'
    operator tests; written rows made once, keyed fills (2), the field test, the empty-by-keys join, a key asked twice
@@ -1173,7 +1172,7 @@ CROSSED: per file
   of that name). No engine crate reads a clock: the `ScanClocks` keys come only from the injected run-counters adapter
   (`InstrumentsRunCountersAdapter`), zero under `InstrumentsOff`; build 139's `bench-hooks` feature no longer exists.
 - **Tastemaker:** build 139's stale `crates/ryo/tastemaker.toml` line 71 is reported, not fixed.
-- **Lines naming a ryo_table type** depend on the table contract (domain/table/spike.md).
+- **Lines naming a ryo_table type** depend on the table contract (the table spike).
 
 ## Other crates
 

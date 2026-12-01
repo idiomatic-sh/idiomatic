@@ -33,7 +33,7 @@ variant gets `#[default]`.
 TM 29 Nov (bead ryo-fmx3.1.13.23.4.138): an impl line's `[FILE src/x/y.rs]` tag writes the impl in that file (a `TryFrom` in a
 schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module (`#[macro_export]` still exports it at the root).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
-Re-run (stub-compile.md has the full command; the shell guard wants every package named with -p, not --workspace):
+Re-run (the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
 RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --offline
 --target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
@@ -980,7 +980,7 @@ COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Lint
 //! the scan and lint use cases take one environment each (form B), named here, at the edge, as the SDK names them.
 //! SURFACE 28 Nov (bead .115, PATTERN.md section 7): the parser, the checker, the lowering and the load service hold other
 //! crates' services, so each takes one environment (form B); the edge names the four marker types below.
-//! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, profiling-beads/): every service takes the kit through `new`; the product
+//! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, each crate's spec.md section 9): every service takes the kit through `new`; the product
 //! composes `AllOff` (every slot Off, RunCounters included), a clone to each service. PRODUCT-ALLOFF 29 Nov (owner, on O8:
 //! "wrong"): `ryo_scheduler::GateKit` is withdrawn; the real tools are `ryo_profile`'s, which only `instrumented` callers pass.
 //! SIMPLER 29 Nov (owner: "simplify it") and ADAPTERS 29 Nov (owner: "feature flags should be different adapters passed in"):

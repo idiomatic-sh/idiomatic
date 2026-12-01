@@ -99,7 +99,7 @@ flat "+0.5%".
 | S12 | Django instructions (perf row 39) | Callgrind total on Django at build 139's or better (text now goes into the worker's dictionary) | the price line on Django | gate |
 | S13 | landing-gate lines (per-file points) | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; typescript also on hono, rust also on ripgrep; go, html, css, markdown, json, toml: their provider bench at N and 4N no worse than build 139's | section 3 item 6 | Integrator |
 | S14 | expected improvements | none of their own. Perf row 3's +12% fastapi and +16 to +27% dagster stay open (ryo-fmx3.1.16.13, not a work-order item), so the Python CPU cells cannot reach the c63 figures (R60 0.86 / 4.63 / 6.14 / 9.65) | n/a | n/a |
-| S15 | the move of `indent-region` to python and `mention` to rust | held by the cells, parity and G1 rows above; no cell of its own (leaks.md item 1) | S5, S7 | Integrator |
+| S15 | the move of `indent-region` to python and `mention` to rust | held by the cells, parity and G1 rows above; no cell of its own (checks/leaks.py) | S5, S7 | Integrator |
 
 Bar cells (gate-outcome.md:171-222; build 139 = nf139 median; NF = noise floor):
 
@@ -278,7 +278,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    `ryo_language`; a store, dictionary or tree other than the ones `ryo_language` lends per file; a clock, allocator
    counter, tracing span or measuring adapter; a global or static.
 
-   No flags. The only feature is the test-only `fixtures` (flags-audit F15 adds the nine to `test-only-features`). No
+   No flags. The only feature is the test-only `fixtures` (spec.md section 9 adds the nine to `test-only-features`). No
    environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch beyond `test` and `fixtures`.
 
    | Build 139 flag or switch | What replaces it |
@@ -291,7 +291,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
 
    Kept as data, not switches: `PythonParserSettings` and `PythonTargetVersion` (the language's configuration handed to
       its
-   constructor, flags-audit section 6). Measuring: item 6. Default compositions pass `InstrumentsOff`.
+   constructor, spec.md section 9). Measuring: item 6. Default compositions pass `InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 385 rows: 269 carried, 65 restated, 51 new)
 
@@ -346,7 +346,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
          images)
    POINTS: none of its own type (no `<Crate>Point`): each language enters `ryo_language::LanguagePoint` variants inside
       its
-      own walk and project reader (profiling-beads/17-languages.md:103-109); every other point is placed by
+      own walk and project reader (spec.md section 9); every other point is placed by
          ryo_language:
       python `language.walk.syntax`, `language.walk.model` (per file), `language.project.manifest`,
          `language.project.context` (per run);
@@ -475,7 +475,7 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | domain concepts as `<concept>/service.rs`; I/O in adapters | Builder |
 | D4 | no file over the length rule, no catch-all names | R2 splits the six files over 400 lines | Integrator (`tm check`) |
 | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language` = MAY IMPORT | Builder |
-| E1 | no open tm-violations row | V89, V90, V91, V92 FIXED | Builder |
+| E1 | no open tm-entries.md section 5.15 row | V89, V90, V91, V92 FIXED | Builder |
 | E2 | crate and spec entries exist at the new path | section 3 item 8 entries; `tm check` | Integrator |
 | E3 | rules hard-coding old paths have new versions | `no-language-names`, the language spec 0.5.0, `language-depends-on-ryo-only` 0.3.0 | Builder |
 | E4 | new rules relied on are drafted | tm-entries.md languages block and section 10 | Builder |

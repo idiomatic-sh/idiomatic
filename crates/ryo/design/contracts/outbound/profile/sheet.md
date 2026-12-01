@@ -65,7 +65,7 @@ that read behind the one trait.
 
 Nothing: new crate. Its tool code was drafted in `tools/profile_tools` (benchmarks, unpublished) and the run-counters
 clock in outbound/scheduler; both move here (moves.tsv). Placed by the tree rules (profiling.md O10): `tools/` is
-unpublished (PLAN.md Appendix A section 1); an edge never imports an edge (check-graph.py), so the command line could
+unpublished (the plan's tree); an edge never imports an edge (check-graph.py), so the command line could
 not depend on it under `edges/`; an outbound crate imports only domain, every edge may import it, and an outside clock
 or profiler client is named only beneath a port (`client-at-adapter`).
 

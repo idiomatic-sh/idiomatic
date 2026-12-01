@@ -236,7 +236,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
       argument (`is_token
       -> bool` became `form_of -> ElementForm`); no cfg switch except `cfg(test)` and `cfg(feature = "fixtures")` module
          lines.
-      Build 139 flags in this code: none (flags-audit.md F1-F17 name no tree code; section 3 keeps `fixtures`: the
+      Build 139 flags in this code: none (spec.md section 9 name no tree code; section 3 keeps `fixtures`: the
          recording
       `TreeWrite`, no behaviour). Swappable parts instead: the tree as a whole (a second `TreeRead`/`TreeWrite` backend,
          for
@@ -353,7 +353,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 ## 4. Checklist
 
-   C = the contracts folder; scripts run from C. Reasons and verifications from recheck/domain-tree.md (after shared
+   C = the contracts folder; scripts run from C. Reasons and verifications from REVIEW-CHECKLIST.md (after shared
       fixes).
 
    | Line | This crate's pass condition | How to verify | Who |
@@ -382,7 +382,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | D3 | one trait per concept, no I/O | each concept interface.rs plus service.rs | Builder |
    | D4 | no long file, no catch-all name, no ignore | item 9 BUILDER `find` (400 lines) and `git grep` ignore lines print nothing | Builder |
    | D5 | imports only what directions allow | sheet IMPORTS `table, measure` equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
-   | E1 | no open tm-violations.md row | every tree row FIXED | Integrator |
+   | E1 | no open tm-entries.md section 5.15 row | every tree row FIXED | Integrator |
    | E2 | `crate-tree`, `domain-tree` exist | tm-entries.md:33-34 | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old tree path | - |
    | E4 | new rules drafted | `no-cell-copies`, `test-only-features`, `static-domain-interfaces` | Integrator |
@@ -401,7 +401,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |
    | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
    | J2 | ledger complete | `python3 checks/check-ledger.py` | Builder |
-   | J3 | summary matches the listing | summary.md against api.txt | Builder |
+   | J3 | summary matches the listing | spec.md section 5 against api.txt | Builder |
    | K1 | dataflow.dot matches | dataflow.dot:333-339 | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
@@ -465,7 +465,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | N49 | the kit in every service | `LocateService::new(I)` generic, never `dyn` (`service-takes-instruments`; profiling.py static) | Builder |
    | N50 | typed points | `TreePoint` in locate/types.rs with `From<TreePoint> for PointName`; no `PointName(` outside types.rs | Builder |
    | N51 | no point per element or row | item 6 PROFILE NOT MEASURED AT A POINT, one line each | Builder |
-   | N52 | swappable parts injected | the tree generic at every reader; `Locate` injected (profiling-beads/2-tree.md) | Builder |
+   | N52 | swappable parts injected | the tree generic at every reader; `Locate` injected (spec.md section 9) | Builder |
    | N53 | only edges pick tools | no allocator counter of its own (no dhat); ryo_measure's `CountingAllocator` as a dev-dependency | Builder |
    | N54 | zero cost off | composes nothing; default compositions pass `InstrumentsOff`; G1 the gate's | Integrator |
    | N55 | per-step landing-gate line | n/a: no per-step point | - |

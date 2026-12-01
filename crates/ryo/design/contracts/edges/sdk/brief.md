@@ -212,7 +212,7 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    | src/resources/{operator,relation}.rs and **, query/describe.rs and** (42 rows) | dropped: "crate? delete both." |
    | query/run/schemas.rs, query/validate/schemas_test.rs, query/validate/types.rs | the mapping (about 700 lines) goes with the re-export |
    | tests/compile_fail.rs | the trybuild runner and cases go to outbound/language with the macros |
-   | tests/validate_contract.rs (the oracle) | to tools/benchmark (it reads benchmark packs, leaks.md item 24) |
+   | tests/validate_contract.rs (the oracle) | to tools/benchmark (it reads benchmark packs, checks/leaks.py) |
    | (moved by other work orders, not rows here) the lint session, executor link point, rows, walk, schemas, errors; `impl Drop for Linter`; `From<Arc<rayon::ThreadPool>>`; src/resources/languages/**and tests/ui/** | inbound/lint, outbound/corpus, plan; dropped (decision 20.2); outbound/language |
 
 3. MATCH THE INTERFACE (api.txt, 117 lines)
@@ -272,7 +272,7 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    (`WorkerPool::over` holds what the caller built). Only `composition.rs` files name a factory.
 
    c) No config flags: no cargo feature, no environment read, no mode argument, no cfg switch. Build 139's flags here
-   and what replaced them (flags-audit.md):
+   and what replaced them (spec.md section 9):
 
    | Flag at build 139 | Replaced by |
    |---|---|
@@ -451,7 +451,7 @@ Verify every line before you say done.
 | I5 | contracts compile together | stub workspace cold check 0/0 | Builder |
 | J1 | quotes match | `check-quotes.py` 0 failures | Builder |
 | J2 | ledger complete | `check-ledger.py` 0 failures | Builder |
-| J3 | summary matches listing | summary.md: `instrumented`, no `ledger`, counts | Builder |
+| J3 | summary matches listing | spec.md section 5: `instrumented`, no `ledger`, counts | Builder |
 | K1 | dataflow nodes | dataflow.dot:4-11 (the entries incl. `Linter::instrumented`) | Builder |
 | K2 | `dataflow.py` passes | 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe`, 0/0 | Builder |

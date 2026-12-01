@@ -13,7 +13,7 @@
 turns one command line (`ryo query run ...` or `ryo query validate ...`) into one call of an inbound use case, prints the
 answer in the format the line chose and exits with the code the outcome sets. It is its own crate because it is an edge:
 the agreed rule puts composition at the edges ("the worker pool, the memory probe, the file walker, the store and the
-cache are built in the SDK and again in the command line, and handed in", Appendix A section 2), and the two edges, this
+cache are built in the SDK and again in the command line, and handed in", the plan's first draft), and the two edges, this
 one and the SDK, share nothing. It composes; it computes nothing of its own, and no other crate may import it. Its
 code at build 139 is `crates/ryo/cli`: 3,319 lines of Rust plus 2,272 lines of unit tests.
 

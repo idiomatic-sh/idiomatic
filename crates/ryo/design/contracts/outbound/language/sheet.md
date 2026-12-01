@@ -4,8 +4,8 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces,
 `@rev:path:line`.
 `L/` below is `crates/ryo/crates/language/src/`. Lines that name a `ryo_table` type are UNPROVEN until
-`domain/table/spike.md` records a pass. The nine language crates have their own sheet (`languages/`); this sheet is the
-contract they implement and the engine reads.
+the table spike (gate-outcome.md section 8.9, S1) records a pass. The nine language crates have their own sheet
+(`languages/`); this sheet is the contract they implement and the engine reads.
 
 F11: the conformance kit reads no environment: `routes_frozen` verifies only; `record_routes(.., RecordReason)` rewrites
 (was `RYO_ROUTES_RECORD`) and `routes_corpus_frozen(.., CorpusRoots, CorpusName)` adds a corpus (was
@@ -266,11 +266,11 @@ after the adversarial review, 360 before;
 one item, trait member or variant each; 15 traits), against 280 public items on main and 392 at the tip (counted
 without members or variants, so the sides are not like for like). 210 lines are the contract, by tag 68 `[main]`, 66
 `[perf]`, 76 change tags; 119 are the author library listed by name
-and kept as it is (all `[main]`; 143 before review.md, see 5f); 78 are re-exports for the nine languages (5c, decision
-8). Nothing in it is agreed.
+and kept as it is (all `[main]`; 143 before the contract review, see 5f); 78 are re-exports for the nine languages (5c,
+decision 8). Nothing in it is agreed.
 
-**The claim it starts from.** Appendix A 3.11 says "exists; two changes" (`WalkUseCase::walk` takes `FactDemand` and
-`impl TreeWrite`; `FactSource::fill` takes `dyn TableFill`), keeps `ParseUseCase` (11 methods), core's
+**The claim it starts from.** The plan's first draft says "exists; two changes" (`WalkUseCase::walk` takes `FactDemand`
+and `impl TreeWrite`; `FactSource::fill` takes `dyn TableFill`), keeps `ParseUseCase` (11 methods), core's
 `LanguageConnection` with three engines and `LanguagePort` (9), and leaves the other 20 traits "as they are". Checked:
 the counts hold (11, 9, 24). What does not hold: (1) the engine does not call `walk`; it calls the numbered visit,
 which the claim does not list; (2) `ParseUseCase` is not a second contract, it is a copy: of its 11 methods,
@@ -395,7 +395,7 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
   it becomes the plan's `Demand` (`Columns`, `Exists`, `Key`), so the columns a rule reads reach the language
   (row 3) and one type says what is wanted (decision 4). `words` follows the symbols sheet's decision 3 (the layer is
   `Dictionary` since its decision 1 was taken; decision 3 Made: one dictionary, no `FileWords`). `TableFill` has one
-  method, `column` (the table listing dropped `row` after review.md), so a fill
+  method, `column` (the table listing dropped `row` after the contract review), so a fill
   crosses once per column and never per row.
 - ADV, whose dictionary. The first draft kept `NumberedFile.fact_words: &mut Dictionary`, the reader's own words, which
   it clears for every file (`clear_words(fact_words);`
@@ -491,8 +491,8 @@ the run's words in `facts` (11 items: `BaseWords`, `FileWords`, `intern`, `text`
 ```
 
 and 61 library items no language and no engine file names (by a word grep; list in api.txt), plus **26 more after
-review.md**: the first draft kept 143 library items by a word grep, which over-counts (section C of the review). This
-revision sized the list from the nine languages' real imports at the tip (`languages::<item>` paths and
+the contract review**: the first draft kept 143 library items by a word grep, which over-counts (section C of the
+review). This revision sized the list from the nine languages' real imports at the tip (`languages::<item>` paths and
 `use ryo::languages::{..}` lists, matched by module: 105 of the 143 are imported), then kept the items an engine crate
 calls (`derived_of`, `name_count`, `places_of`, `clear_symbols`, `place_of`, the project-context `entries` and
 `receipt`, `GivenProjectInventory`, `ObservedEntryState`, `ProjectSearchScope`: 10) or a kept signature returns
@@ -575,7 +575,7 @@ Callers on other sheets are applied (reconcile).
 
 ### 5u. Domain pattern
 
-- **Renames followed** (domain-interfaces.md sections 0 and 4, symbols' and relations' Callers): `pub use
+- **Renames followed** (the domain pattern, symbols' and relations' Callers): `pub use
   ryo_symbols::{Intern,
   Lookup}` (were `InternUseCase`, `DictionaryUseCase`; no longer sealed, V27 rest, V30); the six relations free-function
   re-exports (`all`, `diagnostic_id`, `node_id`, `node_position`, `term_symbol`, `unknown_symbol`) become `pub use
@@ -602,7 +602,7 @@ Callers on other sheets are applied (reconcile).
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-language`, `nu-hex-language`, `idiomatic-rust`;
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-language`, `nu-hex-language`, `idiomatic-rust`;
 tm-entries.md):
 rows V14, V59, V70, V71, V86 FIXED; V27 FIXED for `WalkUseCase`/`ProjectUseCase` and, with V30, PENDING for the root
 re-export of
@@ -675,7 +675,7 @@ reaches interning).
   `connection/language_connection/value.rs` +
   `value_test.rs`, the same for `numbered_walk` and `languages` (`LanguageConnection::new` in its `value.rs`, D3).
 - `src/domain/fixed_names/checked_names/value.rs` + `value_test.rs` (`CheckedNames`, `TryFrom<&[NameText]>`; D3);
-  `src/domain/kind_index/service.rs` gains `kinds!` (about 215 lines) once relations hands its rows over (review.md,
+  `src/domain/kind_index/service.rs` gains `kinds!` (about 215 lines) once relations hands its rows over (the contract review,
   Needs other crates).
 - The author library (section 6): each of the tip's domain modules (`domain::words`, `domain::targets`,
   `domain::shapes`, `domain::names`, ..)
@@ -752,7 +752,7 @@ into that same layer between two fills of one visit, so a fact source holding it
 run. It is not long-lived, so by PATTERN.md section 7 it stays in the worker's scratch and is lent per call. The same
 holds for `render`, `Fillers::<relation>` and `FillItem::fill`. Promises unchanged.
 
-### 5L. Leaks (leaks.md)
+### 5L. Leaks (checks/leaks.py)
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
 dont want an engine built around rules we're benchmarking on". `checks/leaks.py` prints nothing over this crate's
@@ -850,7 +850,7 @@ counters
 
 IMPORTS: table, tree, symbols, relations, operators, measure
 IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
-(profiling-beads/; PATTERN.md section 9)
+(each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per file
 
 - **Imports.** Today `relations` only (Tastemaker tip line 29). Drafted (J3: and `measure`, the injected kit, as the
@@ -858,7 +858,7 @@ CROSSED: per file
   `NameText`), `tree` (Made: `TreeRead`/`TreeWrite`, `FileTree`, `FileTreeWriter`, `KindSet`, `KindBits`, the
   tree's words), `symbols` (`Dictionary`), `relations` (the catalog, `Symbol`,
   `LanguageName`, `KindVocabularies`), `operators` (`Demand`, `RenderRequests`, `RenderOutcomes`, which stay operators'
-  by review.md section B; decision 4). No `store`: the tree is a domain crate (decision 2, Made), so this
+  by the contract review section B; decision 4). No `store`: the tree is a domain crate (decision 2, Made), so this
   crate has no outbound-to-outbound edge (decision 7). The languages' allowlist
   (tip line 22, SDK only) gets a new version naming `idiomatic-sh-ryo-language` only.
 - **No layout word in a signature.** Removed: `NodeTableBuilder`, `NodeTable`, `FilledColumns`/`FilledColumn`,
@@ -927,9 +927,9 @@ a language writes against `RelationsItem::KEYS`.
 Example: the language has `Wanted { Whole, Key(Column, CellWord) }`; the operators draft has `Demand { Columns, Exists,
 Key }` "changed: the tip's language `Wanted::Key`"; the language's `RenderRequest`/`RenderOutcome` and the operators'
 are two definitions of one thing. Why: one definition per concept; the language must name the plan's type to receive
-the columns a rule reads (row 3). What we get: the plan's demand reaches the fill unchanged. **Resolved by review.md
-(section B, "`Demand`, `ColumnSet`, render types"):** they stay owned by operators (the plan writes demand; this crate
-already imports operators). The language names the operators' types (no redefinition) and keeps the `operators`
+the columns a rule reads (row 3). What we get: the plan's demand reaches the fill unchanged. **Resolved by the contract
+review (section B, "`Demand`, `ColumnSet`, render types"):** they stay owned by operators (the plan writes demand; this
+crate already imports operators). The language names the operators' types (no redefinition) and keeps the `operators`
 import. The first draft's proposal to move them down to `relations` is withdrawn.
    Accepted (owner: accept all picks for now): one "what is wanted" type: operators' `Demand` and render types, named
    here, not redefined.
@@ -947,27 +947,27 @@ by value from the store's spare (`TableFill::take`/`column`, table S1).
 
 **6. The project path still writes rows through `dyn RowWriter`.**
 Example: `ProjectUseCase::file_rows(.., out: &mut dyn RowWriter)`, `ProjectEngine::project(.., &mut dyn RowWriter)`
-and `LanguagePort::project` (api.txt lines in sections 1 and 3): a `dyn` call per project row, which review.md (section
-C) names beside rows 3 and 12. Why: the per-file walk crosses per column (5d); the project path does not. It runs per
-request and per project file, for the four languages with project relations, not per source file of all nine, and is
-not measured. What we get with a change: the project rows gathered into columns inside the language and handed over
-through one `TableFill` per relation, as the fill is. **Made (owner: make it now):** keep `&mut dyn RowWriter` on the
-project path, as the tip (no perf row rests on
+and `LanguagePort::project` (api.txt lines in sections 1 and 3): a `dyn` call per project row, which the contract review
+(section C) names beside rows 3 and 12. Why: the per-file walk crosses per column (5d); the project path does not. It
+runs per request and per project file, for the four languages with project relations, not per source file of all nine,
+and is not measured. What we get with a change: the project rows gathered into columns inside the language and handed
+over through one `TableFill` per relation, as the fill is. **Made (owner: make it now):** keep `&mut dyn RowWriter` on
+the project path, as the tip (no perf row rests on
 it). Measured at the gate: the warm and one-edit cells (review B6) no worse in CPU than build 139 beyond their noise
 floor (gate-outcome.md); a
 miss is a perf bead on this path, not a choice left to the builder.
 
-**7. Same-layer import: the language contract imports the store** (review.md B10).
+**7. Same-layer import: the language contract imports the store** (the contract review B10).
 Example: `WalkUseCase::walk(.., &mut FileTreeWriter<'_>, ..)` and `FileFacts.tree: &FileTree` named the tree
 (`ryo_tree::FileTree`).
 Made (owner: make it now): **no longer arises**: the tree is `domain/tree`'s, so this crate imports `tree`
 (domain) and no outbound crate. `KindSet`, the tree writer's input, is `domain/tree`'s and re-exported here.
 
-**8. The nine languages import this crate alone, through re-exports** (the languages sheet's decision 4 (a); review.md
-B10 asks the languages sheet to fix its IMPORTS line or say so). Example: a filler names `languages::Annotates`,
-`Count`, `FileWords`, `NodeTableBuilder` today through the SDK. What we get: `IMPORTS: language` holds for the nine;
-api.txt section 4b re-exports the 78 names (the 80-relation family as one line; ADV: 41 added, 5c). **My pick:** yes, as
-drafted.
+**8. The nine languages import this crate alone, through re-exports** (the languages sheet's decision 4 (a); the
+contract review B10 asks the languages sheet to fix its IMPORTS line or say so). Example: a filler names
+`languages::Annotates`, `Count`, `FileWords`, `NodeTableBuilder` today through the SDK. What we get: `IMPORTS: language`
+holds for the nine; api.txt section 4b re-exports the 78 names (the 80-relation family as one line; ADV: 41 added, 5c).
+**My pick:** yes, as drafted.
    Accepted (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 
 **9. Designed members replaced although the engine never calls them** (ADV, the owner's rule: a designed contract is
@@ -1108,7 +1108,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; api.txt
   reads `pub type X<'n>::Error` and `impl Iterator .. Item` (item 8). DECIDED (, owner: "sure whatever those look fine";
   was WAITING) 12.11 (check-plain's `fixtures` exception).
 
-## Profiling (profiling-beads/12-language.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `factory::linked`, `NumberedWalk::new`, `LinkedProject::new` (the two engine constructors included); the
 blanket `impl<P: ProjectUseCase> ProjectEngine for P` is under NO LONGER PUBLIC (api.txt). Points: one

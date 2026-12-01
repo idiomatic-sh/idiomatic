@@ -12,7 +12,7 @@
 # outbound/project_tables, domain/answers).
 # No layout word appears in any signature: `Table`, `cols`, `Rc<Table>`, `Vec<u64>`, `Box<[u64]>`, slot numbers,
 # `World`, `Batch` and `Run` are absent on purpose (sheet section 9).
-# Every line that names a type of ryo_table depends on the table contract (domain/table/spike.md).
+# Every line that names a type of ryo_table depends on the table contract (the table spike).
 # Every generic `S` below is `S: ryo_table::Tables`; the per-file fill hands the store's writer to the language's
 # `FactSource::fill(.., &mut dyn TableFill)`.
 # Rules the listing follows: one use case with one method, `ScanUseCase::scan`, at its full path; `share`, `open` and

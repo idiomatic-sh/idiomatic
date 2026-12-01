@@ -377,7 +377,7 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 | D3 | behaviour one trait in interface.rs, impl in the role file, no I/O in domain | use cases in `inbound/use_cases/*/{interface,use_case}.rs`; no domain concept | Builder |
 | D4 | no file over the length rule, no catch-all names | names of step 1 | Integrator (`tm check`) |
 | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `measure` = MAY IMPORT | Builder |
-| E1 | no open tm-violations row | V65 FIXED | Builder |
+| E1 | no open tm-entries.md section 5.15 row | V65 FIXED | Builder |
 | E2 | `crate-scheduler` and spec entry exist at the new path | step 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | `port-takes-no-settings` glob holds at the new path | Builder |
 | E4 | new rules relied on are drafted | `one-place-spreads-jobs`, `test-only-features`, section 10 rules in tm-entries.md | Builder |

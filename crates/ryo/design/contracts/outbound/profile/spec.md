@@ -206,7 +206,7 @@ cell, since it changes only the measuring images (profiling.md section 9).
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
 | the lint images' `metered` cargo feature | the `*_metered` images pass an adapter |
-| the cli's `profile` feature (flags-audit.md section 4) | the `ryo-profile` binary passes an adapter |
+| the cli's `profile` feature | the `ryo-profile` binary passes an adapter |
 | a runtime tool list (`RYO_INSTRUMENTS`) | `factory::on()` reads nothing; one factory per tool |
 
 `InstrumentsHardwareAdapter` answers `unsupported` where the PMU refuses, decided by the host's answer, never by a flag.

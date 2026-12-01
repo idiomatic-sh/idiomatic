@@ -541,4 +541,4 @@ type `ExecutePoint` and its `From<ExecutePoint> for PointName` are private.
 |---|---|---|
 | A rule ordinal is one per binding only if one load has one set of host declarations | domain/programs | assumed, not proved; how lint maps an ordinal back to (request, rule, slot) is not checked |
 | One scratch per worker over every language, against build 139's per-language rounds | integrator | not measured |
-| Lines naming a ryo_table type depend on the table contract | domain/table | domain/table/spike.md records its measurement |
+| Lines naming a ryo_table type depend on the table contract | domain/table | the table spike (gate-outcome.md section 8.9, S1) records a pass |

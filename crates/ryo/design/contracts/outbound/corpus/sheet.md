@@ -333,7 +333,7 @@ it reaches; 6 FACTORIES), against 38 public items on main and 35 + about 14 on t
 
 ### 5a. The claim it starts from, checked
 
-Appendix A 3.14 drafts `CorpusPort { inventory, read -> FileVersion, stat, observe_entry }`,
+The plan's first draft drafts `CorpusPort { inventory, read -> FileVersion, stat, observe_entry }`,
 `FileVersion { bytes: Arc<[u8]>, stamp: Stamp, content: Key }` and `GlobsUseCase { compile, parse }`. Checked against
 the code:
 
@@ -347,8 +347,8 @@ the code:
   sorted listing, and its speed is the listing search, not the compile. `select` is added; the trait is named
   `PathGlobsUseCase` so it is not read as the text globs operators owns (`Function::GlobAny`). Decision 2; it is lint's
   `PathGlobsPort` now (5df).
-- Appendix A puts the executor's `versions` and the store's stamps behind the port. Checked: the disk part goes behind
-  it;
+- The plan's first draft puts the executor's `versions` and the store's stamps behind the port. Checked: the disk part
+  goes behind it;
   the slot grouping inside `versions` (`aliases`, `FilePrograms::admit`, the `environment.id` in the key) is execute's,
   because it is about which answers a version serves, not about files.
 
@@ -536,7 +536,7 @@ for group in by_path.values() {  @2a207464c:crates/ryo/crates/executor/src/check
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-corpus`, `nu-hex-corpus`, `idiomatic-rust`;
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-corpus`, `nu-hex-corpus`, `idiomatic-rust`;
 tm-entries.md):
 rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
 
@@ -619,7 +619,7 @@ are moved, not redesigned.
 | a given path observes `File`, a prefix of one `Directory`, without the disk | tip `project_test.rs` (read: no test calls `Authority::observe`, section 11) | **NEW** contract row `a_given_path_is_observed_without_the_disk`, over a given path absent from the disk I3 |
 | `walk_test.rs`, 1 (store directory skipped) | sdk (tip) | stays with the SDK (the skip is the edge's composition) |
 | `select` equals a plain scan for literal, prefixed and other sets | none | lint's  |
-| a listed file read once per identity; nothing stats a listed file again | none | **NEW**, split by owner I3: this crate's half is `a_path_has_one_identity_under_two_corpus_values` (ignore adapter tests: one `FileOrigin::Disk { identity }` from `stat`, a walk and `read`; no stat of a listed file before its read); the read-once count is the grouping's, application/execute's (review.md, Needs other crates) |
+| a listed file read once per identity; nothing stats a listed file again | none | **NEW**, split by owner I3: this crate's half is `a_path_has_one_identity_under_two_corpus_values` (ignore adapter tests: one `FileOrigin::Disk { identity }` from `stat`, a walk and `read`; no stat of a listed file before its read); the read-once count is the grouping's, application/execute's (the contract review, Needs other crates) |
 | `observe_entry` asks the disk once per path; `observed` lists exactly those | none | **NEW** (`the_disk_is_asked_once_per_path_and_observed_lists_exactly_those`, ignore adapter tests, its disk-call counter) I3 |
 
 Mutation table for the new behaviour: answer `Missing` as `Unreadable` (caught by the restated not-there row); stat in
@@ -696,14 +696,14 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 
 IMPORTS: language, measure
 The crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
-(profiling-beads/15-corpus.md; PATTERN.md section 9).
+(spec.md section 9; PATTERN.md section 9).
 CROSSED: per file
 
 - **Imports.** `measure`, the injected kit, and `language`, for `FilePath`, `RootPath`, `EntryObservation`,
   `ObservedEntryState` and
   `GivenProjectInventory` (main's corpus already imports them from `ryo_language`). outbound/language's drafted
   `IMPORTS: table, symbols, relations, operators, store` does not name corpus, so there is no cycle. This is an
-  outbound -> outbound import: Appendix A section 2 and `checks/check-graph.py` allow it; the plan's section 4 and the
+  outbound -> outbound import: the plan's first draft and `checks/check-graph.py` allow it; the plan's section 4 and the
   common
   brief (8.1) say "outbound and languages import domain" only. Review B10 asks the owner to ratify "same-layer imports
   allowed when acyclic"; the owner accepted it (decision 1).
@@ -721,7 +721,7 @@ CROSSED: per file
   allocation. Never per row or per cell. Held as `Box<dyn CorpusPort>`: one `dyn` call per root and per file.
 - **Enforcement.** Cargo: only an edge depends on `ryo_corpus`'s factories; the executor and lint lose `std::fs` reads
   of
-  source files, held by nu-hex's `idiomatic.arch/io-at-boundary` (tm-rules.md:162: no file system outside
+  source files, held by nu-hex's `idiomatic.arch/io-at-boundary` (tm-entries.md section 5.14: no file system outside
   `**/adapters/**`)
   and the work order's `git grep`.
   Proposed entries: `crate-corpus`, `nu-hex-corpus`.
@@ -730,18 +730,18 @@ CROSSED: per file
 
 1. **Where the file words live, and whether outbound may import outbound (review B10).** Example: `CorpusPort::stat`
    takes `&FilePath`, which is `ryo_language`'s (main imports it at `interface.rs` line 5), and the language sheet keeps
-   `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` as its own. Why: Appendix A 2 and the graph check
-   let
+   `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` as its own. Why: the plan's first draft and the
+   graph check let
    outbound import outbound; plan 4 and 8.1 do not. (A) corpus imports language, as main does (drafted; the bridge
    `impl FileProject` goes to execute). (B) the five words move down to domain/relations (which already owns `FileId`
    and the
    `filesystem_*` relations) and both outbound crates import domain only. What we get: (A) no change to two sheets; (B)
    the
    stricter rule holds. **Recommend (the review's B10 first option): ratify "same-layer imports allowed when acyclic",
-   write it into PLAN section 4, and take A as drafted.** If the owner removes the edge instead, B, which needs the
-   relations sheet to take the five words. (The first draft picked B; it changed to follow B10.)
-   Accepted: `corpus` imports `language`: one outbound crate may import another when there is no loop, written into the
-   plan.
+   write it into the directions of `checks/check-graph.py`, and take A as drafted.** If the owner removes the edge
+   instead, B, which needs the relations sheet to take the five words. (The first draft picked B; it changed to follow
+   B10.) Accepted: `corpus` imports `language`: one outbound crate may import another when there is no loop, written
+   into the plan.
 2. **One path-glob implementation, with `select`.** Example: the SDK compiles path globs with its own `globset`
    (`PathFilter::compile`, `call_cache.rs:19`) while `MatchingPort::compile` has no caller and makes every path a
    `dyn Matching` call. Why: two implementations of one concept, and the fast one is private to the SDK. What we get:
@@ -749,8 +749,8 @@ CROSSED: per file
    `PathGlobsUseCase` with the literal probe and the prefix ranges, the SDK free of `globset`, `MatchingPort`,
    `GlobsMatcher`, `Matching`, `Hits` gone. **My pick: yes**, with the scan-equality case table first.
    Accepted: one path-glob implementation, the SDK's fast one, with `select` added, the scan-equality tests first.
-3. **No content key in `FileVersion`.** Example: Appendix A's `FileVersion { bytes, stamp, content: Key }`; the store
-   hashes
+3. **No content key in `FileVersion`.** Example: the plan's first draft's `FileVersion { bytes, stamp, content: Key }`;
+   the store hashes
    with blake3 (`request_answers.rs:265`) and row 10 measured per-request hashing at +600 M instructions, unjustified.
    Why:
    a key computed on every read is paid by runs that keep nothing. (A) no key: the corpus gives identity and bytes, the
@@ -789,7 +789,7 @@ CROSSED: per file
    per
    request, so the memo and the read sharing would be per request. (A) `inventory(&self, CorpusListing)` and one value
    per
-   (root, given files) per call (drafted; lint's factory and step 1 change, adversarial-review.md "Needs other sheets"
+   (root, given files) per call (drafted; lint's factory and step 1 change, the adversarial review "Needs other sheets"
    1).
    (B) keep main's signature and one value per request: more disk lookups per round, and a shared file version observed
    by whichever request's value reaches it first. **My pick: A.**
@@ -869,7 +869,7 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   application/project/tests.tsv:71-72; no tip test calls `Authority::observe` (`git grep 'observe('` over `*_test.rs`
   and `tests/`: only the benchmark's own `observe`). The memo (mechanisms.md M35) has no test of its own at the tip.
 - **Tastemaker:** which existing rule would hold "no `std::fs` read of a source file outside outbound": nu-hex's
-  `io-at-boundary` (tm-rules.md:162, every `src/**` path of a nu-hex crate outside `**/adapters/**`).
+  `io-at-boundary` (tm-entries.md section 5.14, every `src/**` path of a nu-hex crate outside `**/adapters/**`).
 - **`SourceView`'s new home** is domain/tree's `PlaceBytes`, read by `Locate::place_of` (domain/tree api.txt:223): its
   only readers at the tip are `core/src/domain/finish/service.rs` and `core/src/inbound/use_cases/lint/coordinates.rs`
   (`git grep -lw SourceView 2a207464c`), both moved to domain/tree's `locate` concept. inbound/lint is a guess"
@@ -904,16 +904,16 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
   defined nowhere. `check-quotes.py`
   0 failures, `check-graph.py` 0 failures.
 
-## Reconciled with the other crates (reconcile.md)
+## Reconciled with the other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists; the lines above and the listing (api.txt) carry
 each.
 
-- tm-entries.md: `crate-corpus` drops "and path globs"; tm-violations.md's corpus row is "present". perf-gains rows 10,
-  50, 51 name `CorpusPort::read` and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv carries the
-  counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside, skipped)`,
-  `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the `FileProject`
-  bridge execute's). Section 5t's two module files list their mod lines as code. Decided: 14.8 and 15.7.
+- tm-entries.md: `crate-corpus` drops "and path globs"; tm-entries.md section 5.15's corpus row is "present". perf-gains
+  rows 10, 50, 51 name `CorpusPort::read` and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv
+  carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside,
+  skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the
+  `FileProject` bridge execute's). Section 5t's two module files list their mod lines as code. Decided: 14.8 and 15.7.
 
 ## The cache's layering fix applied to corpus (pick 5)
 
@@ -937,7 +937,7 @@ each.
   `src/inbound/use_cases/lint/fixtures/corpus.rs`, run against this crate's contract.
 - **No mechanism changes.** No call, type or crossing moves; one `dyn` hop per call is removed (the forwarding adapter).
 
-## Profiling (profiling-beads/15-corpus.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `factory::ignore`, `factory::memory` (api.txt). Points: one `<Crate>Point` enum on the listing with
 `From<..> for PointName`:

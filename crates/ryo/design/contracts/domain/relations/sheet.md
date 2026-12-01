@@ -9,8 +9,8 @@ The crate is four concepts behind interfaces (`catalog/` with `Catalog` and its 
 defined here (`RelationName`, `LanguageName`, `KindWord`, `KindVocabulary`, `KindVocabularies`, the host declaration);
 the generated relation family is listed as one item. `is_key` is derived from each item's form and never reads `KEYS`
 (a promised fill by key, not uniqueness: reading it would mark 11 non-unique columns unique); `columns` answers a static
-slice instead of allocating per call on the project row path; `const fn` is kept where main has it (findings in
-`adversarial-review.md`). `Description::summary`, `Holds` and each relation item's `summary()` constant are not built
+slice instead of allocating per call on the project row path; `const fn` is kept where main has it (findings of
+the adversarial review). `Description::summary`, `Holds` and each relation item's `summary()` constant are not built
 (their one reader, the describe crate, is dropped; owner: "crate? delete both."); where a section below names them, it
 describes build 139.
 
@@ -23,7 +23,7 @@ Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff`. A quote is one line, two spaces,
 `@rev:path:line`.
 Paths without a root are under `crates/ryo/crates/relations/src/` (`R/` below). Lines naming a `ryo_table` type are
-UNPROVEN until `domain/table/spike.md` records a pass.
+UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) records a pass.
 
 ## 1. Owns
 
@@ -31,10 +31,10 @@ The relation catalog: what each relation declares, down to the typed cells its r
 In detail: which relations exist, their columns, what each column holds, what each relation declares of where its rows
 come from. Its words include the names a relation is known by beyond the catalog (a
 relation's name as text, a relation a host declares beside the catalog, the kind words of each linked language), which
-review.md B1 places here because plan, programs, ryoql, validate, describe, lint and the SDK all name them and only a
-domain crate below plan can hold them. The draft takes out what is not the catalog (section 5 and decision 1): the cell
-layout types and `NameText` (to `domain/table`), the notes words (to `outbound/language`), and a group of tree words
-that today live here only because this crate depends on nothing (decision 5).
+the contract review B1 places here because plan, programs, ryoql, validate, describe, lint and the SDK all name them and
+only a domain crate below plan can hold them. The draft takes out what is not the catalog (section 5 and decision 1):
+the cell layout types and `NameText` (to `domain/table`), the notes words (to `outbound/language`), and a group of tree
+words that today live here only because this crate depends on nothing (decision 5).
 
 ## 2. On main (f4ae3bd802)
 
@@ -247,13 +247,13 @@ not
 items; section 5g). Against 686 public items on main and 717 at the tip. Everything below explains a line that is
 changed, a line kept for build 139's speed, or a removal.
 
-**The claim it starts from.** Appendix A 3.3 says "exists, unchanged" and lists `RelationsItem` with `CLASS`,
+**The claim it starts from.** The plan's first draft says "exists, unchanged" and lists `RelationsItem` with `CLASS`,
 `SCOPE`, `FORM`, `EXTENT`, `SIZE`, `KEYS`, then says the layout types leave when `table` lands and `CellKind` moves
 down. Checked: the trait as written there is the **tip's**, not main's (main has no `FORM`, `EXTENT`, `SIZE`, `KEYS`,
 section 4); it omits `NOTES` and `NODE_COLUMNS`; and "unchanged" does not hold once `CellKind`, `Bits`, `Count`,
 `Position`, `Offset`, `KindBits`, `PropertyId`, `FieldId`, `Span` and `NameText` are owned by the table listing. The
 trait's shape survives; ten names in and around it change owner. (The first draft also sent `Symbol`, `TextHash` and
-`NO_SYMBOL` to the symbols listing; review.md B2 keeps them here, below.)
+`NO_SYMBOL` to the symbols listing; the contract review B2 keeps them here, below.)
 
 ### 5a. Three ways in, all kept (decision 3)
 
@@ -359,7 +359,7 @@ trait's shape survives; ten names in and around it change owner. (The first draf
   their signatures change. They are **owned here** (decision 2): the review's "no-home group until the table
   spike decides" waited on a pass, and the spike recorded FAIL, so no decision comes from it; the generated
   row structs and `Rows::partial_at` hold `FileId`, `NodeId`, `Integer`, `Flag`, `Name`, so these types live in this
-  crate or below it. The table listing still puts `Value` under NO LONGER PUBLIC (a conflict, adversarial-review.md).
+  crate or below it. The table listing still puts `Value` under NO LONGER PUBLIC (a conflict, the adversarial review).
   Corrected: `to_bits` / `from_bits` (`pub fn to_bits(value: Value) -> Bits {`
   `@2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:253`,
   `pub fn from_bits(kind: CellKind, bits: Bits) -> Value {`
@@ -481,7 +481,7 @@ No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, 
 
 ### 5g. Domain pattern
 
-Applied from `domain-interfaces.md` section 4 and `PATTERN.md`; enforced by the `domain-relations` entry
+Applied from the domain pattern and `PATTERN.md`; enforced by the `domain-relations` entry
 (`idiomatic.arch/domain@0.1.0`,
 `contracts = ["row_writer"]`, `item-trait = []`; tm-entries.md section 5). Every type on the listing is kept; nothing is
 renamed.
@@ -492,7 +492,7 @@ renamed.
   (outbound/language
   implements `RowWriter`), so it has `interface.rs` and `fixtures/contract.rs` and no service. Section 5t "Files" is the
   tree.
-- **The 43 free functions are methods**, same names and argument order with `&self` first (`domain-interfaces.md`
+- **The 43 free functions are methods**, same names and argument order with `&self` first (the domain pattern
   section 0):
   `Catalog` (18: `all`, `relation_named`, `column_named`, `name`, `column_name`, `columns`, `kinds`, `kind`,
   `key_columns`, `is_key`,
@@ -573,10 +573,10 @@ renamed.
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-relations`, `nu-hex-relations`,
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-relations`, `nu-hex-relations`,
 `idiomatic-rust`, the
-`catalog-lists-every-item` and `grammar-lists-every-parser` entries; tm-entries.md). Row V7 of tm-violations.md and 26
-lines the owner's
+`catalog-lists-every-item` and `grammar-lists-every-parser` entries; tm-entries.md). Row V7 of tm-entries.md section
+5.15 and 26 lines the owner's
 rule adds (constants and words that Tastemaker allows in a `constants.rs`; the owner allows none).
 
 - `Expansions { Included, Excluded }` is the tip's `includes_expansions: bool` (catalog/service.rs:334, :360), defined
@@ -595,7 +595,7 @@ rule adds (constants and words that Tastemaker allows in a `constants.rs`; the o
   its file).
   Values unchanged.
 
-**Files.** The concept tree (`PATTERN.md` sections 2 and 3; `domain-interfaces.md` section 4). Files are named only by
+**Files.** The concept tree (`PATTERN.md` sections 2 and 3; the domain pattern). Files are named only by
 primitive; each directory's module file `<dir>.rs` beside it holds `mod` lines only.
 
 ```text
@@ -917,8 +917,8 @@ an abstraction with one user).
 **My pick:** yes, keep the three ways; write them as the contract (5a); the engine resolves `Relation` values at
 each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run (mechanisms.md M8);
 resolving
-once at load is a later perf iteration. **Withdrawn after review.md (section B, "Language port"):** the first draft
-recommended that describe and
+once at load is a later perf iteration. **Withdrawn after the contract review (section B, "Language port"):** the first
+draft recommended that describe and
 ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A contract is not dropped for having one
 caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
 sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (: removed;
@@ -952,7 +952,7 @@ table beside `CellWord`. Earlier in this revision: `kinds!`, `Bytes`, `NameNote`
 listing; `Words` has no caller at the tip and its concept is the store's private packed form (store sheet 5). The
 cross-file name stays here with the typed cells (decision 2, made). Nothing is held any more.
 
-6. **The catalog adapter's refusal test (UNKNOWNS.md U11-05).** Example: `query_language`'s catalog adapter test `fails`
+6. **The catalog adapter's refusal test.** Example: `query_language`'s catalog adapter test `fails`
    proves a `CatalogPort` refusal; check now reads this crate's static `Catalog`, which cannot fail. **Recommend: accept
    "out of reach by type" as the proof: the compiler proves it.**
    Accepted (owner: sure.): the row stays restated as out of reach by type.
@@ -1023,7 +1023,7 @@ holds.
   `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures`; `domain-relations` names `form/` and
   `description/types.rs`.
 
-## Profiling (profiling-beads/4-relations.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** The catalog is pure data and compile-time code:
 every method answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one

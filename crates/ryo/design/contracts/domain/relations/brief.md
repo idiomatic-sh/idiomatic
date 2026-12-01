@@ -319,7 +319,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | relations/elements/types.rs:1-4 | to domain/tree |
    | relations/kinds/service.rs, service_test.rs (2) | `kinds!` and its test to outbound/language (decision 5) |
    | relations/relations/fixtures.rs | its wrappers are Catalog/Cells methods now; the fixtures feature holds row_writer/fixtures.rs |
-   | the two one-language relation items, moves.tsv rows 244-247 and 280-283 (8) | each leaves the catalog for the one language that fills it (leaks.md item 1) |
+   | the two one-language relation items, moves.tsv rows 244-247 and 280-283 (8) | each leaves the catalog for the one language that fills it (checks/leaks.py) |
    | relations/src/lib.rs | replaced by the new lib.rs |
    | the nu-hex module files (15): domain.rs, domain/{relations, relations/collections, catalog, terms, answers, elements, kinds, labels, declaration_kind, dependency_kind, dependency_origin, mapping_kind, parameter_kind, value_kind}.rs | replaced by the concept module files (no-hex-folders) |
    | values/hosted.rs, hosted/constants.rs, hosted/service_test.rs, hosted/service.rs:17-81 (4) | the hosted declaration's identity (`IDENTITY_TAG`, `identity`, `HostIdentity`): a request's identity is the kept cache's `KeyWriter` |
@@ -364,11 +364,11 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    No flags: no cargo feature except the test-only `fixtures` (row_writer `Written`, contract cases, `cases.rs`), no
    environment read, no mode or boolean argument that picks an algorithm, no `cfg` switch outside tests and `fixtures`.
    Build 139's `includes_expansions: bool` is the named `Expansions { Included, Excluded }`; `covers_own_tree_for`
-   answers `TreeCoverage` in place of `bool`. flags-audit.md: no row F1-F17 names domain/relations; its `row_writer`
-   fixtures and `cases.rs` under `cfg(test, fixtures)` are kept as the standard test-only pattern (flags-audit.md
+   answers `TreeCoverage` in place of `bool`. spec.md section 9: no row F1-F17 names domain/relations; its `row_writer`
+   fixtures and `cases.rs` under `cfg(test, fixtures)` are kept as the standard test-only pattern (spec.md section 9
    section 3, F15). Swappable parts: none (every call answers one catalog element).
    Measuring: no point in this crate; the callers place the points (`declared_terms` and `words_of` are named at their
-   callers' points: profiling-beads/10-execute.md, 12-language.md). Default compositions pass `InstrumentsOff`.
+   callers' points: application/execute/spec.md section 9, 12-language.md). Default compositions pass `InstrumentsOff`.
 
 5. WRITE THE TESTS (tests.tsv, 123 rows)
    Counts: 32 carried + 84 restated + 7 new = 123.
@@ -390,7 +390,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | The RowWriter contract | `row_writer contract cases` (row_writer/fixtures/contract.rs; run by `Written` here, its rows read back through `Written::read`, and by outbound/language's filler writer) | new |
    | No allocation per lookup | `columns_answer_a_static_slice` (tests/allocations.rs, alone in its process under `CountingAllocator`, over all 78) | new |
 
-6. PROFILE (profiling.md, PATTERN.md section 9, the locked spec profiling-beads/4-relations.md)
+6. PROFILE (profiling.md, PATTERN.md section 9, the locked spec: spec.md section 9)
    TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** The catalog is pure data and compile-time code: every method
       answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one `match`
       arm, a shift or a static slice, so the call is a few instructions that inline into the caller (no point on a
@@ -529,7 +529,7 @@ C = the contracts folder (`$SHEETS`).
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | Cargo.toml `[dependencies]` holds table, tree, strum only; sheet IMPORTS: table, tree | Builder; Integrator `cargo tree` |
-| E1 | no open row in tm-violations.md | every row for relations is FIXED (tm-violations.md) | Builder (read) |
+| E1 | no open row in tm-entries.md section 5.15 | every row for relations is FIXED (tm-entries.md section 5.15) | Builder (read) |
 | E2 | `crate-relations` and its spec entry exist at the new path | tm-entries.md:49-50 | Builder (read) |
 | E3 | any rule hard-coding an old path has its new version | `catalog-lists-every-item` re-pointed (tm-entries.md:52), `grammar-lists-every-parser` line 73 | Builder (read) |
 | E4 | new rules relied on are drafted | `test-only-features` lists relations/fixtures (tm-entries.md:391); `static-domain-interfaces`, `no-cell-copies` drafted | Builder (read) |
@@ -612,7 +612,7 @@ C = the contracts folder (`$SHEETS`).
 | N49 | every crossed constructor takes the kit | n/a: four field-less unit services, each crossed per element (api.txt:453-477) | - |
 | N50 | typed points enum | n/a: POINTS none, so no `RelationsPoint`; no `PointName(` in src | - |
 | N51 | no point in a per-cell, per-row, per-element or per-token loop | NOT MEASURED AT A POINT lines in item 4; `grep -rn 'ryo_measure' src` prints nothing | Builder |
-| N52 | every part worth swapping injected | SWAPPABLE PARTS none equals profiling-beads/4-relations.md | Builder (read) |
+| N52 | every part worth swapping injected | SWAPPABLE PARTS none equals spec.md section 9 | Builder (read) |
 | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing; the allocation test uses ryo_measure's `CountingAllocator` | Builder |
 | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
 | N55 | per-step point landing-gate line | n/a: no per-step point | - |

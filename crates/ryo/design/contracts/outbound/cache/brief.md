@@ -192,7 +192,7 @@ Expected improvements this crate carries (perf row 53, K at ba657e79b; gate-outc
    |---|---|---|---|
    | crate root | - -> Cargo.toml, src/lib.rs | rewritten (2) | as item 1 |
    | crate root | tip core/src/cases.rs -> src/cases.rs | path-only | the case harness, copied per crate, `#[cfg(test)]` |
-   | outbound/cache port | main lint_store/interface.rs:26-39,95-106 -> cache/interface.rs | rewritten | `CachePort: Send + Sync { read, keep }`; `read` answers a `Kept` value; `keeps` is not built (flags-audit F4) |
+   | outbound/cache port | main lint_store/interface.rs:26-39,95-106 -> cache/interface.rs | rewritten | `CachePort: Send + Sync { read, keep }`; `read` answers a `Kept` value; `keeps` is not built (spec.md section 9) |
    | outbound/cache port | - -> cache/interface.rs | rewritten | new `impl<C: CachePort + ?Sized> CachePort for Box<C>` forwarding both calls |
    | outbound/cache modules | main lint_store.rs -> src/outbound/cache.rs; - -> src/outbound.rs | rewritten (2) | `pub mod interface; pub mod types; pub mod errors; pub mod factory; pub(crate) mod adapters; #[cfg(test)] mod fixtures;` |
    | outbound/cache types | main lint_store/types.rs -> cache/types.rs | signature | `Store` renamed `CacheLocation`; CacheDirectory, BuildIdentity kept; adds `CacheFailure`, `CachePoint`; `CacheKeeping` is not built (F4) |
@@ -413,7 +413,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | `records/interface.rs` + `service.rs`; I/O only in `adapters/file` | Builder |
 | D4 | no file over the length rule, no catch-all names | file sizes; names in item 1 | Integrator (`tm check`) |
 | D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; Cargo.toml has measure alone | Builder |
-| E1 | no open tm-violations row | tm-violations.md cache row reads present | Builder |
+| E1 | no open tm-entries.md section 5.15 row | tm-entries.md section 5.15 cache row reads present | Builder |
 | E2 | `crate-cache` and spec entry exist at the new path | step 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | none: new crate | Builder |
 | E4 | new rules relied on are drafted | tm-entries.md `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, `test-only-features`, `static-domain-interfaces` | Builder |
@@ -546,7 +546,7 @@ cargo public-api -p idiomatic-sh-ryo-cache -sss > /tmp/ryo_cache.api && \
 # I5: no caller still names the whole-session store or main's lint-store port.
 git grep -n -E 'check_session::replay::stored|stored_block|Cache::Session|LintStorePort|ReadStore' -- crates/ryo
 # I6: warm rerun, one edit and store size on eight benches and the check; three repetitions after the timing window
-# opens (stub-compile.md section 4).
+# opens (checks/stub-workspace.py).
 bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh timing \
   python3 /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-warm.py cache-gate-new $OUTDIR \
   django pandas fastapi dagster hono vite ripgrep clap check

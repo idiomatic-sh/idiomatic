@@ -25,8 +25,6 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/execute/sheet.md | the evidence: sections 5b-5e (the calls, what `open` and `scan` take and hand up, the ports and failures), 5j (injection), 5r (no method hands out the store), 5t (files), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), and the reconcile, row 13 seam and profiling sections at the end |
 | C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 | C/mechanisms.md | M1, M8, M12, M14, M15, M16, M18: the mechanisms this build moves unchanged |
-| C/profiling-beads/10-execute.md | the measuring points, the places with no point, the swappable part |
-| C/flags-audit.md | each build 139 switch in this code and what replaces it (item 4) |
 
 What the crate does: execute owns one file's scan: a request's prepared programs run over one source file, and that
 file's answers handed up once. It takes the file and the rules enabled for it, runs the rules that could match, and
@@ -263,7 +261,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | Build 139 flag in this code | Replaced by |
    |---|---|
    | `bench-hooks` feature and `cpu-time` (`thread_cpu`, `ScanClocks`) | none: the adapter passed in measures; `InstrumentsRunCountersAdapter` reads build 139's phases at execute's points (only `*_metered` images) |
-   | `VEC_STEP_TIME` print | dropped (flags-audit.md section 6); the `execute.rule.evaluate` point replaces the ledger scope |
+   | `VEC_STEP_TIME` print | dropped (spec.md section 9); the `execute.rule.evaluate` point replaces the ledger scope |
    | a screen pass-mode argument | screen's two methods: call `contents` before the fill and `checks` after it |
    | `ryo::node_counters` emitted unconditionally | lint's injected report adapter; execute only returns `ScanCounters::{step_runs, nodes_made}` |
    | `TM_CORPUS_INVENTORIES`, `TM_CORPUS_PROJECTS` (replay.rs) | left behind with replay.rs (inbound/lint, edges/cli) |
@@ -463,10 +461,10 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `share_binds_nothing` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | `ScanWorkers::share` interns nothing and binds nothing: a counting fixture over a frozen `Programs` sees zero `intern` calls and zero `Bind::bind` calls across `share`; each `open(&shared, share)` then binds once per worker as build 139 (M8) |
    | `execute_enters_every_point` | tests/points.rs | new | the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the crate's fixture work; `ryo_measure::fixtures::contract::reports_every_point` passes for every POINTS entry of the work order (every point entered, every enter left) |
    | `screening_pass_service_passes_the_screening_pass_contract` | src/domain/screening_pass/service_test.rs | new | `ScreeningPassService` over a fake `ScreenUseCase` runs `src/domain/screening_pass/fixtures/contract.rs`, the cases every `ScreeningPass` implementer runs: the contents pass before the fill and the checks pass after it (M15), each relation filled at most once, a `Skip` never run, an `Answered` rule's rows published once and never evaluated |
-   | `scan_calls_the_injected_screening_pass_once_per_file` | src/inbound/use_cases/scan/use_case_test.rs | new | a recording `ScreeningPass` fixture swapped in through a test `ScanEnv`: `scan` calls `pass` once per file and runs only the rules it leaves (profiling-beads/10-execute.md, Done when) |
+   | `scan_calls_the_injected_screening_pass_once_per_file` | src/inbound/use_cases/scan/use_case_test.rs | new | a recording `ScreeningPass` fixture swapped in through a test `ScanEnv`: `scan` calls `pass` once per file and runs only the rules it leaves (spec.md section 9, Done when) |
 
 6. PROFILE
-   Locked spec: profiling-beads/10-execute.md; `checks/profiling.py` reads this item.
+   Locked spec: spec.md section 9; `checks/profiling.py` reads this item.
    `Instruments` has `enter`, `leave`, `outcome` only, so this crate reads no thread CPU: build 139's clock keys it fed
    (`ScanClocks`, `child_cpu`/`worker_cpu`, `workers_cpu`, the `CHECK_SESSION` clock keys) are
       `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'
@@ -632,7 +630,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs; no I/O | Builder |
 | D4 | no file over the length rule; no catch-all names | the five private concepts keep each moved file under the length rule; I4 exits 0 | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for application/execute | Builder |
-| E1 | no open row in tm-violations.md for the crate | tm-violations.md V1, V15, V31, V56, V57, V77 FIXED; V42 settled by PATTERN.md section 7 | Builder |
+| E1 | no open row in tm-entries.md section 5.15 for the crate | tm-entries.md section 5.15 V1, V15, V31, V56, V57, V77 FIXED; V42 settled by PATTERN.md section 7 | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-execute`, `nu-hex-execute`, and the allowlist with `idiomatic-sh-ryo-measure` | Builder |
 | E3 | any rule hard-coding an old path has its new version | tm-entries.md `fact-reads-through-lookup` names crates/application/idiomatic-sh-ryo-execute/src/** | Builder |
 | E4 | every new rule the crate relies on is drafted | the rules of item 8 are drafted in tm-entries.md 5c, 5d, 6a, 10b | Builder |
@@ -715,7 +713,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
-| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `ScreeningPass` = profiling-beads/10-execute.md, injected through `ScanEnv::ScreeningPass` | Builder |
+| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS `ScreeningPass` = spec.md section 9, injected through `ScanEnv::ScreeningPass` | Builder |
 | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |
 | N54 | zero cost off: G1, G4, G5 | I5 prints `CRATE ryo_execute` within +0.2% per workload, no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static application/execute` prints nothing | Builder |

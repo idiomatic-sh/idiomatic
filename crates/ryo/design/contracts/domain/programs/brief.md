@@ -149,7 +149,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
    | load/programs/value.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads, Clone shares, Debug, pub(crate) construction, its compile_fail doctest |
    | load/service_test.rs (restored-133) | 6 | B133 load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/{orders, unrun, words}/test.rs} | restored-133 | 4 of 12 scenarios restated as test rows over LoadService; the pack and statistics rows dropped |
    | load/ (from build 139) | 9 | X/check_session.rs 43-45, 56-69, 87-133, 250-263, 313-341; X/check_session/replay/batch.rs 82-148, 205-238; X/check_session/query.rs 40-80; X/check_session/refusal.rs 7-41, 43-70 | rewritten | Parameters -> `Parameter { name, value: PlanConstant }`; Program per (query, parameters) -> one `Programs` per load (requirements, a Mutex, go to application/screen; unknown_kind, a OnceLock, computed once in load); `Program::prepare`, `assemble`, `refuse_unknown_kind` done once in load, refusals typed; the per-session dedup goes (lint dedups per call, decision 1); `prepare_many`'s grouping as build 139 (M9); `Admission::prepare` moved as it is (M48); Query -> `RuleSource { rule, role, text, parameters, observes }` (digest -> outbound/cache); refusal sentences byte for byte ("unplanned query no caller gives {name}", ...) |
-   | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, leaks.md item 19); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
+   | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, checks/leaks.py); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
    | load/programs/value_test.rs | 1 | new | new | Send + Sync; Clone shares; two loads give equal reads; nothing changes after load |
    | bind/ | 9 | X/check_session.rs 549-600, 601-706, 951-958 and 975-991; X/check_session/shared.rs 1-41, 64-84; X/finish.rs 490-497; new interface, bound_programs/{value, value_test}, service_test | 5 rewritten, 4 new | Bindings, FactMask, requested_facts, Bound's per-rule, per-language half -> `RuleReads`; `bind` (reads, reads_unclaimed for a language with no parser) per worker and language at execute's open (M8); the per-visit merge -> `Lower::logical` inside `Bind::bind` (M9); `ReaderPlan`'s host aliasing (`add`, 17-40) and `plan`/`finish` (64-84); Plan.emits -> `BoundEmit { node, subject, key }` by number |
    | tests/points.rs | 1 | new | new | `programs_enters_every_point` over test-local fixture Parse and Lower and `RecordingInstruments::new()` |
@@ -218,7 +218,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
    No flags: no cargo feature (not even `fixtures`); no environment read; no mode or boolean argument that picks an
    algorithm; no cfg switch (cfg(test) only). Build 139's moved ranges hold no `env::var` and no feature; the state they
    held is replaced: `Program.requirements` (a Mutex) goes to application/screen, `Program.unknown_kind` (a OnceLock) is
-   computed once in load. flags-audit.md has no row for this crate. Swappable parts instead: the parser and the
+   computed once in load. spec.md section 9 has no row for this crate. Swappable parts instead: the parser and the
    lowering at load, the lowering and the prepare at bind. Measuring: 6 points through the injected adapter, none per
    token; default compositions pass `ryo_measure::InstrumentsOff`.
 
@@ -355,7 +355,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
 | D3 | behaviour is one trait in interface.rs, impl in service.rs, no I/O | load/, bind/ | Builder |
 | D4 | no file over the length rule; no catch-all names | Tastemaker | Integrator (tm check) |
 | D5 | imports only allowed; IMPORTS = MAY IMPORT | the `cargo tree` line of section 5; `check-graph.py` | Integrator |
-| E1 | no open tm-violations row | V6, V20, V45, V81 FIXED | Builder |
+| E1 | no open tm-entries.md section 5.15 row | V6, V20, V45, V81 FIXED | Builder |
 | E2 | crate-programs and its spec entry at the new path | tm-entries.md:140-141 | Builder |
 | E3 | rules with old paths re-pointed | `entry-traits-witnessed` (line 71) | Integrator (tm check) |
 | E4 | new rules drafted | static-domain-interfaces, env-beside-struct, no-cell-copies; `test-only-features` covers measure/fixtures | Builder |
@@ -378,7 +378,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
 | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new) (dataflow.dot cluster_ryo_programs); each service implements its trait | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
-| L1 | no language concept | `leaks.py`; the kind tests use a fake language (leaks.md item 19) | Builder |
+| L1 | no language concept | `leaks.py`; the kind tests use a fake language (checks/leaks.py) | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
 | L3 | relations and words come from a language | relations enter as `LinkedLanguage` data | Builder |
 | L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
@@ -438,7 +438,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.10):
 | N49 | every service `new` takes the adapter, generic | api.txt:131, :135, :149-150; `profiling.py static domain/programs` | Builder |
 | N50 | `ProgramsPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:117-124; `git grep -n 'PointName(' -- src` only in load/types.rs | Builder |
 | N51 | no point in a per-token loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
-| N52 | swappable parts injected | Parse, Lower (LoadEnv); Lower, Prepare (BindEnv) (profiling-beads/8-programs.md rows 7, 11) | Builder |
+| N52 | swappable parts injected | Parse, Lower (LoadEnv); Lower, Prepare (BindEnv) (spec.md section 9 rows 7, 11) | Builder |
 | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | n/a |
@@ -471,7 +471,7 @@ git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomati
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
-These need real dependencies, the tree-built tm or images (domain/operators/trial.md:885 says why).
+These need real dependencies, the tree-built tm or images (BUILD.md step 3 says why).
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

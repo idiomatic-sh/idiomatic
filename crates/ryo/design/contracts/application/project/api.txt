@@ -118,7 +118,7 @@ impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> 
 #           only the relations and columns a loaded cross-file rule reads                                 [perf: project::collect]
 # (private) repeat answers: an equal rule over equal inputs answers once (the tip's `readers::Evaluated`, `Reuse`)
 #           `Evaluated` (whole answers, across requests) is private here; `Reuse` (a node's result seeded; `Reuse` is carried: operators' `FileBuffers::seed` takes the memo's table (finish/session.rs:205-221)
-#           into the executor, session.rs:217) needs domain/operators (adversarial-review.md P4)
+#           into the executor, session.rs:217) needs domain/operators (the adversarial review P4)
 
 # this crate CALLS, privately: `ryo_relations::description::interface::Description`
 #   (`needs_notes`, to split the relations read in the visit: executor check_session/project.rs:62, moved to project_population)
@@ -172,13 +172,13 @@ pub enum ryo_cross_file::CrossFilePoint::SpreadJob  -- "cross_file.spread.job"
 pub enum ryo_cross_file::CrossFilePoint::Share  -- "cross_file.share"
 pub enum ryo_cross_file::CrossFilePoint::LocateNextFile  -- "cross_file.locate.next_file"
 impl core::convert::From<ryo_cross_file::CrossFilePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private
-pub fn ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, E::Stores, E::Locate) -> Self where E: ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv  -- replaced by the line that takes the kit (profiling-beads/11)
-pub struct ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F>  -- replaced by the line that takes the kit (profiling-beads/11)
-pub fn ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, F) -> Self where F: ryo_table::StoreFactory + Send  -- replaced by the line that takes the kit (profiling-beads/11)
-impl<S: ryo_table::Tables, F: ryo_table::StoreFactory<Store = S> + Send> ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S> for ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F>  -- replaced by the line that takes the kit (profiling-beads/11)
-pub struct ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl  -- replaced by the line that takes the kit (profiling-beads/11)
-pub fn ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl::new() -> Self  -- replaced by the line that takes the kit (profiling-beads/11)
-impl<S: ryo_table::Tables> ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S> for ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl  -- replaced by the line that takes the kit (profiling-beads/11)
+pub fn ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, E::Stores, E::Locate) -> Self where E: ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv  -- replaced by the line that takes the kit (spec.md section 9)
+pub struct ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F>  -- replaced by the line that takes the kit (spec.md section 9)
+pub fn ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, F) -> Self where F: ryo_table::StoreFactory + Send  -- replaced by the line that takes the kit (spec.md section 9)
+impl<S: ryo_table::Tables, F: ryo_table::StoreFactory<Store = S> + Send> ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S> for ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F>  -- replaced by the line that takes the kit (spec.md section 9)
+pub struct ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl  -- replaced by the line that takes the kit (spec.md section 9)
+pub fn ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl::new() -> Self  -- replaced by the line that takes the kit (spec.md section 9)
+impl<S: ryo_table::Tables> ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S> for ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl  -- replaced by the line that takes the kit (spec.md section 9)
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Profile: ryo_operators::Profile + Send + Sync  -- the dormant step ledger is dropped (`configure` is called nowhere at build 139; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the injected kit's points inside this crate (`cross_file.evaluate.*`, PATTERN.md section 9), the rest out of process by crate
 # private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 # Items that left the public interface earlier.

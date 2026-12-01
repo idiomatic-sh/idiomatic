@@ -728,31 +728,31 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/benchmark_contracts/src/domain/workloads/types/tool_version/value_test.rs	table	CASES	1	benchmarks/tests.tsv:373	carried
 2a207464c	crates/ryo/crates/benchmark_contracts/src/domain/workloads/types/version_line/value_test.rs	test	succeeds	1	benchmarks/tests.tsv:374	carried
 2a207464c	crates/ryo/crates/benchmark_contracts/src/domain/workloads/types/version_line/value_test.rs	table	CASES	2	benchmarks/tests.tsv:374	carried
-2a207464c	crates/ryo/crates/core/src/application/metadata/service_test.rs	test	succeeds	1	inbound/describe/tests.tsv:33	dropped
-2a207464c	crates/ryo/crates/core/src/application/metadata/service_test.rs	table	CASES	1	inbound/describe/tests.tsv:33	dropped
-2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	test	succeeds	1	inbound/describe/tests.tsv:16	dropped
-2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	test	refuses	1	inbound/describe/tests.tsv:16	dropped
-2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	table	CASES	3	inbound/describe/tests.tsv:16	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.feature	scenario	describe_operator succeeds	1	inbound/describe/tests.tsv:27	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.feature	scenario	describe_operator refuses	1	inbound/describe/tests.tsv:28	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	test	succeeds	1	inbound/describe/tests.tsv:12	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	test	refuses	1	inbound/describe/tests.tsv:12	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	table	CASES	2	inbound/describe/tests.tsv:12	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/acceptance.feature	scenario	describe_relation succeeds	1	inbound/describe/tests.tsv:24	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/acceptance.feature	scenario	describe_relation refuses	1	inbound/describe/tests.tsv:25	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	succeeds	1	inbound/describe/tests.tsv:6	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	refuses	1	inbound/describe/tests.tsv:6	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	fails	1	inbound/describe/tests.tsv:6	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	table	CASES	5	inbound/describe/tests.tsv:6	dropped
+2a207464c	crates/ryo/crates/core/src/application/metadata/service_test.rs	test	succeeds	1	inbound/describe/sheet.md:28	dropped
+2a207464c	crates/ryo/crates/core/src/application/metadata/service_test.rs	table	CASES	1	inbound/describe/sheet.md:28	dropped
+2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	test	succeeds	1	inbound/describe/sheet.md:27	dropped
+2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	test	refuses	1	inbound/describe/sheet.md:27	dropped
+2a207464c	crates/ryo/crates/core/src/domain/relation_lookup/service_test.rs	table	CASES	3	inbound/describe/sheet.md:27	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.feature	scenario	describe_operator succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/acceptance.feature	scenario	describe_operator refuses	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	test	succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	test	refuses	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_operator/use_case_test.rs	table	CASES	2	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/acceptance.feature	scenario	describe_relation succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/acceptance.feature	scenario	describe_relation refuses	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	refuses	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	test	fails	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/describe_relation/use_case_test.rs	table	CASES	5	inbound/describe/sheet.md:26	dropped
 2a207464c	crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs	test	finding_columns_count_characters_and_accept_an_eof_span	1	domain/tree/tests.tsv:20	restated
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/acceptance.feature	scenario	list_operators succeeds	1	inbound/describe/tests.tsv:26	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/use_case_test.rs	test	succeeds	1	inbound/describe/tests.tsv:11	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/use_case_test.rs	table	CASES	1	inbound/describe/tests.tsv:11	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/acceptance.feature	scenario	list_relations succeeds	1	inbound/describe/tests.tsv:22	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/acceptance.feature	scenario	list_relations refuses	1	inbound/describe/tests.tsv:23	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	succeeds	1	inbound/describe/tests.tsv:4	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	fails	1	inbound/describe/tests.tsv:4	dropped
-2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	table	CASES	2	inbound/describe/tests.tsv:4	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/acceptance.feature	scenario	list_operators succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/use_case_test.rs	test	succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_operators/use_case_test.rs	table	CASES	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/acceptance.feature	scenario	list_relations succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/acceptance.feature	scenario	list_relations refuses	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	succeeds	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	test	fails	1	inbound/describe/sheet.md:26	dropped
+2a207464c	crates/ryo/crates/core/src/inbound/use_cases/list_relations/use_case_test.rs	table	CASES	2	inbound/describe/sheet.md:26	dropped
 2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:25	restated
 2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	test	refuses	1	outbound/corpus/tests.tsv:26	restated
 2a207464c	crates/ryo/crates/core/src/outbound/corpus/adapters/ignore/adapter_test.rs	table	CASES	17	outbound/corpus/tests.tsv:25	restated
@@ -1269,7 +1269,7 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	TABLE	3	inbound/lint/tests.tsv:204	restated
 2a207464c	crates/ryo/crates/values/src/cases_test.rs	table	CASES	2	inbound/lint/tests.tsv:204	restated
 2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:154	dropped
-2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs	table	CASES	3	inbound/describe/tests.tsv:19	dropped
+2a207464c	crates/ryo/crates/values/src/domain/descriptions/service_test.rs	table	CASES	3	inbound/describe/sheet.md:29	dropped
 2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	test	succeeds	1	outbound/corpus/tests.tsv:27	restated
 2a207464c	crates/ryo/crates/values/src/domain/files/service_test.rs	table	CASES	3	outbound/corpus/tests.tsv:27	restated
 2a207464c	crates/ryo/crates/values/src/domain/functions/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:151	carried

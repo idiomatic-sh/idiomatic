@@ -87,8 +87,6 @@ Number 19 (`inbound/describe`) was dropped and stays unused.
 | [PATTERN.md](PATTERN.md) | The one pattern every crate follows, including the injection rule |
 | [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md) | Every pass/fail check a crate is reviewed against |
 | [templates/spec.md](templates/spec.md), [templates/brief.md](templates/brief.md) | The two templates every crate's pages follow |
-| [reconcile.md](reconcile.md) | Every place one crate needs another, and its state |
-| [system-review.md](system-review.md) | The four system-wide decisions |
-| [prior-art.md](prior-art.md) | How Ruff, rust-analyzer and Oxc solve the same problems |
-| [domain/table/spike-c.md](domain/table/spike-c.md) | The measured table design (variant C) |
-| [stub-compile.md](stub-compile.md) | All contracts compiled together as stubs |
+| [tm-entries.md](tm-entries.md) | The Tastemaker rules that reach Ryo, the drafts' violations, and every entry the new tree needs |
+| [gate-outcome.md](gate-outcome.md) | The gate against build 139, and the measurements still open (section 8.9) |
+| [checks/stub-workspace.py](checks/stub-workspace.py) | Compiles every contract together as stubs |

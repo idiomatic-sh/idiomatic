@@ -20,7 +20,7 @@ here.
 Revisions: MAIN = `f4ae3bd802` (release 0.2.0, live). TIP = `2a207464c` (perf branch, build 139). B133 = `f0219b3b3`.
 Every quote is one line of the repository at that revision, then two spaces and `@rev:path:line`. Read through
 `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log|diff` only. Lines naming a `ryo_table` type are
-UNPROVEN until `domain/table/spike.md` records a pass.
+UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) records a pass.
 
 ## 1. Owns
 
@@ -423,7 +423,7 @@ benches reach the session.
 `functions/service_test.rs` (11 case rows, `:17-77`), `rank/service_test.rs` (3), `words/service_test.rs` (3);
 `execution`'s metadata test (`use_case_test.rs:95`, counts the 34). Matching: 5 `#[test]`. The real proof at the tip
 is end to end: Ruff parity 412/413 on three repositories, cases 12,770/13,167, Oxlint 2,644/2,687, Clippy
-1,015/1,015 (PLAN section 3, check-in figures).
+1,015/1,015 (the plan's check-in figures).
 
 **Tastemaker entries.** `operator-meaning-once` (tip `tastemaker.toml:69`) no longer includes any path the executor
 has: the text switch is unwatched. `crate-executor` (`:105`). No `crate-operators`, `nu-hex-operators`,
@@ -456,7 +456,7 @@ program vocabulary `plan` writes, needed). This part explains every changed or n
 
 ### 5a. The claim it starts from, checked
 
-Appendix A §3.4 drafts the two calls generic over `S: TablePort`, `PlanInputs<S>` and `Resources` with a
+The plan's first draft drafts the two calls generic over `S: TablePort`, `PlanInputs<S>` and `Resources` with a
 `symbols()` accessor, an `OperatorsItem` collection and `Demand`. Checked against the code: (1) main's contract equals
 B133's (the appendix's `[133]` tags are `[main]` here); (2) main's `run` is already a pull by node, so the draft
 keeps it rather than a push of inputs (trap 10.5 #4 holds only against `run(step, inputs, out)`, which nobody
@@ -686,7 +686,7 @@ no nu-hex folders. A domain crate is only concepts (`PATTERN.md`): `prepare/`, `
 - **`ParameterName`** is defined here once (`ryo_operators::ParameterName`); programs' copy goes.
 - **Rename.** `PlanInputs::Rows<'a>` is `PlanInputs::Input<'a>` (shared vocabulary B2).
 - Not taken: project P4 (`Reuse`, a seeded node result): the tip's `exec.run_memo[i] = Some(table)` (session.rs:217) has
-  no measured row of its own; recorded open in system-review.md.
+  no measured row of its own; recorded open in DECISIONS.md.
 
 ### 5t. Tastemaker
 
@@ -701,9 +701,9 @@ No bare primitive, tuple, `Option` or `Arc` is left in a public line (owner: "no
 - `OperatorCall::Rows(SharedRows)`: the perf tip's `Arc<RowsArguments>` behind a private field
   (`SharedRows::arguments`), so cloning a call
   still shares the rows and no public signature names `Arc` (`no-sync-in-public-api`).
-- Rows V18, V29, V34, V35, V62 and V80 of tm-violations.md: settled by the domain pattern.
+- Rows V18, V29, V34, V35, V62 and V80 of tm-entries.md section 5.15: settled by the domain pattern.
 
-**Files.** The concept tree (`PATTERN.md`; domain-interfaces.md section 5). Files are named only by
+**Files.** The concept tree (`PATTERN.md`; the domain pattern). Files are named only by
 primitive (`interface`, `service`, `types`, `value`, `item`, `constants`) or are a module file `<dir>.rs` holding
 `mod` lines.
 
@@ -799,7 +799,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 
 ### 5u. Domain pattern
 
-Applied from domain-interfaces.md section 5 and `PATTERN.md`; the listing's changed lines say ``.
+Applied from the domain pattern and `PATTERN.md`; the listing's changed lines say ``.
 
 - **Four concepts, each an interface and its service.** `PrepareUseCase` -> `Prepare` (`prepare/interface.rs`),
   `RunUseCase` -> `Run` (`run/`), `CatalogUseCase` -> `OperatorCatalog` (`operator_catalog/`), `CompareUseCase` ->
@@ -827,12 +827,12 @@ Applied from domain-interfaces.md section 5 and `PATTERN.md`; the listing's chan
   ryo_symbols::Intern` (V29); `S: ryo_table::TablePort` -> `S: ryo_table::Tables` on `Run::run`, `FileBuffers<S>`,
   `NodeRows<'b, S>` and the kernels.
 - **Types placed by concept.** Every type on the listing is kept and placed in its concept's `types.rs` (section 5t's
-  tree). `OperatorFault` stays in `operator_catalog/types.rs` as domain-interfaces.md places it (the fault every concept
+  tree). `OperatorFault` stays in `operator_catalog/types.rs` as the domain pattern places it (the fault every concept
   returns, defined beside the operators that raise it), not an `errors.rs` `<Name>Error`: renaming it is not forced by
   any rule this pass applies; the concept spec's `error-name` on `errors.rs` does not reach a `types.rs` enum.
 - **Collections.** `OperatorsItem` at `operator_catalog/collections/operators/` (34 items), `FunctionsItem` at
   `compare/collections/functions/` (14), both crate-private. `RewritesItem` (main's plan-time rewrites;
-  domain-interfaces.md does not place it) goes to `prepare/collections/rewrites/`, the concept that runs it: my
+  the domain pattern does not place it) goes to `prepare/collections/rewrites/`, the concept that runs it: my
   placement, flagged for review.
 - **Generic, never `dyn`.** Every holder takes the four interfaces as type parameters (execute's `R: Run`, programs' `O:
   Prepare`, plan's `O: OperatorCatalog`, `C: Compare`); `static-domain-interfaces` refuses a `dyn` of any of them. The
@@ -906,8 +906,6 @@ warnings`) pass over this crate's listing. Build 139's mechanisms are moved, not
   `Run::run` holds in `&mut FileBuffers<S>` in the same call.
 
 ### 5r. Re-review
-
-review.md gives each check.
 
 - **C2.** `PlanInputs::fill(&mut self, RelationInput, &Demand, &mut FileBuffers<S>)`: the fill reaches the store through
   the buffers that hold it, so no method takes the store. `FileBuffers::store` is `pub(crate)` (decision 10).
@@ -994,12 +992,12 @@ keys a group by the number of its first row and reads every cell through the inp
 
 ## 7. Perf gains it carries
 
-(spike-c2-diagnosis.md) a step's prep holds its item columns once, as `ColumnNumber`, never
+(the table spike) a step's prep holds its item columns once, as `ColumnNumber`, never
 names or a rebuilt `Shape`; a kernel that never writes holds no `Prepared`; the step's schema is the table's shared
 `Shape` (a clone is a reference count). The C2 spike broke all three and paid fastapi `core` +0.20%, `alloc` +0.65%
 and dagster peak +1%.
 
-Re-checked row by row against `contracts/perf-gains.tsv` (this sheet was first written from PLAN 10.3, before the
+Re-checked row by row against `contracts/perf-gains.tsv` (this sheet was first written from the plan, before the
 TSV existed; review section E). Every live row whose crate column names `domain/operators`, then the rows review E
 named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 
@@ -1234,7 +1232,7 @@ CROSSED: per step
   reaches the executor (`rank`'s sets included); main's `ParameterBinding` users are the old executor's
   `rule_compilation` and its tests (f4ae3bd802), deleted with it.
 - `StepSummary` and `Gate`: drafted from reading `Builder::step`'s pass-through arms (`:1443`, `:1457`, `:1598-1599`)
-  and `frame.rs`, read in full with the screen's U-screen-01 (`Builder::step`, `pair_summary.rs:1335-1622`): lineage
+  and `frame.rs`, read in full with the screen sheet (`Builder::step`, `pair_summary.rs:1335-1622`): lineage
   plus gate is not all: `Select` (symbol literals, `glob_any` disjunctions), `Capture` (path pattern), `Axis`
   (direction and a native child base input), `SourceMatches` (pattern, span column), `GroupCount` (keys), `Rows`
   (empty) read the node's own call, and `Antijoin`/`Axis` their input steps, through `PreparedProgram::call`/`inputs`;
@@ -1289,7 +1287,7 @@ CROSSED: per step
   executor; build 139's equivalent is the screen's own `rejected_filter` on the antijoin arm (`pair_summary.rs:1440`),
   read from the node's call, so nothing is placed beside `Gate`.
 
-## Reconciled with other crates (reconcile.md)
+## Reconciled with other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this
 section holds.
@@ -1300,7 +1298,7 @@ section holds.
 - Decided: operators 5.10 (`FileBuffers::store` pub(crate); the buffers do the store's work). Decision 5.9 (the ledger
   hands its lines back) is moot: the ledger is dropped.
 
-## Profiling (profiling-beads/5-operators.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`,
 `KernelsService::new`, `StopsService::new` (api.txt). Points: one `<Crate>Point` enum on the listing with `From<..>

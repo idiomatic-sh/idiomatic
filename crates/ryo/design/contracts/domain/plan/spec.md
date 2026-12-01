@@ -632,7 +632,7 @@ observing rule's producers once per pack (64 ms on the largest pack), which M11 
 |---|---|
 | none in this code at build 139 (no environment read, no feature in the lowering, the cut or the kind check) | not needed |
 | the capture separator, an optional text threaded through the executor's lowering | the constant "/" in `lower/constants.rs` |
-| the only cargo feature is the test-only `fixtures` (flags-audit F15) | a `Lower` answering a fixed `Plan`, for programs' tests |
+| the only cargo feature is the test-only `fixtures` (F15) | a `Lower` answering a fixed `Plan`, for programs' tests |
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|

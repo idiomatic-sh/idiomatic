@@ -284,7 +284,7 @@ no worse than build 139's at N and 4N.
 | `ParseContract`, a second walk beside the walk | one walk, one project reader |
 | `walk()` on the product surface | `fixtures::walk()` behind `fixtures` |
 | python's `uses_project`: `true` in the parse copy, `false` in the walk | the walk answers `true` |
-| the only feature | the test-only `fixtures` (flags-audit F15) |
+| the only feature | the test-only `fixtures` (F15) |
 
 `PythonParserSettings` and `PythonTargetVersion` are data handed to the constructor, not switches.
 

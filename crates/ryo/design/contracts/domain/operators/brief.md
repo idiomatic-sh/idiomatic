@@ -40,7 +40,6 @@ prepare), `kernels/` (`Kernels<S>` with its handle `KernelPrepare`: the 34 kerne
 | C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (876 rows) |
 | C/domain/operators/tests.tsv | every test that must pass (246 rows) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
-| C/domain/operators/trial.md | "Harness": what a builder meets against the stubs |
 | C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates imported: `idiomatic-sh-ryo-table`,
@@ -66,7 +65,7 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 | S9 | No test-only code or real tool in a release image (G4, G5) | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator`, `profile_tools`, `RecordingInstruments` (gate-nocopy.md:16-17) | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` | Integrator (section 5); gate |
 | S10 | Peak (G2) and every bar cell: one-worker CPU, ten-worker wall, peak heap at one and ten workers, warm rerun, one edit, on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the tables below | gate-window.py / window-nine.sh, three passes per arm in one quiet window | Integrator (section 5 window line), gate; gate |
 | S11 | Per-step landing gates | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | each per-step point of step 6 (`operators.kernel.<word>`, `operators.run`, `operators.stop`, `operators.fill`, `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render`) | Integrator; gate |
-| S12 | Expected improvement: variant C's table reads | -0.068% fastapi, -0.294% dagster Ir (domain/table/spike-c.md:35-36; gate-outcome.md:473); inside the window's noise, so shown in G1 only | G1 on fastapi and dagster | Integrator; gate |
+| S12 | Expected improvement: variant C's table reads | -0.068% fastapi, -0.294% dagster Ir (domain/table/spec.md section 8; gate-outcome.md:473); inside the window's noise, so shown in G1 only | G1 on fastapi and dagster | Integrator; gate |
 | S13 | Expected improvement: no column copies at the antijoin's keyed read | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go (gate-outcome.md:474); not timed | dagster total CPU and G3 allocator calls | Integrator; gate |
 | S14 | Expected improvement: the frozen prepared set shared by every worker (row 13) | NOT delivered by this build (M8: `PreparedProgram` per worker as build 139): the cells hold build 139 beyond NF; the targets 0.276 / 0.842 / 1.090 / 1.668 s (fastapi / Django / pandas / dagster), fastapi ten-worker prep 1.637 -> 0.351 CPU-s, ten-worker CPU 3.619 -> 1.380 and 838 -> 387 MiB are OWED to the later perf iteration (gate-outcome.md:469) | ten-worker wall on the eight benches | gate; gate |
 
@@ -113,7 +112,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
      `idiomatic-sh-ryo-measure` with `features = ["fixtures"]` (`RecordingInstruments`; `CountingAllocator` is in its
         crate
      proper); `divan = "=0.1.21"`. Stubs have no `fixtures` feature: leave it off the table and measure stubs while you
-     build (trial.md Harness); bead .26 sets it when the crate joins.
+     build (BUILD.md step 3); bead .26 sets it when the crate joins.
    - `[features]`: `fixtures = []` only (test store, run fixtures, contract cases; off by default, dev-only for
       callers).
      No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
@@ -409,11 +408,11 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    c) No config flags: no cargo feature except the test-only `fixtures`; no `profile` feature; no environment read; no
       mode or boolean argument that picks an algorithm; no `cfg` switch outside tests and `fixtures`. Build 139's
          switches
-      in this code are left behind (flags-audit.md section 2): the `sw!` macro and `VEC_OLD_UNION`, `VEC_OLD_ANTIJOIN`,
+      in this code are left behind (spec.md section 9): the `sw!` macro and `VEC_OLD_UNION`, `VEC_OLD_ANTIJOIN`,
       `VEC_OLD_SELECT` (one path); `VEC_STEP_TIME` (the clock is the kit at `operators.kernel.<word>`); `VEC_EMPTY_WHY`;
       `VEC_NO_KNOWN` and the other run-time ablation switches (the file-decided stop is the injected `Stops`: a stops
          value
-      that always answers `Proceed` reproduces sheet 7a's ablation by swap). No F1-F17 row of flags-audit.md names
+      that always answers `Proceed` reproduces sheet 7a's ablation by swap). No F1-F17 row of spec.md section 9 names
       operators beyond F15 (its `fixtures` feature listed by `test-only-features`). Swappable parts instead: the 34
          kernels
       (`Kernels<S>`, swap one with `with`), the early stop (`Stops<S>`), the binding of functions and patterns
@@ -445,7 +444,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | Case harness | `cases::*` (src/cases.rs) | restated |
    | End to end | Ruff 412/413, Oxlint 2,644/2,687, Clippy 1,015/1,015, cases 12,770/13,167 (benchmarks, at the gate) | new |
 
-   Against the stubs (trial.md Harness): a test that reaches the measure stub's `todo!()` (for example `CompareService`
+   Against the stubs (BUILD.md step 3): a test that reaches the measure stub's `todo!()` (for example `CompareService`
    over `InstrumentsOff`) is STUB-GAP; prove the same bind through the item tests. A `#[cfg(any())]` on a stub-gap test
       is a
    throwaway harness step and never carries into the real build.
@@ -624,7 +623,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | six concepts each interface.rs + service.rs; `grep -rn 'std::fs' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | 34 item directories; Integrator's `tm check` | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `[dependencies]`: table, tree, symbols, measure and the seven outside crates; sheet IMPORTS: table, tree, symbols, measure | Builder; Integrator `cargo tree` |
-| E1 | no open row in tm-violations.md | V4, V18, V29, V34, V35, V62, V80 FIXED | Builder (read) |
+| E1 | no open row in tm-entries.md section 5.15 | V4, V18, V29, V34, V35, V62, V80 FIXED | Builder (read) |
 | E2 | `crate-operators` and its spec entry exist at the new path | tm-entries.md:58-59 | Builder (read) |
 | E3 | any rule hard-coding an old path has its new version | `operator-meaning-once` (line 69) and `item-fixtures` (line 62) re-pointed | Builder (read) |
 | E4 | new rules relied on are drafted | `static-domain-interfaces`, `no-cell-copies`, `test-only-features` drafted (tm-entries.md 5c, 6a-6c) | Builder (read) |
@@ -643,7 +642,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` | Builder |
 | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
 | J2 | ledger has no trait without a fate | ledger.tsv operators rows (check-ledger.py passes) | Builder (read) |
-| J3 | the summary matches the listing | summary.md: no `Profile`; `Kernels<S>`/`KernelPrepare`, `Stops<S>`, `OperatorsPoint`; factories with the kit | Builder (read) |
+| J3 | the summary matches the listing | spec.md section 5: no `Profile`; `Kernels<S>`/`KernelPrepare`, `Stops<S>`, `OperatorsPoint`; factories with the kit | Builder (read) |
 | K1 | dataflow.dot nodes match the listing | dataflow.dot:378-403; `builds` edges from `resources::run`, `Linter::new`, `query::run` | Builder (read) |
 | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for operators | Integrator |
 | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
@@ -707,7 +706,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | N49 | every crossed constructor takes the kit | the six `new` lines (api.txt FACTORIES) each `I: Instruments` | Builder |
 | N50 | typed points enum | `OperatorsPoint` (run/types.rs) and its `From` for `PointName`; no `PointName(` outside types.rs | Builder |
 | N51 | no point in a per-cell, per-row, per-element or per-token loop | the seven NOT MEASURED lines; points only where step 6 places them | Builder |
-| N52 | every part worth swapping injected | SWAPPABLE PARTS equals profiling-beads/5-operators.md (kernels, stops, compare) | Builder (read) |
+| N52 | every part worth swapping injected | SWAPPABLE PARTS equals spec.md section 9 (kernels, stops, compare) | Builder (read) |
 | N53 | only edges pick the tools | `grep -rn 'ryo_profile\|profile_tools' .` in the crate prints nothing; `step_clock` left behind | Builder |
 | N54 | zero cost off | G1, G4, G5 (section 5 I9 and I11) | Integrator |
 | N55 | per-step point landing-gate line | LANDING GATE lines in step 6 | Builder (read); Integrator measures |

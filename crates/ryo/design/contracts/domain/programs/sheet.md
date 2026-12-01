@@ -10,7 +10,7 @@ and
 `BoundPrograms`). `Programs` keeps only what build 139 makes at load (each rule's own lowered plan, its cut, its emit).
 Rule identity, observations and load-time refusals use plan's types; operators' `PreparedProgram::refused` and
 `rule_demands` give the per-rule faults and demands; `ParameterName` is operators' one definition. The calls load needs
-from plan and operators are in `adversarial-review.md`.
+from plan and operators are on their sheets.
 
 Revisions: MAIN = f4ae3bd802, TIP = 2a207464c, B133 = f0219b3b3. "X" below is `crates/ryo/crates/executor/src` at TIP.
 Every quote is one line, two spaces, `@rev:path:line`; section 11 gives how many were re-checked and how.
@@ -282,7 +282,7 @@ let program = self.batch.prepared_rule(query.clone(), &parameters);  @2a207464c:
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
 `api.txt` beside this sheet: **33 public items** (1 trait, 1 method, 10 inherent functions, 18 structs, 3 enums) plus 10
-variants and 5 impl lines. Appendix A 3.7's claim, checked:
+variants and 5 impl lines. The plan's first draft's claim, checked:
 
 - `LoadUseCase::load(rules: SelectedRules<'_>, given: LoadGiven<'_>, kinds: &KindVocabulary) -> Result<..>` assumed
   rules arrive as compiled plans (`SelectedRule { plan: &Plan, .. }` at B133). Wrong for the tip: nothing compiles
@@ -302,7 +302,7 @@ kinds: &KindVocabulary,  @f0219b3b3:crates/ryo/crates/engine/src/inbound/use_cas
 - `columns(&self) -> &[RuleColumns]` would duplicate operators' `PreparedProgram::shape(node)`. Corrected: `emit(rule)`
   gives the node; its shape is operators'.
 - `file_local(rule) -> bool`: kept as plan's `RuleCut` (`Whole` or `Split(Cut)`) behind `cut(rule)`, since the cut is
-  plan's (Appendix A 3.6).
+  plan's (the plan's first draft).
 
 ### 5a. The call
 
@@ -484,7 +484,7 @@ main's
 
 ### 5h. Domain pattern
 
-`PATTERN.md` and `domain-interfaces.md` section 8 applied; tm-violations rows V20, V45, V81 resolved. No type is added
+`PATTERN.md` and the domain pattern applied; tm-entries.md section 5.15 rows V20, V45, V81 resolved. No type is added
 or
 dropped and no signature changes shape; every change is a name or a place:
 
@@ -501,7 +501,7 @@ dropped and no signature changes shape; every change is a name or a place:
   collaborators are other crates' domain interfaces (ryoql's `Parse`, plan's `Lower`, operators' `Prepare`), held
   through
   one environment each (form B; concept 0.2.0 `service-shape`). `Prepare` is `Sync` only, so `BindEnv::Prepare` is
-  bound `Send` as well (adversarial-review.md N1). No `dyn` (`static-domain-interfaces`).
+  bound `Send` as well (the adversarial review N1). No `dyn` (`static-domain-interfaces`).
 - **`Programs` is a value** (`load/programs/value.rs`, V81): one struct with private fields and its three reads as
   inherent methods (`cut`, `emit`, `symbols`), `Clone` (shares) and `Debug`. It is an aggregate: built only by
   `LoadService::load` through a `pub(crate)` construction in the same file, never by a caller (the `compile_fail`
@@ -537,7 +537,7 @@ No bare primitive, `Option` or `Arc` is left in a public line.
 - `LinkedLanguage.supplies: Vec<RelationSupply>` with `RelationSupply { relation, supply }` in place of `Vec<(Relation,
   Supply)>` (V6).
 - Rows V20 (root re-export of `LoadUseCase`), V45 (`LoadUseCaseImpl<P, L, O>`) and V81 (`Programs`' inherent calls) of
-  tm-violations.md: resolved by the domain pattern (5h): `Load`, `LoadService<P, L, O>`, `Programs` a value.
+  tm-entries.md section 5.15: resolved by the domain pattern (5h): `Load`, `LoadService<P, L, O>`, `Programs` a value.
 
 **Files.** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.1.0`):
 
@@ -604,7 +604,7 @@ calls no `Profile`. The measuring kit's points (section "Profiling") take its pl
 ### 5r. Review
 
 Owner: "take what we already learned and just put it into a sensible architecture". mechanisms.md M8-M11 keep
-build 139's mechanisms. This section is the design the listing states; review.md gives each check.
+build 139's mechanisms. This section is the design the listing states.
 
 **Two concepts.** `load/` makes, once per call, what build 139 makes when rules are admitted; `bind/` makes, once per
 worker
@@ -825,7 +825,7 @@ CROSSED: per request (load); per worker and language (bind)
   may object (section 11).
 - Crossing: `load` once per lint call. The `Programs` reads are inherent methods on one concrete type, read per file
   and rule by screen and execute; no trait, no `dyn`, inlined.
-- Cycle trap (PLAN 10.5): programs is last in the domain order and nothing below names it; the kind check moves to plan
+- Cycle trap: programs is last in the domain order and nothing below names it; the kind check moves to plan
   (ryoql decision 2), so programs reads plan's refusal and not ryoql's.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
@@ -905,7 +905,7 @@ CROSSED: per request (load); per worker and language (bind)
    catalog, as build 139 does (`Schedule::prepare_many`); equal steps across catalogs as one node is a later perf
    iteration.
 
-8. **Main's execution seam words and `PublicationUseCase` (UNKNOWNS.md U-OWN-03).** Example: main's seam re-exported
+8. **Main's execution seam words and `PublicationUseCase`.** Example: main's seam re-exported
    `RuleIntentError`, `FileRuleIntent`, `RuleDemand` and rule spellings
    (@f4ae3bd802:crates/ryo/crates/execution/src/inbound/use_cases/execution/interface.rs)
    and a `PublicationUseCase` that made a producer's local names portable; the tip deleted the seam. Why: this crate's
@@ -914,7 +914,7 @@ CROSSED: per request (load); per worker and language (bind)
    Accepted (owner: sure.): superseded: `LoadUseCase` and the run dictionary do their jobs; moves.tsv rows 46-56 left
    behind with these words; ledger.tsv's `PublicationUseCase` row says superseded; edges/cli's tastemaker.toml row drops
    lines 16-17.
-9. **Tests left behind on no-caller evidence (UNKNOWNS.md U11-04).** Example: three `execution_domain` tests (rules and
+9. **Tests left behind on no-caller evidence.** Example: three `execution_domain` tests (rules and
    spelling) and outbound/language's `language/domain/answers` test were left behind because nothing calls their code.
    Why:
    a test is never dropped on dead-code evidence. **Recommend: restate them, over this crate's load and over the fill
@@ -1015,7 +1015,7 @@ CROSSED: per request (load); per worker and language (bind)
 - No `tm check` on a skeleton of the draft: tuples and `Vec` in public fields of `LinkedLanguage` may fail the
   nominal-type rule; `reads` returning `Result<&_, &_>` may too.
 
-## Reconciled with other crates (reconcile.md)
+## Reconciled with other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section
 holds.
@@ -1039,7 +1039,7 @@ holds.
   `Programs::emit` (`PlanEmit`) or the worker's `BoundPrograms`. The SDK (`Ld` type) and the command line compose
   `LoadService` and `BindService`.
 
-## Profiling (profiling-beads/8-programs.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `LoadService::new`, `BindService::new` (api.txt). Points: one `<Crate>Point` enum on the listing with
 `From<..> for PointName`:

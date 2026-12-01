@@ -39,7 +39,6 @@ crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src (all at 
 | moves.tsv | every file or range to move, from where, and how it changes (147 rows) |
 | tests.tsv | every test that must pass (98 rows) |
 | sheet.md | the evidence: 5a `Lower`, 5b how it is built, 5c the cut, 5d types, 5g domain pattern, 5t Files, 7 perf gains, 8 benchmarks, 9 checks, 10 decisions 4 and 6, Profiling |
-| C/design-ryoql-lowering.md | the one lowering: typing, argument reading, the refusal texts |
 | C/mechanisms.md | M9, M11, M48 |
 | C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
@@ -94,7 +93,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | S14 | one-worker CPU cells | dagster <= 18.167 CPU-s x (1 + 0.75%); Django <= 8.195 x (1 + 1.30%); pandas <= 10.260 x (1 + 1.85%); fastapi <= 1.990 x (1 + 1.67%) (gate-outcome.md:171, :178, :185, :192, :442) | window-nine | Integrator |
 | S15 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, NF from nf139 (never "+0.5%"); an expected improvement that does not show is OWED (gate-outcome.md:41-53) | `gate-window.py`, `gate-compare.py` | Integrator (join and gate) |
 | S16 | per-step landing gate | n/a: this crate has no per-step point | n/a | n/a |
-| S17 | expected improvements | none in this build: rows 1 and 8 (M9), the one-admission cells (M48) and the 64 ms producer re-lowering (M11) are held at build 139 (gate-outcome.md:440-447, :477); gate-outcome.md's estimate still counts the 64 ms (review.md "Needs other crates") | n/a | Integrator |
+| S17 | expected improvements | none in this build: rows 1 and 8 (M9), the one-admission cells (M48) and the 64 ms producer re-lowering (M11) are held at build 139 (gate-outcome.md:440-447, :477); gate-outcome.md's estimate still counts the 64 ms (the contract review "Needs other crates") | n/a | Integrator |
 | S18 | crate bench | prints the three growth measures for `lower/*`, `passes/*`, `partition/*` | `cargo bench -p idiomatic-sh-ryo-plan --bench performance` | Integrator (after .25 joins) |
 | S19 | crate profile | by-crate.json written; no `MISSING` line | `benchmark-collector profile crate:ryo_plan` + `profiling.py outputs` | Integrator (after .25 joins) |
 
@@ -187,7 +186,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, module files, fixtures.rs | 4 | new | 4 new | dependencies as item 1; lib.rs concept mod lines (lower, passes, partition public; expansion, typing, kind_check crate-private but for named values) |
    | lower/ | 29 | L/service.rs; L/types.rs 1-136, 162-200; L/errors.rs; Q/inbound/use_cases/typecheck/{keeper.rs; use_case.rs 134-174; errors.rs 60-72}; V/finish_plans/types.rs 22-144; V/runs/types.rs 38-42; sdk lint types.rs 21, schemas.rs 17, 29-38; X/lower.rs 76-88, 90-115, 207-249; X/check_session/refusal.rs 42; X/check_session/shared.rs 42-63; V/plan_parts/service.rs and its two tests; 8 new (interface, constants, errors, service_test, service_test from typecheck's use_case_test, rule_id/value_test, step_nodes/value, step_nodes/value_test) | 18 rewritten, 3 signature, 8 new | `lowered`, `mark_through`, `passed` fold into `Lower::lower`; `keeper` and typecheck's plan half become `judge` (no second parse); FinishPlan -> `Plan { relations, rules, unplanned }`, each `PlannedRule` (+ steps: Vec<OperatorCall>, + cut, + slice); PlanLoweringError (8 cases) carried in `PlanError::Unplanned`; RuleId moves here (private field, `TryFrom<WrittenText>`), the SDK's copy folds in; `SharedPlanData`/`intern` inside lower; `query_parts` (a rule with observations lowered alone with its producers, M11); `finish_plan` (a pack of one keeps its whole plan; missing emit -> `PlanError::MissingEmit`); `ReaderPlan::append` becomes `logical`, Bound.slots -> `StepNodes`; UnknownKind text "kind `{word}` names no kind of {languages}" kept |
-   | expansion/ | 19 | L/{expansion, context, filters, given, numbering, operators, readers}/*, L/shared.rs, L/fixtures.rs, L/operators/vocabulary_test.rs; Q/domain/assembling/service.rs 140-280 and constants.rs; V/finish_plans/service.rs 95-110; new interface | 13 rewritten, 1 signature, 4 path-only, 1 new | the lowering; a SourceFrame pushed per fragment instance as ryoql's linker does; argument reading (given, operators, filters) stays here with its faults (design decision C); `operator_step` writes the typed `ryo_operators::OperatorCall`; hash-consed steps (numbering, SharedSteps); `inlined` (assembling's fragment checks); the fixtures' prototype passes cited by neutral names (leaks.md item 12) |
+   | expansion/ | 19 | L/{expansion, context, filters, given, numbering, operators, readers}/*, L/shared.rs, L/fixtures.rs, L/operators/vocabulary_test.rs; Q/domain/assembling/service.rs 140-280 and constants.rs; V/finish_plans/service.rs 95-110; new interface | 13 rewritten, 1 signature, 4 path-only, 1 new | the lowering; a SourceFrame pushed per fragment instance as ryoql's linker does; argument reading (given, operators, filters) stays here with its faults (design decision C); `operator_step` writes the typed `ryo_operators::OperatorCall`; hash-consed steps (numbering, SharedSteps); `inlined` (assembling's fragment checks); the fixtures' prototype passes cited by neutral names (checks/leaks.py) |
    | typing/ (and expansion/service.rs for the refusal sites) | 20 | Q/domain/lowering/errors.rs 8-243 (-> errors.rs), 244-278 (-> types.rs); Q/inbound/use_cases/typecheck/service.rs 32-88; Q/domain/planning/service.rs 76-265; Q/domain/comparing/constants.rs; the refusal sites of rendering 40-166, spanning 43-145, substituting 52-269, refusing 86-123, comparing 148-364, calling 61-435, reshaping 171-341, traversing 43-302, resolving 32-369, joining 150-344, combining 34-139, iterating 59-104 (-> typing/service.rs and expansion/service.rs); 3 new (interface, service, service_test) | 17 rewritten, 3 new | LoweringError's 26 kept texts verbatim -> one `TypingError`; ArgumentFault's 25 reasons a payload; `unresolved` -> `impl From<LocatedFault> for ryo_ryoql::CheckError`; `scope_of` -> `StepLocality { PerFile, AfterFiles }`; `article`; StepColumns typed once per numbered step; T rows decided in typing, argument rows in expansion |
    | passes/ | 11 | L/{axes, counts, semijoins, joins}/service.rs, joins/constants.rs, L/pushdown.rs; axes, counts, semijoins, joins service_test.rs; new interface | 6 rewritten, 4 path-only, 1 new | semijoins, counts, axes with pushdown, build 139's `mark_through`; pushdown writes into operators' `SelectArguments`; joins' constants become private consts of the service |
    | kind_check/ | 6 | Q/domain/kind_check/service.rs 1-114, 115-136, 137-146; X/check_session/kinds.rs; f4ae3bd802 execution_domain kind_check/service_test.rs; new interface | 4 rewritten, 1 restored-main, 1 new | `asked` over each rule's steps; `names_kind` through operators' `Compare::bind/holds` handed in (no MatchingUseCaseImpl); `unknown_word`, `unknown_message` -> `KindVerdict`; kinds::unknown inside lower, once per word per load; main's 20 kind rows restated |
@@ -257,7 +256,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    No flags: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
    picks an algorithm; no cfg switch (cfg(test) only). Build 139 had no flag in this code (no `env::var`, no feature in
    plan_lowering, X/lower.rs, X/finish/partition.rs, X/finish/session/demand.rs, X/check_session/{kinds, shared,
-   replay/batch}.rs). flags-audit.md: F15 only (this crate's `fixtures` in `test-only-features`). The capture
+   replay/batch}.rs). spec.md section 9: F15 only (this crate's `fixtures` in `test-only-features`). The capture
    separator, today an `Option<&str>` threaded through query_parts/finish_plan, is the constant "/" in
    lower/constants.rs. Swappable parts instead: the passes and the cut. Measuring: 12 points through the injected
    adapter, none inside a per-element loop; default compositions pass `ryo_measure::InstrumentsOff`.
@@ -405,7 +404,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | D3 | behaviour is one trait in interface.rs, impl in service.rs, no I/O | each concept dir of item 1 | Builder |
 | D4 | no file over the length rule; no catch-all names | Tastemaker | Integrator (tm check) |
 | D5 | imports only allowed; IMPORTS = MAY IMPORT | the `cargo tree` line of item 9; `check-graph.py` | Integrator |
-| E1 | no open tm-violations row | V5, V19, V36, V44, V73, V76 FIXED | Builder |
+| E1 | no open tm-entries.md section 5.15 row | V5, V19, V36, V44, V73, V76 FIXED | Builder |
 | E2 | crate-plan and its spec entry at the new path | tm-entries.md:132-133 | Builder |
 | E3 | rules with old paths re-pointed | fact-reads-through-lookup (70), relation-columns-by-name (74) | Integrator (tm check) |
 | E4 | new rules drafted | static-domain-interfaces, env-beside-struct, no-cell-copies (tm-entries.md 5c, 5d, 6a) | Builder |
@@ -428,8 +427,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | K1 | dataflow.dot nodes and edges match | `LowerService::new`, `PartitionService::new`, `PassesService::new` (dataflow.dot nodes n205, n208, n211) each built by the edges | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
-| L1 | no language concept | `leaks.py`; the kinded relations are the catalog's (leaks.md item 31) | Builder |
-| L2 | no linter or benchmark rule concept | `leaks.py`; the fixtures' passes cited by neutral names (leaks.md item 12) | Builder |
+| L1 | no language concept | `leaks.py`; the kinded relations are the catalog's (checks/leaks.py) | Builder |
+| L2 | no linter or benchmark rule concept | `leaks.py`; the fixtures' passes cited by neutral names (checks/leaks.py) | Builder |
 | L3 | relations and words come from a language | kinds through `KindVocabularies`, relations through `LowerEnv::Catalog` | Builder |
 | L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
 | M1 | new semantic families need no contract change | relations and kinds through catalogs | Builder |
@@ -488,7 +487,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | N49 | every service `new` takes the adapter, generic | api.txt:171, :181, :183, :186; `profiling.py static domain/plan` | Builder |
 | N50 | `PlanPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:150-163; `git grep -n 'PointName(' -- src` only in lower/types.rs | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
-| N52 | swappable parts injected | `Passes`, `Partition` through `LowerEnv` (profiling-beads/7-plan.md rows 6, 10) | Builder |
+| N52 | swappable parts injected | `Passes`, `Partition` through `LowerEnv` (spec.md section 9 rows 6, 10) | Builder |
 | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | n/a |
@@ -518,7 +517,7 @@ cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && \
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
-These need real dependencies, the tree-built tm or images (domain/operators/trial.md:885 says why).
+These need real dependencies, the tree-built tm or images (BUILD.md step 3 says why).
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
@@ -526,7 +525,7 @@ These need real dependencies, the tree-built tm or images (domain/operators/tria
 | I2 | the crate imports exactly its six Ryo crates | see I2 below | prints exactly measure, operators, plan, relations, ryoql, symbols, table |
 | I3 | build 139's lowering, cut, merge and kind refusal live only in this crate | see I3 below | prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan |
 | I4 | `query run`'s 45 frozen answers are unchanged | `cargo test -p idiomatic-sh-ryo resources::query::run::command_test` | passes every case, the 45 answers byte-identical, no case ignored |
-| I5 | the validate oracle answers as build 139 but for the named classes | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (design-ryoql-lowering.md section 3); the harness file is removed |
+| I5 | the validate oracle answers as build 139 but for the named classes | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (spec.md section 3); the harness file is removed |
 | I6 | Tastemaker passes on the item 8 entries | `tm check crates/ryo` | no new violation |
 | I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | no BREACH line: CRATE ryo_plan (where at least 1% of build 139's total) and TOTAL within +0.2% (after `price-line-run.py` wrote the tag) |
 | I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | MALLOC no more than +0.5% on each and no BREACH line |

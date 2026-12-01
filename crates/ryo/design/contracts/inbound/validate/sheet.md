@@ -208,7 +208,7 @@ main's optimizer's count but the running plan's (oracle row "a computed column, 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
 The listing is `api.txt` beside this sheet: 11 public items plus 4 methods, 3 variants and 5 impls (23 lines). The claim
-it starts from, plan Appendix A 3.17 ("`ValidateUseCase` [exists] ... composes ryoql's `check`, plan's `lower` and
+it starts from, the plan's first draft ("`ValidateUseCase` [exists] ... composes ryoql's `check`, plan's `lower` and
 `unknown_kind`, with the languages' kind vocabularies handed in"), holds for the trait; two corrections: it composes
 plan's **`judge`** (the plan sheet folds lower-then-kind-check into that one call, its decision 3), and ryoql's
 **`locate`** for the place of an unknown kind.
@@ -266,7 +266,7 @@ are not asked") is plan's `judge` given an empty `KindVocabularies`, as `typeche
 5a). The tip refuses a query with observations whose check stopped at a computed column before judging it:
 Checked::Deferred(error) => return Err(error),  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:159
 That branch goes: plan's `judge` now runs the typed checks and answers `PlanError::Refused` itself (a computed column
-with observations is accepted, design-ryoql-lowering.md section 3). So validate holds no rule of its own beyond mapping
+with observations is accepted, domain/plan/spec.md section 3). So validate holds no rule of its own beyond mapping
 four answers. Main asked the kinds first and compiled only when a language was linked (main use case lines 55-58); the
 tip and the draft always lower, because `steps` is the running plan's count.
 
@@ -300,8 +300,9 @@ domain/operators), and what validate called that its neighbours' sheets retire (
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-validate`, `nu-hex-validate`, the `sdk` entry's
-re-exports, `idiomatic-rust`; tm-entries.md): rows V25, V51 FIXED and the error line the owner's rule adds.
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-validate`, `nu-hex-validate`, the
+`sdk` entry's re-exports, `idiomatic-rust`; tm-entries.md): rows V25, V51 FIXED and the error line the owner's rule
+adds.
 
 - **Full path** (`import-directions`, V25): `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase`,
   `ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl`.
@@ -338,7 +339,7 @@ their one user). FACTORIES: the service and the two adapter factories. Nothing g
   seam, `crates/edges/idiomatic-sh-ryo-sdk/tests/validate_contract.rs` (row `validate_accepts_each_operator_example` of
   edges/sdk/tests.tsv, its owner; the example texts are copied as literals from f4ae3bd802
   `crates/ryo/crates/execution_domain/src/domain/operator/constants.rs` (`describe`, line 47), because the operator
-  descriptions were dropped with describe; edges/sdk carries it, review.md "Needs other crates"). The SDK's
+  descriptions were dropped with describe; edges/sdk carries it, the contract review "Needs other crates"). The SDK's
   `schemas_test.rs` `succeeds` (11 rows) and `fails` (1 row) prove the mapping that goes, and edges/sdk/tests.tsv:82-83
   restate them in this crate's `use_case_test.rs`: they are rows of `succeeds` and `fails` here. Planted bugs each catches:
   a check refusal mapped to the wrong variant; a judge refusal swallowed; the unknown kind's origin dropped;
@@ -351,7 +352,7 @@ their one user). FACTORIES: the service and the two adapter factories. Nothing g
   identity, row for row, by decision 6. The edges' 8 tests stay where they are (sdk and cli sheets).
 - **Missing today and added:** a row for a plan refusal (`unplanned query ..`), which no row of the 31 has (decision 2);
   a row for a query the typed checks refuse, answered `Refused` from `PlanError::Refused` (the `Deferred` row of B1
-  in adversarial-review.md is moot).
+  in the adversarial review is moot).
 
 ## 7. Perf gains it carries
 
@@ -383,7 +384,7 @@ the 48-row history crossed into validate.
 | The Tastemaker check benchmark (bar: 5 s) | `tm check` proves every definition (`proved`), one `ryo::query::validate` per unproven definition (adapter.rs:89) | same calls, one per unproven definition; the adapter's matches on `ValidateError::Catalog` and `UnknownRelation` (adapter.rs:99, 102) become `Refused { error }` by `RefusedKind` (sdk sheet section 8); the replay test's `Invalid` match (`sdk.rs:231`) likewise |
 | Command-line performance bench `query/validate` (tip only; main deleted the bench in f4ae3bd802 but kept its ratchet) | `ryo_cli::resources::query::validate::command::run`, which builds `ValidateUseCaseImpl` | the command line builds the new impl; the bench is untouched |
 | Asymptote ratchet, same benchmark | the line quoted below, at both revisions | unchanged |
-| The validate oracle (`sdk/tests/validate_contract.rs`, evidence `build/ports/stage2/validate-oracle/`) | `ryo::query::validate` | restated at `tools/benchmark/tests/validate_contract.rs` (benchmarks owns it: it reads benchmark packs, leaks.md item 24): 29 refusal rows change form under decision 5, proved equal in kind, message, span and origin (decision 6); the build's gate for this crate |
+| The validate oracle (`sdk/tests/validate_contract.rs`, evidence `build/ports/stage2/validate-oracle/`) | `ryo::query::validate` | restated at `tools/benchmark/tests/validate_contract.rs` (benchmarks owns it: it reads benchmark packs, checks/leaks.py): 29 refusal rows change form under decision 5, proved equal in kind, message, span and origin (decision 6); the build's gate for this crate |
 
 ```text
 "query/validate",  @2a207464c:crates/ryo/cli/benches/performance/query/validate/bench.rs:6
@@ -497,7 +498,7 @@ CROSSED: per request
   main's: `git diff --shortstat` to the tip of `core/src/inbound/use_cases/validate` is the same from f0219b3b3 and from
   f4ae3bd802 (4 files, +22 -531).
 
-## Reconciled with the other crates (reconcile.md)
+## Reconciled with the other crates
 
 Applied to this crate from the other crates' "Needs other crates" lists; the lines above agree with it.
 
@@ -505,7 +506,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   edges/sdk/tests.tsv, its owner (item 2). edges/cli's sheet composes `ValidateUseCaseImpl::new(ValidatePorts { check,
   judge, language })` (item 3).
 
-## Profiling (profiling-beads/19-validate.md; PATTERN.md section 9)
+## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes the kit: `ValidateUseCaseImpl::new` (api.txt). Points: one `<Crate>Point` enum on the listing with `From<..> for
 PointName`:

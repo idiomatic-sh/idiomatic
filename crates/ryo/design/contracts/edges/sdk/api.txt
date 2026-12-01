@@ -16,7 +16,7 @@
 # `relation::{list, describe}`, the `ryo::operator` and `ryo::relation` resources and every type only they reached
 # (39 lines) are under NO LONGER PUBLIC.
 # No layout word in any signature. Lines marked UNPROVEN name a type of ryo_table and stand only once
-# domain/table/spike.md records a pass.
+# the table spike (gate-outcome.md section 8.9, S1) records a pass.
 # No `From<Arc<rayon ThreadPool>>` (no-sync-in-public-api, client-at-adapter): Tastemaker builds
 # `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool)` in its composition and hands it with `WorkerPool::over`.
 # `RunError`'s fields are typed (no exemption in errors). The SDK's direct dependencies on domain and application crates
@@ -233,10 +233,10 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest
 #   metered image that built the real kit writes its METER rows. `print_measurement` is lint's no-argument re-export.
 
 # NO LONGER PUBLIC
-pub use ryo::linter::print_measurement = ryo_lint::print_measurement  -- removed (flags-audit F1: lint's session-report adapters, `ryo::linter::report`)
-#[non_exhaustive] pub enum ryo::linter::Cache  -- removed (flags-audit F5: an injected kept-run adapter)
-pub ryo::linter::Cache::None  -- removed (flags-audit F5: an injected kept-run adapter)
-pub ryo::linter::Cache::At(std::path::PathBuf)  -- removed (flags-audit F5: an injected kept-run adapter)
+pub use ryo::linter::print_measurement = ryo_lint::print_measurement  -- removed (spec.md section 9: lint's session-report adapters, `ryo::linter::report`)
+#[non_exhaustive] pub enum ryo::linter::Cache  -- removed (spec.md section 9: an injected kept-run adapter)
+pub ryo::linter::Cache::None  -- removed (spec.md section 9: an injected kept-run adapter)
+pub ryo::linter::Cache::At(std::path::PathBuf)  -- removed (spec.md section 9: an injected kept-run adapter)
 pub fn ryo::linter::Linter::ledger(&self, &std::path::Path) -> Result<(), std::io::Error>  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4, 26 Nov; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the injected kit's points in each crate (domain/measure; the clock's and the counts' METER rows), the rest out of process by crate; no ledger file (the metered images print METER lines instead, through `print_measurement`)
 pub use ryo::languages::ElementSets  -- DECISIONS.md domain/tree 6 accepted (owner: sure.): carried private in domain/tree beside `KindSet`; no SDK user reads it (the tip's sdk api.txt:88)
 # Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.

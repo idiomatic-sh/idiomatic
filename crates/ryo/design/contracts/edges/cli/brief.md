@@ -24,7 +24,7 @@ languages, always linked) and no SDK dependency. Its public surface is the edge'
 the replay suite calls. The `ryo` binary's `main` passes `InstrumentsOff::new()` to `resources::run`; a second binary,
 `ryo-profile`, passes `ryo_profile::outbound::instruments::factory::on()` or the one adapter `--tool <name>` names, and
 prints its `lines()`. The `ryo` binary has no `--timings` and prints no timings: timing a run is `ryo-profile`
-(flags-audit.md F10). The command line also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
+(spec.md section 9). The command line also rewrites the workspace-level files of `crates/ryo` that moves.tsv names.
 
 Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts;
 $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below run:
@@ -42,7 +42,6 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 | moves.tsv | every file or range to move, from where, and how it changes (277 rows) |
 | tests.tsv | every test that must pass (154 rows) |
 | sheet.md | the evidence: section 5t (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8, Reconcile, Profiling, and the "No timings flag" paragraph at its top |
-| flags-audit.md | F8, F9, F10, F17 |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md step 3):
@@ -245,7 +244,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    it). Only `composition.rs` files name a factory.
 
    No flags: no cargo feature but `fixtures`, no environment read for behaviour, no mode argument matched in many places,
-   no cfg switch. Build 139's flags here and what replaced them (flags-audit.md):
+   no cfg switch. Build 139's flags here and what replaced them (spec.md section 9):
 
    | Flag at build 139 | Replaced by |
    |---|---|
@@ -401,7 +400,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 | D3 one trait per concept | n/a: the edge has no concept trait | n/a | n/a |
 | D4 no catch-all names | sheet 5t Files | read the built crate | Builder |
 | D5 imports per directions | `check-graph.py`; Cargo.toml as item 1 | `check-graph.py` | Builder |
-| E1 no open violation | tm-violations.md:200, :219-220 carried by tm-entries.md section 4 | read the file and line named | Integrator |
+| E1 no open violation | tm-entries.md section 5.15, :219-220 carried by tm-entries.md section 4 | read the file and line named | Integrator |
 | E2 entries exist | tm-entries.md:192-196 (allowlist with tree and measure) | read the file and line named | Integrator |
 | E3 old-path rules re-pointed | the 7 shared rows that hard-code `cli/` (tm-entries.md section 4) | read the file and line named | Integrator |
 | E4 new rules drafted | `idiomatic.arch/cli` 0.14.0 (tm-entries.md:261, :623) | read the file and line named | Integrator |

@@ -14,7 +14,7 @@
 # domain/relations/api.txt), never redefined here: operators' OperatorCall, StepNumber, StepScope, ColumnSet,
 # StepCount, PlanConstant, LogicalProgram, Compare, OperatorCatalog, RuleOrdinal, SubjectScope, ParameterName;
 # ryoql's CheckedQuery, CheckError, QuerySourceId, RuleProgram, ParsedModules, ObservationName; table's ColumnName,
-# ColumnNumber, Shape (unproven until domain/table/spike.md passes); relations' Catalog, HostedRelation, Relation,
+# ColumnNumber, Shape (unproven until the table spike (gate-outcome.md section 8.9, S1) passes); relations' Catalog, HostedRelation, Relation,
 # RelationName, NodeExtent, KindVocabularies, KindWord, LanguageName.
 # No layout word appears in any signature (no rows, columns as storage, cells, Vec<Vec<..>>); every table type here is
 # load-time data, none is read per row or cell. No public line holds an Option, an Arc or a bare primitive.
@@ -194,7 +194,7 @@ pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Op
 # `pub(crate)` trait and its service, sheet 5t), and the values they pass between them (`SourceFrame`, `StepColumns`,
 # `TypingError`, `ArgumentFault`, `LocatedFault`, `KindVerdict`, `SharedSteps`). Each is one stage of the one lowering
 # behind `Lower`; no caller outside the crate names one, and a test reaches them in the crate.
-# Renamed by the domain pattern (domain-interfaces.md section 0):
+# Renamed by the domain pattern (the domain pattern):
 pub trait ryo_plan::LowerUseCase  -- now `ryo_plan::lower::interface::Lower` (V19, V36)
 pub struct ryo_plan::LowerUseCaseImpl<C>  -- now `ryo_plan::lower::service::LowerService<E>` (V44)
 # Moved out of the public listing (no bare primitive):

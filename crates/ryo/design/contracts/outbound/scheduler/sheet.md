@@ -250,7 +250,7 @@ pairs against landing-139 on the Tastemaker check: one worker 21.79 -> 21.71 s C
 The listing is `outbound/scheduler/api.txt`: 43 public lines (13 USE CASES, 14 PORTS, 16 FACTORIES), the fakes behind
 `fixtures` among them. On main 9 public items (+4 behind `fixtures`), on the tip 9 (+4).
 
-**The claim it starts from.** Appendix A 3.15 (`PLAN.md:1404-1413`), "[exists, unchanged]", with `run` and
+**The claim it starts from.** The plan's first draft, "[exists, unchanged]", with `run` and
 `on_owner`, and the executor's `jobs::run` going behind it as on d2502dca4. Checked: `run` is unchanged since main;
 `on_owner` is the tip's (not main's). The claim misses that the sequential adapter is gone on the tip, that the
 `jobs::run` callers need an ordered collect (written three times: main's `storing::spread`, the tip's `jobs::run`,
@@ -329,7 +329,7 @@ FACTORIES: the two use cases' `Impl::new`, the three adapter factories and the t
 
 ### 5t. Tastemaker
 
-Every line obeys the rules of tm-rules.md that reach this crate (`crate-scheduler`, `nu-hex-scheduler`,
+Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (`crate-scheduler`, `nu-hex-scheduler`,
 `idiomatic-rust`; tm-entries.md):
 rows V65 and V67 (scheduler's part) FIXED.
 
@@ -427,7 +427,7 @@ job, a chunked queue, slot layout) is inside `spread` or an adapter. 753bddbb90'
 per shard; use the edge's pool) is unnecessary: callers already spread on the edge's pool.
 **Still crosses:** 753bddbb90's second half (the session pinned to a thread) stays as `on_owner` (M19); row 54 touches
 the store and the edge (the scheduler only supplies the type); row 13 crosses programs, symbols and screen (frozen
-shared state), not the scheduler. The ten-worker wall bar is decided before the first file is read (PLAN 10.5):
+shared state), not the scheduler. The ten-worker wall bar is decided before the first file is read:
 programs', not this crate's.
 
 ## 8. Benchmarks that cover it
@@ -471,7 +471,7 @@ CROSSED: per file
   adapter's `par_iter` at `core/src/outbound/corpus/adapters/ignore/adapter.rs:163` and the Rust language's
   `JobSchedulingPort` adapter are the two other `rayon` users; both run on the caller's pool), plus the Tastemaker
   rule `one-place-spreads-jobs` (section 5t).
-- **Tastemaker.** `crate-scheduler`, `nu-hex-scheduler` entries (per Appendix A section 2, point 5), and
+- **Tastemaker.** `crate-scheduler`, `nu-hex-scheduler` entries (per the plan's first draft), and
   `one-place-spreads-jobs` with the `test-only-features` line for this crate's `fixtures` (section 5t).
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
@@ -522,10 +522,10 @@ CROSSED: per file
    stay where they are.
 
 6. **Same-layer imports.** Example: an outbound crate naming `ryo_scheduler::WorkerCount`: outbound importing outbound,
-   which PLAN section 4 did not list and check-graph.py's MAY allows. Why: a crate sizing its pools by the worker
-   count the edge decided keeps the scheduler's one count type; the scheduler imports nothing outbound, so no cycle is
-   possible. **Pick: same-layer imports allowed when acyclic, written into PLAN 4.** The store itself imports only
-   table and measure (store decision 5).
+   which the plan's direction table did not list and check-graph.py's MAY allows. Why: a crate
+   sizing its pools by the worker count the edge decided keeps the scheduler's one count type; the scheduler imports
+   nothing outbound, so no cycle is possible. **Pick: same-layer imports allowed when acyclic, written into the
+   directions of `checks/check-graph.py`.** The store itself imports only table and measure (store decision 5).
    Accepted (owner: accept all picks for now): same-layer imports are allowed when there is no loop, written into the
    plan.
 
@@ -552,7 +552,7 @@ CROSSED: per file
   (`in_worker_cold`, :517-540), and from another pool's worker injects it and waits with `wait_until`, which runs that
   worker's own pool's jobs meanwhile (`in_worker_cross`, :543-563). The three on-owner contract rows (one, two and ten
   workers) test the inside case; the other two have no test.
-- Where thread-bound state is kept by the callers (store, lint, project): adversarial-review.md lists what those sheets
+- Where thread-bound state is kept by the callers (store, lint, project): the adversarial review lists what those sheets
   hold.
 - That the `CountingSchedulerFake` has a caller after the build: on the tip its only caller
   (`lint/fixtures/measures.rs`)
@@ -578,7 +578,7 @@ CROSSED: per file
 
 ## Profiling
 
-The spec is profiling-beads/16-scheduler.md; PATTERN.md section 9.
+The spec is spec.md section 9; PATTERN.md section 9.
 
 Takes the measuring adapter: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`,
 `factory::rayon_over`, `factory::sequential` (api.txt). Points: one `SchedulerPoint` enum on the listing with

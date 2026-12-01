@@ -521,7 +521,7 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Lines naming a table type (`Position`, `NameText`, `CellWord`, `ColumnNumber`, `TreeRead`) depend on the table contract | domain/table | its spike measured variant B at +0.49% on dagster against +0.2% (domain/table/spike.md); no screen line depends on the lent reader it measured |
+| Lines naming a table type (`Position`, `NameText`, `CellWord`, `ColumnNumber`, `TreeRead`) depend on the table contract | domain/table | its spike measured variant B at +0.49% on dagster against +0.2% (the table spike); no screen line depends on the lent reader it measured |
 | `any_word` against build 139's `any_symbol`, and one witness program per language against one per admitted set | integrator | not measured; per-file work stays bounded by the active pairs |
 | `RuleOrdinal` is one per binding only if one load has one set of host declarations | domain/programs | assumed by the programs sheet, not proved |
 | A rule's step number is not its merged node; the map (build 139's `Bound.slots`) is taken at `open` | domain/plan, domain/programs | see domain/operators/sheet.md section 11 |

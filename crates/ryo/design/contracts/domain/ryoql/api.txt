@@ -24,7 +24,7 @@
 pub struct ryo_ryoql::syntax::types::ParsedQueryBundle { pub root: ryo_ryoql::WrittenProgram, pub fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram> }
 #   - moved from values::program
 pub struct ryo_ryoql::syntax::types::QueryOrigin { pub source_id: ryo_ryoql::QuerySourceId, pub span: ryo_ryoql::QuerySpan, pub trace: ryo_ryoql::QueryTrace }
-#   - fields listed (plan's expansion builds an origin as ryoql's linker does, design-ryoql-lowering.md item 4, `CheckError::Located { origin: QueryOrigin { source_id, span, trace }, .. }`); moved from values::query_tokens
+#   - fields listed (plan's expansion builds an origin as ryoql's linker does, domain/plan/spec.md item 4, `CheckError::Located { origin: QueryOrigin { source_id, span, trace }, .. }`); moved from values::query_tokens
 pub struct ryo_ryoql::syntax::types::QueryTraceSite { pub source_id: ryo_ryoql::QuerySourceId, pub target_id: ryo_ryoql::QuerySourceId, pub span: ryo_ryoql::QuerySpan }
 #   - listed (reachable from `QueryOrigin.trace`; plan's `SourceFrame` holds them); moved verbatim from values::query_tokens (types.rs:234)
 pub struct ryo_ryoql::syntax::query_trace::value::QueryTrace
@@ -70,15 +70,15 @@ pub struct ryo_ryoql::syntax::types::WrittenObservation { pub step: ryo_ryoql::S
 #   - listed verbatim (program/types.rs:188); plan's expansion reads it (expansion/service.rs:124)
 pub struct ryo_ryoql::syntax::types::ParameterDeclaration { pub parameter: ryo_ryoql::WrittenParameter, pub kind: ryo_ryoql::DeclaredType, pub span: ryo_ryoql::QuerySpan }
 #   - public again: reachable from `WrittenProgram.parameters` and `FragmentProgram.parameters`
-#   - design-ryoql-lowering.md section 2: the declared type is resolved at parse, so plan reads kinds without ryoql's private `parameter_kind_named`
+#   - domain/plan/spec.md section 2: the declared type is resolved at parse, so plan reads kinds without ryoql's private `parameter_kind_named`
 pub enum ryo_ryoql::syntax::types::DeclaredType
 #   - public again with `ParameterDeclaration`
-#   - design-ryoql-lowering.md section 2: a declared parameter type, resolved at parse
+#   - domain/plan/spec.md section 2: a declared parameter type, resolved at parse
 pub enum ryo_ryoql::syntax::types::DeclaredType::Known(ryo_ryoql::ParameterType)
 pub enum ryo_ryoql::syntax::types::DeclaredType::Unknown(ryo_ryoql::TypeName)
-#   - `check` refuses it, `CheckError::Invalid` at the declaration's span, "no parameter type `{name}`" (design-ryoql-lowering.md row 26, the older lowering's `UnknownParameterType`, text verbatim)
+#   - `check` refuses it, `CheckError::Invalid` at the declaration's span, "no parameter type `{name}`" (domain/plan/spec.md row 26, the older lowering's `UnknownParameterType`, text verbatim)
 pub enum ryo_ryoql::syntax::types::ParameterType  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-#   - public again: `PlanParameter.kind`, which plan's `judge` reads to make each placeholder (plan sheet U-plan-06)
+#   - public again: `PlanParameter.kind`, which plan's `judge` reads to make each placeholder (plan sheet)
 pub enum ryo_ryoql::syntax::types::ParameterType::Flag
 #   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/query_bindings/types.rs:59
 pub enum ryo_ryoql::syntax::types::ParameterType::Number
@@ -250,14 +250,14 @@ pub fn ryo_ryoql::parse::shared_program::value::SharedProgram::program(&self) ->
 pub trait ryo_ryoql::check::interface::Check: Send + Sync
 #   - `Send + Sync` as on the tip (validate B5); the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2)
 pub fn ryo_ryoql::check::interface::Check::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>
-#   - now only the front checks (syntax, names, links, declarations, parameter types); the typed checks that need an input's columns are plan's (design-ryoql-lowering.md decision B); the tip's `check(request) -> Result<Checked, TypecheckError>` also hands on the program it read, the program it linked and what it reads (use_case.rs:67)
+#   - now only the front checks (syntax, names, links, declarations, parameter types); the typed checks that need an input's columns are plan's (domain/plan/spec.md decision B); the tip's `check(request) -> Result<Checked, TypecheckError>` also hands on the program it read, the program it linked and what it reads (use_case.rs:67)
 #   - DECISIONS.md 6.4 accepted (owner: accept all picks for now): modules already parsed are a second call, not a field; this call parses the query's modules itself
 pub fn ryo_ryoql::check::interface::Check::check_parsed(&self, ryo_ryoql::QueryRequest, &ryo_ryoql::ParsedModules) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>
 #   - DECISIONS.md 6.4 accepted (owner: accept all picks for now): reads only the root (`Syntax::read_root`) and takes the modules parsed once per catalog, as main's compile did when the session's modules were given (compile/use_case.rs:43, :55); answers what `check` answers for the same bundle
 pub fn ryo_ryoql::check::interface::Check::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution
 #   - `Located(origin)` when the word is compared with `kind` in exactly one place and that place is in a module, `Unlocated` otherwise (use_case.rs:150; the tip's free fn `kind_check::location::located`)
 pub struct ryo_ryoql::check::types::CheckedQuery { pub source: ryo_ryoql::QuerySourceId, pub root: ryo_ryoql::WrittenProgram, pub modules: ryo_ryoql::ParsedModules, pub linked: ryo_ryoql::WrittenProgram, pub parameters: Vec<ryo_ryoql::PlanParameter>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub hosted: Vec<ryo_relations::HostedRelation>, pub reads: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName> }
-#   - design-ryoql-lowering.md section 2: - `outcome` (the older lowering is deleted; plan's `judge` answers steps and headings); + `source` (the root's id: the frame plan's expansion places a typed refusal in); + `hosted` (plan's typing reads hosted columns, as the old Builder did)
+#   - domain/plan/spec.md section 2: - `outcome` (the older lowering is deleted; plan's `judge` answers steps and headings); + `source` (the root's id: the frame plan's expansion places a typed refusal in); + `hosted` (plan's typing reads hosted columns, as the old Builder did)
 pub struct ryo_ryoql::check::types::QueryRequest { pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation>, pub observations: Vec<ryo_ryoql::BoundObservationInput> }
 #   - the parsed modules are `check_parsed`'s argument
 #   - moved from values::query_requests, fields verbatim but `text` is the bundle under its user-facing name `RyoQlQuery`; `modules` is read again, as main's compile read it (decision 4)
@@ -413,8 +413,8 @@ pub trait ryo_ryoql::CatalogPort (+ relations) / pub fn ryo_ryoql::catalog::lang
 pub struct ryo_ryoql::Relations(pub Vec<ryo_relations::Relation>)  -- removed with `CatalogPort` (its one return type)
 pub enum ryo_ryoql::CatalogError (+ Unavailable { reason })  -- removed with `CatalogPort`: relations' `Catalog` cannot fail
 pub enum ryo_ryoql::CheckError::Catalog { reason }  -- removed with `CatalogPort`; `RefusedKind::Catalog` with it; the typecheck failing-catalog row goes
-pub enum ryo_ryoql::Checked (+ Deferred(CheckError), Lowered { headings, steps })  -- removed (design-ryoql-lowering.md section 2): the older lowering it came from is deleted; `steps` and `headings` are plan's `JudgedQuery`; a typed refusal is plan's `PlanError::Refused(CheckError)`
-# The older lowering, deleted in the same landing (design-ryoql-lowering.md section 4; none was public): Q/{assembling, calling, combining,
+pub enum ryo_ryoql::Checked (+ Deferred(CheckError), Lowered { headings, steps })  -- removed (domain/plan/spec.md section 2): the older lowering it came from is deleted; `steps` and `headings` are plan's `JudgedQuery`; a typed refusal is plan's `PlanError::Refused(CheckError)`
+# The older lowering, deleted in the same landing (domain/plan/spec.md section 4; none was public): Q/{assembling, calling, combining,
 # comparing, idioms, iterating, joining, lowering, planning, refusing, rendering, reshaping, resolving, rewriting, selecting, spanning,
 # substituting, traversing} (8,617 lines with tests, 5,625 without), `LoweringError` (33 variants) and `ArgumentFault` (25 reasons), whose
 # texts move verbatim to plan's `typing/errors.rs` except `UnknownParameterType`, which stays here as `check`'s refusal of
@@ -453,4 +453,4 @@ pub struct ryo_query_language::inbound::use_cases::compile::use_case::CompileUse
 # 24 at main (the 8, plus compile::fixtures' 16, of which `rewrites::{regrouped, narrowed, selections_pushed, cut, frontier}`
 # were named by execution's boundary_contract tests). They stay test support; `Parse` gains a contract runner (sheet 6).
 # values::plans (10 items), values::written_rows (3), values::lineage (8) are deleted with the older lowering (decision 1
-# settled by design-ryoql-lowering.md); values::plan_orders' `OrderBound` becomes private to syntax.
+# settled by domain/plan/spec.md); values::plan_orders' `OrderBound` becomes private to syntax.

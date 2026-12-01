@@ -304,5 +304,5 @@ own). It is measured by its own bench and out of process by crate like every oth
 |---|---|---|
 | The cost of each real tool at a point | outbound/profile | no timed runs here; a thread CPU read is a system call, so a per-kernel point costs more than a per-file one; it changes only the metered images |
 | That `InstrumentsOff` vanishes in every crate's hot path after monomorphisation | the gate (bead .27) | proved by G1 and G5 at the gate, not here |
-| Where each crate's points go | each crate's spec and profiling-beads/ | not this crate's |
+| Where each crate's points go | each crate's spec and each crate's spec.md section 9 | not this crate's |
 | `Instructions`, `Samples`, `Hardware` adapters at a point | outbound/profile | they need a profiler running the process (Callgrind, perf) and record nothing outside one; their per-crate figures come out of process first |

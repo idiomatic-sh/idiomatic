@@ -40,8 +40,6 @@ and the `I: Instruments` adapter.
 | sheet.md | the evidence: sections 5a-5f (one per-file contract, one linked language, the author surface, the hot path, keys, what stops being public), 5o and 5v (no Option), 5t (files), 5u (domain pattern), 6 (proof), 7 (perf gains), 9 (checks), 10 (decisions 12.1-12.11), and the sections "Reconciled with the other crates' needs" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M13: each file's own words stay the reader's, lent with the file |
-| ../../profiling-beads/12-language.md | the locked profiling spec of this crate |
-| ../../flags-audit.md | F11: the kit's environment reads this crate replaces |
 
 - The lines that say `dropped: "crate? delete both."` (`LanguagePort::{relations, supports}` and their answer types) are
   the
@@ -524,7 +522,7 @@ Decisions already made (spec.md section 10; build as written):
    the cra...
       `language_enters_every_point`
 
-6. PROFILE (locked spec profiling-beads/12-language.md; read by checks/profiling.py)
+6. PROFILE (locked spec: spec.md section 9; read by checks/profiling.py)
    Default compositions pass `InstrumentsOff`.
    TAKES INSTRUMENTS: `factory::linked`, `NumberedWalk::new`, `LinkedProject::new` (api.txt FACTORIES; `link!` hands the
       adapter to the last two)   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or
@@ -673,7 +671,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | D3 | each concept's behaviour one trait in interface.rs, implemented in service.rs | each concept dir of item 1 has one trait in interface.rs implemented in its service.rs | Builder |
 | D4 | no file over the length rule; no catch-all names | sheet 5t's file budgets (walk/service.rs about 306 lines, project/service.rs about 380); item 9 INTEGRATOR `tm check` passes | Integrator |
 | D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `python3 C/checks/check-graph.py C` prints nothing for outbound/language | Builder |
-| E1 | no open row in tm-violations.md for the crate | tm-violations.md V14, V27, V30, V59, V70, V71, V86 FIXED; section 3's re-point done at tm-entries.md:113-114 | Builder |
+| E1 | no open row in tm-entries.md section 5.15 for the crate | tm-entries.md section 5.15 V14, V27, V30, V59, V70, V71, V86 FIXED; section 3's re-point done at tm-entries.md:113-114 | Builder |
 | E2 | `crate-<name>` and its spec entry exist in tm-entries.md at the new path | tm-entries.md `crate-language`, `nu-hex-language`, the allowlist with `idiomatic-sh-ryo-measure` | Builder |
 | E3 | any rule hard-coding an old path has its new version | tm-entries.md `no-default-trait-methods`, `collection-members` and the ui templates name the new path | Builder |
 | E4 | every new rule the crate relies on is drafted | the rules of item 8 are drafted in tm-entries.md (section 3, 10b) | Builder |
@@ -756,7 +754,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | N49 | every crossed constructor takes `I: Instruments`, generic | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N50 | typed points: `<Crate>Point` and its `From` | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N51 | no point inside a per-cell/row/element/token loop | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
-| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS: whole languages through `WalkEngine`, `ProjectEngine`, `Languages` = profiling-beads/12-language.md | Builder |
+| N52 | every part worth swapping injected through `new` | SWAPPABLE PARTS: whole languages through `WalkEngine`, `ProjectEngine`, `Languages` = spec.md section 9 | Builder |
 | N53 | only edges pick the tools; no clock, counter or span in the crate | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `nm` loop prints 0 five times; G1 loop within +0.2% | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
