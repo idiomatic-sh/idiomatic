@@ -76,8 +76,9 @@ SHARED = (
     ".gitattributes",
     ".gitignore",
 )
-# What no product's tools name, each a top-level file: the root's documents and the configuration of its repository checks
-# (typos, taplo, yamllint, editorconfig, gitleaks) and of the pull request title's (commitizen). Every pull request runs the
+# What no product's tools name, each a top-level file or, in `ROOT_ONLY_DIRECTORIES`, directory: the root's documents and the
+# configuration of its repository checks (typos, taplo, yamllint, editorconfig, gitleaks, vale and its styles) and of the pull
+# request title's (commitizen). Every pull request runs the
 # `root` and `pull-request` jobs, which read them; a change to one also checks the products whose tests read the whole tree.
 ROOT_ONLY = (
     "README.md",
@@ -89,8 +90,12 @@ ROOT_ONLY = (
     ".editorconfig-checker.json",
     ".gitleaks.toml",
     ".gitleaksignore",
+    ".vale.ini",
+    ".vale",
     "cz.toml",
 )
+# The entries of `ROOT_ONLY` that are directories, every path inside them the root's alone.
+ROOT_ONLY_DIRECTORIES = (".vale",)
 
 # The release's check, one row per independent build, each run for every checked product: everything the Linux job does not
 # run. A row's groups share one asymptote call, so its tools share one build. `store` is whether the row keeps an asymptote store
@@ -145,7 +150,7 @@ def place(path: str) -> str | None:
         if product in PRODUCTS and "/" in rest:
             return product
         raise Refused(f"{path} is in no product's directory: {', '.join(PRODUCTS)}")
-    if top in SHARED or (top in ROOT_ONLY and not rest):
+    if top in SHARED or (top in ROOT_ONLY and (not rest or top in ROOT_ONLY_DIRECTORIES)):
         return None
     raise Refused(f"{path} is neither shared nor the root's alone: name it in SHARED or ROOT_ONLY of ci/changes/use_case.py")
 
