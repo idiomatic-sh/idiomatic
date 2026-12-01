@@ -11,7 +11,7 @@ The full findings are in each bead's notes (epic ryo-fmx3.1.13.23.4.172).
 | 2 | [domain/operators](domain/operators/spec.md) | .6 | largest and most rewritten; most of the CPU | In review | |
 | 3 | [application/execute](application/execute/spec.md) | .11 | the per-file driver | In review | |
 | 4 | [outbound/language](outbound/language/spec.md) | .13 | the one contract nine languages implement | In review | |
-| 5 | [outbound/store](outbound/store/spec.md) | .14 | the only crate that lays cells out; peak memory | In review | |
+| 5 | [outbound/store](outbound/store/spec.md) | .14 | the only crate that lays cells out; peak memory | FAIL (fix turn 1 next) | Six blocking findings. Four calls are described as build 139's code moved, but their signatures cannot carry what that code reads: translating a lent column's words, decoding answer rows, renumbering (build 139 also renumbers the file half of node cells), and packing rows for the cross-file phase. The injected column pool cannot carry the per-worker share, and a dropped table cannot hand its columns back. Two refusals in the moved code have no stated outcome. |
 | 6 | [domain/programs](domain/programs/spec.md) | .9 | start-up and the shared prepared plan | Queued | |
 | 7 | [domain/plan](domain/plan/spec.md) | .8 | lowering and the file or cross-file cut | Queued | |
 | 8 | [application/screen](application/screen/spec.md) | .10 | skips rules that cannot match; large CPU gain | Queued | |
