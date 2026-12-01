@@ -1,7 +1,0 @@
-extends: existence
-message: "Boilerplate annotation: a `///` line must say what the item does and why it matters, not where it was quoted from."
-level: error
-scope: raw
-nonword: true
-raw:
-  - '///[^\n]*(?:quoted as|quoted for|quoted from|quoted in section|quoted here|evidence (?:this|the) section|the evidence|as the code section)'

@@ -7,7 +7,8 @@ SRC=/workspaces/ryo-poc-evidence/next/build/ports/stage2
 W=/workspaces/ryo-contract-findings
 DST=$W/crates/ryo/design/contracts
 mkdir -p "$DST/inputs/discovery" "$DST/inputs/mapping"
-rsync -a --delete --exclude __pycache__ --exclude inputs "$SRC/contracts/" "$DST/"
+# .vale/ is the evidence folder's own copy of the repository's style; the tree reads the root's .vale/styles.
+rsync -a --delete --exclude __pycache__ --exclude inputs --exclude /.vale/ "$SRC/contracts/" "$DST/"
 rsync -a --delete "$SRC/discovery-inputs/" "$DST/inputs/discovery/"
 rsync -a --delete "$SRC/mapping/" "$DST/inputs/mapping/"
 # The owner (2026-11-28): quotes are fine in the public PR, vulgarities are not. Scrub the copy, never the record.

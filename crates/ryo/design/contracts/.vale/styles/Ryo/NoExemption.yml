@@ -1,8 +1,0 @@
-extends: existence
-message: "An exemption: '%s'. No exceptions, ever: fix the code or the rule."
-level: error
-ignorecase: true
-tokens:
-  - '#\[allow\('
-  - 'allowlist row'
-  - 'exempt(ed|s|ion)?'

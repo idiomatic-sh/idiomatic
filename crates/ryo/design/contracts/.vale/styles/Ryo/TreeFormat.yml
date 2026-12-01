@@ -1,7 +1,0 @@
-extends: existence
-message: "File list not in tree format: write it as `tree` prints it (├── / └── / │), each entry with a `# what and why` comment."
-level: error
-scope: raw
-nonword: true
-raw:
-  - '(?m)^[ \t]*(?:src|benches|tests|fixtures|examples)/[\w./{},<>-]+(?:[ \t]|$)'

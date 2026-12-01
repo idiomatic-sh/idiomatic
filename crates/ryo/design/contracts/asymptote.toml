@@ -5,7 +5,7 @@
 [[tools]]
 id = "vale"
 group = "docs"
-# Prose rules (.vale/styles/Ryo): no history, no dates, no open choices, no exemptions.
+# Prose rules (the repository's Idiomatic style, checks/prose.py): no history, no dates, no open choices, no exemptions.
 run = ["python3", "checks/prose.py"]
 timeout-seconds = 300
 inputs = ["."]

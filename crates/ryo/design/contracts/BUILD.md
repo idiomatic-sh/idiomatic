@@ -126,8 +126,9 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       1. Add Vale to the repository's tools: `"vale": {"package": "vale", "version": "3.28.1.0"}` in `TOOLS` of
          `tools/install.py`.
       2. Add markdownlint: `"markdownlint-cli2": "0.24.1"` in `NODE_TOOLS` of `tools/install.py`.
-      3. Copy `$C/.vale.ini` and `$C/.vale/styles/Ryo/` into `crates/ryo/design/contracts/` (they travel with the
-         contracts folder, as does its own `asymptote.toml`).
+      3. Copy `$C/.vale.ini` into `crates/ryo/design/contracts/` (it travels with the contracts folder, as does its own
+         `asymptote.toml`); its rules are the repository's `.vale/styles/Idiomatic/`, which the root `.vale.ini` runs over
+         every Markdown file.
       4. Add an Asymptote tool to the lint group of `crates/ryo/asymptote.toml` that runs
          `asymptote check --root design/contracts --groups docs,contracts`, so CI runs Vale, markdownlint, the template
          check and the contract checks.
