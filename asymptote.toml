@@ -47,8 +47,9 @@ id = "vale"
 group = "repository"
 # Prose rules for every tracked Markdown file (.vale.ini, .vale/styles/Idiomatic): annotated snippets and trees, no exemptions,
 # no open choices, plain words; the contract sheets also state no history. vale writes no SARIF, so the run passes only when it
-# finds no error.
-run = ["bash", "-c", "git ls-files -z -- '*.md' | xargs -0 -r vale --output=line --minAlertLevel=error"]
+# finds no error. A test's fixtures are data, not docs: the Markdown a language's tests parse (CommonMark's examples, other
+# projects' pages copied as corpus) is read as input, never as prose of ours, so they are not run.
+run = ["bash", "-c", "git ls-files -z -- '*.md' ':(exclude,glob)**/tests/fixtures/**' | xargs -0 -r vale --output=line --minAlertLevel=error"]
 timeout-seconds = 600
 inputs = ["."]
 
