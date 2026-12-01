@@ -80,7 +80,7 @@ The tool prints plain values and the tolerance is the tool's definition, written
 
 ### Groups
 
-`group` is any label you choose. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
+`group` is any label. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
 
 ```toml
 [hooks]
