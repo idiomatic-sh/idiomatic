@@ -33,8 +33,7 @@ from pathlib import Path
 import tomllib
 data = tomllib.loads(Path("cases.toml").read_text())
 case = next(c for c in data["cases"] if c["name"] == "ruf020-future-generic-never")
-for name, text in case["files"].items():
-    Path(name).write_text(text)
+for name, text in case["files"].items(): Path(name).write_text(text)
 ```
 
 ```sh

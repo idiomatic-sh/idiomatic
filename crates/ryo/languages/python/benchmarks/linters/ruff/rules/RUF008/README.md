@@ -29,8 +29,7 @@ Representative exact source, `late-annotation-cache-0` (`case.py`):
 ```python
 from dataclasses import dataclass
 @dataclass
-class C:
-    x: ClassVar[list[int]] = []
+class C: x: ClassVar[list[int]] = []
 from typing import ClassVar
 ```
 

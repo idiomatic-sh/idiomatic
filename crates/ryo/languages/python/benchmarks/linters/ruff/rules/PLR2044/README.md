@@ -11,9 +11,9 @@ additional hashes are content. The diagnostic retains the real comment token's
 entire byte span, including its trailing whitespace and excluding CR/LF endings.
 Strings and f-strings do not supply comment rows.
 
-The block-comment exemption is independent rule policy. Consecutive own-line
+Sparing block comments is independent rule policy. Consecutive own-line
 comments in the same raw UTF-8 byte column form a component. An empty member is
-exempt only if that component contains a nonempty member. Blank lines, code,
+spared only if that component contains a nonempty member. Blank lines, code,
 trailing comments and column changes break components. Visual tab expansion is
 not substituted for the raw source column. A block of only empty comments still
 reports every member.
