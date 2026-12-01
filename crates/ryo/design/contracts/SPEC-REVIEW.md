@@ -1,0 +1,33 @@
+# Spec review
+
+Each crate's `spec.md` is reviewed once, in depth, by a reviewer that wrote none of it. The reviewer checks the spec
+against the crate's `api.txt`, build 139's code, the other crates and the owner's rules, and gives one verdict.
+A spec passes only with no blocking finding. A failed spec gets at most two fix turns, each followed by a second look.
+The full findings are in each bead's notes (epic ryo-fmx3.1.13.23.4.172).
+
+| Order | Spec | Bead | Why it matters | Verdict | Why |
+|---|---|---|---|---|---|
+| 1 | [domain/table](domain/table/spec.md) | .2 | every other crate is written against it | In review | |
+| 2 | [domain/operators](domain/operators/spec.md) | .6 | largest and most rewritten; most of the CPU | In review | |
+| 3 | [application/execute](application/execute/spec.md) | .11 | the per-file driver | In review | |
+| 4 | [outbound/language](outbound/language/spec.md) | .13 | the one contract nine languages implement | In review | |
+| 5 | [outbound/store](outbound/store/spec.md) | .14 | the only crate that lays cells out; peak memory | In review | |
+| 6 | [domain/programs](domain/programs/spec.md) | .9 | start-up and the shared prepared plan | Queued | |
+| 7 | [domain/plan](domain/plan/spec.md) | .8 | lowering and the file or cross-file cut | Queued | |
+| 8 | [application/screen](application/screen/spec.md) | .10 | skips rules that cannot match; large CPU gain | Queued | |
+| 9 | [application/project](application/project/spec.md) | .12 | the cross-file phase; the memory gains | Queued | |
+| 10 | [inbound/lint](inbound/lint/spec.md) | .20 | requests in, reports out | Queued | |
+| 11 | [edges/sdk](edges/sdk/spec.md) | .22 | the public surface | Queued | |
+| 12 | [benchmarks](benchmarks/spec.md) | .24 | the gate that proves the build | Queued | |
+| 13 | [domain/ryoql](domain/ryoql/spec.md) | .7 | the query language | Queued | |
+| 14 | [languages](languages/spec.md) | .19 | the nine language crates | Queued | |
+| 15 | [domain/relations](domain/relations/spec.md) | .5 | the catalog of tables | Queued | |
+| 16 | [domain/tree](domain/tree/spec.md) | .3 | the syntax tree of one file | Queued | |
+| 17 | [domain/symbols](domain/symbols/spec.md) | .4 | the run's text dictionary | Queued | |
+| 18 | [outbound/cache](outbound/cache/spec.md) | .15 | what is kept between runs | Queued | |
+| 19 | [outbound/corpus](outbound/corpus/spec.md) | .16 | the files a request covers | Queued | |
+| 20 | [outbound/scheduler](outbound/scheduler/spec.md) | .17 | jobs on workers | Queued | |
+| 21 | [domain/measure](domain/measure/spec.md) | .1 | the measuring trait every service takes | Queued | |
+| 22 | [outbound/profile](outbound/profile/spec.md) | .18 | the real measuring tools | Queued | |
+| 23 | [inbound/validate](inbound/validate/spec.md) | .21 | is this query valid | Queued | |
+| 24 | [edges/cli](edges/cli/spec.md) | .23 | the `ryo` program | Queued | |
