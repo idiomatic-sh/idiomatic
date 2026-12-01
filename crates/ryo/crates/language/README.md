@@ -58,7 +58,7 @@ The language domain's `flow_table` concept: the control flow graphs kept in a fi
 
 ### `keys`
 
-The language domain's `keys` concept: a file's structural keys, each complete key interned once, so that equal keys share the first occurrence that had them. Hashes choose candidates; complete word slices decide equality.
+The language domain's `keys` concept: a file's structural keys, each complete key interned once, so that equal keys share the first occurrence that had them. Hashes pick candidates; complete word slices decide equality.
 
 ### `kind_index`
 

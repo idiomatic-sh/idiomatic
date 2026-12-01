@@ -20,7 +20,7 @@ The core domain's `answering` concept: which rules have the answer of their cros
 
 The core domain's `budget` concept: how much memory a run may use, and whether the repository and the process stay within it.
 
-### choosing
+### `choosing`
 
 The core domain's `choosing` concept: which rows of a file's findings are written.
 
