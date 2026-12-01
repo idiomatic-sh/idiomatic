@@ -35,10 +35,10 @@ What you build: The table contract: the logical words every crate uses to read a
 | moves.tsv | every file or range to move, from where, and how it changes |
 | tests.tsv | every test that must pass |
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md step 3). This crate imports no Ryo crate and no outside crate (std
-  only).
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3). This crate imports no Ryo crate and no outside
+  crate (std only).
   Dev-dependencies: idiomatic-sh-ryo-measure (stub path; `CountingAllocator`, no feature), divan =0.1.21 (build 139's
   workspace version).
 
@@ -50,7 +50,7 @@ What you build: The table contract: the logical words every crate uses to read a
 | S2 | Public interface equals api.txt | prints nothing (93 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
 | S3 | Every tests.tsv test passes | the 24 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | nextest + doctests with `fixtures` | Builder (stub-free), Integrator (all) (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
-| S5 | Findings identical to build 139 | identical (BUILD.md step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
+| S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
 | S7 | G3 allocator calls | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Callgrind allocator calls per bench | Integrator (item 9 INTEGRATOR) |
 | S8 | G4 no test-only code in a release image | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator` (gate-nocopy.md:16) | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` | Integrator (item 9 INTEGRATOR) |
@@ -315,12 +315,12 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures` | passes | Builder (stub-free), Integrator |
    | price-line instructions by crate | G1 for ryo_table and the total; variant C's -0.068% / -0.294% | item 9 price-root-split.py loop | no BREACH line (gate-nocopy.md:13, :50-60) | Integrator |
    | allocator calls | G3; no column copies | item 9 price-malloc-calls.py loop | no BREACH line (gate-nocopy.md:15, :94) | Integrator |
-   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md step 4) | identical on all 12 | Integrator (bead .26) |
+   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md section 3 step 4) | identical on all 12 | Integrator (bead .26) |
    | bar-table windows (window-nine, quiet-nine) | CPU one worker and peak cells | gate-window.py gate, gate-compare.py (gate-outcome.md:76-79) | exit 0 | Integrator (bead .27) |
    | the four images and `executor/tests/image_sources.rs` | they call the SDK, never a table type; the inputs test is kept passing as files move (sheet.md 8b, 8c) | the gate's image build | builds; test passes | Integrator |
    | operators `kernels`, `graphs` (main only) | kernels over tables; restored with operators, generic over `S: Tables` (sheet.md 8a, 8c) | operators' brief | as that brief | Integrator |
    | python `fillers` | column fills; the type names change, the measure does not | languages' brief | as that brief | Integrator |
-   | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md step 5) | parity scores unchanged | Integrator (bead .27) |
+   | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md section 3 step 5) | parity scores unchanged | Integrator (bead .27) |
 
 8. TASTEMAKER
 

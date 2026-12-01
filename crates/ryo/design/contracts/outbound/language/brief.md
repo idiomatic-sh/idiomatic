@@ -38,13 +38,13 @@ and the `I: Instruments` adapter.
 | moves.tsv | every file or range to move, from where, and how it changes (182 rows) |
 | tests.tsv | every test that must pass (95 rows) |
 | sheet.md | the evidence: sections 5a-5f (one per-file contract, one linked language, the author surface, the hot path, keys, what stops being public), 5o and 5v (no Option), 5t (files), 5u (domain pattern), 6 (proof), 7 (perf gains), 9 (checks), 10 (decisions 12.1-12.11), and the sections "Reconciled with the other crates' needs" and "Profiling" |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M13: each file's own words stay the reader's, lent with the file |
 
 - The lines that say `dropped: "crate? delete both."` (`LanguagePort::{relations, supports}` and their answer types) are
   the
   instruction and override any line that still names them.
-- Your dependencies are the generated stubs (BUILD.md step 3:
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3:
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from
   `2a207464c:crates/ryo/Cargo.lock`).
   Stubs have no `fixtures` feature: leave it off the stub dev-dependencies.

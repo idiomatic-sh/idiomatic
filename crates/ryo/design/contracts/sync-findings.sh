@@ -19,6 +19,6 @@ git -C "$W" add crates/ryo/design/contracts
 if git -C "$W" diff --cached --quiet; then echo "nothing new"; exit 0; fi
 git -C "$W" commit -q -m "$1
 
-Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>"
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>"
 git -C "$W" push -q origin claude/ryo-contract-sheets
 git -C "$W" log -1 --format='%h %s'

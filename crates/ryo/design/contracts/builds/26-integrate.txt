@@ -1,6 +1,6 @@
 BEAD: ryo-fmx3.1.13.23.5.26
 WORKTREE: /workspaces/ryo-build/integrate
 SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
-Join the crate branches in layer order with a check per layer: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 3 and /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md (bead .26 row): per layer, every joined crate's INTEGRATOR half of its brief's DONE WHEN; the deletions, the manifest rewrite and the .github re-point of section 3.
+Join the crate branches in layer order with a check per layer: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 3 step 4 and /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md (bead .26 row): per layer, every joined crate's INTEGRATOR half of its brief's DONE WHEN; the deletions, the manifest rewrite and the .github re-point of section 3 step 4 (items 4 and 5); the old crates gone: section 5 row I6.
 Done when every layer's check passes with benchmarks joined last; the gate is bead .27's (builds/27-gate.txt), not this bead's.
 PRs: you keep the stack (BUILD.md, "Pull requests: one per crate, stacked"): rebase each built crate onto the PR below it, swap its stub for the real crate, run its INTEGRATOR half and the layer checks, then open or update its draft PR with base = the branch below.

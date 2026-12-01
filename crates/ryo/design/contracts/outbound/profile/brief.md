@@ -44,9 +44,10 @@ evidence repository). "Script" lines are run from $C.
 | moves.tsv | every file to write (53 rows) |
 | tests.tsv | every test that must pass (12 rows) |
 | sheet.md | the evidence: section 1 (the design), section 5 (each listed item), section 5t (the file tree), section 9 (directions) |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack; outbound/scheduler's crate is the model of a port with adapters and a factory |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack; outbound/scheduler's crate is the model of a port with adapters and a factory |
 
-Your dependencies are the generated stubs (BUILD.md step 3); the crate is its own workspace root in your worktree (an
+Your dependencies are the generated stubs (BUILD.md section 3 step 3); the crate is its own workspace root in your worktree
+(an
    empty
 `[workspace]` table, build 139's lock beside it).
 
@@ -54,7 +55,7 @@ Your dependencies are the generated stubs (BUILD.md step 3); the crate is its ow
 |---|---|
 | Ryo crates imported (1) | idiomatic-sh-ryo-measure only |
 | Outside crates, each named only in its tool module (`tools/<tool>/service.rs`) | cpu-time =1.0.0, tracing =0.1.44 (build 139's lock), tikv-jemalloc-ctl =0.6.1 (the release of build 139's locked tikv-jemalloc-sys 0.6.1; 0.7 would add a second jemalloc-sys), crabgrind =0.6.0 (the Valgrind client requests; the newest release at least two weeks old), perf-event2 =0.7.4 (perf_event_open; the newest release); the last three are not in build 139's lock: cargo adds them to your worktree's lock |
-| Dev | idiomatic-sh-ryo-measure with `features = ["fixtures"]` (the stub has no `fixtures`, so leave it off in your worktree, BUILD.md step 3) |
+| Dev | idiomatic-sh-ryo-measure with `features = ["fixtures"]` (the stub has no `fixtures`, so leave it off in your worktree, BUILD.md section 3 step 3) |
 
 Decisions in force (spec.md section 10): the crate lives at `crates/ryo/crates/outbound/idiomatic-sh-ryo-profile`; tools
    are
@@ -402,7 +403,7 @@ N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the generated stubs, BUILD.md step 3; these finish the bead)
+### Builder checks (in your worktree, against the generated stubs, BUILD.md section 3 step 3; these finish the bead)
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

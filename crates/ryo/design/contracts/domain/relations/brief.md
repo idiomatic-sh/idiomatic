@@ -40,11 +40,11 @@ Names used on this page: `$SHEETS` = `/workspaces/ryo-poc-evidence/next/build/po
 | moves.tsv | every file or range to move, from where, and how it changes (467 rows) |
 | tests.tsv | every test that must pass (123 rows) |
 | sheet.md | the evidence: 5b (changed lines), 5c (lines kept for speed), 5d (restored from main), 5f (no `Option`), 5g (domain pattern), 5t (Tastemaker and the Files tree), 5L (leaks), 6 (proof), 7 (perf gains), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
-| ../../BUILD.md | the shared rules, the stubs (step 3: how they are made and what you may touch), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), what you may touch (section 7), the lint settings, the PR stack |
 
 | Dependency kind | Crates |
 |---|---|
-| Ryo crates imported | `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree` (generated stubs, BUILD.md step 3) |
+| Ryo crates imported | `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree` (generated stubs, BUILD.md section 3 step 3) |
 | Outside crates | `strum` =0.27.2 with `derive` (build 139's workspace pin) |
 | Dev | `idiomatic-sh-ryo-measure` (stub, no feature), `idiomatic-sh-ryo-table` (its `fixtures` feature at join), `divan` =0.1.21 |
 
@@ -66,7 +66,7 @@ Decisions this build follows (spec.md section 10; DECISIONS.md section 4):
 | S2 | public interface equals api.txt | prints nothing (400 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_relations` (section 5) | Builder (against stubs) |
 | S3 | every tests.tsv test passes | the 123 rows, nextest with `--features fixtures` and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
 | S4 | checklist A to N | every applicable line PASS | section 4 | Builder and Integrator per row |
-| S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md:56) | `bash $E/build/ports/short-check.sh <rev>` | Integrator after the domain layer joins, gate |
+| S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md section 2, "Same answers") | `bash $E/build/ports/short-check.sh <rev>` | Integrator after the domain layer joins, gate |
 | S6 | instructions in ryo_relations (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68); Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | `PRICE_BY_CRATE=1` (section 5) | Integrator, gate |
 | S7 | program total instructions (G1) | no more than +0.2% on the `totals` line of both traces, same five workloads (gate-nocopy.md:13, step 4) | same run | Integrator, gate |
 | S8 | allocator calls (G3) | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | `price-malloc-calls.py` | Integrator, gate |

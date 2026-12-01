@@ -38,16 +38,16 @@ Paths used below:
 | moves.tsv | every file or range to move, from where, and how it changes (119 rows) |
 | tests.tsv | every test that must pass (110 rows) |
 | sheet.md | the evidence: 5a the two calls, 5b `WorkerPool` and `Workers`, 5c re-exports, 5t Files, 5r the composition field by field, 7 perf, 8 benchmarks, the reconcile and profiling sections |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 - Read: `api.txt` (117 public lines above NO LONGER PUBLIC), `sheet.md` sections 5a (the two calls), 5b (`WorkerPool`,
   `Workers`), 5c (re-exports), 5t (Files), 5r (the composition, field by field), 7 (perf), 8 (benchmarks), the reconcile
-  and profiling sections, and the flags paragraph at the top; `BUILD.md` step 3. The composition
+  and profiling sections, and the flags paragraph at the top; `BUILD.md` section 3 step 3. The composition
   `checks/dataflow_paths.py` `compose` writes (and the probe type-checks) is the reference spelling of `Linter::new`.
-- Your dependencies are the generated stubs (BUILD.md step 3): `git -C /workspaces/idiomatic-public-benchmark show
-  2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then `STUB_LOCK=<scratch>/Cargo.lock python3
-  C/checks/stub-workspace.py C <out>`. The crate is its own workspace root, each Ryo dependency an absolute path into
-  `<out>`, build 139's lock beside it, offline. Stubs have no `fixtures` feature.
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3): `git -C
+  /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
+  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. The crate is its own workspace root, each
+  Ryo dependency an absolute path into `<out>`, build 139's lock beside it, offline. Stubs have no `fixtures` feature.
 - Ryo crates imported (18): lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
   project (package `idiomatic-sh-ryo-cross_file`), language, store, cache, corpus, scheduler, measure.
 - Outside crates: thiserror only. Dev: tempfile, divan, idiomatic-sh-ryo-toml.

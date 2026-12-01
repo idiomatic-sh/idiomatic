@@ -39,10 +39,10 @@ the `I: Instruments` adapter.
 | moves.tsv | every file or range to move, from where, and how it changes (94 rows) |
 | tests.tsv | every test that must pass (94 rows) |
 | sheet.md | the evidence: sections 5b-5d (each line, what it needs from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decision 11, and the sections "Reconciled with the other crates' needs", "`RequestProject::Read` crossed per file, so generic" and "Profiling" |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M3, M4, M5, M12, M17: the mechanisms this crate carries unchanged |
 
-- Your dependencies are the generated stubs (BUILD.md step 3:
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3:
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from
   `2a207464c:crates/ryo/Cargo.lock`).
   Stubs have no `fixtures` feature: leave it off the stub dev-dependencies.

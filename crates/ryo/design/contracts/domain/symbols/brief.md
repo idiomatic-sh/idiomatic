@@ -38,9 +38,9 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | moves.tsv | every file or range to move, from where, and how it changes |
 | tests.tsv | every test that must pass |
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates imported: none. Outside crates: `hashbrown`
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3). Ryo crates imported: none. Outside crates: `hashbrown`
   =0.17.1, `rustc-hash` =2.1.3 (build 139's workspace pins). Dev only: `idiomatic-sh-ryo-measure` (stub, no feature),
   `divan` =0.1.21.
 
@@ -52,7 +52,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | S2 | Public interface equals api.txt | prints nothing (39 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols` | Builder (item 9) (against stubs) |
 | S3 | Every tests.tsv test passes | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | the 18 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the full run (stubs; at join) |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
-| S5 | Findings identical to build 139 | identical (BUILD.md:56) | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
+| S5 | Findings identical to build 139 | identical (BUILD.md section 2, "Same answers") | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
 | S6 | Instructions in ryo_symbols (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, item 9) (at join, gate) |
 | S7 | Program total instructions (G1) | no more than +0.2% (gate-nocopy.md:13, step 4) | the `totals` line of both traces, same five workloads | Integrator, gate (gate) |
 | S8 | Allocator calls (G3) | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | Callgrind calls into the allocator, same five workloads | Integrator (`price-malloc-calls.py`), gate (gate) |

@@ -126,7 +126,7 @@ for crate in FOLDERS:
             continue
         rows.append((crate, f"{crate}/moves.tsv:{n}", *c))
 # GAPS 29 Nov (gap 13): the workspace's own files (crates/ryo/Cargo.toml, Cargo.lock, release-plz.toml, tastemaker.toml,
-# tastemaker.lock) are beads .1 and .26's, so their rows sit in BUILD.md (steps 1 and 4) in moves.tsv form, not in a crate's.
+# tastemaker.lock) are beads .1 and .26's, so their rows sit in BUILD.md (section 3, steps 1.4 and 4.3) in moves.tsv form, not in a crate's.
 for n, raw in enumerate(open(os.path.join(ROOT, "BUILD.md"), encoding="utf-8"), 1):
     c = raw.rstrip("\n").strip().split("\t")
     if len(c) == 6 and re.fullmatch(r"[0-9a-f]{9,40}", c[0]):

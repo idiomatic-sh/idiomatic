@@ -40,9 +40,9 @@ crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src (all at 
 | tests.tsv | every test that must pass (98 rows) |
 | sheet.md | the evidence: 5a `Lower`, 5b how it is built, 5c the cut, 5d types, 5g domain pattern, 5t Files, 7 perf gains, 8 benchmarks, 9 checks, 10 decisions 4 and 6, Profiling |
 | C/mechanisms.md | M9, M11, M48 |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
@@ -517,7 +517,7 @@ cargo public-api -p idiomatic-sh-ryo-plan -sss > /tmp/ryo_plan.api && \
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
-These need real dependencies, the tree-built tm or images (BUILD.md step 3 says why).
+These need real dependencies, the tree-built tm or images (BUILD.md section 3 step 3 says why).
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

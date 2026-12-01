@@ -340,25 +340,39 @@ owner's "huh? tm needs to be on old ryo no?"; .29 folded into .1).
 
 ## Scope review
 
-Verdict: PASS, round 3, by a fresh read-only reviewer (`scope-review-build.json`).
+Verdict: PASS, round 4, by a fresh read-only reviewer (`scope-review-build.json`). At round 4 a row fails only for
+something that does not build, a red test or check, or a wrong answer; everything else is a note for the builder.
 
 | Row | Result | What holds |
 |---|---|---|
-| S1 | PASS | The owner's rip-and-replace ruling and his Tastemaker ruling are named; all 29 beads are on the BEADS line; folding .29 into .1 is stated here, in BUILD.md section 1 and builds/29; nothing overlaps: the trunk stays frozen. |
-| S2 | PASS | The Structure tree, the Interfaces and contracts block and the Logical flow with each step's primitive are printed; the package names match each api.txt header and the seams match the listings; the three homeless concepts have homes (assets and tastemaker.toml in .1, Tastemaker's Ryo pinned by .1/.29, `.github` in .26). |
-| S3 | PASS | The surface is written as signatures in each api.txt with NO LONGER PUBLIC / SURFACE private lines; the stubs compile under `-D warnings`; `tm-assets/proof/stubs-rules.txt` gives 0 findings and plants.txt catches 28 planted violations; no `Option` in a contract. |
-| S4 | PASS | The deletions, their owner (.26 at the domain join), the members, the `git ls-files` check and "no second engine, lowering, store, cache, scheduler or SDK" are stated; the scaffold test copies `git archive 2a207464c crates/ryo`. |
-| S5 | PASS | The replace lists for store, cache and scheduler are each one folder against two to four places at build 139; a tenth language is one crate, the tastemaker.toml lines and one generated list against build 139's four lists. |
-| S6 | PASS | Gherkin scenarios for ryo-profile, the `ryo` binary without profile code, `Linter::instrumented`, the SDK and command-line removals and the clocks line, each mapped to a live tests.tsv row or check. |
-| S7 | PASS | The compiler, listing-diff.py, the Tastemaker assets with planted violations and check-workorders.py hold the boundaries; the touch scope is reviewer-held, with the reason. |
+| S1 | PASS | The owner's rip-and-replace ruling and his Tastemaker ruling are named; all 29 beads are on the BEADS line; .29 is folded into .1 here, in BUILD.md and in builds/29; the trunk stays frozen, so nothing overlaps. |
+| S2 | PASS | The Structure tree, the Interfaces and contracts block and the Logical flow with each step's primitive are printed; every listing, sheet, moves.tsv and tests.tsv cited exists for all 24 crates; the seams match the listings. |
+| S3 | PASS | The surface is signatures in each api.txt with NO LONGER PUBLIC and SURFACE private lines; `checks/stub-workspace.py` generates the 32 packages and `cargo check -p idiomatic-sh-ryo-probe` (which reaches all 32) under `-D warnings` gives 0 errors and 0 warnings. |
+| S4 | PASS | The deletions, their owner (.26 at the domain join), the members and the `git ls-files` check (BUILD.md section 5, I6) are stated; the scaffold test copies `git archive 2a207464c crates/ryo`. |
+| S5 | PASS | The replace lists for store, cache and scheduler are each one folder against two to four places at build 139; a tenth language is one crate, its tastemaker.toml lines and one generated list. |
+| S6 | PASS | Each Gherkin scenario maps to a tests.tsv row that exists by name (edges/cli 155, 156, 94; edges/sdk 71; outbound/profile 12; benchmarks 405) or to a named check. |
+| S7 | PASS | The compiler, listing-diff.py, the Tastemaker assets with planted violations and check-workorders.py (exit 0) hold the boundaries; the touch scope is reviewer-held, with the reason. |
 | S8 | PASS | The scope adds no concept beyond the reviewed sheets, and says so. |
-| S9 | PASS | The scaffold test is .2's and copies build 139's `crates/ryo`; the product suite runs in .26 per layer and in the gate; asymptote.toml's input lines are .26's; the archive is buildable (2a207464c tracks `crates/ryo/Cargo.lock`) and CI can resolve the rev (`check.yml:242-244` fetches with depth 0). |
-| S10 | PASS | Spot-checks hold: scaffold.rs:143 and :189-204 and asymptote.toml's input lines at 2a207464c are as cited, and `git merge-base --is-ancestor 2a207464c origin/claude/tm-one-path` succeeds. |
+| S9 | PASS | The docs check is green: `checks/prose.py` exits 0, vale at error level is clean in the evidence folder and in the synced tree copy, and markdownlint-cli2 reports 0 issues; templates.py and every contract check exit 0. |
+| S10 | PASS | Spot-checks hold at 2a207464c: scaffold.rs:143 copies the live `crates/ryo`; asymptote.toml 178, 187, 196, 213 name `../ryo/languages`; Cargo.toml 249-262 is the `[patch.crates-io]` table; `origin/claude/keep/build-139` resolves to 2a207464c. |
 
-The review's notes for the builders: builds/2-prep-tests.txt gives .2 the scaffold re-point, done when the four tests
-pass by name and the scaffold test reads no live `crates/ryo`; scaffold.rs unpacks the archive after
-`crate::locks::copy_locks`, so build 139's `crates/ryo/Cargo.lock` (tracked at 2a207464c) wins over the live tree's new
-lock, which the test's `cargo fetch` and `--offline` check need (BUILD.md section 1). 2a207464c is not an ancestor of
-`main` (merge-base f4a32acb5); it is reachable through `claude/tm-one-path` and the `origin/claude/s2-*` branches. When
-tm-one-path is squashed into main, keep the rev reachable (for example with a tag): the pin and the scaffold test both
-fetch it.
+The review's notes for the builders, fixed in the first commit that touches each page:
+
+- Section numbers of BUILD.md: the pin, the asset copy and the scaffold re-point are BUILD.md section 3, steps 1 and
+  2 (cited here and in builds/1, 2 and 29 as section 1); the builder harness is section 3, step 3 (cited as section 2 here
+  and in builds/3 to 25 and 28); the touch scope is section 7; the integration and its `git ls-files` check are section
+  3, step 4 and section 5, I6 (cited as section 3); the gate is section 3, step 5 (cited as section 4 in builds/27).
+- dataflow.md's paths are sections 7.1 (a), 7.2 (b) and 7.3 (c), not sections 2, 3 and 4.
+- `CachePort::keeps` is marked not built at outbound/cache/api.txt:104, not :118.
+- The two `crates/ryo/tastemaker.toml` and lock rows live in BUILD.md section 3, step 1.4, not edges/cli moves.tsv:272-273.
+- coverage.py reads 13,725 tip files with 0 failures, not 13,719.
+- edges/sdk/tests.tsv:70 is `fewer_files_than_workers_open_each_store_with_the_active_count`; keep `:70` in the
+  `Linter::instrumented` scenario only if that test goes through the same constructor.
+- Bead .1 also carries BUILD.md section 3, step 1.5 (vale and markdownlint in `tools/install.py`, the docs and contracts
+  groups in `crates/ryo/asymptote.toml`); add it to the .1 row of the plan.
+- Branches: BUILD.md integrates on `claude/ryo-tree-integration` with one stacked PR per crate and opens that branch into
+  `claude/tm-one-path`; align section 2 items 4 and 5 and the .26 and .27 rows with it.
+- BUILD.md section 3: steps 4 (INTEGRATE) and 5 (GATE) are indented as items of step 3; outdent them.
+- The pin's rev stays fetchable through `origin/claude/keep/build-139`; the Risks line can name that branch.
+
+VERDICT: PASS

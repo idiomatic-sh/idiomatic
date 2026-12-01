@@ -23,7 +23,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (108 rows) |
 | C/application/screen/tests.tsv | every test that must pass (30 rows) |
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/mechanisms.md | M14, M15, M16, the mechanisms this build moves unchanged |
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file
@@ -41,7 +41,7 @@ The build moves build 139's mechanisms behind the contract and never redesigns t
    copy
 made as build 139 copies for the screen.
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
@@ -61,7 +61,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
 | S7 | findings and parity identical to build 139 | parity 412/413 on three benches and 411/413 on dagster; cases 12,770, 2,644, 1,015, Tastemaker 294; 12 of 12 workloads equal | `landing-gate.sh`, `three-scores.py`, `short-check.sh` | Integrator |
 | S8 | pairs asked equal to build 139 | row 19 199,111; row 35 Django 111,944; row 28 hono 4,196 | `landing-gate.sh` step 4 | Integrator |
-| S9 | imports and Tastemaker (need real crates and the tree-built tm, BUILD.md step 3) | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | I1, I3 | Integrator |
+| S9 | imports and Tastemaker (need real crates and the tree-built tm, BUILD.md section 3 step 3) | `cargo tree` lists exactly MAY IMPORT; `tm check` exits 0 | I1, I3 | Integrator |
 | S10 | G1 instructions, this crate | +0.2% or less against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, row `CRATE ryo_screen` | Integrator |
 | S11 | G1 instructions, program total | +0.2% or less on the same five (gate-nocopy.md:13, :77-78) | the same run, row `TOTAL` | Integrator |
 | S12 | G3 allocator calls | no workload above build 139 +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator |

@@ -42,9 +42,9 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 | moves.tsv | every file or range to move, from where, and how it changes (277 rows) |
 | tests.tsv | every test that must pass (154 rows) |
 | sheet.md | the evidence: section 5t (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8, Reconcile, Profiling, and the "No timings flag" paragraph at its top |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py C <out>`
@@ -201,7 +201,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | resources/query (59) | query.rs, run.rs, validate.rs (path-only); query/run/** (46 path-only: command_test and the frozen answers), run/composition.rs (f4ae3bd802, restored-main: main's shape on the new crates), run/command.rs (rewritten), 3 signature; query/validate/composition.rs (rewritten), 4 signature | path-only 49, restored-main 1, rewritten 2, signature 7 | `query run` composes as item 4; `query validate` composes `ValidateUseCaseImpl::new(ValidatePorts { .. })`; the texts are checked through schemas before anything is built |
    | tests (54) | command_line.rs, command_tree.rs, readme.rs (path-only); command_tree/surface.txt (signature: loses the four commands and every `--timings` line); smoke.rs (f4ae3bd802, restored-main); replay/*.rs (14 path-only; governing, languages, manifests, sdk signature; main.rs, snapshot.rs rewritten); fixtures/** (27 path-only; replay/base.rs signature; replay/fetch.rs rewritten) | path-only 44, signature 6, rewritten 3, restored-main 1 | replay suite over `linked()` in place of `linked_sdk()`; `sdk.rs` loses the SDK catalog walk |
    | benches (1) | new -> benches/performance.rs | new | one divan bench per command through the `ryo` binary (`env!("CARGO_BIN_EXE_ryo")`), at N and 4N, run by the Asymptote template `performance/{crate}` |
-   | workspace files of crates/ryo (14) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, README.md, clippy.toml, deny.toml, docs/README.md, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/scripts/routes-rerecord.sh (rewritten) | path-only 13, rewritten 1 | `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/`. The workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` and `tastemaker.lock` are not this crate's: their rows are in BUILD.md (steps 1 and 4, beads .1 and .26) |
+   | workspace files of crates/ryo (14) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, README.md, clippy.toml, deny.toml, docs/README.md, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/scripts/routes-rerecord.sh (rewritten) | path-only 13, rewritten 1 | `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/`. The workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` and `tastemaker.lock` are not this crate's: their rows are in BUILD.md (section 3, steps 1.4 and 4.3; beads .1 and .26) |
 
    Left behind (110 rows):
 
@@ -379,14 +379,14 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 | A1 sections in order | api.txt:33 USE CASES, :40 PORTS, :43 FACTORIES, :99 NO LONGER PUBLIC | read the file and line named | Builder |
 | A2 use cases are the edge's entries | `resources`, `command`, `run`, not traits | read the built crate | Builder |
 | A3 ports declared by their user | n/a: no port | n/a | n/a |
-| A4 implementer needs public | the two `fixtures` test-support functions the replay suite calls; stub compile | stub workspace compile (BUILD.md step 3) | Builder |
+| A4 implementer needs public | the two `fixtures` test-support functions the replay suite calls; stub compile | stub workspace compile (BUILD.md section 3 step 3) | Builder |
 | A5 everything else private | the 156 lines `pub(crate)` or dropped | read the built crate | Builder |
 | A6 factories only from edges | the edge; no adapter of its own | read the built crate | Builder |
 | A7 built API equals api.txt | `listing-diff.py ryo_cli` with `--features fixtures` (section 5) | `listing-diff.py ryo_cli` | Builder |
 | B1 no public Option | `check-plain.py` prints nothing for edges/cli (`ProgressLine { Drawn, Silent }`) | `check-plain.py` | Builder |
 | B2 no bare primitives | same (`RootPath`, `WorkerCount`, `ExitStatus`, `RemedyText`) | read the built crate | Builder |
 | B3 one definition per concept | `check-types.py`; `RowLimit::DEFAULT` read from lint | `check-types.py` | Builder |
-| B4 variants and fields listed | stub compile | stub workspace compile (BUILD.md step 3) | Builder |
+| B4 variants and fields listed | stub compile | stub workspace compile (BUILD.md section 3 step 3) | Builder |
 | B5 no layout word | api.txt:34-50 | read the file and line named | Builder |
 | C1 deps injected once | `WorkersToStartUseCaseImpl::new(edge.machine)`, one scheduler, one `Stores` | read the built crate | Builder |
 | C2 no store in a method | `check-di.py` prints nothing | `check-di.py` | Builder |
@@ -422,7 +422,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 | J3 spec matches listing | spec.md: `Stores::new(..kit..)`, two binaries, `InstrumentsOff` in `ryo` | read the file and line named | Builder |
 | K1 dataflow nodes | dataflow.dot:13-18 (entries `command`, `run`; factories `linked`, `store_directory`) | read the file and line named | Builder |
 | K2 `dataflow.py` passes | 0 failures | read the built crate | Builder |
-| K3 probe type-checks | stub compile including the probe | stub workspace compile (BUILD.md step 3) | Builder |
+| K3 probe type-checks | stub compile including the probe | stub workspace compile (BUILD.md section 3 step 3) | Builder |
 | L1 no language concept | `leaks.py` 0 (the nine languages only in `languages.rs`, `no-language-names`' exception) | `leaks.py` | Builder |
 | L2 no rule concept | `leaks.py` 0 | `leaks.py` | Builder |
 | L3 relations declared by languages | `leaks.py` 0 | `leaks.py` | Builder |

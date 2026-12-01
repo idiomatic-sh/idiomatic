@@ -38,9 +38,9 @@ checkout of HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TA
 | tests.tsv | every test that must pass (385 rows) |
 | sheet.md | the evidence: 5 the drafted interface, 5t files and Tastemaker, 5v call sites of the author library's named answers and the kit call sites, 5w enum variants, 5L the move of `indent-region` and `mention`, 5r notes for other crates, 7 perf, 8 benchmarks, 9 checks, Profiling |
 | outbound/language/api.txt | the words a language writes |
-| ../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>`
@@ -690,5 +690,5 @@ done
 | use `Option` in a public signature, a bare primitive, or any allowance (`#[allow]`, `#[expect]`, allowlist) |
 | time, count or trace anything outside the injected adapter; import `ryo_profile`; build an adapter or a tool inside a crate |
 | put a point inside a per-cell, per-row, per-element or per-token loop |
-| touch any file outside the nine crate folders, the files moves.tsv names, and build-notes.md (BUILD.md step 3) |
+| touch any file outside the nine crate folders, the files moves.tsv names, and build-notes.md (BUILD.md section 7) |
 | edit a contracts page: write a wrong instruction's fix in build-notes.md and carry on |

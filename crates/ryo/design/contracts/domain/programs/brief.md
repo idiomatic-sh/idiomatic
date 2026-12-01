@@ -38,9 +38,9 @@ f4ae3bd802:crates/ryo/crates/execution.
 | tests.tsv | every test that must pass (49 rows) |
 | sheet.md | the evidence: 5a the call, 5b what a caller hands in, 5c what a load answers, 5d the prepared set, 5h domain pattern, 5t Files, 5r the design (M8 to M11 as the listing has them), 7 perf gains, 8 benchmarks, 9 checks, 10 decisions, Profiling |
 | C/mechanisms.md | M8, M9, M10, M11, M48 |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
@@ -471,7 +471,7 @@ git grep -n -E 'OnceLock|Mutex|RefCell|Rc<' -- crates/ryo/crates/domain/idiomati
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
-These need real dependencies, the tree-built tm or images (BUILD.md step 3 says why).
+These need real dependencies, the tree-built tm or images (BUILD.md section 3 step 3 says why).
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

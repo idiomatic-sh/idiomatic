@@ -184,7 +184,8 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    7. When a builder's imports are already integrated, it may rebase onto the PR stack and run its tests against the
       real crates instead of the stubs; that only adds tests it can run, it changes nothing it must pass.
    8. A builder is done when the BUILDER half of its brief's DONE WHEN passes (section 5).
-   4. INTEGRATE, LAYER BY LAYER (ryo-fmx3.1.13.23.5.26; brief `builds/26-integrate.txt`)
+4. INTEGRATE, LAYER BY LAYER (ryo-fmx3.1.13.23.5.26; brief `builds/26-integrate.txt`)
+
    1. Bring the crate branches into `claude/ryo-tree-integration` (cut from `claude/ryo-tree`) in wave order, by layer:
       domain; outbound and languages; application; inbound; edges; benchmarks. Nobody merges the crate PRs one by one.
    2. For each crate that comes in: swap its stub for the real crate; rewrite its manifest to the tree's form (no

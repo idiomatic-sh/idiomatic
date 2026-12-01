@@ -23,7 +23,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/execute/moves.tsv | every file or range to move, from where, and how it changes (126 rows) |
 | C/application/execute/tests.tsv | every test that must pass (175 rows) |
 | C/application/execute/sheet.md | the evidence: sections 5b-5e (the calls, what `open` and `scan` take and hand up, the ports and failures), 5j (injection), 5r (no method hands out the store), 5t (files), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), and the reconcile, row 13 seam and profiling sections at the end |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/mechanisms.md | M1, M8, M12, M14, M15, M16, M18: the mechanisms this build moves unchanged |
 
 What the crate does: execute owns one file's scan: a request's prepared programs run over one source file, and that
@@ -35,7 +35,7 @@ crate that owns it. inbound/lint calls it: `share` once per call, `open` once pe
 `close` once per worker. Everything long-lived comes in once through `ScanUseCaseImpl::new`: the screening pass, the
 operators' run, the store factory, programs' binder, screen's preparer, tree's locate and the `I: Instruments` adapter.
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`

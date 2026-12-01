@@ -29,9 +29,9 @@ sequential). The crate reads no clock: build 139's `worker_cpu` is the profiling
 | moves.tsv | every file or range to move, from where, and how it changes (56 rows) |
 | tests.tsv | every test that must pass (38 rows: 14 carried, 8 restated, 16 new) |
 | sheet.md | the evidence: sections 5 (the interface and the three limits of `run`), 5t (files and Tastemaker), 6 (proof), 7 (perf), 8 (benchmarks), 9 (checks), Profiling |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>`
@@ -545,4 +545,4 @@ nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust
 | time, count or trace anything outside the injected adapter (no CPU timer, no cpu-time); import `ryo_profile`; build an adapter or a tool inside the crate |
 | put a point inside a per-cell, per-row, per-element or per-token loop |
 | use `Option` in a public signature or a bare primitive; silence a lint or check in any form (`#[allow]`, `#[expect]`, an allow list) |
-| touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md step 3); edit a contracts page (write a wrong instruction's fix in build-notes.md and carry on) |
+| touch any file outside this crate's folder, the files moves.tsv names, and build-notes.md (BUILD.md section 7); edit a contracts page (write a wrong instruction's fix in build-notes.md and carry on) |

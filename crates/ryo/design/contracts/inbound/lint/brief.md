@@ -41,16 +41,17 @@ Paths used below:
 | moves.tsv | every file or range to move, from where, and how it changes (270 rows) |
 | tests.tsv | every test that must pass (211 rows) |
 | sheet.md | the evidence: 5b the nine steps of `lint` and `rows`, 5d types, 5j injection, 5t Files, 5df path globs, 7 perf gains, 9 checks, and the closing sections (reconcile, fixes, profiling), which override older lines above them |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 - Read: `api.txt` (the interface you must produce, 192 public lines above NO LONGER PUBLIC), `sheet.md` sections 5b (the
   nine steps of `lint` and `rows`), 5d (types), 5j (injection), 5t (Files), 5df (path globs), 7 (perf gains), 9
   (checks), and the closing sections (reconcile, fixes, profiling), which override older lines above them; `BUILD.md`
   step 3.
-- Your dependencies are the generated stubs (BUILD.md step 3): `git -C /workspaces/idiomatic-public-benchmark show
-  2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then `STUB_LOCK=<scratch>/Cargo.lock python3
-  C/checks/stub-workspace.py C <out>`. The crate is its own workspace root (empty `[workspace]`), each Ryo dependency an
-  absolute path into `<out>`, outside crates at build 139's versions, build 139's lock beside it, resolved offline.
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3): `git -C
+  /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`, then
+  `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. The crate is its own workspace root (empty
+  `[workspace]`), each Ryo dependency an absolute path into `<out>`, outside crates at build 139's versions, build 139's
+  lock beside it, resolved offline.
   Stubs have no `fixtures` feature: leave it off stub dev-dependencies.
 - Ryo crates imported (16): table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute,
   project (package `idiomatic-sh-ryo-cross_file`), language, corpus, cache, scheduler, measure.

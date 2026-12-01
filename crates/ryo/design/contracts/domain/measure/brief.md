@@ -35,7 +35,7 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 | moves.tsv | every file to create (18 rows, all new) |
 | tests.tsv | every test that must pass (10 rows) |
 | sheet.md | the evidence: section 0 (the design now), section 8 (benchmarks), section 9 (checks) |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 | Dependency kind | Crates |
 |---|---|

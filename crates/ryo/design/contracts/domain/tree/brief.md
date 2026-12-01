@@ -34,16 +34,16 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 | moves.tsv | every file or range to move, from where, and how it changes |
 | tests.tsv | every test that must pass |
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates you import: idiomatic-sh-ryo-table
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3). Ryo crates you import: idiomatic-sh-ryo-table
   (`Position`,
   `Offset`, `ByteSpan`, `Count`, `NameText` only), idiomatic-sh-ryo-measure (`LocateService<I>`'s kit). Outside: memchr
   =2.8.3 (build 139's workspace version). Dev: idiomatic-sh-ryo-measure with `features = ["fixtures"]`, divan =0.1.21
   (build 139's lock). No libtest-mimic: `CountingAllocator::counts` reads only the calling thread, so the allocation
      tests
   are ordinary `#[test]` functions under the default harness. The stubs have no `fixtures` feature: leave it off the
-  stub dev-dependency (BUILD.md step 3), so `tree_enters_every_point` is a STUB-GAP until bead .26.
+  stub dev-dependency (BUILD.md section 3 step 3), so `tree_enters_every_point` is a STUB-GAP until bead .26.
 
 ## 2. Success criteria
 
@@ -54,7 +54,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 | S3 | Every tests.tsv test passes | the 23 rows pass, none ignored | nextest with `fixtures`, doctests | Builder (stub-free), Integrator (all) (item 9) |
 | S4 | No file over 400 lines, no ignore | prints nothing | `find .. awk`, `git grep 'tastemaker: ignore'` | Builder (item 9 BUILDER) |
 | S5 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
-| S6 | Findings identical to build 139 | identical (BUILD.md step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
+| S6 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S7 | G1 instructions: `ryo_tree` and the program total | no crate of at least 1% of build 139's total, and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root; each run's `CRATE ryo_tree` line within +0.2% or `below floor` (gate-nocopy.md:13) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
 | S8 | G3 allocator calls | no workload more than build 139's count **+0.5%** (gate-nocopy.md:15; gate-outcome.md:62) | Callgrind allocator calls per bench | Integrator (item 9 INTEGRATOR) |
 | S9 | Bar cell: total CPU, one worker | `median(new) <= median(b139) x (1 + NF)`: dagster nf139 18.167 CPU-s NF 0.75% (gate-outcome.md:171); fastapi 1.990 NF 1.67% (:192); Django 8.195 NF 1.30% (:178); pandas 10.260 NF 1.85% (:185) | gate-window.py / gate-compare.py | Integrator (bead .27) (gate) |
@@ -332,10 +332,10 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | allocation tests | a reused tree allocates nothing per file; reads allocate nothing | `cargo nextest run -p idiomatic-sh-ryo-tree --features fixtures` | passes | Builder (stub-free), Integrator |
    | price-line instructions by crate | G1 for ryo_tree and the total | item 9 price-root-split.py loop | no BREACH; `CRATE ryo_tree` within +0.2% or `below floor` (gate-nocopy.md:13, :50-60) | Integrator |
    | allocator calls | G3 | item 9 price-malloc-calls.py loop | no BREACH (gate-nocopy.md:15, :94) | Integrator |
-   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md step 4) | identical on all 12 | Integrator (bead .26) |
+   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md section 3 step 4) | identical on all 12 | Integrator (bead .26) |
    | lint images `vec`, `vec_ts`, `vec_rust`, `tm` | every file's tree through the SDK; the gate of rows 22 and 33 (sheet.md section 8) | the gate's image build and windows (window-nine, quiet-nine) | gate-compare.py exits 0 | Integrator (bead .27) |
    | python `fillers` provider bench | `FileTree::default()`, `TreeRead::element_count` measure the same thing (sheet.md section 8) | languages' brief | as that brief (benchmarks decision 5's lock) | Integrator |
-   | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md step 5) | parity scores unchanged | Integrator (bead .27) |
+   | linter parity benches | findings unchanged (covered by short-check.sh and the gate) | the gate (BUILD.md section 3 step 5) | parity scores unchanged | Integrator (bead .27) |
 
 8. TASTEMAKER
 

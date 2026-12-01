@@ -45,13 +45,13 @@ build 139's images measured against a second copy of themselves, which sets each
 | moves.tsv | every file or range to move, from where, and how it changes (1,220 rows) |
 | tests.tsv | every test that must pass (441 rows) |
 | gate-outcome.md, gate-nocopy.md | the bar table, its floors, and the G1-G6 gate lines |
-| ../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 PRECONDITION (decision 5, before any line below; not a DONE WHEN line): the gate repair batch has landed (G2, G4, G5,
 G6, G7, G10, G11, G13 each with its planted failure; build 139's cells re-taken in a quiet window). The three failing
 tests (`measure_corpus`, the Ruff bench's two `succeeds`) are fixed before the build (bead .2, decision 6).
 
-Your Ryo dependency is the SDK's generated stub (BUILD.md step 3):
+Your Ryo dependency is the SDK's generated stub (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py C <out>`. Stubs have no `fixtures` feature.

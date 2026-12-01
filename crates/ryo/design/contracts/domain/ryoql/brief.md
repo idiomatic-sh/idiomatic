@@ -29,9 +29,9 @@ Its callers: programs' load calls `Parse` (the lint path); validate and the SDK'
 | C/domain/ryoql/tests.tsv | every test that must pass (44 rows) |
 | C/domain/ryoql/sheet.md | the evidence: sections 5p (domain pattern), 5a (`Check`), 5b (`Parse`), 5h (review additions), 5t (Files, and the drafted rule `lint-path-never-checks`), 7 (perf gains), 8 (benchmarks), 9 (checks), Profiling, Reconciled with other crates |
 | C/domain/plan/spec.md | the one lowering: what ryoql keeps and what goes to plan |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
@@ -348,7 +348,7 @@ Your dependencies are the generated stubs (BUILD.md step 3):
    | The crate's own `benches/performance.rs` (divan) | `parse`, `check`, `syntax` grow linearly; Asymptote `performance/ryoql` lock entries | `cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent per bench | Integrator |
    | Linter parity (Ruff 12,770 of 13,167, Oxlint 2,644 of 2,687, Clippy 1,015 of 1,015) | the parse and the front checks keep every rule's answer (row 45's 22 texts included) | `ONE_PATH_IMAGES=/workspaces/idiomatic-target/ryoql-landing-images TIP_TREE=$(git rev-parse --show-toplevel) TIP_PYTHON_PACK=$(git rev-parse --show-toplevel)/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py gate$(git rev-parse --short=9 HEAD)` (benchmarks/brief.md step 8) | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator (runs once benchmarks joins) |
    | Per-rule compile and case times (P38, `bench-verify`) | rule compile still measured: `compile-ms`, `max-case-ms`, `total-ms` (Asymptote 1,742, 1,745, 1,744 entries) through `verify_cases` (benchmarks/sheet.md:518-520) | the benchmarks crate's `benchmark-collector bench` line (benchmarks/brief.md step 8) | each exits 0 with build 139's PASS, FAIL, DEFERRED counts | Integrator |
-   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | every step PASS, exit 0 | Integrator (from the first layer that builds an image, BUILD.md step 4) |
+   | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | every step PASS, exit 0 | Integrator (from the first layer that builds an image, BUILD.md section 3 step 4) |
    | Span oracle and validate contract | the front's 30,543 answers and 10 front rows unchanged | the oracle command of section 5 | `same` but the named rows | Integrator |
    | Start-up window (window-nine startup) | Python, TypeScript, Rust zero-file start-up cells | the images.sh + window-nine.sh line of section 5 | each cell at build 139 or better beyond nf139's floor | Integrator |
    | Price line by crate | G1: ryo_ryoql and the total | the PRICE_BY_CRATE loop of section 5 | within +0.2%, no BREACH | Integrator |

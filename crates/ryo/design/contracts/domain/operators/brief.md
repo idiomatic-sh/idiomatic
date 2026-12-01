@@ -40,9 +40,9 @@ prepare), `kernels/` (`Kernels<S>` with its handle `KernelPrepare`: the 34 kerne
 | C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (876 rows) |
 | C/domain/operators/tests.tsv | every test that must pass (246 rows) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
-| C/BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3). Ryo crates imported: `idiomatic-sh-ryo-table`,
+Your dependencies are the generated stubs (BUILD.md section 3 step 3). Ryo crates imported: `idiomatic-sh-ryo-table`,
 `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-symbols`, `idiomatic-sh-ryo-measure`. Outside crates (build 139's workspace
 pins): `regex` =1.13.1, `heck` =0.5.0, `hashbrown` =0.17.1, `rustc-hash` =2.1.3, `num-bigint` =0.4.8, `unicode-width`
 =0.2.2, `thiserror` =2.0.20. Not `regex-automata` directly, not `globset`. Dev only: `divan` =0.1.21, the table and
@@ -112,7 +112,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
      `idiomatic-sh-ryo-measure` with `features = ["fixtures"]` (`RecordingInstruments`; `CountingAllocator` is in its
         crate
      proper); `divan = "=0.1.21"`. Stubs have no `fixtures` feature: leave it off the table and measure stubs while you
-     build (BUILD.md step 3); bead .26 sets it when the crate joins.
+     build (BUILD.md section 3 step 3); bead .26 sets it when the crate joins.
    - `[features]`: `fixtures = []` only (test store, run fixtures, contract cases; off by default, dev-only for
       callers).
      No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
@@ -444,7 +444,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | Case harness | `cases::*` (src/cases.rs) | restated |
    | End to end | Ruff 412/413, Oxlint 2,644/2,687, Clippy 1,015/1,015, cases 12,770/13,167 (benchmarks, at the gate) | new |
 
-   Against the stubs (BUILD.md step 3): a test that reaches the measure stub's `todo!()` (for example `CompareService`
+   Against the stubs (BUILD.md section 3 step 3): a test that reaches the measure stub's `todo!()` (for example `CompareService`
    over `InstrumentsOff`) is STUB-GAP; prove the same bind through the item tests. A `#[cfg(any())]` on a stub-gap test
       is a
    throwaway harness step and never carries into the real build.

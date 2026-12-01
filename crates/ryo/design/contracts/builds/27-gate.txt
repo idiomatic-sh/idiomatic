@@ -1,6 +1,6 @@
 BEAD: ryo-fmx3.1.13.23.5.27
 WORKTREE: /workspaces/ryo-build/integrate
 SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
-Run the gate on claude/ryo-tree after bead .26 closes: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 4 and /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/gate-outcome.md exactly; it changes nothing, it measures.
+Run the gate on claude/ryo-tree after bead .26 closes: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 3 step 5 and /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/gate-outcome.md exactly; it changes nothing, it measures.
 Done when every line of gate-outcome.md holds (or a breach is reported with its cell); then open one squashed PR into claude/tm-one-path for the owner.
 PRs: one per crate, stacked (BUILD.md, "Pull requests: one per crate, stacked").

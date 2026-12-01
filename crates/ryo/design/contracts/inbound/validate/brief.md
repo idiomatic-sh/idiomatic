@@ -35,9 +35,9 @@ Paths used below:
 | moves.tsv | every file or range to move, from where, and how it changes (41 rows) |
 | tests.tsv | every test that must pass (17 rows) |
 | sheet.md | the evidence: 5b types, 5c what the implementation does (check, judge, map four answers), 5d how it is built, 5t Files, 6 proof, 9 checks, Profiling |
-| ../../BUILD.md | the shared rules, the stubs (step 3), the lint settings, the PR stack |
+| ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-Your dependencies are the generated stubs (BUILD.md step 3):
+Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
