@@ -10,6 +10,21 @@ This page is the brief for the whole build: what the builders and the integrator
 Everything they build was scoped and agreed beforehand; builders design nothing. Each crate's own brief
 (`<folder>/<crate>/brief.md`) holds that crate's specifics.
 
+**What the build is for.** The build moves the Ryo code that exists into the agreed tree: small crates that each own
+one thing behind a contract, with every dependency handed in. It has three goals:
+
+| Goal | Held by |
+|---|---|
+| Keep the performance wins | the bar-table and instruction rows of section 2 |
+| Keep the benchmarks | section 3, "The benchmarks that prove the code" |
+| Make later performance work quick: profile one crate, swap one part | the contracts, the injected `Instruments`, [levers.md](levers.md) |
+
+**How a difference from build 139 is judged.** Build 139 is where the code sits and the reference for answers and
+speed. Reproducing it line for line is not a goal: the new structure is the design improvement. A difference from
+build 139 is a defect when it changes an answer, costs performance, or is a mechanism that no decision in the crate's
+`spec.md` section 10 records ([mechanisms.md](mechanisms.md) holds the fate of each). A contract that the moved code
+cannot do its work through is a defect in the contract; section 6 says how it is corrected.
+
 **Paths.** Commands on this page and in every crate brief use these variables:
 
 | Variable | Path | What lives there |
@@ -418,7 +433,7 @@ Every row of section 2 holds, each with the command named there.
 
 | Rule |
 |---|
-| redesign: build 139's mechanism goes behind the contract unchanged; changes are later perf work |
+| invent a mechanism: the code that exists moves behind the contract; a mechanism build 139 does not have needs a decision in the crate's `spec.md` section 10; faster mechanisms are perf work after the build ([levers.md](levers.md)) |
 | add anything that is not on the sheet; remove no contract |
 | use `Option` in a public signature or a bare primitive; silence a lint or check (`#[allow]`, `#[expect]`, a list of excused items, a baseline, `--cap-lints`): fix the code |
 | read a clock, an environment variable or a cargo feature to change behaviour; behaviour is the adapter passed through `new` |
