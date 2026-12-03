@@ -348,13 +348,15 @@ per `lint` call. One call does, in order:
    ryoql's `Checked::Deferred` used to carry; ) is a new refusal at load and maps to `Unrunnable` the same way. The
    spanned wording the tip gets by calling the SDK's `validate` (entry.rs:200) is made by the SDK edge, which composes
    validate (validate sheet decision 3).
-4. Lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`; execute's `open` prepares the screens per
-   worker, once per language, and once for the files no language claims (`ScanInputs.unclaimed`) (row 19, M14: build 139
+4. Lint builds each language's `ScreenLanguage` for `ScanLanguage.screen`; execute's `scan` prepares the screens per
+   worker, once per language and once for the files no language claims, on the worker's first file of each (row 19,
+   M14; execute decision 2: build 139
    keeps `Retained` in each shard's `ReaderState` and calls `state.screens.merged(..)` per visit,
    check_session.rs:843-847, :904).
 5. Number the call's distinct file versions (`FileId` n, `ScanInputs.paths[n]` its path; execute review) and, for each,
    compute its enabled rules over the requests that list it (their `files`, `include`, `exclude` through lint's own
-   `PathGlobsPort::select`, their source language), with `EnabledRule.every_row` for `rows`. A rule that reads no host
+   `PathGlobsPort::select`, their source language), with `EnabledRule.rows: RowKeeping` from the rule's `every_row`. A
+   rule that reads no host
    relation (`Programs::reads(rule, language).hosted` empty) runs once for every request listing the file; a rule that
    reads one runs once per distinct host-row set, since its answer depends on the request's rows (the tip binds host
    tables per binding, check_session.rs:957). Group a path across requests by corpus value and path; one path seen under
@@ -364,16 +366,27 @@ per `lint` call. One call does, in order:
    `ReportSlots`, `PairAliases`, which the execute sheet hands to lint). Shard the groups over workers by size times
    requests, as the tip's `dispatch` does (worker.rs:108-133). Each file's `ScanFile` always carries a
    `FileLanguage` (`Claimed(number)` or `Unclaimed`), the request's repository view as `observe` (the `FileProject`
-   bridge over its corpus value, which every request has: corpus sheet 5b) and the population as
-   `project_tables`.
+   bridge over its corpus value, which every request has: corpus sheet 5b), the population as `project_tables`, and
+   `project: ProjectNotes` (`Wanted` when the file is in a request's project inventory and its notes were not yet
+   given, with `ManifestRole::Manifest` when its name is one of the languages' manifest names; else `Unwanted`; build
+   139's project slots and `manifests`, check_session.rs:1075-1092; execute decision 18).
 6. `scan.share(inputs)` once per call, then `SchedulerPort::run` through `LintEnv::Spread`, one job per worker share
    (`min(workers, shards)` jobs): inside the job, `scan.open(&shared, WorkerShare(active))` makes the worker's store
-   from the factory the scan use case holds, binds the worker's programs and seeds its dictionary, and `close` drops it
-   before the job ends (row 54; store review S3, scheduler review A2); make each request's host tables once per job
-   through `scratch.parts()`; per file, read through `CorpusPort::read` inside the job and `scan`, handing it
-   `Handover::file()` (project's `FileHandover`, one file's intake into the job's `Handover`) as its `cross_file: &mut
-   impl CrossFileSink<S>` (execute's `scan` no longer returns `Carried`; a file with nothing that crosses calls none of
-   the port's methods); keep the file's `FileAnswers` rows: each `RuleAnswer::Rows { rows: S::Answers }` is the store's
+   from the factory the scan use case holds, seeds its dictionary and makes each request's host tables from
+   `ScanInputs.hosted`, and `close` drops it before the job ends (row 54; store review S3, scheduler review A2); the
+   worker binds a language on its first file of it (execute decision 2); per file, read through `CorpusPort::read`
+   inside the job and `scan`, handing it `Handover::file()` (project's `FileHandover`, one file's intake into the
+   job's `Handover`) as its `cross_file: &mut impl CrossFileSink<S>` (execute's `scan` no longer returns `Carried`; a
+   file with nothing that crosses calls none of the port's methods); keep the file's `FileAnswers`: outcome i answers
+   `ScanFile.rules.0[i]`; `RuleAnswer::SyntaxRejected` becomes a `Skipped { rule, path, reason: SyntaxRejected }`;
+   `RuleAnswer::Refused` (an `Unbound` one carries the binding's sentence) becomes the rule's refusal; each `PartialRead`
+   of an answer becomes an `Unknown`: a `PartialRelation::Catalog` one worded by `decode`'s `unknown_message`
+   (build 139's `coverage/service.rs:69`), a `PartialRelation::Named` one with its cause as it is (check_session.rs
+   :1514-1523); each `RuleAnswer::Rows` is decoded through the `AnswerWords` beside it (`read` once per decoding loop,
+   as `render_chunk` holds one guard per dictionary, sdk entry.rs:826-833); `ScanCounters.files_lent` is summed into
+   the counts build 139 prints as `files` (entry.rs:351);
+   a cut rule is reported from project's `CrossFileAnswer`, not from this outcome; each `RuleAnswer::Rows { rows:
+   S::Answers }` is the store's
    packed answer rows (build 139's `Reported.rows`, `Row { layout, words, place }`, typed and placed once by
    `Tables::answers` while the tree is lent; mechanisms.md M1), `Send + Sync`; then give that `FileHandover` to
    `ReceiveUseCase::receive` with the worker's scratch, which packs its tables (`Tables::pack`); `close`. What leaves
@@ -393,7 +406,7 @@ per `lint` call. One call does, in order:
    `a_lint_leaves_what_the_cache_keeps_on_disk_before_it_returns`).
 9. Decode the answer rows into findings as build 139's `deliver` does after the epoch (entry.rs:726-755, in parallel
    chunks of 128 or more): per rule, one `TableRead::column` cursor per column of its `S::Answers` and `ColumnRead::at`
-   per cell, generic, no reader built per cell, Symbol cells through the answer words the rows carry (`Row::decode`,
+   per cell, generic, no reader built per cell, Symbol cells through the answer words execute keeps beside the rows (`Row::decode`,
    finish/answer.rs:142-164; M1, M2); hand the round's `RoundTally` to `SessionReportPort::round` (the
    `node_counters_event()` adapter emits the `ryo::node_counters` event from the summed `ScanCounters::{step_runs,
    nodes_made}`, same target, name and fields as entry.rs:405; `check_session_line()` writes the `CHECK_SESSION live`
@@ -482,7 +495,8 @@ call per call). The SDK's `query::run` and the command line's `query run` compos
 ### 5e. What stays private (and is the crate's body)
 
 The request-to-ordinal map and the per-file-version request lists; the decoding of the store's answer rows into findings
-(subject and key columns from `Programs::emit`, Symbol cells through the answer words the rows carry, M1, M2); the
+(subject and key columns from `Programs::emit`, Symbol cells through the answer words execute keeps beside the rows,
+M1, M2); the
 parameter conversion to programs' `PlanConstant` (today `entry.rs:206`); the host-relation checks; the unread naming;
 the call-to-call state of decision 4; the tip executor's `ReportSelection` (one implementor, `Vec<usize>`), which
 becomes plain code in the report split (review D, ledger row 215); the shaping of `query run`'s table from the decoded
@@ -632,8 +646,8 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
   job).
 - **No store, no opener.** `St` and the `stores` field go: the factory is injected into the scan use case
   (`ScanEnv::Stores`) and the cross-file use case (`CrossFileUseCaseImpl<F>`). Once per call lint calls
-  `scan.share(inputs)`; per job and worker, `scan.open(&shared, WorkerShare(active))`, makes the request's host tables
-  through `scratch.parts()`, then per file `scan.scan(..)` and `receive.receive(handover.file(), &mut scratch)`; after
+  `scan.share(inputs)`; per job and worker, `scan.open(&shared, WorkerShare(active))`, which makes the request's host
+  tables, then per file `scan.scan(..)` and `receive.receive(handover.file(), &scratch)`; after
   the last file `cross_file.cross_file(run, handovers)`.
 - **Rows.** `RowsUseCaseImpl<E: LintEnv>` holds the `LintUseCaseImpl<E>` its `new` builds and the
   memory port, `Arc<dyn MemoryPort>` (form C: crossed twice per call); it names no other environment.
@@ -970,7 +984,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
 - Lint implements execute's `HostTables` privately (`RequestHosts`, over each request's `HostRelation`s; `bind_tables`,
   hosted.rs:56-134, claimed in moves.tsv) and hands it as `ScanInputs.hosted` and `CrossFileRequest.hosted`; it no
   longer makes or packs host tables in a worker's store (execute's item 1). It decodes answers through
-  `ScanScratch::symbols` (the lookup lent by `Tables::Answers`, lint's item 5: DECIDED store 13.8). `RunReport`'s
+  the `AnswerWords` execute hands beside each `RuleAnswer::Rows` (store decision 9; execute decision 20). `RunReport`'s
   columns come from a worker's `BoundPrograms::emit` node shape (`PreparedProgram::shape`) or plan's
   `JudgedQuery.headings`; `Programs::emit(rule)` answers plan's `PlanEmit` (programs' item 4).
 - tests.tsv gains `compact_slots_preserve_report_order_and_duplicates` (from application/project). The edges compose

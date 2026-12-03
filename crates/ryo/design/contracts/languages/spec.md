@@ -39,7 +39,7 @@ alone. A language depends on `ryo_language` alone and never names the SDK, the l
 | the walk | a language's implementation of `WalkUseCase` with `Fillers`: one pass per file that writes the tree and fills relations on demand. |
 | the project reader | a language's implementation of `ProjectUseCase`: reads manifests and answers repository-wide facts. |
 | `ParseContract` | build 139's third per-file contract in each language; it only wrapped the walk again and drifted from it. It is dropped. |
-| `linked` | the one constructor of a language: `linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection`, made by `ryo_language::link!`. |
+| `linked` | the one constructor of a language: `linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>`, made by `ryo_language::link!`. |
 | `NumberedWalk` | outbound/language's wrapper that hands the engine the numbered column visit; `link!` wraps each walk in it once. |
 | fill | one `Fillers::<relation>` call that writes a relation's columns for one file. |
 | named relation | a relation one language alone declares (`WalkUseCase::named_declarations`) and fills (`Fillers::named`). |
@@ -84,13 +84,14 @@ impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase for Pr
 
 /// Links the language: builds its walk (wrapped once in NumberedWalk by link!) and its project reader, with its own
 /// parser, manifest readers and notes codec inside, and hands the measuring kit on. Takes the kit (InstrumentsOff in
-/// default builds); returns the connection the lint crate's language list holds. Called once per run, at start-up.
-pub fn linked<I: ryo_language::Instruments>(instruments: I) -> ryo_language::LanguageConnection;
+/// default builds); returns the connection the lint crate's language list holds, or `FixedNamesError` when the
+/// language's fixed names repeat or one is empty (outbound/language decision 13). Called once per run, at start-up.
+pub fn linked<I: ryo_language::Instruments>(instruments: I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>;
 
 /// Python only: links Python parsing the version a caller picks (a benchmark sets its target version this way).
 /// Takes the parser settings and the kit; returns the same connection as linked, which is this with the defaults.
 pub fn linked_with_settings<I: ryo_language::Instruments>(settings: PythonParserSettings, instruments: I)
-    -> ryo_language::LanguageConnection;
+    -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>;
 
 /// Test support behind the `fixtures` feature, the same in all nine.
 pub mod fixtures {
@@ -229,7 +230,7 @@ Feature: test support
 
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| row 3: python fills read `Demand`, so python can fill only the columns a rule reads (open loss: fastapi +12%, dagster +16 to +27%) | python's fills | `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(.., &Demand, ..)`; the demand is tested once per fill, never per row |
+| row 3: a loss build 139 carries (fastapi +12%, dagster +16 to +27%): every fill whole, as build 139 (outbound/language decision 12, mechanisms.md M49) | python's fills | `FactSource::fill(.., &Demand, ..)`; `FillItem::fill(file, words, rows)` takes no demand |
 | row 4: the project environment only for a language that uses it (+25% CPU without) | python's walk answers `uses_project` `true` | the walk's metadata |
 | row 5: the nine on the numbered column visit (Go 15.78 -> 14.40 CPU-s; hono 1.38 -> 1.29 s) | each walk, wrapped once by `link!` in `NumberedWalk` | `WalkUseCase`; generic `Rows` |
 | row 12: fill on first use, per relation | each `Fillers::<relation>` called at most once per relation per file | `FactSource::fill` |
@@ -320,7 +321,7 @@ one project job (per element). These are measured out of process by crate.
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| perf row 3's loss (fastapi +12%, dagster +16 to +27%) | ryo-fmx3.1.16.13 | the fix (python fills read `Demand`) lands inside python alone, outside this build |
+| perf row 3's loss (fastapi +12%, dagster +16 to +27%) | ryo-fmx3.1.16.13 | a fill narrowed by the plan's `Demand` is a later perf iteration (M49), outside this build |
 | whether `conformance`, `routes` and `numbered` pass at build 139 in each language; rust's open conformance item on token kinds | the build | no Cargo run at drafting |
 | whether the kit carries the language's name into a point, so `language.walk.syntax` splits by language | domain/measure | without it the split is by crate, out of process |
 | python's `language.walk.syntax` holds the nested `language.consume`; self time by subtraction | the build | not tried |

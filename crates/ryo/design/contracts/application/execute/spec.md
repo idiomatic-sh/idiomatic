@@ -19,9 +19,9 @@ lives in the crate that owns it.
 
 | In | Out |
 |---|---|
-| per worker: binding the worker's programs, merging its reader plan, seeding its dictionary, preparing its screens, writing the request's host tables (`open`) | preparing or compiling programs (domain/programs) |
-| per file: screening, filling facts on first use, running the surviving rules, publishing answers (`scan`) | deciding which rules can answer (application/screen, which it calls) |
-| packing what crosses to the cross-file phase and handing it to `CrossFileSink` | running the cross-file phase (application/project) |
+| per worker: seeding its dictionary, writing the request's host tables (`open`); per worker and language, on its first file of it: binding the programs, merging the reader plan, preparing the screens | preparing or compiling programs (domain/programs) |
+| per file: screening, filling facts on first use (whole), running the surviving rules, publishing answers (`scan`) | deciding which rules can answer (application/screen, which it calls) |
+| packing what crosses to the cross-file phase and handing it, with each cut rule's part, to `CrossFileSink` | running the cross-file phase (application/project) |
 | per-file counts (`ScanCounters`) | what an operator means (domain/operators, which it calls) |
 | | spreading files over workers (inbound/lint, outbound/scheduler) |
 | | reading bytes from disk (outbound/corpus); keeping anything between runs (outbound/cache) |
@@ -34,23 +34,25 @@ lives in the crate that owns it.
 | store (`Store`) | the worker's memory pool for tables, made from the injected `StoreFactory` in `open`, never handed out |
 | scratch (`ScanScratch`) | the worker's state between files; made by `open`, ended by `close` on the same thread |
 | enabled rules | the rules lint enables for one file, each with its syntax gate, row keeping and request place |
-| fill on first use | a relation is filled for a file the first time the screen or a step reads it, at most once |
-| crossing | the rows of a rule step that the plan's cut sends to the cross-file phase, keyed by `CrossingOutput` |
+| fill on first use | a relation is filled whole for a file the first time the screen or a step reads it, at most once (build 139's `packet.rs:210`, `:251`) |
+| carried block | one packed table of rows a cut rule's step sends to the cross-file phase, numbered by `CarriedBlock` within one file's hand-over; equal crossings of several rules share one |
+| hand-over key | a cut rule's part of one file is keyed by the file, the rule (`RuleOrdinal`) and its request (`RequestPlace`), and names its blocks in the order of its cut's crossings (build 139's `world.frontiers[slot]`) |
 | partial read | a relation read only in part, carried with every answer that depends on it (`PartialRead`) |
 | packed answer rows (`S::Answers`) | the store's compact form of a rule's kept rows, made once per rule per file |
 | lend | passing the worker's dictionary or a store writer into one call, never kept |
 | the kit | the injected measuring adapter `I: Instruments`; `InstrumentsOff` in product and gate images |
 | build 139 | the reference build, commit 2a207464c |
-| M1, M8, M12, M14, M15, M16, M18 | build 139 mechanisms the crate keeps unchanged (mechanisms.md; section 8) |
+| M1, M8, M12, M14, M15, M16 | build 139 mechanisms the crate keeps (mechanisms.md; section 8); M18 is superseded |
 | G1, G2, G3, G4 | gate cells of gate-nocopy.md: instructions, peak memory, allocator calls, no counting symbols in images |
 
 ## 4. Context
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure | rustc-hash =2.1.3 | inbound/lint (`share`, `open`, `scan`, `close`); edges/cli and edges/sdk build it | `share`: call; `open`, `close`: worker; `scan`: file version |
+| table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure | rustc-hash =2.1.3 | inbound/lint (`share`, `open`, `scan`, `close`); application/project (`ScanScratch::symbols` in its `receive`); edges/cli and edges/sdk build it | `share`: call; `open`, `close`: worker; `scan`: file version |
 
-`plan` is imported only for `StepCount`; `tree` only for the reused `FileTree` and `Locate`. Privately the crate
+`plan` is imported for the cut's `Crossing` (`StepCount` is operators'); `tree` only for the reused `FileTree` and
+`Locate`. Privately the crate
 implements `ryo_operators::PlanInputs`, `ryo_operators::Resources` and `ryo_screen::ScreenFile` over one per-file
 fill-on-first-use cache, and calls `ryo_relations::Terms` and `ryo_tree::Locate`.
 
@@ -61,7 +63,7 @@ fill-on-first-use cache, and calls `ryo_relations::Terms` and `ryo_tree::Locate`
 ```rust
 /// Scans one file version, so a request's rules run over each file once and its answers are handed up once.
 pub trait ScanUseCase: ScanWorkers + Send + Sync {
-    /// Screens the `file`, fills its facts on first use, runs the rules that survive and writes one outcome per enabled rule into `findings`; what crosses files goes to `cross_file` during the same read. Uses the worker's `scratch`. Returns the file's counts, or `ScanError` when the file was not delivered, the language's walk failed, or a project table was refused. Called by lint once per file version.
+    /// Screens the `file`, fills its facts on first use, runs the rules that survive and appends one outcome per enabled rule to `findings` (outcome i answers `file.rules.0[i]`); each cut rule's part and its carried blocks go to `cross_file` during the same read. Binds the file's language in the worker's `scratch` if this is the worker's first file of it. Returns the file's counts, or `ScanError` when the file was not delivered, the language's walk failed, or a project table was refused (`findings` is then unspecified). Called by lint once per file version.
     fn scan<X: CrossFileSink<Self::Store>>(&self, file: ScanFile<'_>, scratch: &mut ScanScratch<'_, Self::Store>, findings: &mut FileAnswers<Self::Store>, cross_file: &mut X) -> Result<ScanCounters, ScanError>;
 }
 
@@ -73,14 +75,14 @@ pub trait ScanWorkers {
     type Shared<'p>: Sync;
     /// Takes the request's `inputs` once per call, before the jobs spread; binds nothing.
     fn share<'p>(&self, inputs: ScanInputs<'p>) -> Self::Shared<'p>;
-    /// Opens one worker on its thread: makes its store from the factory, binds its programs, merges its reader plan, seeds its dictionary, prepares its screens and writes the request's host tables. Returns the worker's scratch.
+    /// Opens one worker on its thread: makes its store from the factory, seeds its dictionary, clones the injected locate into it and writes the request's host tables; binds no language (each is bound on the worker's first file of it). Returns the worker's scratch.
     fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: WorkerShare) -> ScanScratch<'s, Self::Store>;
 }
 
 impl<'p, S: Tables> ScanScratch<'p, S> {
     /// Ends the worker on the thread that opened it and gives the pool's share back.
     pub fn close(self);
-    /// The worker's dictionary, so lint can decode answer words; the store is never lent.
+    /// The worker's dictionary, so project's `receive` reads the words of its blocks (answers carry their own `AnswerWords`); the store is never lent.
     pub fn symbols(&self) -> &Dictionary;
     /// The worker's counters build 139 printed per worker.
     pub fn open_counters(&self) -> OpenCounters;
@@ -94,10 +96,18 @@ impl<S: Tables> FileAnswers<S> {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-/// The swappable screening pass (contents screen, fill, checks screen, publish of `Answered`), so the screening can be tried in another form without touching the use case.
+/// The swappable screening pass (contents screen, fill, checks screen, publish of `Answered`), so the screening can be tried in another form without touching the use case. Swappable inside this crate: `ScreenedFile` has no public constructor and `ScanScratch` no public field, so only this crate's services (and its test fixtures) implement it.
 pub trait ScreeningPass<S: Tables>: Send + Sync {
-    /// Screens one file in the worker's scratch and returns what survived. Called once per file by `scan`.
-    fn pass(&self, file: &ScanFile<'_>, scratch: &mut ScanScratch<'_, S>) -> ScreenedFile;
+    /// Screens one file with the language's `lend` of it, in the worker's scratch, and returns what survived. Called once per file by `scan`, inside the lend (build 139's screens and fill run inside the `visit` callback, check_session.rs:1095-1286).
+    fn pass(&self, file: &ScanFile<'_>, lend: FileLend<'_, '_>, scratch: &mut ScanScratch<'_, S>) -> ScreenedFile;
+}
+
+/// What the language lends of one file for the length of its callback, so the screen and the fill read that lend.
+pub enum FileLend<'l, 'a> {
+    /// The language's numbered file (tree, facts, file words) and its per-file symbols, lent inside `NumberedReader::visit`.
+    Lent { file: &'l mut NumberedFile<'a>, symbols: &'l mut Symbols },
+    /// No language lends the file (unclaimed, or its read failed): the screen reads the scratch's empty tree, as build 139's `consume(None)`.
+    NotLent,
 }
 
 /// A file's share of the cross-file data, so project builds that data once. Implemented by project.
@@ -106,16 +116,37 @@ pub trait ProjectTables: Sync {
     fn file_tables(&self, file: FileId, notes: &Bytes, language: FileLanguage, wanted: &[Relation], words: &mut Dictionary, fills: &mut [&mut dyn TableFill]) -> Result<Vec<PartialRead>, FileRefusal>;
 }
 
-/// Where a file's cross-file contributions go, so the cross-file phase gets them during the same read. Implemented by project.
-pub trait CrossFileSink<S: Tables> {
-    /// The packed rows of one crossing of `file`, with the partial reads they depend on.
-    fn rows(&mut self, file: FileId, crossing: CrossingOutput, rows: S::Packed, partial: &[PartialRead]);
-    /// Proved: `file` has no rows for this crossing.
-    fn none(&mut self, file: FileId, crossing: CrossingOutput, partial: &[PartialRead]);
-    /// The language's project notes for `file`.
-    fn notes(&mut self, file: FileId, notes: Bytes);
-    /// A manifest's text (a package or project manifest) found in `file`.
+/// Where a file's cross-file contributions go, so the cross-file phase gets them during the same read. Implemented by project; it is also the `CarryNumbers` `Tables::pack` is handed, so a block's File and Symbol cells are numbered into the hand-over as build 139's `World::carry` numbers them.
+pub trait CrossFileSink<S: Tables>: CarryNumbers {
+    /// One packed block of `file`'s carried rows, numbered `block` within this file's hand-over; equal crossings of several cut rules share one block (build 139's `Rc<Block>`).
+    fn rows(&mut self, file: FileId, block: CarriedBlock, rows: S::Packed);
+    /// One cut rule's part of `file`, keyed by `rule` and `request`; called once per enabled cut rule, after the blocks it names (build 139's `world.frontiers[slot]` and the slot's answer).
+    fn frontier(&mut self, file: FileId, rule: RuleOrdinal, request: RequestPlace, part: CutFrontier<'_>);
+    /// The project notes `language` wrote for `file`; called when `ScanFile.project` is `Wanted` and a language claims the file, even when no rule runs on it.
+    fn notes(&mut self, file: FileId, language: LanguageNumber, notes: Bytes);
+    /// `file`'s text, when `ScanFile.project` names it a manifest and it was read.
     fn manifest(&mut self, file: FileId, text: ManifestText);
+}
+
+/// A carried block's number within one file's hand-over.
+pub struct CarriedBlock(pub u32);
+/// What one input of a cut rule reads in one file.
+pub enum CarriedInput {
+    /// The packed block sent with that number.
+    Block(CarriedBlock),
+    /// No row: the input is absent for this file (build 139's shared empty block).
+    Empty,
+}
+/// One cut rule's part of one file.
+pub enum CutFrontier<'a> {
+    /// The rule ran: one input per crossing of its cut, in order, with the partial reads its answer depends on.
+    Rows { inputs: &'a [CarriedInput], partial: &'a [PartialRead] },
+    /// Proved to give no row in this file (the screen excluded it, or every input was empty), with its partial reads.
+    Empty { partial: &'a [PartialRead] },
+    /// Not run: the rule needs accepted syntax and the file's was rejected.
+    SyntaxRejected,
+    /// The rule could not run in this file.
+    Refused(&'a FileRefusal),
 }
 
 /// Each request's host tables as cells, so `open` writes them into the worker's store. Implemented by lint.
@@ -128,8 +159,8 @@ pub trait HostTables: Sync {
 
 /// A relation read only in part, carried with every answer that depends on it, so nothing partial passes as whole.
 pub struct PartialRead {
-    /// The relation read in part.
-    pub relation: Relation,
+    /// The relation read in part: a catalog relation or a named (declared) one.
+    pub relation: PartialRelation,
     /// Why it was read in part.
     pub cause: PartialCause,
     /// What is missing from it.
@@ -137,6 +168,13 @@ pub struct PartialRead {
 }
 /// The reason text of a partial read.
 pub struct PartialCause(pub Box<str>);
+/// Which relation a partial read is of, so lint words each as build 139 does.
+pub enum PartialRelation {
+    /// A catalog relation; lint words it `<relation> is read only in part in <path>: <cause>` (build 139's `unknown_message`).
+    Catalog(Relation),
+    /// A named relation whose rows the language gave in part; lint gives its cause as it is (build 139's `named_partials`, check_session.rs:1514-1523).
+    Named(RelationName),
+}
 /// What the screening pass hands back for one file; opaque.
 pub struct ScreenedFile { /* private */ }
 ```
@@ -152,12 +190,12 @@ pub trait ScanEnv: Send + Sync {
     type ScreeningPass: ScreeningPass<<Self::Stores as StoreFactory>::Store>;
     /// The operators' run over the worker's store.
     type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
-    /// Programs' binder, called once per worker per language at `open`.
+    /// Programs' binder, called once per worker per language, on the worker's first file of it.
     type Bind: Bind;
-    /// Screen's preparer, called once per worker per language at `open`.
+    /// Screen's preparer, called once per worker per language, on the worker's first file of it.
     type PrepareScreens: PrepareScreensUseCase;
-    /// Tree's locate, for the places of rows found while the tree is lent.
-    type Locate: Locate;
+    /// Tree's locate, for the places of rows found while the tree is lent; `open` clones one into each scratch, since its calls take `&mut self`.
+    type Locate: Locate + Clone + Send + Sync;
     /// The measuring kit (`InstrumentsOff` in default and gate builds).
     type Instruments: Instruments;
 }
@@ -210,23 +248,38 @@ pub struct ScanFile<'f> {
     pub read: Result<&'f FileVersion, &'f CorpusError>,
     /// The rules enabled for this file.
     pub rules: EnabledRules<'f>,
-    /// How the language names things in this file.
+    /// Whether the request named the file's language or it was detected from the path (build 139's `reader.explicit`).
     pub naming: LanguageNaming,
-    /// The repository view, called only by a language that reads the repository.
+    /// The repository view (inbound/lint implements `FileProject`, privately), called only by a language that reads the repository.
     pub observe: &'f dyn FileProject,
     /// The file's share of the cross-file data, called only for project relations.
     pub project_tables: &'f dyn ProjectTables,
+    /// Whether the cross-file phase wants this file's notes and manifest (build 139's project slots of the file, not yet given).
+    pub project: ProjectNotes,
+}
+
+/// Whether a file's project notes and manifest go to `CrossFileSink`.
+pub enum ProjectNotes {
+    /// Ask the language for the notes and send them, and the manifest when `manifest` says so.
+    Wanted { manifest: ManifestRole },
+    /// Send neither; the notes are still asked when a rule reads a project relation in this file.
+    Unwanted,
+}
+/// Whether the file is a manifest the project reads (lint matches its name against the languages' manifest names).
+pub enum ManifestRole {
+    /// Its text goes to `CrossFileSink::manifest`.
+    Manifest,
+    /// It is not a manifest.
+    NotManifest,
 }
 
 /// Which language claims a file.
 pub enum FileLanguage {
-    /// A language, by its place in `ScanInputs.languages`.
+    /// A language, by its place among the linked ones (language's `LanguageNumber`; `ScanInputs.languages` is in that order).
     Claimed(LanguageNumber),
     /// No language: only path and host rules run.
     Unclaimed,
 }
-/// A language's place in `ScanInputs.languages`.
-pub struct LanguageNumber(pub u32);
 /// The rules lint enables for one file.
 pub struct EnabledRules<'f>(pub &'f [EnabledRule]);
 
@@ -260,7 +313,7 @@ pub struct RequestPlace(pub u32);
 
 /// One file's findings: one outcome per enabled rule, the file's own findings only.
 pub struct FileAnswers<S: Tables> {
-    /// The outcomes, in rule order.
+    /// The outcomes: `scan` appends one per enabled rule, outcome i answering `ScanFile.rules.0[i]` (a rule may be enabled twice under two requests); a cut rule's answer is project's, and lint reads it there.
     pub rules: Vec<RuleOutcome<S>>,
 }
 /// One rule's outcome on one file.
@@ -274,35 +327,63 @@ pub struct RuleOutcome<S: Tables> {
 pub enum RuleAnswer<S: Tables> {
     /// No rows, with the partial reads the emptiness depends on.
     Empty { partial: Vec<PartialRead> },
-    /// The store's packed answer rows, made once per rule per file, with their partial reads.
-    Rows { rows: S::Answers, partial: Vec<PartialRead> },
+    /// The store's packed answer rows, made once per rule per file, the worker's answer words their Symbol and path cells name, and their partial reads.
+    Rows { rows: S::Answers, words: AnswerWords, partial: Vec<PartialRead> },
     /// The rule could not answer in this file.
     Refused(FileRefusal),
+    /// Not run: the rule needs accepted syntax and the file's was rejected (build 139's `rejected_syntax`; lint's `SkipReason::SyntaxRejected`).
+    SyntaxRejected,
 }
+
+/// The worker's answer words (build 139's `Arc<RwLock<Words>>`, answer.rs:16-58): only the texts and paths a kept row names; shared, so cloning it is a reference-count bump.
+pub struct AnswerWords { /* private */ }
+impl AnswerWords {
+    /// Reads the words under one lock, held for a decoding loop, never per cell.
+    pub fn read(&self) -> AnswerWordsRead<'_>;
+}
+/// The answer words under their read lock.
+pub struct AnswerWordsRead<'w> { /* private */ }
+impl AnswerWordsRead<'_> {
+    /// The text a Symbol cell of an answer row names.
+    pub fn text(&self, cell: CellWord) -> AnswerWord;
+    /// The path a File cell of an answer row names.
+    pub fn path(&self, cell: CellWord) -> AnswerWord;
+}
+/// One answer word.
+pub enum AnswerWord {
+    /// The text or path.
+    Known(AnswerText),
+    /// No word under that cell (a cell typed in no row).
+    Unknown,
+}
+/// The text of one answer word.
+pub struct AnswerText(pub Arc<str>);
 
 /// One file's counts, summed by lint under build 139's names.
 pub struct ScanCounters {
-    /// Rules the screen skipped.
+    /// 1 when the language lent the file (build 139's `Clock.files`, check_session.rs:1114, printed in its counts).
+    pub files_lent: Count,
+    /// Rules skipped: by the screen, or for rejected syntax.
     pub skipped: RuleCount,
     /// Rules the screen answered.
     pub certified: RuleCount,
     /// Rules evaluated.
     pub evaluated: RuleCount,
-    /// Evaluated rules that found rows.
+    /// Answered rules (evaluated or answered by the screen) that found rows.
     pub productive: RuleCount,
-    /// Evaluated rules that found none.
+    /// Answered rules (evaluated or answered by the screen) that found none.
     pub empty: RuleCount,
     /// Rules refused.
     pub refused: RuleCount,
-    /// Operator step runs (the `ryo::node_counters` `runs` field).
+    /// Operator step runs in this file (the `ryo::node_counters` `runs` field).
     pub step_runs: StepCount,
-    /// Nodes made (the `nodes` field).
+    /// Plan nodes made for the first time in this worker during this file (build 139's `exec.made` marks, kept across a visit's files; the `nodes` field).
     pub nodes_made: StepCount,
-    /// Distinct (rule, file) pairs.
+    /// (rule, file) pairs the checks screen judged (build 139's `exact_inputs[0]`, printed as `distinct_pairs`).
     pub distinct_pairs: Count,
-    /// Literal positions.
+    /// Literal positions the checks screen scanned.
     pub literal_positions: Count,
-    /// Project visits.
+    /// Project relations read in this file's own visit, from its own notes.
     pub visit_projects: Count,
 }
 /// One worker's counters.
@@ -338,10 +419,16 @@ pub enum FileRefusal {
     Provider { relation: Relation, fault: ProviderFault },
     /// A relation could not be read.
     Relation { relation: RelationName, cause: PartialCause },
+    /// The rule could not be bound for the file's language (programs' `BoundPrograms::reads` refusal).
+    Unbound(BindingRefusal),
+    /// The store refused a table: a fill's `filled`, a carried block's `pack` or a typed answer (build 139's `fill_into`, `World::carry` and `typed` errors).
+    Table(TableError),
 }
+/// A binding refusal's sentence: programs' `RuleRefusal` rendered once per worker by its `Display`, byte for byte.
+pub struct BindingRefusal(pub Box<str>);
 /// How a provider broke its contract.
 pub enum ProviderFault {
-    /// The file was not visited.
+    /// A File cell named a file other than the one visited.
     FileNotVisited,
     /// A node of another file was handed in.
     NodeOfAnotherFile,
@@ -360,8 +447,8 @@ object, so the hot path makes no indirect call. The exact listing is api.txt.
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-EXECUTE-1 | `scan` MUST read the file once and return all its findings in one value, with no callback per found row; what the cross-file phase needs MUST go to `CrossFileSink` during the same read. | test `scan_crosses_the_language_once_per_file` |
-| REQ-EXECUTE-2 | Set-up MUST happen once per worker in `open` (bind the worker's programs, merge its reader plan, seed its dictionary, make the request's host tables), never per file; `scan` binds nothing and `open` compiles nothing. | test `scan_binds_nothing_after_open` |
-| REQ-EXECUTE-3 | Each fact MUST be filled at most once per file, and only if a rule or the screen reads it. | test `one_fill_serves_the_screen_and_the_steps_whichever_reads_first` |
+| REQ-EXECUTE-2 | Set-up MUST happen at most once per worker: `open` seeds the dictionary and makes the request's host tables; a language (or the unclaimed set) MUST be bound, its reader plan merged and its screens prepared once per worker, on the worker's first file of it, never again; nothing compiles. | test `a_language_is_bound_once_per_worker_on_its_first_file` |
+| REQ-EXECUTE-3 | Each fact MUST be filled whole, at most once per file, and only if a rule or the screen reads it. | test `one_fill_serves_the_screen_and_the_steps_whichever_reads_first` |
 | REQ-EXECUTE-4 | Memory MUST stay on its worker: `open` makes the store on the worker's thread from the injected factory, `close` ends it there, and no call hands a store in or out; callers write only through writers execute lends. | test `close_returns_the_pool_on_the_worker`; check-di.py |
 | REQ-EXECUTE-5 | Nothing MUST be optional: every input is always handed; a part a file does not need is simply not called. | listing check "nothing is optional" |
 | REQ-EXECUTE-6 | The crate MUST touch nothing outside: no disk read, no cross-file state, no kept cache, no thread. | Tastemaker `io-at-boundary` |
@@ -380,9 +467,15 @@ Feature: workers
     Given the shared inputs and a worker share
     When lint calls open on the worker's thread
     Then the worker's store is made from the injected factory
-    And its programs are bound once per language and once for unclaimed files
-    And its screens are prepared for each language
     And each request's host tables are written into its store through HostTables::fill
+    And no language is bound and no screen is prepared
+
+  Scenario: a language is bound on the worker's first file of it
+    Given an open scratch and three files of one language and one unclaimed file
+    When scan runs on each
+    Then that language is bound, its plan merged and its screens prepared once, at its first file
+    And the unclaimed set is bound once, at the unclaimed file
+    And a language no file of the worker reads is never bound
 
   Scenario: close ends the store on the worker
     Given an open scratch
@@ -398,27 +491,79 @@ Feature: scan one file
     And FileAnswers holds one outcome per enabled rule
     And ScanCounters counts skipped, certified, evaluated, productive, empty and refused rules
 
-  Scenario: scan binds nothing
-    Given an open scratch
-    When scan runs on any number of files
-    Then no bind, merge or screen preparation call is made
+  Scenario: a rule that cannot be bound is refused in every file of its language
+    Given a rule whose BoundPrograms::reads answers a RuleRefusal for the file's language
+    When scan runs
+    Then that rule's outcome is RuleAnswer::Refused(FileRefusal::Unbound) with the refusal's sentence byte for byte
+    And the other rules answer normally
+
+  Scenario: a rule that needs accepted syntax on rejected syntax
+    Given a rule with SyntaxGate::AcceptedOnly and a file whose syntax was rejected
+    When scan runs
+    Then that rule's outcome is RuleAnswer::SyntaxRejected and it is counted as skipped
+    And a cut rule of that kind sends CrossFileSink::frontier with CutFrontier::SyntaxRejected
+    And a rule with SyntaxGate::AnySyntax runs
 
   Scenario: a relation is filled once
     Given a relation both the screen and a step read
     When scan runs
-    Then the relation is filled once, by whichever reads first
+    Then the relation is filled whole once, by whichever reads first
     And a relation no one reads is never filled
 
   Scenario: what crosses is packed and sent
-    Given a rule step whose rows the plan's cut sends across files
+    Given two cut rules whose crossings are equal in a file
     When scan runs
-    Then the rows are packed by execute and handed to CrossFileSink::rows once per distinct CrossingOutput
-    And a crossing proved empty is reported with CrossFileSink::none
+    Then the rows are packed once by execute and handed to CrossFileSink::rows as one CarriedBlock
+    And each rule sends CrossFileSink::frontier with CutFrontier::Rows naming that block for that input
+    And a cut rule the screen excludes sends CutFrontier::Empty
 
   Scenario: a file that cannot be read
     Given a ScanFile whose read is a CorpusError
     When scan runs
-    Then no rule reads the missing bytes and the error is answered, never a disk read
+    Then the file is scanned as host-only, never a disk read
+    And each rule's answer carries a PartialRead for each relation it reads but the host's own, with the read's cause
+    And the cause is the host's text for Missing and Unreadable (build 139's ReadFailed.reason, check_session.rs:768, :834)
+    And for Unstable "`<path>` changed while it was read" and for TooLarge "`<path>` is <size> bytes, more than the four-byte offsets of the engine can name" (build 139's corpus errors, core/outbound/corpus/errors.rs:15, :21)
+
+  Scenario: a named relation read in part
+    Given a language that gives a named relation's rows in part, with a reason
+    When scan runs
+    Then each rule reading it carries a PartialRead with PartialRelation::Named and that reason as its cause
+
+  Scenario: a store refusal
+    Given a fill whose filled answers a TableError
+    When scan runs
+    Then every enabled rule of the file answers RuleAnswer::Refused(FileRefusal::Table), or IncompleteFill for a fill on first use
+
+  Scenario: the walk fails or delivers no file
+    Given a language whose visit fails, or calls back other than once
+    When scan runs
+    Then scan returns ScanError::Walk or ScanError::NotDelivered and lint answers every enabled rule with it
+
+  Scenario: a provider breaks its contract
+    Given a named relation whose File cell names another file
+    When scan runs
+    Then the rules reading it answer FileRefusal::Provider with ProviderFault::FileNotVisited
+
+  Scenario: rows kept per rule
+    Given two rows of one rule with the same subject and key
+    When the rule's RowKeeping is OnePerKey the answer keeps one, and when it is EveryRow it keeps both
+
+  Scenario: an unclaimed file
+    Given a file no language claims
+    When scan runs
+    Then no lend is asked, the screening pass gets FileLend::NotLent and only path and host rules run
+
+  Scenario: an answered rule is published, not evaluated
+    Given a rule the checks screen answers with located nodes and no partial read
+    When scan runs
+    Then its rows are published and counted certified, and Run::run is not called for it
+
+  Scenario: notes and manifest go up when wanted
+    Given a claimed file whose ScanFile.project is Wanted with ManifestRole::Manifest
+    When scan runs, even with no rule enabled
+    Then CrossFileSink::notes gets the writing language and its notes, and CrossFileSink::manifest the file's text
+    And with ProjectNotes::Unwanted neither is called
 
   Scenario: a project relation is refused
     Given ProjectTables::file_tables answers a FileRefusal
@@ -431,17 +576,17 @@ Feature: scan one file
 | Gain it carries (perf-gains.tsv row) | Where it lives | What in the contract it depends on |
 |---|---|---|
 | 6: three drivers joined (loss; admission half) | nothing here admits or re-shapes a request | `open` takes `Programs` already admitted; `scan` takes `EnabledRules` |
-| 7: file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent, once per distinct `CrossingOutput` | `CrossFileSink::{rows, none}` keyed by `CrossingOutput` |
+| 7: file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; equal crossings of one file share one packed block | `CrossFileSink::rows` per `CarriedBlock`, `CrossFileSink::frontier` per cut rule |
 | 8: pack lowered once per request (888 -> 586 M instructions), at risk | nothing lowers in `open` or `scan` | `scan` takes rule ordinals into one prepared set |
 | 9: keep switch and parse cache removed (19.00 -> 16.61 s; 1,748 -> 1,479 MiB) | a file's tree, words and bytes are borrowed for one `scan` | no keep flag, no cache in any signature |
-| 12: fill on first use | scanning/file_inputs | operators' `PlanInputs::facts`, screen's `ScreenFile`, language's `FactSource::fill` |
-| 13: one frozen prepared set (parked), at risk | not this crate's item; `open` binds once per worker (M8) | `ScanWorkers::{share, open}`, the seam for a later frozen set |
-| 18: typed packed answers (peak 1,845 -> 1,510 MiB; answer rows 329 -> 58 MB) | scanning/service: `Tables::answers` once per rule per file (M1) | `RuleAnswer::Rows { rows: S::Answers }` |
-| 20: one shared plan per reader (64.06 -> 52.95 CPU-s) | `open` merges the worker's reader plan once (M8) | `BoundPrograms::plan` |
+| 12: fill on first use (whole) | scanning/file_inputs | operators' `PlanInputs::fill`, screen's `ScreenFile`, language's `FactSource::fill` |
+| 13: one frozen prepared set (parked), at risk | not this crate's item; a language is bound once per worker, on its first file (M8) | `ScanWorkers::{share, open}`, the seam for a later frozen set |
+| 18: typed packed answers (peak 1,845 -> 1,510 MiB; answer rows 329 -> 58 MB) | answer_words: each typed row written once through `write_answers(&prepared, rows)`, each typed row written once (table decision 13, store decision 9) (M1) | `RuleAnswer::Rows { rows: S::Answers }` |
+| 20: one shared plan per reader (64.06 -> 52.95 CPU-s) | the worker's reader plan is merged once per language, on its first file (M8) | `BoundPrograms::plan` |
 | 22: columns and indexes once per file version (-5.6 s) | file_relations/: one frame per file serves every rule | `scan` once per file version |
 | 24: one provider call per file (dagster 13.18 -> 12.33 s) | `scan` lends the file once; screen, fill and every rule read that lend | `ScanFile`, the language's numbered lend |
 | 37: pools for columns and tables (-14 to -17%) | `open` makes the worker's store, `close` ends it on that worker | `ScanEnv::Stores`, `ScanScratch::close` |
-| 38: empty-run propagation (Django 16.28 -> 14.34 s) | inside `Run::run`; `PlanInputs::facts` answers `Demand::Exists` without filling | `ScanEnv::Run` |
+| 38: empty-run propagation (Django 16.28 -> 14.34 s) | inside `Run::run`: a stop leaf fills its relation through `PlanInputs::fill`, the relation's one whole fill of the file, and finds no row (operators decision 11; build 139's `fill_len` inside the fill) | `ScanEnv::Run` |
 | 39: native reads as columns (16.29 -> 13.93 CPU-s) | every read static: store type fixed by the factory | `ScanEnv::Run: Run<Store>`, `ScanWorkers::Store` |
 | 41: known-empty before the step (26.49 -> 18.14 s) | in `run`; `scan` adds no per-step crossing | `ScanEnv::Run` |
 | 49: requirement cache per prepared program | in screen's prepared screens; `scan` only reads it | `ScanEnv::PrepareScreens` |
@@ -451,12 +596,12 @@ Feature: scan one file
 | Mechanism it must not change | Why |
 |---|---|
 | M1: answers are the store's packed answer rows | row 18 is these rows |
-| M8: `open` binds the worker's programs and merges its reader plan once per worker | build 139's visit set-up; row 20 |
+| M8: a worker binds a language and merges its reader plan once, on its first file of it | build 139 binds only for a reader that has files; row 20 |
 | M12: one seeded dictionary per worker | ids shared by screen, fill and rules |
-| M14: screens prepared once per worker | build 139's per-worker screens |
+| M14: screens prepared once per worker and language | build 139's per-worker screens |
 | M15: the screen runs twice (`contents`, `checks`) with the fill between | build 139's order |
 | M16: the screen reads a store-table copy | build 139 copies once for the screen |
-| M18: build 139's per-file phase clocks, read by the run-counters adapter at execute's points | the per-phase comparison with build 139; never a clock in this crate |
+| M18 (superseded): build 139's per-file phase clocks are read only by the run-counters adapter at execute's points | the per-phase comparison with build 139; never a clock in this crate |
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
@@ -477,7 +622,7 @@ Feature: scan one file
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `ScanUseCaseImpl::<E: ScanEnv>::new` | `E::ScreeningPass: ScreeningPass<Store>`, `E::Run: Run<Store>`, `E::Stores: StoreFactory`, `E::Bind: Bind`, `E::PrepareScreens: PrepareScreensUseCase`, `E::Locate: Locate`, `E::Instruments: Instruments` | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`); handed to inbound/lint |
+| `ScanUseCaseImpl::<E: ScanEnv>::new` | `E::ScreeningPass: ScreeningPass<Store>`, `E::Run: Run<Store>`, `E::Stores: StoreFactory`, `E::Bind: Bind`, `E::PrepareScreens: PrepareScreensUseCase`, `E::Locate: Locate + Clone`, `E::Instruments: Instruments` | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`); handed to inbound/lint |
 | `ScreeningPassService::new` | `Sc: ScreenUseCase`, `I: Instruments` | the same edges |
 
 | Never builds or reaches for itself | Handed in instead |
@@ -489,12 +634,10 @@ Feature: scan one file
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| `bench-hooks` feature and `cpu-time` (`thread_cpu`, `ScanClocks`) | the kit passed in; the run-counters adapter reads build 139's phases at execute's points |
-| `VEC_STEP_TIME` print | dropped; the `execute.rule.evaluate` point |
-| a screen pass-mode argument | screen's two methods: `contents` before the fill, `checks` after it |
+| clocks always taken (`thread_cpu` from `cpu-time`, a dependency in every build) | the kit passed in; the run-counters adapter reads build 139's phases at execute's points |
+| the `VEC_STEP_TIME` environment read and print (`check_session.rs:1653`) | dropped; the `execute.rule.evaluate` point |
 | `ryo::node_counters` emitted unconditionally | lint's report adapter; execute returns `ScanCounters::{step_runs, nodes_made}` |
-| `TM_CORPUS_INVENTORIES`, `TM_CORPUS_PROJECTS` | left behind with replay.rs (inbound/lint, edges/cli) |
-| build 139's keep switch and parse cache | gone: no keep flag and no cache in any signature |
+| `TM_CORPUS_INVENTORIES`, `TM_CORPUS_PROJECTS` environment reads | left behind with replay.rs (inbound/lint, edges/cli) |
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -506,10 +649,10 @@ Feature: scan one file
 | `execute.carry.gather` (per carried step) | `ScanUseCaseImpl` | yes |
 | `execute.close` | `ScanUseCaseImpl`, once per worker | no |
 
-No engine code reads a clock. Build 139's clock keys (`ScanClocks`: `read_parse`, `screen`, `evaluate`, `bound_proofs`)
+No engine code reads a clock. Build 139's clock keys (`Clock`'s `read_parse`, `screen`, `evaluate`, `bound_proofs`)
 are filled only by the injected run-counters adapter at this crate's points: default and gate builds compose
-`InstrumentsOff`, so they print 0 there; ryo-profile and the metered images carry real readings. `ScanClocks` is not on
-the listing.
+`InstrumentsOff`, so they print 0 there; ryo-profile and the metered images carry real readings. No clock type is on the
+listing.
 
 Places with deliberately no point: locating one row (per row), decoding a filled node cell (per cell), the file's line
 count (per element), and the five unit services (`ScanningService`, `CarryingService`, `CrossingOriginsService`,
@@ -521,19 +664,26 @@ type `ExecutePoint` and its `From<ExecutePoint> for PointName` are private.
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
 | 1 | Does execute ask the language for the file, or take a file already opened? | execute asks: `ScanFile` carries identity and bytes; `scan` lends the file through the language's numbered lend | Accepted | "one file" stays in one crate |
-| 2 | Is there binding when a worker opens? | yes: `open` binds the worker's programs and merges its reader plan once per worker, as build 139 (M8); programs owns the binding code; a frozen set every worker reads is a later perf iteration | Accepted | move build 139's mechanism unchanged |
+| 2 | When does a worker bind? | per worker and language, on the worker's first file of it (and the unclaimed set on its first unclaimed file): bind, merge the reader plan, prepare the screens (M8, M14); programs owns the binding code; a frozen set every worker reads is a later perf iteration | Made | build 139 binds only for a reader that has files (check_session.rs:897-906); binding every language at `open` was an unmeasured cost |
 | 3 | Who gives a file its share of the cross-file data? | project, through `ProjectTables` | Accepted | one crate builds that data once |
 | 4 | The screen and the steps both fill a file's facts | two ports, one cache behind them, with a test that a relation is filled at most once per file | Accepted | one fill per relation per file |
 | 5 | What form do findings take on the worker? | the store's packed answer rows (`RuleAnswer::Rows { rows: S::Answers }`, made once per rule per file), as build 139 (M1); measured at the gate: row 18 on dagster, peak and retained answer bytes no worse than build 139 (58,324,039 bytes) | Made | row 18 rests on these rows |
 | 6 | May same-layer crates import each other when acyclic? | yes: execute calls screen; project reads execute's output | Accepted | the graph stays acyclic |
-| 7 | Main's per-step counting interface | dropped; per-file counts kept in `ScanCounters` | Accepted | nothing reads the per-step part |
+| 7 | Main's per-step counting interface | dropped; per-file counts kept in `ScanCounters`; main's two observer tests are not restated | Accepted | nothing reads the per-step part |
 | 8 | How many memory pools per worker? | one, lent back and forth between running a rule and filling facts; owned by operators' `FileBuffers` | Accepted | two pools would split the memory budget |
 | 9 | Generic ports against `use-case-ports`' `Arc<dyn ..Port>` | generic ports, one environment `ScanUseCaseImpl<E: ScanEnv>` with the store factory in it | Settled | a `dyn` per cell read costs about +0.7% on dagster (table spike); row 39 rests on static reads |
 | 10 | Build 133's work-allowance warning | not brought back; a later feature | Accepted | no code exists on main or build 139 |
 | 11 | Three build 133 contracts with no fate | the per-file scan is `scan`, the text ids are the run dictionary's, the plan codec is dropped | Accepted | each has one home |
-| 12 | Build 133's scan and load scenarios | restate the 17 whose behaviour exists; 7 stay at build 133 | Accepted | only behaviour that exists is tested |
+| 12 | Build 133's scan and load scenarios | restate the 15 whose behaviour exists; 9 stay at build 133 (the two keyed-fill scenarios among them: fills are whole) | Accepted | only behaviour that exists is tested |
 | 13 | How host text is numbered | `open` lends lint's `HostTables::fill` the worker's dictionary mutably, beside a store writer | Accepted | as build 139 |
 | 14 | May a port execute calls be lent the worker's dictionary and a store writer? | yes: `HostTables::fill` and `ProjectTables::file_tables`, within one call, never kept (PATTERN.md section 7) | Accepted | as build 139 writes into the worker's run |
+| 15 | The hand-over key between execute and project | blocks numbered by `CarriedBlock` within one file's hand-over (`rows`); each cut rule's part keyed by file, `RuleOrdinal` and `RequestPlace`, naming one `CarriedInput` per crossing of its cut in order (`frontier`); `CrossingOutput` stays private | Made | build 139 keys frontiers per slot and shares blocks by `Rc` (frontier.rs:182, :186); `CrossingOutput` is one worker's and one language's number |
+| 16 | How a binding refusal reaches lint | `FileRefusal::Unbound(BindingRefusal)`, the `RuleRefusal`'s sentence rendered once per worker | Made | build 139 answers every file of the binding with its sentence; `RuleRefusal` is not `Clone` |
+| 17 | How the screening pass reaches the language's lend | `ScreeningPass::pass` takes `FileLend` as an argument, inside the lend | Made | build 139 screens and fills inside the `visit` callback; the scratch outlives the lend |
+| 18 | Who says a file's project notes and manifest are wanted | lint, per file: `ScanFile.project: ProjectNotes` | Made | build 139 decides per file from its project slots and the manifest names (check_session.rs:1075-1092) |
+| 19 | How workers share the one injected `Locate` | `ScanEnv::Locate: Locate + Clone + Send + Sync`; `open` clones it into each scratch | Made | `Locate` takes `&mut self` and keeps one file's line starts |
+| 20 | Who types answer rows and holds their words | execute: `typed`, `Layout` and the answer words (build 139's answer.rs:1-58, :268-340) move here; each `RuleAnswer::Rows` carries the worker's `AnswerWords`; the store packs cells, lint decodes through `AnswerWords::read` | Made | store decision 9: `typed` reads the run's paths and texts, which are this crate's |
+| 21 | How a named relation's partial read is carried | `PartialRead.relation: PartialRelation { Catalog(Relation), Named(RelationName) }` | Made | build 139 adds a named relation's raw reason to the rule's unknowns (check_session.rs:1514-1523), a catalog relation's through `unknown_message` |
 
 ## 11. Open items and not checked
 

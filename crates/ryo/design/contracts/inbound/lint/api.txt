@@ -231,7 +231,8 @@ pub enum ryo_lint::MemoryBudget::Machine
 # ryo_table::{TableRead, ColumnRead}                                          domain/table: lint reads each file's `S::Answers` in place,
 #                                                                             one cursor per column and `at` per cell, as build 139's `Row::decode`
 # ryo_symbols::Lookup                                                         domain/symbols: private use, decoding Symbol cells through the
-#                                                                             answer words the store's `S::Answers` carries (mechanisms.md M2)
+#                                                                             answer words execute keeps beside each `S::Answers` (M2; store
+#                                                                             decision 9: answer.rs:107-198, :232-260 decode here)
 # ryo_relations::{HostedRelation, HostRelationName, HostColumnName, HostKind}  domain/relations: the host names live there, not in the SDK
 # ryo_operators::RuleOrdinal                                                  domain/operators: private use, the request-and-rule to ordinal map
 # ryo_ryoql::{RyoQlQuery, RefusedQuery, ObservationName}                      domain/ryoql

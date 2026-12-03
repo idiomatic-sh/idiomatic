@@ -952,10 +952,11 @@ CROSSED: per request
 
 ## 11. Not checked
 
-- Needs other sheets (the adversarial review, "Needs other sheets"). **operators:** `OperatorCall::inputs` and a
-  renumbering of a call's input steps. Without them, the plan's hash-consing, reach, cut and kind check (today
-  `finish_plans::service::{inputs, extend_inputs}` and `SharedSteps::append`'s match over every variant) need a sixth
-  operator list; this blocks building. Also a bound form of `Compare`, so a word's regex is compiled once.
+- Needs other sheets (the adversarial review, "Needs other sheets"). **operators:** `OperatorCatalog::inputs`
+  (operators decision 16) gives a call's input steps, so the plan's hash-consing, reach, cut and kind check (today
+  `finish_plans::service::{inputs, extend_inputs}` and `SharedSteps::append`'s match over every variant) need no sixth
+  operator list; build 139 has no renumbering of a call's steps in operators. Also a bound form of `Compare`, so a
+  word's regex is compiled once.
   **programs:** call `lower(LowerRequest)` once with every pack; call `logical` in the continuation form; read
   `RuleCut::{FileLocal, ProjectOnly, Split}` and `PlannedRule.slice`; take `DeclaredShape` and `ObservationProducer`
   for its `DeclaredRelation` and `Producer`; map `PlanError` to `RuleRefusal`; intern the cut's keys at load; take

@@ -190,7 +190,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | main CORE/adapters.rs | corpus/adapters.rs | restored-main | two `pub(super) mod` lines: ignore, memory |
    | tip CORE/adapters/ignore.rs, ignore/constants.rs, ignore/fixtures.rs, ignore/fixtures/** | same names | path-only (4) | constants gain `separator()`; listed.rs expects no stat of listed paths |
    | tip CORE/adapters/ignore/adapter.rs | same | rewritten | `CorpusIgnoreAdapter`: parallel `ignore` walk kept (`build_parallel`, :106); `listed` (:159) goes: a listed inventory makes no syscall (row 51); `read`: one `fstat`, one byte past the size (:293), stamp checked only for `Stamped` (decision 15.5; the :285/:296 pair goes), `Missing` on NotFound with the host's text; `observe_entry` memoised per path in a Mutexed map; `observed` lists the disk lookups; a `#[cfg(test)]` instance-owned disk-call counter field |
-   | tip executor check_session.rs:707-725 | ignore/adapter.rs | rewritten | the disk part of `versions` (`std::fs::read` :744, stat and identity :782-789) becomes `read` and `Stamp`'s identity; the slot grouping stays with application/execute |
+   | tip executor check_session.rs:707-725 | ignore/adapter.rs | rewritten | the disk part of `versions` (`std::fs::read` :744, stat and identity :782-789) becomes `read` and `Stamp`'s identity; the slot grouping is inbound/lint's |
    | tip executor check_session/project.rs:284-289,300-337,583-628 | ignore/adapter.rs | rewritten | `Authority::Disk`, `observe`, `Environment`'s memo, `physical`, `observed` become `observe_entry`/`observed`; `Authority::Given` is the memory adapter |
    | main VALUES/service.rs; main VALUES/constants.rs | ignore/adapter.rs; ignore/constants.rs | signature (2) | `with_separator`, `input_path`, `separator()` private |
    | tip CORE/adapters/ignore/types.rs | same | signature | the private `Stamp` gives way to the public one; `BytesRead`, `Stability` kept; plus the two `From` impls |
@@ -216,9 +216,9 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
    | tip VALUES.rs, files/constants.rs, service.rs, service_test.rs, types.rs (5) | built from main's copy |
 
    Also staying out (moved by other work orders): executor `Source::seen`/`is_absent` (absence comes from the read),
-   `impl FileProject for Environment` (application/execute, decision 15.1), `host_columns::executable`
+   `impl FileProject for Environment` (inbound/lint, privately), `host_columns::executable`
       (`Stamp.executable`),
-   the slot grouping of `versions` (execute), the SDK's `CallCache` and `PathFilter` (inbound/lint).
+   the slot grouping of `versions` (inbound/lint), the SDK's `CallCache` and `PathFilter` (inbound/lint).
 
 3. MATCH THE INTERFACE (api.txt, 66 public lines: 13 USE CASES, 47 PORTS, 6 FACTORIES)
 
@@ -243,7 +243,7 @@ Bar cells the read path answers for (gate-outcome.md:171-222; build 139 = nf139 
 
    Never built or reached for inside the crate: a thread pool (no rayon; the `ignore` walk runs its own threads as on
    build 139); a content hash or key (decision 15.3); a clock or allocator counter; a measuring adapter; another crate's
-   service; the `FileProject` bridge (execute's: language may not import corpus); the path-glob selection memo (lint's);
+   service; the `FileProject` bridge (lint's: language may not import corpus); the path-glob selection memo (lint's);
    a global or static (the disk-call counter is an instance field, `stateless-adapters`).
 
    No flags. The only feature is the test-only `fixtures` (listed in `test-only-features`, spec.md section 9). No

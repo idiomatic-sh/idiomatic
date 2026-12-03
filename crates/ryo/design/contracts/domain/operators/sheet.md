@@ -10,8 +10,8 @@ There is no describe method and no description type (`OperatorCatalog::describe`
 `FieldDescription`, `FieldName`, `FieldRequirement`, `OptionLine`, `Example` and each item's `describe` are not built);
 `operators`, `shape`, `name`, `word` and `find` stay. Sections below that name them are the record of the code. There is
 no step ledger (`Profile`): the measuring kit's points replace it. `StepNumber` is defined here, `TextId` is symbols';
-`FileBuffers` keeps its internals behind `run`; `fill` is split from `facts`; every input is made before its kernel;
-input shapes are declared to `prepare`. Public `Option`s are replaced by named cases (5d): `find -> OperatorLookup`,
+`FileBuffers` keeps its internals behind `run`; `fill` is split from `facts`; a kernel pulls each producer when it
+reads it (M7); input shapes are declared to `prepare`. Public `Option`s are replaced by named cases (5d): `find -> OperatorLookup`,
 `RunPhase::AfterLastFile(AdmittedSubjects)`, `subject_scope -> SubjectScope`, `node_kind -> OperatorName`. The accessors
 other sheets need are listed (`PreparedProgram::call`/`inputs` for the screen, `refused`/`rule_demands` for programs,
 `subject_scope` and `PlanInputs::phase` for the cross-file frame, `FileBuffers::counts`); `ParameterName` is defined
@@ -109,7 +109,7 @@ pub struct PlanNodeId(pub u32);  @f4ae3bd802:crates/ryo/crates/operators/src/dom
     Materialized(&'b Table),  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types.rs:110
 /// The program plan writes, nodes and emits; restored as `LogicalProgram`, which `prepare` reads.
 pub struct LogicalProgram<'p> {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/logical_program/value.rs:18
-/// Main's prepared plan; renamed `PreparedProgram` (decision 3) and built complete in `prepare`.
+/// Main's prepared plan; renamed `PreparedProgram` (decision 3) and built in `prepare`.
 pub struct PhysicalPlan {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/physical_plan/value.rs:16
 /// Main's per-file buffers with a table pool; becomes `FileBuffers<S>`, opened from the injected store factory.
 pub struct FileBuffers {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/types/file_buffers/value.rs:31
@@ -147,7 +147,7 @@ TextRowDriver, TableRowOutput, WordOutput, PlanUseCase, RunUseCase, MatchingPort
 ```text
 /// Main's test-only kernel list; replaced by `OperatorsItem`'s kernel.
 pub(crate) trait KernelsItem {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/interface.rs:6
-/// Main's plan-time rewrites; kept crate-private at `prepare/collections/rewrites/` (decision 7).
+/// Main's plan-time rewrites; not built in this build (decision 17), placed at `prepare/collections/rewrites/` later.
 pub(crate) trait RewritesItem {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/interface.rs:7
 /// Main's room accounting for kept tables; the pool is the store's now.
 pub(crate) trait KeptRoom {  @f4ae3bd802:crates/ryo/crates/operators/src/domain/kept_room/types.rs:14
@@ -448,7 +448,7 @@ contracts".
 
 ## 5. The drafted public interface
 
-The listing is `api.txt` beside this sheet: 396 public lines (320 USE CASES, 45 PORTS, 31 FACTORIES)
+The listing is `api.txt` beside this sheet: 403 public lines (327 USE CASES, 45 PORTS, 31 FACTORIES)
 and the `# NO LONGER PUBLIC` section. Counts: main 168 `pub` item lines; tip about 450 in the executor plus 189 in
 values (method in api.txt); draft 249 listing lines, of which about 40 are traits, use-case methods, structs or enums a
 caller names and the rest are variants, fields and argument types (review section C: about 115 of them are the
@@ -482,18 +482,15 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   once per request, and `PreparedProgram` is `Send + Sync`. The answer caches of bound tests (`Bound::answer` pages)
   are mutable, so they live in `FileBuffers` (per worker), keyed by the plan's test number.
 - `run` keeps main's five arguments and main's meaning: make `node`'s rows for the open file, pulling only what
-  it reads. Pulling happens BETWEEN kernels, not inside one: `run` makes a node's producers depth first before the
-  node's kernel starts, the gate input first and the `Gate` re-checked after each, so a gate that is empty still
-  answers before any set-up (the 263,799 selects that answer nothing stop there). The tip pulls inside kernels
-  (`self.eval`, `Exec::probe` :1785, `Exec::lazy` :1957) because its tables are `Rc`; here `FileBuffers<S>` owns the
-  store and the tables; under the first table listing `TablePort::read(&'t self, ..)` borrowed the store, and a lent
-  fact's reader borrows `&inputs` while `fill` needs `&mut inputs`, so a kernel holding a reader could not make a
-  producer or fill a relation. (The table listing's revision makes a reader borrow only the table and the
-  table a shared handle, which would allow node pulls inside a kernel again; relation fills still cannot.) One rule
-  as build 139 does it (M7): `run` evaluates as `Exec::eval`: a kernel pulls a producer it reads (`self.eval`,
-  `Exec::lazy`), and the keyed antijoin probes the right side by the left's distinct keys (`Exec::probe`). A relation
-  input is filled (`PlanInputs::fill`, once per relation per file) the first time a kernel reads it, which is why
-  `inputs` is `&mut`. `S` is fixed at compile time; `PlanInputs` and `Resources` are
+  it reads. It pulls as build 139 does (M7, decision 11): `RunService` is build 139's driver (`Exec`), and a kernel
+  pulls each producer it reads, when it reads it, through its `KernelRun` (crate-private calls on the driver: make
+  whole as `eval`, answer as `res` with a view lent unmade, rows by key as `probe` and keyed.rs, a closure's adjacency
+  as `lazy`, a known-empty ask, a relation's fill as `load_fact`). Per node the order is `make_`'s
+  (finish.rs:1723-1761): made already, the population share, a view, a seeded or constant node, `Stops`, the frame's
+  one gate input (made whole: no row ends the node before its kernel, one step run counted), then the kernel. A reader
+  borrows only its table and a table is a shared handle, so a kernel may hold a reader and pull another node; a
+  relation is filled through `PlanInputs::fill` (once per relation per file) the first time a kernel, a view or a stop
+  leaf reads it, which is why `inputs` is `&mut`. `S` is fixed at compile time; `PlanInputs` and `Resources` are
   `impl` (generics), never `dyn`; neither use case is object-safe, and every holder is generic.
 - What `run` returns: nothing but a fault. The rows are in `FileBuffers` and read with `rows(node) ->
   NodeRows<'_, S>`: `Materialized` is the store's reader (`S::Reader<'b>`), `Empty` is a node that answered nothing
@@ -501,9 +498,10 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   Rows stay until `ended()` (the tip's `File::memo`). `run` is `run(&self, &PreparedProgram, PlanNodeId,
   &mut FileBuffers<S>, &mut impl PlanInputs<S>, &mut impl Resources)` on `Run<S>`; the store ends with the buffers;
   `ended()` is public (execute ends each file). `store()` is `pub(crate)`: the fill's implementer writes through the
-  buffers' `prepare`/`write`, and the owner reads, packs and releases through `read`, `answers`, `pack`,
+  buffers' `prepare`/`write`, and the owner reads, packs and releases through `read`, `write_answers`, `pack`,
   `population`, `release`.
-- Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today).
+- Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today), and
+  a kernel's pulls on the driver inside it.
   No kernel, cell or row crosses.
 
 ### 5c. One definition per operator: the collection behind the two calls (crate-internal)
@@ -530,24 +528,27 @@ pub(crate) trait OperatorsItem {                                       @new
     fn prepare<C: Compare>(arguments: &Self::Arguments, inputs: &[&Shape], compare: &C, symbols: &mut impl Intern) -> Result<Self::Prepared, OperatorFault>;   // (describe dropped with inbound/describe)
     /// What `prepare` hands the kernel, shared by every worker (build 139's per-operator preps).
     type Prepared: Send + Sync;           // today select_preps / union_preps / antijoin_preps / band shapes
-    /// Computes the output table from the made inputs; called once per step per file through `Kernels`.
-    fn kernel<D: Run<S>, S: Tables, P: PlanInputs<S>, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, D, S, P, R>) -> Result<(), OperatorFault>;   //
+    /// Computes the output table, pulling each input it reads through `run` when it reads it (M7); called once per
+    /// node the driver runs a kernel for, through `Kernels`, with the kernel set's kit for the in-kernel points.
+    fn kernel<N: Kernels<S>, T: Stops<S>, M: Instruments, S: Tables, P: PlanInputs<S>, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, RunService<N, T, M>, S, P, R>, kit: &impl Instruments) -> Result<(), OperatorFault>;   //
+    /// The rows whose column holds one of `keys`, for select, antijoin and union only (keyed.rs): the keyed read.
+    fn keyed<N: Kernels<S>, T: Stops<S>, M: Instruments, S: Tables, P: PlanInputs<S>, R: Resources>(prepared: &Self::Prepared, run: &mut KernelRun<'_, RunService<N, T, M>, S, P, R>, keys: ProbeKeys<'_>) -> Result<KeyedAnswer<S>, OperatorFault>;   //
 }
 ```
 
-(ADV) `KernelRun` holds the node's made inputs (readers obtained once for the run), `&I`, `&mut R`, the output writer
-and the store's prepared shape of the node (`S::Prepared`). It is generic over all three: `PlanInputs` has a generic
-associated type and cannot be `dyn`, and a `dyn` reader would cost about +0.7% on dagster (spike, planted bug). The
-table spike's lesson binds every kernel: no `TableRead::cell` inside a row loop or a sort comparator (a column cursor,
-spike D1, `TableRead::column`, once per run; `column_into` is gone, so no kernel copies a column out of the store; dedup
-is the store's `distinct`), no reader built per cell (F8), no shape copied per output table (D2: `Tables::prepare` per
-node, once per worker, kept in `FileBuffers`; `write(&S::Prepared, RowCount)`). The table listing took D1, D2 and F8 in
-its own adversarial revision. and the directory holds the kernel's file(s) and its `cases.rs`. `plan` calls `shape`,
-`needs`, `gate`, `summary`, `prepare` once per node; `run` calls `kernel`. One `match` on `OperatorCall`
-(macro-generated from the collection) replaces `Exec::step`, `Exec::schema`, `visit_slots`, `parameters`, `frame::Op`
-and `Builder::step`'s arms. The functions are a second collection, `FunctionsItem { const NAME: Function; const KIND:
-FunctionKind (MakesText | Tests); fn apply(&[&[u8]], &mut Vec<u8>) -> FunctionAnswer }` (binding a test's written right
-side is `Compare::bind`), one directory each under `src/compare/collections/functions/`.
+(ADV) `KernelRun` holds the program, the node, the buffers, `&mut P`, `&mut R` and the driver (`RunService<K, T, I>`),
+whose calls the kernel makes to pull an input when it reads it; a reader is made once per input read. It is generic over
+all three: `PlanInputs` has a generic associated type and cannot be `dyn`, and a `dyn` reader would cost about +0.7% on
+dagster (spike, planted bug). The table spike's lesson binds every kernel: no `TableRead::cell` inside a row loop or a
+sort comparator (a column cursor, spike D1, `TableRead::column`, once per run; `column_into` is gone, so no kernel
+copies a column out of the store; dedup is the store's `distinct`), no reader built per cell (F8), no shape copied per
+output table (D2: `Tables::prepare` per node, once per worker, kept in `FileBuffers`; `write(&S::Prepared, RowCount)`).
+The table listing took D1, D2 and F8 in its own adversarial revision. and the directory holds the kernel's file(s) and
+its `cases.rs`. `plan` calls `shape`, `needs`, `gate`, `summary`, `prepare` once per node; `run` calls `kernel`. One
+`match` on `OperatorCall` (macro-generated from the collection) replaces `Exec::step`, `Exec::schema`, `visit_slots`,
+`parameters`, `frame::Op` and `Builder::step`'s arms. The functions are a second collection, `FunctionsItem { const
+NAME: Function; const KIND: FunctionKind (MakesText | Tests); fn apply(&[&[u8]], &mut Vec<u8>) -> FunctionAnswer }`
+(binding a test's written right side is `Compare::bind`), one directory each under `src/compare/collections/functions/`.
 
 ### 5d. What changed in the types, line by line
 
@@ -584,8 +585,8 @@ side is `Compare::bind`), one directory each under `src/compare/collections/func
   (decision 5).
 - `Expression` is the tip's `PlanExpression` moved; `FunctionCall.function: Function` replaces `FunctionName(Box<str>)`.
   `Function` is one closed list of 14 (main's 6 text makers + main's 8 flag-making `Test` variants = the tip's 14
-  names). The per-row `call(run, name: &str, ..)` and the late "unimplemented functions" refusal disappear: an
-  unknown function is a `plan` error in the `plan` crate, before any file.
+  names). The per-row `call(run, name: &str, ..)` and the late "unimplemented functions" refusal disappear: no
+  `LogicalProgram` can name a function outside the 14; a text maker bound as a test is refused `WrongTest`.
 - `PlanInputs`: `type Rows<'a>: TableRead` (the implementor's reader for lent facts, carried inputs and host
   rows), `type Tree: TreeRead`; `fill(&mut self, relation, &Demand, &mut Dictionary)` (row 12's fill on first use,
   called by `run` at most once per relation per file with the plan's demand) and `facts(&self, relation)` (main's read
@@ -630,8 +631,9 @@ side is `Compare::bind`), one directory each under `src/compare/collections/func
 - `FileBuffers<S>` owns the worker's store (opened by `open` from the injected factory); main already kept a table pool
   there (`pool: KeptPool<Table>`, `file_buffers/value.rs:45`). It is opaque (review section C: "one worker's
   internals"): public are `open`, `rows(node)` (the emitted node's rows, which execute reads), `ended()` (the file is
-  done), `seed`, `counts`, and the calls that do the store's work for their owner (`prepare`, `write`, `write_filled`,
-  `read`, `answers`, `pack`, `population`, `release`); `store()` is `pub(crate)`. Main's `fed`, `used`, `unread`,
+  done), `seed`, `counts`, and the calls that do the store's work for their owner (`prepare`, `write`, `write_retained`,
+  `write_filled`, `filled`, `read`, `write_answers`, `pack`, `population`, `release`; `filled`, `pack` and `population`
+  answer `Result<_, TableError>`, the caller's to answer); `store()` is `pub(crate)`. Main's `fed`, `used`, `unread`,
   `release`, `retain`, `empty_as`, `count_nodes`, `take_counters` and the five counter types (`NodeCounters`,
   `NodeWork`, `CountedNode`, `Makings`, `NodeFed`) become crate-internal. Nodes stay until `ended()`, as the tip's
   `File::memo`: the plan alone cannot say a node's last reader in a file, because which rules run is the screen's
@@ -670,12 +672,11 @@ no nu-hex folders. A domain crate is only concepts (`PATTERN.md`): `prepare/`, `
 
 ### 5s. System review
 
-- **Inputs made before the kernel (fix 3) against rows 16, 20, 30, 32, 36, 41.** No measured gain is lost. Row 36
-  is itself "keyed path deleted: every step made whole" (django 13.02 -> 11.98); the driving-keys figure (5.58 M ->
-  0.96 M, c400195ba, CPU neutral) is the choice of the smaller side as driver INSIDE an equijoin kernel whose two
-  inputs are already made; the 263,799 selects that answer nothing stop at the gate, which `run` makes first and
-  re-checks after each producer; views are read in place, never made whole (row 30); filters and equijoins are bound
-  at `plan` (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source.
+- **In-kernel pulls (M7) against rows 16, 20, 30, 32, 36, 41.** No measured gain is lost: the driver and the kernels
+  move as build 139 has them. Row 36 is "keyed path deleted: every step made whole", except the narrow keyed read that
+  came back (keyed.rs), kept; the selects that answer nothing stop at `Stops` or the frame's gate input, as `make_`
+  orders them; views are read in place, never made whole unless a reader asks (row 30); filters and equijoins are
+  bound at prepare (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source.
 - **Accessors.** `PreparedProgram::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
   (programs V4/V5); `subject_scope` and the admitted subjects (row 23's subject restriction, plan's
   `Crossing.subject`); `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`), whose
@@ -684,7 +685,7 @@ no nu-hex folders. A domain crate is only concepts (`PATTERN.md`): `prepare/`, `
   inherent calls). Execute B1 is met through the
   buffers' store calls.
 - **`ParameterName`** is defined here once (`ryo_operators::ParameterName`); programs' copy goes.
-- **Rename.** `PlanInputs::Rows<'a>` is `PlanInputs::Input<'a>` (shared vocabulary B2).
+- **Readers.** `PlanInputs::Input<'a>` is gone (decision 8): the inputs answer table handles and `run` makes the readers.
 - Not taken: project P4 (`Reuse`, a seeded node result): the tip's `exec.run_memo[i] = Some(table)` (session.rs:217) has
   no measured row of its own; recorded open in DECISIONS.md.
 
@@ -722,15 +723,12 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │   ├── logical_program.rs  # module file: its `mod` lines
 │   ├── logical_program/{value.rs, # value_test.rs}      LogicalProgram: new, node, input, emit, hold, nodes
 │   ├── prepared_program.rs  # module file: its `mod` lines
-│   ├── prepared_program/{value.rs, # value_test.rs}     PreparedProgram: call, inputs, gate, shape, summary, demands,
-│   │                                                  rule_demands, refused, subject_scope, node_count, node_kind, empty_when
-│   ├── collections.rs  # module file: its `mod` lines
-│   ├── collections/rewrites.rs  # module file: its `mod` lines
-│   └── collections/rewrites/{interface.rs, # <rewrite>.rs, <rewrite>/{item.rs, item_test.rs}}   RewritesItem (crate-private)
+│   └── prepared_program/{value.rs, # value_test.rs}     PreparedProgram: call, inputs, gate, shape, summary, demands,
+│                                                      rule_demands, refused, subject_scope, node_count, node_kind, empty_when
 ├── run.rs  # module file: its `mod` lines
 ├── run/  # the `run` folder
 │   ├── interface.rs              # Run; its handles PlanInputs, Resources
-│   ├── service.rs                # RunService<K, T, I>, impl Run (the pull between kernels; each node's stop asked of the injected `Stops<S>`, its kernel of the injected `Kernels<S>`)
+│   ├── service.rs                # RunService<K, T, I>, impl Run (build 139's driver, M7; each node's stop asked of the injected `Stops<S>`, its kernel of the injected `Kernels<S>`)
 │   ├── service_test.rs  # the concept's service tests
 │   ├── types.rs                  # NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, WithheldInput,
 │   │                             RenderOutcome, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes,
@@ -832,8 +830,8 @@ Applied from the domain pattern and `PATTERN.md`; the listing's changed lines sa
   any rule this pass applies; the concept spec's `error-name` on `errors.rs` does not reach a `types.rs` enum.
 - **Collections.** `OperatorsItem` at `operator_catalog/collections/operators/` (34 items), `FunctionsItem` at
   `compare/collections/functions/` (14), both crate-private. `RewritesItem` (main's plan-time rewrites;
-  the domain pattern does not place it) goes to `prepare/collections/rewrites/`, the concept that runs it: my
-  placement, flagged for review.
+  the domain pattern does not place it) goes to `prepare/collections/rewrites/`, the concept that runs it, when it is
+  built; it is not built in this build (decision 17).
 - **Generic, never `dyn`.** Every holder takes the four interfaces as type parameters (execute's `R: Run`, programs' `O:
   Prepare`, plan's `O: OperatorCatalog`, `C: Compare`); `static-domain-interfaces` refuses a `dyn` of any of them. The
   one `dyn` of a catalog today, describe's `Box<dyn ryo_operators::CatalogUseCase>`, is now a generic `C:
@@ -936,7 +934,7 @@ warnings`) pass over this crate's listing. Build 139's mechanisms are moved, not
 |---|---|---|
 | the 2 plan scenarios | main `plan/acceptance.feature:6, 12` | carried as they are |
 | the 2 run scenarios | main `run/acceptance.feature:6, 12` | restated: their inputs build row tables (`fixtures.rs:124 TableInputs`) |
-| 171 run case rows (27 files) | main `inbound/use_cases/run/use_case_test*` | restated generic over `S: Tables` against a test store; the rows' meaning is unchanged, their literals name `Table { kinds, cells, count }` |
+| 171 run case rows (27 files) | main `inbound/use_cases/run/use_case_test*` | restated generic over `S: Tables` against a test store, their literals naming `Table { kinds, cells, count }`; the rows of main's push pipeline (streaming, feeds, `kept_room`, 8 files) are restated over the whole run, without their chunk and cell-bound rows, and the counter rows keep counts only (tests.tsv) |
 | 70 comparison rows (7 files) | main `comparing/collections/comparisons/*` | carried into `functions/<name>/cases.rs`; `Datum` becomes `TextBytes` |
 | 136 physical-plan rows (48 files) | main `physical_plan/{collections, types, service_test}` | restated where the kernel survives as an operator's kernel; the rest (lowering kinds, rewrites the tip does not have) dropped with the reason per file, never silently |
 | ~164 other domain rows (one file per module) | main `domain/*/service_test.rs` | carried with their module into the operator's directory |
@@ -1009,15 +1007,15 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | 30 | live | equijoin bound at plan load; joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `prepare` at `plan`; joins read `PlanInputs` readers in place |
 | 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
 | 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
-| 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | `run` makes a node whole once per file and keeps it until `ended()`; no keyed or demand-driven evaluation crosses `run` or `fill` (`Demand::Key` is a plan constant; `fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) |
+| 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | `run` makes a node whole once per file and keeps it until `ended()`, except a step its one consumer reads by key; no demand-driven fill crosses `fill` (`fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) |
 | 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; no clock in the crate: per-operator CPU, calls and rows at `operators.kernel.<word>` through the injected kit, `InstrumentsOff` (every tool Off) in product, so no system call per step in a product build |
 | 43 | live | two select kernels (17.30 -> 16.73 s, little) | `select_kernel.rs` | `Prepared` per node at `plan` |
-| 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | `Gate` computed in `plan`, checked by `run` before any set-up; flat per-node data in `PreparedProgram` (built complete, no `OnceLock`) |
+| 41 | live (crate column: execute, programs) | known-empty before the step bracket; per-node data flat at plan load (26.49 -> 18.14) | `known.rs`, `frame.rs`, `finish.rs:1735-1751` | the frame (operator code, the one gate input) and `empty_when` made at first ask and kept per worker (decision 12); `Stops` (step 5) and the gate input (step 6) answer before the kernel; flat per-node data in the worker's buffers |
 | 12 | live (language, execute) | fill on first use (not measured) | `Provider::fill` | `PlanInputs::fill(relation, &Demand, &mut FileBuffers<S>)` is a pull: called by `run` the first time a kernel reads the relation in the file, told what is wanted, then read through `facts(relation)` |
-| 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | the merge is plan's `Lower::logical`, per worker at execute's `open` (M9); `OperatorCall::inputs` and the renumbering of a call's input steps stay, since `SharedSteps::append` and the split depend on them; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
+| 20 | live (plan, execute) | one shared plan; step results reused per file version (64.064 -> 52.952) | `check_session/shared.rs`, `File::memo` | the merge is plan's `Lower::logical`, per worker at execute's `open` (M9); a call's input steps are `OperatorCatalog::inputs` (build 139's `finish_plans::inputs`, decision 16), which `SharedSteps::append` and the split read; constant nodes kept across files in `FileBuffers` (the tip's `Exec::run_memo`) |
 | 25 | live (programs, store) | bound from the typed plan, no JSON plan; provider columns lent (django start-up 166.1 -> 77.6 ms) | `plan_load.rs` `from_typed` | `plan` takes the typed `LogicalProgram` in process (no codec in any signature); filled columns read in place through `PlanInputs::facts` handles |
 | 37 | live (store, sdk, cli) | pools for columns, tables, per-file buffers; allocator in the binary (-14 to -17%) | `finish.rs:155-275` pools | the store is opened in `FileBuffers` from the injected factory and its tables are released on that worker (`ended()`); the allocator is the binary's. A first-draft `write(&Shape)` from `PreparedProgram::shape` per output table copied names and kinds each time (spike A: +1.2 B, 755,324 writes on dagster); the kernels write from each node's `S::Prepared`, made once per worker and kept in `FileBuffers`, with the room they expect (`write(&Prepared, RowCount)`, the table listing's revision) |
-| 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `Gate` per node, propagated by `run` over the plan per file, the gate input made first and re-checked after each input; a node known empty is not entered and makes no table (`NodeRows::Empty`, the tip's shared `empty_rc`) |
+| 38 | live (execute, screen) | empty-run propagation (django 16.28 -> 14.34) | `known.rs`, `frame.rs` | `empty_when` per node, made at its first ask and kept per worker (decision 12), asked by `Stops` per file (known.rs, emptyprop.rs); a node known empty is not entered and makes no table (`NodeRows::Empty`, the tip's shared `empty_rc`) |
 | 47 | lost | old engine stages: release after last reader, per-file guards | - | room: release after the last reader needs the file's enabled rules, which `run` is not told (main's `used`/`unread`); the draft releases at `ended()` as the tip does; the `Gate` per file is kept |
 
 (ADV) **The table spike's lesson, applied.** Through this interface the measured costs sit in three places, each now
@@ -1056,23 +1054,23 @@ branch inside it.
 
 | # | Early exit (code at the tip) | Entries fastapi / dagster | Δ saved fastapi (20.33 G) | Δ saved dagster (160.2 G) | Draft keeps it? |
 |---|---|---|---|---|---|
-| 1 | Semijoin: a kept row's band scan stops at its first partner, and an empty kept side ends the step before the probed side is made (`band.rs:100-147`, `ProbeMark::Probed`; `VEC_NO_SEMI`) | `semi` 89,605 / 612,053; `band_rows` 470,855 / 4,647,071 | **-47 M (-0.23%)** | **-282 M (-0.18%)** | Yes. `SelectArguments` is the tip's whole `SelectStep`, so `probe`/`count` come with it (tag made explicit). The kept-side-first order is the `Gate` order. The probe of an unmade probed side by the kept keys is the keyed read (row 3), which the draft drops |
+| 1 | Semijoin: a kept row's band scan stops at its first partner, and an empty kept side ends the step before the probed side is made (`band.rs:100-147`, `ProbeMark::Probed`; `VEC_NO_SEMI`) | `semi` 89,605 / 612,053; `band_rows` 470,855 / 4,647,071 | **-47 M (-0.23%)** | **-282 M (-0.18%)** | Yes. `SelectArguments` is the tip's whole `SelectStep`, so `probe`/`count` come with it (tag made explicit). The kept-side-first order and the probe of an unmade probed side by the kept keys (the keyed read, row 3) move with the select kernel (M7) |
 | 2 | Axis marked `exists`: a start keeps only its first admitted relative; an empty domain ends the step (`walk.rs:26, :90, :109, :118`; `ExistsMark`; `VEC_NO_AXISWALK`, which also turns off the top-down walk) | `walk_axis` 96,072 / 743,083 | -28 M (-0.14%) | +69 M (+0.04%) | **No, before this change.** `OperatorCall::Axis(AxisArguments)` carried the tip's `AxisArguments { from, relation, direction, domain }`, but the mark sits beside it in `AxisStep` (finish_plans/types.rs:386), so it was dropped. **Changed:** `AxisArguments` gains `exists: ExistsMark`, which is now listed (api.txt, `[changed: FACT 29 Nov]`), as the plan sheet 5d already said |
-| 3 | Keyed sub-select: a step with one consumer is not made whole but read by its consumer's keys (`keyed.rs`, `Exec::probe` `finish.rs:1785-1812`, `select_keyed`; `VEC_NO_KEYED_READ`) | `probe` 80,029 / 574,743; `select_keyed` 23,571 / 200,889; `keyed_size` 2.51 M / 17.6 M | **-239 M (-1.17%)** | +352 M (+0.22%) | No: inputs are made before the kernel (5b). Measured as no loss: it costs more than it saves on fastapi and is near the noise on dagster. No change |
-| 4 | Keyed join: a join's deferred source is read by the driver's keys, and its size 0 ends the join (`select_kernel.rs:524-547, :609-617, :660-678`; `VEC_NO_KEYED_JOIN`) | in `ksel_run_` 5.94 M / 54.7 M | **-279 M (-1.37%)** | **-1,032 M (-0.64%)** | No (as 3). Dropping it is a gain on both. No change |
-| 5 | Empty view entry: a select whose view entry (after its kind tests) is empty ends before any other source is read (`ksel_zero`, `select_kernel.rs:469-494, :593`; `VEC_ESEL_NO_ZERO`) | inlined (no entry count) | -47 M (-0.23%) | -390 M (-0.24%) | Partly: the in-kernel check stays, but a non-view source is made first. Measured as no loss. No change |
+| 3 | Keyed sub-select: a step with one consumer is not made whole but read by its consumer's keys (`keyed.rs`, `Exec::probe` `finish.rs:1785-1812`, `select_keyed`; `VEC_NO_KEYED_READ`) | `probe` 80,029 / 574,743; `select_keyed` 23,571 / 200,889; `keyed_size` 2.51 M / 17.6 M | **-239 M (-1.17%)** | +352 M (+0.22%) | Yes: the keyed read moves as it is (keyed.rs into the driver, `KernelRun`'s `keyed`, M7). Measured as no loss either way on build 139 (a cost on fastapi, near the noise on dagster); dropping it is a later perf iteration, not this build |
+| 4 | Keyed join: a join's deferred source is read by the driver's keys, and its size 0 ends the join (`select_kernel.rs:524-547, :609-617, :660-678`; `VEC_NO_KEYED_JOIN`) | in `ksel_run_` 5.94 M / 54.7 M | **-279 M (-1.37%)** | **-1,032 M (-0.64%)** | Yes, as 3: the join's keyed source read and its size check move with the select kernel (M7). Dropping it measured as a gain on both; that is a later perf iteration, measured on its own |
+| 5 | Empty view entry: a select whose view entry (after its kind tests) is empty ends before any other source is read (`ksel_zero`, `select_kernel.rs:469-494, :593`; `VEC_ESEL_NO_ZERO`) | inlined (no entry count) | -47 M (-0.23%) | -390 M (-0.24%) | Yes: `ksel_zero` moves with the select kernel, and a view source is lent unmade (step 3 of `run`), so no other source is made first |
 | 6 | Fill known empty: a relation whose supplier counts 0 rows in the file is never filled (`fill_len.rs:24-30`; `VEC_NO_FILL_LEN`) | `fill_or_empty` 12,960 / 64,821 | -15 M (-0.07%) | not run | Yes: inside the implementer of `PlanInputs::fill` (execute / the language). Also a leaf of row 7 (`EmptyLeaf::NoRows`) |
-| 7 | **The file-decided gate:** a step is known empty from the open file alone, propagated through its unmade inputs: kinds absent, a per-file (path) test failing, emptyprop's no-row and literal leaves (`known.rs:66-140`, `emptyprop.rs`, `filter_order.rs:43-58`, the in-kernel `file_fails` at `select_kernel.rs:455, :587`; `VEC_NO_KNOWN`, `VEC_NO_EMPTYPROP`, `VEC_NO_FILECONST`) | steps skipped (`skipped`) 92,709 / 561,222; `static_empty_` 1.87 M / 13.56 M; `file_fails` 531,185 / 3,640,055 | **+189 M (+0.93%)** known; **+195 M (+0.96%)** emptyprop; **+139 M (+0.68%)** file tests | **+4,670 M (+2.91%)** known; **+2,342 M (+1.46%)** emptyprop; **+1,295 M (+0.81%)** file tests | **No, before this change.** `Gate` is only "which inputs must have a row", so a step whose leaf is empty was found empty only after its inputs were made, or a relation filled and a kernel entered. **Changed:** `PreparedProgram::empty_when(node) -> &EmptyWhen` (crate-private; `Any`/`All`/`Leaf`/`Never`), built at `prepare` by propagating through the gate graph. `EmptyLeaf` is `KindsAbsent(KindSet)` (read from `PlanInputs::tree().kinds_present()`), `FileTestFails(FileTest)`, `NoRows(RelationInput)` or `LiteralAbsent { input, column, literal }`. `run` checks it before the gate, once per node per file, kept in `FileBuffers`. `RunPhase::File` carries the file's `CellWord` so a path test can be decided (no `Option`; `AfterLastFile` decides none, as the tip). All tagged `[changed: FACT 29 Nov]` |
-| 8 | Sources made in order, and an empty one ends a select; an antijoin's empty left ends it before the right is made (`select_kernel.rs:628-660`, `finish.rs:2580-2590`, `antijoin_kernel.rs:69-86`) | inside 7's counts | not separable (no switch; it is `Exec::make_`'s frame gate) | not separable | Yes: `run` makes the gate input first and re-checks the `Gate` after each producer (5b) |
-| 9 | A closure read through its adjacency by keys, never made whole (`Exec::lazy` `finish.rs:1957`, `band.rs:165-176`) | `lazy` 22,205 / 126,291 | no switch | no switch | Yes, as made form = adjacency (5b), keyed lookups inside the reader's kernel over a made input |
+| 7 | **The file-decided gate:** a step is known empty from the open file alone, propagated through its unmade inputs: kinds absent, a per-file (path) test failing, emptyprop's no-row and literal leaves (`known.rs:66-140`, `emptyprop.rs`, `filter_order.rs:43-58`, the in-kernel `file_fails` at `select_kernel.rs:455, :587`; `VEC_NO_KNOWN`, `VEC_NO_EMPTYPROP`, `VEC_NO_FILECONST`) | steps skipped (`skipped`) 92,709 / 561,222; `static_empty_` 1.87 M / 13.56 M; `file_fails` 531,185 / 3,640,055 | **+189 M (+0.93%)** known; **+195 M (+0.96%)** emptyprop; **+139 M (+0.68%)** file tests | **+4,670 M (+2.91%)** known; **+2,342 M (+1.46%)** emptyprop; **+1,295 M (+0.81%)** file tests | **No, before this change.** `Gate` is only "which inputs must have a row", so a step whose leaf is empty was found empty only after its inputs were made, or a relation filled and a kernel entered. **Changed:** `FileBuffers::empty_when(plan, node) -> &EmptyWhen` (crate-private; `Any`/`All`/`Leaf`/`Never`), made at the node's first ask from known.rs's need records and kept per worker (decision 12). `EmptyLeaf` is `KindsAbsent(KindSet)` (read from `PlanInputs::tree().kinds_present()`), `FileTestFails(FileTest)`, `NoRows(RelationInput)` or `LiteralAbsent { input, column, literal }`. `run` checks it before the gate, once per node per file, kept in `FileBuffers`. `RunPhase::File` carries the file's `CellWord` so a path test can be decided (no `Option`; `AfterLastFile` decides none, as the tip). All tagged `[changed: FACT 29 Nov]` |
+| 8 | Sources made in order, and an empty one ends a select; an antijoin's empty left ends it before the right is made (`select_kernel.rs:628-660`, `finish.rs:2580-2590`, `antijoin_kernel.rs:69-86`) | inside 7's counts | not separable (no switch; it is `Exec::make_`'s frame gate) | not separable | Yes: the frame's one gate input is made first (step 6 of `run`; the antijoin's left), and the select kernel makes its sources in its own order, pulling each when it reads it |
+| 9 | A closure read through its adjacency by keys, never made whole (`Exec::lazy` `finish.rs:1957`, `band.rs:165-176`) | `lazy` 22,205 / 126,291 | no switch | no switch | Yes: `KernelRun`'s `adjacency` (the tip's `lazy`), made once per file; a reader probes the closure by keys through it, never made whole |
 
 **What it says.**
 
 1. The early stops *inside* a kernel do not pay on build 139. Turning off the semijoin, the axis walk, the empty view
-   entry or the fill count costs nothing, and some arms are cheaper without them. The keyed reads and keyed joins, which
-   the draft drops by making inputs before the kernel, cost 1.2-1.4% on fastapi and 0.6% on dagster (joins), or sit
-   within the noise (reads, dagster). The 263,799 selects that answer nothing are answered by row 7, not by an in-kernel
-   stop.
+   entry or the fill count costs nothing, and some arms are cheaper without them. The keyed reads and keyed joins
+   cost 1.2-1.4% on fastapi and 0.6% on dagster (joins), or sit within the noise (reads, dagster). All move as they
+   are (M7, decision 11); dropping any of them is a later perf iteration. The 263,799 selects that answer nothing are
+   answered by row 7, not by an in-kernel stop.
 2. What pays is the **file-decided gate** (row 7): 2.9% of dagster's instructions and 0.9% of fastapi's for the whole
    of it, 1.5% / 1.0% for emptyprop's leaves alone, 0.8% / 0.7% for the path tests alone. The draft's `Gate` did not
    keep it. It now does, through `empty_when`.
@@ -1112,13 +1110,13 @@ CROSSED: per step
   `LogicalProgram`).
 - No layout word in a signature: no `Table`, `Value`, `ColumnsView`, `Vec<Vec<u64>>`, `&[Value]`, `Rc<Table>`;
   readers are associated types of the table contract.
-- Crossing: `plan` per request; `run` per step asked per file (per emitted node; producers are made inside,
-  before each kernel); `PlanInputs::fill` at most once per relation per file; `facts`, `rows` and every reader once per
-  input per kernel run, never per row or cell; `Resources::render` per set; `symbols()` per kernel run (hot interning
-  stays per row inside the kernel, as on the tip; the call is static dispatch).
+- Crossing: `plan` per request; `run` per step asked per file (per emitted node; a kernel pulls each producer inside it,
+  when it reads it); `PlanInputs::fill` at most once per relation per file; `facts`, `rows` and every reader once per
+  input read, never per row or cell; `Resources::render` once per row with one request (decision 15); `symbols()` per
+  kernel run (hot interning stays per row inside the kernel, as on the tip; the call is static dispatch).
 - Generics, not `dyn`: `S: Tables`, `impl PlanInputs`, `impl Resources`, `impl Intern`, and
-  `KernelRun<'_, S, I, R>` inside; `Prepare` and `Run` are not object-safe (generic methods), and no sheet
-  holds either as `dyn`.
+  `KernelRun<'_, RunService<N, T, M>, S, P, R>` inside; `Prepare` and `Run` are not object-safe (generic methods),
+  and no sheet holds either as `dyn`.
 - Review criteria: 2 (one path: the three `VEC_OLD_*` paths and the text switch go), 3 (kernels private, sealed by
   visibility, `compile_fail` carried), 4 (seam tests by the two calls), 6 (one list of operators, one of functions), 11
   (no per-row crossing), 19 (the draft adds `Compare`, `OperatorCatalog::shape` and five `PreparedProgram` reads; each
@@ -1149,19 +1147,20 @@ CROSSED: per step
 4. **The fault, and `derived`.** Example: `Derived(ryo_derived::domain::fault::types::DerivedFault)` and
    `Pattern(ryo_matching::..::MatchingError)` (`contract/types.rs:69, 76`); the tip refuses with
    `Refusal::Other(String)` texts ("operator {other} not in the step set", "regex {p}: {e}"). Why: a fault that names
-   another crate drags it into every caller. What we get: `OperatorFault`, 21 variants, typed. `derived` (6 traits on
-   main: `RowCells`, `ValueTexts`, `CanonicalTexts`, `BuildUseCase`, `PrepareDerivedUseCase`, `ViewUseCase`) serves
-   ordered-match's ordering and the derived views. `derived` is a designed contract (its three use cases are held
-   by "preparation never reads rows", "a build neither acquires inputs nor retains them", "a view borrows", each a
-   doctest at main `derived/src/inbound/use_cases/{prepare_derived,build,view}/interface.rs`), so it is not dropped
-   for having few callers. Pick: fold it into the operators that use it (ordered-match, closure, cycles), not restored
-   as a crate: the three properties become `OperatorsItem::prepare` (runs in `plan`, reads no rows) and `kernel`
-   (borrows its inputs through `KernelRun`, keeps nothing past the call), with the three doctests carried on
-   `OperatorsItem`; `RowCells`, `ValueTexts`, `CanonicalTexts` are `TableRead` and `Resources::symbols()` (ledger rows
-   58-63, api.txt `# NO LONGER PUBLIC`); its two missing fault cases are added here. If you want `derived` kept as its
-   own contract instead, it sits beside operators in domain and the three operators call it.
-   Accepted (owner: accept all picks for now): the `derived` crate is folded into closure, cycles, ordered_dfs and
-   ordered_match, its three promises carried as tests; the fault gets two typed cases.
+   another crate drags it into every caller. What we get: `OperatorFault`, 22 variants, typed (`NoColumnNamed` added for
+   `Shape::column_number`). `derived` (6 traits on main: `RowCells`, `ValueTexts`, `CanonicalTexts`, `BuildUseCase`,
+   `PrepareDerivedUseCase`, `ViewUseCase`) serves ordered-match's ordering and the derived views. `derived` is a
+   designed contract (its three use cases are held by "preparation never reads rows", "a build neither acquires inputs
+   nor retains them", "a view borrows", each a doctest at main
+   `derived/src/inbound/use_cases/{prepare_derived,build,view}/interface.rs`), so it is not dropped for having few
+   callers. Pick: fold it into the operators that use it (ordered-match, closure, cycles), not restored as a crate: the
+   three properties become `OperatorsItem::prepare` (runs in `plan`, reads no rows) and `kernel` (borrows its inputs
+   through `KernelRun`, keeps nothing past the call), with the three doctests carried on `OperatorsItem`; `RowCells`,
+   `ValueTexts`, `CanonicalTexts` are `TableRead` and `Resources::symbols()` (ledger rows 58-63, api.txt `# NO LONGER
+   PUBLIC`); its two missing fault cases are added here. If you want `derived` kept as its own contract instead, it sits
+   beside operators in domain and the three operators call it. Accepted (owner: accept all picks for now): the `derived`
+   crate is folded into closure, cycles, ordered_dfs and ordered_match, its three promises carried as tests; the fault
+   gets two typed cases.
 5. **Operators do not import `relations`.** Example: main's `PlanInputs::facts(relation: Relation)` and main deciding
    "is this the tree?" from the catalog; the tip's `Native::{Tree, Child, Location, Token, Fact}` (`finish.rs:540`).
    Why: "why do operators depend on rewlations idgi". What we get: `plan` numbers relations (`RelationInput`) and says
@@ -1180,7 +1179,8 @@ CROSSED: per step
    `# NO LONGER PUBLIC` with that fate, and project's `Candidates(&[])` no-op is gone.
 7. `RewritesItem` (main's plan-time rewrites), which the domain design does not place:
    **`prepare/collections/rewrites/`**, the concept that runs them.
-   Accepted (owner: accept all picks for now): `RewritesItem` lives at `prepare/collections/rewrites/`.
+   Accepted (owner: accept all picks for now): `RewritesItem` lives at `prepare/collections/rewrites/`, when it is
+   built; this build does not build it (decision 17).
 8. **How `run` reads its inputs (dataflow.md D2).** Example: `Run::run(&self, &PreparedProgram, PlanNodeId, &mut
    FileBuffers<S>, &mut impl PlanInputs, ..)`: the file's facts are filled into the store `FileBuffers` owns, so execute
    cannot lend readers of that store while it hands `&mut FileBuffers` to `run` (probe E0499). Options: (a) the inputs
@@ -1209,12 +1209,55 @@ CROSSED: per step
    compiler keeps the store on its worker, and (b) only renames the store. Accepted (owner: "sure whatever those look
    fine"; then "that should be DI'd in"): none is let through: the worker's store enters operators only through the
    injected `StoreFactory`; `FileBuffers` owns it privately (`store` is pub(crate), reached by `run` inside the crate),
-   and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`,
+   and the callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `write_answers`, `pack`,
    `population`, `release`); no public method takes or returns the store, and check-di.py passes with nothing let
    through.
 
+11. **How `run` evaluates and what a kernel pulls through (S6).** Example: build 139's `make_` (finish.rs:1723-1761)
+   orders made, population, view, constant, `known_empty`, the frame's one gate input, then the body; its kernels call
+   `ex.eval`, `ex.res`, `ex.probe`, `ex.lazy` on the driver (antijoin_kernel.rs:129-133). The draft's pages said every
+   input is made before the kernel, which mechanisms.md M7 reverts. Made: `RunService` is build 139's driver and a
+   kernel pulls through `KernelRun`'s crate-private calls on it (make, answer, probe, keyed, adjacency, known-empty,
+   fill), in `make_`'s order; `Kernels::kernel` takes `KernelRun<'_, RunService<N, T, M>, S, P, R>`, and
+   `Stops::stopped` takes `&mut` inputs and the resources, since a leaf fills its relation (emptyprop.rs:237-247) and a
+   path test reads the path (filter_order.rs:43-58). Why: M7, with no mechanism invented.
+12. **When the graph-dependent records are made.** Example: build 139 makes the frame and consumers at the first ask
+   (`Plan::frames`, `Plan::consumers`, `OnceLock`, finish.rs:491-505), and the views, preps, keyed forms, constant
+   marks, need records and empty answers at a node's first ask into `Exec` (`views`, `select_preps`, `union_preps`,
+   `antijoin_preps`, `keyed_forms`, `constant`, `needs`, `flat`, `empties`, finish.rs:1220-1250), kept for the visit;
+   `emitted` is filled at `Exec::new` (:1300). Made: the driver makes each at the node's first ask and keeps it in the
+   worker's `FileBuffers` across files; a fault in making one is met in the file that reaches the node. Why: build
+   139's first-ask preparation moved as it is (mechanisms.md M8, REVERT); `RunService` is shared (`Run<S>: Sync`,
+   `run(&self, ..)`), so the worker's state is its buffers.
+13. **Who can write a kernel, and who answers a keyed read.** Example: `PreparedStep` and `KernelRun` have private
+   fields and no public constructor (api.txt). Made: only this crate's items are kernels; `with` swaps a set this crate
+   makes, in its tests; a keyed read runs the standard item, as build 139's `keyed` calls the select, antijoin and union
+   forms directly (keyed.rs:100-118); a step another operator prepared answers `WrongOperation`. Why: the pulls are
+   crate-private, and no outside kernel exists to serve.
+14. **The meaning of the 14 functions.** Example: build 139's `numeric_gte` and `float_text_gte` compare as f64 and read
+   a number side as text (finish.rs:4255-4271); main's numeric family orders exactly
+   (comparisons/numeric/item.rs:23). Made: each function item moves build 139's arm; main's items give the shape, and a
+   main case row on which build 139 answers otherwise is restated to build 139's answer. Why: the answers equal build
+   139's on every workload; main's exact ordering is a later change.
+15. **How render-syntax calls `Resources::render`.** Example: build 139 calls `p.render` once per row
+   (finish.rs:2359); main batches a set. Made: once per row with one request, the call keeping main's list shape. Why: a
+   batch per set is a mechanism build 139 does not have.
+16. **How plan reads a call's input steps (S7).** Example: build 139's `finish_plans::service::inputs` (values
+   finish_plans/service.rs:12-75), read by the pair summary and the type check. Made: `OperatorCatalog::inputs(&self,
+   &OperatorCall) -> StepInputs`, moved: written order, a step read twice named twice, the nine once-`Unlisted` calls by
+   field order. Why: one definition, read by plan and by prepare; build 139 has no renumbering of a call's steps here.
+17. **Main's four plan-time rewrites.** Example: main's `RewritesItem::rewrite(&self, &mut [PhysicalNode], &mut
+   Vec<KeyedIndex>)` matches `Lowering::Filter` (rewrites/keyed_select/item.rs:75); build 139 has no such pass. Made:
+   not built in this build; their 14 files stay on main. Why: build 139's equivalents are plan's existence marks and
+   the run-time keyed read, and main's rewrites read the left-behind `Lowering`.
+
 ## 11. Not checked
 
+- The driver's recursion through `KernelRun` is proved only by the stubs: no build has shown `KernelRun` lending
+  `&mut FileBuffers<S>` to a pull and getting it back while a kernel holds a reader of another table.
+- If counting rows in at `operators.kernel.<word>` does not compile away under `InstrumentsOff`, it moves to
+  `operators.run`. `RunCounts` is a run counter kept as build 139 keeps `total_runs`, not profiling code.
+- Main's comparison case rows against build 139's arms (decision 14): not run.
 - The argument structs' fields. The seven argument structs drafted from main (`CyclesArguments`, `GroupDigestArguments`,
   `RankArguments`, `SetArguments`, `WordsArguments`, `WorklistArguments`, `OrderArguments`) match build 139:
   `group-digest` takes `from`, `keys`, `distinct` and names both appended columns `digest` and `count`, and `rank` names

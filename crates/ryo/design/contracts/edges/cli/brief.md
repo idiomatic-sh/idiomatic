@@ -221,7 +221,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    |---|---|---|
    | USE CASES (the edge's entries) | 3 | `pub mod ryo_cli::resources`; `resources::command() -> clap::Command`; `resources::run<I: Instruments>(RootPath, WorkerCount, I) -> std::process::ExitCode` |
    | PORTS | 0 | none |
-   | FACTORIES (under `fixtures`) | 2 | `ryo_cli::linked() -> ryo_language::Languages`; `resources::store_directory() -> ryo_cache::CacheDirectory` |
+   | FACTORIES (under `fixtures`) | 2 | `ryo_cli::linked() -> Result<ryo_language::Languages, ryo_language::FixedNamesError>`; `resources::store_directory() -> ryo_cache::CacheDirectory` |
 
    Must NOT be public (157 lines under NO LONGER PUBLIC: 100 `pub(crate)`, 57 dropped or removed): `Edge`, `edge_at`,
    every `QueryCommand`, `*Arguments`, `command::run`, `Outcome`, `ExitStatus`, `Next`, `Remedy` and its impls,

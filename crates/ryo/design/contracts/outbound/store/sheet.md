@@ -420,8 +420,9 @@ by the table listing (the store's lines are no longer conditional):
   "`never copied per table`"
   (`/// 7: a table's column names and types, shared with its step's schema (never copied per table).`
   `@2a207464c:crates/ryo/crates/executor/src/finish.rs:142`). Line: `PreparedShape`. It also holds the fill's spare
-  columns for its shape (decision 4 (i)). Being `Rc`, it is per worker; the parked many-workers prototype (row 13)
-  would share it across workers (`Arc`, no per-cell cost): decided with row 13.
+  columns for its shape (decision 4 (i)). It holds a clone of the step's `ryo_table::Shape`, which is shared behind one
+  `Arc` (a reference count; table decision 8), so no column name or kind is copied per prepare; the spare columns keep
+  it on its worker (not Send).
 
 ### 5s. System review
 
@@ -554,7 +555,7 @@ crates/ryo/crates/outbound/idiomatic-sh-ryo-store/src/
     │   (column_pool/ is a concept of its own, below; N52)
     ├── column_pool.rs           # mod interface; mod service; #[cfg(test)] mod service_test;  the injected pool
     ├── column_pool/   # the directory of the files below it
-    │   ├── interface.rs         # pub trait ColumnPool: Clone + Send + Sync { take, give }
+    │   ├── interface.rs         # pub trait ColumnPool: Clone + Send + Sync { type Share; share, list, take, give }
     │   ├── service.rs           # pub struct ColumnPoolService (zero-sized; its state thread-local as today): the size-class pool, the column-list pool, rc and recycle (finish.rs 155-215, recycle.rs 1-21 and 76-133)
     │   └── service_test.rs      # main's 7 pool rows over the size classes
     ├── kept_room.rs             # mod interface; mod service; #[cfg(test)] mod service_test;
@@ -605,12 +606,12 @@ point type
 | Listing item | Build 139 or main source |
 |---|---|
 | `Stores<P, I>`, `StoreFactory::worker(WorkerShare)` | main's `FactsPort: Send + Sync` (`facts/interface.rs:12`) and `facts::factory::memory() -> impl FactsPort`; `FactsPort::worker(&self) -> Result<Box<dyn FactsWorker>, FactsError>` made concrete; the share is the job's active workers |
-| `Store<P, I>` and its `Drop` | main's `FactsWorker` (`facts/interface.rs:34`); the tip's thread-local `POOL`, `POOL_LIMIT` and the RAII share `PoolBudget` (finish.rs:155-184); `impl Drop for PoolBudget` restores the thread's share (main's `FactsWorker::release` / `finished`) |
-| `ColumnPool::take`, `give`; `ColumnPoolService` | the tip's `take_col` (finish.rs:155-168) and give-back under the 1/16 cap (finish.rs:192-215, recycle.rs:76-133); `recycle::give_cols`; build 139's thread-local size-class pool, moved as it is |
-| `Tables::prepare`, `PreparedShape` | the tip's `(Names, Tys)` pair, `Rc`-shared with the step's schema, "never copied per table" (finish.rs:142); holds a fill's spare columns |
+| `Store<P: ColumnPool, I>` and its share guard | main's `FactsWorker` (`facts/interface.rs:34`); the tip's thread-local `POOL`, `POOL_LIMIT` and the RAII share `PoolBudget` (finish.rs:155-184): the store holds `P::Share`, whose drop restores the thread's share (main's `FactsWorker::release` / `finished`) |
+| `ColumnPool::{share, take, give}`, `PoolColumns`; `ColumnPoolService`, `PoolShare` | the tip's `PoolBudget::for_workers` (finish.rs:170-184), `with_rows` taking a table's columns in one borrow (finish.rs:231-235, `take_col` :192-207) and `release` giving them back in one borrow under the 1/16 cap and the share (finish.rs:258-274, recycle.rs:76-100); build 139's thread-local size-class pool, moved as it is (store decision 11) |
+| `Tables::prepare`, `PreparedShape` | a clone of the step's shared `Shape`, as the tip's `(Names, Tys)` pair is `Rc`-shared with the step's schema, "never copied per table" (finish.rs:142); holds a fill's spare columns |
 | `Tables::write` | the tip's `Table::with`, `Table::with_rows(.., n)` (columns from the pool by size class with the room the caller passes; 0 = unknown, the tip's `with`) |
 | `Tables::write_retained` | the tip's `Table::retained(.., rows)`: exact room, not pooled, for the seven kinds of table build 139 makes so (finish.rs:218) |
-| `Tables::write_filled` | the file's `WordMap` for the lent column's translation (decision 8) |
+| `Tables::write_filled`, `filled`, `WorkerFiller` | the tip's `fill_into` (packet.rs:226-241): the spare taken and cleared, the language's fill, the shape check refused (`TableError`); the file's `WordMap` handed at `filled` for the lent column's translation (decision 8) |
 | `Tables::distinct` | the tip's `finish::distinct(t: Table) -> Table` and ksel_one's inline sort (select_kernel.rs:1138-1172); the same table back when no row repeats |
 | `Tables::release`, `WorkerTable::drop` | `Table::release(&mut self)` and `recycle::recycle(Rc<Table>)`; a clone that is not the last only drops its count |
 | `Tables::read`, `WorkerReader` (Copy) | the tip's `fact_view::Fact<'a> { Owned(&Table), Lent { rows, columns, kinds } }` (`fact_view::Fact::Owned(&Table)`, `Fact::Lent { .. }`) and `fact_view::Columns<'a>`, made opaque: one pointer to the table's inner (a `Copy` type cannot own a `OnceCell`, E0204); the impl repeats the trait's `where Self: 't` (E0195) |
@@ -621,8 +622,8 @@ point type
 | `TableFill::take` | the tip's `Packet::spare` per relation (packet.rs:157, :231), kept across a worker's files |
 | `Tables::pack`, `Tables::Packed`, `PackedTable` | build 139's `World::carry` (check_session/frontier.rs:304-405) into the tip's `population::Block` (`ColumnBlock<Vec<Words>>`) (M3) |
 | `Tables::renumber` | build 139's `CarriedBlock::receive` (finish/population.rs:628-640) (M4) |
-| `Tables::population` | build 139's `Population` (finish/population.rs:341-560), resolved once per reader (M5) |
-| `Tables::answers`, `Tables::Answers`, `AnswerRows` | build 139's `typed` per kept row (finish/answer.rs:293-340), `Reported.rows` and its `Row`, `Layout`, `Words` (finish/answer.rs:16-105, finish/answer/report.rs:5-41); `Row.place` from the table's two place columns; lint reads a kept row's cells in place, as `Row::decode` reads `Row.words` (finish/answer.rs:142-164) (M1) |
+| `Tables::population`, `pieces`, `reach`, `WorkerPieces` | build 139's `Population` (finish/population.rs:341-560), resolved once per reader (M5); `pieces` is `find`'s piece choice and `reach` is `can_probe` (:468-527), so the moved kernels read each piece in hand (`contains_keys`, `neighbors`, `probe`, :536-567); a whole read is `full()` (:415-428) |
+| `Tables::write_answers`, `Tables::Answers`, `AnswerRows`, `AnswerRowsWriter` | build 139's `Reported.rows` and its `Row.words` (finish/answer.rs:101-105, finish/answer/report.rs:5-9), each kept row written once as `typed` builds it (answer.rs:293-340); `typed`, `Layout` and `Words` are execute's (store decision 9) |
 | `StorePoint`, `From<StorePoint> for PointName` | new: the crate's points; no `PointName(` outside the types line |
 | `Stores::new(P, I)` | called once per run by the two edges (SDK `Linter::new`, the command line), which inject it at scan's and cross-file's `new`; the edges hand `InstrumentsOff` in the product and gate images, a real adapter in the measuring (`*_metered`) images |
 
@@ -708,7 +709,7 @@ inside the store once lint already passes the job's active `WorkerCount` (today 
 packing of
 `a28abaab18`: inside the store. **Would still cross:** `9ab067a702` (row 25) needs the language's
 fill and the programs' binding; row 22's symbol half is operators' and symbols'; row 39's word translation crosses
-store, symbols and execute: decision 8 gives the map one way in (`write_filled`), and decision 5 keeps the translation
+store, symbols and execute: decision 8 gives the map one way in (`filled`), and decision 5 keeps the translation
 here.
 
 ## 8. Benchmarks that cover it
@@ -838,9 +839,9 @@ Example: a filled column holds the file's words, and the reader translates them 
 (`cached`, fact_view.rs:133); node words drop a file part (`value as u32`, fact_view.rs:36).
 **Made:** the store keeps build 139's translation (owner: "take what we already learned and just put it into a sensible
 architecture"; mechanisms.md M13): a lent Symbol column is translated into the run's numbers once per column through the
-word cache (`fact_view.rs`; `packet.rs:376-392`; perf row 39), and the language keeps its `FileWords`. The map reaches
-the
-store through `write_filled` (decision 8), so the store imports neither `symbols` nor `scheduler`.
+word cache (`fact_view.rs`; the maps made at `packet.rs:85-86`, `:104-120`, `:277`; perf row 39), and the language
+keeps its `FileWords`. The map reaches the store through `filled` (decision 8), so the store imports neither `symbols`
+nor `scheduler`.
 
 **6. The store and the scheduler's `WorkerCount`.**
 Example: the share the pool divides by is the workers active in a job (perf row 54). **Settled:** `Stores::worker` takes
@@ -856,9 +857,9 @@ same-layer import is needed.
 **8. How a file's word map reaches the store's translation** (checklist F1, K2).
 Example: decision 5 keeps build 139's translation here: a lent Symbol column is read through the word cache once
 per column, `Words(&'a [CellWord], &'a [u32], &'a rustc_hash::FxHashMap<u32,u32>, u32),`
-`@2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:25` (the cells, the base words' run ids, the file's own
-words'
-run ids, the base count), the run ids made once per file by the packet (`reader_run/packet.rs:104-120`). No listing
+`@2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs:25` (the cells; the file's words as run words, base
+then own, snapshot per relation bound; the run's reserved words; the absent word), the snapshot made by the packet at
+bind, after the fill (`reader_run/packet.rs:104-120`, `:277`). No listing
 line hands
 those maps to the store: `TableFill` has `take` and `column`, `Tables::write` a shape and a room. The symbols listing
 says the
@@ -874,11 +875,45 @@ cursor
 `WordMap` an
 opaque table value made by execute from the file's `Dictionary` and the worker's. Needs table, execute and symbols
 (the contract review).
-   Accepted (owner: "sure whatever those look fine"): the store translates, as `fact_view` does today: execute builds
-   the file's `ryo_table::WordMap` from the file's `Dictionary` and the worker's (`Dictionary::base`,
-   `FrozenDictionary::same`, as packet.rs:104-120) and hands it once per file through the table listing's one call
-   `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` (through
-   `FileBuffers::write_filled`); answers' Symbol cells are then the run's words, decoded through `ScanScratch::symbols`.
+   Accepted (owner: "sure whatever those look fine"), and made concrete by table decision 10: the store translates, as
+   `fact_view` does today. Execute builds the run's `ryo_table::WordMap` (base words and `ReservedWords`, as
+   packet.rs:104-120 and reader.rs:30-49), clones it per file, adds own words as the fills add them, and hands it when
+   each fill ends through `Tables::filled(&mut self, Self::Filler, &WordMap) -> Result<Self::Table, TableError>`; the
+   store reads it with `WordMap::run_word`. Answer rows are typed by execute and decoded by lint (store decision 9).
+
+9. **Who types and decodes answer rows.** Example: `typed` (answer.rs:293-340) reads the run's paths, texts and absent
+   word; `decode` (answer.rs:142-164) reads the answer words. Why: the store may not import what they read. What we get:
+   execute types each kept row (`typed`, `Layout`, its `AnswerWords`) and writes it once through `write_answers`; lint
+   decodes through the `AnswerWords` each `RuleAnswer::Rows` carries. **Pick:** made.
+
+10. **What `pack` is handed.** Example: `World::carry` (frontier.rs:304-405) packs each column in one pass with the
+   file, the read columns and the symbol map. Why: the moved loop reads them per cell. What we get: the store runs the
+   per-column loop (frontier.rs:324-406) handed the file, the read columns and project's `CarryNumbers`; no second pass
+   and no copy. **Pick:** made.
+
+11. **The pool contract.** Example: `PoolBudget::for_workers` sets the share and restores it on drop
+   (finish.rs:172-184); `with_rows` takes a list and its columns in one borrow (:231-235); `release` gives them back in
+   one (:263-274). Why: a second pool must see the share. What we get: `ColumnPool { Share, share, list, take, give }`
+   with build 139's calls, borrows, keeps and allocations; hit or miss is not reported. **Pick:** made.
+
+12. **Where the pool bound sits.** Example: `impl Drop for Table` releases into the pool (finish.rs:209-215). Why: a
+   `Drop` impl's bounds must be the struct's (rustc E0367). What we get: `P: ColumnPool` on `Store`, `WorkerTable` and
+   `WorkerReader`; PATTERN.md 6.7's rule against struct bounds is for services, and these are values. **Pick:** made.
+
+13. **How a packed table's shape crosses.** Example: `CarriedSchemas` interns each block's names and kinds by content
+   (population.rs:579-626) because they sit behind `Rc`. Why: the table's `Shape` is shared behind `Arc` and is `Send +
+   Sync` (table decision 8). What we get: `PackedTable` holds the step's `Shape`; nothing to intern; shapes are compared
+   by content. **Pick:** made.
+
+14. **How a population is read.** Example: the kernels read each piece in hand through `find`, `contains_keys`,
+   `neighbors` and `probe` (population.rs:490-567), `make_` reads `full()` (finish.rs:1724-1727), and the select kernel
+   reads `matching_rows` (select_kernel.rs:966-968). Why: build 139's piece-in-hand read, moved as it is. What we get:
+   `pieces` and `reach` hand the key's file's pieces or every piece, each with its own postings; `cell`, `column` and
+   `at` read `full()`, made once; `matching` is `matching_rows`. **Pick:** made.
+
+15. **Who refuses.** Example: a fill of the wrong column count or of unequal lengths is refused (packet.rs:234-240);
+   pieces of two shapes or too many rows are refused (population.rs:398-403). Why: build 139 refuses there. What we get:
+   `filled` and `population` refuse with `TableError`. **Pick:** made.
 
 ## 11. Not checked
 
@@ -953,8 +988,9 @@ opaque table value made by execute from the file's `Dictionary` and the worker's
 
 What the other crates' sheets need from this one, as it stands in api.txt:
 
-- `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 1-58, 101-198,
-  232-260, 268-341 (`answer_rows/value.rs`) and population.rs 374-571 (`population/value.rs`), 572-673
+- `renumber` takes `ryo_table::FileRenumbering`, `WordRenumbering` (item 1). moves.tsv claims answer.rs 101-105
+  (`answer_rows/value.rs`; 1-58 and 268-340 are execute's, 107-198 and 232-260 lint's) and population.rs 374-571
+  (`population/value.rs`), 572-673
   (`carried_block/value.rs`); execute's, symbols' and project's rows cite them (item 3). tests.tsv runs the table's
   `store_factory/fixtures/contract.rs` cases over `Stores` (table's item 1). perf-gains.tsv row 9 names
   `StoreFactory::worker(WorkerShare)`. Section 5's `lend` lines are the record (M4). DECIDED (owner: "sure whatever
@@ -990,7 +1026,7 @@ Points: one `StorePoint` enum on the listing with `From<StorePoint> for PointNam
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 
-- the answer words behind their lock (`answer::Words`): none: per-row
+- `WordMap::run_word` (a filled Symbol cell's word): none: per-cell
 - `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
 - `WorkerReader::cell`: none: per-cell
 - `WorkerColumn::at`: none: per-cell

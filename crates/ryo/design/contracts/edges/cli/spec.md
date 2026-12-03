@@ -89,8 +89,9 @@ pub fn run<I: ryo_measure::instruments::interface::Instruments>(here: ryo_langua
 // a separate test target that a pub(crate) item cannot reach.
 
 /// `ryo_cli::linked`: the one list of the languages this build links. Takes nothing; returns the nine connections
-/// as `Languages`. Called by the replay suite in place of a second list of its own.
-pub fn linked() -> ryo_language::Languages;
+/// as `Languages`, or the `FixedNamesError` of a language whose fixed names are not a valid set (outbound/language
+/// decision 13). Called by the replay suite in place of a second list of its own.
+pub fn linked() -> Result<ryo_language::Languages, ryo_language::FixedNamesError>;
 
 /// `ryo_cli::resources::store_directory`: the directory beneath a project's root where `ryo` keeps its store
 /// (`.ryo_cache`). Takes nothing; returns it from the one private constant, so the replay suite opens the same place.

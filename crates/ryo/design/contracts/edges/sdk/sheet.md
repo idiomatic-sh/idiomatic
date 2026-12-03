@@ -466,7 +466,8 @@ mechanism.
    - `scan: ScanUseCaseImpl::<SdkScan>::new(..)` with `BindService::new(LowerService, PrepareService)`,
      `PrepareScreensUseCaseImpl::new()`, `LocateService::new(kit.clone())`, `ScreenUseCaseImpl::new()`,
      `RunService::new()` and `stores.clone()`; `receive: ReceiveUseCaseImpl::new()`; `cross_file:
-     CrossFileUseCaseImpl::new(port, Arc::clone(&scheduler), stores, ..)` with `LocateService::new(kit.clone())`;
+     CrossFileUseCaseImpl::new(port, stores, RunService::new(..), LocateService::new(kit.clone()),
+     SpreadService::new(Arc::clone(&scheduler), kit.clone()), budget, kit.clone())`;
    - `disk_corpus: Box::new(move |root, given|
      Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, SkippedDirectories(skips +
      the cache directory beneath root))))`: the cache directory beneath the root is main's `store_skip` (decision 3; the

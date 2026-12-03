@@ -35,7 +35,10 @@ schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module 
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (the shell guard wants every package named with -p, not --workspace):
 STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
-RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --offline
+RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --all-features --offline
+FIXTURES 3 Dec (S5): a crate whose listing has items under a `fixtures` module gets `[features] fixtures = []`, its
+`pub mod fixtures;` lines carry `#[cfg(feature = "fixtures")]`, and a dependent turns the feature on only where its own
+generated code names `<lib>::fixtures` (the SDK's composition, the probe); `--all-features` compiles every fixture.
 --target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
 import os, re, sys, shutil, collections
 from sheet_lines import line_value
@@ -924,6 +927,16 @@ def build(crates):
                 use = "#[allow(unused_imports)] pub(crate) use" if pr else "pub use"
                 c.modcode[()].append(f"{use} crate::{'::'.join(mod)}::{name};")
 
+def has_fixtures(c):
+    """FIXTURES 3 Dec (S5): a crate whose listing places an item under a `fixtures` module gets the test-only `fixtures`
+    feature, and its `pub mod fixtures;` lines are compiled only under it"""
+    return any("fixtures" in m for m in set(c.modcode) | set(c.mods))
+
+def dep_line(d, text):
+    """a dependency line; the `fixtures` feature is turned on only where the dependent's own code names `<lib>::fixtures`"""
+    feat = has_fixtures(d) and re.search(r"\b" + re.escape(d.lib) + r"::fixtures\b|\b" + re.escape(d.lib) + r"::[a-z_:]*::fixtures::", text)
+    return f'{d.pkg} = {{ path = "../{d.pkg}"' + (', features = ["fixtures"]' if feat else "") + " }"
+
 def write(crates):
     if os.path.exists(OUT): shutil.rmtree(OUT)
     os.makedirs(OUT)
@@ -931,10 +944,12 @@ def write(crates):
     for c in crates:
         cdir = os.path.join(OUT, c.pkg); members.append(c.pkg)
         os.makedirs(os.path.join(cdir, "src"))
-        deps = [f'{d.pkg} = {{ path = "../{d.pkg}" }}' for d in c.deps]
+        text = "\n".join("\n".join(v) for v in c.modcode.values()) + (COMPOSITION if c.lib == "ryo" else "")
+        deps = [dep_line(d, text) for d in c.deps]
         deps += [f"{e} = {EXTERNAL[e]}" for e in sorted(c.external)]
+        features = '\n[features]\nfixtures = []\n' if has_fixtures(c) else ""
         open(os.path.join(cdir, "Cargo.toml"), "w").write(
-            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
+            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n" + features)
         mods = set(c.modcode) | set(c.mods)
         allmods = set()
         for m in mods:
@@ -945,11 +960,13 @@ def write(crates):
             if m == ():
                 text.append(f"//! {c.pkg}: a stub transcription of {c.folder}/api.txt (bead ryo-fmx3.1.13.23.4.110); throwaway.")
                 text.append(f"extern crate self as {c.lib};")
-            text += [f"pub mod {k};" for k in kids]
+            text += [('#[cfg(feature = "fixtures")] ' if k == "fixtures" else "") + f"pub mod {k};" for k in kids]
             if m == () and c.lib == "ryo":
                 text.append("#[cfg(test)]\nmod composition_test;")
                 open(os.path.join(cdir, "src", "composition_test.rs"), "w").write(COMPOSITION)
-            text += c.modcode.get(m, [])
+            gate = has_fixtures(c) and "fixtures" not in m
+            text += [('#[cfg(feature = "fixtures")] ' + x) if gate and re.match(r"(#\[allow\(unused_imports\)\] )?pub(\(crate\))? use crate::\S*\bfixtures::", x) else x
+                     for x in c.modcode.get(m, [])]
             path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
@@ -967,7 +984,7 @@ def write_probe(crates):
     paths = importlib.util.module_from_spec(spec); spec.loader.exec_module(paths)
     pkg = "idiomatic-sh-ryo-probe"
     os.makedirs(os.path.join(OUT, pkg, "src"))
-    deps = [f'{c.pkg} = {{ path = "../{c.pkg}" }}' for c in crates] + [f"rayon = {EXTERNAL['rayon']}"]
+    deps = [dep_line(c, paths.PROBE) for c in crates] + [f"rayon = {EXTERNAL['rayon']}"]
     open(os.path.join(OUT, pkg, "Cargo.toml"), "w").write(
         f'[package]\nname = "{pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "ryo_probe"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
     open(os.path.join(OUT, pkg, "src", "lib.rs"), "w").write(paths.PROBE)
@@ -1041,6 +1058,7 @@ type Rv = ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseI
 struct CfEnv;
 impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for CfEnv {
     type Stores = Stores;
+    type Run = RunS;
     type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
     type Budget = ryo_cross_file::domain::budget::service::UnboundedBudget;  // FLAGS 29 Nov: F6
@@ -1082,7 +1100,8 @@ fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
                        Bd::new(lower_service(), Prep::new(kernels(), Cmp::new(kit()), kit()), kit()),
                        Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
                        ryo_tree::LocateService::new(kit()), kit());
-    let cross_file = Cf::new(languages, stores, ryo_tree::LocateService::new(kit()),
+    let cross_file = Cf::new(languages, stores, RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()),
+                             ryo_tree::LocateService::new(kit()),
                              ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
     (scan, cross_file)
 }

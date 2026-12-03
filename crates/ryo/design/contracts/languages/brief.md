@@ -19,7 +19,8 @@ One crate per language. Each recognises its files, parses them with its parser l
 catalog's facts, and reads its manifests. Each implements outbound/language's two use cases, `WalkUseCase` and
 `ProjectUseCase`, privately and once: build 139's third copy, `ParseContract`, is dropped. An edge (the command line,
 Tastemaker, a benchmark, the lint images) reaches a language only through `linked(I)` (python also
-`linked_with_settings(PythonParserSettings, I)`), which hands back a `ryo_language::LanguageConnection` and passes the
+`linked_with_settings(PythonParserSettings, I)`), which hands back a `Result<ryo_language::LanguageConnection,
+FixedNamesError>` (outbound/language decision 13) and passes the
 measuring adapter `I: ryo_language::Instruments` on to `link!`. A language depends on `ryo_language` alone (never the
    SDK)
 and composes its own parser, manifest readers and notes codec inside `linked`. What each language fills does not change:
@@ -207,7 +208,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | Source | Destination | Change | What changes |
    |---|---|---|---|
    | Cargo.toml | same | rewritten | `ryo_language` alone among Ryo crates (item 1) |
-   | src/lib.rs | same | signature | `linked<I>(I) -> ryo_language::LanguageConnection` through `ryo_language::link!(name, walk: .., project: ..)` (no parse argument; the walk built once); `walk()`, `walk_with_settings()` leave the product surface |
+   | src/lib.rs | same | signature | `linked<I>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>` through `ryo_language::link!(name, walk: .., project: .., instruments: ..)` (no parse argument; the walk built once); `walk()`, `walk_with_settings()` leave the product surface |
    | tastemaker.toml | same | signature | `contracts = ["ryo_language::*"]` |
    | src/inbound/contracts/** (walk/contract.rs, walk/fillers.rs, project/contract.rs) | src/inbound/use_cases/** (contract.rs -> use_case.rs) | signature | the use cases by their full paths |
    | python src/inbound/contracts/parse/readers/** | src/inbound/use_cases/walk/readers/** | path-only | the fills under the wrong word |
@@ -247,7 +248,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
 
    | Crate | Lines | Public items |
    |---|---|---|
-   | each of the nine | 4 (python and rust more) | `linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection`; behind `fixtures`: `mod fixtures`, `fixtures::expected() -> ryo_language::contract::Fixtures`, `fixtures::walk<I>(I) -> impl ..walk::interface::WalkUseCase` |
+   | each of the nine | 4 (python and rust more) | `linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>`; behind `fixtures`: `mod fixtures`, `fixtures::expected() -> ryo_language::contract::Fixtures`, `fixtures::walk<I>(I) -> impl ..walk::interface::WalkUseCase` |
    | python | 19 | the four above; `linked_with_settings<I>(PythonParserSettings, I)`; `mod settings`, `settings::parser_settings`, `settings::parser_settings::value`, `PythonParserSettings`, `PythonParserSettings::new(PythonTargetVersion)`, `settings::types`, `enum PythonTargetVersion` (Py37 .. Py315, Latest); `fixtures::walk_with_settings<I>(PythonParserSettings, I)`; `mod fixtures::contracts` and `pep621`, `pip`, `pipenv`, `poetry`, `uv`, each `<I>(I) -> impl ..project::interface::ProjectUseCase` |
    | rust | 6 | the four above; `mod fixtures::contracts`, `fixtures::contracts::project<I>(I) -> impl ..ProjectUseCase` |
 
@@ -390,7 +391,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
 
    | Perf gain | Where | Depends on |
    |---|---|---|
-   | row 3: python fills read `Demand` (the I001 cost; open ryo-fmx3.1.16.13) | python's fills | `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(.., &Demand, ..)` (outbound/language); tested once per fill, never per row |
+   | row 3: a loss build 139 carries (the I001 cost; open ryo-fmx3.1.16.13) | python's fills | every fill whole, as build 139 (outbound/language decision 12, M49): `FactSource::fill(.., &Demand, ..)`; `FillItem::fill(file, words, rows)` takes no demand |
    | row 4: the project environment only for a language that uses it | python's walk answers `uses_project` `true` | the walk's metadata |
    | row 5: the nine on the numbered column visit | each walk, wrapped once by `link!` in `NumberedWalk` | `WalkUseCase`; generic `Rows` |
    | row 12: fill on first use, per relation | each `Fillers::<relation>` called at most once per relation per file | `FactSource::fill` |

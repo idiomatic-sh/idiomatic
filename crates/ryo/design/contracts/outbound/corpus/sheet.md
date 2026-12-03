@@ -277,7 +277,7 @@ pub enum Authority {  @2a207464c:crates/ryo/crates/executor/src/check_session/pr
 /// Answers whether a path is a file or directory, given or on disk; it becomes observe_entry.
 pub fn observe(&self, files: &[l::FilePath], path: l::FilePath) -> EntryObservation {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:313
 Some(root) => match std::fs::metadata(Path::new(root).join(&*path)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:327
-/// The per-call environment holding the disk memo; its memo becomes the corpus value's, its FileProject bridge execute's.
+/// The per-call environment holding the disk memo; its memo becomes the corpus value's, its FileProject bridge lint's.
 pub struct Environment {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:583
 /// Looks a path up on disk once and remembers it; the memo behind observe_entry.
 pub fn physical(&self, path: &Path) -> l::ObservedEntryState {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:615
@@ -349,7 +349,7 @@ the code:
   `PathGlobsPort` now (5df).
 - The plan's first draft puts the executor's `versions` and the store's stamps behind the port. Checked: the disk part
   goes behind it;
-  the slot grouping inside `versions` (`aliases`, `FilePrograms::admit`, the `environment.id` in the key) is execute's,
+  the slot grouping inside `versions` (`aliases`, `FilePrograms::admit`, the `environment.id` in the key) is inbound/lint's,
   because it is about which answers a version serves, not about files.
 
 ### 5b. The port
@@ -436,8 +436,9 @@ pub trait CorpusPort: Send + Sync {                                        @main
   not
   depend on corpus. The bridge, about 20 lines over `CorpusPort::observe_entry` and the request's supplied paths, goes
   to
-  application/execute, which imports both. The project sheet's decision 4 says "Environment and Authority to
-  outbound/corpus"; this sheet takes their disk part and their memo, and hands the bridge to execute (decision 1).
+  inbound/lint, privately, which imports both and holds the corpus value (it builds `ScanFile.observe` and
+  `ProjectInputs.observe`; lint's listing declares the impl). The project sheet's decision 4 says "Environment and
+  Authority to outbound/corpus"; this sheet takes their disk part and their memo, and hands the bridge to lint.
   No Option, for project's `ProjectInputs.observe` and execute's `ScanFile.observe`, both now
   always given): every request has a corpus value (lint makes one per root and given files, with `disk_corpus` or
   `given_corpus`), so the bridge over it is the request's `FileProject` in every case. The tip's fallback when no
@@ -733,7 +734,7 @@ CROSSED: per file
    `FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState` as its own. Why: the plan's first draft and the
    graph check let
    outbound import outbound; plan 4 and 8.1 do not. (A) corpus imports language, as main does (drafted; the bridge
-   `impl FileProject` goes to execute). (B) the five words move down to domain/relations (which already owns `FileId`
+   `impl FileProject` goes to lint). (B) the five words move down to domain/relations (which already owns `FileId`
    and the
    `filesystem_*` relations) and both outbound crates import domain only. What we get: (A) no change to two sheets; (B)
    the
@@ -913,7 +914,7 @@ each.
   rows 10, 50, 51 name `CorpusPort::read` and `Stamp.origin`'s `FileOrigin::Disk { identity }`. execute's tests.tsv
   carries the counting test of build 139's `versions` grouping (item 3). benchmarks' sheet: `ignore(root, beside,
   skipped)`, `inventory(listing)`, `FileVersion.bytes: FileBytes`. mechanisms.md M35 aligned (the memo here, the
-  `FileProject` bridge execute's). Section 5t's two module files list their mod lines as code. Decided: 14.8 and 15.7.
+  `FileProject` bridge lint's). Section 5t's two module files list their mod lines as code. Decided: 14.8 and 15.7.
 
 ## The cache's layering fix applied to corpus (pick 5)
 

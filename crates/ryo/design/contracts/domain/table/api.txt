@@ -15,11 +15,18 @@
 # (`read<'t>(&self, &'t Table) -> Reader<'t>`, `Reader<'t>: TableRead + Copy`); a cursor is `Copy` (`ColumnRead: Copy`); a table
 # handle shares (`Table: Clone` is a handle, proved by the contract case `a_cloned_table_shares_its_cells`); an owned list of
 # cells crosses only on the fill path (`TableFill::take` then `TableFill::column`, the store's own spare, lent and handed back)
-# and never out of a table. Keyed probes read their keys by cursor. `Answers`/`answers` and `renumber` are the contract's.
+# and never out of a table. Keyed probes read their keys by cursor. `Answers`/`write_answers` and `renumber` are the contract's.
+# A population hands out its pieces (`pieces`, `reach`): a keyed kernel reads each piece in hand, as build 139's
+# `Population::find`, `contains_keys`, `neighbors` and `probe` do (population.rs:490-567); a whole read reads `full()`.
+# Execute writes each kept row, typed, straight into the packed answer rows (`write_answers`), as `typed` builds `Row.words`.
+# A language's fill opens a `Filler` (`write_filled`) and ends it with the word map as it stands after the fill (`filled`),
+# as build 139 snapshots the word map when the relation is bound after its fill (packet.rs:93, :104-120). `pack` is handed
+# what build 139's `World::carry` reads: the file, the columns the cut reads and the caller's `CarryNumbers` (decision 9).
+# `Shape` is shared behind one `Arc`: `Clone` is a reference count and `Shape` is `Send + Sync` (decision 8).
 # PATTERN.md section 8 has the other four layers.
 # Each line's path shows its concept directory and primitive file (`ryo_table::tables::interface::Tables`,
 # `ryo_table::tables::shape::value::Shape`); `src/lib.rs` re-exports every one flat, so callers keep `ryo_table::<Name>`.
-# The fixture store and `fixtures/contract.rs` (the cases every store runs) sit under the `fixtures` feature, off this listing.
+# The fixture store, its counters and the contract cases sit under the `fixtures` feature, listed last under FACTORIES.
 # ---- the store's contract (tables/interface.rs, a contract concept: outbound/store implements it; no service.rs) ----
 # The sections: USE CASES holds the contract the crate offers; PORTS the contract it needs or implements, with everything an implementer
 # must build; FACTORIES the wiring an edge calls. Everything else is private, listed last with its reason.
@@ -28,7 +35,7 @@
 pub struct ryo_table::tables::types::ByteSpan { pub start: ryo_table::Offset, pub end: ryo_table::Offset }
 pub struct ryo_table::tables::types::Half(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::NameText<'a>(pub &'a str)
-pub struct ryo_table::tables::types::Offset(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::Offset(pub u32)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::Position(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::FileRenumbering<'a>(pub &'a [ryo_table::CellWord])
 pub struct ryo_table::tables::types::WordRenumbering<'a>(pub &'a [ryo_table::CellWord])
@@ -46,19 +53,25 @@ pub type ryo_table::tables::interface::Tables::Table: Clone
 pub type ryo_table::tables::interface::Tables::Reader<'t>: ryo_table::TableRead + Copy where Self: 't
 pub type ryo_table::tables::interface::Tables::Prepared
 pub type ryo_table::tables::interface::Tables::Writer: ryo_table::TableWrite<Table = Self::Table> + ryo_table::TableFill
+pub type ryo_table::tables::interface::Tables::Filler: ryo_table::TableFill
 pub type ryo_table::tables::interface::Tables::Packed: ryo_table::TableRead + Send + Sync + 'static
 pub fn ryo_table::tables::interface::Tables::prepare(&mut self, &ryo_table::Shape) -> Self::Prepared
 pub fn ryo_table::tables::interface::Tables::read<'t>(&self, &'t Self::Table) -> Self::Reader<'t> where Self: 't
 pub fn ryo_table::tables::interface::Tables::write(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
 pub fn ryo_table::tables::interface::Tables::write_retained(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Writer
-pub fn ryo_table::tables::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer
+pub fn ryo_table::tables::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::Filler
+pub fn ryo_table::tables::interface::Tables::filled(&mut self, Self::Filler, &ryo_table::WordMap) -> Result<Self::Table, ryo_table::TableError>
 pub fn ryo_table::tables::interface::Tables::distinct(&mut self, Self::Table) -> Self::Table
 pub fn ryo_table::tables::interface::Tables::release(&mut self, Self::Table)
-pub fn ryo_table::tables::interface::Tables::pack(&mut self, &Self::Table) -> Self::Packed
+pub fn ryo_table::tables::interface::Tables::pack<N: ryo_table::CarryNumbers>(&mut self, &Self::Table, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<Self::Packed, ryo_table::TableError>
 pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> Self::Packed
-pub fn ryo_table::tables::interface::Tables::population(&mut self, &[&Self::Packed]) -> Self::Table
+pub fn ryo_table::tables::interface::Tables::population(&mut self, &[&Self::Packed]) -> Result<Self::Table, ryo_table::TableError>
+pub type ryo_table::tables::interface::Tables::Pieces<'t>: core::iter::Iterator<Item = Self::Reader<'t>> where Self: 't
+pub fn ryo_table::tables::interface::Tables::pieces<'t>(&self, &'t Self::Table, ryo_table::ColumnNumber, ryo_table::CellWord) -> Self::Pieces<'t> where Self: 't
+pub fn ryo_table::tables::interface::Tables::reach(&self, &Self::Table, ryo_table::ColumnNumber) -> ryo_table::KeyReach
 pub type ryo_table::tables::interface::Tables::Answers: ryo_table::TableRead + Send + Sync + 'static
-pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers
+pub type ryo_table::tables::interface::Tables::AnswerWriter: ryo_table::TableWrite<Table = Self::Answers>
+pub fn ryo_table::tables::interface::Tables::write_answers(&mut self, &Self::Prepared, ryo_table::RowCount) -> Self::AnswerWriter
 pub trait ryo_table::tables::interface::TableRead
 pub type ryo_table::tables::interface::TableRead::Cursor<'c>: ryo_table::ColumnRead where Self: 'c
 pub fn ryo_table::tables::interface::TableRead::column(&self, ryo_table::ColumnNumber) -> Self::Cursor<'_>
@@ -79,17 +92,39 @@ pub trait ryo_table::tables::interface::TableFill
 pub fn ryo_table::tables::interface::TableFill::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_table::tables::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>
 # No `TableFill::row`: held as `&mut dyn TableFill` it would be a `dyn` call per row (sheet 5c).
+# `CarryNumbers` is implemented by application/project's `FileHandover` (project/api.txt), handed to `pack` by execute.
+pub trait ryo_table::tables::interface::CarryNumbers
+pub fn ryo_table::tables::interface::CarryNumbers::file(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>
+pub fn ryo_table::tables::interface::CarryNumbers::word(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>
 pub trait ryo_table::store_factory::interface::StoreFactory: Sync
 pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables
 pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store
 pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)
-pub struct ryo_table::tables::word_map::value::WordMap
-pub fn ryo_table::tables::word_map::value::WordMap::new(ryo_table::WordRenumbering<'_>, ryo_table::Count) -> Self
+pub struct ryo_table::tables::word_map::value::WordMap  [derives: Clone, Debug]
+pub fn ryo_table::tables::word_map::value::WordMap::new(ryo_table::WordRenumbering<'_>, ryo_table::ReservedWords) -> Self
 pub fn ryo_table::tables::word_map::value::WordMap::own(&mut self, ryo_table::CellWord, ryo_table::CellWord)
-pub struct ryo_table::tables::shape::value::Shape  [derives: Debug, PartialEq, Eq]  [hand-written]
-impl Clone for ryo_table::tables::shape::value::Shape
+pub fn ryo_table::tables::word_map::value::WordMap::run_word(&self, ryo_table::CellWord) -> ryo_table::CellWord
+pub struct ryo_table::tables::word_map::value::ReservedWords  [derives: Clone, Debug]
+pub fn ryo_table::tables::word_map::value::ReservedWords::new(ryo_table::CellWord) -> Self
+pub fn ryo_table::tables::word_map::value::ReservedWords::reserve(&mut self, ryo_table::CellWord, ryo_table::CellWord)
+pub struct ryo_table::tables::shape::value::Shape  [derives: Clone, Debug, PartialEq, Eq]
 impl From<Vec<ryo_table::ShapeColumn>> for ryo_table::tables::shape::value::Shape
 pub fn ryo_table::tables::shape::value::Shape::columns(&self) -> &[ryo_table::ShapeColumn]
+pub fn ryo_table::tables::shape::value::Shape::column_number(&self, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>
+pub enum ryo_table::tables::errors::TableError  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_table::tables::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName }
+pub enum ryo_table::tables::errors::TableError::WrongColumnCount { filled: ryo_table::Count, shape: ryo_table::Count }
+pub enum ryo_table::tables::errors::TableError::UnequalColumnLengths
+pub enum ryo_table::tables::errors::TableError::ShapesDiffer
+pub enum ryo_table::tables::errors::TableError::TooManyRows
+pub enum ryo_table::tables::errors::TableError::UnboundFile { file: ryo_table::CellWord }
+pub enum ryo_table::tables::errors::TableError::UnboundNode { node: ryo_table::CellWord }
+pub enum ryo_table::tables::errors::TableError::UnboundWord { word: ryo_table::CellWord }
+impl core::fmt::Display for ryo_table::tables::errors::TableError
+impl core::error::Error for ryo_table::tables::errors::TableError
+pub enum ryo_table::tables::types::KeyReach  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_table::tables::types::KeyReach::FilePieces
+pub enum ryo_table::tables::types::KeyReach::EveryPiece
 pub enum ryo_table::tables::types::CellKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_table::tables::types::CellKind::Node
 pub enum ryo_table::tables::types::CellKind::Symbol
@@ -97,21 +132,25 @@ pub enum ryo_table::tables::types::CellKind::File
 pub enum ryo_table::tables::types::CellKind::Span
 pub enum ryo_table::tables::types::CellKind::Number
 pub enum ryo_table::tables::types::CellKind::Flag
-pub struct ryo_table::tables::types::CellWord(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::CellWord(pub u64)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::ColumnName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::ColumnNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_table::tables::types::Count(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_table::tables::types::RowCount(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::Count(pub usize)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::tables::types::RowCount(pub usize)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_table::tables::types::RowNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_table::tables::types::ShapeColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }
+pub struct ryo_table::tables::types::ShapeColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [derives: Clone, Debug, PartialEq, Eq]
 pub use ryo_table::tables::interface::Tables
 pub use ryo_table::tables::interface::TableRead
 pub use ryo_table::tables::interface::ColumnRead
 pub use ryo_table::tables::interface::TableWrite
 pub use ryo_table::tables::interface::TableFill
+pub use ryo_table::tables::interface::CarryNumbers
 pub use ryo_table::tables::shape::value::Shape
 pub use ryo_table::tables::word_map::value::WordMap
+pub use ryo_table::tables::word_map::value::ReservedWords
+pub use ryo_table::tables::errors::TableError
 pub use ryo_table::tables::types::CellKind
+pub use ryo_table::tables::types::KeyReach
 pub use ryo_table::tables::types::CellWord
 pub use ryo_table::tables::types::ColumnName
 pub use ryo_table::tables::types::ColumnNumber
@@ -124,20 +163,54 @@ pub use ryo_table::store_factory::types::WorkerShare
 
 # FACTORIES (not a contract)
 # none: an edge builds nothing here
-
-# Nothing but `Shape::from` and `Shape::column_number` (the shape's checked read; `Shape` is a value).
-# No service and no constructor: `tables/` is a contract concept; an edge builds the store
-# (`outbound/store`), which implements `Tables`, and hands it in. Callers are generic over
-# `S: Tables`, never `dyn` (`TableFill` alone is `&mut dyn`, once per filled column), so the store's type is fixed at compile time (sheet section 9,
-# "Crossing frequency"; sheet decision 1).
+#
+# `Shape::from`, `Shape::column_number` (the shape's checked read, the one name lookup operators' prep calls),
+# `WordMap::new` and `ReservedWords::new` are values' calls. No service and no constructor: `tables/` is a contract concept;
+# an edge builds the store (`outbound/store`), which implements `Tables`, and hands it in. Callers are generic over
+# `S: Tables`, never `dyn` (`TableFill` alone is `&mut dyn`, once per filled column), so the store's type is fixed at compile
+# time (sheet section 9, "Crossing frequency"; sheet decision 1).
+#
+# fixtures (feature "fixtures", test-only-features; never in a release image): the one fixture store, its counters and the
+# entry of each contract case file. A case reads allocations through the caller's closure `A: Fn() -> Count` (the test
+# binary's `ryo_measure` counting allocator), so the library names no allocator.
+pub struct ryo_table::tables::fixtures::store::CountingStore
+impl ryo_table::tables::interface::Tables for ryo_table::tables::fixtures::store::CountingStore
+pub type ryo_table::tables::fixtures::store::CountingStore::Table = ryo_table::tables::fixtures::store::CountingTable
+pub type ryo_table::tables::fixtures::store::CountingStore::Reader<'t> = ryo_table::tables::fixtures::store::CountingReader<'t>
+pub type ryo_table::tables::fixtures::store::CountingStore::Prepared = ryo_table::Shape
+pub type ryo_table::tables::fixtures::store::CountingStore::Writer = ryo_table::tables::fixtures::store::CountingWriter
+pub type ryo_table::tables::fixtures::store::CountingStore::Filler = ryo_table::tables::fixtures::store::CountingWriter
+pub type ryo_table::tables::fixtures::store::CountingStore::Packed = ryo_table::tables::fixtures::store::CountingTable
+pub type ryo_table::tables::fixtures::store::CountingStore::Answers = ryo_table::tables::fixtures::store::CountingTable
+pub type ryo_table::tables::fixtures::store::CountingStore::AnswerWriter = ryo_table::tables::fixtures::store::CountingWriter
+pub type ryo_table::tables::fixtures::store::CountingStore::Pieces<'t> = core::iter::Once<ryo_table::tables::fixtures::store::CountingReader<'t>>
+impl ryo_table::store_factory::interface::StoreFactory for ryo_table::tables::fixtures::store::CountingStore
+pub type ryo_table::tables::fixtures::store::CountingStore::Store = ryo_table::tables::fixtures::store::CountingStore
+pub fn ryo_table::tables::fixtures::store::CountingStore::new() -> Self
+pub fn ryo_table::tables::fixtures::store::CountingStore::crossings(&self) -> ryo_table::tables::fixtures::crossings::Crossings
+pub struct ryo_table::tables::fixtures::store::CountingTable  [derives: Clone, Debug]
+impl ryo_table::tables::interface::TableRead for ryo_table::tables::fixtures::store::CountingTable
+pub type ryo_table::tables::fixtures::store::CountingTable::Cursor<'c> = ryo_table::tables::fixtures::store::CountingColumn<'c> where Self: 'c
+pub struct ryo_table::tables::fixtures::store::CountingReader<'t>  [derives: Clone, Copy, Debug]
+impl ryo_table::tables::interface::TableRead for ryo_table::tables::fixtures::store::CountingReader<'_>
+pub type ryo_table::tables::fixtures::store::CountingReader::Cursor<'c> = ryo_table::tables::fixtures::store::CountingColumn<'c> where Self: 'c
+pub struct ryo_table::tables::fixtures::store::CountingColumn<'c>  [derives: Clone, Copy, Debug]
+impl ryo_table::tables::interface::ColumnRead for ryo_table::tables::fixtures::store::CountingColumn<'_>
+pub struct ryo_table::tables::fixtures::store::CountingWriter  [derives: Debug]
+impl ryo_table::tables::interface::TableWrite for ryo_table::tables::fixtures::store::CountingWriter
+pub type ryo_table::tables::fixtures::store::CountingWriter::Table = ryo_table::tables::fixtures::store::CountingTable
+impl ryo_table::tables::interface::TableFill for ryo_table::tables::fixtures::store::CountingWriter
+pub struct ryo_table::tables::fixtures::crossings::Crossings { pub set_calls: ryo_table::Count, pub cell_reads: ryo_table::Count, pub cursor_reads: ryo_table::Count, pub gathered_cells: ryo_table::Count }  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+pub fn ryo_table::tables::fixtures::contract::table_cases<S: ryo_table::Tables, A: core::ops::function::Fn() -> ryo_table::Count>(&mut S, A)
+pub fn ryo_table::store_factory::fixtures::contract::factory_cases<F: ryo_table::StoreFactory, A: core::ops::function::Fn() -> ryo_table::Count>(&F, A)
 
 # NO LONGER PUBLIC
-# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_table::tables::shape::value::Shape::column_number(&self, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
-pub enum ryo_table::tables::errors::TableError  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub enum ryo_table::tables::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName }  -- SURFACE private: with its TableError
-pub use ryo_table::tables::errors::TableError  -- SURFACE private: a re-export of a now private item
+# Private, still in the crate: none (`Shape::column_number` and `TableError` are public: operators' prep resolves every
+# column name through the one lookup, and `filled`, `pack`, `CarryNumbers` and `population` refuse with `TableError`).
 # Not in the contract (a trait method has no private form):
+pub fn ryo_table::tables::interface::Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer  -- replaced by `write_filled` answering a `Filler` and `filled(Filler, &WordMap)`: the map is handed when the fill ends, after the fill has added the file's words (build 139 snapshots it at bind, packet.rs:93 then :104-120)
+pub fn ryo_table::tables::word_map::value::WordMap::new(ryo_table::WordRenumbering<'_>, ryo_table::Count) -> Self  -- replaced by `new(WordRenumbering, ReservedWords)`: the base count is the base list's length (packet.rs:107-111), and build 139 translates through the reserved words and the absent word too (fact_view.rs:38-41)
+pub fn ryo_table::tables::interface::Tables::answers(&mut self, &Self::Table) -> Self::Answers  -- replaced by `write_answers`: execute's `typed` writes each kept row once into the packed answer rows, as build 139 builds `Row.words` (answer.rs:293-340, session.rs:533); packing a typed table again would copy every kept cell twice
 pub fn ryo_table::tables::interface::Tables::lend(&mut self, &Self::Packed) -> Self::Table  -- removed (mechanisms.md M4): build 139 never re-owns a packed table as a worker's table; cross-file kernels read packed blocks in place (`Population`) and the coordinator re-numbers each block once (`renumber`)
 pub fn ryo_table::tables::interface::TableRead::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- removed (mechanisms.md M6): the keyed antijoin reads its left keys through the store's `Copy` cursor (`TableRead::column`, `ColumnRead::at`) inside the kernel and dedups through the store's `distinct`, so no cell list leaves the store and no-cell-copies holds; build 139's copy (finish/antijoin_kernel.rs:130-133) is priced against it by the narrowed spike (bead .121)
 # Items of main and build 139 that are not public here, and what replaces each:
@@ -163,12 +236,12 @@ pub struct ryo_executor::finish::V(Ty2, u64)  -- the tagged cell; `CellWord` and
 pub enum ryo_executor::finish::Ty2  -- same
 pub const ryo_executor::finish::NULL: u64  -- the absent cell's word stays inside the store
 pub const ryo_executor::finish::NULL_V: V  -- same
-pub type ryo_executor::finish::Names = Rc<Vec<String>>  -- sharing is the store's choice, not the contract's
+pub type ryo_executor::finish::Names = Rc<Vec<String>>  -- replaced by `Shape`, shared behind one reference count (`Arc`, so `Send + Sync`)
 pub type ryo_executor::finish::Tys = Rc<Vec<Ty>>  -- same
 pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's size, the store's
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, the store's
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call
 pub struct ryo_executor::finish::PoolBudget(usize)  -- the per-worker share of the pool, the store's
-pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes `ryo_table::Shape::column_number` on the step's shape
+pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes the public `ryo_table::Shape::column_number` on the step's shape
 pub fn ryo_executor::finish::distinct(Table) -> Table  -- becomes `Tables::distinct`, with ksel_one's inline dedup (select_kernel.rs:1138-1172)
 pub fn ryo_operators::domain::distinct_rows::service::kept_once(&mut Table)  -- main's same concept; becomes `Tables::distinct` (decision 6)

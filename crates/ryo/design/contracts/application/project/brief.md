@@ -219,7 +219,7 @@ Decisions already made (spec.md section 10; build as written):
    | domain/population/service.rs | X/check_session/project.rs:342-582 rewritten | `collect`: the project's relations read once per project through `LanguagePort::project` |
    | domain/population/project_population.rs, value.rs, value_test.rs | 1 new; X/check_session/project.rs:21-51, 122-182, 183-276 rewritten; X/check_session/project_test.rs path-only | `Layout` made opaque as `ProjectPopulation<'a, K>` (K = the store's `S::Packed`, one block per (relation, file)); `slice` is the body of `ProjectTables::file_tables` (reads the file's block in place into the lent fills); `reads_in_visit` becomes `per_file(rule)`; the two population tests |
    | domain/carry.rs, interface.rs | 2 new | crate-internal `Carry { receive, join }` |
-   | domain/carry/service.rs | X/check_session/frontier.rs:290-300, 304-406, 448-555 rewritten; 1 new | `insert_empty` is the `CrossFileSink::none` arm; `carry` is `Carry::receive` (each kept table packed once, `Tables::pack`, M3); `transfer`/`receive` are `Carry::join` (workers' `Handovers` joined in file order, blocks re-numbered once, `Tables::renumber`, M4); `CarryService` and `FileHandover`'s `CrossFileSink` impl |
+   | domain/carry/service.rs | X/check_session/frontier.rs:290-300, 304-406, 448-555 rewritten; 1 new | `insert_empty` is the `CutFrontier::Empty` arm of `CrossFileSink::frontier`; `carry` is `Carry::receive` (each kept table packed once, `Tables::pack`, M3); `transfer`/`receive` are `Carry::join` (workers' `Handovers` joined in file order, blocks re-numbered once, `Tables::renumber`, M4); `CarryService` and `FileHandover`'s `CrossFileSink` impl |
    | domain/carry/types.rs | X/check_session/frontier.rs:186-203 rewritten | `Part`, `EmptyFrontier`, `FileFrontier` become `FileHandover<'h, S>` (`#[must_use]`, not `Send`) and `Handovers<S>` |
    | domain/carry/handover.rs, value.rs, value_test.rs | 2 new; X/check_session/frontier.rs:204-289, 301-303, 437-447, X/check_session/project.rs:290-299 rewritten | `World` made opaque as `Handover<S>` (`new`, `file`); `Handover::new(&Programs)` seeds its dictionary over `Programs::symbols()` (M12), never a copy of every word |
    | domain/joined.rs, interface.rs, service_test.rs | 3 new | `Joined { inputs, release }`; a withheld input answers `FileRefusal::InputWithheld { file }` |
@@ -270,7 +270,7 @@ Decisions already made (spec.md section 10; build as written):
    |---|---|---|
    | USE CASES | 41 | `ProjectPopulationUseCase<S>::project_population`, `ReceiveUseCase<S>::receive`, `CrossFileUseCase { Store, cross_file<P: ProjectTables + ?Sized> }`; `Handover::{new, file}`, `Handover`, `Handovers`, `FileHandover` and its `ryo_execute::CrossFileSink` impl; `CrossFileRequest<'r, P>` (`project`, `rules`, `files`, `hosted`), `CrossFileRun<'r, P>`, `RequestFile::{Read, Unread}`, `RequestProject::{Read, NotRead}`; `ProjectInputs`, `ProjectPopulation<'a, K>` with `per_file` and its `ryo_execute::ProjectTables` impl; `CrossFileAnswer`, `CrossFilePartial`, `PartialPlace::{Repository, File}`, `RequestNumber`, `ProjectReach::{PerFile, WholeProject}`, `BudgetCheck::{Fits, Exceeds}`, `CrossFileAnswers` (`rules`, `words`, `unread`), `RequestUnread`; `CrossFileError::WorkersFailed` |
    | PORTS | 4 | `CrossFileSpread<S>::spread`, `CrossFileJobs`, `JobAnswers` |
-   | FACTORIES (not a contract) | 24 | `CrossFileUseCaseImpl<E>` with `new(Arc<dyn LanguagePort>, E::Stores, E::Locate, E::Spread, E::Budget, E::Instruments)`, its impl and `Store`; `CrossFileEnv` with `Stores`, `Locate`, `Instruments`, `Spread`, `Budget`; `ProjectPopulationUseCaseImpl<F, I>` with `new(Arc<dyn LanguagePort>, F, I)` and its impl; `ReceiveUseCaseImpl<I>` with `new(I)` and its impl; `SpreadService<I>` with `new(Arc<dyn SchedulerPort>, I)` and its `CrossFileSpread` impl; `RuleBudget::check`, `UnboundedBudget` with `new` and its impl |
+   | FACTORIES (not a contract) | 24 | `CrossFileUseCaseImpl<E>` with `new(Arc<dyn LanguagePort>, E::Stores, E::Run, E::Locate, E::Spread, E::Budget, E::Instruments)`, its impl and `Store`; `CrossFileEnv` with `Stores`, `Run`, `Locate`, `Instruments`, `Spread`, `Budget`; `ProjectPopulationUseCaseImpl<F, I>` with `new(Arc<dyn LanguagePort>, F, I)` and its impl; `ReceiveUseCaseImpl<I>` with `new(I)` and its impl; `SpreadService<I>` with `new(Arc<dyn SchedulerPort>, I)` and its `CrossFileSpread` impl; `RuleBudget::check`, `UnboundedBudget` with `new` and its impl |
 
    Must NOT be public (NO LONGER PUBLIC): `CrossFilePoint` (27 variants) and its `From<CrossFilePoint> for PointName`
    stay
@@ -284,13 +284,13 @@ Decisions already made (spec.md section 10; build as written):
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `CrossFileUseCaseImpl::<E: CrossFileEnv>::new(Arc<dyn LanguagePort>, E::Stores, E::Locate, E::Spread, E::Budget, E::Instruments)` | the language port (`ryo_language::LanguagePort`, crossed once per project), the store factory (`ryo_table::StoreFactory`), tree's locate (`ryo_tree::Locate`), the spread (`CrossFileSpread<Store>`), the rule budget (`RuleBudget`), the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
+   | `CrossFileUseCaseImpl::<E: CrossFileEnv>::new(Arc<dyn LanguagePort>, E::Stores, E::Run, E::Locate, E::Spread, E::Budget, E::Instruments)` | the language port (`ryo_language::LanguagePort`, crossed once per project), the store factory (`ryo_table::StoreFactory`), operators' run (`ryo_operators::Run<Store>`, generic: build 139's `finish::Exec` per cross-file program), tree's locate (`ryo_tree::Locate`), the spread (`CrossFileSpread<Store>`), the rule budget (`RuleBudget`), the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
    | `ProjectPopulationUseCaseImpl::<F, I>::new(Arc<dyn LanguagePort>, F, I)` | the language port, the store factory, the adapter | the same edges |
    | `ReceiveUseCaseImpl::<I>::new(I)` | the adapter | the same edges |
    | `SpreadService::<I>::new(Arc<dyn SchedulerPort>, I)` | the scheduler port (`ryo_scheduler::SchedulerPort`, crossed once per job batch), the adapter | the same edges, as `E::Spread` |
    | `UnboundedBudget::new()` | nothing: always `Fits` | the lint edge; the rows edge passes lint's `ResidentMemoryBudget` instead |
 
-   Form B for the use case (one `CrossFileEnv`, five collaborators); form A for the population (three). Every
+   Form B for the use case (one `CrossFileEnv`, six collaborators); form A for the population (three). Every
    collaborator is
    generic; `dyn` only on `Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>` (once per project or job batch), `&dyn
    HostTables`,
@@ -532,7 +532,7 @@ Decisions already made (spec.md section 10; build as written):
       relations split by notes (`Description::needs_notes`): none: per-element
       provider cells decoded into the population: none: per-cell
       one row located: none: per-row
-      keyed reads of joined blocks (`TableRead::matching`): none: per-row
+      keyed reads of joined blocks (`Tables::pieces`, each piece read in hand): none: per-row
       the six unit services (`PopulationService`, `CarryService`, `JoinedService`, `LastReaderService`,
          `RepeatsService`, `EvaluateService`): take no adapter; measured at the use cases' points around them
    OUTCOMES: each answer is its own point: `cross_file.evaluate.memo_hit` and `cross_file.evaluate.memo_miss`;
@@ -573,7 +573,7 @@ Decisions already made (spec.md section 10; build as written):
    |---|---|---|
    | 4 project environment only for files whose language uses the project (without it +25% CPU, +70 MiB) | never builds an environment; project relations read once per request only for relations a loaded rule reads | `ProjectInputs.observe: &(dyn FileProject + Sync)`; the language's `uses_project` at link |
    | 7 file-local rules leave the cross-file phase; inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | carry/ takes only what execute sends; last_reader/ counts readers per carried table and releases inside the run | `ReceiveUseCase::receive`, `FileHandover: CrossFileSink`, `CrossFileUseCase::cross_file` |
-   | 23 shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | one population per project shared by every request; joined input read by key (`TableRead::matching`) and made whole only on demand; equal producers share one held table | `ProjectPopulation<'a, K>`, `RequestProject::Read(&P)` |
+   | 23 shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | one population per project shared by every request; joined input read by key, pieces in hand (`Tables::pieces(&joined, column, key)`, `Tables::reach`; build 139's `Population::find`, `contains_keys`, `neighbors`, `probe`, population.rs:490-567), `full()` made once for a whole read; equal producers share one held table | `ProjectPopulation<'a, K>`, `RequestProject::Read(&P)` |
    | 18 answers as packed tables per rule | each `CrossFileAnswer` holds one execute `RuleAnswer::Rows` per rule, no per-row callback | `CrossFileAnswer.answer: RuleAnswer<S>` |
    | 1 the cut computed once when rules load | read from `Programs`, never recomputed here | `CrossFileRun.programs` |
    | 13 frozen and shared, not copied per worker (parked) | `Handover::new` layers over `Programs::symbols()`, no `SharedWords::install` | `Handover::new(&Programs)` |
@@ -653,7 +653,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | C1 | long-lived dependencies injected once, through `new` | every collaborator through `new` (item 4) | Builder |
 | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for application/project | Builder |
 | C3 | methods take only what they act on, plus lent dictionary and writers | `receive` takes the file's hand-over and the scratch shared, nothing else | Builder |
-| C4 | injected types generic; more than three dependencies means one environment trait | `CrossFileEnv` form B (five collaborators); the population impl form A with three | Builder |
+| C4 | injected types generic; more than three dependencies means one environment trait | `CrossFileEnv` form B (six collaborators); the population impl form A with three | Builder |
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `Arc<dyn LanguagePort>`, `Arc<dyn SchedulerPort>` crossed once per project or job batch; no `dyn` on a domain trait | Builder |
 | C6 | only edges name concrete implementations | item 9 INTEGRATOR `tm check` exits 0 (Tastemaker `factory-calls`) | Integrator |
 | C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | tests `cross_file_calls_the_injected_spread_once_per_call`, `spread_service_passes_the_cross_file_spread_contract`, `project_tables_contract`, `cross_file_sink_contract`, `cross_file_contract` pass | Builder |

@@ -309,7 +309,8 @@ pub enum RuleCut {
 pub struct Cut {
     /// Each step's scope, indexed by step number.
     pub steps: Vec<StepScope>,
-    /// What crosses between files, sorted by step (a lookup is a binary search).
+    /// What crosses between files, sorted by step (a lookup is a binary search); the hand-over key's input order:
+    /// execute's `CutFrontier::Rows.inputs[i]` and operators' `FrontierPlace.input` i both name `crossing[i]`.
     pub crossing: Vec<Crossing>,
     /// The emit's scope.
     pub emit: StepScope,
@@ -671,7 +672,7 @@ compile and case times).
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| `OperatorCall::inputs` and a renumbering of a call's input steps, and a bound form of `Compare` | domain/operators | without them the hash-consing, reach, cut and kind check need a sixth operator list; this blocks building |
+| the passes read a call's input steps through `OperatorCatalog::inputs` (operators decision 16) and bind through `Compare::bind` | domain/plan builder | the hash-consing, reach, cut and kind check call them in place of build 139's `finish_plans::inputs` and `names_kind`; build 139 has no renumbering of a call's steps in operators (plan writes each call's steps); proved only by the stubs |
 | every operator's output shape follows from its inputs' shapes alone (`OperatorCatalog::shape`) | domain/operators | build 139's schema read also used the run for host and observation schemas; not checked arm by arm |
 | how often rules cut a shared step differently (each such step costs row 20 one node) | domain/plan | not counted on the largest pack |
 | `ReaderPlan::add`'s host aliasing (one base per host table) is lost to the merge | domain/programs | request data the lowering cannot see; row 20's share of it is not measured |

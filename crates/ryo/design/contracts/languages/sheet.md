@@ -245,8 +245,9 @@ author surface out of the SDK.
 
 **5a. What each language exports** (all nine the same, decision 1):
 
-- `pub fn linked() -> ryo_language::LanguageConnection`, made by `ryo_language::link!(name, walk: .., project: ..)`
-  (outbound/language api.txt, section 2). The `parse:` argument goes; `link!` wraps the walk once in `NumberedWalk`.
+- `pub fn linked<I>(I) -> Result<ryo_language::LanguageConnection, FixedNamesError>`, made by
+  `ryo_language::link!(name, walk: .., project: .., instruments: ..)` (outbound/language spec.md 5.3, decision 13).
+  The `parse:` argument goes; `link!` wraps the walk once in `NumberedWalk`.
 - python keeps `linked_with_settings(PythonParserSettings)` and `settings::{PythonTargetVersion, PythonParserSettings}`:
   the Ruff benchmark sets the target version through them (section 8). Its other answers are unchanged. The enum is
   `settings::types::PythonTargetVersion` (its `components` becomes `impl From<PythonTargetVersion> for TargetVersion`,
@@ -579,7 +580,7 @@ and 12, which run through every language's walk:
 
 | Row | Gain (measured) | How it keeps working under the draft |
 |---|---|---|
-| 3 | general relations instead of python-only ones: a loss, fastapi +12%, dagster +16 to +27% (open) | the plan's `Demand` reaches python's fills (`FactSource::fill(.., &Demand, ..)` and `FillItem::fill(.., &Demand, ..)`, outbound/language 5d), so python can fill only the columns I001's rule reads; **this fix would land inside `languages/python` alone**. The body tests the demand once per fill, never per row |
+| 3 | general relations instead of python-only ones: a loss, fastapi +12%, dagster +16 to +27% (open) | every fill whole, as build 139 (outbound/language decision 12, mechanisms.md M49): `FactSource::fill(.., &Demand, ..)`, `FillItem::fill(file, words, rows)` with no demand; the fix is a later perf iteration (a fill narrowed by the plan's `Demand`), outside this build |
 | 4 | the project environment only for a language that uses it (+25% CPU without) | python's walk answers `uses_project` `true`; today the executor reads the parse copy's `true` (`check_session/linked.rs:38`) while the walk's default is `false`, so the move must carry the answer (5b) |
 | 12 | fill on first use, per relation | each `Fillers::<relation>` is called at most once per relation per file, by `FactSource::fill`; unchanged |
 | 5 | the nine on the numbered column visit (Go 15.78 -> 14.40; hono 1.38 -> 1.29) | every language still implements the walk only, wrapped once by `link!` in `NumberedWalk`; one visit per file; removing `ParseContract` removes a wrapper, not the visit. "no row-at-a-time writer" holds only once the 45 hand-written `&mut dyn Rows` lines are generic (5c) |
@@ -591,8 +592,8 @@ and 12, which run through every language's walk:
 | 45 | 21 rules as per-candidate checks (19.93 -> 15.00) | rule text in `LG/python/benchmarks/linters/ruff/rules/`; untouched |
 
 **Aim 3, by the history.** Under this draft these would have landed inside one language crate alone: row 45 (rule text
-in the language's own benchmark folder), the fix row 3 still needs (fills read `Demand`), and the python halves of rows
-31, 33 and 44. Still crossing, by their nature: row 5 (the contract's shape: all nine and `language`), row 24 (the
+in the language's own benchmark folder), the fix row 3 still needs (a later perf iteration, M49), and the python halves
+of rows 31, 33 and 44. Still crossing, by their nature: row 5 (the contract's shape: all nine and `language`), row 24 (the
 engine's call pattern), row 39 (the run's dictionary, `symbols`), row 33's tree half (`tree`), and rows 31 and 44's new
 catalog relations (`relations`: a new fact is a catalog change, which is the design). Also inside one language alone
 under this draft: making the per-node `&mut dyn Output` of the go, rust and typescript syntax adapters generic

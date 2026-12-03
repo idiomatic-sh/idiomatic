@@ -340,7 +340,9 @@ definition; lint and the SDK re-export it under the same names (lint imports `tr
 implementation of `Locate`, made by `new(I)` (the kit): `Locate` is crossed per file, so the service takes the kit and
 enters `tree.locate.next_file` and `tree.locate.line_starts` (`TreePoint`, `locate/types.rs`). Execute
 (`ScanEnv::Locate`) and project's cross-file run hold one each, composed by the edges with their kit,
-`LocateService::new(kit.clone())` (dataflow.md D14). Lint re-exports the place words as `ryo_lint::Place::At`,
+`LocateService::new(kit.clone())` (dataflow.md D14); the service derives `Clone` (its kit is `Clone`), because
+`Locate` takes `&mut self` and execute's `open` clones the injected one into each worker's scratch. Lint re-exports the
+place words as `ryo_lint::Place::At`,
 `ryo_lint::Place::Missing`, `ryo_lint::Line` and `ryo_lint::LineColumn`. One outside crate, memchr (as core today), for
 the line starts.
 

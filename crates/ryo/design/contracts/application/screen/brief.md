@@ -334,7 +334,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    `certified` stay (execute times and counts them); `literal_positions` and `requirement_programs` are read from
    this crate (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
-   Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, at execute's `open`);
+   Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, on execute's first file of
+   the language in the worker);
    M15 (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's
    store-table copy, lent, never copied here).
 
@@ -582,7 +583,7 @@ Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
 1. The operator's part of screening is read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`; the
    language-aware part is here.
 2. `Answered` rows equal evaluated rows (the case table, row 10).
-3. Built per worker at execute's `open` (M14).
+3. Built per worker on execute's first file of the language in the worker (M14).
 4. Two calls, `contents` then `checks`, execute's fill between (M15).
 5. Rule applicability stays in execute: none here.
 6. Same-layer imports when acyclic: execute imports this crate; nothing to build here.

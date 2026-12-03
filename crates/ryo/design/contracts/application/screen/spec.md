@@ -60,7 +60,7 @@ pub trait PrepareScreensUseCase: Send + Sync {
     /// Builds the read-only screens of one worker for one target. Takes the loaded `programs`, the worker's `bound`
     /// programs, the `target` (a language, or the files no language claims) and the worker's dictionary `words`,
     /// lent for this call only, into which it interns the clause words. Returns the `Screens`. Never fails.
-    /// Called by execute's `open`, once per language the worker reads and once for unclaimed files.
+    /// Called by execute once per language the worker reads and once for unclaimed files, on the worker's first file of each.
     fn prepare_screens(&self, programs: &Programs, bound: &BoundPrograms, target: ScreenTarget<'_>, words: &mut impl Intern) -> Screens;
 }
 
@@ -78,7 +78,7 @@ pub trait ScreenUseCase: Send + Sync {
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-/// The file being screened, so the screen reads one file without knowing how it was filled. Implemented by execute.
+/// The file being screened, so the screen reads one file without knowing how it was filled. Implemented by execute, over the language's lend that execute's screening pass is handed (`FileLend`).
 pub trait ScreenFile {
     /// The tree type; static, so no tree call is virtual.
     type Tree: TreeRead;
@@ -358,7 +358,7 @@ compile-time assertion holds both. The exact listing (39 public items, 28 varian
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-SCREEN-1 | The screen MUST NOT change a finding: a rule is `Skip` only when it provably finds nothing, and `Facts::Unknown` or a partial read MUST count as "maybe". | tests `the_screen_never_changes_a_finding`, `incomplete_alternatives_cannot_prove_absence`, `unknown_facts_never_skip`, `a_partial_read_never_skips_nor_answers` |
-| REQ-SCREEN-2 | `Screens` MUST be built per worker at execute's `open`, once per language the worker reads, and then only read; neither pass builds anything. | test `prepare_builds_and_screen_builds_nothing` |
+| REQ-SCREEN-2 | `Screens` MUST be built per worker, once per language the worker reads (on its first file of it), and then only read; neither pass builds anything. | test `prepare_builds_and_screen_builds_nothing` |
 | REQ-SCREEN-3 | Each file MUST be screened by two calls: `contents` reads no fact and runs before execute's fill; `checks` runs after it and never undoes a `Skip`. Fact cells MUST be read in place, `facts` called at most once per relation per file, the probes MUST NOT fill, and per-file allocations MUST be the same at N and 4N. | tests `the_contents_pass_reads_no_fact_and_its_skips_stand`, `a_screened_relation_is_read_in_place`, `screen_crossings_equal_the_cells_read`, `probes_never_fill`, `screen_allocations_independent_of_n` |
 | REQ-SCREEN-4 | The screen MUST only read: it never runs a rule, writes a row, carries anything across files or decides applicability, and a reused scratch MUST keep nothing of the last file. | tests `screen_writes_no_row`, `a_partial_read_leaves_no_word_or_row_in_the_next_file`, `a_scratch_keeps_nothing_of_the_last_file` |
 | REQ-SCREEN-5 | Nodes MUST leave only as a `NodeSet`, never as a bit mask, word slice or table type; the built public API MUST equal api.txt line for line. | listing check (listing-diff.py); test `node_set_iterates_each_position_once` |
@@ -447,7 +447,7 @@ worker) is not carried: it is a later perf iteration.
 
 | Mechanism it must not change | Why |
 |---|---|
-| M14: screens prepared per worker, once per language, at execute's `open` | build 139's `Retained` per worker; rows 19 and 49 rest on it |
+| M14: screens prepared per worker, once per language, on the worker's first file of it (execute decision 2) | build 139's `Retained` per worker; rows 19 and 49 rest on it |
 | M15: two calls per file, `contents` before execute's fill, `checks` after | build 139's contents screen, fill, checks screen order |
 | M16: `facts` reads execute's store-table copy, lent, never copied here | build 139 copies once for the screen; no second copy |
 

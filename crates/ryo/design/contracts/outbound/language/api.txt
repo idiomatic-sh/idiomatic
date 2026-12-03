@@ -18,7 +18,8 @@
 # No layout word in any signature: NodeTable, NodeTableBuilder, FilledColumns, FactColumn are absent on purpose.
 # `LanguagePort::{relations, supports}` and their answers are gone with the dropped describe crate (under NO LONGER PUBLIC).
 # The fill hands each column over by value (`TableFill::column(Vec<CellWord>)`) from a pooled column (`TableFill::take`);
-# the demand reaches every fill body; the language owns no dictionary; `syntax_error_rows`, `fixed`, `Noted` and the
+# every fill is whole, as build 139 fills (every column of every row; a `Demand` that is not a declared key is the whole
+# relation), and a `FillItem` body takes no demand; the language owns no dictionary; `syntax_error_rows`, `fixed`, `Noted` and the
 # names the nine languages write through this crate (section 4b) are listed; a named relation's rows go through a sink.
 # `FileProject: Sync`; `Clone` for `Languages`/`LanguageConnection`; the store import is one way.
 # No `Option` in a public line: named cases (`Coverage`, `SourceWords::Undeclared`, a `&dyn FileProject` always handed,
@@ -84,6 +85,7 @@ pub fn ryo_language::domain::connection::interface::Connection::fixed(&self, &ry
 pub fn ryo_language::domain::connection::interface::Connection::syntax_error_rows(&self, &ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)
 pub fn ryo_language::domain::connection::interface::Connection::filled<I: ryo_language::FillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill
 pub fn ryo_language::domain::connection::interface::Connection::filled_keyed<I: ryo_language::KeyedFillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill
+pub fn ryo_language::domain::connection::interface::Connection::file_source<'a, 'f: 'a, W: ryo_language::Fillers, I: ryo_measure::instruments::interface::Instruments>(&self, &'a mut W::File<'f>, &'a I) -> impl ryo_language::FactSource + 'a
 pub use ryo_language::domain::connection::interface::Connection
 pub struct ryo_language::LanguageConnection
 pub fn ryo_language::LanguageConnection::build(&self) -> &ryo_language::LanguageBuild
@@ -221,6 +223,8 @@ impl ryo_relations::Rows<ryo_relations::<module>::<Relation>Row> for ryo_languag
 pub fn ryo_language::contract::Collect::clear(&mut self)
 pub fn ryo_language::contract::Collect::fill(&mut self, ryo_relations::Relation) -> &mut dyn ryo_table::TableFill
 pub fn ryo_language::contract::Collect::read(&mut self, ryo_relations::Relation) -> ryo_language::contract::CollectedReader<'_>
+pub fn ryo_language::contract::Collect::fill_named(&mut self, &ryo_language::FileRelation) -> &mut dyn ryo_table::TableFill
+pub fn ryo_language::contract::Collect::read_named(&mut self, &ryo_language::FileRelation) -> ryo_language::contract::CollectedReader<'_>
 pub fn ryo_language::contract::Collect::partials(&self) -> &[ryo_language::CollectedPartial]
 pub fn ryo_language::contract::Collect::partials_at(&self) -> &[ryo_language::CollectedPartialAt]
 pub struct ryo_language::contract::CollectedReader<'c>  [derives: Clone, Copy, Debug]
@@ -239,7 +243,9 @@ impl core::cmp::Eq for ryo_language::FilePath
 pub struct ryo_language::ManifestFile { pub path: ryo_language::FilePath, pub text: ryo_language::ManifestText }
 pub struct ryo_language::ManifestInput<'a, D> { pub request: &'a ryo_language::ProjectRequest, pub derived: &'a D }
 pub struct ryo_language::ManifestName(pub &'static str)
-pub struct ryo_language::ManifestReader<R: ryo_relations::RelationsItem, D = ()>
+pub struct ryo_language::ManifestReader<R: ryo_relations::RelationsItem, D = ()> { pub read: fn(&ryo_language::ManifestInput<'_, D>, &mut ryo_language::Symbols, &mut dyn ryo_relations::Rows<<R as ryo_relations::RelationsItem>::Row>), pub relation: core::marker::PhantomData<fn() -> R> }
+impl<R: ryo_relations::RelationsItem, D> core::clone::Clone for ryo_language::ManifestReader<R, D>
+impl<R: ryo_relations::RelationsItem, D> core::marker::Copy for ryo_language::ManifestReader<R, D>
 pub struct ryo_language::ManifestText(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_language::ObservedEntries(pub std::sync::Arc<[ryo_language::EntryObservation]>)
 pub struct ryo_language::ProjectEntries(pub Vec<ryo_language::FilePath>)
@@ -382,6 +388,20 @@ pub use ryo_table::RowNumber
 pub use ryo_table::ColumnNumber
 pub use ryo_tree::TreeRead
 pub use ryo_tree::TreeWrite
+# the tree words the nine write in their syntax adapters at build 139 (`SyntaxAcceptance` 8 files, `DiagnosticCode` 4,
+# `DiagnosticMetadata` 4, `DiagnosticPhase` 6, `TreeImpact` 6, `EmbeddedText` 3, `TokenText` 4), the answers of the tree
+# calls they make (`form_of`, `property_of`, `embed`), and the name `link!` writes
+pub use ryo_tree::SyntaxAcceptance
+pub use ryo_tree::DiagnosticCode
+pub use ryo_tree::DiagnosticMetadata
+pub use ryo_tree::DiagnosticPhase
+pub use ryo_tree::TreeImpact
+pub use ryo_tree::EmbeddedText
+pub use ryo_tree::EmbeddedRoot
+pub use ryo_tree::ElementForm
+pub use ryo_tree::TokenText
+pub use ryo_tree::PropertyText
+pub use ryo_relations::LanguageName
 pub enum ryo_language::WalkError
 pub enum ryo_language::WalkError::Library { reason: ryo_language::ToolMessage }
 pub enum ryo_language::WalkError::Unsupported
@@ -670,8 +690,6 @@ pub ryo_language::LanguagePoint::ProjectSpread
 pub ryo_language::LanguagePoint::OpenLayer
 pub ryo_language::LanguagePoint::WalkClear
 pub ryo_language::LanguagePoint::VocabularyFreeze
-pub ryo_language::LanguagePoint::VocabularyDeclaredTerms
-pub ryo_language::LanguagePoint::VocabularyWordsOf
 pub ryo_language::LanguagePoint::WalkWriter
 pub ryo_language::LanguagePoint::WalkFinished
 impl core::clone::Clone for ryo_language::LanguagePoint
@@ -693,10 +711,13 @@ pub fn ryo_language::LanguagePort::reads_manifest(&self, &ryo_language::FilePath
 pub fn ryo_language::LanguagePort::unknown_reasons(&self) -> ryo_language::UnknownReasons
 # the language port's answers, moved from core
 pub struct ryo_language::ProjectAnswer { pub refused: Vec<ryo_language::RefusedManifest>, pub unlisted: Vec<ryo_language::FilePath>, pub consulted: Vec<ryo_language::FilePath>, pub observed_entries: Vec<ryo_language::EntryObservation> }
-pub struct ryo_language::ProjectToRead<'a> { pub root: &'a ryo_language::RootPath, pub repository: ryo_language::Repository, pub search_scope: &'a ryo_language::ProjectSearchScope, pub given_inventory: &'a ryo_language::GivenProjectInventory, pub observed_entries: &'a ryo_language::ObservedEntries, pub manifests: &'a [ryo_language::ManifestFile], pub files: &'a [ryo_language::FilePath], pub notes: &'a [ryo_language::Bytes], pub wanted: &'a [ryo_relations::Relation] }
+pub struct ryo_language::ProjectToRead<'a> { pub root: &'a ryo_language::RootPath, pub repository: ryo_language::Repository, pub search_scope: &'a ryo_language::ProjectSearchScope, pub given_inventory: &'a ryo_language::GivenProjectInventory, pub observed_entries: &'a ryo_language::ObservedEntries, pub manifests: &'a [ryo_language::ManifestFile], pub files: &'a [ryo_language::FilePath], pub notes: &'a [ryo_language::FileNote], pub wanted: &'a [ryo_relations::Relation] }
+pub enum ryo_language::FileNote
+pub enum ryo_language::FileNote::Unwritten
+pub enum ryo_language::FileNote::Written { language: ryo_language::LanguageNumber, notes: ryo_language::Bytes }
+pub struct ryo_language::LanguageNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_language::RefusedManifest { pub language: ryo_relations::LanguageName, pub path: ryo_language::FilePath, pub reason: ryo_language::ToolMessage }
 pub enum ryo_language::LanguageError
-pub enum ryo_language::LanguageError::Catalog { reason: ryo_language::ToolMessage }
 pub enum ryo_language::LanguageError::Manifest { reason: ryo_language::ToolMessage }
 pub enum ryo_language::ManifestReading  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::ManifestReading::Read
@@ -704,7 +725,7 @@ pub enum ryo_language::ManifestReading::NotRead
 pub trait ryo_language::FillItem
 pub type ryo_language::FillItem::Relation: ryo_relations::RelationsItem
 pub type ryo_language::FillItem::Walk: ryo_language::Fillers
-pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)
+pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)
 pub trait ryo_language::KeyedFillItem: ryo_language::FillItem
 pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)
 pub trait ryo_language::ManifestItem: ryo_language::declared::Manifest
@@ -860,7 +881,7 @@ impl core::default::Default for ryo_language::domain::connection::service::Conne
 pub use ryo_language::domain::connection::service::ConnectionService
 pub fn ryo_language::LanguageConnection::new<W: ryo_language::WalkEngine + 'static, P: ryo_language::ProjectEngine + 'static>(ryo_relations::LanguageName, ryo_language::LanguageBuild, W, P) -> ryo_language::LanguageConnection
 pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments>
-pub fn ryo_language::NumberedWalk::new(W, I) -> Self
+pub fn ryo_language::NumberedWalk::new(W, I) -> Result<Self, ryo_language::FixedNamesError>
 impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::WalkEngine for ryo_language::NumberedWalk<W, I>
 pub fn ryo_language::outbound::language::factory::linked<I: ryo_measure::instruments::interface::Instruments>(ryo_language::Languages, I) -> impl ryo_language::LanguagePort
 pub struct ryo_language::domain::builders::service::BuildersService
@@ -952,6 +973,11 @@ pub use ryo_measure::fixtures::contract::reports_every_point
 pub use ryo_tree::tree_text::interface::TreeText
 
 # NO LONGER PUBLIC
+pub enum ryo_language::LanguageError::Catalog { reason: ryo_language::ToolMessage }  -- goes: its only producer was `LanguagePort::relations` (core outbound/language/interface.rs:16-21 at 2a207464c), dropped with describe; `project` answers `Manifest` alone
+pub ryo_language::LanguagePoint::VocabularyDeclaredTerms  -- goes: `declared_terms` is called by execute (executor reader.rs:45, reader_run/packet.rs:605 at 2a207464c), never by this crate
+pub ryo_language::LanguagePoint::VocabularyWordsOf  -- goes: `words_of` is called by ryoql (query_language comparing/service.rs:360 at 2a207464c), never by this crate
+pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)  -- the body takes no demand, as build 139's `FillItem::fill(file, words, rows)` (fillers/types.rs:56-61): every fill is whole (decision 12)
+pub fn ryo_language::NumberedWalk::new(W, I) -> Self  -- answers `Result<Self, FixedNamesError>` (decision 13): build 139 stopped there with `.expect("walk vocabulary")` (numbered.rs:56-62)
 pub struct ryo_language::Collect { pub relations: Vec<ryo_relations::Relation>, pub words: Vec<ryo_language::CollectedWord>, pub partials: Vec<ryo_language::CollectedPartial>, pub partials_at: Vec<ryo_language::CollectedPartialAt>, pub cause_buffers: Vec<ryo_language::CollectedCause> }  -- owner "no exceptcion": replaced by the opaque `ryo_language::contract::Collect` above, which writes through ryo_table's fixture `CountingStore`
 pub struct ryo_language::CollectedWord(pub u64)  -- owner "no exceptcion": a cell copied out of a table, under a name `no-cell-copies` cannot see; gone, cells stay in the store  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_language::CollectedRow { pub relation: ryo_relations::Relation, pub words: Vec<ryo_language::CollectedWord> }  -- owner "no exceptcion": an owned list of cells; gone, `Collect::read` lends the store's reader
@@ -982,7 +1008,7 @@ pub enum ryo_language::Absence  -- dropped: "crate? delete both."
 pub enum ryo_language::Absence::Reads  -- dropped: "crate? delete both."
 pub enum ryo_language::Absence::Because(ryo_relations::AbsenceCause)  -- dropped: "crate? delete both."
 # private now, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_language::file_source<'a, 'f, W: ryo_language::Fillers>(&'a mut W::File<'f>) -> impl ryo_language::FactSource + 'a  -- now `Connection::file_source` (USE CASES), public: all nine walks call it to make the `FactSource` they lend, and it takes the kit, as only it sees a fill's rows and answer
 # Items that left the public interface earlier.
 # the root names of three author-library calls, now methods of their concepts (section 6)
 pub fn ryo_language::entry_state(..) -> ryo_language::ObservedEntryState  -- now `ProjectContext::state` (section 6)
@@ -1056,7 +1082,8 @@ pub trait ryo_core::outbound::language::interface::LanguagePort  -- moved here (
 pub struct ryo_core::outbound::language::adapters::use_case::connection::LanguageConnection  -- moved here, without `parse`
 pub fn ryo_core::outbound::language::factory::use_case(..)  -- `Languages` (the edge collects the linked languages)
 pub struct ryo_core::outbound::language::types::LanguageBuild(pub Box<str>)  -- `ryo_language::LanguageBuild` (one definition)
-pub struct ryo_core::outbound::language::types::{ProjectNotes, NoteWriting, SourceSelection, FileToRead, FileReading, RoleWriting}  -- left from main's parse, walk and begin_semantics methods; whether anything names them is not checked
+pub struct ryo_core::outbound::language::types::ProjectNotes(pub Vec<Option<FileNotes>>)  -- `ProjectToRead.notes: &[FileNote]` (`Unwritten`, `Written { language: LanguageNumber, notes }`), build 139's `FileNotes` (values stored_facts/types.rs:85-96) with the `Option` a named case
+pub struct ryo_core::outbound::language::types::{NoteWriting, SourceSelection, FileToRead, FileReading, RoleWriting}  -- left from main's parse, walk and begin_semantics methods; no line of the rebuild names them
 pub struct ryo_values::domain::descriptions::types::LanguageName(pub Box<str>)  -- `ryo_relations::LanguageName` (one definition, on the relations listing, because plan names it: review B1; the first draft of this listing defined it here)
 pub struct ryo_sdk::domain::language::types::Language  -- `ryo_language::LanguageConnection` (name, build, configuration_identity, skips, primary_role are its engines' answers)
 pub fn ryo_sdk::resources::languages::macros::link::{link, walking}  -- `ryo_language::link`, one call

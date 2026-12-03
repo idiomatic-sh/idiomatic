@@ -22,7 +22,7 @@ caller without the other, and inbound/lint needs one seam for the whole phase.
 
 | In | Out |
 |---|---|
-| the project population: the project's relations read once per project, lent to each file's visit | reading the disk for the project's entries (`Environment`, `Authority`): outbound/corpus, as the language's `FileProject` |
+| the project population: the project's relations read once per project, lent to each file's visit | reading the disk for the project's entries (`Environment`, `Authority`): outbound/corpus's memo, behind the language's `FileProject`, which inbound/lint implements privately |
 | the hand-over: what each file sends during `scan`, packed into the worker's store | deciding what a file carries (application/execute) and computing the cut (domain/plan) |
 | joining the workers' hand-overs in file order and releasing each table after its last reader | the packed column layout of carried rows (`Tables::pack`, `Tables::renumber`, `Population`): outbound/store |
 | running every cross-file rule once per call over every request, through `Run::run` | the operators and kernels themselves (domain/operators) |
@@ -37,7 +37,7 @@ caller without the other, and inbound/lint needs one seam for the whole phase.
 | Term | Meaning |
 |---|---|
 | cross-file rule | a rule whose plan reads what more than one file hands over, run after the last file. |
-| hand-over | what one file sends to this crate during `scan` through execute's `CrossFileSink` (`rows`, `none`, `notes`, `manifest`). |
+| hand-over | what one file sends to this crate during `scan` through execute's `CrossFileSink` (`rows`, `frontier`, `notes`, `manifest`); keyed by file, `RuleOrdinal` and `RequestPlace`, its blocks by `CarriedBlock` (execute decision 15). |
 | `Handover` | one worker's held hand-overs, packed blocks only (`S::Packed`). |
 | `FileHandover` | the intake for one file, given to execute's `scan` as its `CrossFileSink`. |
 | project population | the project's own relations (`RowScope::Project`), read once per project, held as packed blocks per (relation, file). |
@@ -108,7 +108,7 @@ pub trait CrossFileSpread<S: ryo_table::Tables>: Send + Sync {
     fn spread(&self, jobs: CrossFileJobs<'_, S>) -> Result<JobAnswers<S>, CrossFileError>;
 }
 // Implemented here, declared by application/execute:
-// - `ryo_execute::CrossFileSink<S>` for `FileHandover` (rows, none, notes, manifest), which execute's `scan` calls;
+// - `ryo_execute::CrossFileSink<S>` for `FileHandover` (rows, frontier, notes, manifest), which execute's `scan` calls;
 // - `ryo_execute::ProjectTables` for `ProjectPopulation` (file_tables: the file's packed blocks read in place into
 //   the lent fills).
 // Used as they are: ryo_language::LanguagePort, ryo_scheduler::SchedulerPort, ryo_table::StoreFactory, ryo_tree::Locate.
@@ -124,6 +124,8 @@ pub trait CrossFileEnv: Send + Sync {
     type Stores: ryo_table::StoreFactory + Send;
     /// Tree's shared locate code, which works out a cross-file row's line and column.
     type Locate: ryo_tree::Locate;
+    /// Operators' run, which evaluates each cross-file program over the joined inputs (build 139's `finish::Exec` per program, batch.rs:783, closed_workers.rs:273); generic, never `dyn`.
+    type Run: ryo_operators::Run<<Self::Stores as ryo_table::StoreFactory>::Store> + Send + Sync;
     /// Where the jobs run: `SpreadService` in the product, a recording fixture in tests.
     type Spread: CrossFileSpread<<Self::Stores as ryo_table::StoreFactory>::Store>;
     /// The per-rule budget: `UnboundedBudget` at the lint edge, lint's resident-memory budget at the rows edge.
@@ -134,7 +136,7 @@ pub trait CrossFileEnv: Send + Sync {
 impl<E: CrossFileEnv> CrossFileUseCaseImpl<E> {
     /// Builds the cross-file use case from the language port (crossed once per project) and the environment's
     /// collaborators. Called once by the edge that composes lint.
-    pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: E::Stores, locate: E::Locate, spread: E::Spread, budget: E::Budget, kit: E::Instruments) -> Self;
+    pub fn new(language: Arc<dyn ryo_language::LanguagePort>, stores: E::Stores, run: E::Run, locate: E::Locate, spread: E::Spread, budget: E::Budget, kit: E::Instruments) -> Self;
 }
 impl<F: ryo_table::StoreFactory + Send, I: Instruments> ProjectPopulationUseCaseImpl<F, I> {
     /// Builds the project read from the language port, the store factory it reads into and the kit (form A).
@@ -175,7 +177,7 @@ pub struct Handovers<S: ryo_table::Tables>(pub Vec<Handover<S>>);
 pub struct ProjectInputs<'a> {
     /// The project's files.
     pub inventory: &'a [ryo_language::FilePath],
-    /// The disk as the language's `FileProject` (outbound/corpus implements it); the only disk this crate sees.
+    /// The disk as the language's `FileProject` (inbound/lint implements it privately, over corpus's memo); the only disk this crate sees.
     pub observe: &'a (dyn ryo_language::FileProject + Sync),
 }
 impl<K> ProjectPopulation<'_, K> {
@@ -367,7 +369,7 @@ Feature: the cross-file phase of a lint call
 |---|---|---|
 | perf row 4: the project environment only for files whose language uses the project | never builds an environment; project relations read once per project only for relations a loaded rule reads | `ProjectInputs.observe: &(dyn FileProject + Sync)`; the language's `uses_project` at link |
 | perf row 7: file-local rules leave the phase; inputs released after the last reader (dagster 1,245.4 to 477.0 MiB) | `carry/` takes only what execute sends; `last_reader/` counts readers per carried table over every request and releases inside the run | `ReceiveUseCase::receive`, `FileHandover: CrossFileSink`, `CrossFileUseCase::cross_file` once per call |
-| perf row 23: shared project populations, capture by subject (peak 9,487.7 to 1,874.2 MiB) | one population per project shared by every request; the joined input read by key (`TableRead::matching`), made whole only on demand; equal producers share one held table | `ProjectPopulation<'a, K>`, `RequestProject::Read(&P)` |
+| perf row 23: shared project populations, capture by subject (peak 9,487.7 to 1,874.2 MiB) | one population per project shared by every request; the joined input read by key, pieces in hand (`Tables::pieces(&joined, column, key)`, `Tables::reach`; build 139's `Population::find`, `contains_keys`, `neighbors`, `probe`, population.rs:490-567), `full()` made once for a whole read; equal producers share one held table | `ProjectPopulation<'a, K>`, `RequestProject::Read(&P)` |
 | perf row 18: answers as packed tables per rule | each `CrossFileAnswer` holds one `RuleAnswer::Rows` table, no per-row callback | `CrossFileAnswer.answer: RuleAnswer<S>` |
 | perf row 1: the cut computed once when rules load | read from `Programs`, never recomputed | `CrossFileRun.programs` |
 | perf row 13: frozen and shared, not copied per worker | `Handover::new` seeds its dictionary over `Programs::symbols()` | `Handover::new(&Programs)` |
@@ -398,7 +400,7 @@ Feature: the cross-file phase of a lint call
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `CrossFileUseCaseImpl::new` | `Arc<dyn LanguagePort>`, `E::Stores: StoreFactory`, `E::Locate: Locate`, `E::Spread: CrossFileSpread`, `E::Budget: RuleBudget`, `E::Instruments: Instruments` (form B, one `CrossFileEnv`) | edges/cli, edges/sdk, handed to inbound/lint |
+| `CrossFileUseCaseImpl::new` | `Arc<dyn LanguagePort>`, `E::Stores: StoreFactory`, `E::Run: Run<Store>`, `E::Locate: Locate`, `E::Spread: CrossFileSpread`, `E::Budget: RuleBudget`, `E::Instruments: Instruments` (form B, one `CrossFileEnv`) | edges/cli, edges/sdk, handed to inbound/lint |
 | `ProjectPopulationUseCaseImpl::new` | `Arc<dyn LanguagePort>`, `F: StoreFactory`, `I: Instruments` (form A) | the same edges |
 | `ReceiveUseCaseImpl::new` | `I: Instruments` | the same edges |
 | `SpreadService::new` | `Arc<dyn SchedulerPort>`, `I: Instruments` | the same edges, as `E::Spread` |
@@ -439,7 +441,7 @@ Feature: the cross-file phase of a lint call
 
 Places with deliberately no point (per cell, row, element or token; measured out of process by crate): relations split
 by notes (`Description::needs_notes`, per element); provider cells decoded into the population (per cell); one row
-located (per row); keyed reads of joined blocks (`TableRead::matching`, per row). The six unit services take no kit;
+located (per row); keyed reads of joined blocks (`Tables::pieces`, per piece in hand). The six unit services take no kit;
 they are measured at the use cases' points around them.
 
 ## 10. Decisions
@@ -449,7 +451,7 @@ they are measured at the use cases' points around them.
 | 1 | The crate's name, since the language contract already has a `ProjectUseCase` | the crate is `cross_file` (package `idiomatic-sh-ryo-cross_file`, library `ryo_cross_file`); its trait is `CrossFileUseCase` | Accepted | one name per concept; main's own word for this phase was `cross_file` |
 | 2 | How a carried table crosses workers | as build 139 carries it: `Tables::pack` at `CrossFileSink::rows`, one re-numbering per block at the join (`Tables::renumber`), kernels read the joined blocks in place; no `lend`, no spill adapter; a frozen read-only table is a later perf iteration | Settled | move today's mechanisms behind the contract (mechanisms.md M3, M4) |
 | 3 | Carried rows between runs | never kept; on an unchanged rerun the last cross-file answers are replayed and this phase is not entered | Measured | the warm and one-edit cells of decision 6 check it |
-| 4 | Where the project's disk lookups (`Environment`, `Authority`) live | in outbound/corpus, offered as the language's `FileProject`; this crate and execute see only that | Accepted | no disk inside an application crate |
+| 4 | Where the project's disk lookups (`Environment`, `Authority`) live | in outbound/corpus's memo, behind the language's `FileProject`, which inbound/lint implements privately; this crate and execute see only that | Accepted | no disk inside an application crate |
 | 5 | Main's per-rule memory budget guard, which has no caller at build 139 | restored: an injected `RuleBudget` asked once per cross-file rule; a refused rule answers `FileRefusal::OverBudget` | Accepted | the guard was lost with the contract, not because it failed |
 | 6 | The warm and one-edit runs | Django warm rerun and one edit no worse than build 139's own cells beyond their noise floor, build 139 re-measured in the same window (gate-outcome.md), with the cache's decision 3 | Measured | a gate check, not a choice |
 | 7 | `project` imports `execute`, a crate in the same layer | same-layer imports are allowed when there is no loop, written into the plan | Accepted | execute declares the ports this crate implements |

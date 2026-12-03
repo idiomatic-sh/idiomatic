@@ -35,13 +35,13 @@
 # none: this crate needs no port
 
 # FACTORIES (not a contract)
-pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> ryo_language::LanguageConnection
+pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 pub mod ryo_python::settings
 pub mod ryo_python::settings::parser_settings
 pub mod ryo_python::settings::parser_settings::value
@@ -59,9 +59,9 @@ pub enum ryo_python::settings::types::PythonTargetVersion  [derives: Clone, Copy
     Py314
     Py315
     Latest
-pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
-pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> ryo_language::LanguageConnection
+pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 pub mod ryo_css::fixtures
 pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_css::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
@@ -108,13 +108,15 @@ pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -
 #   `ryo_language::domain::project_context::interface::ProjectContext`, `ryo_language::domain::shapes::interface::Shapes`, `ryo_language::domain::symbol_table::interface::SymbolTable`,
 #   `ryo_language::domain::targets::interface::Targets`, `ryo_language::domain::trees::interface::Trees`, and the tree's one-pass writer `ryo_tree::tree_write::interface::TreeWrite`.
 # Each language crate CALLS, privately, `ryo_language::domain::connection::interface::Connection`
-#   (all nine call `syntax_error_rows`, python `fixed`, every `fills!` expansion `filled`/`filled_keyed`), as `ConnectionService.syntax_error_rows(..)`,
+#   (all nine walks call `file_source`, all nine `syntax_error_rows`, python `fixed`, every `fills!` expansion `filled`/`filled_keyed`), as `ConnectionService.syntax_error_rows(..)`,
 #   `.fixed(..)` with `use ryo_language::Connection`; `fixed_names::checked(..)` is `CheckedNames::try_from(..)`; the author library's services are made by `Default`.
 
 
 # NOTES on the lines above:
 # - Each `linked` builds its connection with `link!(name, walk: .., project: .., instruments: instruments)` (no `parse:`
-#   argument), its walk's `WalkPorts` holding a clone of the kit; python's and rust's project contracts hold a clone too
+#   argument) and answers its `Result<LanguageConnection, FixedNamesError>` (outbound/language decision 13: build 139
+#   stopped there with `expect`); its walk's `WalkPorts` hold a clone of the kit, which the walk hands
+#   `Connection::file_source(&mut file, &instruments)` when it lends its file; python's and rust's project contracts hold a clone too
 #   (python's manifest and context points, rust's spread point). `linked_with_settings` is the same with the parser setting
 #   the Ruff benchmark sets.
 # - `PythonTargetVersion` keeps build 139's derives (settings.rs:13); its `#[default]` is `Latest`.

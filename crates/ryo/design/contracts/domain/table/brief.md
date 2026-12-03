@@ -22,11 +22,12 @@ tests.tsv, sheet.md}. Paths in moves.tsv are in /workspaces/idiomatic-public-ben
 What you build: The table contract: the logical words every crate uses to read and write a table of cells, with no
    layout in any signature (no `cols`, `cells`, `Vec<Vec<..>>`). It has two contract concepts and no service: `tables/`
    (`Tables` with its handles `TableRead`, `ColumnRead`, `TableWrite`, `TableFill`, the cell and row words, `Shape`,
-   `WordMap`) and `store_factory/` (`StoreFactory`, `WorkerShare`). outbound/store implements both; operators, execute
-   and project are generic over `S: Tables` and are handed a `StoreFactory` through their `new`. Build 139's mechanisms
-   move behind it unchanged: packed answer rows (`Answers`), the hand-over (`Packed`, `pack`, `renumber`), populations,
-   and `write_retained`. The crate imports nothing and takes no instruments: its contract calls are measured at the
-   store's points.
+   `WordMap`, `ReservedWords`, `TableError`, `CarryNumbers`) and `store_factory/` (`StoreFactory`, `WorkerShare`).
+   outbound/store implements both; operators, execute and project are generic over `S: Tables` and are handed a
+   `StoreFactory` through their `new`. Build 139's mechanisms move behind it unchanged: packed answer rows (`Answers`),
+   the hand-over (`Packed`, `pack` handed the file, the read columns and the hand-over's numbers, `renumber`),
+   populations, the fill ended with its word map (`write_filled`, `filled`), and `write_retained`. The crate imports no
+   Ryo crate and takes no instruments: its contract calls are measured at the store's points.
 
 | File | What it gives you |
 |---|---|
@@ -37,8 +38,8 @@ What you build: The table contract: the logical words every crate uses to read a
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-- Your dependencies are the generated stubs (BUILD.md section 3 step 3). This crate imports no Ryo crate and no outside
-  crate (std only).
+- Your dependencies are the generated stubs (BUILD.md section 3 step 3). This crate imports no Ryo crate; its one
+  outside crate is rustc-hash =2.1.3 (`ReservedWords`' map, build 139's `FxHashMap`).
   Dev-dependencies: idiomatic-sh-ryo-measure (stub path; `CountingAllocator`, no feature), divan =0.1.21 (build 139's
   workspace version).
 
@@ -47,8 +48,8 @@ What you build: The table contract: the logical words every crate uses to read a
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
-| S2 | Public interface equals api.txt | prints nothing (93 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
-| S3 | Every tests.tsv test passes | the 24 rows of this crate pass, none ignored; the store's row runs in outbound/store, the Tastemaker row in pre-commit | nextest + doctests with `fixtures` | Builder (stub-free), Integrator (all) (item 9) |
+| S2 | Public interface equals api.txt | prints nothing (154 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
+| S3 | Every tests.tsv test passes | the 30 rows of this crate pass, none ignored; the store's row runs in outbound/store, the check-di row in the contracts check | nextest + doctests with `fixtures` | Builder (stub-free), Integrator (all) (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
@@ -71,7 +72,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: none. `[dev-dependencies]`:
+   Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: rustc-hash =2.1.3. `[dev-dependencies]`:
    idiomatic-sh-ryo-measure (no feature), divan =0.1.21. `[features]`: `fixtures = []` (test-only), nothing else.
    `[[bench]] name = "performance", harness = false`. As its own workspace root in your worktree: an empty `[workspace]`
    table, build 139's lock beside it.
@@ -79,7 +80,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
    ```text
    idiomatic-sh-ryo-table/                # the crate folder
-   ├── Cargo.toml                         # the manifest: no dependencies, `fixtures` feature, the bench (as above)
+   ├── Cargo.toml                         # the manifest: rustc-hash only, `fixtures` feature, the bench (as above)
    ├── README.md                          # the sheet's Owns sentence
    ├── LICENSE                            # from values (path-only)
    ├── benches/                           # the crate's bench
@@ -95,66 +96,66 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
        │   ├── fixtures.rs                # pub mod contract; only
        │   └── fixtures/                  # the case file every store factory runs
        │       └── contract.rs            # each_worker_store_runs_the_table_cases
-       ├── tables.rs                      # pub mod interface; pub mod types; mod errors; pub mod shape; pub mod word_map;
+       ├── tables.rs                      # pub mod interface; pub mod types; pub mod errors; pub mod shape; pub mod word_map;
        │                                  # #[cfg(feature = "fixtures")] pub mod fixtures;
        └── tables/                        # the store's contract, a contract concept (no service.rs)
-           ├── interface.rs               # Tables, TableRead, ColumnRead, TableWrite, TableFill (no default bodies)
+           ├── interface.rs               # Tables, TableRead, ColumnRead, TableWrite, TableFill, CarryNumbers (no default bodies)
            ├── types.rs                   # ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, FileRenumbering,
            │                              # Half, NameText, Offset, Position, RowCount, RowNumber, ShapeColumn, WordRenumbering
-           ├── errors.rs                  # TableError (pub(crate))
+           ├── errors.rs                  # TableError: its eight refusals, hand-written Display and Error
            ├── shape.rs                   # pub mod value; #[cfg(test)] mod value_test;
            ├── shape/                     # the step's column list, a value
-           │   ├── value.rs               # Shape: From, columns; the private column_number
+           │   ├── value.rs               # Shape: one Arc<[ShapeColumn]>; From, columns, column_number
            │   └── value_test.rs          # the shape's unit tests
            ├── word_map.rs                # pub mod value; #[cfg(test)] mod value_test;
            ├── word_map/                  # the lent Symbol column's word map, a value
-           │   ├── value.rs               # WordMap: new, own (the maps build 139's packet makes once per file)
+           │   ├── value.rs               # ReservedWords, WordMap: new, own, run_word (build 139's word cache inputs)
            │   └── value_test.rs          # the word map's unit tests
            ├── fixtures.rs                # pub mod contract; pub mod crossings; pub mod store; only
            └── fixtures/                  # test support behind the `fixtures` feature
-               ├── contract.rs            # the cases every store runs
-               ├── crossings.rs           # counts each call once (test-only `Crossings`)
-               └── store.rs               # the reference store over plain columns
+               ├── contract.rs            # table_cases: the cases every store runs
+               ├── crossings.rs           # Crossings: the counts CountingStore keeps (test-only)
+               └── store.rs               # CountingStore and its table, reader, column and writer
    ```
 
-2. MOVE THE CODE (moves.tsv, 53 rows)
-   Count per kind: path-only 9, signature 3, rewritten 20, restored-main 4, from-branch (claude/spike-table-port) 5,
-   left-behind 12 (sum 53). T = crates/ryo/crates/domain/idiomatic-sh-ryo-table.
+2. MOVE THE CODE (moves.tsv, 54 rows)
+   Count per kind: path-only 9, signature 3, rewritten 21, restored-main 4, from-branch (claude/spike-table-port) 5,
+   left-behind 12 (sum 54). T = crates/ryo/crates/domain/idiomatic-sh-ryo-table.
 
    | Concept | Source (rev:path:lines) | Destination | Kind | What changes |
    |---|---|---|---|---|
-   | tables | d98af47df8:executor/src/finish/table_port.rs:24-77 | T/src/tables/interface.rs | from-branch | variant C traits rewritten to api.txt: `TablePort` -> `Tables`; `TableRead::Column` -> `Cursor`; no `column_into`; `Writer` gains `+ TableFill`; `Packed`, `pack`, `renumber`, `write_retained`, `write_filled`, `population`, `Answers`, `answers`; `TableFill { take, column }` |
+   | tables | d98af47df8:executor/src/finish/table_port.rs:24-77 | T/src/tables/interface.rs | from-branch | variant C traits rewritten to api.txt: `TablePort` -> `Tables`; `TableRead::Column` -> `Cursor`; no `column_into`; `Writer` gains `+ TableFill`; `Filler`, `write_filled`, `filled`; `Packed`, `pack` (home, read columns, `CarryNumbers`), `renumber`, `write_retained`, `population` (refusing), `Pieces`, `pieces`, `reach` (a population's pieces in hand), `Answers`, `AnswerWriter`, `write_answers`; `TableFill { take, column }`; `CarryNumbers { file, word }` |
    | tables | d98af47df8:table_port.rs:9-12 | T/src/tables/types.rs | from-branch | `RowNumber(pub u32)` (main's `RowIndex` renamed and narrowed) |
    | tables | d98af47df8:table_port.rs:14-16 | T/src/tables/types.rs | from-branch | `ColumnName(pub Box<str>)` |
-   | tables | d98af47df8:table_port.rs:18-22 | T/src/tables/shape/value.rs | from-branch | `Shape` becomes a value: field private, `Vec<ShapeColumn>`, `From<Vec<ShapeColumn>>`, `columns()`; shared as one `Rc` so `Clone` is a reference count and `prepare` keeps a clone (sheet.md section 7, the table spike) |
+   | tables | d98af47df8:table_port.rs:18-22 | T/src/tables/shape/value.rs | from-branch | `Shape` becomes a value: field private, one `Arc<[ShapeColumn]>`, so a derived `Clone` is a reference count and `Shape` is `Send + Sync`; `From<Vec<ShapeColumn>>`, `columns()`; `prepare` keeps a clone (decision 8; sheet.md section 7, the table spike) |
    | tables | 98fd2fdee9:executor/src/finish/table_store.rs:13-32 | T/src/tables/fixtures/crossings.rs | from-branch | the CROSSED counters renamed per sheet 6e (`Crossings`: set-level, per cell, per column, `gathered_cells`); `copied_cells` and the `column_into` counters dropped |
-   | tables | 2a207464c:executor/src/finish.rs:273-278 | T/src/tables/shape/value.rs | rewritten | `Table::col` becomes the private `Shape::column_number(&self, NameText) -> Result<ColumnNumber, TableError>` |
+   | tables | 2a207464c:executor/src/finish.rs:276-278 | T/src/tables/shape/value.rs | rewritten | `Table::col` becomes the public `Shape::column_number(&self, NameText) -> Result<ColumnNumber, TableError>`, the one name lookup operators' prep calls |
    | tables | 2a207464c:values/src/domain/rows/types.rs:5-7 | T/src/tables/types.rs | path-only | `RowCount(pub usize)` |
    | tables | 2a207464c:relations/src/domain/relations/types.rs:23-25, 27-29, 53-55, 57-59, 218-233 | T/src/tables/types.rs | path-only (5 rows) | `Offset`, `Position` (its `From<Position> for usize` not carried), `Half`, `Count`, `CellKind` (six variants) |
    | tables | 2a207464c:relations/src/domain/terms/types.rs:82-84 | T/src/tables/types.rs | path-only | `NameText<'a>(pub &'a str)` |
    | tables | 2a207464c:language/src/domain/facts/types.rs:279-289 | T/src/tables/types.rs | path-only | `CellWord(pub u64)` |
    | crate | 2a207464c:values/LICENSE | T/LICENSE | path-only | the crate licence |
-   | tables | 2a207464c:values/src/domain/rows/errors.rs | T/src/tables/errors.rs | signature | `RowsError` -> `TableError`; `NoSuchColumn { index: u32 }` -> `NoSuchColumn { name: ColumnName }`; private |
+   | tables | 2a207464c:values/src/domain/rows/errors.rs | T/src/tables/errors.rs | signature | `RowsError` -> public `TableError`; `NoSuchColumn { name: ColumnName }` plus the refusals of `filled`, `population`, `pack` and `CarryNumbers` (api.txt); hand-written `Display` and `Error`, no `Copy` |
    | tables | 2a207464c:values/src/domain/plan_parts/types.rs:52-54 | T/src/tables/types.rs | signature | `ColumnIndex(pub u32)` renamed `ColumnNumber`; its `From<ColumnIndex> for usize` (56-64) not carried |
    | tables | 2a207464c:relations/src/domain/relations/types.rs:166-173 | T/src/tables/types.rs | signature | `Span { start, end }` renamed `ByteSpan` |
    | tables | f4ae3bd802:values/src/domain/rows/service_test.rs | T/src/tables/shape/value_test.rs | restored-main | `a_column_past_the_row_is_refused` restated as a `Shape::column_number` refusal |
    | tables | f4ae3bd802:values/src/domain/rows/service_test.rs:16-22 | T/src/tables/fixtures/contract.rs | restored-main | `the_cell_at_a_column_is_the_value_there` restated against `TableRead::cell` |
    | tables | f4ae3bd802:operators/src/domain/distinct_rows/service_test.rs | T/src/tables/fixtures/contract.rs | restored-main | its two rows restated against `Tables::distinct` |
    | crate | f4ae3bd802:operators/tests/allocation.rs | T/tests/allocations.rs | restored-main | the binary that declares `ryo_measure::allocations::counting_allocator::value::CountingAllocator` and runs the contract cases over `CountingStore` |
-   | tables | new | T/src/tables/types.rs | rewritten | `ShapeColumn { pub name: ColumnName, pub kind: CellKind }` |
+   | tables | new | T/src/tables/types.rs | rewritten (2 rows) | `ShapeColumn { pub name: ColumnName, pub kind: CellKind }`; `FileRenumbering<'a>`, `WordRenumbering<'a>` |
    | tables | new (from 2a207464c:executor/src/finish/fact_view.rs:176-214, moved by outbound/store) | T/src/tables/fixtures/contract.rs | rewritten | `file_columns_match_owned_cells_in_the_executor_namespace` restated |
-   | tables | new | T/src/tables/fixtures/contract.rs | rewritten | the cases every store runs: cell, column/at, kind, matching, row, column, gather, append, finish, distinct, release, pack, renumber, population, answers, write_retained, and the six NOCOPY cases |
-   | tables | new | T/src/tables/fixtures/store.rs | rewritten | `CountingStore`, the one fixture store (one `Vec<CellWord>` per column): implements `Tables` and `StoreFactory`, counts into `Crossings`, sizes columns at write/write_retained/take from the room given |
+   | tables | new | T/src/tables/fixtures/contract.rs | rewritten | `table_cases<S: Tables, A: Fn() -> Count>(&mut S, A)`: every case naming contract.rs but `crossings_count_each_call_once` (a `#[cfg(test)]` test over `CountingStore`); allocation counts read through `A` |
+   | tables | new | T/src/tables/fixtures/store.rs | rewritten | `CountingStore` (Send + Sync, one `Vec<CellWord>` per column): implements `Tables` and `StoreFactory`, counts into atomics read as `Crossings`; `CountingTable`, `CountingReader`, `CountingColumn`, `CountingWriter` as api.txt |
    | tables | new | T/src/tables.rs, T/src/tables/shape.rs, T/src/tables/fixtures.rs | rewritten (3 rows) | module files, `mod` lines only, as the tree in item 1 |
    | store_factory | new | T/src/store_factory/interface.rs | rewritten | `StoreFactory: Sync { type Store: Tables; fn worker(&self, WorkerShare) -> Self::Store }`; the share it divides is build 139's `PoolBudget::for_workers` (finish.rs:170-184), which stays the store's |
    | store_factory | new | T/src/store_factory/types.rs | rewritten | `WorkerShare(pub Count)` |
    | store_factory | new | T/src/store_factory.rs, T/src/store_factory/fixtures.rs | rewritten (2 rows) | module files |
-   | store_factory | new | T/src/store_factory/fixtures/contract.rs | rewritten | `each_worker_store_runs_the_table_cases` |
+   | store_factory | new | T/src/store_factory/fixtures/contract.rs | rewritten | `factory_cases<F: StoreFactory, A: Fn() -> Count>(&F, A)`: `each_worker_store_runs_the_table_cases` |
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
-   | bench | new | T/benches/performance.rs | rewritten | divan: `shape/from`, `shape/columns`, `word_map/new`, `word_map/own` at N and 4N columns or words |
+   | bench | new | T/benches/performance.rs | rewritten | divan: `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word` at N and 4N columns or words |
    | tables | new | T/src/tables/word_map.rs | rewritten | module file: `pub mod value; #[cfg(test)] mod value_test;` |
-   | tables | new (from 2a207464c:executor/src/reader_run/packet.rs:104-120, moved by application/execute) | T/src/tables/word_map/value.rs | rewritten | `WordMap { base: Vec<CellWord>, own: Vec<CellWord>, base_count: Count }`, fields private, std only: `base` is the base words' run numbers indexed by base word; `own` is each own word's run number indexed by file word minus the base count (build 139's own words run contiguously from the base, packet.rs:113-116); `new(WordRenumbering<'_>, Count)` copies the renumbering and keeps the count; `own(&mut self, file_word, run_word)` sets that word's slot, growing `own` to reach it |
-   | tables | new | T/src/tables/word_map/value_test.rs | rewritten | `a_word_map_answers_base_and_own_words` |
+   | tables | new (from 2a207464c:executor/src/reader_run/packet.rs:104-120, fact_view.rs:38-41, reader.rs:30-49) | T/src/tables/word_map/value.rs | rewritten | `ReservedWords { words: Arc<FxHashMap<CellWord, CellWord>>, absent: CellWord }` (`new(absent)`, `reserve`); `WordMap { base: Arc<[CellWord]>, own: Vec<CellWord>, reserved: ReservedWords }`: `new(WordRenumbering, ReservedWords)` copies the base once; `Clone` shares base and reserved; `own(&mut self, file_word, run_word)` sets the slot at file word minus the base length, growing `own` (packet.rs:113-116); `run_word` (`#[inline]`): base or own by number, else reserved, else absent (fact_view.rs:40) |
+   | tables | new | T/src/tables/word_map/value_test.rs | rewritten | `a_word_map_answers_base_own_reserved_and_absent_words` |
 
    LEFT BEHIND (12 rows; the layout and its pool are outbound/store's work order):
    - 2a207464c:values/src/domain/rows/types.rs:1-4 `RowIndex` (`RowNumber` comes from variant C) and :8-17 `Table {
@@ -162,29 +163,30 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    - 2a207464c:values/src/domain/rows/service.rs:4-7 `column_in` (a slice helper) and :11-15 `push_row`
      (`TableWrite::row`, the store's).
    - 2a207464c:values/src/domain/rows.rs (module file; values dissolves).
-   - 2a207464c:executor/src/finish.rs:100-141,145-147,154,164,169-171,185,187-191,216,292: `Ty`, `ty_of`, `V`, `Ty2`,
-     `NULL`, `NULL_V`,
+   - 2a207464c:executor/src/finish.rs:100-137,139-141,145-147,154,164,169-171,185,187-191,216,292: `Ty`, `ty_of`, `V`,
+     `Ty2`, `NULL_V` (`NULL`, :138, is the store's constants.rs),
      `Names`, `Tys`, `Table`, the pools, `PoolBudget`, `CLASSES`, `take_col`, `Drop for Table`, `impl Table`.
    - values' crate shell: Cargo.toml, README.md, src/cases.rs, src/cases_test.rs, src/domain.rs, src/lib.rs (each word
      went to the crate whose row names it).
    - Not moved by any table row: `finish::distinct`, fact_view.rs:1-175, `recycle::rc` (the store's).
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 93 lines)
+3. MATCH THE PUBLIC INTERFACE (api.txt, 154 lines)
    USE CASES (14 lines): the words other crates' use cases name: `ByteSpan`, `Half`, `NameText`, `Offset`, `Position`,
    `FileRenumbering`, `WordRenumbering` and their root re-exports.
-   PORTS (79 lines): `Tables` (`Table: Clone`, `Reader<'t>: TableRead + Copy`, `Prepared`, `Writer: TableWrite +
-      TableFill`,
-   `Packed: TableRead + Send + Sync + 'static`, `Answers`; `prepare`, `read`, `write`, `write_retained`, `write_filled`,
-   `distinct`, `release`, `pack`, `renumber`, `population`, `answers`); `TableRead` (`Cursor<'c>`, `column`, `kind`,
-      `rows`,
-   `cell`, `matching`); `ColumnRead: Copy` (`at`); `TableWrite` (`Table`, `row`, `column`, `gather`, `append`,
-      `finish`);
-   `TableFill` (`column`, `take`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `WordMap` (`new`, `own`);
-   `Shape` (`Clone`, `From<Vec<ShapeColumn>>`, `columns`); `CellKind` (six variants); `CellWord`, `ColumnName`,
-   `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; the root re-exports.
-   FACTORIES (0 lines): none; an edge builds the store.
-   Must NOT be public: `Shape::column_number` and `TableError` (pub(crate)); `Tables::lend` and `TableRead::column_into`
-   (removed); no `From<Position>` or `From<ColumnNumber>` for usize; no `RowIndex`, `FactColumn`, `ColumnsView`.
+   PORTS (110 lines): `Tables` (`Table: Clone`, `Reader<'t>: TableRead + Copy`, `Prepared`, `Writer: TableWrite +
+   TableFill`, `Filler: TableFill`, `Packed` and `Answers: TableRead + Send + Sync + 'static`; `prepare`, `read`,
+   `write`, `write_retained`, `write_filled`, `filled`, `distinct`, `release`, `pack`, `renumber`, `population`,
+   `Pieces`, `pieces`, `reach`, `AnswerWriter`, `write_answers`); `KeyReach` (two variants); `TableRead` (`Cursor<'c>`,
+   `column`, `kind`, `rows`, `cell`, `matching`); `ColumnRead: Copy` (`at`);
+   `TableWrite` (`Table`, `row`, `column`, `gather`, `append`, `finish`); `TableFill` (`column`, `take`); `CarryNumbers`
+   (`file`, `word`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `WordMap` (`new`, `own`, `run_word`);
+   `ReservedWords` (`new`, `reserve`); `Shape` (derived `Clone`, `From<Vec<ShapeColumn>>`, `columns`,
+   `column_number`); `TableError` (eight variants, `Display`, `Error`); `CellKind` (six variants); `CellWord`,
+   `ColumnName`, `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; the root re-exports.
+   FACTORIES (30 lines): no factory (an edge builds the store); under `fixtures`: `CountingStore` and its four types,
+   `Crossings`, `table_cases`, `factory_cases`.
+   Must NOT be public: `Tables::lend` and `TableRead::column_into` (removed); no `From<Position>` or `From<ColumnNumber>`
+   for usize; no `RowIndex`, `FactColumn`, `ColumnsView`.
 
 4. WIRE ITS DEPENDENCIES (no flags)
    a) Constructors and factories:
@@ -192,9 +194,10 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | none in this crate | - | the store is built by an edge (`ryo_store`'s `Stores::new`, which takes the `I: Instruments` adapter) and handed to callers as `F: StoreFactory` at their `new` |
-   | `StoreFactory::worker(&self, WorkerShare)` (contract) | the job's active workers | execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<F>`), operators (`FileBuffers::open`), once per job per worker |
-   | `WordMap::new(WordRenumbering, Count)` (value) | the file's word renumbering and its count | the store, once per file (`write_filled`) |
-   | `CountingStore` (fixtures) | nothing | tests only |
+   | `StoreFactory::worker(&self, WorkerShare)` (contract) | the job's active workers | execute (`ScanEnv::Stores`), project (`CrossFileUseCaseImpl<E: CrossFileEnv>`), operators (`FileBuffers::open`), once per job per worker |
+   | `ReservedWords::new(CellWord)` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run (build 139's `public_words`) |
+   | `WordMap::new(WordRenumbering, ReservedWords)` (value) | the base words' run numbers and the reserved words | execute, when the base changes; cloned per file; `own` per own word; read by the store in `filled` |
+   | `CountingStore::new()` (fixtures) | nothing | tests only |
 
    Callers are generic over `S: Tables`; `TableRead` keeps its GAT (not object-safe) on purpose: a `dyn` on the per-cell
       reads
@@ -220,26 +223,27 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
          MEASURED AT A
       POINT below; they are measured out of process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
-5. WRITE THE TESTS (tests.tsv, 26 rows)
-   carried 0, restated 5, new 21. 24 rows live in this crate; one is run by outbound/store, one by Tastemaker. The
-      store's
-   adapter runs every case of both `fixtures/contract.rs` files.
+5. WRITE THE TESTS (tests.tsv, 32 rows)
+   carried 0, restated 5, new 27. 30 rows live in this crate; one is run by outbound/store, one by the contracts check
+   (`checks/check-di.py`). The store's adapter runs `table_cases` and `factory_cases`.
 
    | Proves | Tests | File |
    |---|---|---|
    | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | src/tables/fixtures/contract.rs |
    | main's refusal, restated | `a_column_past_the_row_is_refused` (`TableError::NoSuchColumn { name }`) | src/tables/shape/value_test.rs |
+   | the shared shape | `a_shape_is_send_and_sync` (const assertion), `a_cloned_shape_shares_its_columns` | src/tables/shape/value_test.rs |
+   | prepare copies no column; fills | `prepare_allocates_the_same_for_two_and_two_hundred_columns`, `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused` | src/tables/fixtures/contract.rs |
    | main's allocation test, restated | `allocation::operators::allocations_do_not_grow_with_rows_or_the_graph` (write + release allocate per set, not per row; gain 37; the binary keeps main's case name as a string) | tests/allocations.rs |
    | build 139's agreement case | `file_columns_match_owned_cells_in_the_executor_namespace` | src/tables/fixtures/contract.rs |
    | hot data stays in the store (NOCOPY, sheet 6e) | `a_reader_and_a_cursor_are_copy` (const assertion; compile_fail doctest: a reader holding a Vec fails E0204), `reading_n_cells_allocates_nothing` (N = 1,000 and 100,000), `a_cloned_table_shares_its_cells`, `a_fill_reuses_its_spare`, `set_calls_allocate_per_set_not_per_cell`, `crossings_count_each_call_once` | src/tables/fixtures/contract.rs |
    | the fixture store runs every case | `contract_cases_on_the_fixture_store` (under `CountingAllocator`) | tests/allocations.rs |
    | set calls by cursor | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `matching_lists_the_rows_of_one_key` | src/tables/fixtures/contract.rs |
-   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | src/tables/fixtures/contract.rs |
-   | the word map | `a_word_map_answers_base_and_own_words` (three base words and two own words read back as their run numbers; the base count as given) | src/tables/word_map/value_test.rs |
+   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | src/tables/fixtures/contract.rs |
+   | the word map | `a_word_map_answers_base_own_reserved_and_absent_words` (base, own and reserved words read as their run words; NO_SYMBOL as the absent word) | src/tables/word_map/value_test.rs |
    | the store factory | `each_worker_store_runs_the_table_cases` (`WorkerShare(Count(1))` and `(Count(4))`) | src/store_factory/fixtures/contract.rs |
    | the layout is unreachable | `the_layout_cannot_be_reached` (compile_fail doctest) | src/tables/interface.rs |
    | the port's adapter passes the cases | `store contract: every case of fixtures/contract.rs over ryo_store::Stores` | crates/ryo/crates/outbound/idiomatic-sh-ryo-store/tests/ (the store's builder) |
-   | the store is injected at `new` | `tastemaker: store-injected-at-new` | Tastemaker (pre-commit) |
+   | the store is injected at `new` | `check-di: a service takes the store factory at new` | `checks/check-di.py` |
 
 6. PROFILE
    TAKES INSTRUMENTS: none: it holds no code that runs (contract concepts, no `service.rs`); every point of the table
@@ -255,17 +259,20 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
       `TableRead::matching`: per-row
       `TableWrite::row`: per-row
       `WordMap::own` (one file word): per-token
+      `WordMap::run_word` (one cell's word): per-token
+      `ReservedWords::reserve` (one reserved word): per-token
    SWAPPABLE PARTS: the store as a whole (columnar, packed): already injected as `StoreFactory` at `new`; a second store
       is a
          second `StoreFactory` at the edge
    OWNS: none (the `Crossings` counters stay test-only)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`,
-      `shape/columns`,
-         `word_map/new`, `word_map/own`, each at N and 4N columns or words, printing ns-per-element, ns-per-element-4n,
+      `shape/columns`, `shape/clone`,
+         `word_map/new`, `word_map/own`, `word_map/run_word`, each at N and 4N columns or words, printing
+         ns-per-element, ns-per-element-4n,
          growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench
             through `Stores`
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: nothing in [dependencies] (the crate takes no kit); dev only: idiomatic-sh-ryo-measure
+   MAY IMPORT: no Ryo crate in [dependencies] (the crate takes no kit; rustc-hash only); dev only: idiomatic-sh-ryo-measure
       (`CountingAllocator`, no
          feature), divan
    DONE WHEN: I10, I11, I12
@@ -275,24 +282,25 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
    | Perf gain it carries (row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
-   | 18: typed admission and packed answer rows (peak 1,845.1 -> 1,510.0 MiB; retained 329,091,157 -> 58,324,039 B) | tables/interface.rs | `Tables::Answers`, `answers` (M1); `Packed`, `pack`, `renumber` (M3, M4); tables written per set, nothing per row |
+   | 18: typed admission and packed answer rows (peak 1,845.1 -> 1,510.0 MiB; retained 329,091,157 -> 58,324,039 B) | tables/interface.rs | `Tables::Answers`, `write_answers` (M1); `Packed`, `pack`, `renumber` (M3, M4); tables written per set, nothing per row |
    | 22: columns and indexes set up once per file | tables/interface.rs | `matching` (the store keeps one column's index with the table); `Shape` read, not copied |
-   | 23: shared project populations | tables/interface.rs | `population(&[&Packed]) -> Table`, pieces shared, never copied (M5) |
+   | 23: shared project populations | tables/interface.rs | `population(&[&Packed])`, pieces shared, never copied; `pieces` and `reach` hand kernels the pieces in hand (M5) |
    | 25: provider columns borrowed | tables/interface.rs | `TableFill::column(Vec<CellWord>)` by value: no copy per column |
    | 30: joins read base views | tables/interface.rs | `TableRead` `column` cursor and `matching`, no copy into the caller's buffer |
    | 32: row-id lists borrow the provider's index | tables/interface.rs | `matching(column, key, into)` into the caller's reused `Vec<RowNumber>` |
    | 37: per-worker pools | tables/interface.rs | `release`; `write(&Prepared, RowCount)` carries the room; `Table: Clone` keeps the pool inside the store |
-   | 39: native reads as whole columns | tables/interface.rs | `TableRead::column` (a `Copy` cursor, one call per column) and `TableFill::column` |
+   | 39: native reads as whole columns; text cells to run words through a word cache | tables/interface.rs, tables/word_map/value.rs | `TableRead::column` (a `Copy` cursor, one call per column), `TableFill::column`, `filled(Filler, &WordMap)`, `WordMap::run_word` |
    | 42: union and antijoin kernels prepared once per step | tables/interface.rs | generic `R: TableRead` with cursors; one `gather` into the step's `Prepared` shape; union is `append` plus `distinct` |
    | 43: select prepared once per plan node | tables/interface.rs | `filter` by cursor; one `gather`, one `distinct` per set |
    | 54: per-worker pool budget | store_factory/interface.rs | nothing here but `WorkerShare`: the share is the store's, the count the scheduler's |
-   | spike C2 finding: `Shape` shared | tables/shape/value.rs | one `Rc`, `Clone` a reference count, `prepare` keeps a clone (sheet.md section 7) |
+   | spike C2 finding: `Shape` shared | tables/shape/value.rs | one `Arc`, `Clone` a reference count, `Send + Sync`, `prepare` keeps a clone (decision 8; REQ-TABLE-07; sheet.md section 7) |
 
-   Mechanisms it must not change (mechanisms.md): M1 (packed answer rows), M3 and M4 (`pack` is `World::carry`,
-      `renumber` is
+   Mechanisms it must not change (mechanisms.md): M1 (packed answer rows), M3 and M4 (`pack` is `World::carry`, handed
+      the file, the read columns and `CarryNumbers`; `renumber` is
    `CarriedBlock::receive`, no `lend`), M5 (populations), M6 REMOVED (no `column_into`: the keyed antijoin reads its
       keys by
-   cursor), M25 KEEP (variant C: `Reader<'t>: TableRead + Copy`, `ColumnRead: Copy`, `prepare` once per step,
+   cursor), M13 (a filled Symbol column read through the word map: base or own word, else reserved, else absent), M25
+   KEEP (variant C: `Reader<'t>: TableRead + Copy`, `ColumnRead: Copy`, `prepare` once per step,
    `write(&Prepared, RowCount)`, `distinct` in the store), M47 (`write_retained` is build 139's `Table::retained`: exact
       room,
    no pool).
@@ -310,7 +318,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` and `WordMap` cost per column or word, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`) and `WordMap` (`new`, `own`, `run_word`) cost per column or word, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
    | the store's bench through `Stores` | every contract call (`tables/*`, `store_factory/worker`) | outbound/store's brief | as that brief | Integrator |
    | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures` | passes | Builder (stub-free), Integrator |
    | price-line instructions by crate | G1 for ryo_table and the total; variant C's -0.068% / -0.294% | item 9 price-root-split.py loop | no BREACH line (gate-nocopy.md:13, :50-60) | Integrator |
@@ -328,7 +336,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    |---|---|
    | `crate-table` | the crate entry (`idiomatic.arch/crate`, tm-entries.md:25) |
    | `domain-table` | the domain spec placement, `contracts = ["tables", "store_factory"]` (`idiomatic.arch/domain`, tm-entries.md:26) |
-   | `idiomatic.arch/internal-package-allowlist` | for table, `allowed-packages = []` (tm-entries.md:27) |
+   | `idiomatic.arch/internal-package-allowlist` | for table, no Ryo dependency; `idiomatic-sh-ryo-measure` as a dev-dependency (tm-entries.md:85) |
    | `no-default-trait-methods` | workspace rule; includes table (tm-entries.md:297) |
    | `static-domain-interfaces` | workspace rule; `dyn` allowed only for `ryo_table::TableFill` (tm-entries.md:328) |
    | `test-only-features` | lists `idiomatic-sh-ryo-table/fixtures` (tm-entries.md:391) |
@@ -344,8 +352,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | A2 | one trait per concept named for its directory | `Tables` in `tables/`, `StoreFactory` in `store_factory/` | Builder |
    | A3 | each port declared by its user or a shared crate | `Tables`, `StoreFactory` used by operators, execute, project; implemented by the store (sheet.md 5j) | Builder |
    | A4 | implementer has everything public | the store's stub and the probe type-check | Builder |
-   | A5 | everything else private with a reason | api.txt NO LONGER PUBLIC; `column_number`, `TableError` pub(crate) | Builder |
-   | A6 | one factory per adapter, only edges call | no factory: an edge builds the store | Builder |
+   | A5 | everything else private with a reason | api.txt NO LONGER PUBLIC (none private: `column_number` and `TableError` are public) | Builder |
+   | A6 | one factory per adapter, only edges call | no factory: an edge builds the store; the fixtures are test-only | Builder |
    | A7 | built API equals api.txt | item 9 BUILDER listing-diff line prints nothing | Builder |
    | B1 | no public `Option` | `python3 checks/check-plain.py` prints nothing for table | Builder |
    | B2 | no bare primitives | check-plain.py | Builder |
@@ -429,9 +437,9 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | N31 | session counters | n/a: feeds none | - |
    | N32 | node counters | n/a | - |
    | N33 | rows in and out | n/a: makes no rows at a point | - |
-   | N34 | outcomes | n/a: no outcome point; the one refusal is private and counted at the caller's prepare point (profiling.md:269) | - |
+   | N34 | outcomes | n/a: no outcome point; each `TableError` is counted at the caller's point that receives it (profiling.md:269) | - |
    | N35 | growth N and 4N | four benches print the three growth measures | Integrator |
-   | N36 | micro-bench covers public code | `Shape`, `WordMap` benched here; the contract's calls by the store's bench | Builder writes, Integrator runs |
+   | N36 | micro-bench covers public code | `Shape`, `WordMap` benched here (`ReservedWords` through `word_map/new`); the contract's calls by the store's bench | Builder writes, Integrator runs |
    | N37 | rule compile times | n/a: compiles no rules | - |
    | N38 | binary size by crate | `P39-binary-bytes` | Integrator |
    | N39 | compile time by crate | `P40-compile-s` | Integrator |
@@ -459,7 +467,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP. tests/allocations.rs needs measure's real `CountingAllocator`: against the stub it is one STUB-GAP and its cases are proved by I1 |
 | B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-table --features fixtures --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-table --all-targets --features fixtures -- -D warnings` | passes |
@@ -525,6 +533,7 @@ python3 $C/checks/profiling.py static domain/table \
 | Rule |
 |---|
 | Add a public item or a method not on api.txt. |
+| Share `Shape` behind anything but one `Arc`, or copy a column name or kind in `prepare`. |
 | Give an interface method a default body. |
 | Carry `From<Position>` or `From<ColumnNumber>` for usize (not on api.txt). |
 | Copy a column out of the store anywhere, the keyed antijoin included: no owned cell list outside the fill. |
@@ -535,7 +544,10 @@ python3 $C/checks/profiling.py static domain/table \
 | Remove a contract. |
 | Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
 
-Decisions this build follows (DECISIONS.md 1.1, 1.2): logical words only, no layout in the interface; table is its own
-   crate in domain. Pick 6: `Tables::write_filled(&mut self, &Self::Prepared, RowCount, &WordMap) -> Self::Writer` and
-   the value `WordMap` (`new`, `own`): the store translates a lent Symbol column through the file's map, as build 139's
-   `fact_view` does. `Tables::renumber` takes `FileRenumbering<'_>` and `WordRenumbering<'_>`.
+Decisions this build follows (DECISIONS.md 1.1, 1.2; spec.md section 10): logical words only, no layout in the
+   interface; table is its own crate in domain. Decision 10: `write_filled` answers a `Filler`, `filled(Filler,
+   &WordMap)` ends it with the word map as it stands after the fill, and the store reads a filled Symbol column through
+   `WordMap::run_word`, as build 139's `fact_view` does. Decision 9: `pack` is handed the file, the read columns and
+   `CarryNumbers`. Decision 8: one `Arc` behind `Shape`. Decision 13: execute writes typed rows through `write_answers`.
+   Decision 14: a population's pieces are read in hand (`pieces`, `reach`). `Tables::renumber` takes
+   `FileRenumbering<'_>` and `WordRenumbering<'_>`.

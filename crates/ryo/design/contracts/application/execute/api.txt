@@ -19,16 +19,22 @@
 # `close` are calls of the `ScanWorkers` handle and the `ScanScratch` behaviour value; `ProjectTables`,
 # `CrossFileSink` and `HostTables` are value traits in the scan use case's types.rs (project and lint implement them);
 # every two-way answer is a two-variant enum and every tuple a struct; no `Option` (`ScanFile` always carries
-# `language`, `observe` and `project_tables`).
+# `language`, `observe`, `project_tables` and `project`; the language's lend reaches the screening pass as `FileLend`).
 # Injection: the store factory is injected through `ScanUseCaseImpl<E: ScanEnv>::new`; `ScanWorkers::open` makes each
 # worker's store, buffers and dictionary layer into its `ScanScratch`; no method takes, returns or is generic over the
 # worker's store. Callers' cells come in through the language contract's fill form (`&mut Dictionary`,
 # `&mut dyn TableFill`): the request's host tables at `open` from `ScanInputs.hosted` (`HostTables`), a file's project
-# tables through `ProjectTables::file_tables(.., fills)`; a crossing is packed by this crate (`Tables::pack`) before
-# `CrossFileSink::rows` takes it as `S::Packed`. The one lend out is `ScanScratch::symbols` (the worker's dictionary,
-# for decoding answer words). `open` calls `Bind::bind` once per worker per language (M8).
-# COUNT: 73 public lines: 51 USE CASES, 12 PORTS, 10 FACTORIES, plus the constructors that take the kit. Main had 29
-# public items for the concept (plus 75 re-exports); build 139 about 205 (sheet section 5g).
+# tables through `ProjectTables::file_tables(.., fills)`; a carried block is packed by this crate (`Tables::pack`, handed
+# the file, the columns the cut reads and the sink as table's `CarryNumbers`, a supertrait of `CrossFileSink`) before
+# `CrossFileSink::rows` takes it as `S::Packed`; a refused pack, fill or population is `FileRefusal::Table(TableError)`. The hand-over key (decision 15): a block is numbered by
+# `CarriedBlock` within one file's hand-over; each cut rule's part is keyed by its `RuleOrdinal` and `RequestPlace` and
+# names its blocks in the order of its cut's crossings (build 139's `world.frontiers[slot]`, frontier.rs:182). The one
+# lend out is `ScanScratch::symbols` (the worker's dictionary, for project's `receive`); answers carry their own
+# `AnswerWords` (build 139's per-run `Arc<RwLock<Words>>`, answer.rs:16-58), which lint decodes through (store
+# decision 9: the store packs cells, execute types them, lint decodes them). A language (or the unclaimed
+# set) is bound through `Bind::bind` once per worker, on the worker's first file of it (M8, decision 2).
+# COUNT: 118 public lines: 71 USE CASES, 30 PORTS, 17 FACTORIES (the constructors that take the kit among them).
+# Main had 29 public items for the concept (plus 75 re-exports); build 139 about 205 (sheet section 5g).
 
 # ---- the calls it offers ----
 # The public lines are in three sections. USE CASES is the contract the crate offers (its use-case traits and the
@@ -49,11 +55,16 @@ pub struct ryo_execute::ScanLanguage<'p> { pub connection: &'p ryo_language::Lan
 pub struct ryo_execute::EnabledRule { pub rule: ryo_operators::RuleOrdinal, pub syntax: ryo_execute::SyntaxGate, pub rows: ryo_execute::RowKeeping, pub request: ryo_execute::RequestPlace }
 pub struct ryo_execute::EnabledRules<'f>(pub &'f [ryo_execute::EnabledRule])
 pub enum ryo_execute::FileLanguage
-pub enum ryo_execute::FileLanguage::Claimed(ryo_execute::LanguageNumber)
+pub enum ryo_execute::FileLanguage::Claimed(ryo_language::LanguageNumber)
 pub enum ryo_execute::FileLanguage::Unclaimed
-pub struct ryo_execute::LanguageNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_execute::ProjectNotes  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_execute::ProjectNotes::Wanted { manifest: ryo_execute::ManifestRole }
+pub enum ryo_execute::ProjectNotes::Unwanted
+pub enum ryo_execute::ManifestRole  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_execute::ManifestRole::Manifest
+pub enum ryo_execute::ManifestRole::NotManifest
 pub struct ryo_execute::RequestPlace(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_execute::ScanFile<'f> { pub file: ryo_relations::FileId, pub path: ryo_language::SourcePath<'f>, pub language: ryo_execute::FileLanguage, pub read: Result<&'f ryo_corpus::FileVersion, &'f ryo_corpus::CorpusError>, pub rules: ryo_execute::EnabledRules<'f>, pub naming: ryo_language::LanguageNaming, pub observe: &'f dyn ryo_language::FileProject, pub project_tables: &'f dyn ryo_execute::ProjectTables }
+pub struct ryo_execute::ScanFile<'f> { pub file: ryo_relations::FileId, pub path: ryo_language::SourcePath<'f>, pub language: ryo_execute::FileLanguage, pub read: Result<&'f ryo_corpus::FileVersion, &'f ryo_corpus::CorpusError>, pub rules: ryo_execute::EnabledRules<'f>, pub naming: ryo_language::LanguageNaming, pub observe: &'f dyn ryo_language::FileProject, pub project_tables: &'f dyn ryo_execute::ProjectTables, pub project: ryo_execute::ProjectNotes }
 pub fn ryo_execute::ScanScratch::close(self)
 pub fn ryo_execute::ScanScratch::symbols(&self) -> &ryo_symbols::Dictionary
 pub fn ryo_execute::ScanScratch::open_counters(&self) -> ryo_execute::OpenCounters
@@ -62,8 +73,18 @@ pub struct ryo_execute::ScanScratch<'p, S: ryo_table::Tables>
 pub enum ryo_execute::RuleAnswer<S: ryo_table::Tables>
 pub enum ryo_execute::RuleAnswer::Empty { partial: Vec<ryo_execute::PartialRead> }
 pub enum ryo_execute::RuleAnswer::Refused(ryo_execute::FileRefusal)
-pub enum ryo_execute::RuleAnswer::Rows { rows: S::Answers, partial: Vec<ryo_execute::PartialRead> }
+pub enum ryo_execute::RuleAnswer::Rows { rows: S::Answers, words: ryo_execute::AnswerWords, partial: Vec<ryo_execute::PartialRead> }
+pub enum ryo_execute::RuleAnswer::SyntaxRejected
 pub fn ryo_execute::FileAnswers::clear(&mut self)
+pub struct ryo_execute::AnswerWords  [derives: Clone]
+pub fn ryo_execute::AnswerWords::read(&self) -> ryo_execute::AnswerWordsRead<'_>
+pub struct ryo_execute::AnswerWordsRead<'w>
+pub fn ryo_execute::AnswerWordsRead::text(&self, ryo_table::CellWord) -> ryo_execute::AnswerWord
+pub fn ryo_execute::AnswerWordsRead::path(&self, ryo_table::CellWord) -> ryo_execute::AnswerWord
+pub enum ryo_execute::AnswerWord
+pub enum ryo_execute::AnswerWord::Known(ryo_execute::AnswerText)
+pub enum ryo_execute::AnswerWord::Unknown
+pub struct ryo_execute::AnswerText(pub std::sync::Arc<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_execute::FileAnswers<S: ryo_table::Tables> { pub rules: Vec<ryo_execute::RuleOutcome<S>> }
 pub enum ryo_execute::SyntaxGate  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_execute::SyntaxGate::AcceptedOnly
@@ -73,7 +94,7 @@ pub enum ryo_execute::RowKeeping::EveryRow
 pub enum ryo_execute::RowKeeping::OnePerKey
 pub struct ryo_execute::RuleOutcome<S: ryo_table::Tables> { pub rule: ryo_operators::RuleOrdinal, pub answer: ryo_execute::RuleAnswer<S> }
 pub struct ryo_execute::RuleCount(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_execute::ScanCounters { pub skipped: ryo_execute::RuleCount, pub certified: ryo_execute::RuleCount, pub evaluated: ryo_execute::RuleCount, pub productive: ryo_execute::RuleCount, pub empty: ryo_execute::RuleCount, pub refused: ryo_execute::RuleCount, pub step_runs: ryo_operators::StepCount, pub nodes_made: ryo_operators::StepCount, pub distinct_pairs: ryo_table::Count, pub literal_positions: ryo_table::Count, pub visit_projects: ryo_table::Count }
+pub struct ryo_execute::ScanCounters { pub files_lent: ryo_table::Count, pub skipped: ryo_execute::RuleCount, pub certified: ryo_execute::RuleCount, pub evaluated: ryo_execute::RuleCount, pub productive: ryo_execute::RuleCount, pub empty: ryo_execute::RuleCount, pub refused: ryo_execute::RuleCount, pub step_runs: ryo_operators::StepCount, pub nodes_made: ryo_operators::StepCount, pub distinct_pairs: ryo_table::Count, pub literal_positions: ryo_table::Count, pub visit_projects: ryo_table::Count }
 pub enum ryo_execute::ProviderFault  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_execute::ProviderFault::FileNotVisited
 pub enum ryo_execute::ProviderFault::NodeOfAnotherFile
@@ -86,28 +107,46 @@ pub enum ryo_execute::FileRefusal::IncompleteFill
 pub enum ryo_execute::FileRefusal::Operator(ryo_operators::OperatorFault)
 pub enum ryo_execute::FileRefusal::Provider { relation: ryo_relations::Relation, fault: ryo_execute::ProviderFault }
 pub enum ryo_execute::FileRefusal::Relation { relation: ryo_relations::RelationName, cause: ryo_execute::PartialCause }
+pub enum ryo_execute::FileRefusal::Unbound(ryo_execute::BindingRefusal)
+pub enum ryo_execute::FileRefusal::Table(ryo_table::TableError)
+pub struct ryo_execute::BindingRefusal(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub enum ryo_execute::ScanError
 pub enum ryo_execute::ScanError::NotDelivered
 pub enum ryo_execute::ScanError::Walk(ryo_language::WalkError)
 pub enum ryo_execute::ScanError::ProjectTables(ryo_execute::FileRefusal)
 
 # PORTS
-# The part the scan use case is handed through `ScanEnv`, swappable: one file's screening (the screen's two passes, the fill between, the `Answered` rows published)
+# The part the scan use case is handed through `ScanEnv`, swappable inside this crate: one file's screening (the screen's two passes, the fill between, the `Answered` rows published); `ScreenedFile` has no public constructor and `ScanScratch` no public field, so only this crate's services implement it
 pub trait ryo_execute::domain::screening_pass::interface::ScreeningPass<S: ryo_table::Tables>: Send + Sync
-pub fn ryo_execute::domain::screening_pass::interface::ScreeningPass::pass(&self, &ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, S>) -> ryo_execute::ScreenedFile
+pub fn ryo_execute::domain::screening_pass::interface::ScreeningPass::pass(&self, &ryo_execute::ScanFile<'_>, ryo_execute::FileLend<'_, '_>, &mut ryo_execute::ScanScratch<'_, S>) -> ryo_execute::ScreenedFile
 pub struct ryo_execute::ScreenedFile
+pub enum ryo_execute::FileLend<'l, 'a>
+pub enum ryo_execute::FileLend::Lent { file: &'l mut ryo_language::NumberedFile<'a>, symbols: &'l mut ryo_language::Symbols }
+pub enum ryo_execute::FileLend::NotLent
 # The values the scan calls on project and lint
 pub trait ryo_execute::ProjectTables: Sync
 pub fn ryo_execute::ProjectTables::file_tables(&self, ryo_relations::FileId, &ryo_language::Bytes, ryo_execute::FileLanguage, &[ryo_relations::Relation], &mut ryo_symbols::Dictionary, &mut [&mut dyn ryo_table::TableFill]) -> Result<Vec<ryo_execute::PartialRead>, ryo_execute::FileRefusal>
-pub trait ryo_execute::CrossFileSink<S: ryo_table::Tables>
-pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed, &[ryo_execute::PartialRead])
-pub fn ryo_execute::CrossFileSink::none(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, &[ryo_execute::PartialRead])
-pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes)
+pub trait ryo_execute::CrossFileSink<S: ryo_table::Tables>: ryo_table::CarryNumbers
+pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_execute::CarriedBlock, S::Packed)
+pub fn ryo_execute::CrossFileSink::frontier(&mut self, ryo_relations::FileId, ryo_operators::RuleOrdinal, ryo_execute::RequestPlace, ryo_execute::CutFrontier<'_>)
+pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::LanguageNumber, ryo_language::Bytes)
 pub fn ryo_execute::CrossFileSink::manifest(&mut self, ryo_relations::FileId, ryo_language::ManifestText)
+pub struct ryo_execute::CarriedBlock(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_execute::CarriedInput  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_execute::CarriedInput::Block(ryo_execute::CarriedBlock)
+pub enum ryo_execute::CarriedInput::Empty
+pub enum ryo_execute::CutFrontier<'a>
+pub enum ryo_execute::CutFrontier::Rows { inputs: &'a [ryo_execute::CarriedInput], partial: &'a [ryo_execute::PartialRead] }
+pub enum ryo_execute::CutFrontier::Empty { partial: &'a [ryo_execute::PartialRead] }
+pub enum ryo_execute::CutFrontier::SyntaxRejected
+pub enum ryo_execute::CutFrontier::Refused(&'a ryo_execute::FileRefusal)
 pub trait ryo_execute::HostTables: Sync
 pub fn ryo_execute::HostTables::shapes(&self) -> &[ryo_table::Shape]
 pub fn ryo_execute::HostTables::fill(&self, ryo_operators::HostedNumber, &mut ryo_symbols::Dictionary, &mut dyn ryo_table::TableFill)
-pub struct ryo_execute::PartialRead { pub relation: ryo_relations::Relation, pub cause: ryo_execute::PartialCause, pub lacking: ryo_relations::Missing }
+pub struct ryo_execute::PartialRead { pub relation: ryo_execute::PartialRelation, pub cause: ryo_execute::PartialCause, pub lacking: ryo_relations::Missing }
+pub enum ryo_execute::PartialRelation
+pub enum ryo_execute::PartialRelation::Catalog(ryo_relations::Relation)
+pub enum ryo_execute::PartialRelation::Named(ryo_relations::RelationName)
 pub struct ryo_execute::PartialCause(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
 # FACTORIES (not a contract)
@@ -120,20 +159,20 @@ pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Stores: ryo_t
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Run: ryo_operators::Run<<Self::Stores as ryo_table::StoreFactory>::Store> + Send + Sync
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Bind: ryo_programs::Bind
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::PrepareScreens: ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase
-pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Locate: ryo_tree::Locate
+pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Locate: ryo_tree::Locate + Clone + Send + Sync
 pub fn ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Instruments) -> Self where E: ryo_execute::inbound::use_cases::scan::use_case::ScanEnv
 pub struct ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<E>
 
 # ryo_table::{Tables, TableFill, Shape}                                     domain/table
 # ryo_symbols::Dictionary                                            domain/symbols
 # ryo_relations::{FileId, Relation, RelationName, Missing}            domain/relations
-# ryo_programs::CrossingOutput                                        domain/programs
-# ryo_language::WalkError                                             outbound/language
+# ryo_programs::CrossingOutput (private use only: equal crossings of one file share one `CarriedBlock`)   domain/programs
+# ryo_language::{WalkError, NumberedFile, Symbols, LanguageNumber}   outbound/language
 # ryo_tree::{FileTree, Locate} (FileTree private use only: the tree `NumberedReader::visit` writes into; `Locate` bounds `ScanEnv::Locate`)   domain/tree
 # ryo_language::Bytes                                                 outbound/language
 # ryo_operators::StepCount                                                 domain/operators (width u64)
 # ryo_operators::{Run, RuleOrdinal, InputNumber, OperatorFault, HostedNumber, PlanInputs, Resources}   domain/operators
-# ryo_programs::{Programs, Bind, BindRequest, BindLanguage, BoundPrograms, load::types::LinkedLanguage}   domain/programs (`open` calls `Bind::bind` and reads the worker's `BoundPrograms`: `reads`, `input`, `emit`, `crossings`, `plan`)
+# ryo_programs::{Programs, Bind, BindRequest, BindLanguage, BoundPrograms, RuleRefusal, load::types::LinkedLanguage}   domain/programs (`scan` calls `Bind::bind` on the worker's first file of a language and reads the worker's `BoundPrograms`: `reads`, `input`, `emit`, `crossings`, `plan`; a `reads` refusal is rendered once, by its `Display`, into `BindingRefusal`)
 # ryo_screen::{inbound::use_cases::screen::interface::ScreenUseCase, inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase, Screens, ScreenFile, ScreenLanguage, ScreenTarget}   application/screen
 # ryo_language::{LanguageConnection, SourcePath, FileProject, ManifestText}   outbound/language
 # ryo_corpus::{FileVersion, CorpusError}                              outbound/corpus
@@ -143,9 +182,9 @@ pub struct ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<E>
 # column is copied after a fill; the tree reads `implied_of`, `own_end`, `starting_at`, `ending_at` are on `TreeRead`.
 # `PlanInputs<S>` answers `S::Table` handles; `fill` takes `&mut FileBuffers<S>` and writes the filled relation through
 # the buffers' `prepare`/`write`; the scratch reads, packs, answers and releases through
-# `FileBuffers::{read, pack, answers, population, release}` (`FileBuffers::store` is private to operators);
+# `FileBuffers::{read, pack, write_answers, population, release}` (`FileBuffers::store` is private to operators);
 # `FileBuffers::ended` once per file. `PlanInputs::facts`/`fill` answer from the worker's bound programs; `phase()`
-# answers `File`. Answers leave the worker as `S::Answers` (`Tables::answers`, decision 5); a crossing is packed by this
+# answers `File`. Answers leave the worker as `S::Answers`, each typed row written once (`Tables::write_answers`, decisions 5, 20); a crossing is packed by this
 # crate before `CrossFileSink::rows` takes it (`S::Packed`); no caller reaches the store.
 
 # This crate CALLS, privately: `ryo_relations::terms::interface::Terms` (per cell, as a held
@@ -203,8 +242,12 @@ pub fn ryo_execute::ScanScratch::parts(&mut self) -> ryo_execute::ScratchParts<'
 pub struct ryo_execute::ScratchParts<'a, S: ryo_table::Tables> { pub store: &'a mut S, pub symbols: &'a mut ryo_symbols::Dictionary }  -- not in the crate (it would hold `&mut S`); decision 13's host-text numbering is `HostTables::fill`'s, into the dictionary `open` lends
 pub struct ryo_execute::RelationTable<S: ryo_table::Tables> { pub relation: ryo_relations::Relation, pub table: S::Table }  -- not in the crate: `ProjectTables::file_tables` writes into fills `scan` lends, and `scan` keeps the finished tables itself; no caller or implementer names a table pair
 # Replaced by the injected store factory and the worker's scratch (PATTERN.md rule 3)
-pub fn ryo_execute::ScanScratch::open(ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- `ScanWorkers::open(&self, ScanInputs<'p>, WorkerShare)`: the scratch is made by the use case that holds the factory; no caller hands a store in
-pub fn ryo_execute::ScanUseCase::close<S: ryo_table::Tables>(&self, ryo_execute::ScanScratch<'_, S>) -> S  -- use-case-methods: `ScanScratch::close(self) -> S`, a call of the behaviour value
+pub fn ryo_execute::ScanScratch::open(ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- `ScanWorkers::open(&self, &Self::Shared<'p>, WorkerShare)`: the scratch is made by the use case that holds the factory; no caller hands a store in
+pub fn ryo_execute::ScanUseCase::close<S: ryo_table::Tables>(&self, ryo_execute::ScanScratch<'_, S>) -> S  -- use-case-methods: `ScanScratch::close(self)`, a call of the behaviour value; nothing is handed back
+pub struct ryo_execute::LanguageNumber(pub u32)  -- one definition: `ryo_language::LanguageNumber` (build 139's `values::stored_facts::LanguageNumber`, a language's place among the linked ones)
+pub fn ryo_execute::CrossFileSink::rows(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, S::Packed, &[ryo_execute::PartialRead])  -- `CrossingOutput` is one worker's and one language's number (programs' `bind`), so it named no rule input project could read; now `rows(file, CarriedBlock, S::Packed)` and `frontier(file, rule, request, CutFrontier)` (decision 15)
+pub fn ryo_execute::CrossFileSink::none(&mut self, ryo_relations::FileId, ryo_programs::CrossingOutput, &[ryo_execute::PartialRead])  -- `CutFrontier::Empty` (build 139's `world.insert_empty`, per slot)
+pub fn ryo_execute::CrossFileSink::notes(&mut self, ryo_relations::FileId, ryo_language::Bytes)  -- the writing language added (build 139's `Contribution.reader`, project.rs:277; values' `FileNotes.language`)
 pub fn ryo_execute::ScanUseCase::open<'p, S: ryo_table::Tables>(&self, ryo_execute::ScanInputs<'p>, S) -> ryo_execute::ScanScratch<'p, S>  -- use-case-methods: `ScanScratch::open(ScanInputs<'p>, S) -> ScanScratch<'p, S>`
 # On main (f4ae3bd802), 29 public items of the concept and 75 re-exports stop being public or go:
 pub trait ryo_execution::inbound::use_cases::execution::interface::ExecutionUseCase  -- `execution(program, corpus, observer) -> RequestExecution`: the request-wide begin becomes `open` per worker
@@ -246,7 +289,7 @@ pub struct ryo_executor::check_session::{Version, ReadFailed, ReaderState, HeldF
 pub fn ryo_executor::check_session::bind<'p, L: FileSource>(..) -> Result<Bound<'p>>  -- domain/programs, once per language when rules load (decision 2)
 pub struct ryo_executor::check_session::{Bound<'p>, Bindings<'p>}  -- 19 public fields; domain/programs
 pub struct ryo_executor::check_session::shared::ReaderPlan  -- the shared plan per reader: domain/plan and domain/programs (perf row 20)
-pub struct ryo_executor::check_session::Clock  -- 27 public fields: per-file counts become `ScanCounters`, timings the caller's
+pub struct ryo_executor::check_session::Clock  -- 26 public fields: per-file counts become `ScanCounters`, timings the caller's
 pub trait ryo_executor::check_session::worker::Slots<T>  -- answer slots are inbound/lint's
 pub struct ryo_executor::check_session::worker::PairAliases  -- inbound/lint
 pub struct ryo_executor::check_session::report_slots::ReportSlots  -- inbound/lint

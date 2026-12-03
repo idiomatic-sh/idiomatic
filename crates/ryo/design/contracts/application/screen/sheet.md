@@ -322,7 +322,8 @@ pub trait ScreenUseCase: Send + Sync {
 }
 ```
 
-- `prepare_screens` is called by execute's `open`, per worker: once per language the worker reads
+- `prepare_screens` is called by execute per worker, on the worker's first file of a language: once per language the
+  worker reads
   (`ScreenTarget::Claimed(&ScreenLanguage)`) and once for files no language claims (`ScreenTarget::Unclaimed`: no
   kinds, fields or source words, every file relation available), after `Bind::bind`, as build 139 merges `Retained`
   per shard (`CS/pairs.rs:427-436`; M14). In one call it does build 139's set-up: `vocabulary` + `reader_declaration`
@@ -645,7 +646,8 @@ probe (`idiomatic-sh-ryo-probe`, cold `cargo check -D warnings`) cover this crat
 Each holds now (the contract review, the adversarial review):
 
 - **Two passes (M15):** `contents` and `checks`, execute's fill between them (section 5, the calls).
-- **Prepared per worker (M14):** `prepare_screens` at execute's `open`; row 13 (one shared set) is not carried; the work
+- **Prepared per worker (M14):** `prepare_screens` on execute's first file of the language in the worker; row 13 (one
+  shared set) is not carried; the work
   order lists no improvement of this crate's own.
 - **The screen's words (M8, M12, M14):** interned into the worker's dictionary at `prepare_screens`, because the screens
   need the worker's `BoundPrograms`, which `Bind::bind(&Programs, BindRequest, &mut impl Intern)` makes from that
@@ -686,7 +688,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 | Row | What | Measured (from the tsv) | State | What in the draft keeps it |
 |---|---|---|---|---|
 | 11 | empty-answer verifier removed from screening | pairs equal to the old binaries; CPU not reported | live | `Verdict` is final: no verify call on `ScreenUseCase`, and execute does not re-check a `Skip` after evaluation |
-| 19 | pair screen across the whole session | 22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111 | live | `prepare_screens` per worker at execute's `open`: the merged screen of the worker's admitted rules (`d6de8581df`), read by every file of that worker, as build 139's per-shard `Retained::merged` |
+| 19 | pair screen across the whole session | 22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111 | live | `prepare_screens` per worker on execute's first file of the language in the worker: the merged screen of the worker's admitted rules (`d6de8581df`), read by every file of that worker, as build 139's per-shard `Retained::merged` |
 | 21 | literal glob compiled once, answer reused per interned subject; visible to the screen | 57.226 -> 36.237 CPU-s | live | once per worker, as build 139's `run.sym`: `prepare_screens` binds clause words and literal patterns to `TextId`s in the worker's dictionary; `ScreenFile::words` and Symbol cells arrive as `TextId`s; `ScreenScratch` keeps the per-`TextId` pattern answers (build 139's `SymbolMatches`); `any_word` keeps build 139's early-exit scan of a symbol column with no copy, and with `TextId` cells drops its per-cell `run.ids.get` lookup. The glob is read from the node's `PreparedProgram::call` |
 | 26 | exact keyed probes; frozen emptiness bit; entry tests cached | probes +4.00% dagster | lost | nothing to keep; the screen decides from what the producer reports at run time: `rows_known` and `facts` |
 | 28 | pair decisions for two more languages | hono 19,716 -> 4,196 pairs; 1.176 -> 1.021 | live | `ScreenLanguage` is data from the language contract; no language-specific path; `first::SYNTAX`/`CHILD` are catalog names read through `ryo_relations` |
@@ -782,7 +784,8 @@ CROSSED: per file
 3. **Where the screens are prepared.** Example: `Retained` lives in each shard's `ReaderState`
    (`X/check_session.rs:846`) and `Program` holds a `RefCell` (`pair_summary.rs:110`); clause words are bound by
    `run.sym` per worker (`X/check_session.rs:966`); row 35 measured preparation at 0.045 to 0.05 CPU-s per set, paid per
-   shard. Outcome: prepared per worker at execute's `open`, its clause words bound into the worker's dictionary, as
+   shard. Outcome: prepared per worker on execute's first file of the language in the worker, its clause words bound
+   into the worker's dictionary, as
    build 139's `Retained` per `ReaderState` (`check_session.rs:843-847`, `:904`; `pairs.rs:427-436`; mechanisms.md
    M14). One shared `Screens` for every worker is a later perf iteration. Accepted (owner: accept all picks for now).
 4. **How many calls per file.** Example: build 139 runs two screens with the fill between them

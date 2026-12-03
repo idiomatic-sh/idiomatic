@@ -139,7 +139,8 @@ pub trait TreeWrite {
 }
 
 /// Placing a byte offset as a line and a character column. Execute and project each hold one; the line starts
-/// are filled on a file's first call and kept until `next_file`.
+/// are filled on a file's first call and kept until `next_file`. `LocateService` is `Clone`, so each worker keeps
+/// its own copy of the one injected service.
 pub trait Locate {
     /// The line and character column of an offset in the file's bytes, or `Missing` past the end.
     fn place_of(&mut self, bytes: PlaceBytes<'_>, at: Offset) -> Place;

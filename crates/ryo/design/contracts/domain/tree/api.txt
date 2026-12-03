@@ -252,7 +252,7 @@ pub use ryo_tree::locate::interface::Locate
 
 # FACTORIES (not a contract)
 # `LocateService`, the unit service implementing `Locate`; execute and project hold one each (dataflow.md D14). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
-pub struct ryo_tree::locate::service::LocateService<I>
+pub struct ryo_tree::locate::service::LocateService<I>  [derives: Clone]
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
 pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
 pub use ryo_tree::locate::service::LocateService

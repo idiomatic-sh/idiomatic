@@ -174,10 +174,10 @@ pub struct ryo_matching::inbound::use_cases::matching::types::{CompiledGlobs, Gl
 pub enum ryo_core::outbound::corpus::fixtures::contract::Scenario  -- private to the contract
 pub const ryo_core::outbound::corpus::fixtures::contract::CASES  -- private to the contract
 # On the tip, the concept's other homes, which this crate replaces (all `pub` today, none a contract):
-pub fn ryo_executor::check_session::versions<'s>(..) -> Vec<Version<'s>>  -- `std::fs::read` and the inode key: `CorpusPort::read` and `Stamp.identity`; the slot grouping stays with execute
+pub fn ryo_executor::check_session::versions<'s>(..) -> Vec<Version<'s>>  -- `std::fs::read` and the inode key: `CorpusPort::read` and `Stamp.identity`; the slot grouping is inbound/lint's
 pub struct ryo_executor::check_session::{Version, ReadFailed}  -- `FileVersion` and `CorpusError::{Missing, Unreadable}`
 pub fn ryo_executor::check_session::Source::is_absent(&self) -> bool  -- with `SEEN_UNKNOWN`, `SEEN_PRESENT`, `SEEN_MISSING` and `Source::seen`: `CorpusError::Missing` from the read (no inventory variant)
 pub enum ryo_executor::check_session::project::Authority  -- `Given` is the memory adapter, `Disk` the ignore adapter; `observe` is `CorpusPort::observe_entry`
-pub struct ryo_executor::check_session::project::Environment  -- its memo is the corpus value's; its `impl FileProject` moves to application/execute (sheet decision 1)
+pub struct ryo_executor::check_session::project::Environment  -- its memo is the corpus value's; its `impl FileProject` moves to inbound/lint, privately, which holds the corpus value and builds every `observe` (lint's listing)
 pub struct ryo_executor::check_session::replay::stored::request_answers::Stamp  -- `ryo_corpus::Stamp`; its hashing stays with outbound/cache
 pub fn ryo_executor::host_columns::executable(..)  -- `Stamp.executable`

@@ -35,8 +35,8 @@ Paths used below:
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface: 117 public lines, all USE CASES (94 re-exports, 23 the SDK's own); 0 PORTS, 0 FACTORIES |
-| moves.tsv | every file or range to move, from where, and how it changes (119 rows) |
-| tests.tsv | every test that must pass (110 rows) |
+| moves.tsv | every file or range to move, from where, and how it changes (120 rows) |
+| tests.tsv | every test that must pass (111 rows) |
 | sheet.md | the evidence: 5a the two calls, 5b `WorkerPool` and `Workers`, 5c re-exports, 5t Files, 5r the composition field by field, 7 perf, 8 benchmarks, the reconcile and profiling sections |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
@@ -66,7 +66,7 @@ types an inbound request or report names; 20.8 the five `ryo::languages` names r
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator | bead .23; bead .26 |
 | Public interface equals api.txt | `listing-diff.py ryo`; the regenerated `crates/edges/idiomatic-sh-ryo-sdk/api.txt` | prints nothing (117 public lines, all USE CASES: 94 re-exports, 23 the SDK's own; 0 PORTS, 0 FACTORIES) | Builder | bead .23 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-sdk` | 92 tests by name, 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .23; bead .26 |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-sdk` | 93 tests by name, 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .23; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator | bead .23; bead .26 |
 | Findings identical to build 139 | `landing-gate.sh` (12 workloads, three scores, identity receipts through the SDK replay) | prints `landing-gate: PASS` | Integrator | bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo | +0.2% or less on fastapi, dagster, hono, ripgrep (gate-nocopy.md:13); expected near zero: composition only | Integrator | bead .26 |
@@ -187,9 +187,9 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    the blake3 of the executable (build 139's read, executor stored.rs:446-458); `report::*` forward lint's
    `session_report::factory::*` (moves.tsv rows after linter.rs).
 
-2. MOVE THE CODE (moves.tsv, 119 rows)
+2. MOVE THE CODE (moves.tsv, 120 rows)
 
-   Counts by kind: path-only 16, signature 8, rewritten 20, restored-main 1, left-behind 74 = 119. All from 2a207464c
+   Counts by kind: path-only 16, signature 8, rewritten 21, restored-main 1, left-behind 74 = 120. All from 2a207464c
    unless marked; `sdk/` = `crates/ryo/crates/sdk/`.
 
    | Destination concept | Source -> destination | Kind | What changes |
@@ -200,6 +200,7 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    | resources/linter/lint (12) | sdk domain/capacity/types.rs:1-29 -> lint/types.rs (signature); lint.rs -> lint.rs (signature); lint/composition.rs:1-67 -> composition.rs (rewritten); lint/connections.rs:1-9 -> types.rs (rewritten); lint/entry.rs:18-30 -> composition.rs (rewritten); entry.rs:31-81 -> entry.rs (rewritten); entry.rs:92-97 -> types.rs (path-only); lint/types.rs:72-85 -> types.rs (path-only); types.rs:129-167 -> types.rs (signature); f4ae3bd802 lint/composition_test.rs (restored-main); new contract.rs, entry_test.rs (rewritten) | signature 3, rewritten 6, path-only 2, restored-main 1 | `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)` with `WorkerPool::over`; `From<Workers>` through `WorkersToStartUseCaseImpl::new(machine).workers_to_start(..)`; `Linter::new` builds `LintUseCaseImpl<SdkLint>` from `LintPorts<SdkLint>` once (item 4); `Linter::lint` is `self.0.lint(requests)` and nothing after; `Linter` holds `Box<dyn LintUseCase>`, `Debug` by hand; `Workers` kept, the `Cache` enum NOT built (F5: replaced by `cache::{off, at}`); main's 8 `store_skip` cases restored; contract.rs runs lint's SDK-facing contract against the composed `Linter` |
    | resources/query (9) | query/run.rs, run/entry_test.rs, validate.rs, validate/entry_test.rs (path-only); run/entry.rs:1-19,107, validate/composition.rs (rewritten); run/errors.rs, run/schemas_test.rs -> run/errors_test.rs, validate/entry.rs (signature) | path-only 4, rewritten 2, signature 3 | `query::run` builds the same `LintPorts<SdkLint>` over `cache::off()`, then `RowsUseCaseImpl::new(RowsPorts { lint, memory: Arc::new(sysinfo(memory)) })` and calls `rows(request)` once, `LintError` -> `RunError` in errors.rs; `RunError` keeps the 7 variants the tip builds (`Corpus` becomes `Io { what: Port, reason }`); validate composes `ValidateUseCaseImpl::new(ValidatePorts { .. })` and answers validate's types with no mapping |
    | tests (8) | sdk/tests/lint{,_cache,_host,_parse,_provider,_refusals,_unadvertised,_unread}.rs -> same | path-only | paths of re-exported types updated (`HostedRelation`, `FilePath`, `ProducerSelection`) |
+   | tests/rule_policies.rs (1) | sdk/tests/ui/pass_rule_policies.rs -> tests/rule_policies.rs | rewritten | the ui pass case as an integration test of the re-exported rule policies |
    | src/domain/wiring (3) | new -> src/domain.rs, src/domain/wiring.rs, src/domain/wiring/types.rs | rewritten | the six marker types, `SdkRefusal`, `SdkPoint` |
 
    LEFT BEHIND (74 rows):
@@ -255,7 +256,8 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
       Arc::new(ProjectPopulationUseCaseImpl::new(..))` (held directly, pick 4), `scan:
       ScanUseCaseImpl::<SdkScan>::new(..)` with `BindService`, `PrepareScreensUseCaseImpl`,
       `LocateService::new(kit.clone())` and `stores.clone()`, `receive: ReceiveUseCaseImpl::new()`, `cross_file:
-      CrossFileUseCaseImpl::new(port, Arc::clone(&scheduler), stores, ..)`, `disk_corpus` over
+      CrossFileUseCaseImpl::new(port, stores, RunService::new(..), LocateService::new(kit.clone()), SpreadService::new(..),
+      budget, kit.clone())`, `disk_corpus` over
       `ryo_corpus::outbound::corpus::factory::ignore(root, given, SkippedDirectories(skips + the cache directory beneath
       root))` (main's `store_skip`), `given_corpus` over `ryo_corpus::outbound::corpus::factory::memory(..)`, `globs:
       Arc::new(ryo_lint::outbound::path_globs::factory::globset())`, `kept_run: Arc::new(cache)`, `session_report:
@@ -285,10 +287,10 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    report, `SdkRefusal`, the scheduler pool, the corpus walk (behind lint's `disk_corpus`), the owner-thread hop (moved
    to lint, M19).
 
-5. WRITE THE TESTS (tests.tsv, 110 rows)
+5. WRITE THE TESTS (tests.tsv, 111 rows)
 
-   All rows: carried 48, restated 35, new 13, dropped 14 = 110. In this crate: 99 rows (carried 47, restated 33, new 12,
-   dropped 7), so 92 tests land here. Elsewhere: 2 restated in validate's use_case_test.rs (`succeeds`, `fails`: the
+   All rows: carried 48, restated 36, new 13, dropped 14 = 111. In this crate: 100 rows (carried 47, restated 34, new 12,
+   dropped 7), so 93 tests land here. Elsewhere: 2 restated in validate's use_case_test.rs (`succeeds`, `fails`: the
    `schemas_test` rows), 1 carried in outbound/language (`ui`, the trybuild runner), 1 Tastemaker row
    (`the-sdk-picks-nothing-below`, pre-commit), 7 dropped with no destination (the mapping's `schemas_test` rows).
 
@@ -300,6 +302,7 @@ Python one edit and store (gate-outcome.md:498). The Tastemaker product's own `t
    | `store_skip` (restored) | lint/composition_test.rs | the 8 a_store_* cases |
    | the edge's seams (new) | lint/entry_test.rs | linter_and_worker_pool_are_send_and_sync, an_empty_lint_answers_an_empty_list, a_refused_rule_is_answered_rule_with_validates_span, a_rule_validate_accepts_stays_unrunnable, fewer_files_than_workers_open_each_store_with_the_active_count (row 54), sdk_enters_every_point (N42), worker_pool_over_a_callers_scheduler_runs_on_it (C7), linter_crosses_lint_once_per_call (F3) |
    | no third method | lint/types.rs | linter_has_no_third_method |
+   | the rule policies build as a user writes them (restated from the ui case) | tests/rule_policies.rs | pass_rule_policies |
    | lint's SDK-facing contract | lint/contract.rs | the_composed_linter_passes_the_lint_contract |
    | validate seam (new) | tests/validate_contract.rs | validate_refuses_each_construct_from_its_own_query, validate_accepts_each_operator_example (main's 17 operator examples, texts from f4ae3bd802 execution_domain operator/constants.rs) |
    | dropped (describe, 7) | operator/describe, operator/list, query/describe, relation/describe, relation/list entry tests | not built |
@@ -558,7 +561,7 @@ git grep -nE 'ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_qu
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-sdk` | passes the 92 tests of tests.tsv whose destination is in this crate, by name (among them `validate_accepts_each_operator_example`, validate's 17 operator examples, and `sdk_enters_every_point`), 0 failed, 0 ignored |
+| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-sdk` | passes the 93 tests of tests.tsv whose destination is in this crate, by name (among them `validate_accepts_each_operator_example`, validate's 17 operator examples, and `sdk_enters_every_point`), 0 failed, 0 ignored |
 | I2 | the crate depends on exactly its listed crates | `cargo tree -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none` | prints idiomatic-sh-ryo-sdk and then exactly the 18 Ryo crates of "Before you start" and thiserror, nothing else |
 | I3 | Tastemaker passes on the crate | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/edges/idiomatic-sh-ryo-sdk |
 | I4 | the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay) | see I4 below | prints "landing-gate: PASS" (the tm image is the benchmark's replay image over this SDK) |

@@ -336,8 +336,8 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   #[non_exhaustive]  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/errors.rs:10
   ```
 
-- `linked` (feature `fixtures`): `pub fn linked() -> ryo_language::Languages  @new`, the one list of the
-  languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
+- `linked` (feature `fixtures`): `pub fn linked() -> Result<ryo_language::Languages, FixedNamesError>  @new`, the one
+  list of the languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
 
 **What the other commands call** (private compositions, against the inbound/validate listing): `query validate` ->
 `ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })`  (validate keeps the language port,
@@ -448,7 +448,8 @@ scratch; a method takes only the entity; only edges name concrete types.
 `query run`'s `composition.rs` composes as the SDK does (SDK sheet 5j): one
 `ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` passed to
 `ScanUseCaseImpl::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())` (through the command's private
-`ScanEnv` marker) and to `CrossFileUseCaseImpl::new(languages, Arc::clone(&scheduler), stores)`; `LintPorts` has no
+`ScanEnv` marker) and to `CrossFileUseCaseImpl::new(languages, stores, RunService::new(..),
+LocateService::new(kit.clone()), spread, budget, kit)`; `LintPorts` has no
 `stores` field and no closure over `stores.worker(active)`; the lint use case is `LintUseCaseImpl<CliLint>` over the
 command's private `LintEnv` marker. Only the edges name `Stores`.
 
@@ -496,7 +497,8 @@ language list (decision 1: the two edges share nothing).
    `scheduler: Arc<dyn SchedulerPort> = Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(workers))`, once per
    process; `Pool { scheduler, workers }` is a private struct (no tuple).
 2. `build(edge, budget: MemoryBudget, pool: Pool) -> Composed`: `languages = crate::languages::linked()` (decision 4,
-   the one list), `port: Arc<dyn LanguagePort> =
+   the one list; a language's `FixedNamesError` is reported as a failed start-up, outbound/language decision 13),
+   `port: Arc<dyn LanguagePort> =
    Arc::new(ryo_language::outbound::language::factory::linked(languages))`, and `stores =
    ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` (the pool and the kit through `new`), once; a clone to
    the scan, the original to the cross-file (row 54); `LocateService::new(kit.clone())` into execute and cross-file
@@ -519,8 +521,9 @@ language list (decision 1: the two edges share nothing).
    - `population:
      Arc::new(ryo_lint::outbound::population::factory::project(Box::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port)))))`;
    - `scan: ScanUseCaseImpl::<CliScan>::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`; `receive:
-     ReceiveUseCaseImpl::new()`; `cross_file: CrossFileUseCaseImpl::new(Arc::clone(&port), Arc::clone(&pool.scheduler),
-     stores)`;
+     ReceiveUseCaseImpl::new()`; `cross_file: CrossFileUseCaseImpl::new(Arc::clone(&port), stores,
+     RunService::new(..), LocateService::new(kit.clone()), SpreadService::new(Arc::clone(&pool.scheduler), kit.clone()),
+     UnboundedBudget::new(), kit.clone())`;
    - `disk_corpus: Box::new(move |root, given|
      Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, edge.skipped.clone())))`
      (the corpus's own `CorpusPort`, boxed with no wrapper) (`edge.skipped`: the linked languages' skipped directories,
@@ -574,7 +577,8 @@ workers })` with a recording `SchedulerPort` and asserts `Arc::strong_count(&rec
 `linked_sdk()`, and base.rs's `store_at` read `ryo_cli::resources::edge_at(..).store`, `ryo_cli::output::Format::Quiet`
 and values' `MachineWorkers` at the tip (base.rs:79-88). A `pub(crate)` item is out of their reach, so two items are
 public, behind the test-only `fixtures` feature (the tip's own gate on `linked_connections`; `test-only-features` keeps
-it out of release, G4): `ryo_cli::linked() -> ryo_language::Languages`, and `ryo_cli::resources::store_directory() ->
+it out of release, G4): `ryo_cli::linked() -> Result<ryo_language::Languages, FixedNamesError>`, and
+`ryo_cli::resources::store_directory() ->
 ryo_cache::CacheDirectory` (the store directory `edge_at` puts in `Edge.store`, from the one private constant), `linked`
 from `src/languages.rs` and `store_directory` from `src/resources.rs`, each named at its own path in api.txt. base.rs's
 `store_at(root)` becomes `sdk::Cache::At(root.join(&*ryo_cli::resources::store_directory().0))`; `edge_at`, `Edge` and

@@ -194,7 +194,9 @@ pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest
 #   Attribution, RefusedQuery, BoundObservationInput, RyoQlQuery, QueryModuleCatalog, QueryModuleSource,
 #   CatalogContent, QueryBundleError, ObservationName}                                                          domain/ryoql
 # ryo_plan::{LowerService, RuleId, JudgedQuery}; RuleIdSchemaError                                        domain/plan
-# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, StepCount}            domain/operators
+# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, KernelsService, StopsService, StepCount}   domain/operators
+#   (`RunService::new(KernelsService::new(kit), StopsService::new(kit), kit)` and `PrepareService::new(KernelsService::new(kit),
+#   CompareService::new(kit), kit)`, one kernel set cloned to both; `kit` is `InstrumentsOff` in the product)
 # ryo_relations::{CatalogService, RelationName, HostedRelation, HostedColumn, HostRelationName, HostColumnName, HostKind, LanguageName}
 #                                                                                                            domain/relations
 # ryo_table::{CellKind, ColumnName, RowCount, ByteSpan}                                                       domain/table

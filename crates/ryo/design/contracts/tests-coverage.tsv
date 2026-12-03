@@ -782,9 +782,9 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/execution_domain/src/domain/spelling/service_test.rs	test	succeeds	1	domain/programs/tests.tsv:44	restated
 2a207464c	crates/ryo/crates/execution_domain/src/domain/spelling/service_test.rs	test	refuses	1	domain/programs/tests.tsv:45	restated
 2a207464c	crates/ryo/crates/execution_domain/src/domain/spelling/service_test.rs	table	CASES	2	domain/programs/tests.tsv:44	restated
-2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	test	succeeds	1	application/execute/tests.tsv:162	carried
-2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	table	CASES	4	application/execute/tests.tsv:162	carried
-2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/types/relation_read/value_test.rs	test	a_whole_read_is_of_its_relation_narrowed_by_nothing	1	application/execute/tests.tsv:163	carried
+2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	test	succeeds	1	application/execute/tests.tsv:159	carried
+2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/service_test.rs	table	CASES	4	application/execute/tests.tsv:159	carried
+2a207464c	crates/ryo/crates/execution_domain/src/domain/trust/types/relation_read/value_test.rs	test	a_whole_read_is_of_its_relation_narrowed_by_nothing	1	application/execute/tests.tsv:160	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/file_programs.rs	test	shared_selection_resolves_overlaps_duplicates_and_new_rounds	1	inbound/lint/tests.tsv:203	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_parameter_nothing_is_bound_to_is_refused_by_name	1	domain/programs/tests.tsv:22	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_word_for_a_kind_no_language_has_is_refused_with_the_languages_looked_in	1	domain/programs/tests.tsv:23	carried
@@ -793,11 +793,11 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/executor/src/check_session/kinds_test.rs	test	a_query_that_writes_no_kind_asks_no_language	1	domain/programs/tests.tsv:26	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/project_test.rs	test	a_relation_read_in_the_visit_gives_each_file_the_rows_the_project_phase_gives_it	1	application/project/tests.tsv:71	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/project_test.rs	test	a_language_that_does_not_answer_one_file_alone_keeps_its_relation_on_the_closed_path	1	application/project/tests.tsv:72	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_of_the_file_within_its_table_is_no_fault	1	application/execute/tests.tsv:131	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_of_another_file_is_a_fault	1	application/execute/tests.tsv:132	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_past_the_last_position_is_a_fault_and_a_diagnostic_identity_is_not	1	application/execute/tests.tsv:133	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_span_must_lie_in_the_bytes_of_the_file	1	application/execute/tests.tsv:134	carried
-2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	the_file_column_names_the_file_visited	1	application/execute/tests.tsv:135	carried
+2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_of_the_file_within_its_table_is_no_fault	1	application/execute/tests.tsv:128	carried
+2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_of_another_file_is_a_fault	1	application/execute/tests.tsv:129	carried
+2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_node_past_the_last_position_is_a_fault_and_a_diagnostic_identity_is_not	1	application/execute/tests.tsv:130	carried
+2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	a_span_must_lie_in_the_bytes_of_the_file	1	application/execute/tests.tsv:131	carried
+2a207464c	crates/ryo/crates/executor/src/check_session/refusal_test.rs	test	the_file_column_names_the_file_visited	1	application/execute/tests.tsv:132	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/batch.rs	test	compact_slots_preserve_report_order_and_duplicates	1	inbound/lint/tests.tsv:209	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/readers.rs	test	a_shared_frontier_lives_until_its_last_closed_reader	1	application/project/tests.tsv:70	carried
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored.rs	test	mapped_replay_copies_untouched_rows_into_a_changed_file_record	1	outbound/cache/tests.tsv:44	dropped
@@ -813,14 +813,14 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_request_that_names_a_reader_keeps_the_environment_for_every_file	1	application/project/tests.tsv:87	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	the_environment_follows_the_language_the_scheduler_routes_a_path_to	1	application/project/tests.tsv:88	restated
 2a207464c	crates/ryo/crates/executor/src/finish.rs	test	a_language_that_does_not_cover_its_embedded_content_reads_the_own_tree	1	domain/operators/tests.tsv:162	restated
-2a207464c	crates/ryo/crates/executor/src/finish/answer.rs	test	closed_span_after_an_unlocated_node_places_the_finding	1	application/execute/tests.tsv:140	carried
+2a207464c	crates/ryo/crates/executor/src/finish/answer.rs	test	closed_span_after_an_unlocated_node_places_the_finding	1	application/execute/tests.tsv:137	carried
 2a207464c	crates/ryo/crates/executor/src/finish/fact_view.rs	test	reserved_cells_are_not_file_dictionary_offsets	1	outbound/store/tests.tsv:16	restated
 2a207464c	crates/ryo/crates/executor/src/finish/fact_view.rs	test	file_columns_match_owned_cells_in_the_executor_namespace	1	outbound/store/tests.tsv:15	restated
 2a207464c	crates/ryo/crates/executor/src/finish/file_version.rs	test	parent_probe_includes_each_attached_root_and_concrete_child	1	domain/tree/tests.tsv:13	restated
 2a207464c	crates/ryo/crates/executor/src/finish/filter_order.rs	test	a_file_reads_only_the_tests_decided_for_it	1	domain/operators/tests.tsv:163	restated
-2a207464c	crates/ryo/crates/executor/src/finish/population.rs	test	a_declaration_is_told_by_its_content_not_by_the_room_it_was_in	1	outbound/store/tests.tsv:21	carried
-2a207464c	crates/ryo/crates/executor/src/finish/session.rs	test	the_default_shape_makes_rows_that_share_a_key_one	1	application/execute/tests.tsv:141	carried
-2a207464c	crates/ryo/crates/executor/src/finish/session.rs	test	the_rows_shape_keeps_every_row	1	application/execute/tests.tsv:142	carried
+2a207464c	crates/ryo/crates/executor/src/finish/population.rs	test	a_declaration_is_told_by_its_content_not_by_the_room_it_was_in	1	outbound/store/tests.tsv:21	restated
+2a207464c	crates/ryo/crates/executor/src/finish/session.rs	test	the_default_shape_makes_rows_that_share_a_key_one	1	application/execute/tests.tsv:138	carried
+2a207464c	crates/ryo/crates/executor/src/finish/session.rs	test	the_rows_shape_keeps_every_row	1	application/execute/tests.tsv:139	carried
 2a207464c	crates/ryo/crates/executor/src/pair_checks.rs	test	a_partial_read_leaves_no_word_or_row_in_the_next_file	1	application/screen/tests.tsv:7	carried
 2a207464c	crates/ryo/crates/executor/src/pair_checks.rs	test	absent_symbol_matches_the_empty_literal_and_keeps_its_identity	1	application/screen/tests.tsv:8	carried
 2a207464c	crates/ryo/crates/executor/src/pair_checks.rs	test	reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling	1	application/screen/tests.tsv:9	carried
@@ -828,14 +828,14 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/executor/src/pair_skip.rs	test	incomplete_alternatives_cannot_prove_absence	1	application/screen/tests.tsv:4	carried
 2a207464c	crates/ryo/crates/executor/src/pair_skip.rs	test	programs_share_a_clause_and_reset_its_answer_for_a_new_version	1	application/screen/tests.tsv:5	carried
 2a207464c	crates/ryo/crates/executor/src/pair_skip.rs	test	projection_keeps_codes_outside_the_dense_prefix	1	application/screen/tests.tsv:6	carried
-2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	resolving_published_terms_leaves_room_only_for_file_symbols	1	application/execute/tests.tsv:136	carried
-2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	reset_reclaims_a_local_population_even_if_the_visit_failed_before_index	1	application/execute/tests.tsv:137	carried
-2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	a_relation_the_provider_does_not_advertise_is_recorded_as_unavailable_in_part_never_as_an_absence	1	application/execute/tests.tsv:138	carried
-2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	a_diagnostic_identity_is_local_to_its_file_without_a_tree_position	1	application/execute/tests.tsv:139	carried
+2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	resolving_published_terms_leaves_room_only_for_file_symbols	1	application/execute/tests.tsv:133	carried
+2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	reset_reclaims_a_local_population_even_if_the_visit_failed_before_index	1	application/execute/tests.tsv:134	carried
+2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	a_relation_the_provider_does_not_advertise_is_recorded_as_unavailable_in_part_never_as_an_absence	1	application/execute/tests.tsv:135	carried
+2a207464c	crates/ryo/crates/executor/src/reader_run/packet.rs	test	a_diagnostic_identity_is_local_to_its_file_without_a_tree_position	1	application/execute/tests.tsv:136	carried
 2a207464c	crates/ryo/crates/executor/tests/image_sources.rs	test	catches_a_private_engine_module_in_each_image	1	benchmarks/tests.tsv:375	restated
 2a207464c	crates/ryo/crates/executor/tests/image_sources.rs	test	four_images_compile_the_same_engine_sources	1	benchmarks/tests.tsv:376	restated
-2a207464c	crates/ryo/crates/language/src/domain/answers/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:87	restated
-2a207464c	crates/ryo/crates/language/src/domain/answers/service_test.rs	table	CASES	3	outbound/language/tests.tsv:87	restated
+2a207464c	crates/ryo/crates/language/src/domain/answers/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:84	restated
+2a207464c	crates/ryo/crates/language/src/domain/answers/service_test.rs	table	CASES	3	outbound/language/tests.tsv:84	restated
 2a207464c	crates/ryo/crates/language/src/domain/decoded/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:27	restated
 2a207464c	crates/ryo/crates/language/src/domain/decoded/service_test.rs	table	CASES	7	outbound/language/tests.tsv:27	restated
 2a207464c	crates/ryo/crates/language/src/domain/diagnostics/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:28	carried
@@ -881,15 +881,15 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/language/src/domain/words/service_test.rs	table	CASES	3	outbound/language/tests.tsv:42	carried
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/acceptance.feature	scenario	parse refuses	1	outbound/language/tests.tsv:17	restated
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/acceptance.feature	scenario	parse says what the language is	1	outbound/language/tests.tsv:18	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	the_frozen_samples_are_the_routes_samples	1	outbound/language/tests.tsv:79	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	the_tag_a_failure_names_exists	1	outbound/language/tests.tsv:80	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	a_failure_names_the_tag_and_the_first_differing_line	1	outbound/language/tests.tsv:81	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	the_frozen_samples_are_the_routes_samples	1	outbound/language/tests.tsv:76	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	the_tag_a_failure_names_exists	1	outbound/language/tests.tsv:77	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/frozen.rs	test	a_failure_names_the_tag_and_the_first_differing_line	1	outbound/language/tests.tsv:78	restated
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/reading_test.rs	test	succeeds	1	outbound/language/tests.tsv:26	carried
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/reading_test.rs	table	CASES	3	outbound/language/tests.tsv:26	carried
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	a_spelled_kind_without_text_must_be_listed_with_a_reason	1	outbound/language/tests.tsv:82	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	a_stale_entry_is_refused	1	outbound/language/tests.tsv:83	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	two_numberings_of_the_same_embedded_segments_give_the_same_rows	1	outbound/language/tests.tsv:84	restated
-2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	two_classes_stay_apart	1	outbound/language/tests.tsv:85	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	a_spelled_kind_without_text_must_be_listed_with_a_reason	1	outbound/language/tests.tsv:79	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	a_stale_entry_is_refused	1	outbound/language/tests.tsv:80	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	two_numberings_of_the_same_embedded_segments_give_the_same_rows	1	outbound/language/tests.tsv:81	restated
+2a207464c	crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/routes.rs	test	two_classes_stay_apart	1	outbound/language/tests.tsv:82	restated
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/project/acceptance.feature	scenario	project succeeds	1	outbound/language/tests.tsv:19	carried
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/project/use_case_test.rs	test	succeeds	1	outbound/language/tests.tsv:6	carried
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/project/use_case_test.rs	test	refuses	1	outbound/language/tests.tsv:7	carried
@@ -907,7 +907,7 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/walk/use_case_test.rs	test	refuses	1	outbound/language/tests.tsv:4	restated
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/walk/use_case_test.rs	test	fails	1	outbound/language/tests.tsv:5	restated
 2a207464c	crates/ryo/crates/language/src/inbound/use_cases/walk/use_case_test.rs	table	CASES	12	outbound/language/tests.tsv:3	restated
-2a207464c	crates/ryo/crates/language/tests/compile_fail.rs	test	ui	1	outbound/language/tests.tsv:86	carried
+2a207464c	crates/ryo/crates/language/tests/compile_fail.rs	test	ui	1	outbound/language/tests.tsv:83	carried
 2a207464c	crates/ryo/crates/matching/src/domain/globbing/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:157	carried
 2a207464c	crates/ryo/crates/matching/src/domain/globbing/service_test.rs	table	CASES	28	domain/operators/tests.tsv:157	carried
 2a207464c	crates/ryo/crates/matching/src/domain/matching/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:158	carried
@@ -1012,8 +1012,8 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/relations/src/domain/answers/service_test.rs	table	CASES	1	domain/relations/tests.tsv:34	carried
 2a207464c	crates/ryo/crates/relations/src/domain/catalog/service_test.rs	test	succeeds	1	domain/relations/tests.tsv:12	carried
 2a207464c	crates/ryo/crates/relations/src/domain/catalog/service_test.rs	table	CASES	14	domain/relations/tests.tsv:12	carried
-2a207464c	crates/ryo/crates/relations/src/domain/kinds/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:88	restated
-2a207464c	crates/ryo/crates/relations/src/domain/kinds/service_test.rs	table	CASES	4	outbound/language/tests.tsv:88	restated
+2a207464c	crates/ryo/crates/relations/src/domain/kinds/service_test.rs	test	succeeds	1	outbound/language/tests.tsv:85	restated
+2a207464c	crates/ryo/crates/relations/src/domain/kinds/service_test.rs	table	CASES	4	outbound/language/tests.tsv:85	restated
 2a207464c	crates/ryo/crates/relations/src/domain/relations/collections/relations/analyzed_source/item_test.rs	test	succeeds	1	domain/relations/tests.tsv:35	restated
 2a207464c	crates/ryo/crates/relations/src/domain/relations/collections/relations/analyzed_source/item_test.rs	table	CASES	1	domain/relations/tests.tsv:35	restated
 2a207464c	crates/ryo/crates/relations/src/domain/relations/collections/relations/annotates/item_test.rs	test	succeeds	1	domain/relations/tests.tsv:36	restated
@@ -2454,9 +2454,9 @@ rev	path	kind	test	rows	sheet	fate
 f4ae3bd802	crates/ryo/crates/values/src/domain/rows/service_test.rs	test	succeeds	1	domain/table/tests.tsv:3	restated
 f4ae3bd802	crates/ryo/crates/values/src/domain/rows/service_test.rs	test	refuses	1	domain/table/tests.tsv:3	restated
 f4ae3bd802	crates/ryo/crates/values/src/domain/rows/service_test.rs	table	CASES	2	domain/table/tests.tsv:3	restated
-f4ae3bd802	crates/ryo/crates/operators/tests/allocation.rs	test	main	1	domain/table/tests.tsv:7	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	test	succeeds	1	domain/table/tests.tsv:8	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	table	CASES	2	domain/table/tests.tsv:8	restated
+f4ae3bd802	crates/ryo/crates/operators/tests/allocation.rs	test	main	1	domain/table/tests.tsv:9	restated
+f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	test	succeeds	1	domain/table/tests.tsv:10	restated
+f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	table	CASES	2	domain/table/tests.tsv:10	restated
 f4ae3bd802	crates/ryo/crates/language/tests/allocation.rs	test	main	1	domain/tree/tests.tsv:14	restated
 f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service_test.rs	test	succeeds	1	domain/relations/tests.tsv:11	restated
 f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service_test.rs	table	CASES	9	domain/relations/tests.tsv:11	restated
@@ -2562,14 +2562,6 @@ f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/kern
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/scan_node/item_test.rs	table	CASES	2	domain/operators/tests.tsv:47	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/text_map/item_test.rs	test	succeeds	1	domain/operators/tests.tsv:48	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/kernels/text_map/item_test.rs	table	CASES	2	domain/operators/tests.tsv:48	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/existence_probe/item_test.rs	test	succeeds	1	domain/operators/tests.tsv:49	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/existence_probe/item_test.rs	table	CASES	2	domain/operators/tests.tsv:49	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/keyed_select/item_test.rs	test	succeeds	1	domain/operators/tests.tsv:50	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/keyed_select/item_test.rs	table	CASES	2	domain/operators/tests.tsv:50	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs	test	succeeds	1	domain/operators/tests.tsv:51	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/ordered_existence/item_test.rs	table	CASES	6	domain/operators/tests.tsv:51	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs	test	succeeds	1	domain/operators/tests.tsv:52	restated
-f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/collections/rewrites/tree_probe/item_test.rs	table	CASES	9	domain/operators/tests.tsv:52	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:53	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/service_test.rs	test	refuses	1	domain/operators/tests.tsv:53	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/physical_plan/service_test.rs	table	CASES	2	domain/operators/tests.tsv:53	restated
@@ -2830,17 +2822,17 @@ f4ae3bd802	crates/ryo/crates/execution/src/inbound/use_cases/prepare/acceptance.
 f4ae3bd802	crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs	test	public_compiled_independent_rules_keep_exact_per_rule_source_declarations	1	domain/programs/tests.tsv:12	restated
 f4ae3bd802	crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs	test	closure_runs_every_partition_and_empty_input_through_the_owner	1	domain/programs/tests.tsv:13	restated
 f4ae3bd802	crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs	test	independent_compilation_preserves_unused_steps_and_original_frontier_order	1	application/execute/tests.tsv:21	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	an empty rule set scans a file and runs nothing	1	application/execute/tests.tsv:125	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a file without a rule's anchor costs that rule no step	1	application/execute/tests.tsv:126	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a relation no enabled program reads is never filled	1	application/execute/tests.tsv:127	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a node whose input is empty in the file is never evaluated	1	application/execute/tests.tsv:128	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a join that is empty by its keys, though neither input is, runs no candidate	1	application/execute/tests.tsv:170	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a table is made on its first read and once, however many programs read it	1	application/execute/tests.tsv:129	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a definition asked the same key twice is evaluated once	1	application/execute/tests.tsv:171	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a read by key asks the language for that key alone	1	application/execute/tests.tsv:167	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a whole fill after keyed fills reads each row once	1	application/execute/tests.tsv:168	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	the file's own tree leaves embedded elements out	1	application/execute/tests.tsv:172	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a field test compares the field's name	1	application/execute/tests.tsv:169	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	an empty rule set scans a file and runs nothing	1	application/execute/tests.tsv:122	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a file without a rule's anchor costs that rule no step	1	application/execute/tests.tsv:123	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a relation no enabled program reads is never filled	1	application/execute/tests.tsv:124	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a node whose input is empty in the file is never evaluated	1	application/execute/tests.tsv:125	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a join that is empty by its keys, though neither input is, runs no candidate	1	application/execute/tests.tsv:165	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a table is made on its first read and once, however many programs read it	1	application/execute/tests.tsv:126	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a definition asked the same key twice is evaluated once	1	application/execute/tests.tsv:166	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a read by key asks the language for that key alone	1	-	not restored
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a whole fill after keyed fills reads each row once	1	-	not restored
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	the file's own tree leaves embedded elements out	1	application/execute/tests.tsv:167	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a field test compares the field's name	1	application/execute/tests.tsv:164	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a rule whose work passes its allowance in a file still finds every row, and the engine says so	1	-	not restored
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	a rule just under its allowance is not noticed	1	-	not restored
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	the same lookup written with as-of stays within its allowance on 8,000 events	1	-	not restored
@@ -2850,10 +2842,10 @@ f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	group-max keeps every row tied for the greatest order	1	domain/operators/tests.tsv:242	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	group-ordinal numbers a group from zero	1	domain/operators/tests.tsv:243	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	follow answers each source's fixed points and no row for a dead end	1	domain/operators/tests.tsv:244	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	written rows are made once for the run	1	application/execute/tests.tsv:166	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	scan faults the rules reading a partial relation	1	application/execute/tests.tsv:130	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case_test.rs	test	succeeds	1	application/execute/tests.tsv:122	restated
-f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case_test.rs	table	CASES	1	application/execute/tests.tsv:122	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	written rows are made once for the run	1	application/execute/tests.tsv:163	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/acceptance.feature	scenario	scan faults the rules reading a partial relation	1	application/execute/tests.tsv:127	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case_test.rs	test	succeeds	1	application/execute/tests.tsv:119	restated
+f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/scan/use_case_test.rs	table	CASES	1	application/execute/tests.tsv:119	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feature	scenario	an empty rule set's project pass finds nothing	1	application/project/tests.tsv:74	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feature	scenario	a frontier row emitted by a file reaches the project pass	1	application/project/tests.tsv:75	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/use_case_test.rs	test	succeeds	1	application/project/tests.tsv:73	restated

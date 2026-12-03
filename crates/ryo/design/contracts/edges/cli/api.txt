@@ -46,7 +46,7 @@ pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instrumen
 # replay suite (`tests/fixtures/replay/base.rs`, `tests/replay/languages.rs`) is a separate test target that a `pub(crate)`
 # item cannot reach. `linked` is the one list of the languages this build links (decision 4). `store_directory` is the store
 # directory `edge_at` writes into `Edge.store`, from the one private constant (`.ryo_cache`, 2a207464c resources.rs:54).
-pub fn ryo_cli::linked() -> ryo_language::Languages
+pub fn ryo_cli::linked() -> Result<ryo_language::Languages, ryo_language::FixedNamesError>
 pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 
 # What the private compositions name, with the crate that owns each:
@@ -66,14 +66,16 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}}, CheckPort, JudgePort,
 #               outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
 # ryo_programs::{LoadService, BindService}; ryo_ryoql::{CheckService, ParseService, SyntaxService}; ryo_relations::CatalogService (unit value);
-# ryo_plan::LowerService; ryo_operators::{OperatorCatalogService, RunService, CompareService}: the domain pattern's `<Dir>Service`s,
+# ryo_plan::LowerService; ryo_operators::{OperatorCatalogService, RunService, CompareService, PrepareService, KernelsService,
+#   StopsService} (each `new(kit)`; `RunService::new(KernelsService::new(kit), StopsService::new(kit), kit)`, the kernel set
+#   cloned to `PrepareService`): the domain pattern's `<Dir>Service`s,
 #   each `new()` but relations' unit `CatalogService`; the load is `LoadService::new(parse, lower, kit)`;
 #   `SyntaxService::new(E::Operators)` takes `OperatorCatalogService::new()`
 # ryo_screen::inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl};
 # ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl; ryo_cross_file::inbound::use_cases::*::use_case::*   (composed by query run only)
 # ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output:
 #   `Cells::location` on `CellsService`)
-# the nine languages' `linked() -> ryo_language::LanguageConnection`          languages
+# the nine languages' `linked(I) -> Result<ryo_language::LanguageConnection, FixedNamesError>`          languages
 #
 # This crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output);
 #   `ryo_lint::inbound::use_cases::rows::interface::RowsUseCase` and `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase`

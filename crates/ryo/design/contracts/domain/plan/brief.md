@@ -58,7 +58,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | Never | language, matching, values, executor |
 
 symbols is imported because operators' `Compare::holds` takes `ryo_symbols::TextBytes`. Needed from operators (its work
-order): `OperatorCall::inputs` and their renumbering (finish_plans/service.rs 1-94), `OperatorCatalog::shape`.
+order): `OperatorCatalog::inputs` (finish_plans/service.rs 1-94, moved; operators decision 16), `OperatorCatalog::shape`.
 
 Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 

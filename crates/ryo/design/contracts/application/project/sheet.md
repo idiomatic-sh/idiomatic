@@ -240,7 +240,7 @@ world.insert_empty(slot, &source.path, b, &mut run, cut);  @2a207464c:crates/ryo
 pub struct World {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:204
 /// Build 139's packing of one carried table into the worker's blocks (M3); now `Tables::pack` at `CrossFileSink::rows`.
 pub fn carry(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:304
-/// Build 139's record that a file handed nothing for an input; the `CrossFileSink::none` arm.
+/// Build 139's record that a file handed nothing for an input; the `CutFrontier::Empty` arm of `CrossFileSink::frontier`.
 pub fn insert_empty(  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:290
 /// Build 139's blocks moved from a worker to the coordinator; the joined hand-overs of `Carry::join`.
 pub struct Transfer {  @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:437
@@ -267,7 +267,7 @@ once only when an operator needs it:
 ```text
 /// Build 139's joined input over packed pieces, read in place (M5); moves to outbound/store.
 pub struct Population {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:374
-/// Build 139's keyed read of a joined input; the store's `TableRead::matching`, so no whole table is built per key.
+/// Build 139's keyed read of a joined input; `Tables::pieces` hands the pieces and each is read in hand, no whole table per key.
 pub fn matching_rows(&self, col: usize, key: u64, hits: &mut Vec<u32>) {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:449
 /// Build 139's whole form of a joined input, made once on demand; kept inside the store.
 pub fn full(&self, names: &Names, tys: &Tys) -> Rc<Table> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:415
@@ -515,9 +515,15 @@ scheduler, stores)`; `hosted: &[S::Packed]` (DATAFLOW D1); `Handover::new` seeds
   `CrossFileUseCase::receive(FileHandover, &mut S, &impl Lookup)` (no Option; was
   `receive(&mut Handover, FileId, Carried, &mut S, &impl Lookup)`): per file, lint takes a `FileHandover`
   from the worker's `Handover`, hands it to execute's `scan` as its `CrossFileSink`, and after `scan` returns gives it
-  to `receive` with `ScanScratch::parts()`. During `scan` execute calls `rows` (the tip's `World::carry`) or `none`
-  (`World::insert_empty`) once per distinct crossing, each with its `PartialRead`s (the `world.unavailable` writes), and
-  `notes` and `manifest` (`contributions.set`); a file with nothing crossing calls none of them. `receive` then packs
+  to `receive` with `ScanScratch::parts()`. During `scan` execute calls `rows` (the tip's `World::carry`) once per
+  distinct carried
+  block, numbered by `CarriedBlock` within the file, then `frontier` once per enabled cut rule, keyed by `RuleOrdinal`
+  and `RequestPlace` (the tip's `world.frontiers[slot]`): `CutFrontier::Rows` names one `CarriedInput` per crossing of
+  the rule's cut, `Empty` is `World::insert_empty`, `SyntaxRejected` is a file the rule skipped (`CrossFileAnswer.skipped`,
+  the tip's `rejected_syntax`, closed_workers.rs:112-114) and `Refused` refuses the rule (the tip's `?` on the slot's
+  answer), each with its `PartialRead`s (the `world.unavailable` writes); and `notes(file, language, notes)` and
+  `manifest` (`contributions.set`; a wanted file no language claims sends no notes: `FileNote::Unwritten`); a file
+  with nothing crossing calls none of them. `receive` then packs
   each kept table (`Tables::pack`) and translates its symbol cells into the handover's layer. It is a second call,
   not work inside `rows`, because the worker's store and dictionary are borrowed by `ScanScratch` for the whole of
   `scan`. The file is named by the port's calls, so `receive` has no `FileId`. The file's visit decided what to carry
@@ -571,7 +577,7 @@ scheduler, stores)`; `hosted: &[S::Packed]` (DATAFLOW D1); `Handover::new` seeds
 
 ### 5c. What this draft needs from other sheets (requests, not definitions)
 
-- **R1 application/execute.** `CrossFileSink<S> { rows, none, notes, manifest }` (, replacing `Carried<S>`
+- **R1 application/execute.** `CrossFileSink<S> { rows, frontier, notes, manifest }` (, replacing `Carried<S>`
   and `CarriedInput<S>`) is implemented here by `FileHandover`; `ProjectTables<S>` as drafted is implemented here.
   Asked: two cross-file refusals in
   `FileRefusal` (named `RuleRefusal` until review B3): an input a file withheld (main
@@ -611,7 +617,8 @@ finish::Ty::Sym if cell != finish::NULL => u64::from(run.sym(&self.words[cell as
   column layout of its own, and cannot write the whole form from `TableRead::column(&self)` (no store). Asked: a table
   the store makes from pieces, postings and whole form lazy inside it; `matching` was crossed 0 times in the spike, so
   this path is unproven. (c) A column with no payload: the tip carries an unobserved column as one constant and an
-  all-home File column as its file (perf row 7); `TableWrite::column(&[CellWord])` writes a word per row. (a) is now a
+  all-home File column as its file (perf row 7); answered: `Tables::pack` is handed the columns the cut reads and packs
+  every other column, and an all-home File column, as one constant with no payload (table decision 9). (a) is now a
   precondition: `receive` and `run` need `S::Table: Send + Sync` (decision 2). the joined input is now build 139's own
   `Population` over the pieces, `find`/`each_match` probing each piece and `full()` made whole on demand
   (mechanisms.md M5, RELOCATE), so the path is build 139's, not a new one the spike had to cross.
@@ -754,7 +761,7 @@ rows V2, V16, V32, V43, V78 FIXED.
 - **Full paths** (`import-directions`, V16): `ryo_cross_file::inbound::use_cases::<dir>::interface::*` and
   `ryo_cross_file::inbound::use_cases::<dir>::use_case::*`; the root re-exports types only.
 - **Use-case struct parameters** (`use-case-ports`, V43): `CrossFileUseCaseImpl<E: CrossFileEnv>` holds its environment
-  (store factory, locate, spread, budget, kit) as its one type parameter and the language port as `Arc<dyn
+  (store factory, run, locate, spread, budget, kit) as its one type parameter and the language port as `Arc<dyn
   LanguagePort>`,
   crossed once per project; the scheduler is held by `SpreadService` as `Arc<dyn SchedulerPort>`, crossed once per job
   batch. `ReceiveUseCase<S>` is generic at the trait, and no method is generic over the store.
@@ -941,8 +948,8 @@ Rows of `perf-gains.tsv` whose crate column names project, and what in the draft
 | Row | Gain (measured) | What in the draft keeps it |
 |---|---|---|
 | 4 | project environment only for files whose language uses the project (without it: +25% CPU, +70 MiB on a workspace with no Python file) | the decision is the language's, at link (`uses_project`, `walk/interface.rs:80`), and the environment moves to outbound/corpus (decision 4); this crate never builds an environment, and `run` reads project relations once per request only for relations a loaded cross-file rule reads (`Programs`, R2), never per file |
-| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what execute sends through `CrossFileSink`, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload need the store's constant column (R3c), or row 7's memory half shrinks |
-| 23 | shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | the joined input is read by key through `TableRead::matching` and made whole only on demand (R3b); equal producers share one held table across rules (R2's producer identity; main's "held once"); ADV: one population per project shared by every request (`project_population` per project, V1); the joined input is a store table over pieces (R3b), the key read through the carried posting taken only in operators' cross-file frame (R7); "project 29.3 -> 3.6" is the subject restriction (`subject_scope::restrict`), which needs plan's subject column (R9) and operators' node restriction (R7): not inside this crate |
+| 7 | file-local rules leave the cross-file phase; closed inputs released after the last reader (dagster 26.13 -> 22.12 CPU-s, 1,245.4 -> 477.0 MiB) | `receive` takes only what execute sends through `CrossFileSink`, and execute carries only the cut inputs of rules `Programs` marks cross-file (R1, R2); `run` keeps a last-reader count per carried table and releases it inside the run, with no caller call (the tip's `World::release` becomes private); ADV: the last reader is counted over every request, which needs `run` once per call (V1), and the unobserved columns carried with no payload are `Tables::pack`'s constant columns, handed the columns the cut reads (R3c answered, table decision 9) |
+| 23 | shared project populations; closed capture by subject (peak 9,487.7 -> 1,874.2 MiB; project 29.3 -> 3.6) | the joined input is read by key, pieces in hand (`Tables::pieces(&joined, column, key)`, `Tables::reach`; build 139's `Population::find`, `contains_keys`, `neighbors`, `probe`, population.rs:490-567), `full()` made once for a whole read (R3b); equal producers share one held table across rules (R2's producer identity; main's "held once"); ADV: one population per project shared by every request (`project_population` per project, V1); the joined input is a store table over pieces (R3b), the key read through the carried posting taken only in operators' cross-file frame (R7); "project 29.3 -> 3.6" is the subject restriction (`subject_scope::restrict`), which needs plan's subject column (R9) and operators' node restriction (R7): not inside this crate |
 
 Row 14 (warm store, a full hit answered before preparation) and parked row 53 (findings-only cache) touch this crate
 through decision 3: on a full scope hit (every file key hits, observed project files current) lint replays the
@@ -1024,7 +1031,8 @@ CROSSED: per file
 - Crossings (ADV): `project_population` once per project per call; `receive` once per file; `file_tables` (execute's
   port, implemented
   here) once per file; `run` once per call; inside `run`, operators' `run` once per node per cross-file program and
-  `TableRead::matching` once per key set, never once per row or cell. `S` is a generic everywhere. Two `dyn`s remain,
+  `Tables::pieces` once per key set, each piece read in hand, never once per row or cell. `S` is a generic everywhere.
+  Two `dyn`s remain,
   neither on a hot path: `CrossFileRun.budget` (once per rule) and `ProjectInputs.observe` (once per entry looked up,
   as execute's `ScanFile.observe`); execute's own port is `&dyn ProjectTables` by its choice (once per file). ADV:
   the joined input's state (whole form, postings) is built once per run and held, never per kernel, per key or per cell
@@ -1235,9 +1243,9 @@ Applied to this crate from the other crates' "Needs other crates" lists; api.txt
   reads words through `ScanScratch::symbols`. `CrossFileRequest<'r>.hosted: &'r [&'r dyn ryo_execute::HostTables]`
   (lint's, filled into each cross-file job's own store as `open` fills them), so `CrossFileRequest` and `CrossFileRun`
   lose `<S>`.
-- `CrossFileUseCaseImpl<E: CrossFileEnv>` (form B: `Stores`, `Profile`, `Locate`) and `ProjectPopulationUseCaseImpl<P:
-  Profile>`: the step ledger and the locate code are injected (operators' item 4, tree's item 3); this crate names no
-  `ProfileService` or `LocateService`.
+- `CrossFileUseCaseImpl<E: CrossFileEnv>` (form B: `Stores`, `Run`, `Locate`, `Spread`, `Budget`, `Instruments`): the
+  operators' run (build 139's `finish::Exec` per cross-file program, batch.rs:783, closed_workers.rs:273) and the
+  locate code are injected; this crate names no `RunService` or `LocateService`.
 - Closed workers are seeded with `Dictionary::share` on the coordinator's dictionary (once per phase) and
   `Dictionary::seeded(&shared)` on each closed worker (the tip's `closed_workers.rs:249`, `:267`; symbols' item 3). A
   rule's `Crossing.step` maps to a node of a worker's merged plan through `StepNodes::node` (plan's item 3). `on_owner`
@@ -1314,7 +1322,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - relations split by notes (`Description::needs_notes`): none: per-element
 - provider cells decoded into the population: none: per-cell
 - one row located: none: per-row
-- keyed reads of joined blocks (`TableRead::matching`): none: per-row
+- keyed reads of joined blocks (`Tables::pieces`, each piece read in hand): none: per-row
 
 Swappable parts injected through `new`: spreading the call's work on workers (cohort rule, jobs).
 

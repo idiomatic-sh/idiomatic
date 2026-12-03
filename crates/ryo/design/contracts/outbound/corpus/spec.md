@@ -26,7 +26,7 @@ restored. Picking which files a rule's path globs name is lint's.
 | listing the files of a request (`inventory`), walked from a root or listed by the caller | selecting files by path glob (inbound/lint, `PathGlobsPort`) |
 | reading one file version (`read`), its bytes shared, with its stamp | grouping versions by content and slot (application/execute) |
 | stat of one path (`stat`) for the kept store's warm check | hashing what is kept, stamp-trust rules (outbound/cache) |
-| a language's project lookups (`observe_entry`, `observed`), memoised per corpus value | the `FileProject` bridge (application/execute; language may not import corpus) |
+| a language's project lookups (`observe_entry`, `observed`), memoised per corpus value | the `FileProject` bridge (inbound/lint, privately; language may not import corpus) |
 | the disk adapter (`ignore`) and the memory adapter (`memory`), the fake and the contract | the text globs a rule's `where` compares (`glob_any`, domain/operators) |
 | the crate's measuring points | building the measuring adapter (edges) |
 
