@@ -210,7 +210,9 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
 
       The tools list: the profiler package `idiomatic-sh-ryo-profiler` (`tools/profiler`, the binaries `ryo-profile` and
       `ryo-profile-alloc`, described on outbound/profile's pages) joins the tools' workspace `tools/Cargo.toml` beside
-      `benchmark`, `benchmark_contracts` and `profile_tools`; it is never a member of `crates/ryo`'s workspace nor on
+      `benchmark`, `benchmark_contracts` and `profile_tools`. Check all four members together after both work orders
+      join. The isolated benchmark builder checks its three packages. The profiler stays outside the product workspace and
+      off
       `release-plz.toml`'s crate list, so installing idiomatic-sh-ryo compiles no profiling tool crate (ledger L77).
 
    7. When a builder's imports are already integrated, it may rebase onto the PR stack and run its tests against the

@@ -1,5 +1,5 @@
-Symbols source moves and copied inputs
 source_rev	source_path	source_lines	destination_path	change	note
+
 2a207464c	crates/ryo/crates/language/src/domain/facts/types.rs	176-202	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value.rs	rewritten	BaseWords(Arc<BaseSet>) renamed FrozenDictionary (Send + Sync, Clone shares, Default empty); the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept
 2a207464c	crates/ryo/crates/language/src/domain/facts/types.rs	204-232	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/intern/dictionary/value.rs	rewritten	FileWords renamed Dictionary (a frozen base plus additions, Send); the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept
 2a207464c	crates/ryo/crates/language/src/domain/facts/types.rs	234-252	crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/lookup/frozen_dictionary/value.rs	rewritten	the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept

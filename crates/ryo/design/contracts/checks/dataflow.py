@@ -490,21 +490,39 @@ WORKER = HOT_HOME | {"ryo_relations", "ryo_operators", "ryo_language", "ryo_scre
 HOT_NAMES = {"CellWord", "TableRead", "ColumnRead", "TableWrite", "TableFill", "Tables", "StoreFactory", "WorkerTable",
              "WorkerReader", "WorkerColumn", "WorkerWriter", "PackedTable", "Store", "FileTree", "FileTreeWriter",
              "TreeRead", "TreeWrite"}
-HANDLE_RE = re.compile(r"\b(?:S|Self|Self::Store|E::Store|F::Store)::Table\b|<[^<>]*as\s+ryo_table::(?:Tables|StoreFactory)>::Table\b|\bryo_store::WorkerTable\b")
+HANDLE_RE = re.compile(r"(?<![\w:])[A-Z]\w*(?:::[A-Z]\w*)*::Table\b|<[^<>]*as\s+ryo_table::(?:Tables|StoreFactory)>::Table\b|\bryo_store::WorkerTable\b")
 OWNED_CELLS_RE = re.compile(r"(?:Vec|Box)<\s*\[?\s*ryo_table::(?:tables::types::)?CellWord")
-STORE_PARAM_RE = re.compile(r"&mut\s+(?:S\b|Self::Store\b|ryo_execute::ScanScratch|ryo_operators::FileBuffers|ryo_store::Store\b)|&mut\s+self")
-# the named points where a table handle may move without its store in the same signature (per-worker hand-overs that
-# meet the same store again before anything leaves the worker)
-NAMED_HANDLE_POINTS = {
-    "ryo_execute::CrossFileSink::rows": "per-worker sink: the handle stays on the worker until `ReceiveUseCase::receive` packs it with the same scratch",
-    # PICKS 29 Nov (D2, owner: sure.): the operators' inputs answer handles of the store `run` holds in the same call
-    # (`&mut FileBuffers<S>` beside `&mut impl PlanInputs<S>`), and `run` makes each reader from that store; the trait is
-    # implemented per worker (execute's per-file inputs, project's phase inputs), so the handle never meets another store.
-    # DATAFLOW 29 Nov: a tool defect, not a contract one: the store is a sibling parameter of the caller (`Run::run`),
-    # which this per-signature check cannot see from the trait's own method.
-    **{f"ryo_operators::PlanInputs::{m}": "per-worker inputs: a handle of the store `Run::run` holds in `&mut FileBuffers<S>` in the same call (D2)"
-       for m in ("facts", "frontier", "hosted", "observation")},
-}
+# D2: the selected PlanInput is read on the worker whose Run holds both the inputs and the store.
+operators = bylib["ryo_operators"]
+run = resolve(operators.lib, "Run")
+local_run = run and any(m.name == "run" and "&mut ryo_operators::FileBuffers<S>" in m.params
+                and "&mut impl ryo_operators::PlanInputs<S>" in m.params for m in run[1].methods)
+plan_input = resolve(operators.lib, "PlanInput")
+input_variants = dict(plan_input[1].variants) if plan_input else {}
+
+def has_handle_owner(c, d, m, handle):
+    """Match the handle's store parameter against the receiver, scratch, or per-worker input selection."""
+    if handle == "ryo_store::WorkerTable":
+        return any(re.fullmatch(r"&mut ryo_store::Store(?:<.+>)?", p) for p in m.params)
+    store = handle.removesuffix("::Table")
+    for p in m.params:
+        if p in (f"&mut {store}", f"&mut ryo_operators::FileBuffers<{store}>"):
+            return True
+        scratch = re.fullmatch(r"&mut ryo_execute::ScanScratch<(.+)>", p)
+        if scratch and sw.split_top(scratch[1])[1:2] == [store]:
+            return True
+    if not d or not m.params or m.params[0] not in ("&self", "&mut self"):
+        return False
+    if (c.lib, d.name) in (("ryo_operators", "FileBuffers"), ("ryo_execute", "ScanScratch")):
+        return store == "S" and "S: ryo_table::Tables" in d.gen
+    if (c.lib, d.name) != ("ryo_operators", "PlanInputs") or not local_run or store != "S":
+        return False
+    variant = {"facts": "Relation", "hosted": "Hosted", "frontier": "Frontier",
+               "observation": "Observation", "supplied": "Supplied"}.get(m.name)
+    rows = "FactRows" if m.name == "facts" else "HeldRows"
+    return (len(m.params) == 2 and input_variants.get(variant) == f"({m.params[1]})"
+            and m.ret == f"ryo_operators::{rows}<S::Table>")
+
 REPORT_ROOTS = []   # the types an inbound use case or an edge answers: must be plain data (findings decoded at the end)
 
 def hot_in(text):
@@ -535,13 +553,12 @@ for c, where, m, d in every_signature():
         h = hot_in(text)
         if h: fail("hot data", f"{SHORT[c.lib]}: `{where}` names {', '.join(h)}: hot data outside the worker's crates (only the store, table and tree own it; the worker's crates borrow it)")
     if m is not None and c.lib not in HOT_HOME:
-        key = f"{c.lib}::{where}"
-        if key in NAMED_HANDLE_POINTS: continue
-        ins = HANDLE_RE.search(expand(" ".join(m.params)))
-        outs = HANDLE_RE.search(expand(m.ret or ""))
-        if (ins or outs) and not STORE_PARAM_RE.search(" ".join(m.params)):
-            what = "answers" if outs else "takes"
-            fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{(outs or ins).group(0)}`) with no store or scratch beside it: the store that made it is not the caller's (cross a worker or a call only packed: `Tables::pack`, then the coordinator's `Tables::renumber`)")
+        for what, signature in (("answers", m.ret or ""), ("takes", " ".join(m.params))):
+            foreign = next((h[0] for h in HANDLE_RE.finditer(expand(signature))
+                            if not has_handle_owner(c, d, m, h[0])), None)
+            if foreign:
+                fail("hot data", f"{SHORT[c.lib]}: `{where}` {what} a table handle (`{foreign}`) with no matching store or scratch beside it (cross a worker or a call only packed: `Tables::pack`, then the coordinator's `Tables::renumber`)")
+                break
 # the reports an inbound use case or an edge answers are plain data
 for nid, n in NODES.items():
     if n.crate.lib not in {"ryo_lint", "ryo_validate", "ryo", "ryo_cli"}: continue

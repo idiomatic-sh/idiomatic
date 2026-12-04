@@ -166,8 +166,10 @@ Before closed evaluation protect all carried node IDs, invalidate dependent keye
 populations.
 Project calls request_ended() after each request. On rule fault call ended() then request_ended(); discard file
 memo, known and indexes; retain visit counters, records and answer pages.
-Execute restricts uncertainty by actual input/file evidence; private restricted frames cannot leak into the next
-request.
+Unrestricted bindings reuse the shared file results. For a binding with local coverage, execute calls
+`FileBuffers::with_restricted_frame`. Set aside the shared node results, evaluate with fresh file results in the
+same store, release the temporary results and restore the shared frame before returning the closure's result.
+On a returned fault, execute clears the restored shared frame and request memo.
 
 The gate input is one input of the node (frame.rs:56-66), in the frame made at the first ask (decision 12); the
 screen's `Gate` (`PreparedProgram::gate`) is a different thing and `run` does not read it:
@@ -418,6 +420,8 @@ impl<S: Tables> FileBuffers<S> {
     pub fn counts(&self) -> RunCounts;
     /// Seeds a node's result from a reuse memo, so the node is not made again (M17).
     pub fn seed(&mut self, node: PlanNodeId, table: S::Table);
+    /// Lends fresh file results in the same store and restores the shared results after the restricted binding.
+    pub fn with_restricted_frame<R>(&mut self, evaluate: impl FnOnce(&mut Self) -> R) -> R;
     /// Ends the file: releases its tables and resets its per-file state. Called by execute once per file.
     pub fn ended(&mut self);
     /// Prepares a fill's shape in the worker's store.

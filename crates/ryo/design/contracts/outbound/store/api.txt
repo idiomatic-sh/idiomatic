@@ -45,10 +45,13 @@
 # Uses domain/table's one `ColumnIndex` (kept per column of a table, its buffers in the store's `IndexSpare`) and one
 # `InlineKey` (`distinct`'s set of three or more columns): ledger L34, L35, L71.
 
+# Constant tables stay worker-local, made at first ask (upgrades §4.3). Index construction uses table's
+# ColumnIndex::from_keys unchanged (§6). Neither upgrade adds a store signature.
+
 # USE CASES
 # none: this crate offers no use case of its own
 
-# The crate's measuring points (no `PointName(` outside this types line; the withdrawn `MeterPoint(` name is not used)
+# StorePoint converts through PointName::literal. Counts and cell words use From in both directions.
 pub enum ryo_store::domain::tables::types::StorePoint
 pub enum ryo_store::domain::tables::types::StorePoint::FactoryWorker
 pub enum ryo_store::domain::tables::types::StorePoint::TablesPrepare
@@ -116,6 +119,9 @@ pub type ryo_store::Store::Packed = ryo_store::PackedTable
 pub fn ryo_store::Store::pack<N: ryo_table::CarryNumbers>(&mut self, &ryo_store::WorkerTable<P, I>, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<ryo_store::PackedTable, ryo_table::TableError>
 pub fn ryo_store::Store::renumber(&mut self, ryo_store::PackedTable, ryo_table::FileRenumbering<'_>, ryo_table::WordRenumbering<'_>) -> ryo_store::PackedTable
 pub fn ryo_store::Store::population(&mut self, &ryo_store::PreparedShape, &[&ryo_store::PackedTable]) -> Result<ryo_store::WorkerTable<P, I>, ryo_table::TableError>
+pub fn ryo_store::Store::same_rows(&self, &ryo_store::WorkerTable<P, I>, &ryo_store::WorkerTable<P, I>) -> ryo_table::PopulationEquality
+pub fn ryo_store::Store::cells(&self, &ryo_store::WorkerTable<P, I>) -> ryo_table::Count
+pub fn ryo_store::Store::each_key(&self, &ryo_store::WorkerTable<P, I>, ryo_table::ColumnNumber, impl FnMut(ryo_table::CellWord))
 pub type ryo_store::Store::Answers = ryo_store::AnswerRows
 pub type ryo_store::Store::AnswerWriter = ryo_store::AnswerRowsWriter
 pub fn ryo_store::Store::write_answers(&mut self, &ryo_store::PreparedShape, ryo_table::RowCount) -> ryo_store::AnswerRowsWriter
@@ -128,12 +134,16 @@ pub type ryo_store::WorkerPieces::Item = ryo_store::WorkerReader<'t, P, I>
 pub struct ryo_store::AnswerRowsWriter  [derives: Debug]
 impl ryo_table::TableWrite for ryo_store::AnswerRowsWriter
 pub type ryo_store::AnswerRowsWriter::Table = ryo_store::AnswerRows
+impl ryo_table::AnswerWrite for ryo_store::AnswerRowsWriter
+pub fn ryo_store::AnswerRowsWriter::answer(&mut self, Box<[ryo_table::CellWord]>, ryo_table::AnswerLocation)
 pub struct ryo_store::PackedTable  [derives: Debug]
 pub struct ryo_store::AnswerRows  [derives: Debug]
 impl ryo_table::TableRead for ryo_store::AnswerRows
 pub type ryo_store::AnswerRows::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c
+pub fn ryo_store::AnswerRows::width(&self) -> ryo_table::Count
 impl ryo_table::TableRead for ryo_store::PackedTable
 pub type ryo_store::PackedTable::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c
+pub fn ryo_store::PackedTable::width(&self) -> ryo_table::Count
 pub struct ryo_store::WorkerTable<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::clone::Clone for ryo_store::WorkerTable<P, I>  [hand-written]
 pub fn ryo_store::WorkerTable::clone(&self) -> ryo_store::WorkerTable<P, I>
@@ -144,6 +154,7 @@ impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::i
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::TableRead for ryo_store::WorkerReader<'_, P, I>
 pub type ryo_store::WorkerReader::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c
+pub fn ryo_store::WorkerReader::width(&self) -> ryo_table::Count
 pub fn ryo_store::WorkerReader::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord
 pub fn ryo_store::WorkerReader::column(&self, ryo_table::ColumnNumber) -> ryo_store::WorkerColumn<'_>
 pub fn ryo_store::WorkerReader::find(&self, ryo_table::ColumnNumber, ryo_table::CellWord, impl FnMut(ryo_table::RowNumber) -> ryo_table::RowHit) -> ryo_table::RowHit
@@ -200,7 +211,7 @@ impl<P, I> core::ops::drop::Drop for ryo_store::Store<P, I>  -- the store holds 
 pub fn ryo_store::domain::column_pool::interface::ColumnPool::take(&self, ryo_table::RowCount) -> Vec<ryo_table::CellWord>  -- one borrow of the pool per call, as build 139's `with_rows` and `push_const_col` (finish.rs:231-235, :253): `list(Count)` then `take(RowCount, Count, &mut PoolColumns)`
 pub fn ryo_store::Store::answers(&mut self, &ryo_store::WorkerTable<P, I>) -> ryo_store::AnswerRows  -- with the table listing's `answers`: execute writes each typed row once through `write_answers` (store decision 9)
 pub fn ryo_store::Store::lend(&mut self, &ryo_store::PackedTable) -> ryo_store::WorkerTable  -- removed with the table listing's `lend`; `renumber` is the coordinator's one re-numbering per block
-pub fn ryo_store::WorkerReader::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- with the table listing's `TableRead::column_into`; the keyed antijoin reads its keys through `WorkerReader::column` and `WorkerColumn::at`, and no spare is lent for them
+pub fn ryo_store::WorkerReader::column_into(&self, ryo_table::ColumnNumber, &mut Vec<ryo_table::CellWord>)  -- with the table listing's `TableRead::column_into`; the keyed antijoin uses Tables::each_key in sorted unique order
 # The filled column's one-pass translation (the tip's `extend_into`, `translated`, `ColumnCache`) is the store's own
 # inside, read through `WorkerColumn::at`.
 # Items of main and build 139 that are not public here, with their fates:
@@ -234,10 +245,10 @@ pub enum ryo_executor::finish::fact_view::{Column, Columns, Fact} / struct Colum
 pub struct ryo_executor::reader_run::packet::Packet { pub spare, .. }  -- the per-relation spare columns go inside the store, per `PreparedShape`, reached by `TableFill::take` on the `WorkerFiller`; the fill's shape check (`fill_into`, packet.rs:234-240) is `filled`'s refusal; the rest of `Packet` is execute's
 pub trait ryo_executor::finish::fact_view::FileFacts  -- the binding of a filled table is execute's; the table it binds is a `WorkerTable`
 pub struct ryo_executor::finish::file_version::FileVersion { pub table, pub kind, pub start, pub end, pub parent, pub field, pub by_start, pub by_end, pub by_line, .. }  -- the raw tree columns and the tree's indexes go inside `ryo_tree::FileTree`; the source bytes, file number and caches of a version are execute's
-pub enum ryo_executor::finish::population::Words / struct ColumnBlock<C> / type Block / type WorkerBlock / struct SharedBlock / enum Piece / enum Posting  -- the packed, sendable form of a table that leaves a file: the store's, private, reached through decision 4 (d); `CarriedBlock` goes with it; a block's postings are the worker store's, one per packed table per store (ledger L36); `CarriedSchemas` and `LocalSchemas` are not carried: a `PackedTable` holds the step's `Shape`, shared and `Send + Sync` (decision 13); the read side of `Population` (many packed tables read as one, `matching_rows`, `full`) is decision 4 (d) too; which files contribute and when a population is released are application/project's, and `SharedWords` is symbols'
+pub enum ryo_executor::finish::population::Words / struct ColumnBlock<C> / type Block / type WorkerBlock / struct SharedBlock / enum Piece / enum Posting  -- the packed, sendable form of a table that leaves a file: the store's, private, reached through decision 4 (d); `CarriedBlock` goes with it; a block's postings are the worker store's, one per packed table per store (ledger L36); transfer and receiving stores intern shapes by content and share the canonical Shape (decision 13); the read side of `Population` (many packed tables read as one, `matching_rows`, `full`) is decision 4 (d) too; which files contribute and when a population is released are application/project's, and `SharedWords` is symbols'
 pub struct ryo_executor::finish::population::{StoredWords, StoredValues, FixedColumn} / type BlockBytes / Words::Stored / Block::{stored, append_fixed}  -- not carried: their only maker, check_session/stored_block.rs, stays behind (nothing carried is stored; decision 17)
 # `ryo_language::domain::node_table` (NodeTable, NodeTableBuilder, 42 functions): fates on domain/tree/api.txt.
-pub struct ryo_language::domain::facts::types::{FilledColumns, FilledColumn}  -- replaced by `WorkerWriter` as `TableFill`
+pub struct ryo_language::domain::facts::types::{FilledColumns, FilledColumn}  -- language fills use `WorkerFiller` as `TableFill`
 # Not this crate's: `ryo_executor::finish::inline_key::Key` is domain/table's `InlineKey` (ledger L35), `List` stays
 # operators'; `ryo_executor::finish::FileBufs` and the thread-local `SPARE`/`SPARE_BUFS` (per-file buffers:
 # operators' `FileBuffers`, kept across files by the worker).

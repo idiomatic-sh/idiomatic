@@ -1019,8 +1019,8 @@ Copy permits references to shared mutable state. Runtime tests establish sharing
 9. **What `pack` is handed.** Example: `World::carry(source, home, t, needed, syms, reader, words)`
    (frontier.rs:304-405) packs each column in one pass, re-numbering File, Node and Symbol cells as it goes. Why: the
    moved loop reads the file, the columns the cut reads and the hand-over's numbers per cell. What we get: `pack(&Table,
-   home, read, &mut impl CarryNumbers) -> Result<Packed, TableError>`; project's `FileHandover` implements
-   `CarryNumbers`; no second pass and no copy. **Pick:** made.
+   home, read, &mut impl CarryNumbers) -> Result<Packed, TableError>`; `FileHandover::numbers` lends the mapper for the
+   duration of pack. Its borrow ends before execute calls rows on the sink. **Pick:** made.
 
 10. **When the store gets the word map.** Example: build 139 fills a relation (packet.rs:93), then snapshots the file's
    words as run words at bind (:104-120) and reads a cell through the words, the reserved words and the absent word

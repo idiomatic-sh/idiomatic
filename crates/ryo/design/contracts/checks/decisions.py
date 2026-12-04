@@ -27,7 +27,7 @@ FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", 
            "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
            "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks",
-           "domain/measure"]  # PROFILING 29 Nov: the new crate takes the next number (24), so no number moves
+           "domain/measure", "outbound/profile"]
 ITEM = re.compile(r"^(?:\*\*)?(\d+)\.\s")
 DROPPED = {c for c in FOLDERS if open(os.path.join(ROOT, c, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")}
 fails = []
@@ -132,7 +132,7 @@ for i, crate, entries in sections:
 open(dp, "w", encoding="utf-8").write("\n".join(out).rstrip("\n") + "\n")
 
 number = {c: i for i, c in enumerate(FOLDERS, 1)}
-# START.md: the Decisions column
+# START.md: decision counts and the ownership summary from the profile sheet
 sp = os.path.join(ROOT, "START.md")
 start = open(sp, encoding="utf-8").read().split("\n")
 start = [l for l in start if not (re.match(r"^\| \d+ \| `([a-z/]+)` \|", l) and re.match(r"^\| \d+ \| `([a-z/]+)` \|", l).group(1) in DROPPED)]
@@ -140,6 +140,14 @@ for k, l in enumerate(start):
     m = re.match(r"^\| (\d+) \| `([a-z/]+)` \|", l)
     if m and m.group(2) in counts:
         cells = l.split(" | ")
+        if m.group(2) == "outbound/profile":
+            with open(os.path.join(ROOT, "outbound/profile/sheet.md"), encoding="utf-8") as source:
+                owns = spec_section(source.read(), "## 1. Owns")
+            summary = "\n".join(owns).strip().partition("\n\n")[0]
+            if summary:
+                cells[2] = " ".join(summary.splitlines())
+            else:
+                fails.append("outbound/profile/sheet.md: missing ownership summary in section 1")
         crate_no = number[m.group(2)]
         left = sum(1 for (a, _), s in states.items() if a == crate_no and s == "open")
         cells[3] = f"{counts[m.group(2)]} ({left} open)"

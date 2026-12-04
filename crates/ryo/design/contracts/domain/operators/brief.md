@@ -343,7 +343,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
    | Section | Lines | What |
    |---|---|---|
-   | USE CASES | 374 | traits `Prepare`, `Run<S>`, `OperatorCatalog` (with `inputs` and `StepInputs`), `Compare`, `KernelPrepare`, `Kernels<S>`, `Stops<S>`; `LogicalProgram`, `PreparedProgram` (its reads), `FileBuffers<S>`, `BoundComparison`, `SharedRows`, `SharedItems`, `SharedExpression`; `OperatorCall` and every argument struct with the tip's fields; the screening summary and expression types; `OperatorsPoint` and its `From` for `PointName`; `RegexReason` |
+   | USE CASES | 375 | traits `Prepare`, `Run<S>`, `OperatorCatalog` (with `inputs` and `StepInputs`), `Compare`, `KernelPrepare`, `Kernels<S>`, `Stops<S>`; `LogicalProgram`, `PreparedProgram` (its reads), `FileBuffers<S>`, `BoundComparison`, `SharedRows`, `SharedItems`, `SharedExpression`; `OperatorCall` and every argument struct with the tip's fields; the screening summary and expression types; `OperatorsPoint` and its `From` for `PointName`; `RegexReason` |
    | PORTS | 85 | `PlanInputs<S>` (with `Tree: TreeRead`, `kind_words`, `field_words`), `Resources`, and the types an implementer builds (`FactRows`, `HeldRows`, `RunPhase`, `AdmittedSubjects`, `Demand`, `ColumnSet`, `CapturePath`, `RenderRows`, the render types, the input numbers and places) |
    | FACTORIES | 31 | `PrepareService<K, I>`, `RunService<K, T, I>`, `OperatorCatalogService<I>`, `CompareService<I>`, `KernelsService<C, I>` (with `with`), `Swapped<K, X>` (with `with`), `StopsService<I>`, their trait impls and their `Clone` impls |
 
@@ -370,6 +370,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    - Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request
      populations. On rule fault call ended() then request_ended(); discard file memo, known and indexes; retain visit
      counters, records and answer pages.
+     For local coverage, execute calls `FileBuffers::with_restricted_frame`. Preserve the shared node results,
+     evaluate in fresh file results in the same store, release them and restore the shared frame before returning.
+     On a returned fault, execute clears the restored frame and request memo. Unrestricted bindings share file results.
    - Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on
      text_kinds (missing means Omitted). TokenLinks uses provider enumeration in link order through facts/fill.
    - Fixed field words compile to a code bitmap; File retains wanted words and consults each file’s current code table.

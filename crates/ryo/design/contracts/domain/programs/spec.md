@@ -236,7 +236,7 @@ pub enum RuleRefusal {
 }
 /// The load's value: each rule's own plan, cut, emit, host relations and admission flags, each load refusal, and the
 /// frozen words. Built only by `load`; `Send + Sync`, a clone shares it; fields private. `cut`, `emit`, `plan`,
-/// `hosted` and `admission` are asked only for an admitted rule; a refused rule's refusal is in `LoadedRules.refused`.
+/// `bases`, `hosted` and `admission` are read for admitted rules. LoadedRules.refused carries refusals.
 pub struct Programs { /* private */ }
 impl Programs {
     /// Answers a rule's cut, read by project and lint. In: the rule. Out: file-local, project-only, or what crosses.
@@ -251,6 +251,8 @@ impl Programs {
     /// The split rule's plan uses only TextIds retained by the seed, as in build 139's Program.plan
     /// (lower.rs:244), which the cross-file run runs (batch.rs:782-783). In: the rule. Out: its prepared plan.
     pub fn plan(&self, rule: RuleOrdinal) -> &PreparedProgram;
+    /// Lends every base occurrence in lowered order so project can address each matching node in this rule's plan.
+    pub fn bases(&self, rule: RuleOrdinal) -> &[ProgramBase];
     /// Answers the host relations a rule's plan names (batch.rs:252-259); lint dedups requests by it. In: the rule.
     /// Out: their numbers.
     pub fn hosted(&self, rule: RuleOrdinal) -> &[HostedNumber];
@@ -258,6 +260,13 @@ impl Programs {
     pub fn admission(&self, rule: RuleOrdinal) -> &Admission;
     /// Coverage of the ordinary or selected file slice for partial inputs.
     pub fn coverage(&self, rule: RuleOrdinal, slice: BindingSlice) -> &RuleCoverage;
+}
+/// One lowered base occurrence retained for project to select relations and seed incomplete inputs.
+pub struct ProgramBase {
+    /// The relation name project matches against its selected inputs.
+    pub name: RelationName,
+    /// The node project seeds in the rule's own prepared plan.
+    pub node: PlanNodeId,
 }
 /// Reachability and negative dependencies used to report partial evidence.
 pub struct RuleCoverage {
@@ -439,7 +448,7 @@ Both runners use Programs::absent_word() in their seeded dictionaries.
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-PROGRAMS-1 | Load MUST admit each missing compatible group once. Parse each source once, lower the packs together, derive admission and coverage from plan shapes, prepare each rule's own plan. | observing_rule_reuses_producers, one_lowering_per_catalog_group, admission_flags_as_build_139; upgrades 2 and 3 gate cells |
+| REQ-PROGRAMS-1 | Load MUST admit each missing compatible group once. Parse each source once, lower the packs together, derive admission and coverage from plan shapes, prepare each rule's own plan and retain its ordered base occurrences and node addresses. | each_rule_keeps_its_load_time_plan, observing_rule_reuses_producers, one_lowering_per_catalog_group, admission_flags_as_build_139; upgrades 2 and 3 gate cells |
 | REQ-PROGRAMS-2 | `load` and `bind` MUST NOT fail as a whole: each failure MUST be one rule's, in `refused` or from `BoundPrograms::reads`, with today's refusal sentences byte for byte. | tests `one_bad_rule_refuses_only_itself`, `binding_refusals_keep_their_sentences`, `blank_rule_is_refused_before_any_compile`, `a_failed_prepare_refuses_the_binding` |
 | REQ-PROGRAMS-3 | The owner MUST share immutable Programs and BoundPrograms. Bind all actual jobs once per compatible load/language on the owner, preserving selected aliases and slices. | two_binds_give_equal_reads, bound_plan_shares_equal_steps, both sealed-value doctests; upgrade 4 gate cells |
 | REQ-PROGRAMS-4 | The crate MUST own only the prepared rules: parsing is ryoql's, lowering and the cut are plan's, kernels are operators', which rules run on a file is screen's, running them is execute's. | the listing check: programs owns only the prepared set |
@@ -458,6 +467,10 @@ Preserve the origin of a SyntaxError. Map PlanError::Admission(f) to RuleRefusal
 Prepare the split graph of each accepted rule in the load dictionary. Use an ordinary WorkerRule with no given bases
 and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refuse that rule at load, including a
 project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
+During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
+Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
+repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
+seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
 
 Check referenced host declarations before row binding. Use the file steps typed by lowering, without building
 an evaluator for each rule. file_cells is Keyed iff a referenced host has a File column. sliced_host is Sliced iff

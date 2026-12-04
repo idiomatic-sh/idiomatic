@@ -2,7 +2,7 @@
 #
 # Purpose: the public interface of inbound/lint, one public item per line, grouped and sorted within each group.
 # The crate owns one run of rule requests over files, answered per request (`lint`) or as one table (`rows`).
-# It does NOT parse, lower, bind or freeze rules (domain/programs, which it calls once per call), decide which programs
+# It does NOT parse, lower, bind or freeze rules (domain/programs, reached through one envelope of missing rule/schema groups), decide which programs
 # can answer a file (application/screen), run a file (application/execute, which it calls once per file), run the
 # cross-file phase (application/project), list or read files (outbound/corpus), keep anything between processes
 # (outbound/cache), start workers (outbound/scheduler) or build any of those (the edges compose).
@@ -12,7 +12,7 @@
 # outbound/{memory, load, population, kept_run, session_report, path_globs}, domain/{admit, route, decode}; sheet 5t Files).
 # No layout word appears in any signature: no table, column store, row slot, `Batch`, `World`, `Run` or `Live`.
 # Lines marked UNPROVEN name a type of ryo_table and stand only once the table spike (gate-outcome.md section 8.9, S1) records a pass.
-# COUNT (counted by script): 213 public lines above NO LONGER PUBLIC: 143 USE CASES, 38 PORTS, 32 FACTORIES.
+# COUNT (counted by script): 249 public lines above NO LONGER PUBLIC: 163 USE CASES, 52 PORTS, 34 FACTORIES.
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), build 139 34 in
 # core beside the SDK lint module's 38 (section 3); the SDK's types that are not lint's move to their concepts' sheets.
 # Shape: the use case is object safe, so an edge holds `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>`; the memory port
@@ -31,7 +31,15 @@
 pub trait ryo_lint::inbound::use_cases::lint::interface::LintUseCase: Send + Sync
 pub fn ryo_lint::inbound::use_cases::lint::interface::LintUseCase::lint(&self, Vec<ryo_lint::LintRequest>) -> Vec<Result<ryo_lint::LintReport, ryo_lint::LintError>>
 pub trait ryo_lint::inbound::use_cases::rows::interface::RowsUseCase: Send + Sync
-pub fn ryo_lint::inbound::use_cases::rows::interface::RowsUseCase::rows(&self, ryo_lint::RunRequest) -> Result<ryo_lint::RunReport, ryo_lint::LintError>
+pub fn ryo_lint::inbound::use_cases::rows::interface::RowsUseCase::rows(&self, ryo_lint::RunRequest) -> Result<ryo_lint::RunReport, ryo_lint::RunError>
+pub struct ryo_lint::ProjectAuthorityInputs { pub repository: ryo_lint::RepositorySource, pub inventory: ryo_lint::ClosedInventory }
+pub enum ryo_lint::RepositorySource
+pub enum ryo_lint::RepositorySource::FromCorpus
+pub enum ryo_lint::RepositorySource::Given
+pub enum ryo_lint::RepositorySource::Disk(std::path::PathBuf)
+pub enum ryo_lint::ClosedInventory
+pub enum ryo_lint::ClosedInventory::FromCorpus
+pub enum ryo_lint::ClosedInventory::Listed(std::sync::Arc<[ryo_language::FilePath]>)
 pub enum ryo_lint::Corpus
 pub enum ryo_lint::Corpus::Given(Vec<ryo_lint::CaseSource>)
 pub enum ryo_lint::Corpus::Disk(ryo_corpus::CorpusListing)
@@ -58,15 +66,21 @@ pub enum ryo_lint::SourceLanguage::Recognized
 pub struct ryo_lint::CaseSource { pub executable: ryo_corpus::ExecutablePermission, pub path: ryo_language::FilePath, pub text: ryo_lint::SourceText }
 pub struct ryo_lint::HostRelation { pub declaration: ryo_relations::HostedRelation, pub rows: Vec<ryo_lint::HostRow> }
 pub struct ryo_lint::HostRow(pub Vec<ryo_lint::Cell>)
-pub struct ryo_lint::HostRowNumber(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_lint::LintRequest { pub source_language: ryo_lint::SourceLanguage, pub root: std::path::PathBuf, pub project_search_scope: ryo_language::ProjectSearchScope, pub rules: std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>, pub files: Vec<ryo_lint::Glob>, pub hosted: Vec<ryo_lint::HostRelation>, pub corpus: ryo_lint::Corpus, pub beside: Vec<ryo_lint::CaseSource> }
+pub struct ryo_lint::HostRowNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_lint::HostRowNumber
+impl core::convert::From<ryo_lint::HostRowNumber> for usize
+pub struct ryo_lint::LintRequest { pub project_inputs: ryo_lint::ProjectAuthorityInputs, pub given_project_inventory: std::sync::Arc<ryo_language::GivenProjectInventory>, pub source_language: ryo_lint::SourceLanguage, pub root: std::path::PathBuf, pub project_search_scope: ryo_language::ProjectSearchScope, pub rules: std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>, pub files: Vec<ryo_lint::Glob>, pub hosted: Vec<ryo_lint::HostRelation>, pub corpus: ryo_lint::Corpus, pub beside: Vec<ryo_lint::CaseSource> }
 pub struct ryo_lint::ObservationBinding { pub name: ryo_ryoql::ObservationBindingName, pub columns: Vec<ryo_ryoql::ObservationColumn>, pub producers: Vec<ryo_lint::ProducerSelection> }
 pub struct ryo_lint::ParameterCell { pub key: ryo_lint::ParameterText, pub value: ryo_lint::ParameterText }
-pub struct ryo_lint::ParameterNumber(pub i64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_lint::ParameterNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<i64> for ryo_lint::ParameterNumber
+impl core::convert::From<ryo_lint::ParameterNumber> for i64
 pub struct ryo_lint::ParameterNumbers(pub Vec<i64>)
 pub struct ryo_lint::ParameterTable(pub Vec<ryo_lint::ParameterCell>)
 pub struct ryo_lint::ParameterText(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_lint::RowLimit(pub usize)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_lint::RowLimit  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_lint::RowLimit
+impl core::convert::From<ryo_lint::RowLimit> for usize
 pub const ryo_lint::RowLimit::DEFAULT: ryo_lint::RowLimit
 pub struct ryo_lint::Rule { pub observations: Vec<ryo_lint::ObservationBinding>, pub query: ryo_ryoql::RyoQlQuery, pub applicability: ryo_lint::RuleApplicability, pub parameters: std::collections::BTreeMap<ryo_operators::ParameterName, ryo_lint::ParameterValue>, pub include: Vec<ryo_lint::Glob>, pub exclude: Vec<ryo_lint::Glob> }
 pub struct ryo_lint::Glob
@@ -95,7 +109,9 @@ pub struct ryo_lint::Finding { pub rule: ryo_plan::RuleId, pub subject: ryo_lint
 pub struct ryo_lint::FindingColumn { pub name: ryo_table::ColumnName, pub value: ryo_lint::Slot }
 pub struct ryo_lint::FindingKey(pub Vec<ryo_lint::Slot>)
 pub struct ryo_lint::Heading(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_lint::HostNumber(pub i64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_lint::HostNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<i64> for ryo_lint::HostNumber
+impl core::convert::From<ryo_lint::HostNumber> for i64
 pub struct ryo_lint::HostText(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub use ryo_tree::Line
 pub struct ryo_lint::LintReport { pub findings: Vec<ryo_lint::Finding>, pub unread: Vec<ryo_lint::Unread>, pub unknowns: Vec<ryo_lint::Unknown>, pub skipped: Vec<ryo_lint::Skipped> }
@@ -110,6 +126,9 @@ impl core::cmp::PartialEq for ryo_lint::Skipped
 impl core::cmp::Eq for ryo_lint::Skipped
 pub struct ryo_lint::Unknown { pub rule: ryo_plan::RuleId, pub path: ryo_language::FilePath, pub message: ryo_lint::Message }
 pub struct ryo_lint::Unread { pub path: ryo_language::FilePath, pub reason: ryo_lint::Unreadable }
+impl core::fmt::Debug for ryo_lint::LintError
+impl core::fmt::Display for ryo_lint::LintError
+impl core::error::Error for ryo_lint::LintError
 pub enum ryo_lint::LintError
 pub enum ryo_lint::LintError::DuplicateHostRelation { name: ryo_relations::HostRelationName }
 pub enum ryo_lint::LintError::Execution { reason: ryo_lint::Message }
@@ -162,6 +181,7 @@ pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Load
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Route
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Job
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Read
+pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Versions
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::HostTables
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::CrossFile
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Keep
@@ -182,13 +202,17 @@ pub trait ryo_lint::SessionReportPort: Send + Sync
 pub fn ryo_lint::SessionReportPort::round(&self, &ryo_lint::RoundTally)
 pub struct ryo_lint::RoundTally { .. }  [derives: Clone, Debug]
 pub trait ryo_lint::KeptRunPort: Send + Sync
-pub fn ryo_lint::KeptRunPort::lookup(&self, &ryo_lint::ScopeInputs) -> Result<ryo_lint::KeptLookup, ryo_cache::CacheError>
-pub fn ryo_lint::KeptRunPort::keep(&self, ryo_lint::KeptRound)
+pub fn ryo_lint::KeptRunPort::lookup(&self) -> Result<Box<dyn ryo_lint::KeptCall + '_>, ryo_cache::CacheError>
+pub fn ryo_lint::KeptRunPort::keep(&self, Box<dyn ryo_lint::KeptCall + '_>, ryo_lint::KeptRound)
+pub trait ryo_lint::KeptCall
+pub fn ryo_lint::KeptCall::scope(&self, &ryo_lint::ScopeInputs) -> ryo_lint::KeptLookup
+pub fn ryo_lint::KeptCall::publish(self: Box<Self>, ryo_lint::KeptRound)
 pub enum ryo_lint::KeptLookup
 pub enum ryo_lint::KeptLookup::Found(ryo_cache::KeptScope)
 pub enum ryo_lint::KeptLookup::Missing
-pub struct ryo_lint::ScopeInputs { pub rules: std::sync::Arc<std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>>, pub globs: std::sync::Arc<[ryo_lint::Glob]>, pub inputs: ryo_lint::RequestInputs }
-pub struct ryo_lint::RequestInputs { pub source_language: ryo_lint::SourceLanguage, pub root: ryo_language::RootPath, pub project_search_scope: ryo_language::ProjectSearchScope, pub hosted: std::sync::Arc<[ryo_lint::HostRelation]>, pub listed: std::sync::Arc<[ryo_language::FilePath]> }
+pub struct ryo_lint::ScopeLanguage { pub name: ryo_relations::LanguageName, pub build: ryo_language::LanguageBuild }
+pub struct ryo_lint::ScopeInputs { pub languages: std::sync::Arc<[ryo_lint::ScopeLanguage]>, pub rules: std::sync::Arc<std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>>, pub globs: std::sync::Arc<[ryo_lint::Glob]>, pub inputs: ryo_lint::RequestInputs }
+pub struct ryo_lint::RequestInputs { pub given_sources: std::sync::Arc<[ryo_lint::CaseSource]>, pub beside: std::sync::Arc<[ryo_lint::CaseSource]>, pub project_inputs: ryo_lint::ProjectAuthorityInputs, pub given_project_inventory: std::sync::Arc<ryo_language::GivenProjectInventory>, pub source_language: ryo_lint::SourceLanguage, pub root: ryo_language::RootPath, pub project_search_scope: ryo_language::ProjectSearchScope, pub hosted: std::sync::Arc<[ryo_lint::HostRelation]>, pub listed: std::sync::Arc<[ryo_language::FilePath]> }
 pub struct ryo_lint::KeptRound { pub scopes: Vec<ryo_lint::RoundScope> }
 pub struct ryo_lint::RoundScope { pub inputs: ryo_lint::ScopeInputs, pub scope: ryo_cache::KeptScope }
 pub trait ryo_lint::RefusalPort: Send + Sync
@@ -196,19 +220,29 @@ pub fn ryo_lint::RefusalPort::refusal(&self, ryo_ryoql::RyoQlQuery, &[ryo_relati
 pub enum ryo_lint::Refusal
 pub enum ryo_lint::Refusal::Spanned(ryo_ryoql::RefusedQuery)
 pub enum ryo_lint::Refusal::Unspanned
+pub trait ryo_lint::QueryHeadingsPort: Send + Sync
+pub fn ryo_lint::QueryHeadingsPort::headings(&self, &ryo_ryoql::RyoQlQuery) -> Result<Vec<ryo_lint::Heading>, ryo_lint::Message>
+pub struct ryo_lint::LoadGroups<'a> { pub groups: &'a [ryo_programs::LoadRequest<'a>] }
 pub trait ryo_lint::LoadPort: Send + Sync
-pub fn ryo_lint::LoadPort::load(&self, ryo_programs::LoadRequest<'_>) -> ryo_programs::LoadedRules
+pub fn ryo_lint::LoadPort::load(&self, ryo_lint::LoadGroups<'_>) -> Vec<ryo_programs::LoadedRules>
 pub trait ryo_lint::PathGlobsPort: Send + Sync
 pub fn ryo_lint::PathGlobsPort::compile(&self, &[ryo_lint::Glob]) -> Result<ryo_lint::PathGlobs, ryo_lint::PathGlobsError>
 pub fn ryo_lint::PathGlobsPort::parse(&self, &ryo_lint::Glob) -> Result<(), ryo_lint::PathGlobsError>
 pub fn ryo_lint::PathGlobsPort::select(&self, &[ryo_language::FilePath], &[&ryo_lint::PathGlobs], &ryo_lint::PathGlobs, &mut Vec<ryo_lint::ListedNumber>)
 pub struct ryo_lint::PathGlobs
-pub struct ryo_lint::ListedNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_lint::ListedNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_lint::ListedNumber
+impl core::convert::From<ryo_lint::ListedNumber> for u32
 pub enum ryo_lint::PathGlobsError
 pub enum ryo_lint::PathGlobsError::Refused { glob: ryo_lint::GlobSchema, reason: ryo_lint::GlobRefusal }
 impl core::fmt::Display for ryo_lint::PathGlobsError
 pub struct ryo_lint::GlobRefusal(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_lint::MemoryBytes(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_lint::MemoryBytes  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_lint::MemoryBytes
+impl core::convert::From<ryo_lint::MemoryBytes> for u64
+impl core::fmt::Debug for ryo_lint::MemoryError
+impl core::fmt::Display for ryo_lint::MemoryError
+impl core::error::Error for ryo_lint::MemoryError
 pub enum ryo_lint::MemoryError
 pub enum ryo_lint::MemoryError::MoreThanAvailable { asked: ryo_lint::MemoryBytes, available: ryo_lint::MemoryBytes }
 pub enum ryo_lint::MemoryError::NoneAvailable
@@ -224,25 +258,28 @@ pub fn ryo_lint::outbound::session_report::adapters::check_session_line::adapter
 pub fn ryo_lint::outbound::session_report::factory::node_counters_event() -> impl ryo_lint::SessionReportPort
 pub fn ryo_lint::outbound::kept_run::factory::off() -> impl ryo_lint::KeptRunPort
 pub fn ryo_lint::outbound::kept_run::factory::cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static>(C) -> impl ryo_lint::KeptRunPort
-pub fn ryo_lint::outbound::budget::factory::resident_memory<M: ryo_lint::MemoryPort + 'static>(M) -> impl ryo_cross_file::domain::budget::interface::RuleBudget
-pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub kept_run: std::sync::Arc<dyn ryo_lint::KeptRunPort>, pub session_report: std::sync::Arc<dyn ryo_lint::SessionReportPort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount, pub instruments: E::Instruments }
+pub fn ryo_lint::outbound::budget::factory::resident_memory<M: ryo_lint::MemoryPort + 'static>(M, ryo_lint::MemoryBytes) -> impl ryo_cross_file::domain::budget::interface::RuleBudget
+pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub scope_languages: std::sync::Arc<[ryo_lint::ScopeLanguage]>, pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> E::DiskCorpus + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> E::GivenCorpus + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub kept_run: std::sync::Arc<dyn ryo_lint::KeptRunPort>, pub session_report: std::sync::Arc<dyn ryo_lint::SessionReportPort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount, pub instruments: E::Instruments }
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv>
 pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::lint::interface::LintUseCase for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>  [hand-written]
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> core::ops::drop::Drop for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>
 pub trait ryo_lint::inbound::use_cases::lint::use_case::LintEnv: Send + Sync
+pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::DiskCorpus: ryo_corpus::outbound::corpus::interface::CorpusPort + 'static
+pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::GivenCorpus: ryo_corpus::outbound::corpus::interface::CorpusPort + 'static
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Scan: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Receive: ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<<Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::CrossFile: ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase<Store = <Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Spread: ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase
-pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub lint: ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>, pub memory: std::sync::Arc<dyn ryo_lint::MemoryPort> }
+pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub headings: std::sync::Arc<dyn ryo_lint::QueryHeadingsPort>, pub lint: Box<dyn Fn(ryo_lint::MemoryBytes) -> ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E> + Send + Sync>, pub memory: std::sync::Arc<dyn ryo_lint::MemoryPort> }
 pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv>
 pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::rows::interface::RowsUseCase for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [hand-written]
 pub fn ryo_lint::outbound::load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl ryo_lint::LoadPort
 pub fn ryo_lint::outbound::path_globs::factory::globset() -> impl ryo_lint::PathGlobsPort
+# #[non_exhaustive] on MemoryBudget permits future machine budget sources.
 pub enum ryo_lint::MemoryBudget  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_lint::MemoryBudget::Bytes(core::num::NonZeroU64)
 pub enum ryo_lint::MemoryBudget::Machine
@@ -260,7 +297,7 @@ pub enum ryo_lint::MemoryBudget::Machine
 # ryo_plan::RuleId                                                            domain/plan
 # ryo_programs::Load                                                          domain/programs (`ParameterName` is operators')
 # ryo_screen::{ScreenLanguage, RelationOffer, Offered}                        application/screen: lint builds each language's `ScreenLanguage`
-#                                                                             for `ScanLanguage.screen`; execute prepares the screens per worker (M14)
+#                                                                             for `ScanLanguage.screen`; execute prepares screens per target at share
 # ryo_execute::{inbound::use_cases::scan::interface::ScanUseCase, ProviderFault, CrossFileSink, HostTables}   application/execute:
 #                                                                             `CrossFileSink` private use: the port `scan` is handed, project's `FileHandover<S>`
 # ryo_cross_file::{inbound::use_cases::{project_population, receive, cross_file}::interface::*, ProjectInputs, ProjectPopulation,
@@ -284,13 +321,15 @@ pub enum ryo_lint::MemoryBudget::Machine
 #                                                                             thread-local session (mechanisms.md M19), keyed per `LintUseCaseImpl`
 #                                                                             and released by its `Drop` through `on_owner`
 # ryo_screen::ScreenRequirements                                              application/screen: one per loaded `Programs`, made with it and
-#                                                                             kept beside it in the session; handed as `ScanInputs.requirements`
+#                                                                             kept beside it in the session; handed as `ScanLoad.requirements`
 # ryo_programs::{Admission, HostFiles}                                        domain/programs: `Programs::admission(rule)` read by the closed
 #                                                                             route (`register_query`, batch.rs:274-319); `Programs::hosted(rule)`
 #                                                                             dedupes a file's rules by the host relations each names
 # ryo_store::Stores                                                           outbound/store: named only by the edges, which pass
 #                                                                             `Stores::new(..)` to the scan's and the cross-file's `new`; lint never names it
 #
+# This crate IMPLEMENTS `ryo_lint::KeptCall` privately in outbound::kept_run::adapters:
+#   cached::adapter::Snapshot owns the read snapshot; off::adapter::OffCall returns Missing and consumes publication.
 # This crate IMPLEMENTS, privately: `ryo_language::FileProject` twice over its corpus value (ledger L80): the walk's bridge
 #   (`ScanFile.observe`: a path given beside the disk answers `File` and a prefix of one `Directory` first, then
 #   `CorpusPort::observe_entry`, build 139's `Environment::entry`, project.rs:637-646) and the collection's bridge
@@ -298,9 +337,9 @@ pub enum ryo_lint::MemoryBudget::Machine
 #   `ryo_execute::HostTables` (one per request over its `HostRelation`s: `shapes()` from each `HostRelation.declaration`, kinds by
 #   relations' `Catalog::host_cell_kind`; `fill` as build 139's `bind_tables`, hosted.rs:91-130: Text through the lent dictionary,
 #   File by the path's place in the run, a row naming a file not in the run left out; widths and kinds checked at admission,
-#   hosted.rs:62-120, so `fill` cannot fail); handed as `ScanInputs.hosted` and `CrossFileRequest.hosted` in `RequestPlace` order.
+#   hosted.rs:62-120, preserve any supplier refusal from fill); handed as `ScanInputs.hosted` and `CrossFileRequest.hosted` in `RequestPlace` order.
 # `RunError` and its wording are build 139's `query run` failures (sdk query/run/errors.rs, schemas.rs:39-69), moved here so
-#   both edges print one mapping (ledger L54): `from_lint` maps `Rule` and `MissingParameter` to `Query`, prefixed "rule
+#   rows returns RunError directly to both edges (ledger L54): `from_lint` maps `Rule` and `MissingParameter` to `Query`, prefixed "rule
 #   `{id}`: " only for `QueryPlurality::Several`; `Io` to `Io`; `PathNotText`, `TooLarge`, `MemoryBudgetExceeded` as they
 #   are; `Execution` and `ObservationExecution` to `Evaluate`; every other to `Language` with the error's text.
 #   `RunError` is `#[non_exhaustive]`, as build 139's (sdk query/run/errors.rs:8).
@@ -340,7 +379,7 @@ pub fn ryo_lint::outbound::corpus::factory::corpus<C: ryo_corpus::inbound::use_c
 # SDK's lint entries:
 pub fn ryo_lint::outbound::screens::factory::screen(Box<dyn ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase>) -> impl ryo_lint::ScreensPort  -- goes with `ScreensPort` (M14); the edges hand `PrepareScreensUseCaseImpl::new()` to execute's `ScanUseCaseImpl::new` instead
 pub trait ryo_lint::ScreensPort: Send + Sync  -- goes with `prepare_screens` (M14); its adapter `ScreensScreenAdapter` goes
-pub fn ryo_lint::ScreensPort::prepare_screens(&self, &ryo_programs::Programs, ryo_screen::ScreenTarget<'_>) -> ryo_screen::Screens  -- execute's `open` prepares the screens per worker (screen's items 1-2, execute's item 4, M14: `prepare_screens` reads the worker's `BoundPrograms`, which exist only after `open` binds); lint hands each language's `ScreenLanguage` in `ScanLanguage.screen` instead; the session keeps no `Screens` (M19's session keeps the six things of spec.md section 7, among them each loaded `Programs` with its `ScreenRequirements`)
+pub fn ryo_lint::ScreensPort::prepare_screens(&self, &ryo_programs::Programs, ryo_screen::ScreenTarget<'_>) -> ryo_screen::Screens  -- execute shares screens once per target; lint supplies its qualified bindings before spread
 pub struct ryo_core::inbound::use_cases::lint::use_case::LintUseCaseImpl (+ new, compiling_into, counting)  -- `LintUseCaseImpl::new(LintParts)`; the compiled-plan cache is programs' (decision 4), the per-row observer goes
 pub struct ryo_core::inbound::use_cases::lint::types::{LintRequest, Rule, RuleParameter, ParameterTable, ParameterCell, LintReport, ProjectDependency, RuleWork, StepFed, FeatureFed}  -- core's family; the SDK's family is the one kept
 pub enum ryo_core::inbound::use_cases::lint::types::{SourceProvider, ParameterValue, ProjectDependencyState, ProviderFault}  -- same

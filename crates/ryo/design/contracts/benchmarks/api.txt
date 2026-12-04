@@ -1,0 +1,115 @@
+# Benchmark process and tool contracts
+# Consumers of the SDK and language crates. No product library imports this folder.
+# tools/profile_tools
+/// Records load on either side of the observed process so a missing reading survives serialization.
+pub struct LoadReadings {
+    /// Records load before launch for comparison with the final sample.
+    pub before: LoadReading,
+    /// Records load after completion for the same run.
+    pub after: LoadReading,
+}
+/// Distinguishes a failed read from a measured zero.
+pub enum LoadReading {
+    /// Marks an unavailable kernel sample.
+    Unavailable,
+    /// Preserves a supported load average.
+    Measured(LoadAverage),
+}
+/// Wraps the platform reading for lossless conversion at the observer boundary.
+pub struct LoadAverage
+/// Preserves the native reading when constructing a named sample.
+impl From<f64> for LoadAverage
+/// Restores the measured number when serializing observer evidence.
+impl From<LoadAverage> for f64
+/// Bounds the measured process lifetime when the caller supplies a deadline.
+pub enum Deadline {
+    /// Lets the process complete on its own.
+    Unbounded,
+    /// Returns timeout status 124 after the supplied interval.
+    After(std::time::Duration),
+}
+/// Identifies where the launched workload publishes comparable output.
+pub enum AnswerCapture {
+    /// Compares command stdout when there is no separate answer file.
+    Stdout,
+    /// Reads the workload's independently written answer file.
+    File(std::path::PathBuf),
+}
+/// Retains whether the tool can trim a workspace prefix from attributed source paths.
+pub enum WorkspacePrefix {
+    /// Leaves paths in their recorded representation.
+    Absent,
+    /// Supplies the workspace prefix used by the existing path normalization.
+    Path(std::path::PathBuf),
+}
+/// Captures exact equality after the observer's existing stdout normalization.
+pub enum OutputAgreement {
+    /// Both captured outputs match.
+    Equal,
+    /// At least one output byte differs.
+    Different,
+}
+/// Reads a load average without conflating unavailable evidence and zero.
+pub fn load() -> LoadReading
+# lint_images
+/// Supplies the provider with the request's target spelling.
+pub enum ProviderTarget<'a> {
+    /// Selects the language's default settings.
+    Default,
+    /// Supplies the configured language version.
+    Explicit(ryo::query::QueryView<'a>),
+}
+# tools/profile_tools
+/// Holds the prepared command and its output locations across external observer adapters.
+pub struct CommandLine {
+    /// Identifies the actual measured executable.
+    pub executable: std::path::PathBuf,
+    /// Preserves argument boundaries when launching the child.
+    pub arguments: Vec<std::ffi::OsString>,
+    /// Supplies this command's explicit environment to the launcher.
+    pub environment: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    /// Selects the working directory of the measurement.
+    pub directory: std::path::PathBuf,
+    /// Identifies the comparable workload payload.
+    pub answer: AnswerCapture,
+    /// Determines which recorded paths belong to this workspace.
+    pub workspace_prefix: WorkspacePrefix,
+    /// Carries the resource scheduler's executable and arguments.
+    pub launcher: Vec<std::ffi::OsString>,
+}
+/// Identifies the external collection being run on the command.
+pub enum Observer {
+    /// Collects native time and process evidence.
+    Native,
+    /// Samples CPU execution on the ordinary image.
+    Samples,
+    /// Collects allocation sites from the heap worker.
+    Heap,
+    /// Counts ordinary-image instructions.
+    Instructions,
+    /// Simulates cache and branch misses.
+    CacheSim,
+    /// Collects supported performance counters.
+    Counters,
+    /// Attributes intercepted I/O calls and bytes.
+    Io,
+    /// Records off-CPU evidence when supported.
+    OffCpu,
+}
+/// Captures time, process status and evidence paths so an observation can be attributed to its command.
+pub struct Observation {
+    /// Records process completion for exit propagation.
+    pub status: std::process::ExitStatus,
+    /// Measures the observer and measured child inside the lease.
+    pub elapsed: std::time::Duration,
+    /// Records load before and after observation for window comparison.
+    pub load: LoadReadings,
+    /// Retains captured stdout for answer verification.
+    pub stdout: std::path::PathBuf,
+    /// Retains captured stderr for the diagnostic reader.
+    pub stderr: std::path::PathBuf,
+    /// Identifies the GNU time resource record for this invocation.
+    pub resources: std::path::PathBuf,
+}
+/// Observes a command under the supplied lifetime limit and returns its artifacts.
+pub fn observe_before(&CommandLine, Observer, &std::path::Path, Deadline) -> std::io::Result<Observation>

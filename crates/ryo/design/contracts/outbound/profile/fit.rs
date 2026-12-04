@@ -1,7 +1,6 @@
 // Compile probes of outbound/profile: its listed ports and factories used the way an edge and the moved tools use them.
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
@@ -38,7 +37,7 @@ enum ClockKey {
 enum Counted {
     /// Every thread that enters the point.
     EveryThread,
-    /// Only a thread that holds no open enclosing point (jobs.rs:11-15).
+    /// Only a callback running off its own batch caller (jobs.rs:11-15).
     OffOwner,
 }
 
@@ -62,6 +61,8 @@ const TABLE: &[KeyRow] = &[
     KeyRow { point: "execute.scan.demand", keys: &[ClockKey::Prep], counted: Counted::EveryThread },
     // replay/batch.rs:221-235 (`prepare_rules`, `prepared_rule`)
     KeyRow { point: "lint.lint.load", keys: &[ClockKey::Prep], counted: Counted::EveryThread },
+    // check_session.rs:998-1008, before the early continue.
+    KeyRow { point: "lint.lint.versions", keys: &[ClockKey::ReadParse], counted: Counted::EveryThread },
     // check_session.rs:1069-1147
     KeyRow { point: "execute.scan.read_parse", keys: &[ClockKey::ReadParse], counted: Counted::EveryThread },
     // check_session.rs:1202-1278
@@ -93,11 +94,8 @@ const TABLE: &[KeyRow] = &[
     // entry.rs:742-755 (`delivery_workers_cpu`)
     KeyRow { point: "lint.lint.decode_chunk", keys: &[ClockKey::Assembly], counted: Counted::OffOwner },
     // entry.rs:313-316 and jobs.rs:11-15 (`child_cpu`)
-    KeyRow { point: "scheduler.job", keys: &[ClockKey::WorkerCpu], counted: Counted::OffOwner },
+    KeyRow { point: "scheduler.off_owner_job", keys: &[ClockKey::WorkerCpu], counted: Counted::OffOwner },
 ];
-
-/// The points whose open entry makes a thread the owner of the jobs it runs (jobs.rs:11, the `owner` thread).
-const OWNER_POINTS: [&str; 2] = ["scheduler.spread", "scheduler.run"];
 
 /// One open point on a thread's stack: its name and the thread's clock at its enter.
 #[derive(Clone, Copy, Debug)]
@@ -106,6 +104,8 @@ struct OpenPoint {
     point: PointName,
     /// The thread's clock at the enter: a `Duration`, never the `!Send` `cpu_time::ThreadTime` (finding 18).
     began: Duration,
+    /// Terminal charged outcome for this registration only (batch.rs:365).
+    charged: bool,
 }
 
 /// A run-counters adapter written as the tool module must write it: per-thread stacks and the key sums behind
@@ -119,6 +119,8 @@ struct RunClocks {
     sums: Arc<Mutex<HashMap<ClockKey, Duration>>>,
     /// Each point's calls and summed CPU, for the METER rows.
     points: Arc<Mutex<HashMap<&'static str, (u64, Duration)>>>,
+    /// Last completed epoch's cumulative proof total for this session (entry.rs:336).
+    published_proofs: Arc<Mutex<Duration>>,
     /// The start of the probe's stand-in clock (the tool reads `cpu_time::ThreadTime`, not a stub dependency).
     origin: Instant,
 }
@@ -126,13 +128,20 @@ struct RunClocks {
 impl RunClocks {
     /// A fresh adapter.
     fn new() -> Self {
-        Self { open: Arc::default(), sums: Arc::default(), points: Arc::default(), origin: Instant::now() }
+        Self { open: Arc::default(), sums: Arc::default(), points: Arc::default(), published_proofs: Arc::default(), origin: Instant::now() }
+    }
+
+    /// Publish this session's cumulative total by replacement at epoch completion (entry.rs:334-336).
+    fn publish_epoch(&self) {
+        let sums = self.sums.lock().unwrap_or_else(PoisonError::into_inner);
+        let value = sums.get(&ClockKey::BoundProofs).copied().unwrap_or_default();
+        *self.published_proofs.lock().unwrap_or_else(PoisonError::into_inner) = value;
     }
 
     /// The table rows a point matches.
     fn rows(point: PointName) -> impl Iterator<Item = &'static KeyRow> {
         TABLE.iter().filter(move |row| {
-            if row.point.ends_with('.') { point.0.starts_with(row.point) } else { point.0 == row.point }
+            if row.point.ends_with('.') { <&'static str>::from(point).starts_with(row.point) } else { <&'static str>::from(point) == row.point }
         })
     }
 
@@ -147,20 +156,24 @@ impl Instruments for RunClocks {
     fn enter(&self, point: PointName) -> Self::Start {
         let began = self.origin.elapsed();
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
-        open.entry(std::thread::current().id()).or_default().push(OpenPoint { point, began });
+        open.entry(std::thread::current().id()).or_default().push(OpenPoint { point, began, charged: false });
         Unmeasured
     }
-    fn leave(&self, _start: Self::Start, _rows_in: RowsIn, _rows_out: RowsOut) {
+    fn leave(&self, _start: Self::Start, rows_in: RowsIn, rows_out: RowsOut) {
+        let _row_counts = (u64::from(rows_in), u64::from(rows_out));
         let now = self.origin.elapsed();
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let stack = open.entry(std::thread::current().id()).or_default();
         let Some(left) = stack.pop() else { return };
         let spent = now.saturating_sub(left.began);
-        let owner = stack.iter().any(|outer| OWNER_POINTS.contains(&outer.point.0));
+        let name = <&'static str>::from(left.point);
+        let callback = stack.iter().rev().map(|frame| <&'static str>::from(frame.point))
+            .find(|p| matches!(*p, "scheduler.job" | "scheduler.off_owner_job"));
+        let off_owner = name == "scheduler.off_owner_job" || callback == Some("scheduler.off_owner_job");
         let mut sums = self.sums.lock().unwrap_or_else(PoisonError::into_inner);
         for row in Self::rows(left.point) {
             let nested = stack.iter().any(|outer| Self::rows(outer.point).any(|r| r.keys == row.keys));
-            if nested || (row.counted == Counted::OffOwner && owner) {
+            if (name == "lint.lint.register" && !left.charged) || nested || (row.counted == Counted::OffOwner && !off_owner) {
                 continue;
             }
             for key in row.keys {
@@ -168,14 +181,26 @@ impl Instruments for RunClocks {
             }
         }
         let mut points = self.points.lock().unwrap_or_else(PoisonError::into_inner);
-        let entry = points.entry(left.point.0).or_default();
+        let entry = points.entry(name).or_default();
         entry.0 += 1;
         entry.1 += spent;
     }
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        if <&'static str>::from(point) == "lint.lint" && <&'static str>::from(outcome) == "epoch_complete" {
+            self.publish_epoch();
+            return;
+        }
+        let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
+        if <&'static str>::from(point) == "lint.lint.register" && <&'static str>::from(outcome) == "charged" {
+            if let Some(frame) = open.get_mut(&std::thread::current().id()).and_then(|stack| stack.last_mut()) {
+                frame.charged = frame.point == point;
+            }
+        }
+    }
 }
 
 impl InstrumentsPort for RunClocks {
+    fn finish(&self) {}
     fn lines(&self) -> MeterLines {
         let points = self.points.lock().unwrap_or_else(PoisonError::into_inner);
         let mut rows: Vec<MeterLine> = points
@@ -218,7 +243,7 @@ impl RunClocksPort for RunClocks {
                 s(ClockKey::Project),
                 s(ClockKey::Assembly),
                 admission,
-                s(ClockKey::BoundProofs),
+                self.published_proofs.lock().unwrap_or_else(PoisonError::into_inner).as_secs_f64(),
                 s(ClockKey::WorkerCpu),
             )
             .into(),
@@ -226,26 +251,35 @@ impl RunClocksPort for RunClocks {
     }
 }
 
-/// Finding 1 and ledger L3 (the four derivations): a job on a thread with an open `scheduler.spread` is the owner's and
-/// adds nothing to `worker_cpu`; a job on another thread adds its CPU; `admission` is `worker_cpu` less the six parts
-/// (mirrors `m.worker_cpu - m.parts.iter().sum::<f64>(),` @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/measure.rs:67).
+/// Exercises batch-labelled callbacks, terminal registration and a grouped read across shared worker clones
+/// (jobs.rs:11-15, batch.rs:365, check_session.rs:998-1008); returns a typed snapshot.
 fn owner_and_workers() -> ClocksLine {
     let clocks = RunClocks::new();
-    let spread = clocks.enter(PointName("scheduler.spread"));
-    let on_owner = clocks.enter(PointName("scheduler.job"));
-    clocks.leave(on_owner, RowsIn(1), RowsOut(1));
+    let spread = clocks.enter(PointName::from("scheduler.spread"));
+    let on_owner = clocks.enter(PointName::from("scheduler.job"));
+    clocks.leave(on_owner, RowsIn::from(1), RowsOut::from(1));
     let worker = clocks.clone();
     let joined = std::thread::spawn(move || {
-        let job = worker.enter(PointName("scheduler.job"));
-        let checks = worker.enter(PointName("execute.scan.checks"));
-        worker.leave(checks, RowsIn(1), RowsOut(1));
-        worker.leave(job, RowsIn(1), RowsOut(1));
+        let job = worker.enter(PointName::from("scheduler.job"));
+        let marker = worker.enter(PointName::from("scheduler.off_owner_job"));
+        let versions = worker.enter(PointName::from("lint.lint.versions"));
+        worker.leave(versions, RowsIn::from(1), RowsOut::from(1));
+        let register = worker.enter(PointName::from("lint.lint.register"));
+        worker.outcome(PointName::from("lint.lint.register"), OutcomeName::from("charged"));
+        worker.leave(register, RowsIn::from(1), RowsOut::from(1));
+        let copy = worker.enter(PointName::from("lint.lint.decode"));
+        worker.leave(copy, RowsIn::from(1), RowsOut::from(1));
+        let checks = worker.enter(PointName::from("execute.scan.checks"));
+        worker.leave(checks, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(marker, RowsIn::from(0), RowsOut::from(0));
+        worker.leave(job, RowsIn::from(1), RowsOut::from(1));
     })
     .join();
-    clocks.leave(spread, RowsIn(2), RowsOut(2));
+    clocks.leave(spread, RowsIn::from(2), RowsOut::from(2));
     if joined.is_err() {
         return ClocksLine("".into());
     }
+    clocks.outcome(PointName::from("lint.lint"), OutcomeName::from("epoch_complete"));
     clocks.clocks()
 }
 
@@ -255,20 +289,23 @@ fn owner_and_workers() -> ClocksLine {
 fn printed_after_run<P: RunClocksPort>(adapter: P) -> (MeterLines, ClocksLine) {
     let kept = adapter.clone();
     service(adapter);
-    (kept.lines(), kept.clocks())
+    let records = (kept.lines(), kept.clocks());
+    kept.finish();
+    records
 }
 
 /// A measured service as every engine crate writes it: the adapter through `new`, a point around its work, a clone
 /// moved to a worker (mirrors `pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {` @2a207464c:crates/ryo/crates/values/src/profile.rs:113).
 fn service<I: Instruments>(instruments: I) {
-    let start = instruments.enter(PointName("execute.scan"));
+    const WALK: PointName = PointName::literal(b"language.walk");
+    let start = instruments.enter(WALK);
     let worker = instruments.clone();
     let joined = std::thread::spawn(move || {
-        let job = worker.enter(PointName("scheduler.job"));
-        worker.leave(job, RowsIn(1), RowsOut(1));
+        let job = worker.enter(PointName::from("scheduler.job"));
+        worker.leave(job, RowsIn::from(1), RowsOut::from(1));
     })
     .join();
-    instruments.leave(start, RowsIn(1), RowsOut(u64::from(joined.is_ok())));
+    instruments.leave(start, RowsIn::from(1), RowsOut::from(u64::from(joined.is_ok())));
 }
 
 /// Findings 2, 4, 6 and 7, ledger L48 and PM ruling R2: the composition the profiler package's two binaries make, one
@@ -291,89 +328,239 @@ fn compose(tool: &str, trace: TraceFile, control: PerfControl) -> (MeterLines, C
     }
 }
 
-/// A single-tool adapter's run: the service measured, then its METER rows.
+/// Consume one factory product through its generic port and finish before return (timings.rs:113-124).
 fn measured<P: InstrumentsPort>(adapter: P) -> MeterLines {
     let kept = adapter.clone();
     service(adapter);
-    kept.lines()
-}
-
-/// Finding 4: one process-wide depth count behind an `Arc`, shared by every clone and thread, switches perf (or
-/// Callgrind) only on the first open point and after the last close, so nested points and other threads' leaves never
-/// switch it off under a point still open (mirrors
-/// `let start = (std::thread::current().id() != owner).then(super::thread_cpu);` @2a207464c:crates/ryo/crates/executor/src/check_session/jobs.rs:13).
-#[derive(Clone, Debug, Default)]
-struct DepthSwitch {
-    /// Open points in the whole process.
-    depth: Arc<AtomicUsize>,
-    /// The commands written to the control FIFO, in order (the tool writes `enable\n` and `disable\n`).
-    written: Arc<Mutex<Vec<&'static str>>>,
-}
-
-impl Instruments for DepthSwitch {
-    type Start = Unmeasured;
-    fn enter(&self, _point: PointName) -> Self::Start {
-        if self.depth.fetch_add(1, Ordering::SeqCst) == 0 {
-            self.written.lock().unwrap_or_else(PoisonError::into_inner).push("enable");
-        }
-        Unmeasured
-    }
-    fn leave(&self, _start: Self::Start, _rows_in: RowsIn, _rows_out: RowsOut) {
-        if self.depth.fetch_sub(1, Ordering::SeqCst) == 1 {
-            self.written.lock().unwrap_or_else(PoisonError::into_inner).push("disable");
-        }
-    }
-    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
-}
-
-impl InstrumentsPort for DepthSwitch {
-    fn lines(&self) -> MeterLines {
-        let written = self.written.lock().unwrap_or_else(PoisonError::into_inner);
-        MeterLines(vec![MeterLine(
-            format!("METER\tprofile.probe\tryo_profile\tsamples\tcalls={}", written.len() / 2).into(),
-        )])
-    }
-}
-
-/// Finding 4: two nested points on one thread and one on a worker switch the observer once on and once off.
-fn nested_switch() -> usize {
-    let switch = DepthSwitch::default();
-    let outer = switch.enter(PointName("execute.scan"));
-    let inner = switch.enter(PointName("execute.scan.read_parse"));
-    let worker = switch.clone();
-    let joined = std::thread::spawn(move || {
-        let job = worker.enter(PointName("scheduler.job"));
-        worker.leave(job, RowsIn(0), RowsOut(0));
-    })
-    .join();
-    switch.leave(inner, RowsIn(0), RowsOut(0));
-    switch.leave(outer, RowsIn(0), RowsOut(0));
-    let written = switch.written.lock().unwrap_or_else(PoisonError::into_inner).len();
-    written + usize::from(joined.is_ok())
-}
-
-/// Note 14: the fake records through a private shared cell, so a clone on another thread records into the same rows,
-/// and it stands in for `on` where an edge prints the clock line
-/// (mirrors `pub fn enter(node: usize, input: usize) -> Option<ThreadTime> {` @2a207464c:crates/ryo/crates/values/src/profile.rs:83).
-fn fake_on_two_threads() -> MeterLines {
-    let fake = InstrumentsFake::default();
-    service(fake.clone());
-    let (_, clocks) = printed_after_run(fake.clone());
-    let mut rows = fake.lines();
-    rows.0.push(MeterLine(clocks.0));
+    let rows = kept.lines();
+    kept.finish();
     rows
 }
 
+/// Perf control transition model (M2.84); depth and command order share the same mutex.
+#[derive(Clone, Debug, Default)]
+struct DepthSwitch {
+    /// Open windows and their command stream belong to one observer session.
+    session: Arc<Mutex<(usize, Vec<&'static str>)>>,
+}
+
+impl DepthSwitch {
+    /// Model the serialized enable command on first entry.
+    fn enter(&self) {
+        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        if session.0 == 0 {
+            session.1.push("enable");
+        }
+        session.0 += 1;
+    }
+    /// Model the serialized disable command on last leave.
+    fn leave(&self) {
+        let mut session = self.session.lock().unwrap_or_else(PoisonError::into_inner);
+        session.0 -= 1;
+        if session.0 == 0 {
+            session.1.push("disable");
+        }
+    }
+}
+
+/// Exercise nested and adjacent cross-thread windows and check the sequence in the model (M2.84).
+fn nested_switch() -> usize {
+    let session = DepthSwitch::default();
+    session.enter();
+    std::thread::scope(|scope| {
+        scope.spawn(|| { session.enter(); session.leave(); });
+    });
+    session.leave();
+    std::thread::scope(|scope| {
+        scope.spawn(|| { session.enter(); session.leave(); });
+    });
+    let guard = session.session.lock().unwrap_or_else(PoisonError::into_inner);
+    assert_eq!(guard.1, ["enable", "disable", "enable", "disable"]);
+    guard.1.len()
+}
+
+/// Transfer a fake clone to the service and retrieve distinct typed records (measure.rs:60).
+fn fake_on_two_threads() -> (MeterLines, ClocksLine) {
+    printed_after_run(InstrumentsFake::default())
+}
+
+/// Finish two independent writers after a reused worker joins, even with owner clones alive (timings.rs:113-124).
+fn finish_writers(a: TraceFile, b: TraceFile) {
+    let first = factory::trace(a);
+    let second = factory::trace(b);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let left = first.enter(PointName::from("execute.scan"));
+            first.leave(left, RowsIn::from(1), RowsOut::from(2));
+            let right = second.enter(PointName::from("lint.lint.decode"));
+            second.leave(right, RowsIn::from(3), RowsOut::from(4));
+        });
+    });
+    let kept = first.clone();
+    first.finish();
+    kept.finish();
+    second.finish();
+}
+
+/// Both independent samples adapters receive handles to the same FIFO session (M2.84).
+fn shared_control(control: PerfControl) {
+    let first = factory::samples(control.clone());
+    let second = factory::samples(control);
+    let a = first.enter(PointName::from("execute.scan"));
+    service(second);
+    first.leave(a, RowsIn::from(0), RowsOut::from(0));
+}
 /// The edge's paths: build 139's Chrome trace file and a collector's FIFO (mirrors
 /// `let file = std::env::temp_dir().join(format!("ryo-trace-{}.json", std::process::id()));` @2a207464c:crates/ryo/cli/src/timings.rs:132).
 fn edge_paths() -> (TraceFile, PerfControl) {
     let trace = TraceFile(std::env::temp_dir().join(format!("ryo-trace-{}.json", std::process::id())));
-    (trace, PerfControl(PathBuf::from("perf-control.fifo")))
+    (trace, PerfControl::new(PathBuf::from("perf-control.fifo")))
 }
 
-/// Every probe, so none is dead.
+/// A sibling adapter test can reach the fixture contract only with both visibility boundaries open (jobs.rs:13).
+mod visibility {
+    /// The port fixtures contain the shared generic contract.
+    mod fixtures {
+        /// Sibling adapter tests name this module within the crate.
+        pub(crate) mod contract {
+            /// Exercise the domain contract on the actual kit then finalize the port output.
+            pub(crate) fn check<P: super::super::super::InstrumentsPort>(kit: P) {
+                ryo_measure::tool_contract(kit.clone());
+                kit.finish();
+            }
+        }
+    }
+    /// A sibling of fixtures calls its crate-visible contract on a public factory product.
+    pub(super) fn sibling() {
+        fixtures::contract::check(super::factory::clock());
+    }
+}
+
+/// Manual Debug formats the instance identity even when the writer itself lacks Debug (timings.rs:113-124).
+fn debug_writer() -> String {
+    /// Instance state shared by clones across workers.
+    #[derive(Clone)]
+    struct Writer(Arc<Mutex<Output>>);
+    /// A writer backend without Debug.
+    struct Output(Vec<u8>);
+    impl std::fmt::Debug for Writer {
+        fn fmt(&self, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            fmt.debug_struct("Writer").finish_non_exhaustive()
+        }
+    }
+    use std::io::Write;
+    let writer = Writer(Arc::new(Mutex::new(Output(Vec::new()))));
+    let owner = writer.clone();
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let mut guard = owner.0.lock().unwrap_or_else(PoisonError::into_inner);
+            assert!(guard.0.write_all(b"[]").is_ok());
+        });
+    });
+    format!("{writer:?}")
+}
+
+/// Distinct static language prefixes survive point conversion and aggregation (values/src/profile.rs:113).
+fn library_rows() -> MeterLines {
+    let kit = RunClocks::new();
+    for name in ["python.walk.syntax", "typescript.walk.syntax"] {
+        let point = kit.enter(PointName::from(name));
+        kit.leave(point, RowsIn::from(1), RowsOut::from(1));
+    }
+    let lines = kit.lines();
+    assert!(lines.0.iter().any(|row| row.0.contains("\tryo_python\t")));
+    assert!(lines.0.iter().any(|row| row.0.contains("\tryo_typescript\t")));
+    lines
+}
+
+/// Two independent session accumulators publish cumulative proofs without adding a previous epoch twice (entry.rs:336).
+fn session_epochs() -> (ClocksLine, ClocksLine) {
+    let first = RunClocks::new();
+    let second = RunClocks::new();
+    for (kit, millis) in [(&first, 4), (&second, 7), (&first, 6)] {
+        kit.sums.lock().unwrap_or_else(PoisonError::into_inner)
+            .insert(ClockKey::BoundProofs, Duration::from_millis(millis));
+        let published = kit.clocks();
+        kit.outcome(PointName::from("lint.lint.register"), OutcomeName::from("epoch_complete"));
+        kit.outcome(PointName::from("lint.lint"), OutcomeName::from("charged"));
+        assert_eq!(kit.clocks(), published);
+        kit.clone().outcome(PointName::from("lint.lint"), OutcomeName::from("epoch_complete"));
+    }
+    let a = first.clocks();
+    let b = second.clocks();
+    assert!(a.0.contains("bound_proofs=0.006000"));
+    assert!(b.0.contains("bound_proofs=0.007000"));
+    (a, b)
+}
+
+/// Finding 20: track exact maximum independently from log2 quantiles (new P9 tool; timings.rs:113-124 is wall evidence).
+fn latency_samples(samples: &[u64]) -> Vec<u64> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let mut histogram = std::collections::BTreeMap::new();
+    let mut maximum = 0;
+    for &value in samples {
+        maximum = maximum.max(value);
+        let edge = value.checked_ilog2().map_or(0, |exponent| 1u64 << exponent);
+        *histogram.entry(edge).or_insert(0usize) += 1;
+    }
+    let mut answer = Vec::new();
+    for percent in [50, 90, 99] {
+        let rank = (samples.len() * percent).div_ceil(100);
+        let mut seen = 0;
+        for (&edge, &count) in &histogram {
+            seen += count;
+            if seen >= rank {
+                answer.push(edge);
+                break;
+            }
+        }
+    }
+    answer.push(maximum);
+    answer
+}
+
+/// Finding 25: derive each worker's Callgrind switches from its own stack, including nested local points
+/// (jobs.rs:11-15 identifies the thread executing each callback; actual Ir is checked by tests.tsv).
+fn thread_switches() {
+    let depths = Mutex::new(HashMap::<ThreadId, usize>::new());
+    let both_open = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        for _ in 0..2 {
+            scope.spawn(|| {
+                let id = std::thread::current().id();
+                let step = |enter: bool| {
+                    let mut depths = depths.lock().unwrap_or_else(PoisonError::into_inner);
+                    let current = depths.entry(id).or_default();
+                    if enter {
+                        *current += 1;
+                        *current == 1
+                    } else {
+                        *current -= 1;
+                        *current == 0
+                    }
+                };
+                assert!(step(true));
+                both_open.wait();
+                assert!(!step(true));
+                assert!(!step(false));
+                assert!(step(false));
+            });
+        }
+    });
+}
+
+/// Exercise the factory and session probes (timings.rs:113-136, session/entry.rs:313-336).
 pub fn probes() -> usize {
+    thread_switches();
+    assert_eq!(latency_samples(&[0, 8, 9]), [8, 8, 8, 9]);
+    assert!(latency_samples(&[]).is_empty());
+    visibility::sibling();
+    let _records = (session_epochs(), library_rows(), debug_writer());
     let (trace, control) = edge_paths();
+    shared_control(control.clone());
+    finish_writers(trace.clone(), TraceFile(PathBuf::from("second.json")));
     let (rows, clocks) = compose("on", trace, control);
-    rows.0.len() + clocks.0.len() + owner_and_workers().0.len() + nested_switch() + fake_on_two_threads().0.len()
+    rows.0.len() + clocks.0.len() + owner_and_workers().0.len() + nested_switch() + fake_on_two_threads().0.0.len()
 }

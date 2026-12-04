@@ -76,6 +76,8 @@ The real tools are adapters of the port in `ryo_profile` (outbound/profile), whi
 pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_measure::instruments::interface::Instruments {
     /// The METER rows of this run, printed by `ryo-profile` or a metered image after the run.
     fn lines(&self) -> ryo_profile::outbound::instruments::types::MeterLines;
+    /// Finalize all instance writers after joins so the caller may exit. Repeated calls are harmless.
+    fn finish(&self);
 }
 
 /// The run counters' tool (the run-counters adapter and `on`): it also answers build 139's clock keys.
@@ -98,9 +100,9 @@ pub fn allocations() -> impl InstrumentsPort;
 pub fn counts() -> impl InstrumentsPort;
 /// One span per point entry in build 139's Chrome trace, written to the file the edge names.
 pub fn trace(file: TraceFile) -> impl InstrumentsPort;
-/// Callgrind collection switched on while any point is open, for a run started with collection off.
+/// Callgrind toggled at each executing thread’s outermost enter and final leave, for a run started with collection off.
 pub fn instructions() -> impl InstrumentsPort;
-/// perf sampling enabled while any point is open, through the control FIFO the collector made.
+/// One shared FIFO session serializes depth transitions and nonblocking perf writes; failures mark unsupported.
 pub fn samples(control: PerfControl) -> impl InstrumentsPort;
 /// dhat's live and peak bytes per point, in a binary whose global allocator is `dhat::Alloc`.
 pub fn heap_snapshot() -> impl InstrumentsPort;
@@ -248,7 +250,7 @@ Feature: Measuring through the injected instruments
 |---|---|---|
 | The judged gate cells: CPU, wall, peak, start-up, warm, one-edit (G1-G3 included) | `tm`, `vec`, `vec_ts`, `vec_rust` (`InstrumentsOff`) | unchanged; the product as shipped, no tool paid for |
 | `CHECK_SESSION live` counter keys (`calls requests failed_calls programs bindings sources reads parses distinct_pairs skipped evaluated productive empty refused literal_positions certified_pairs requirement_programs requirement_bindings visit_projects`), `UNANSWERED`, `ADMISSION_EPOCH`, `TM_ROUND_COUNTS`, `HARNESS_STARTUP` | any image; the gate reads the plain ones | counts, not tools: summed as build 139 sums them |
-|  Build 139's printed clocks: the phase keys `prep read_parse first second project assembly admission bound_proofs` (`ScanClocks`, M18; lint's own phases), `spread`'s `child_cpu`, `worker_cpu` (benchmarks decision 8) | `vec_metered`, `vec_ts_metered`, `vec_rust_metered` and `ryo-profile --tool run_counters`, which pass the run-counters adapter (`InstrumentsRunCountersAdapter`); the per-phase comparison against build 139 runs there, never judged | no engine crate reads a clock: the run-counters adapter reads thread CPU at the owners' points and prints the keys under build 139's names; with `InstrumentsOff` (default and gate builds) there is no reading, so the clock keys are zero there |
+|  Build 139's printed clocks: the phase keys `prep read_parse first second project assembly admission bound_proofs` (`ScanClocks`, M18; lint's own phases), the new key `worker_cpu` from off-owner callback CPU (benchmarks decision 8) | `vec_metered`, `vec_ts_metered`, `vec_rust_metered` and `ryo-profile --tool run_counters`, which pass the run-counters adapter (`InstrumentsRunCountersAdapter`); the per-phase comparison against build 139 runs there, never judged | no engine crate reads a clock: the run-counters adapter reads thread CPU at the owners' points and prints the keys under build 139's names; with `InstrumentsOff` (default and gate builds) there is no reading, so the clock keys are zero there |
 | METER rows (every tool at every point) | the `*_metered` images; the `ryo-profile` binary; an SDK user's `Linter::instrumented` | a real adapter, chosen by the caller |
 | Out-of-process measures by crate (section 2, M2, M3) | any image, under an observer | the observer wraps the process |
 
@@ -267,15 +269,15 @@ per crate through the crate's bench (M4) where the matrix says so. Today = build
 | P6 | time | CPU samples per crate (on-CPU time at native speed) | `perf record -e cpu-clock:u -F 249` (`Observer::Samples`) | samples, % | whole run only; no crate split | crate | benchmarks (M2) |
 | P7 | time | Off-CPU time per crate (lock waits, I/O waits, idle) | none; M1 (the clock adapter: wall less thread CPU at a point); `perf sched` where tracepoints are permitted (not here: `perf_event_paranoid=2`, sched tracepoints refused) | ns | no | crate | each crate's points (the clock adapter; M1) |
 | P8 | time | Use-case call time per method: calls, thread CPU, wall, self CPU | none (main's `NodeCounters` per operator only, private) | calls, ns | no | crate | each crate's points (the clock adapter; M1) |
-| P9 | time | Latency distribution per method: p50, p90, p99, max | none | ns | no | crate | each crate's points (the clock adapter; M1) |
+| P9 | time | At leave retain exact max_ns and log2 wall-ns bucket counts. For p50/p90/p99 return the lower edge of the first bucket reaching ceil(p*N); zero has its own bucket. Emit no row for an unentered point. | none | ns | no | crate | each crate's points (the clock adapter; M1) |
 | P10 | time | ~~Per-step CPU ledger (STEP-COSTS)~~ | removed | - | no (dormant) | - | - |
-| P11 | time | Thread utilisation: busy CPU per worker over wall | `CHECK_SESSION` `admission` (worker CPU less phases); `quiet-nine.py` `cpu_over_wall` | ratio | partial (aggregate only) | run | scheduler |
+| P11 | time | Thread utilisation: busy CPU per worker over wall. `scheduler.off_owner_job` measures a callback off its own batch caller; `scheduler.job` counts every callback | `CHECK_SESSION` `admission` (worker CPU less phases); `quiet-nine.py` `cpu_over_wall` | ratio | partial (aggregate only) | run | scheduler |
 | P12 | time | Start-up split by crate | none (start-up cells are whole run) | Ir, ns | no | crate | benchmarks (M2 over the zero-file workload) |
 | P13 | instructions | Instructions per crate, exclusive | Callgrind (`price-line-run.py ... cg`), `price-root-split.py` `PRICE_BY_CRATE=1` through `crate-map-from-moves.tsv` (G1, +0.2%) | Ir | yes for the code the five workloads run | crate | benchmarks |
 | P14 | instructions | Instructions inclusive per crate and per interface method; call counts | `price-callgraph.py` (function-level self, inclusive, edges) | Ir, calls | function level only | crate | benchmarks (M2) |
 | P15 | microarch | Simulated cache misses (I1, D1, LL) per crate | Cachegrind `--cache-sim=yes` (today `profile_tools` passes `--cache-sim=no`) | misses | no | crate | benchmarks (M3) |
 | P16 | microarch | Simulated branch mispredictions per crate | Cachegrind `--branch-sim=yes` (today `--branch-sim=no`) | mispredicts | no | crate | benchmarks (M3) |
-| P17 | microarch | Hardware cycles, IPC, cache and branch misses (PMU) | `perf stat -e cycles,instructions,...` | cycles, ratio | no; **not supported on this host** (`perf stat`: `<not supported>` for all four) | run, crate | benchmarks (M3, on a PMU host) |
+| P17 | microarch | Raw cycles, instructions, cache_misses, branch_misses or unsupported; reader derives IPC only for supported counts and nonzero cycles, otherwise unsupported | `perf stat -e cycles,instructions,...` | cycles, ratio | no; **not supported on this host** (`perf stat`: `<not supported>` for all four) | run, crate | benchmarks (M3, on a PMU host) |
 | P18 | memory | Peak RSS per run | `wait4` `ru_maxrss` (`rss1`, `rss10`, `startup_rss`, info) | MiB | yes, whole run | run | benchmarks |
 | P19 | memory | Peak requested heap (high water) | jemalloc hook observer `heap.so` (`gate-paths.conf` `HEAP_OBSERVER`, `heap1`, `heap10`, judged) | bytes | yes, whole run | run | benchmarks |
 | P20 | memory | Heap at peak per crate (live bytes at the high water, by asking crate) | heaptrack (`Observer::Heap`); `price-heap.c` sites | bytes | whole run; no crate split | crate | benchmarks (M2) |
@@ -359,11 +361,8 @@ first, then the other six.
 
 Notes on the matrix:
 
-- `n` in P7-P9 and P35 for symbols: every interface is crossed per token (`Intern`, `Lookup`; its CROSSED line is "per
-  cell"),
-  so no point goes inside it (REQ-PROF-03); its time is
-  P6 and P13 by crate, at native speed. Off-CPU (P7) is zero for it by PATTERN.md (no I/O, no lock in a domain crate).
-
+- `n` in P7-P9 and P35 for symbols: internal per-token work and static per-cell reads; one intern_all or ordered
+  render crossing per step. Measure at the enclosing service and by G1/G3.
 - `n` in P7-P9 and P35 for table: table takes no instruments: it has no service, and its contract calls are timed
   at the implementer's points (`StorePoint`, outbound/store).
 - `n` in P7-P9 and P35 for relations: every catalog call answers one element, so the crate takes no instruments and
@@ -404,8 +403,8 @@ no crate is covered on every measure today; after M1-M6 every applicable cell is
 |---|---|---|---|---|---|
 | M1 | The injected instruments (domain/measure): every service takes `I: Instruments` through `new` and calls `enter`/`leave` at its typed points; the edges compose `InstrumentsOff::new()` (product, gate, every default build) or the real tools of ryo_profile (metered images, tools/profiler, an SDK user's `Linter::instrumented`); edge prints the METER rows from lines() | P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a point also P6 (samples markers), P13 (Callgrind collection), P15-P17 (hardware), P19 (heap snapshots), P21/P22 (allocations) | zero: the zero-sized Off returns Unmeasured or unit inline; G1 bounds measured instructions and G5 checks symbols | ryo_measure (contracts and Offs); ryo_profile (outbound/profile: every real tool, `InstrumentsRunCountersAdapter` included); each crate (its points) | the dormant ledger's 46 enter/leave call sites (the first points) and its columns; M18's `cpu-time` clock (a ryo_profile adapter) |
 | M2 | Crate attribution of every observer: `benchmark-collector profile <target> --by-crate`; source file of each instruction, sample, heap site, allocator call and I/O call to its package (`cargo metadata` manifest dirs; `crate-map-from-moves.tsv` for build 139); one `by-crate.json` | P6, P12, P14, P15, P16, P20, P21, P22, P29, P30 per crate | zero: out of process | benchmarks (`tools/profile_tools`, `attribute/service.rs`; collector application `profile_by_crate`) | `price-root-split.py` `PRICE_BY_CRATE` (Callgrind by file and line, today), `price-callgraph.py` (edges), `price-malloc-calls.py` (allocator entry points), `price-heap.c` (stacks); the scripts' logic moves into the collector so Ryo, Tastemaker and Asymptote all get it (`benchmark-collector profile` is already their shared command) |
-| M3 | Four observers added to `profile_tools::Observer` (one enum, `lib.rs:39-47`): `CacheSim` (Cachegrind with `--cache-sim=yes --branch-sim=yes`), `Counters` (`perf stat` software events always; hardware events where supported, recorded `unsupported` otherwise), `Io` (an LD_PRELOAD shim beside `heap.so` over libc's open/read/write/stat family, recording count, bytes and the native return stack, as `price-heap.c` does for malloc), `OffCpu` (`perf sched` where tracepoints are permitted); and the launcher of `Native` reads `/proc/<pid>/{io,status}` and every `/proc/<pid>/task/*/stat` at exit (`waitid` with `WNOWAIT`, then reap) and GNU time gains `%F %R %w %c` | P15, P16, P17, P26, P27, P28, P29, P30, P11 (per-thread CPU), P7 where permitted | zero: out of process | benchmarks (`tools/profile_tools`) | `Observer::{Native, Samples, Heap, Instructions}` and `price-heap.c`'s hook pattern |
-| M4 | Every crate's benches as a profile target: `[[bench]]` divan targets per crate, one bench per public use case or service method, through the crate's public `new` (with `InstrumentsOff::new()`) and its `fixtures`, each at N and 4N printing `ns-per-element`, `ns-per-element-4n`, `growth-percent`; `benchmark-collector bench crate:<lib>` and `profile crate:<lib>` (builds with `cargo bench --no-run`, runs the binary under any observer); one Asymptote operation template `performance/{crate}` | P1, P2, P18, P19, P26, P27, P28 per crate; P13-P16, P20-P22 for crates no gate workload runs; P36, P37 | zero: separate binaries | each crate writes its bench file (inputs are crate-specific); the runner, template, lock family and observers are benchmarks' | the fillers bench's three measures (benchmarks G11), the corpus/scheduler/harness divan benches |
+| M3 | Seal the system-allocator worker for external heap measurements. Collect native process and live-thread evidence from the measured worker itself. Four observers added to `profile_tools::Observer` (one enum, `lib.rs:39-47`): `CacheSim` (Cachegrind with `--cache-sim=yes --branch-sim=yes`), `Counters` (`perf stat` software events always; hardware events where supported, recorded `unsupported` otherwise), `Io` (an LD_PRELOAD shim beside `heap.so` over libc's open/read/write/stat family, recording count, bytes and the native return stack, as `price-heap.c` does for malloc), `OffCpu` (`perf sched` where tracepoints are permitted); and the launcher of `Native` reads `/proc/<pid>/{io,status}` at exit (direct child, waitid with WNOWAIT before reap); sample task/*/stat by TID while workers live and GNU time gains `%F %R %w %c` | P15, P16, P17, P26, P27, P28, P29, P30, P11 (per-thread CPU), P7 where permitted | zero: out of process | benchmarks (`tools/profile_tools`) | `Observer::{Native, Samples, Heap, Instructions}` and `price-heap.c`'s hook pattern |
+| M4 | Use paired per-size reference comparisons with identical operations and workers at N and 4N. Collect build-only quantities with benchmark-collector build-profile --out DIR and join run/build evidence by library and measure. Every crate's benches as a profile target: `[[bench]]` divan targets per crate, one bench per public use case or service method, through the crate's public `new` (with `InstrumentsOff::new()`) and its `fixtures`, each at N and 4N printing `ns-per-element`, `ns-per-element-4n`, `growth-percent`; `benchmark-collector bench crate:<lib>` and `profile crate:<lib>` (builds with `cargo bench --no-run`, runs the binary under any observer); one Asymptote operation template `performance/{crate}` | P1, P2, P18, P19, P26, P27, P28 per crate; P13-P16, P20-P22 for crates no gate workload runs; P36, P37 | zero: separate binaries | each crate writes its bench file (inputs are crate-specific); the runner, template, lock family and observers are benchmarks' | the fillers bench's three measures (benchmarks G11), the corpus/scheduler/harness divan benches |
 | M5 | Build profile: `benchmark-collector build-profile`: `cargo build --release --timings` (per-unit durations from the report's unit data), and `nm -S --size-sort -C` of each image grouped by crate path prefix | P39, P40 | zero: build-time only | benchmarks | none today |
 | M6 | Allocation counts come from `dhat` (build 139's), never a hand-written allocator: `unsafe_code` is forbid. Each allocation test's binary declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks` (`dhat = "=0.3.3"`, a dev-dependency); the allocations adapter in ryo_profile (outbound/profile) reads the image's dhat heap stats | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | each allocation test (its dhat allocator); ryo_profile (the allocations adapter that reads it) | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
 
@@ -430,6 +429,13 @@ engine points use their own crate prefix. No point names a rule; every public it
 
 ### 9.2 Where the numbers come out
 
+- One run-counters kit per live session, cloned by workers. Charge `lint.lint.versions` even for an early continue;
+  `lint.lint.decode` includes the completed-report clone. Only terminal `lint.lint.register` with outcome charged feeds
+  project. Classify each callback by its own caller via scheduler.off_owner_job; charge off-owner spread.job and
+  decode_chunk only in that callback. Signed admission subtracts six phases from worker_cpu. At each nonempty epoch
+  publish the current session cumulative bound_proofs by replacement.
+- Group METER by point, emitting library and tool. Map the static library prefix through the crate map (sdk to ryo);
+  language.* belongs only to the shared contract.
 - Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (F1,
   edges/sdk/spec.md section 9): one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one
   METER row format: outbound/profile's
@@ -439,6 +445,8 @@ engine points use their own crate prefix. No point names a rule; every public it
   no METER rows, so every gate image's stderr is build 139's. Per point they give runs (every enter), CPU and
   self CPU (`self_cpu_ns` is the old ledger's CPU), rows in and rows out; the old ledger's per-program split, its
   cached-read exclusion and its same-node nesting rule are not kept (domain/measure decision 6).
+- Read measured phase values from CHECK_SESSION clocks, counts from CHECK_SESSION live and worker intervals from
+  the five process samples.
 - The command line: the `ryo` binary prints no timings (no `--timings`). The profiler package's `ryo-profile` and
   `ryo-profile-alloc` print their adapter's `lines()` to stderr after the run, the same METER rows, and for the run
   counters and `on` the `CHECK_SESSION clocks` line (`RunClocksPort::clocks`); they read no clock and keep no view of
@@ -538,6 +546,5 @@ measure
 - `ryo::node_counters` is absent from the build-139 `vec` image (present in `tm`); the harness reads it in process, so
   no
   gate cell depends on the image carrying it. Not traced why the image lacks it.
-- P11's per-worker split assumes a point per job set in the scheduler; per-job busy time comes from the per-thread CPU
-  at
-  exit (M3), not from points.
+- P11 uses scheduler.off_owner_job for callback CPU off each batch caller and scheduler.job for every callback.
+  The collector also reads per-thread CPU at exit (M3).

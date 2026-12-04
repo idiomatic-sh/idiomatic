@@ -411,18 +411,17 @@ the parent is not a directory is not probed (:210).
   root where its parent's directory probe answered `Absent` (the control's :202-205 and :210); a parent answered
   `Unknown` is probed as build 139 probes it, so no answer changes.
 - **outbound/corpus.** `CorpusPort::observe_entry` (corpus api.txt:48) holds build 139's `physical` memo (corpus
-  api.txt:195). It keeps it in a hash map keyed by the path's text, as the control's `classified` map, and sorts the
-  observed entries once when `observed` reads them for the receipts.
+  api.txt, CorpusPort::observed). It keeps a hash map keyed by the native path. Sort borrowed paths once for receipt enumeration.
 - **inbound/lint.** Its private `FileProject` bridge (lint api.txt:294-297) answers the given overlay first, then
   `observe_entry`, as listed; it adds no lookup of its own.
 - Rows (moves.tsv form):
 
 ```tsv
 5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/provider_packaging.rs	196-232	crates/ryo/crates/languages/idiomatic-sh-ryo-python/src/domain/project_namespace/service.rs	rewritten	`classify` skips the probes of a dotted path under a root where its parent's directory answered Absent (:202-205, :210); Unknown is probed as build 139 does; replaces the signature-only row of languages moves.tsv:266 for this function
-5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/provider_packaging.rs	196-232	crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/src/outbound/corpus/adapters/ignore/adapter.rs	rewritten	the `observe_entry` memo kept in a hash map keyed by the path's text (the control's `classified` map form), the observed entries sorted once when `observed` reads them; with corpus moves.tsv:25 (2a207464c project.rs 584-628)
+5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/provider_packaging.rs	197-199,231	crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/src/outbound/corpus/adapters/ignore/adapter.rs	rewritten	the `observe_entry` memo kept in a hash map keyed by the native path; sort borrowed paths once for receipt enumeration; with corpus moves.tsv:25 (2a207464c project.rs 584-628)
 ```
 
-- Listing lines: none.
+- Listing lines: corpus `observe_entry` takes a native path; `observed` lends sorted keys and states to its visitor.
 
 ### 5.4 Target
 

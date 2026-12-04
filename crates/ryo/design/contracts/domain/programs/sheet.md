@@ -277,6 +277,10 @@ Preserve the origin of a SyntaxError. Map PlanError::Admission(f) to RuleRefusal
 Prepare the split graph of each accepted rule in the load dictionary. Use an ordinary WorkerRule with no given bases
 and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refuse that rule at load, including a
 project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
+During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
+Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
+repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
+seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
 
 ### 5b. What a caller hands in
 
@@ -340,7 +344,7 @@ main's
 | main | 49 (+4 in `QueryLanguagePort`) | none carried as it is; 2 calls become 1 |
 | tip | 42 (my boundary, listed in 3 and in api.txt) | all stop being public |
 | B133 | `LoadUseCase` and 9 types used here (source in sections 2 and 3) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
-| domain/programs | 62 items plus 34 variants, 10 impls and 32 re-exports | 138 listing lines |
+| domain/programs | 64 items plus 34 variants, 10 impls and 33 re-exports | 141 listing lines |
 
 ### 5h. Domain pattern
 
@@ -364,10 +368,10 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 │   ├── service.rs                # pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Prepare, Terms, Instruments }; new; impl Load for it
 │   ├── service_test.rs           # the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  # LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
-│   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal, Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse
+│   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal, ProgramBase, Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse
 │   ├── programs.rs               # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
 │   └── programs/                 # the load's value, read by every worker
-│       ├── value.rs              # pub struct Programs (private fields): cut, emit, symbols; Clone (shares), Debug;
+│       ├── value.rs              # pub struct Programs (private fields): bases, cut, emit, symbols; Clone (shares), Debug;
 │       │                         pub(crate) construction for load
 │       └── value_test.rs         # Send + Sync assertion; Clone shares; nothing changes after load
 ├── bind.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;`

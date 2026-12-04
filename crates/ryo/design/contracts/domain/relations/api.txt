@@ -632,7 +632,7 @@ pub use ryo_relations::terms::service::TermsService
 
 # This crate IMPLEMENTS: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
 #   relations domain/relations/types.rs:266, listed under PORTS), `ryo_relations::Term` (the six closed sets, listed under PORTS),
-#   CatalogMembership conversions and RelationsItem implementations for the admitted items.
+#   `ryo_relations::RelationsItem` (the 78 catalog item types; relation_row! generates one impl in each item module).
 
 # NO LONGER PUBLIC
 # Not built: the describe capability (owner: "crate? delete both."), these lines with it:

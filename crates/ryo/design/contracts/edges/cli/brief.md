@@ -42,26 +42,26 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface: 6 public lines (4 USE CASES, 0 PORTS, 2 FACTORIES under `fixtures`); 166 under NO LONGER PUBLIC (106 `pub(crate)`, 60 dropped or removed) |
+| api.txt | the exact public interface: 6 public lines (4 USE CASES, 0 PORTS, 2 FACTORIES under `fixtures`); 158 under NO LONGER PUBLIC (98 `pub(crate)`, 60 dropped or removed) |
 | moves.tsv | every file or range to move, from where, and how it changes (288 rows) |
 | tests.tsv | every test that must pass (152 rows) |
 | sheet.md | the evidence: section 5t (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8, Reconcile, Profiling, and the "No timings flag" paragraph at its top |
-| fit.rs | the compositions of sheet 5r written against the listings and compiled in the stub workspace: copy them |
+| fit.rs | the compositions of sheet 5r written against the listings for type checking; run_query is a type witness. Implement entry and dispatch from sheet 5r |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
-1. `git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > <scratch>/Cargo.lock`
-2. `STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py C <out>`
+1. `git -C /workspaces/idiomatic-public-benchmark show "2a207464c:crates/ryo/Cargo.lock" > <scratch>/Cargo.lock`
+2. `STUB_LOCK=<scratch>/Cargo.lock python3 "$C/checks/stub-workspace.py" "$C" <out>`
 3. Make the crate its own workspace root, each Ryo dependency an absolute path into `<out>`, build 139's lock beside it,
-   offline. Stubs have no `fixtures` feature.
+   offline. Stubs declare fixtures when their listings require the feature.
 
 | Dependency kind | Crates |
 |---|---|
 | Ryo crates imported (18) | lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, screen, execute, project (package `idiomatic-sh-ryo-cross_file`), relations, table, tree, measure |
 | Language crates (always linked, F17) | css, go, html, json, markdown, python, rust, toml, typescript |
 | Outside crates (build 139's versions) | anstream, clap, indicatif, serde, serde_json, tracing, tracing-subscriber (the progress line), thiserror; tikv-jemallocator under its target cfg and mimalloc under `cfg(target_os = "windows")`, as build 139; not tracing-chrome (only `--timings` used it); never idiomatic-sh-ryo-profile (owner D5) |
-| Dev | idiomatic-sh-ryo-sdk (replay suite only), divan (the bench), idiomatic-sh-ryo-measure with `features = ["fixtures"]`, the crate itself `idiomatic-sh-ryo = { path = ".", features = ["fixtures"] }` (the replay suite and the bench call `linked` and `store_directory`), idiomatic-sh-ryo-python, -rust and -toml with `features = ["fixtures"]`, tempfile, sha2, trycmd, snapbox, toml (build 139's versions: what the carried tests name) |
+| Dev | ryo = { package = "idiomatic-sh-ryo-sdk", path = "../idiomatic-sh-ryo-sdk" } (dev only), divan (the bench), idiomatic-sh-ryo-measure with `features = ["fixtures"]`, the crate itself `idiomatic-sh-ryo = { path = ".", features = ["fixtures"] }` (the replay suite and the bench call `linked` and `store_directory`), idiomatic-sh-ryo-python, -rust and -toml with `features = ["fixtures"]`, tempfile, sha2, trycmd, snapbox, toml (build 139's versions: what the carried tests name) |
 
 Decisions in force (spec.md section 10):
 
@@ -76,14 +76,14 @@ Decisions in force (spec.md section 10):
 | 7 | the six distribution tests stay in `crates/ryo/distribution` |
 | 8 | the smoke tests run at release |
 | 9 | `idiomatic.arch/cli` 0.14.0, locked by Ryo alone |
-| 10 | the pager reads the user's `PAGER`, as build 139 |
-| 11 | eight private markers generic over the kit (and the cross-file budget); `build` answers `Box<dyn RowsUseCase>` |
+| 10 | inject less -FRX for terminal stdout |
+| 11 | nine private markers generic over the kit (and the cross-file budget); `build` answers `Box<dyn RowsUseCase>` |
 | 12 | the progress line is the run's `ProgressSlot`, made and settled by `run`; no static |
 | 13 | `Render::answer(&dyn Encoded)` and `Render::document()` carry JSON and the document shape |
 | 14 | `ryo-profile` is the tools package's, not this package's (owner D5) |
 | 15 | `query run` hands lint `kept_run::factory::off()`, one call per process (owner D4) |
-| 16 | `CliRefusal` spans every validate refusal; a text validate accepts stays `Unrunnable` (ledger L87) |
-| 17 | `query run` prints `RunSchemaError::Failed(ryo_lint::RunError)`, lint's wording (ledger L54) |
+| 16 | `CliRefusal` runs after lowering’s MissingParameter and UnknownKind early exits; section 5r preserves origin guards (ledger L87) |
+| 17 | `query run` forwards lint's RunError and prints it with `map_err(\|error\| error.to_string())` |
 
 ## 2. Success criteria
 
@@ -91,10 +91,10 @@ Decisions in force (spec.md section 10):
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo --all-targets --all-features --offline` | Builder (stubs), Integrator (.26) |
 | S2 | public interface equals api.txt | prints nothing (6 public lines: 4 USE CASES, 0 PORTS, 2 FACTORIES under `fixtures`) | `cargo public-api ... --features fixtures` and `listing-diff.py ryo_cli` (section 5) | Builder |
-| S3 | every tests.tsv test passes | 112 passed by name (152 rows less 28 dropped, 6 smoke rows that run at release, 6 distribution rows kept in place), 0 failed, 0 ignored | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests` | Builder (stub-free), Integrator (.26) |
+| S3 | every tests.tsv test passes | 108 passed by name (152 rows less 32 dropped, 6 smoke rows that run at release, 6 distribution rows kept in place), 0 failed, 0 ignored | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests` | Builder (stub-free), Integrator (.26) |
 | S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
 | S5 | findings identical to build 139 | the 45 frozen `query run` answers byte-identical (`command_test/frozen/index.txt` and the answers) | `cargo test -p idiomatic-sh-ryo --lib the_executor_answers_as_the_old_engine_does` | Builder (index), Integrator (answers) |
-| S6 | G1 instructions, this crate | +0.2% or less on fastapi, dagster, hono, ripgrep (gate-nocopy.md:13) | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_cli | Integrator (.26) |
+| S6 | G1 instructions, this crate | +0.2% when non-std share is at least 1% on fastapi, dagster, hono, ripgrep and root; smaller shares count in TOTAL (gate-nocopy.md:13) | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_cli | Integrator (.26) |
 | S7 | G1 program total | +0.2% or less | TOTAL line of the same run | Integrator (.26) |
 | S8 | G3 allocator calls | +0.5% or less (gate-nocopy.md:15) | `price-malloc-calls.py` | Integrator (.26) |
 | S9 | G4 test-only code | 0 `Crossings`, `CountingStore`, `CountingAllocator` in the release `ryo` | `nm` over the release `ryo` | Integrator (.26) |
@@ -135,10 +135,10 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 
    ```text
    idiomatic-sh-ryo/
-   ├── Cargo.toml                      # the manifest of item 1: two binaries, `fixtures` the one feature
+   ├── Cargo.toml                      # the manifest of item 1: one binary, ryo, `fixtures` the one feature
    ├── build.rs                        # writes src/languages.rs: the one list of the nine languages
    ├── LICENSE                         # moved path-only
-   ├── README.md                       # moved path-only; tests/readme.rs checks it
+   ├── README.md                       # describe both inbound commands; tests/readme.rs checks the product README
    ├── benches/                        # benchmarks only; never built into the product
    │   └── performance.rs              # one divan bench per command through the `ryo` binary, at N and 4N
    ├── src/                            # the crate's code, laid out by the cli and command specs
@@ -156,8 +156,8 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    │   │       ├── validate.rs         # mod lines only (command-module)
    │   │       ├── run/                # `query run`
    │   │       │   ├── command.rs      # RunArguments, run, the private `answered` seam the tests drive
-   │   │       │   ├── composition.rs  # pool, build, CliRefusal, the eight Cli* markers: names the factories
-   │   │       │   ├── schemas.rs      # checks the texts before anything is built; prints the RunReport
+   │   │       │   ├── composition.rs  # pool, build, CliRefusal, the nine Cli* markers: names the factories
+   │   │       │   ├── schemas.rs      # checks texts before pool and rows construction; prints the RunReport
    │   │       │   ├── command_test.rs # 5 restated and 4 new tests
    │   │       │   ├── schemas_test.rs # 3 tests
    │   │       │   └── command_test/   # the command test's data
@@ -172,18 +172,17 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    │   ├── outcome_test.rs             # 4 exit-code tests
    │   ├── outcome/                    # the remedies
    │   │   ├── remedy.rs               # Next, RemedyText, Remedy and its impls
-   │   │   └── remedy_test.rs          # 6 remedy tests
+   │   │   └── remedy_test.rs          # 5 remedy tests
    │   ├── output.rs                   # Format, FormatSwitch, Spacing, Encoded and the print helpers
    │   ├── output_test.rs              # 9 tests
    │   └── output/                     # how answers are printed
-   │       ├── dry_run.rs              # DryRunSwitch, DryRun, planned
    │       ├── pager.rs                # the terminal pager
    │       ├── progress.rs             # ProgressLine, ProgressSlot, layer, and the private install of its subscriber
    │       ├── render.rs               # module file of render/
    │       ├── render/                 # the private Render (F9): interface.rs, types.rs, factory.rs, adapters.rs
    │       │   └── adapters/           # terminal, json, markdown, quiet: each `<name>.rs` and `<name>/adapter.rs`
    │       ├── schemas.rs              # RowsSchema: writes lint's RunReport (the old RowSinkPort, now private)
-   │       └── *_test.rs               # dry_run 3, pager 5, progress 2, schemas 3 carried and 4 restated
+   │       └── *_test.rs               # pager 5, progress 2, schemas 3 carried and 4 restated
    └── tests/                          # integration tests (no timings: `ryo` has no --timings, F10)
        ├── command_line.rs             # 7 generated command-line tests
        ├── command_tree.rs             # 11 generated command-tree tests
@@ -197,20 +196,20 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 
 2. MOVE THE CODE (moves.tsv, 288 rows)
 
-   Counts by kind: path-only 110, signature 27, rewritten 25, restored-main 2, new 14, left-behind 110 = 288. All from
+   Counts by kind: path-only 92, signature 29, rewritten 39, restored-main 2, new 14, left-behind 112 = 288. All from
    2a207464c `crates/ryo/cli/` unless marked; destination under the crate folder unless it starts `crates/ryo/`. Check
    the totals with `awk -F'\t' 'NR>2{print $5}' C/edges/cli/moves.tsv | sort | uniq -c`.
 
    | Destination concept | Source -> destination | Kind | What changes |
    |---|---|---|---|
-   | crate root (4) | Cargo.toml, build.rs (rewritten); LICENSE, README.md (path-only) | as kind | manifest of item 1; build.rs writes ONE language list (`connections<I>(I) -> Result<Languages, FixedNamesError>`, skips from each connection's `WalkEngine::skips`), from `../../languages/idiomatic-sh-ryo-<name>`, with no feature check |
+   | crate root (4) | Cargo.toml, build.rs (rewritten); LICENSE (path-only), README.md (rewritten) | as kind | manifest of item 1; build.rs writes ONE language list (`connections<I>(I) -> Result<Languages, FixedNamesError>`, skips from each connection's `WalkEngine::skips`), from `../../languages/idiomatic-sh-ryo-<name>`, with no feature check |
    | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `InstrumentsOff::new()` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
    | src/ top level (6) | lib.rs, edge.rs, cases.rs, resources.rs, languages_test.rs (signature); languages.rs (rewritten: generated `linked()`, replacing `linked`, `linked_connections`, `linked_sdk`, `skipped`) | signature, rewritten | types to their owners (`RootPath`, `WorkerCount`, `CacheDirectory`); `run` takes `CommandLine`; 4 public lines plus 2 `fixtures` ones |
-   | outcome (4) | outcome.rs, outcome/remedy.rs, remedy_test.rs (signature); outcome_test.rs (path-only) | signature 3, path-only 1 | `Outcome::code -> ExitStatus`; `Next::{Fix, Run}(RemedyText)`; `LintError`'s 16 variants named, no wildcard (decision 6); `RunError` and `FixedNamesError` remedies; no text names a dropped command |
-   | output (22) | output.rs (rewritten); output/dry_run.rs, progress.rs, progress_test.rs (signature); timings.rs lines 92-99 -> progress.rs (signature: build 139's `Timings::Off` branch becomes the private `output::progress::install(&dyn Render)`, the progress layer on `Drawn`, nothing on `Silent`, no clock); dry_run_test.rs, pager.rs, pager_test.rs, output_test.rs (path-only); output/schemas.rs (rewritten); 2a207464c core/src/outbound/row_sink{.rs, interface, types, errors, factory, adapters.rs, adapters/collect.rs, collect/adapter.rs, collect/connection.rs} -> schemas.rs (rewritten); row_sink collect/adapter_test.rs, fixtures/fake_test.rs -> schemas_test.rs (rewritten); schemas_test.rs (signature) | rewritten 13, signature 5, path-only 4 | `DryRun { Planned, Performed }`; `ProgressLine { Drawn, Silent }` from `layer<S>(&dyn Render)`, no `QUIET` static (F8); the four `Format` matches become one private `Render` picked at composition (F9), which prints JSON through `Encoded::json` and answers `Document`; `static PROGRESS` becomes the run's `ProgressSlot`; `RowsSchema` writes lint's `RunReport` straight to the writer; core's `RowSinkPort` becomes private code here; its 4 tests restated |
+   | outcome (4) | outcome.rs, remedy.rs and their tests | signature | Assert ExitStatus.0 and the reachable Fix and Report remedies. |
+   | output (22) | output, progress, schemas, pager and their tests; core row sink becomes private writer | moves.tsv | Pass render through print helpers. Terminal write_with closes and waits. Omit dry_run.rs and its tests. |
    | output/render (13) | new: render.rs, render/{interface, types, factory, adapters}.rs, adapters/{terminal, json, markdown, quiet}.rs and each `<name>/adapter.rs` | new 13 | the private `Render` of F9, written from output.rs's `print`, `stream` and `markdown` (row 34 carries their lines) |
-   | resources/query (59) | query.rs, run.rs, validate.rs (path-only); query/run/** (46 path-only: command_test and the frozen answers), run/composition.rs (f4ae3bd802, restored-main: main's shape on the new crates), run/command.rs (rewritten), 3 signature; query/validate/composition.rs (rewritten), 4 signature | path-only 49, restored-main 1, rewritten 2, signature 7 | `query run` composes as item 4; `query validate` composes `ValidateUseCaseImpl::new(ValidatePorts { .. })`; the texts are checked through schemas before anything is built |
-   | tests (54) | command_line.rs, command_tree.rs (path-only); readme.rs (signature: reads `../../../README.md`); command_tree/surface.txt (signature: loses the four commands and every `--timings` line); smoke.rs (f4ae3bd802, restored-main); replay/*.rs (14 path-only; governing, languages, manifests, sdk signature; main.rs, snapshot.rs rewritten); fixtures/** (27 path-only; replay/base.rs signature; replay/fetch.rs rewritten) | path-only 43, signature 7, rewritten 3, restored-main 1 | replay suite over `linked()` in place of `linked_sdk()`; `sdk.rs` loses the SDK catalog walk |
+   | resources/query (59) | query.rs forwards languages and kit; run.rs declares composition; validate.rs keeps its modules | moves.tsv | Build pool and services after text checks; return the validate command output specified in section 7. |
+   | tests (54) | replay, fixtures, smoke, command-line and README tests | moves.tsv | Use SDK dev types and named stores, run every linked language unconditionally. Release smoke runs installed query run on all nine. |
    | benches (1) | new -> benches/performance.rs | new | one divan bench per command through the `ryo` binary (`env!("CARGO_BIN_EXE_ryo")`), at N and 4N, run by the Asymptote template `performance/{crate}` |
    | workspace files of crates/ryo (14) | crates/ryo/{.cargo/mutants.toml, .config/nextest.toml, clippy.toml, deny.toml, tastemaker/package.toml, tastemaker/templates/<6>/**} (path-only, same place: nothing to do); crates/ryo/{README.md, docs/README.md, scripts/routes-rerecord.sh} (rewritten) | path-only 11, rewritten 3 | the README's checked commands drop `ryo relation` and root at `crates/languages/idiomatic-sh-ryo-rust/..`; the docs index drops the dropped commands and `timings`; `scripts/routes-rerecord.sh`: its `languages/<language>/` paths become `crates/languages/idiomatic-sh-ryo-<language>/`. The workspace `Cargo.toml`, `Cargo.lock`, `release-plz.toml`, `tastemaker.toml` and `tastemaker.lock` are not this crate's: their rows are in BUILD.md (section 3, steps 1.4 and 4.3; beads .1 and .26) |
 
@@ -234,9 +233,9 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | PORTS | 0 | none |
    | FACTORIES (under `fixtures`) | 2 | `ryo_cli::linked() -> Result<ryo_language::Languages, ryo_language::FixedNamesError>`; `resources::store_directory() -> ryo_cache::CacheDirectory` |
 
-   Must NOT be public (166 lines under NO LONGER PUBLIC: 106 `pub(crate)`, 60 dropped or removed): `Edge`, `edge_at`,
+   Must NOT be public (158 lines under NO LONGER PUBLIC: 98 `pub(crate)`, 60 dropped or removed): `Edge`, `edge_at`,
    every `QueryCommand`, `*Arguments`, `command::run`, `Outcome`, `ExitStatus`, `Next`, `Remedy` and its impls,
-   `RemedyText`, `Format` (now private renders), `Render`, `Document`, `DryRun`, `ProgressLine`, `ProgressSlot`,
+   `RemedyText`, `Format` (now private renders), `Render`, `Document`, `ProgressLine`, `ProgressSlot`,
    `output::progress::install`, the marker types `Cli*`, `CliRefusal`. Not built at all: every `ryo_cli::timings`
    item and `EventName` (removed: no `--timings`), every `operator`/`relation` item (dropped).
 
@@ -245,7 +244,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | Constructor | Takes | Composed by |
    |---|---|---|
    | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`InstrumentsOff::new()`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
-   | `query run` composition (`src/resources/query/run/composition.rs`, sheet 5r, compiled in fit.rs `query_run`) | `pool(edge, kit)`: `WorkersToStartUseCaseImpl::new(edge.machine, kit).workers_to_start(WorkersAsked(0))`, `scheduler = Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(workers, kit))` once per process (private `Pool { scheduler, workers }`); `build(edge, languages, memory, pool, kit) -> Box<dyn RowsUseCase>`: `port = Arc::new(linked(languages, kit))` over the languages `run_from` built once with the kit, `stores = Stores::new(ColumnPoolService::new(), kit)` once (a clone to the scan, a clone to the population, the original to the cross-file), the eight private markers `CliSyntax<I>`, `CliCheck<I>`, `CliLower<I>`, `CliLoad<I>`, `CliBind<I>`, `CliScan<I>`, `CliCrossFile<I, B>`, `CliLint<I, B>`; `LintPorts<CliLint<I, B>>` field by field as lint's api.txt (`languages`, `load`, `population` held directly, `scan` (screening pass, run, stores, bind, prepare screens, locate, kit), `receive`, `cross_file` (port, stores, run, locate, `SpreadService::new(scheduler, workers, kit)`, the budget `resident_memory(sysinfo(memory))`, kit), `disk_corpus` over corpus `ignore(root, given, edge.skipped, kit)`, `given_corpus` over `memory(given, inventory, kit)`, `globs: globset()`, `kept_run: kept_run::factory::off()` (owner D4), `session_report: session_report::factory::off()`, `refusal: CliRefusal { validate }`, `spread: SpreadUseCaseImpl::new(scheduler, workers, kit)`, `scheduler`, `workers`, `instruments: kit`); `RowsUseCaseImpl::new(RowsPorts { lint: ports, memory: Arc::new(sysinfo(memory)) })` (`MemoryBudget::Machine` for `--memory-budget 0`, else `Bytes(n)`) | `query run`'s `command.rs`, which calls the private `answered(rows, request, edge, out)` |
+   | `query run` composition | Build the scheduler once. Implement sheet 5r’s captured-budget lint factory, headings adapter and injected scan. | run command |
    | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (fit.rs `validate`) | `query validate`'s `command.rs` |
 
    Never built or reached for by the command line itself: the SDK (dev-dependency only); a second language list; a
@@ -254,13 +253,13 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    `SystemTime`, `cpu_time`) or a `tracing` span of its own anywhere in the crate (`no-local-timing` holds it). Only
    `composition.rs` files name a factory.
 
-   No flags: no cargo feature but `fixtures`, no environment read for behaviour (the pager's `PAGER` is the user's
-   choice of program, read as build 139 reads it: decision 10), no mode argument matched in many places, no cfg
+   No flags: fixtures is the only feature. The pager command is injected; no environment read, no mode argument
+   matched in many places, no cfg
    switch. Build 139's flags here and what replaced them (spec.md section 9):
 
    | Flag at build 139 | Replaced by |
    |---|---|
-   | F8 `static QUIET: AtomicBool` (progress.rs:16, set by output.rs:256) | `layer<S>(&dyn Render)` and `planned(&dyn Render, ..)` take the render; `Silent` for quiet or a non-terminal stderr |
+   | F8 `static QUIET: AtomicBool` (progress.rs:16, set by output.rs:256) | `layer<S>(&dyn Render)` takes the render; `Silent` for quiet or a non-terminal stderr |
    | F9 `Format { Json, Markdown, Quiet, Terminal }` matched at five sites | one private `Render` (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked in `resources.rs`'s composition; every command takes `&dyn Render` |
    | F10 `--timings` (`Timings { Off, Tree, Chrome, Phases }`, `TimingsGuard`, `phase-diagnostic` feature and cfgs) | nothing in `ryo`: no `--timings`, it passes `InstrumentsOff` and prints no timings; timing a run is the tools package's `ryo-profile` passing a `ryo_profile` adapter picked once at its edge (`tree` -> `--tool clock`, `chrome` -> `--tool trace`, `phases` -> `--tool run_counters`), whose `lines()` its output prints, with no clock read of its own |
    | F17 nine per-language cargo features | the `ryo` composition passes all nine languages' `linked(..)` connections; a per-registry build is its own binary |
@@ -271,25 +270,35 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 
 5. WRITE THE TESTS (tests.tsv, 152 rows)
 
-   All rows: carried 88, restated 32, new 4, dropped 28 = 152. In this crate: 146 rows (carried 82, restated 32, new 4,
-   dropped 28). Kept in place: 6 distribution rows (crates/ryo/distribution, decision 7). Run by default here: 146 less
-   28 dropped less 6 smoke rows (main's 3 tests, `test = false`, decision 8) = 112. No allocation test: nothing here runs
+   All rows: carried 39, restated 77, new 4, dropped 32 = 152. In this crate: 146 rows (carried 33, restated 77, new 4,
+   dropped 32). Kept in place: 6 distribution rows (crates/ryo/distribution, decision 7). Run by default here: 146 less
+   32 dropped less 6 smoke rows (main's 3 tests, `test = false`, decision 8) = 108. No allocation test: nothing here
+   runs
    per file (sheet 9).
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
-   | src/outcome_test.rs: success_succeeds_with_exit_code_zero, failure_refuses_with_exit_code_one, error_refuses_with_exit_code_two, outcomes_succeed_with_distinct_exit_codes | exit codes | carried (4) |
-   | src/outcome/remedy_test.rs: next_run_succeeds_as_the_command_to_run, next_fix_succeeds_as_the_instruction, next_report_succeeds_with_where_to_report, a_blank_query_refuses_with_the_text_flag, only_a_kind_refusal_is_told_to_correct_the_kind, a_refused_query_is_fixed_in_the_query_text | remedies | restated (6); the relation and operator list remedies dropped (2) |
-   | output_test.rs (9), output/dry_run_test.rs (3), pager_test.rs (5), progress_test.rs (2), schemas_test.rs (3 carried `succeeds`, `refuses`, `fails` + the row sink's 4 restated as `rows_succeed_as_the_collected_writer`, `rows_succeed_as_the_fake_writer`, `rows_refuse_as_the_fake_writer`, `rows_fail_as_the_fake_writer`) | output | tests.tsv rows |
+   | src/outcome_test.rs: success_succeeds_with_exit_code_zero, failure_refuses_with_exit_code_one, error_refuses_with_exit_code_two, outcomes_succeed_with_distinct_exit_codes | exit codes | restated (4) |
+   | src/outcome/remedy_test.rs: next_fix_succeeds_as_the_instruction, next_report_succeeds_with_where_to_report, a_blank_query_refuses_with_the_text_flag, only_a_kind_refusal_is_told_to_correct_the_kind, a_refused_query_is_fixed_in_the_query_text | remedies | restated (5); the relation and operator list remedies dropped (2) |
+   | output_test.rs (9), pager_test.rs (5), progress_test.rs (2), schemas_test.rs (3 carried `succeeds`, `refuses`, `fails` + the row sink's 4 restated as `rows_succeed_as_the_collected_writer`, `rows_succeed_as_the_fake_writer`, `rows_refuse_as_the_fake_writer`, `rows_fail_as_the_fake_writer`) | output | tests.tsv rows |
    | src/languages_test.rs: the_walk_does_not_enter_the_directories_the_linked_languages_declare, the_linked_languages_declare_their_directories | one language list | restated (2) |
-   | resources/query/run/command_test.rs: succeeds, refuses, fails, the_rows_shape_keeps_every_row_and_counts_past_the_limit, the_executor_answers_as_the_old_engine_does (the 45 frozen answers byte for byte); run/schemas_test.rs (3) | query run | restated (5), carried (3) |
+   | resources/query/run/command_test.rs: succeeds, refuses, fails, the_rows_shape_keeps_every_row_and_counts_past_the_limit, the_executor_answers_as_the_old_engine_does (the 45 frozen recorded(steady(result)) snapshots byte for byte); run/schemas_test.rs (3) | query run | restated (5), carried (3) |
    | resources/query/run/command_test.rs: query_run_names_no_sdk_type, query_run_composes_one_scheduler (strong count 4), the_refusal_port_spans_every_validate_refusal, query_run_crosses_lint_once (C7, F3: `answered`, `CliRefusal` and `composition::build` over fakes) | query run through its seam | new (4) |
    | validate/command_test.rs (2), validate/schemas_test.rs (2): succeeds, refuses | query validate | tests.tsv rows |
    | tests/command_line.rs (7), tests/command_tree.rs (11), tests/readme.rs (1) | the command tree and line | carried |
    | tests/replay/*.rs and tests/fixtures/replay/spans.rs (40 rows: coverage 7, damage 1, filesystem 3, finish 3, languages 2, linking 2, lowering 1, manifests_* 7, governing 1, manifests 2, sdk 2, snapshot 1, walked 6, spans 1) | correctness through the SDK, dev-dependency (decision 5) | tests.tsv rows |
-   | tests/smoke.rs: installs_and_runs, publishes_dry_run, links_its_languages | smoke, run at release (decision 8) | carried 3, restated 3 |
+   | tests/smoke.rs: installs_and_runs, publishes_dry_run, links_its_languages | smoke, run at release (decision 8) | carried 2, restated 4 |
    | operator and relation command and schema tests (12) | describe dropped | dropped: not built |
    | timings_test.rs (8), timings/phases_test.rs (6) | no `--timings` | dropped: not built; the tools package's `ryo-profile` prints the timing output |
+
+   Run all three installed-binary smoke tests at release with `cargo test --release -p idiomatic-sh-ryo --test smoke`.
+
+   Smoke fixtures use build 139 replay/sdk.rs:15-47, including JSONC and both TypeScript extensions.
+   Assert the comment query returns each fixture path and its expected comment.
+
+   Replay helpers receive rule-id/rule pairs, hosted relations and parameter maps directly from the SDK dev library.
+   Remove the conversion helpers stated and hosted_as_stated. Where callers need the same file store repeatedly,
+   keep its path and construct cache::at(path.clone()) for each new linter; do not clone an opaque KeptRun.
 
 6. PROFILE
    MAY IMPORT: measure, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
@@ -299,7 +308,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    TAKES INSTRUMENTS: `run<I>` takes the adapter and hands a clone to every service's `new`; `ryo`'s main passes
       `ryo_measure::InstrumentsOff::new()` (the product and gate images); the tools package's `ryo-profile` passes a
       `ryo_profile` adapter
-   POINTS: none (no point of its own); its two commands are measured at the SDK's and the engine crates' points in the
+   POINTS: none (no point of its own); its two commands are measured at the entered engine services’ points in the
       `*_metered` images and in the tools package's `ryo-profile`, and out of process by crate
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its
       own); measured out of process by crate
@@ -307,6 +316,8 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    SWAPPABLE PARTS: the adapter `run<I>` is handed -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; a
       `ryo_profile` adapter in the tools package's `ryo-profile`, whose lines are the only timing output); `--format`
       -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
+   The external profiler owns one PerfControl per supplied FIFO. After the command and workers finish,
+      it writes diagnostics, calls kit.finish() and returns the command status. Product stdout stays byte-identical.
    OWNS: P4 (`ryo` start-up)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public entry, the `ryo` binary it builds
       (`env!("CARGO_BIN_EXE_ryo")`, `resources::run` composing `InstrumentsOff`), and its `fixtures` (`linked`,
@@ -333,15 +344,17 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
          writes /tmp/ryo_cli-profile/by-crate.json
       python3 $C/checks/profiling.py static edges/cli && python3 $C/checks/profiling.py outputs /tmp/ryo_cli-profile \
          --crate ryo_cli   prints nothing
-      for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p \
+      for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p \
          python3 $EVIDENCE/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" \
-         || echo "BREACH $p"; done   prints a CRATE ryo_cli line within +0.2% for each and no BREACH line
+         || echo "BREACH $p"; done   prints TOTAL and every non-std share >= 1% within +0.2%
+         and no BREACH line
 
 7. HOLD THE PERFORMANCE
 
    | Perf gain | Where | Depends on |
    |---|---|---|
    | 37, allocator swap (jemalloc -14 to -17%) | `#[global_allocator]` statics in src/main.rs (jemalloc, :22; mimalloc on Windows, :3-6) and tests/replay/main.rs:34; the `cli-main` template requires them | the binary |
+   | Shared prepared set (upgrades.md section 4) | Compose ScanUseCaseImpl with catalog and terms. Lint shares once per call; workers borrow FrozenScan. | fastapi six-shard bindings 412; ten-worker prep 0.351 CPU-s; ten-worker wall, CPU and heap on all eight |
    | 54, per-worker pool budget | one `Stores::new(ColumnPoolService::new(), kit.clone())`: a clone to the scan, a clone to the population, the original to the cross-file use case; lint hands each job's active worker count | the `query run` composition |
    | 52 (room, not carried) | `query run` is one call per process and hands lint `kept_run::factory::off()` (owner D4), so nothing waits on a teardown; one rayon pool per process | the composition |
 
@@ -365,7 +378,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | Asymptote ratchet `performance query/validate cpu-ms best 0.022` | `query validate` end to end, no worse than best (crates/ryo/.asymptote/operations/bf77391c...lock:7) | Asymptote over the `performance` bench | Integrator |
    | the 45 frozen `query run` answers | findings byte-identical to build 139 | `cargo test -p idiomatic-sh-ryo --lib the_executor_answers_as_the_old_engine_does` | Integrator |
    | start-up (startup-nine inside window-nine) | the P4 cells: every start-up cell at build 139 or better beyond NF | `for r in 1 2 3; do bash $EVIDENCE/build/codex/lane.sh window bash $EVIDENCE/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done` | Integrator (gate .27) |
-   | price line by crate | G1 for `ryo_cli`: CRATE ryo_cli within +0.2%, no BREACH | the `PRICE_BY_CRATE=1` loop | Integrator |
+   | price line by crate | G1 for `ryo_cli`: eligible CRATE ryo_cli within +0.2%, no BREACH | the `PRICE_BY_CRATE=1` loop | Integrator |
    | linter parity benches | n/a: no linter bench calls this crate (sheet 8) | n/a | n/a |
    | allocation tests | n/a: nothing per file | n/a | n/a |
 
@@ -374,7 +387,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
    | Entry | What it holds |
    |---|---|
    | `crate-cli` | `idiomatic.arch/crate`, package idiomatic-sh-ryo, library ryo_cli, binary ryo, distribution shipped |
-   | `idiomatic.arch/cli@0.14.0` on `crates/edges/idiomatic-sh-ryo` | probe "`query run` of a comment query over one `smoke.rs`", languages "linked"; its templates write `ProgressLine`, `ExitStatus`, `DryRun`, `RemedyText` and the `pub(crate)` items, and no `cli-timings` template; locked by Ryo's tastemaker.lock alone (decision 9) |
+   | `idiomatic.arch/cli@0.14.0` on `crates/edges/idiomatic-sh-ryo` | probe "`query run` of a comment query over one `smoke.rs`", languages "linked"; its templates write `ProgressLine`, `ExitStatus`, `RemedyText` and the `pub(crate)` items, and no `cli-timings` template; locked by Ryo's tastemaker.lock alone (decision 9) |
    | `internal-package-allowlist` on `crates/edges/idiomatic-sh-ryo/Cargo.toml` | the Ryo crates of section 1 and the nine languages; never the SDK, never idiomatic-sh-ryo-profile |
    | the build-script template | `build.rs` |
    | `edges-apart`, `distribution-wiring` | re-pointed to the new folder; the `command` spec on the commands |
@@ -392,7 +405,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 | A2 use cases are the edge's entries | `resources`, `command`, `run` and its `CommandLine`, not traits | read the built crate | Builder |
 | A3 ports declared by their user | n/a: no port | n/a | n/a |
 | A4 implementer needs public | the two `fixtures` test-support functions the replay suite calls; stub compile | stub workspace compile (BUILD.md section 3 step 3) | Builder |
-| A5 everything else private | the 166 lines `pub(crate)`, dropped or removed | read the built crate | Builder |
+| A5 everything else private | the 158 lines `pub(crate)`, dropped or removed | read the built crate | Builder |
 | A6 factories only from edges | the edge; no adapter of its own | read the built crate | Builder |
 | A7 built API equals api.txt | `listing-diff.py ryo_cli` with `--features fixtures` (section 5) | `listing-diff.py ryo_cli` | Builder |
 | B1 no public Option | `check-plain.py` prints nothing for edges/cli (`ProgressLine { Drawn, Silent }`) | `check-plain.py` | Builder |
@@ -403,7 +416,7 @@ Start-up cells: build 139 median of the noise-floor copy, with its noise floor N
 | C1 deps injected once | `WorkersToStartUseCaseImpl::new(edge.machine, kit)`, one scheduler, one `Stores`, the languages built once | read the built crate | Builder |
 | C2 no store in a method | `check-di.py` prints nothing | `check-di.py` | Builder |
 | C3 methods take what they act on | `run(arguments, edge)` | read the built crate | Builder |
-| C4 generic injected types | the eight marker types `Cli*`, generic over the kit | read the built crate | Builder |
+| C4 generic injected types | the nine marker types `Cli*`, generic over the kit | read the built crate | Builder |
 | C5 `dyn` once per call | `Box<dyn Write + Send>` per answer, `Arc<dyn ..Port>` per run, `&dyn Render` per command | read the built crate | Builder |
 | C6 only edges name concrete implementations | the edge | read the built crate | Builder |
 | C7 a test through fakes | the 4 new `query run` tests drive `answered`, `CliRefusal` and `composition::build` with fakes | read the built crate | Builder |
@@ -532,7 +545,8 @@ cargo public-api -p idiomatic-sh-ryo --features fixtures -sss > /tmp/ryo_cli.api
 # B6: the crate names no SDK or old crate, no second language list, no QUIET static, no profile feature, no clock.
 # The test `query_run_names_no_sdk_type` builds its pattern with `concat!` so it does not match itself, and the moved
 # row sink keeps no trait named `RowSinkPort` (its methods are `RowsSchema`'s own).
-git grep -nE -e 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections|RowSinkPort|static QUIET' \
+git grep -nE -e '(^|[^[:alnum:]_])ryo::' -e 'ryo_sdk|ryo_core|ryo_values|linked_sdk|linked_connections' \
+  -e 'RowSinkPort|static QUIET' \
   -e 'phase-diagnostic|feature = "profile"|mod timings|static PROGRESS|std::time::Instant|SystemTime|cpu_time' \
   -e 'tracing_chrome|info_span|tracing::span' -- crates/ryo/crates/edges/idiomatic-sh-ryo/src
 # B7: no ryo_profile and no profile dependency anywhere in the package.
@@ -547,7 +561,7 @@ git diff --no-index --exit-code \
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every default tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | exits 0; `test result:` lines sum to 112 passed, 0 failed, 0 ignored, each default row among the names |
+| I1 | every default tests.tsv row passes against the real crates | `cargo test -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | exits 0; `test result:` lines sum to 108 passed, 0 failed, 0 ignored, each default row among the names, including all 40 replay names |
 | I2 | the program depends on no SDK and no profiling crate (G6) | `cargo tree -p idiomatic-sh-ryo -e normal --prefix none \| grep -cE 'idiomatic-sh-ryo-sdk\|idiomatic-sh-ryo-profile\|crabgrind\|perf-event2\|tracing-chrome\|dhat'` (in crates/ryo) | prints 0 |
 | I3 | Tastemaker passes on the crate (edges-apart, cli, command, allowlist) | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/ryo/crates/edges/idiomatic-sh-ryo |
 | I4 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
@@ -555,7 +569,7 @@ git diff --no-index --exit-code \
 | I6 | the release `ryo` links no profile or test-only code (G4, G5, G6) | see I6 below | `test -x` passes and the count prints 0 |
 | I7 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_cli --by-crate --observers all --out /tmp/ryo_cli-profile` | exits 0 and writes /tmp/ryo_cli-profile/by-crate.json |
 | I8 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_cli-profile --crate ryo_cli` | prints nothing |
-| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints a CRATE ryo_cli line within +0.2% for each and no BREACH line |
+| I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints TOTAL and every eligible non-std crate within +0.2% (share at least 1%) and no BREACH line |
 | I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | prints MALLOC lines within +0.5% and no BREACH line |
 
 ```bash
@@ -570,11 +584,11 @@ cargo metadata --format-version 1 --no-deps --manifest-path crates/ryo/crates/ed
   | grep -cE -e 'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter' \
     -e 'InstrumentsRunCountersAdapter|RecordingInstruments|Crossings|CountingStore|CountingAllocator'
 # I9: instruction counts by crate on each gate workload, compared with build 139.
-for p in fastapi dagster hono ripgrep; do
+for p in fastapi dagster hono ripgrep root; do
   PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $EVIDENCE/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
 done
 # I10: allocator calls on each gate workload, compared with build 139.
-for p in fastapi dagster hono ripgrep; do
+for p in fastapi dagster hono ripgrep root; do
   python3 $EVIDENCE/build/one-engine/scripts/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
 done
 ```

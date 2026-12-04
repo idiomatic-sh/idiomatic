@@ -26,7 +26,7 @@ it; the one caller outside the package is the tools package `tools/profiler`, wh
 | parsing the command line (clap) and the two commands `query run` and `query validate` | the `operator` and `relation` commands (dropped with inbound/describe: owner, "crate? delete both.") |
 | composing lint's `RowsUseCaseImpl`, validate's `ValidateUseCaseImpl` and scheduler's `WorkersToStartUseCaseImpl` in each command's `composition.rs` | shaping `query run`'s table (inbound/lint's `rows` answers the finished `RunReport`) |
 | the one language list of the nine languages this build links (`languages.rs`, written by `build.rs`) | knowing any language's kinds or relations (outbound/language and the language crates) |
-| printing: the four private renders (terminal, JSON, Markdown, quiet), the pager, the progress line, dry runs | any SDK type in the program (the SDK is a dev-dependency, for the replay suite only) |
+| printing: the four private renders (terminal, JSON, Markdown, quiet), the pager, the progress line | any SDK type in the program (the SDK is a dev-dependency, for the replay suite only) |
 | exit codes and remedies (`Outcome`, `ExitStatus`, `Next`, `Remedy`) | timing a run inside `ryo`: there is no `--timings` (its 14 tests are dropped); the tools package's `ryo-profile` prints its adapter's lines |
 | passing `InstrumentsOff` in `ryo`'s `main` and the global allocator (jemalloc; mimalloc on Windows) | building a measuring tool or the `ryo-profile` binary (outbound/profile and the tools package `tools/profiler`) |
 | the crate's `performance` bench, its contract tests and the replay suite | the six distribution tests (kept in `crates/ryo/distribution`, decision 7) |
@@ -40,12 +40,12 @@ it; the one caller outside the package is the tools package `tools/profiler`, wh
 | `Edge` | the private value every command takes: start and current roots, store directory, skipped directories, the render, machine workers. |
 | render | a private adapter (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked once from `--format`. |
 | progress line | the terminal progress bar on stderr: `ProgressLine::Drawn(layer)` or `ProgressLine::Silent`. |
-| remedy | the next step an error prints: `Next::Fix(RemedyText)`, `Next::Run(RemedyText)` or `Next::Report`. |
+| remedy | the next step an error prints: `Next::Fix(RemedyText)`, or `Next::Report`. |
 | the 45 frozen answers | `src/resources/query/run/command_test/frozen/00.txt` to `44.txt` and `index.txt`: build 139's `query run` output, the byte gate. |
 | replay suite | the 40 integration tests in `tests/replay/` and `tests/fixtures/replay/spans.rs` that lint through the SDK (decision 5). |
 | the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in `ryo`, a `ryo_profile` adapter in the tools package's `ryo-profile`. |
 | the command line | `CommandLine`: the arguments `run` parses, the program's name first; `ryo`'s `main` hands `std::env::args_os()`. |
-| marker types | the eight private `Cli*` types that fill the environment traits of the services `query run` composes, each generic over the kit `I` (and the cross-file's per-rule budget `B`). |
+| marker types | the nine private `Cli*` types that fill the environment traits of the services `query run` composes, each generic over the kit `I` (and the cross-file's per-rule budget `B`). |
 | progress slot | `ProgressSlot`: the run's one progress line, made by `run`, drawn by the progress layer and taken down by the render. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | main | release 0.2.0, commit f4ae3bd802. |
@@ -87,10 +87,10 @@ pub struct CommandLine(pub Vec<std::ffi::OsString>);
 ### 5.2 Ports (what the crate needs or implements)
 
 ```rust
-// None: the command line declares no port. It implements, privately: ryo_lint::RefusalPort (CliRefusal<I>, over its
-// ValidateUseCaseImpl<I>) and the environment traits SyntaxEnv (CliSyntax<I>), CheckEnv (CliCheck<I>), LowerEnv
+// None: the command line declares no port. It implements, privately: ryo_lint::RefusalPort (CliRefusal<V>, over V: ValidateUseCase;
+// production supplies ValidateUseCaseImpl<I>) and the environment traits SyntaxEnv (CliSyntax<I>), CheckEnv (CliCheck<I>), LowerEnv
 // (CliLower<I>), LoadEnv (CliLoad<I>), BindEnv (CliBind<I>), ScanEnv (CliScan<I>), CrossFileEnv (CliCrossFile<I, B>)
-// and LintEnv (CliLint<I, B>): one marker each, generic over the kit `I` of `run<I>`; `B` is the per-rule budget
+// PrepareScreensEnv (CliScreens<I>) and LintEnv (CliLint<I, B, D, G>): one marker each, generic over the kit `I` of `run<I>`; `B` is the per-rule budget
 // lint's `resident_memory` answers (an `impl RuleBudget`, so the marker names it by a parameter).
 ```
 
@@ -124,7 +124,7 @@ pub(crate) struct Edge {
     pub here: ryo_language::RootPath,
     /// Where the store lives beneath the root.
     pub store: ryo_cache::CacheDirectory,
-    /// Directories the walk never enters: the linked languages' and the store's.
+    /// Directories the walk never enters: the linked languages’ ordered exclusions; the off store adds none.
     pub skipped: ryo_corpus::SkippedDirectories,
     /// The render the line's format picked, holding the run's progress slot; every command prints through it.
     pub render: Box<dyn Render>,
@@ -136,7 +136,7 @@ pub(crate) struct Edge {
 pub(crate) enum Outcome {
     /// The command did what was asked (exit 0).
     Success,
-    /// The command ran and found a problem, such as a refused query (exit 1).
+    /// The command ran and found a problem, such as blank input (exit 1).
     Failure,
     /// The command could not run (exit 2).
     Error,
@@ -149,8 +149,6 @@ pub(crate) struct ExitStatus(pub u8);
 pub(crate) enum Next {
     /// What to fix, in the user's input.
     Fix(RemedyText),
-    /// The command to run next.
-    Run(RemedyText),
     /// A bug in `ryo`: where to report it.
     Report,
 }
@@ -172,29 +170,21 @@ pub(crate) enum ProgressLine<L> {
     Silent,
 }
 
-/// What `--dry-run` asks, named in place of a bare bool.
-pub(crate) enum DryRun {
-    /// Print what would be written; write nothing.
-    Planned,
-    /// Write it.
-    Performed,
-}
-
 /// How a command prints; one adapter per format (terminal, JSON, Markdown, quiet), picked once at composition so no
 /// other code matches on the format.
 pub(crate) trait Render: Send + Sync {
     /// Prints one answer as the format prints it: its text, its JSON (`Encoded::json`) or nothing; fails only when the
     /// output cannot be written.
     fn answer(&self, answer: &dyn Encoded) -> std::io::Result<()>;
-    /// The stream a command writes into (the pager and styles for the terminal).
-    fn writer(&self) -> Box<dyn std::io::Write + Send>;
+    /// Run the body, close its stream and return the pager wait result to the command.
+    fn write_with(&self, body: Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>) -> std::io::Result<()>;
     /// Whether the progress line is drawn, and the slot it is drawn into (`ProgressShown::Silent` for the quiet
     /// render).
     fn progress_shown(&self) -> ProgressShown;
     /// How an answer reaches stdout: `Document::Whole` for JSON, which `written` holds until the run ends well and
     /// `RowsSchema` writes as one document; `Document::Lines` for the others.
     fn document(&self) -> Document;
-    /// Takes the progress line down, so an answer, an error or a planned change starts on a clean line.
+    /// Takes the progress line down, so an answer, an error starts on a clean line.
     fn settle(&self);
 }
 
@@ -222,10 +212,11 @@ pub(crate) fn render(format: Format, slot: ProgressSlot) -> Box<dyn Render>;
 |---|---|---|
 | REQ-CLI-1 | Each run MUST build one use case per command, call it once and print its answer once; nothing in the crate runs per file. | test `query_run_crosses_lint_once` |
 | REQ-CLI-2 | `query run` MUST hand lint the request and print the finished `RunReport` lint answers; the crate MUST NOT shape the table. | tests `succeeds` (command and schemas) |
+| REQ-CLI-8 | Compose the shared-scan service of upgrades.md section 4. Bind once per call and language; each worker borrows the frozen set. | fastapi six-shard bindings 412; ten-worker prep target 0.351 CPU-s |
 | REQ-CLI-3 | The program MUST NOT depend on the SDK; the SDK is a dev-dependency used by the replay suite only. | test `query_run_names_no_sdk_type`; `cargo tree` (section 5 of the brief) |
-| REQ-CLI-4 | Every error MUST print its next step (`Fix`, `Run` or `Report`), and the exit code MUST follow the outcome (0 success, 1 failure, 2 error). | tests `next_run_succeeds_as_the_command_to_run`, `a_refused_query_is_fixed_in_the_query_text`, `success_succeeds_with_exit_code_zero`, `outcomes_succeed_with_distinct_exit_codes` |
-| REQ-CLI-5 | `query run` MUST print the 45 recorded answers byte for byte, its failures in lint's `RunError` wording (frozen 06, 08, 36-38 "the run holds N bytes and the budget is 100000, in the rules 1"; 30-32 the refusal's own text, no `rule` prefix for one query; 39-44 "corpus: .."). | test `the_executor_answers_as_the_old_engine_does` over the 45 frozen answers |
-| REQ-CLI-6 | A rule lint could not run MUST be worded through `CliRefusal`: every validate refusal is a spanned rule (`LintError::Rule`) and only a text validate accepts stays `Unrunnable`, as build 139's edge words it. | test `the_refusal_port_spans_every_validate_refusal` |
+| REQ-CLI-4 | Every error MUST print its next step (`Fix` or `Report`), and the exit code MUST follow the outcome (0 success, 1 failure, 2 error). | tests `a_refused_query_is_fixed_in_the_query_text`, `success_succeeds_with_exit_code_zero`, `outcomes_succeed_with_distinct_exit_codes` |
+| REQ-CLI-5 | Each recorded(steady(result)) MUST match its frozen bytes. Check unnormalized stdout, stderr, remedy and exit separately. | test `the_executor_answers_as_the_old_engine_does` over the 45 frozen answers |
+| REQ-CLI-6 | Lowering MissingParameter and UnknownKind MUST return MissingParameter and Unrunnable directly. For any other lowering refusal lint asks CliRefusal once. Successful validation preserves the original reason; a typed refusal produces Rule. | test `the_refusal_port_spans_every_validate_refusal` |
 | REQ-CLI-7 | A `--json` answer MUST be one whole JSON document, written only when the run ends well; the other formats write row by row. | tests `written_leaves_nothing_when_the_body_stops`, `json_succeeds_as_the_json_format`, the 19 `--json` frozen answers |
 
 ## 7. Behaviour
@@ -243,13 +234,19 @@ Feature: one command line, one call
   Scenario: the answers stay the same
     Given the 45 recorded queries of build 139
     When query run answers each
-    Then every printed answer equals its frozen file byte for byte
+    Then recorded(steady(result)) equals its frozen file byte for byte
+    And process output contains actual byte counts and no harness tags
 
   Scenario: a rule validate refuses is worded as a spanned rule
     Given CliRefusal over a validate that answers Refused, Uncompilable or UnknownKind for a text
     When lint asks the refusal port for that text
     Then the port answers Refusal::Spanned with the refusal
     And lint answers LintError::Rule for the rule
+
+  Scenario: early lowering refusal
+    Given a lowering MissingParameter or UnknownKind
+    When lint admits the rule
+    Then MissingParameter or Unrunnable respectively is returned without calling CliRefusal
 
   Scenario: a rule validate accepts stays unrunnable
     Given CliRefusal over a validate that answers a report for a text
@@ -260,12 +257,13 @@ Feature: one command line, one call
   Scenario: a blank query text
     Given an empty --text
     When query run checks its arguments
-    Then nothing is built
+    Then progress installation and language linking have succeeded before the blank-text refusal
+    And the pool and rows use case are never constructed
     And the remedy names the --text flag
 
   Scenario: one scheduler per process
     Given a recording SchedulerPort handed to the composition
-    When the composition builds the lint ports
+    When the test invokes the budget factory and drops RowsPorts, retaining the constructed lint ports
     Then the scheduler is held four times (strong count 4)
     And the four holders are the test, LintPorts.scheduler, lint's spread and the cross-file spread
 
@@ -274,14 +272,20 @@ Feature: query validate
   Scenario: a valid query
     Given a query that checks and judges
     When `ryo query validate` runs
-    Then it prints the relations, operators and steps
+    Then text prints ok, relations: <names>, operators: <names> on three newline-terminated lines
+    And names are comma-space joined; JSON contains only relations and operators arrays
     And it exits with status 0
 
   Scenario: an invalid query
-    Given a query validate refuses
+    Given nonblank input that the validate service refuses
     When `ryo query validate` runs
     Then it prints the refusal and its remedy
-    And it exits with status 1
+    And it exits with status 2
+
+  Scenario: blank validate argument
+    Given whitespace-only text and successful startup
+    When query validate parses the standalone query
+    Then it prints the --text remedy and exits with status 1
 
 Feature: measuring adapters, not flags
 
@@ -313,7 +317,8 @@ Feature: measuring adapters, not flags
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
-| G1 instructions in `ryo_cli` | measured beside the new tree (`PRICE_BY_CRATE=1`) | +0.2% or less on fastapi, dagster, hono, ripgrep |
+| G1 instructions in `ryo_cli` | measured beside the new tree (`PRICE_BY_CRATE=1`) | +0.2% when non-std share is at least 1% on fastapi, dagster, hono, ripgrep and root; smaller shares count in TOTAL |
+| FrozenScan (upgrades.md 4.4) | fastapi six-shard bindings 2,472; ten-worker prep 1.637 CPU-s | 412 bindings; 0.351 CPU-s; ten-worker wall, CPU and heap improve beyond NF on eight benches |
 | G1 program total | TOTAL line of the same run | +0.2% or less |
 | G3 allocator calls | `price-malloc-calls.py` | +0.5% or less |
 | start-up wall and CPU (P4, owned) | re-measured in the same window, medians of three passes | no worse than build 139 x (1 + noise floor) |
@@ -323,7 +328,7 @@ Feature: measuring adapters, not flags
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
 | `resources::run` | `RootPath`, `WorkerCount`, `CommandLine`, `I: ryo_measure::instruments::interface::Instruments` | `src/main.rs` (`InstrumentsOff::new()`, `args_os()`); outside the package, the tools package `tools/profiler` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
-| `query run` composition | `pool(edge, kit)`: `WorkersToStartUseCaseImpl::new(edge.machine, kit)`, one `Arc<dyn SchedulerPort>` = `rayon(workers, kit)`; `build(edge, languages, memory, pool, kit) -> Box<dyn RowsUseCase>`: the language port `linked(languages, kit)`, one `Stores`, `LintPorts<CliLint<I, B>>` (`kept_run: off()`, `session_report: off()`, `refusal: CliRefusal(validate)`, `spread`, the cross-file budget `resident_memory(sysinfo(memory))`), `RowsUseCaseImpl` (sheet 5r) | `query run`'s `command.rs` |
+| `query run` composition | `pool(edge, kit)`: `WorkersToStartUseCaseImpl::new(edge.machine, kit)`, one `Arc<dyn SchedulerPort>` = `rayon(workers, kit)`; `build(edge, languages, memory, pool, kit) -> Box<dyn RowsUseCase>`: the language port `linked(languages, kit)`, one `Stores`, `LintPorts<CliLint<I, B, D, G>>` (`kept_run: off()`, `session_report: off()`, `refusal: CliRefusal(validate)`, `spread`, the cross-file budget `resident_memory(sysinfo(memory), bytes)`), `RowsUseCaseImpl` (sheet 5r) | `query run`'s `command.rs` |
 | `query validate` composition | `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>`, the same `validate(port, kit)` `CliRefusal` holds | `query validate`'s `command.rs` |
 
 | Never builds or reaches for itself | Handed in instead |
@@ -334,12 +339,12 @@ Feature: measuring adapters, not flags
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| F8 `static QUIET: AtomicBool` | `layer` and `planned` take the render; `Silent` for quiet or a non-terminal stderr |
-| F9 `Format` matched at five sites | one private `Render` picked by `render(Format)` at composition |
+| F8 `static QUIET: AtomicBool` | `layer` takes the render; `Silent` for quiet or a non-terminal stderr |
+| F9 `Format` matched at five sites | one private `Render` picked by `render(format, slot)` at composition |
 | F10 `--timings` (`Timings`, `TimingsGuard`, the `phase-diagnostic` feature) | nothing in `ryo`; the tools package's `ryo-profile` passes a `ryo_profile` adapter (`tree` -> `--tool clock`, `chrome` -> `--tool trace`, `phases` -> `--tool run_counters`) |
 | F17 nine per-language cargo features | all nine languages always linked; a per-registry build is its own binary |
 | the `profile` feature and `--profile` flag | the tools package's `ryo-profile` binary (owner D5), outside this package |
-| `PAGER` read by `output/pager.rs` | kept as build 139 reads it: the user's own choice of pager program, read at the edge; it picks no Ryo behaviour (decision 10) |
+| pager selection | Inject less -FRX on terminal stdout, direct output otherwise (decision 10). |
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -355,24 +360,25 @@ Places with deliberately no point: one cell rendered (per cell).
 | 2 | Where `query run`'s table is shaped | lint's `rows` takes `RunRequest { root, queries, limit }` and answers the finished `RunReport`; this crate prints | Settled | one place shapes the table; both edges only print |
 | 3 | Keep the surface the cli spec writes, or cut it with a new spec version | keep the surface the cli spec writes; superseded by decision 9 | Accepted | the spec is shared by three command lines; decision 9 gives Ryo its own version |
 | 4 | One language list or three | one list: `connections()` builds `ryo_language::Languages`, skips read from each connection's walk engine, one test-support `linked()` | Accepted | three lists of one thing, two of them public for tests |
-| 5 | Where the replay suite lives | it stays in the command line, restated only where it names `linked_sdk`; no later move | Made | no spec change and no move; the cost is a dev-dependency on the SDK |
+| 5 | Where the replay suite lives | it stays in the command line, restated against the SDK listing and its explicit stores; no later move | Made | no spec change and no move; the cost is a dev-dependency on the SDK |
 | 6 | `ryo_lint::LintError` exhaustive or not | `LintError` is exhaustive, as lint lists it; `remedy.rs` names all 16 variants with no wildcard arm, so a new variant does not compile until it has a next step | Made | structure: the listing has no `#[non_exhaustive]` (inbound/lint api.txt), and build 139's remedy refuses a wildcard (`#![deny(clippy::wildcard_enum_match_arm)]`, remedy.rs:6); ledger L58 |
 | 7 | The distribution proof at build 139 | its six tests stay in `crates/ryo/distribution` until release work | Accepted | they prove what the smoke test does not; no runtime cost |
 | 8 | The three cargo smoke tests | release-only, in main's `tests/smoke.rs` (`test = false`) | Accepted | the cli spec places them so |
-| 9 | The `idiomatic.arch/cli` version the listing needs | a new version 0.14.0 whose templates write this listing's shapes (`ProgressLine`, `ExitStatus`, `DryRun`, `RemedyText`, typed `Edge`, every item but `resources::{command, run}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone | Accepted | the owner's general rules (no Option, no bare types, only use cases public) fail under 0.13.0; Tastemaker's and Asymptote's command lines keep 0.13.0 |
-| 10 | The `PAGER` the pager reads | kept as build 139 reads it (`output/pager.rs`): the user's own pager program, read at the edge once per paged answer | Made | a reading of the code: 2a207464c pager.rs:20, :54; it picks no algorithm of Ryo's, only which program shows the text |
-| 11 | How the compositions name the services' environments | eight private markers, each generic over the kit `I` of `run<I>`; the cross-file's and lint's also over `B`, the per-rule budget `resident_memory` answers as an `impl RuleBudget`; `build` answers `Box<dyn RowsUseCase>`, crossed once per run | Made | structure: a marker with no `I` cannot write `type Instruments = I`; the budget is project decision 5 (Accepted) |
-| 12 | Where the progress line lives | a `ProgressSlot` `run` makes and settles after the command, handed to the render (`render(format, slot)`) and drawn by the layer `install` puts over it; no `static PROGRESS` | Made | structure: a dependency handed in for a process static; the same line, the same settle points (before each answer, error or planned change, and when the command ends) |
+| 9 | The `idiomatic.arch/cli` version the listing needs | a new version 0.14.0 whose templates write this listing's shapes (`ProgressLine`, `ExitStatus`, `RemedyText`, typed `Edge`, four production items and two fixture factories public, helpers `pub(crate)`), locked by Ryo's `tastemaker.lock` alone | Accepted | the owner's general rules (no Option, no bare types, only use cases public) fail under 0.13.0; Tastemaker's and Asymptote's command lines keep 0.13.0 |
+| 10 | Pager selection | The terminal adapter receives less -FRX through construction; a missing executable falls back to stdout. Propagate other spawn and wait errors. | Made | structure: M3.28 and the owner’s no-environment-read rule; pager.rs:49-73 |
+| 11 | How the compositions name the services' environments | nine private markers, each generic over the kit `I` of `run<I>`; the cross-file's and lint's also over `B`, the per-rule budget `resident_memory` answers as an `impl RuleBudget`; `build` answers `Box<dyn RowsUseCase>`, crossed once per run | Made | structure: a marker with no `I` cannot write `type Instruments = I`; the budget is project decision 5 (Accepted) |
+| 12 | Where the progress line lives | a `ProgressSlot` `run` makes and settles after the command, handed to the render (`render(format, slot)`) and drawn by the layer `install` puts over it; no `static PROGRESS` | Made | structure: a dependency handed in for a process static; the same line, the same settle points (before each answer, error, and when the command ends) |
 | 13 | How JSON reaches stdout | `Render::answer(&dyn Encoded)` writes `Encoded::json` for JSON, and `Render::document()` answers `Whole` for JSON, which `written` and `RowsSchema` read | Made | structure: build 139's `print` (output.rs:268-270), `written` (output.rs:159-180) and `rows` (output/schemas.rs:147) read the same thing from `Format` |
 | 14 | Where `ryo-profile` lives (owner D5) | not in this package: `cargo install idiomatic-sh-ryo` builds and installs `ryo` only and compiles no profiling tool crate; the tools package `tools/profiler` calls `resources::run(here, machine, CommandLine(rest), adapter)` | Accepted | owner decision D5: "5. agreed shouldbnt be part of ryo"; the place is ledger L77 |
 | 15 | What `query run` hands lint to keep between calls (owner D4) | the one keep-nothing adapter `kept_run::factory::off()`: `query run` is one call per process; lint asks it on every call and never branches on it | Accepted | owner decision D4: "4. you should do what is best for ryo's perf profile and tm will figure it out after" / "we've worked hard to avoid ... many paths and just hve a single one" |
-| 16 | Which validate answers word a rule lint could not run | `CliRefusal` answers `Spanned` for `Refused` and `Uncompilable` (the refusal) and for `UnknownKind` (the `RefusedQuery` of `CheckError::Invalid` at its origin, or over the whole root text when unlocated); `Unspanned` only for a text validate accepts | Made | a reading of the code: build 139's edge words every validate refusal as `Rule` (sdk lint/session/entry.rs:200-203; validate/schemas.rs:229-260); ledger L87 |
-| 17 | How `query run`'s failure is printed | `RunSchemaError::Failed(ryo_lint::RunError)`, made by `RunError::from_lint(error, plurality)`, `Several` when more than one `--text` | Made | structure: build 139's SDK mapping (query/run/schemas.rs:39-69) moved to lint (ledger L54); the texts are lint's |
+| 16 | Refusals after lowering | Apply REQ-CLI-6. Preserve typed Refused. For Uncompilable and UnknownKind retain named or traced attribution only; plain root and absent origin use whole-root Invalid. | Made | reading of the code: sdk lint/session/entry.rs:181-203 and validate/schemas.rs:229-268 |
+| 17 | How `query run`'s failure is printed | Forward the RunError returned by rows. At printing use `map_err(\|error\| error.to_string())` | Made | structure: build 139's SDK mapping (query/run/schemas.rs:39-69) moved to lint (ledger L54); the texts are lint's |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| whether `RowsUseCase::rows`'s table matches the 45 frozen answers byte for byte | builder of inbound/lint, integrator | not run until the crates compile together (lint sheet section 11) |
+| whether `RowsUseCase::rows`'s table matches the 45 frozen recorded(steady(result)) snapshots byte for byte | builder of inbound/lint, integrator | not run until the crates compile together (lint sheet section 11) |
 | whether `ryo_store::Stores` implements what `LintPorts` needs at run time | builder of outbound/store | the composition type-checks in this crate's `fit.rs` against the stubs; the table spike proves the bodies |
 | whether Tastemaker passes on the new tree (`edges-apart`, cli 0.14.0, allowlist) | integrator | `tm check` runs at integration (brief section 5) |
+| Frozen scan on TypeScript, Rust and cross-file rules | integrator | Ten-worker cells must hold build 139; prototype cross-file evidence covers only the vec driver. Layered dictionaries and shared constant tables are outside section 4. |

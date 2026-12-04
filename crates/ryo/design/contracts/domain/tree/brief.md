@@ -550,8 +550,8 @@ RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-fe
 cargo public-api -p idiomatic-sh-ryo-tree --features fixtures -sss > /tmp/ryo_tree.api \
   && python3 $C/checks/listing-diff.py ryo_tree /tmp/ryo_tree.api
 # B5: every tests.tsv test name is in the crate.
-tree=crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 cargo test -p idiomatic-sh-ryo-tree --features fixtures --tests -- --list > /tmp/tree-discovery
+tree=crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 # Enumerate named records only inside the table consumed by the discovered succeeds test.
 cases="$tree/src/tree_read/service_test.rs"
 grep -Eq 'tree_read::.*::succeeds: test$' /tmp/tree-discovery || echo "MISSING tree_read case runner"

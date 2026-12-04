@@ -54,7 +54,11 @@ as `cargo public-api` prints a unit struct) is written as a unit struct, so any 
 with no body stays opaque (a private marker field).
 OPAQUE 4 Dec: constant initializers use the listed byte and literal constructors, which build their own private markers.
 FIXTURES 4 Dec: an impl outside fixtures naming a fixture source is gated with its source.
-RELATIONS 4 Dec: transcribe strum counts, iterators and the listed AsRef target."""
+RELATIONS 4 Dec: transcribe strum counts, iterators and the listed AsRef target.
+FIXTURES 4 Dec (M2.113): contract::name constructs the Written variant during const evaluation.
+RECEIVERS 4 Dec (M3.46): a typed self parameter keeps its receiver position.
+WITNESSES 4 Dec: closures witness FnMut and concrete layer types omit opaque capture bounds (M3.28).
+PROBES 4 Dec: the Python, TypeScript and Rust fit targets invoke their own fixture macros."""
 import os, re, sys, shutil, collections
 from sheet_lines import line_value
 
@@ -612,7 +616,7 @@ def params_code(params):
     k = 0
     for p in params:
         p = p.strip()
-        if p in ("self", "mut self") or re.fullmatch(r"&('\w+ )?(mut )?self", p): out.append(p); continue
+        if re.match(r"^(?:mut )?self\s*:(?!:)", p) or p in ("self", "mut self") or re.fullmatch(r"&('\w+ )?(mut )?self", p): out.append(p); continue
         if p == "..": out.append("..")   # unstated parameters: the compiler refuses them
         else: out.append(f"_a{k}: {p}"); k += 1
     return ", ".join(out)
@@ -642,13 +646,18 @@ def standin_value(c, ret, mod):
     if not m:
         # an `impl Trait` inside another type, e.g. ProgressLine<impl Layer<S>>
         # an `impl Trait` of another crate inside a type: that crate's own stand-in type
-        concrete = re.sub(r"impl tracing_subscriber::Layer<[^>]*>", "tracing_subscriber::layer::Identity", ret)
+        concrete = re.sub(r"impl tracing_subscriber::Layer<[^>]*>(?:\s*\+\s*use<[^>]*>)?", "tracing_subscriber::layer::Identity", ret)
         if concrete != ret and "impl " not in concrete:
             c.stand_in_fn.add(tuple(mod))
             return f"stand_in::<{concrete}>()"
         return "todo!()"
     bounds = [b.strip() for b in split_top(m.group(1), "+")]
     for b in bounds:
+        call = re.match(r"^(?:(?:core|std)::ops::)?FnMut\(", b)
+        if call:
+            start = call.end() - 1
+            args = split_top(b[start + 1:balanced(b, start) - 1])
+            return "|" + ", ".join(f"_: {arg}" for arg in args) + "| todo!()"
         it = re.match(r"^(?:core::iter::|std::iter::)?Iterator<Item\s*=\s*(.*)>$", b)
         if it: return f"core::iter::empty::<{it.group(1)}>()"
         it = re.match(r"^IntoIterator<Item\s*=\s*(.*)>$", b)
@@ -936,7 +945,10 @@ def build(crates):
             c.modcode[tuple(im.mod)].append(rewrite(c, code))
         for mod, item in c.free:
             if isinstance(item, Method):
-                c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body_for(c, item.ret, mod)}"))
+                body = body_for(c, item.ret, mod)
+                if c.lib == "ryo_language" and mod == ["contract"] and item.const and item.name == "name":
+                    body = "{ ryo_language::contract::ExpectedText::Written(_a0) }"
+                c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body}"))
             else: c.modcode[tuple(mod)].append(rewrite(c, item))
         for mod, name, ty, pr in c.consts:
             c.modcode[tuple(mod)].append(rewrite(c, f"{vis(pr)}const {name}: {ty} = {synth(c, ty)};"))
@@ -1040,7 +1052,12 @@ def write_fit(c, cdir, body):
     the probe functions are never called, so the header allows their dead code"""
     head = [f"//! {c.pkg}: {c.folder}/fit.rs, the crate's compile probes against its stub (never run); throwaway.",
             "#![allow(dead_code)]"]
-    if c.folder == "languages": head.append(f"extern crate {c.lib} as lang;")
+    if c.folder == "languages":
+        head.append(f"extern crate {c.lib} as lang;")
+        fixtures = {"ryo_python": "python_fixture_probes!();", "ryo_typescript": "project_fixture_probe!(npm);",
+                    "ryo_rust": "project_fixture_probe!(project);"}
+        if c.lib in fixtures:
+            body += "\n" + fixtures[c.lib] + "\n"
     os.makedirs(os.path.join(cdir, "tests"), exist_ok=True)
     open(os.path.join(cdir, "tests", "fit.rs"), "w").write("\n".join(head) + "\n" + body)
 
@@ -1077,7 +1094,7 @@ fn kit() -> Kit {
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 type Cmp = ryo_operators::compare::service::CompareService<Kit>;
 type Kn = ryo_operators::kernels::service::KernelsService<Cmp, Kit>;
-type Prep = ryo_operators::prepare::service::PrepareService<Kit>;
+type Prep = ryo_operators::prepare::service::PrepareService<Kn, Kit>;
 type RunS = ryo_operators::run::service::RunService<Kn, ryo_operators::stops::service::StopsService<Kit>, Kit>;
 struct SynEnv;
 impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Instruments = Kit; }
@@ -1085,6 +1102,8 @@ type Syn = ryo_ryoql::syntax::service::SyntaxService<SynEnv>;
 struct LwEnv;
 impl ryo_plan::lower::service::LowerEnv for LwEnv {
     type Compare = Cmp;
+    type Description = ryo_relations::DescriptionService;
+    type Terms = ryo_relations::TermsService;
     type Catalog = ryo_relations::CatalogService;
     type Operators = Ops;
     type Passes = ryo_plan::passes::service::PassesService<Kit>;
@@ -1094,6 +1113,7 @@ impl ryo_plan::lower::service::LowerEnv for LwEnv {
 type Lw = ryo_plan::lower::service::LowerService<LwEnv>;
 struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
+    type Terms = ryo_relations::TermsService;
     type Parse = ryo_ryoql::parse::service::ParseService<Syn, Kit>;
     type Lower = Lw;
     type Prepare = Prep;
@@ -1107,14 +1127,24 @@ struct CkEnv;
 impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Operators = Ops; type Instruments = Kit; }
 type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
 /// RECHECK-SHARED 29 Nov (N52): the store takes its column pool and the kit through `new`
-type Pool = ryo_store::domain::column_pool::service::ColumnPoolService;
+type Pool = ryo_store::ColumnPoolService;
 type Stores = ryo_store::Stores<Pool, Kit>;
 type Store = ryo_store::Store<Pool, Kit>;
 type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
-type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Cmp, Kit>;
+pub struct PrepareEnv;
+impl ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv for PrepareEnv {
+    type Price = ryo_screen::domain::price::service::PriceService<Kit>;
+    type Compare = Cmp;
+    type Catalog = ryo_relations::CatalogService;
+    type Description = ryo_relations::DescriptionService;
+    type Instruments = Kit;
+}
+type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<PrepareEnv>;
 struct ScanEnv;
 impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Stores = Stores;
+    type Terms = ryo_relations::TermsService;
+    type Catalog = ryo_relations::CatalogService;
     type ScreeningPass = ryo_execute::domain::screening_pass::service::ScreeningPassService<Screen, Kit>;
     type Run = RunS;
     type Bind = Bd;
@@ -1136,6 +1166,8 @@ impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for 
 type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
 struct LintEnv;
 impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
+    type DiskCorpus = ryo_corpus::outbound::corpus::fixtures::fake::CorpusFake;
+    type GivenCorpus = Self::DiskCorpus;
     type Scan = Ex;
     type Receive = Rv;
     type CrossFile = Cf;
@@ -1155,23 +1187,23 @@ fn shared<T: Send + Sync>() {}
 fn instruments<T: ryo_measure::instruments::interface::Instruments>() {}
 fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
 fn lower_service() -> Lw {
-    Lw::new(Cmp::new(kit()), <ryo_relations::CatalogService as Default>::default(), Ops::new(kit()),
+    Lw::new(Cmp::new(kit()), Default::default(), Default::default(), Default::default(), Ops::new(kit()),
             ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())
 }
 fn kernels() -> Kn { Kn::new(Cmp::new(kit()), kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
-        scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, workers: ryo_scheduler::WorkerCount) -> (Ex, Cf) {
+        scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, closed_workers: ryo_scheduler::WorkerCount) -> (Ex, Cf) {
     let stores = Stores::new(Pool::new(), kit());
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
                        RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
-                       Bd::new(lower_service(), Prep::new(kit()), kit()),
-                       Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), kit()),
-                       ryo_tree::LocateService::new(kit()), kit());
+                       Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), kit()),
+                       Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), Default::default(), Default::default(), kit()),
+                       ryo_tree::LocateService::new(kit()), Default::default(), Default::default(), kit());
     let cross_file = Cf::new(languages, stores, RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()),
                              ryo_tree::LocateService::new(kit()),
-                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, workers, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
+                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, closed_workers, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1179,27 +1211,31 @@ fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
 fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanWorkers as _;
     let shared = ex.share(inputs);
-    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(&shared, share, ryo_execute::JobRules(&[]));
+    let scratch: ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>> = ex.open(&shared, share, ryo_execute::JobRules(&[]));
     scratch.close();
 }
-fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
-            answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_cross_file::Handover<Store>) {
+fn per_file(ex: &Ex, rv: &Rv, files: Vec<ryo_execute::ScanFile<'_>>, scratch: &mut ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>>,
+            answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_cross_file::Handover<Store>, record: fn(ryo_execute::ScanCounters), report: fn(ryo_execute::ScanError)) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
-    let mut sink = handover.file();
-    let _counters = ex.scan(file, scratch, answers, &mut sink);
-    rv.receive(sink, &*scratch);
+    for file in files {
+        let mut sink = handover.file();
+        let result = ex.scan(file, scratch, answers, &mut sink);
+        record(result.counters);
+        if let Err(error) = result.status { report(error); }
+    }
+    rv.receive(handover);
 }
-fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_file::Handovers<Store>) {
+fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_file::Handovers<Store>, closed: &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) {
     use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase as _;
-    let _answers = cf.cross_file(run, handovers);
+    let _answers = cf.cross_file(run, handovers, closed);
 }
 #[test]
 fn the_composition_type_checks() {
     let _wire: fn(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
-    let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
-    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>) = cross;
+    let _per_file: fn(&Ex, &Rv, Vec<ryo_execute::ScanFile<'_>>, &mut ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>, fn(ryo_execute::ScanCounters), fn(ryo_execute::ScanError)) = per_file;
+    let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>, &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) = cross;
     lint::<Lint>();
     load::<Ld>();
     lower::<Lw>();
@@ -1215,16 +1251,21 @@ fn the_composition_type_checks() {
     instruments::<ryo_measure::instruments::service::InstrumentsOff>();
     instruments::<ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments>();
     validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<Kit>>();
-    let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
+    fn load_groups(service: Ld, groups: &[ryo_programs::LoadRequest<'_>]) -> Vec<ryo_programs::LoadedRules> {
+        use ryo_lint::LoadPort as _;
+        let port = ryo_lint::outbound::load::factory::programs(service);
+        port.load(ryo_lint::LoadGroups { groups })
+    }
+    let _load_port = load_groups;
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
     let _new = Lint::new;
     let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::memory(kit()));
     let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
-        -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given, kit())) };
+        { ryo_corpus::outbound::corpus::factory::memory(files, given, kit()) };
     let _wired: (Ld, Lw) = (
-        Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(kit()), kit()), lower_service(), Prep::new(kit()), kit()),
+        Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(kit()), kit()), lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), Default::default(), kit()),
         lower_service());
 }
 """

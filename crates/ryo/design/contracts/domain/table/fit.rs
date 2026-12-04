@@ -198,16 +198,16 @@ impl TableFill for ProbeWriter {
 }
 
 /// Translate source paths and spellings in the destination world (frontier.rs:320,370-391).
-struct Handover<'s> {
+struct TransferMapper<'s> {
     paths: &'s [String],
     source_words: &'s [String],
-    files: HashMap<String, CellWord>,
-    words: HashMap<String, CellWord>,
+    files: &'s mut HashMap<String, CellWord>,
+    words: &'s mut HashMap<String, CellWord>,
     source_absent: CellWord,
     destination_absent: Option<CellWord>,
 }
 
-impl CarryNumbers for Handover<'_> {
+impl CarryNumbers for TransferMapper<'_> {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
         let path = usize::try_from(u64::from(file))
             .ok()
@@ -543,11 +543,11 @@ fn transfer<S: Tables>(
 /// Finding 6: source absent, missing destination absent and unknown spelling are distinct (frontier.rs:370-389).
 fn handoff_errors() {
     let absent = CellWord::from(17);
-    let mut mapper = Handover {
+    let mut mapper = TransferMapper {
         paths: &[],
         source_words: &[],
-        files: HashMap::new(),
-        words: HashMap::new(),
+        files: &mut HashMap::new(),
+        words: &mut HashMap::new(),
         source_absent: absent,
         destination_absent: None,
     };
@@ -591,4 +591,51 @@ impl StoreFactory for ProbeStores {
     fn worker(&self, share: WorkerShare) -> Self::Store {
         self.inner.worker(share)
     }
+}
+
+/// The sink keeps transfer numbering between packs (frontier.rs:274-281,320-391).
+#[derive(Default)]
+struct TransferSink {
+    files: HashMap<String, CellWord>,
+    words: HashMap<String, CellWord>,
+}
+
+impl TransferSink {
+    /// Lend a mapper over this source and the sink’s destination numbering for one pack.
+    fn numbers<'a>(
+        &'a mut self,
+        paths: &'a [String],
+        words: &'a [String],
+        absent: CellWord,
+        destination_absent: Option<CellWord>,
+    ) -> impl CarryNumbers + 'a {
+        TransferMapper {
+            paths,
+            source_words: words,
+            files: &mut self.files,
+            words: &mut self.words,
+            source_absent: absent,
+            destination_absent,
+        }
+    }
+}
+
+/// W12: pack through a lent mapper, then access the same sink after the mapper expires (frontier.rs:320-391).
+fn pack_with_lent_mapper<S: Tables>(
+    store: &mut S,
+    table: &S::Table,
+    home: CellWord,
+    retained: &[ColumnNumber],
+    sink: &mut TransferSink,
+    paths: &[String],
+    words: &[String],
+    absent: CellWord,
+) -> Result<S::Packed, TableError> {
+    let packed = {
+        let mut mapper = sink.numbers(paths, words, absent, Some(absent));
+        store.pack(table, home, retained, &mut mapper)?
+    };
+    let index = usize::try_from(u64::from(home)).map_err(|_| TableError::UnboundFile { file: home })?;
+    assert!(sink.files.contains_key(&paths[index]));
+    Ok(packed)
 }

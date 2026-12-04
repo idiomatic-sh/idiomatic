@@ -361,7 +361,8 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
    | spike C2 finding: `Shape` shared | tables/shape/value.rs | one `Arc`, `Clone` a reference count, `Send + Sync`, `prepare` keeps a clone (decision 8; REQ-TABLE-07; sheet.md section 7) |
 
    Mechanisms it must not change (mechanisms.md): M1 (packed answer rows), M3 and M4 (`pack` is `World::carry`, handed
-   the file, the retained ordinals and `CarryNumbers`; `renumber` is `CarriedBlock::receive`, no `lend`), M5
+   the file, retained ordinals and the mapper lent by FileHandover::numbers;
+   `renumber` is `CarriedBlock::receive`, no `lend`), M5
    (populations,
    of the step's shape), M6 REMOVED (no `column_into`: the keyed antijoin uses each_key for sorted unique left keys),
    M13 (a filled

@@ -20,9 +20,9 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | File | What it gives you |
 |---|---|
 | C/application/execute/spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| C/application/execute/api.txt | the exact public interface (132 public lines: 85 USE CASES, 30 PORTS, 17 FACTORIES) |
-| C/application/execute/moves.tsv | every file or range to move, from where, and how it changes (124 rows) |
-| C/application/execute/tests.tsv | every test that must pass (185 rows) |
+| C/application/execute/api.txt | the exact public interface (172 public lines: 111 USE CASES, 38 PORTS, 21 FACTORIES, 2 fixtures) |
+| C/application/execute/moves.tsv | every file or range to move, from where, and how it changes (126 rows) |
+| C/application/execute/tests.tsv | every test that must pass (190 rows) |
 | C/application/execute/sheet.md | the evidence: sections 5b-5e (the calls, what `open` and `scan` take and hand up, the ports and failures), 5j (injection), 5r (no method hands out the store), 5t (files), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), and the reconcile, row 13 seam and profiling sections at the end |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2 and 4; they are part of this build, not later. |
@@ -35,7 +35,8 @@ executor (check_session.rs, 790 lines, 17 parameters); execute keeps only "run o
    the
 crate that owns it. inbound/lint calls it: `share` once per call, `open` once per worker, `scan` once per file version,
 `close` once per worker. Everything long-lived comes in once through `ScanUseCaseImpl::new`: the screening pass, the
-operators' run, the store factory, programs' binder, screen's preparer, tree's locate and the `I: Instruments` adapter.
+operators' run, the store factory, programs' binder, screen's preparer, tree's locate, relation terms and the `I:
+Instruments` adapter.
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
@@ -52,25 +53,26 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean; release build | B1, B5, B6 | Builder (in the worktree, against the stubs) |
-| S2 | interface | the built listing equals api.txt (132 public lines) | B2 | Builder |
+| S2 | interface | the built listing equals api.txt (172 public lines) | B2 | Builder |
 | S3 | tests | every test that reaches no stub passes, none ignored; each stub failure listed as STUB-GAP in build-notes.md; no MISSING line; the full run passes | B3, B4; I2, I3 | Builder; Integrator (bead .26) for the full run |
 | S4 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical findings on all twelve workloads | `short-check.sh` | Integrator, gate (after the layer joins) |
-| S6 | instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_execute::` no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:87) | I5, after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
-| S7 | program total instructions (G1) | total Ir no more than +0.2% on the same five (gate-nocopy.md:87) | the same traces | Integrator, gate |
-| S8 | allocator calls (G3) | no workload above build 139's count +0.5% (gate-nocopy.md:89) | `price-malloc-calls.py` over the same traces (gate-nocopy.md:207) | Integrator, gate |
-| S9 | peak memory (G2) | heap high water of the nine benches of `window-nine.sh` at build 139 or better beyond each bench's noise floor, median of three passes (gate-nocopy.md:88) | `window-nine.sh`, quiet window | gate |
-| S10 | test-only symbols (G4) | 0 symbols matching `Crossings`, `CountingStore`, `dhat` in tm, vec, vec_ts, vec_rust (gate-nocopy.md:90) | `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} \| grep -cE 'Crossings\|CountingStore\|dhat'` prints 0 (gate-nocopy.md:217) | Integrator, gate |
-| S11 | dagster total CPU, one worker | `median(new) <= median(b139) x (1 + NF)`; b139 18.167 CPU-s, NF 0.75% (gate-outcome.md:299) | window-nine | gate |
-| S12 | fastapi total CPU, one worker | as S11; b139 1.990 CPU-s, NF 1.67% (gate-outcome.md:320) | window-nine | gate |
-| S13 | ten-worker wall | as S11; dagster 4,385.3 ms NF 1.15% (:300); Django 1,898.9 ms NF 1.90% (:307); pandas 2,141.9 ms NF 2.58% (:314); fastapi 807.1 ms NF 3.95% (:321) | window-nine | gate |
-| S14 | start-up (row 6, held) | as S11; dagster 299.1 ms NF 2.21% (:304); Django 298.0 ms NF 2.69% (:311); fastapi 298.5 ms NF 6.51% (:325) | startup-nine | gate |
-| S15 | dagster peak, one worker (rows 7, 18 held) | as S11; b139 419.3 MiB, NF 0.00% (gate-outcome.md:301) | heap observer high water | gate |
+| S6 | instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_execute::` no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md G1) | I5, after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
+| S7 | program total instructions (G1) | total Ir no more than +0.2% on the same five (gate-nocopy.md G1) | the same traces | Integrator, gate |
+| S8 | allocator calls (G3) | no workload above build 139's count +0.5% (gate-nocopy.md G3) | `price-malloc-calls.py` over the same traces (gate-nocopy.md G3) | Integrator, gate |
+| S9 | peak memory (G2) | heap high water of the nine benches of `window-nine.sh` at build 139 or better beyond each bench's noise floor, median of three passes (gate-nocopy.md G2) | `window-nine.sh`, quiet window | gate |
+| S10 | test-only symbols (G4) | 0 symbols matching `Crossings`, `CountingStore`, `dhat` in tm, vec, vec_ts, vec_rust (gate-nocopy.md G4) | `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} \| grep -cE 'Crossings\|CountingStore\|dhat'` prints 0 (gate-nocopy.md G4) | Integrator, gate |
+| S11 | dagster total CPU, one worker | `median(new) <= median(b139) x (1 + NF)`; b139 18.167 CPU-s, NF 0.75% (gate-outcome.md §8.4, corresponding workload and cell) | window-nine | gate |
+| S12 | fastapi total CPU, one worker | as S11; b139 1.990 CPU-s, NF 1.67% (gate-outcome.md §8.4, corresponding workload and cell) | window-nine | gate |
+| S13 | ten-worker wall | as S11; dagster 4,385.3 ms NF 1.15%; Django 1,898.9 ms NF 1.90%; pandas 2,141.9 ms NF 2.58%; fastapi 807.1 ms NF 3.95% | window-nine | gate |
+| S14 | start-up (row 6, held) | as S11; dagster 299.1 ms NF 2.21%; Django 298.0 ms NF 2.69%; fastapi 298.5 ms NF 6.51% | startup-nine | gate |
+| S15 | dagster peak, one worker (rows 7, 18 held) | as S11; b139 419.3 MiB, NF 0.00% (gate-outcome.md §8.4, corresponding workload and cell) | heap observer high water | gate |
 | S16 | row 18 bar (spec decision 5) | peak no more than 1,510.0 MiB; retained answer bytes at the end of the run (P25) no more than 58,324,039 | I9 | Integrator (after benchmarks, bead .25, joined) |
-| S17 | per-step landing gate | `execute.scan` and its eleven `execute.scan.*` points, the `execute.rule.*` points, `execute.carry.gather`, and the injected `ScreeningPass::pass` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | the G1 traces with `InstrumentsOff` | Integrator |
+| S17 | per-step landing gate | `execute.scan` and its `execute.scan.*` points, the `execute.rule.*` points, `execute.carry.gather`, and the injected `ScreeningPass::pass` seam: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | the G1 traces with `InstrumentsOff` | Integrator |
 | S18 | expected improvement: no column copies | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go; not timed (gate-outcome.md:608) | G1 on dagster and G3 | Integrator, gate |
-| S19 | row 6, three-driver join | none of its own: execute admits nothing, so it adds no admission cost; one admission is a later perf iteration (mechanisms.md M48; gate-outcome.md:605); its cells held at build 139 within the floor | window-nine | gate |
-| S20 | row 13, frozen prepared set | not this crate's item (gate-outcome.md:603 names programs, symbols, screen, operators, lint, scheduler; a language is bound once per worker, on its first file, decision 2, M8); ten-worker wall cells held at the floor | window-nine | gate |
+| D2 | named relations after screening | Preserve dagster Ruff suppression through noqa-ranges (2.651 to 0.680 s) and results of the Tastemaker rules that read the Rust named relation | gate-outcome.md, named-relation cells | gate |
+| S19 | one lowering per load | fastapi lowering/admission 544,088,380 Ir; target zero SharedSteps::append from 282,041, record split remainder; expansion::lets 594,731 to 272,001; Python start-up and single-worker CPU beyond the noise floor | upgrades.md §2.4 | gate |
+| S20 | frozen set | fastapi: 412 requirement bindings at one and six shards, prep 0.351 CPU-s at ten; requirement programs equal at one and ten. Six-shard instructions match one shard within G1 spread. Eight ten-worker wall, CPU and heap cells must beat their noise floors. Python ten-worker walls: fastapi 0.276 s, Django 0.842 s, pandas 1.090 s, dagster 1.668 s. Preserve the 7.3% Tastemaker gain. | upgrades.md §4.4 | gate |
 | S21 | bar-cell rule | no cell worse than build 139 beyond that cell's measured noise floor; build 139 re-measured in the same window, medians of three passes, the floor from the build 139 noise-floor table; an expected improvement that does not show is OWED (gate-outcome.md "The rule") | every cell | gate |
 | S22 | counters and events kept (checklist G2, N31, N32) | the `ryo::node_counters` event keeps its target and its fields `runs`, `nodes` (lint sums `step_runs`, `nodes_made`: the nodes made for the first time in the worker during each file); `distinct_pairs` is build 139's `exact_inputs[0]`; `productive` and `empty` count screen-answered rules too; the `CHECK_SESSION live` keys keep their names and meaning (item 7) | lint's output | Integrator (after lint joins) |
 
@@ -83,7 +85,8 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    idiomatic-sh-ryo-plan, idiomatic-sh-ryo-programs, idiomatic-sh-ryo-screen, idiomatic-sh-ryo-language,
    idiomatic-sh-ryo-corpus, idiomatic-sh-ryo-measure, rustc-hash (`plan` for the cut's `Crossing`; `StepCount` is
    operators'; `tree` only for the reused `FileTree` and `Locate`, the one locate code) [dev-dependencies]
-   idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
+   idiomatic-sh-ryo-screen and idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features
+   ["fixtures"]
    (`RecordingInstruments`, `reports_every_point`); dhat = "=0.3.3" (the allocation tests' counter, build 139's); divan
    [features] fixtures = [] only (test-only; gates `scan/fixtures`) [[bench]] name = "performance", harness = false
    Nothing else: no store, project, scheduler, cache, ryoql, cpu-time, rayon, serde, core, execution_domain, matching,
@@ -111,7 +114,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
        │           ├── interface.rs    # ScanUseCase, ScanWorkers
        │           ├── use_case.rs     # ScanUseCaseImpl<E>, ScanEnv (form B, beside the struct)
        │           ├── use_case_test.rs # plus use_case_test/<group>.rs and use_case_test/<group>/test.rs per group of item 5
-       │           ├── types.rs        # ProjectTables, CrossFileSink, HostTables, ScanInputs, ScanLanguage, EnabledRule(s),
+       │           ├── types.rs        # ProjectTables, CrossFileSink, HostTables, ScanInputs, ScanTarget, ScanLanguage, EnabledRule(s),
        │           │                   # FileLanguage, ProjectNotes, ManifestRole, RequestPlace, ScanFile, SyntaxGate,
        │           │                   # RowKeeping, CarriedBlock, CarriedInput, CutFrontier, FileLend, ScanCounters,
        │           │                   # RuleCount, OpenCounters
@@ -154,14 +157,14 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
            ├── completeness/           # partial reads that matter: interface.rs, service.rs, service_test.rs,
            │                           # relation_read.rs, relation_read/{value.rs, value_test.rs}
            ├── file_relations.rs       # mod lines
-           └── file_relations/         # one frame per file: interface.rs, service.rs, service_test.rs
+           └── file_relations/         # shared and restricted frames: interface.rs, service.rs, service_test.rs
    ```
 
    Each private concept: `<concept>.rs` (mod lines), `interface.rs` (one `pub(crate)` trait named for the directory),
    `service.rs` (its `<Dir>Service`, the build 139 code moved as it is). `ScreeningPass` alone is `pub` (a PORT).
 
-2. MOVE THE CODE (moves.tsv, 124 rows)
-   Counts by kind: 70 rewritten + 28 left-behind + 12 path-only + 8 restored-133 + 6 signature = 124. Revisions: X =
+2. MOVE THE CODE (moves.tsv, 126 rows)
+   Counts by kind: 72 rewritten + 28 left-behind + 12 path-only + 8 restored-133 + 6 signature = 126. Revisions: X =
    2a207464c:crates/ryo/crates/executor/src (build 139), E = f0219b3b3:crates/ryo/crates/engine/src (133), V =
    2a207464c:crates/ryo/crates/values/src, D = 2a207464c:crates/ryo/crates/execution_domain/src. Destinations are
    under src/ unless shown. "new" rows (source `-`) are files this crate creates.
@@ -171,26 +174,25 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | Cargo.toml, LICENSE | X/../Cargo.toml rewritten; X/../LICENSE path-only | the manifest of item 1; the licence as is |
    | lib.rs, inbound.rs, inbound/use_cases.rs, inbound/use_cases/scan.rs | X/lib.rs:1-26 rewritten; three new | module files only; no use case re-exported at the root |
    | inbound/use_cases/scan/interface.rs | E/inbound/use_cases/scan/interface.rs:1-39 restored-133; X/check_session.rs:864-882 signature | name `ScanUseCase` and `Send + Sync` kept; `visit`'s 17 parameters become `scan(file, scratch, findings, cross_file)` per file, `ScanWorkers::{share, open}` per call and per worker |
-   | inbound/use_cases/scan/use_case.rs | E/.../scan/use_case.rs restored-133; X/check_session.rs:883-906, 909-949, 1009-1094, 1321-1645, 1646-1653 rewritten | `ScanUseCaseImpl<E: ScanEnv>` with `new` of seven collaborators; the shard set-up becomes `open` (the job's rules kept from `JobRules`, build 139's `needed`; the host buffers from `FileBuffers::open(&stores, share)`, one seeded `Dictionary`, a clone of the injected `Locate`, host tables from `ScanInputs.hosted`); the per-shard buffers become scratch fields; the per-file body is `scan`, which makes the file's demand once per rule selection (`EnabledRules.selection`, build 139's `demands`, :1048-1053), and on the worker's first file of a language binds it over the job's rules through `E::Bind`, prepares its screens through `E::PrepareScreens` and opens its own `FileBuffers` (decisions 2, 22, 23, 24); the tally becomes the returned `ScanCounters` (`step_runs`, `nodes_made` read from `FileBuffers::counts`); `thread_cpu` (X/bench_support.rs) is left behind: build 139's clock keys are `InstrumentsRunCountersAdapter`' readings at this crate's points |
+   | inbound/use_cases/scan/use_case.rs | check_session.rs and upgrades.md §§2, 4 | Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. Open seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables. |
    | inbound/use_cases/scan/errors.rs | E/.../scan/errors.rs:1-45 restored-133; X/check_session.rs:1637-1645 rewritten | `ScanError::{NotDelivered, Walk(WalkError), ProjectTables(FileRefusal)}`, no `String` |
    | inbound/use_cases/scan/types.rs | X/check_session.rs:146-176 rewritten; E/domain/findings/types.rs:172-183 restored-133; X/check_session/project.rs:159-182 signature; X/check_session.rs:1526, 1563 signature; one new | `Clock` (26 fields) becomes `ScanCounters` (six `RuleCount`s, `step_runs`, `nodes_made`, `distinct_pairs`, `literal_positions`, `visit_projects`); the slice shape becomes `ProjectTables::file_tables`; `world.insert_empty` becomes `CrossFileSink::frontier(.., CutFrontier::Empty)`; `shared.contribute` becomes `CrossFileSink::rows(file, CarriedBlock, packed)` per distinct block, packed here first (`Tables::pack`, M3), then `frontier(.., CutFrontier::Rows)` per cut rule (decision 15); the rest of the types are new on api.txt |
    | inbound/use_cases/scan/fixtures.rs, fixtures/fake.rs, fixtures/contract.rs | three new | a recording `CrossFileSink`, fixed `ProjectTables`, recording `HostTables`; the contract cases their implementers run |
    | inbound/use_cases/scan/acceptance.feature, acceptance.rs, use_case_test.rs | E/.../scan/ three files restored-133 | the eleven scenarios tests.tsv names; the runner over `ScanUseCaseImpl::<TestEnv>`; `growth` and `runs` restated |
    | domain.rs, domain/scanning.rs, scanning/interface.rs | three new | crate-internal `Scanning { reads, answer, publish }` |
-   | domain/scanning/service.rs | X/finish/session.rs:285-301, 473-572; X/finish/answer.rs:59-100, 199-231, 261-267 rewritten; one new | `keep_finding` (`RowKeeping::OnePerKey`); `proven_empty`, `publish_table`, `publish_locations` become `Scanning::publish` (rows by `gather` and one `TableWrite::column` per place column); answer shape prepared once per worker; `Row::locate` through `ryo_tree::Locate`; `ScanningService` and the private `PlanInputs`, `Resources`, `ScreenFile` impls for `FileInputs` |
+   | domain/scanning/service.rs | finish/session.rs and finish/answer.rs | Type and validate every admitted candidate before deduplication. EveryRow retains duplicates; OnePerKey keeps the lexicographically first typed payload. Prepare per emit at first publication and locate with the injected worker locator. |
    | domain/scanning/types.rs | X/check_session/refusal.rs:77-100 path-only; V/domain/stored_facts/types.rs:6-8 path-only; V/.../types.rs:44 rewritten; X/finish/answer/report.rs rewritten; D/domain/coverage/types.rs signature; D/domain/trust/types.rs signature | `ProviderFault` and `PartialCause` verbatim; `ReadInPart` becomes `PartialRead`; `Reported` becomes `RuleAnswer::{Rows, Empty, Refused, SyntaxRejected}` and `RuleOutcome`; `BindingRefusal`; coverage and trust words crate-private |
    | domain/scanning/constants.rs | one new | the `OutcomeName` constants of `execute.rule.evaluate`; build 139's unknown texts (D/domain/coverage/constants.rs) and `unknown_message` go to inbound/lint |
-   | domain/scanning/errors.rs | X/check_session/refusal.rs:1-6, 71-72 rewritten; X/check_session.rs:1605-1610 rewritten | `Refusal` becomes `FileRefusal` (eight variants: `OverBudget`, `IncompleteFill`, `Operator`, `Provider`, `Relation`, `Unbound`, `Project`, `Table`); "not a complete answer" becomes `FileRefusal::IncompleteFill` |
-   | domain/scanning/scan_scratch.rs, value.rs, value_test.rs | X/check_session.rs:844-856 rewritten; E/domain/scratch/types.rs:41 restored-133; the request's host tables (new); two new | `ReaderState`, `HeldFile` become `ScanScratch<'p, S>` (made by `open`, not `Send`; `close`, `symbols`, `open_counters`); it keeps each request's host tables and lends them to `PlanInputs::hosted` |
-   | domain/scanning/file_answers.rs, value.rs, value_test.rs | X/check_session/report_slots.rs:67 rewritten; two new | one answer per (rule, file): `FileAnswers<S> { rules }` with `clear`; the slots are lint's |
-   | domain/scanning/file_inputs.rs, value.rs, value_test.rs | X/reader_run/packet.rs:1-156, 158-225 rewritten; finish/fact_view.rs:1-175 rewritten (claimed with store); packet.rs:596-689 path-only; fact_view.rs:176-214 path-only; one new | the file's fill behind `&self`, one slot per relation: up front, between the screens, what build 139 fills up front (every demanded relation when `FactSource::fills_are_complete` answers `Incomplete`; else the screen's `asked_first`, the relations the language never answers and the node tables, check_session.rs:1209-1219), the rest on first read; the `Copy` in-place reader; one `ryo_table::WordMap` per file (packet.rs:104-120) opened with `FileBuffers::write_filled(&prepared, rows, &map)`: the store translates; the four fill tests and two cell-namespace tests |
+   | domain/scanning/errors.rs | refusal.rs | Preserve all ten FileRefusal variants, including Answer, Fill and Provider with language. |
+   | domain/scanning/scan_scratch/value.rs | check_session.rs | Open seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables. |
+   | domain/scanning/file_inputs/value.rs | reader_run/packet.rs | FileInputs implements PlanInputs and ScreenFile. FileResources owns the mutable run dictionary. The driver lends it to fill. Open write_filled(&prepared, rows), lend filler and file dictionary, then build the slot word map and call filled(filler, &map). |
    | domain/scanning/file_columns.rs, value.rs | X/reader_run/packet.rs:241-595, X/reader.rs:1-32, 42-60, X/host_columns.rs:1-11, 17-37 rewritten | the file's columns; `ReaderFacts`; `supplies`; host rows filled from the corpus's `FileVersion` and `ScanInputs.paths`, never a disk read |
    | domain/scanning/service_test.rs | X/check_session/refusal_test.rs, X/finish/answer.rs:342-356, X/finish/session.rs:627-671, D/domain/trust/service_test.rs path-only | the five provider-fault tests, the closed-span test, the two row-keeping tests, the trust rows |
-   | domain/screening_pass/ interface.rs, service.rs | new interface; X/check_session.rs:1095-1178, 1184-1320 rewritten | `ScreeningPass` (pub, a PORT), handed the lend as `FileLend` (decision 17): contents screen, the up-front fill (decision 25), checks screen (a rule reading a relation the fill recorded as partial is not certified, :1301), publish of `Answered` (M15) |
+   | domain/screening_pass/ interface.rs, service.rs | new interface; X/check_session.rs:1095-1178, 1184-1320 rewritten | `ScreeningPass` (pub, a PORT), handed the lend as `FileLend` (decision 17): contents screen, the up-front fill (decision 25), checks screen (any up-front partial prevents certification on the file, :1301), publish of `Answered` (M15) |
    | domain/carrying/ interface.rs, service.rs | new interface; X/finish/session.rs:573-626, X/check_session/frontier.rs:10-185, X/finish/session/certificate.rs rewritten | `gather`; `ColumnDemand`, `column_demand`, `contribute`: one packed block per distinct crossing (`CrossFileSink::rows`), each cut rule's inputs as `CrossFileSink::frontier`; a file proved empty becomes `CutFrontier::Empty` (decision 15) |
    | domain/crossing_origins/ interface.rs, service.rs | new interface; X/finish/session/contribution.rs:1-320, 321-414, X/finish/session/demand.rs:408-540 rewritten | the carry's projections, made at the worker's first file of a language from plan's `Cut` facts and numbered by the moved `Registry::identify` into `CrossingOutput` (decision 27); the per-file half of the carry; origin rows read from plan's `Crossing.bound`, each `NodeDemand::{Children, Below, Above}` extent passed through `Catalog::effective_extent` first (finish.rs:595-601) |
-   | domain/completeness/ interface.rs, service.rs; relation_read.rs, value.rs, value_test.rs | new interface; X/finish/session.rs:302-397, X/check_session/completeness.rs, D/domain/coverage/service.rs:1-66 (`partial_of`), D/domain/trust/service.rs rewritten; D/domain/trust/types/relation_read.rs, value.rs, value_test.rs path-only | partial reads that matter to a rule (`PartialRead`); `describe` once per rule per worker, kept in the scratch; `RelationRead` crate-private |
-   | domain/file_relations/ interface.rs, service.rs | new interface; X/finish/session.rs:398-472, X/check_session/named.rs:61-119, X/check_session/refusal.rs:102-140, X/finish/host.rs rewritten | one frame per file serves every rule (perf row 22); named relation tables in the worker's store; `Extent::fault`; the request's host tables numbered into the worker's store |
+   | domain/completeness/service.rs | completeness.rs:1-15,63-86; finish/session.rs:302-397 | Read the admission descriptor. Apply restrict_uncertain before publication. |
+   | domain/file_relations/service.rs | named.rs:58-119; host.rs | Build per-file host facts from ScanFile.read; validate named cells against the producing language. |
    | tests/allocations.rs, tests/crossings.rs, tests/screen_file.rs | three new | NOCOPY 6n; `dhat::Alloc` as `#[global_allocator]` |
    | domain/scanning/answer_words.rs, answer_words/value.rs | X/finish/answer.rs:1-58, 268-340, X/finish/session.rs:523-544 rewritten; one new | `Value`, `Words` (public as `AnswerWords`, carried beside each `RuleAnswer::Rows`; `new` per run), `Layout`, `Words::{symbol, path}`, `typed`, and `publish_table` as the public `AnswerTable::publish`, the one publish of an answer table that `scan` and project's cross-file run call once per answer (store decision 9; decisions 20, 30); answer.rs:101-105 is the store's `AnswerRows`, 107-198 and 232-260 lint's decoding |
 
@@ -201,12 +203,11 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | E/.../scan/fixtures.rs | gone: built over 133's `EnginePort`, `FoundRows`, pattern port; replaced by scan/fixtures/fake.rs |
    | X/check_session.rs:1-42, 46-55 | the executor's module tree and re-exports; replaced by lib.rs |
    | X/check_session.rs:70-71, 86, 134-143 | application/screen (`Requirements`, `Program::requirements`) |
-   | X/check_session.rs:548 | domain/programs (`Bindings`, `FactMask`, `bind`: `Bind::bind`, at the worker's first file of the language) |
+   | X/check_session.rs:548 | programs supplies Bind under share |
    | X/check_session.rs:180-230 | inbound/lint (per-file selection), outbound/corpus (permission) |
    | X/check_session.rs:246-249, 264-283, 299-312, 360-531 | `Schedule`: programs, lint (284-298 is project's `locate_closed`) |
    | X/check_session.rs:532-547; :857-863 | inbound/lint (answer slots; `worker`, `Slots`) |
-   | X/check_session.rs:907-908 | application/screen `PrepareScreensUseCase::prepare_screens`, called by `scan` at the worker's first file of the language |
-   | X/check_session.rs:950 | domain/programs' `Bind::bind` and screen's `prepare_screens`, called by `scan` at the worker's first file of the language over the job's rules |
+   | X/check_session.rs:907-908,950 | Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. |
    | X/check_session.rs:992-995 | gone: `carried_symbols`, no translation between dictionaries (symbols decision 3) |
    | X/check_session.rs:996-1008 | the per-path-group read (`versions`): lint groups, corpus reads |
    | X/check_session/worker.rs (four ranges); jobs.rs; file_programs.rs | inbound/lint, outbound/scheduler (`SchedulerPort::run`), application/project; `PoolBudget::for_workers` to the store's constructor |
@@ -228,22 +229,85 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    domain/programs; check_session.rs:706-839, host_columns.rs:12-16 (std::fs) to outbound/corpus (FileVersion carries
    bytes and permission).
 
-3. MATCH THE INTERFACE (api.txt, 132 lines)
+3. MATCH THE INTERFACE (api.txt, 172 lines)
    The built crate's generated listing must equal the three sections of api.txt with the tags removed
    (derive-generated impls are omitted; `[derives: ..]` lines become `#[derive(..)]`).
 
    | Group | Lines | Items |
    |---|---|---|
-   | USE CASES | 85 | `ScanUseCase::scan`; its handle `ScanWorkers { Store, Shared<'p>, share, open(.., JobRules) }`; `ScanInputs`, `ScanLanguage`, `EnabledRule`, `EnabledRules { selection, rules }`, `SelectionNumber`, `JobRules`, `FileLanguage::{Claimed(ryo_language::LanguageNumber), Unclaimed}`, `ProjectNotes::{Wanted, Unwanted}`, `ManifestRole::{Manifest, NotManifest}`, `RequestPlace`, `ScanFile`; `ScanScratch::{close, symbols, open_counters}`, `OpenCounters`; `RuleAnswer::{Empty, Refused, Rows { rows, words, partial }, SyntaxRejected}`, `AnswerWords` (`read`, `new`), `AnswerTable` (`publish`), `AnswerEmit`, `AdmittedFiles::{Every, Listed}`, `NodeOrigin::{File, InCell}`, `AnswerPlace`, `AnswerWordsRead::{text, path}`, `AnswerWord::{Known, Unknown}`, `AnswerText`, `ScanCounters.files_lent`, `FileAnswers` (`clear`), `RuleOutcome`, `SyntaxGate::{AcceptedOnly, AnySyntax}`, `RowKeeping::{EveryRow, OnePerKey}`, `RuleCount`, `ScanCounters`; `ProviderFault` (4 variants); `FileRefusal::{OverBudget, IncompleteFill, Operator, Provider, Relation, Unbound, Project, Table}`, `BindingRefusal`, `ProjectRefusal`; `ScanError::{NotDelivered, Walk, ProjectTables}` |
-   | PORTS | 30 | `ScreeningPass::pass`, `ScreenedFile`, `FileLend::{Lent, NotLent}`; `ProjectTables::file_tables`; `CrossFileSink: CarryNumbers` with `{rows, frontier, notes, manifest}`, `CarriedBlock`, `CarriedInput::{Block, Empty}`, `CutFrontier::{Rows, Empty, SyntaxRejected, Refused}`; `HostTables::{shapes, fill}`; `PartialRead` and `PartialRelation::{Catalog, Named}` (both `Clone`), `PartialCause` |
-   | FACTORIES (not a contract) | 17 | the two `impl`s for `ScanUseCaseImpl<E>`, its `Store` and `Shared` types; `ScanEnv` with `Stores`, `Run`, `Bind`, `PrepareScreens`, `Locate`, `Instruments`, `ScreeningPass`; `ScanUseCaseImpl::new` (seven collaborators); `ScreeningPassService<Sc, I>`, its `new(Sc, I)` and its `ScreeningPass` impl |
+   | USE CASES | see listing | ScanWorkers, ScanUseCase, results, qualified bindings and shared restriction |
+   | PORTS | see listing | ScreeningPass, ProjectTables, CrossFileSink and HostTables |
+   | FACTORIES | see listing | ScanEnv, ScanUseCaseImpl and ScreeningPassService |
+   | fixtures | see listing | project_tables_contract and cross_file_sink_contract |
 
-   What binds (decision 2): on the worker's first file of a language, `scan` binds through `E::Bind`
-   (`BindLanguage::Claimed(linked)`), or for the unclaimed set (`BindLanguage::Unclaimed`), over the job's rules
-   (`BindRequest.rules` = the `JobRules` `open` kept; build 139's `needed`, decision 23),
-   interning into the worker's dictionary, prepares that language's screens, renders each refused rule's sentence into
-   a `BindingRefusal`, and reads the worker's `BoundPrograms` (`reads`, `input`, `emit`, `crossings`, `plan`) wherever
-   the sheet says `Programs::reads`/`input`/`emit`/`crossings`/`plan`; `open` binds nothing. Must NOT be public (NO
+**Call preparation.** Lint supplies ScanLoad pairs, canonical bindings and ScanInputs.targets.
+A BindingPlace resolves to the load,
+rule, slice, actual HostSource pairs and BindingLayout. Assign a distinct BaseAlias to each distinct supplied table
+or layout part in that load. Map the place to its per-load BindingNumber and pass WorkerRule records to Bind.
+For each ScanTarget, partition only its BindingPlaces by load. Include a target for unclaimed files.
+Seed each group from Programs::symbols(),
+use Programs::absent_word(), reserve unknown reasons in canonical order and intern ordinary kind spellings.
+Bind, then call prepare_screens(programs, requirements, bound, admitted, target, symbols) for admitted roots.
+Freeze after both operations. Borrow BoundPrograms and Screens from FrozenScan for the call.
+
+**Worker state.** A homogeneous job keeps its qualified places. Open clones the injected locator by value,
+seeds from the frozen dictionary and takes its WorkerShare from active shards. One thread-local pool serves host
+buffers and separate evaluator buffers per active plan, including unclaimed. Keep each worker's 4096-slot tagged
+text memo and first-ask records across files. Clone prepared literal patterns on first use. Keep constants worker-local.
+Charge shared preparation counts once across shards, including requirement-cache insertion only on a miss.
+
+**File dispatch.** Fill only host sources referenced by this job. HostTables::fill validates actual cells and width,
+retaining a refusal for dependent bindings only. Select supplied tables by alias. Memoize demand for Common and
+discard Individual demand with the file. Record initial refusals before testing for work. If no runnable binding or
+project contribution remains, return without a lend. For a notes-only file, still deliver requested notes and manifest.
+Keep one visit across loads. Populate each live BindingLayout once, with the actual path, observer and notes.
+A successful in-visit layout read counts one regardless of relation count, a slice counts zero. On a layout fault
+fail the entire file. Return accumulated ScanResult.counters on either status. Lint merges them before handling status.
+
+**Driver state.** FileInputs implements PlanInputs and ScreenFile. FileResources owns the only mutable run dictionary.
+Pass both views to run. The driver lends resources.symbols() to fill. They share the numbered supplier by scoped
+interior borrow, held only during synchronous fill or render. Open write_filled(&prepared, rows), lend the filler and
+file dictionary to the provider, then finish with filled(filler, &map). Build the slot's map only for a nonempty
+symbol column. Refresh its base on identity change, intern only the new suffix and retain earlier slots' snapshots.
+Keep file and named dictionaries separate. Clear file indexes at the boundary and retain worker-bound records.
+
+**Native and rendered values.** Prefer an actual reader table for Nodes, Edges, Places and TokenLinks.
+Use the injected Catalog for effective extent and tree reading.
+Check token order before native access. Size tree writers by vocabulary width. Expose Fixed field
+words only for fixed vocabularies, otherwise rebuild File words per visit. Union screens.tree_needs(binding) with
+bound.reads(binding)?.tree by BindingNumber.
+Supply ScreenFile::find, field_words and projection_domain from this binding's actual state. Only a successfully
+prepared, demanded projection needs its domain. A step-scoped renderer borrows disjoint provider, file words and run
+words; translate Rendered by spelling and preserve NotApplicable and Unsupported(reason) in source order. Keep the
+owned CapturePath stable while capture interns; check path membership and symbol range, preserving present empty text.
+
+**Partial evaluation.** Read Programs::coverage(rule, slice) from admission. Preserve positive rows and the first
+partial of a fill. For incomplete inputs, evaluate and publish inside FileBuffers::with_restricted_frame.
+It restores the shared results in the same store. Unrestricted bindings reuse them. Propagate
+repository/file uncertainty from input nodes before publication. Withhold uncertain negative/group results; exclude
+affected right partitions before as-of ranking. A fault calls ended then request_ended, retaining bound records.
+Host current-file, executable and read-failure facts come from ScanFile.read and Stamp.executable. Filesystem.file
+is partial for a missing file, complete for a present unreadable file; filesystem.read-failure stays complete.
+Bypass contents exclusion on failed reads and cut bindings. Certify only eligible projected rows with no cut, layout
+or partials, after late unknowns. Read named schemas for survivors and keep their partials separate.
+
+**Publication.** Match buffers.table(node) after run. Materialized supplies an owned cheap handle, so publish or pack
+can borrow the same buffers mutably. Prepare each emit layout on first ordinary or certified publication. Skip null
+File/Node subjects, test other File/Node subjects against admitted files, and admit primitive subjects even for an
+empty list. Type every admitted candidate in source order, interning texts and paths before deduplication. EveryRow
+retains duplicates; OnePerKey retains the lexicographically first typed payload. Write each retained row once with
+writer.answer(values.into_boxed_slice(), place). Return the same run's AnswerWords with Rows for decoding.
+Answer preserves conversion diagnostics. Fill preserves relation and width/length errors. Provider preserves the
+producing language, actual named or catalog spelling and ProviderFault. Ordinary supplier errors remain Relation.
+
+**Frontiers.** Register only projections without demands or tree filters. Reuse a registered output only for empty
+local coverage; share base tables independently. Pack using the current home, retained columns and sink.numbers
+over the source paths, dictionary, reserved reasons and absent word. During pack read each source path with
+SourcePath::as_ref and map its spelling to the destination file number. End the borrow before rows. Send one
+frontier per binding and request, preserving Rows, Empty with partials, Refused and SyntaxRejected. Finalize the
+transfer world once at shard end.
+
+   Keep implementation-only types under NO
    LONGER PUBLIC): `CrossingOutput` (`pub(crate)`, decision 27); `ExecutePoint` (26 variants) and its
    `From<ExecutePoint> for PointName` stay `pub(crate)` in scanning/types.rs; `ScanClocks`, `ThreadSeconds`,
    `ScanEnv::{Screen, Profile}`, the six-argument `new`, `ScanScratch::{store, parts, open}`, `ScratchParts`,
@@ -256,18 +320,16 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
+   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the relation catalog, term conversion, the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
    | `ScreeningPassService::<Sc, I>::new(Sc, I)` | screen's `ScreenUseCase`, the adapter `I` (a clone of the edge's) | the same edges |
    | `ScanWorkers::share(inputs)` / `open(&shared, WorkerShare, JobRules)` | per call / per worker and job; `open` keeps the job's rules and makes the host buffers from the injected factory | inbound/lint (it computes each job's `JobRules` from the files it gave the job, and numbers each distinct selection into `EnabledRules.selection`) |
 
-   Form B: one environment trait `ScanEnv` (seven collaborators, more than three). Every collaborator is a generic
+   Form B: one environment trait `ScanEnv` (nine collaborators, more than three). Every collaborator is a generic
    parameter; `dyn` only on `&mut dyn TableFill` (per filled column), `&dyn ProjectTables`, `&dyn HostTables`, `&dyn
    FileProject` (once per call or file). Never built or reached for here: a store (made only by
    `FileBuffers::open(&stores, share)`, in `open` and at a language's first file, owned by the buffers), a store type by
-   name, a scheduler or thread, a clock, a cache, the disk (`std::fs`), another crate's service but relations' stateless
-   `TermsService`, named where called (decision 28; the five unit services take no kit and are not handed one), a
-   global, static or singleton, an `Instruments` adapter or a real tool. No method takes a store, a factory or a
-   dictionary as an argument; the dictionary and store writers are lent within one call and never kept (PATTERN.md
+   name, a scheduler, thread, clock, cache or external service. The edge supplies Catalog, Terms and Instruments.
+   Within one call, the dictionary and store writers are lent within one call and never kept (PATTERN.md
    section 7; `check-di.py` passes as written). No flags. No cargo feature but the test-only `fixtures`; no environment
    read; no mode or boolean argument that picks an algorithm; no `cfg` switch.
 
@@ -283,8 +345,8 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    part taken instead: `ScreeningPass` (through `ScanEnv`).
    Measuring: default compositions pass `InstrumentsOff`; item 6 lists the points.
 
-5. WRITE THE TESTS (tests.tsv, 185 rows)
-   Counts: 130 restated, 15 carried, 40 new = 185. Where the restated tests come from: main's boundary suite by
+5. WRITE THE TESTS (tests.tsv, 190 rows)
+   Counts: 130 restated, 15 carried, 45 new = 190. Where the restated tests come from: main's boundary suite by
    group, run through `scan`; main's execution use case (here only the empty request, `capability` and `dispatch`;
    the 48 that prove an operator's meaning are domain/operators', `edge_columns` and `errored_rule` are
    inbound/lint's, project_input and manifest application/project's, file analysis replay outbound/cache's,
@@ -294,7 +356,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    `public_open_refuses_file_outside_request` (lint enables a file's rules, so no file outside the request reaches
    `scan`) are not restated; build 139's `versions` grouping test is inbound/lint's. Carried (15): 5 provider-fault, 4
    fill, 3 answer and row-keeping, the trust rows
-   (`succeeds`), the relation-read case, and screen's `ScreenFile` contract run against `FileInputs`. New (40): 23
+   (`succeeds`), the relation-read case, and screen's `ScreenFile` contract run against `FileInputs`. New (45): 28
    seam tests, 3 NOCOPY tests, the 2 cell-namespace tests, the value tests, the contract cases, the points test, the
    two checks rows. The relation-read case goes in the domain's completeness/relation_read/value_test.rs. Fakes:
    every port has a few-line fixture (scan/fixtures/fake.rs); the contract cases are in scan/fixtures/contract.rs and
@@ -321,9 +383,9 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `compiled_rules::public_compiled_independent_rules_keep_exact_per_rule_source_declarations` | src/inbound/use_cases/scan/use_case_test/compiled_rules/test.rs | new | from f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs `compiled_rules::public_compiled_independent_rules_keep_exact_per_rule_source_declarations` (accounted by domain/programs/tests.tsv, restated there): through `scan`: independently compiled rules keep their own declarations, unused steps and order |
    | `compiled_rules::closure_runs_every_partition_and_empty_input_through_the_owner` | src/inbound/use_cases/scan/use_case_test/compiled_rules/test.rs | new | from f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs `compiled_rules::closure_runs_every_partition_and_empty_input_through_the_owner` (accounted by domain/programs/tests.tsv, restated there): through `scan`: independently compiled rules keep their own declarations, unused steps and order |
    | `compiled_rules::independent_compilation_preserves_unused_steps_and_original_frontier_order` | src/inbound/use_cases/scan/use_case_test/compiled_rules/test.rs | restated | through `scan`: independently compiled rules keep their own declarations and frontier order; unused steps are dropped by the per-query split, as build 139's lowering drops them (`reached` from the emit, lower.rs:186-196 at 2a207464c; mechanisms.md M9) |
-   | `completion::a_region_reading_a_partial_relation_is_blocked_before_it_reads` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | through `scan`: a rule reading a partial relation is blocked before it reads; an empty answer keeps its partial coverage |
-   | `completion::an_empty_publication_keeps_the_partial_coverage_of_its_reads` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | through `scan`: a rule reading a partial relation is blocked before it reads; an empty answer keeps its partial coverage |
-   | `completion::a_recognised_ordered_existence_answers_as_its_declined_twin` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | through `scan`: a rule reading a partial relation is blocked before it reads; an empty answer keeps its partial coverage |
+   | `completion::a_region_reading_a_partial_relation_is_blocked_before_it_reads` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | Positive rows survive with the relevant partial; suppress uncertain negative results. A refused supplier gives its own fault. |
+   | `completion::an_empty_publication_keeps_the_partial_coverage_of_its_reads` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | through `scan`: evaluate with private coverage; positive rows and relevant partials survive; an empty answer keeps its partial coverage |
+   | `completion::a_recognised_ordered_existence_answers_as_its_declined_twin` | src/inbound/use_cases/scan/use_case_test/completion/test.rs | restated | through `scan`: evaluate with private coverage; positive rows and relevant partials survive; an empty answer keeps its partial coverage |
    | `file_intents::delivery::diagnostic_disabled_observation_producer_runs_and_captures_only_named_frontiers` | src/inbound/use_cases/scan/use_case_test/file_intents/test.rs | restated | through `scan`: what a file is asked for (intents) and the order its answers are delivered in |
    | `file_intents::delivery::file_start_refusal_preserves_unknown_readiness_without_a_skip_proof` | src/inbound/use_cases/scan/use_case_test/file_intents/test.rs | restated | through `scan`: what a file is asked for (intents) and the order its answers are delivered in |
    | `file_intents::delivery::diagnostic_delivery_is_bound_before_admission_and_cannot_switch_after_publication` | src/inbound/use_cases/scan/use_case_test/file_intents/test.rs | restated | through `scan`: what a file is asked for (intents) and the order its answers are delivered in |
@@ -426,7 +488,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `Scenario: a relation no enabled program reads is never filled` | src/inbound/use_cases/scan/acceptance.feature | restated | fill on first use (perf row 12) |
    | `Scenario: a node whose input is empty in the file is never evaluated` | src/inbound/use_cases/scan/acceptance.feature | restated | known-empty holds through `scan` (perf rows 38, 41) |
    | `Scenario: a table is made on its first read and once, however many programs read it` | src/inbound/use_cases/scan/acceptance.feature | restated | one fill per relation per file, one shared step per file (rows 12, 20) |
-   | `Scenario: scan faults the rules reading a partial relation` | src/inbound/use_cases/scan/acceptance.feature | restated | a refused or partial relation is a fault, never empty rows |
+   | `Scenario: scan faults the rules reading a partial relation` | src/inbound/use_cases/scan/acceptance.feature | restated | positive rows survive with partials; withhold uncertain negatives and report a refused supplier separately |
    | `a_node_of_the_file_within_its_table_is_no_fault` | src/domain/scanning/service_test.rs | carried | a provider cell is checked against the file (`ProviderFault`, moved verbatim) |
    | `a_node_of_another_file_is_a_fault` | src/domain/scanning/service_test.rs | carried | a provider cell is checked against the file (`ProviderFault`, moved verbatim) |
    | `a_node_past_the_last_position_is_a_fault_and_a_diagnostic_identity_is_not` | src/domain/scanning/service_test.rs | carried | a provider cell is checked against the file (`ProviderFault`, moved verbatim) |
@@ -441,21 +503,21 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `the_rows_shape_keeps_every_row` | src/domain/scanning/service_test.rs | carried | `RowKeeping::OnePerKey` makes rows sharing a key one; `EveryRow` keeps every row |
    | `reserved_cells_are_not_file_dictionary_offsets` | src/domain/scanning/file_inputs/value_test.rs | new | from 2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs `reserved_cells_are_not_file_dictionary_offsets` (accounted by outbound/store/tests.tsv, carried there): cell namespaces: reserved cells are not dictionary offsets; a file's columns match owned cells |
    | `file_columns_match_owned_cells_in_the_executor_namespace` | src/domain/scanning/file_inputs/value_test.rs | new | from 2a207464c:crates/ryo/crates/executor/src/finish/fact_view.rs `file_columns_match_owned_cells_in_the_executor_namespace` (accounted by outbound/store/tests.tsv, carried there): cell namespaces: reserved cells are not dictionary offsets; a file's columns match owned cells |
-   | `scan_crosses_the_language_once_per_file` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a counting fixture language is asked to lend each file exactly once, whatever the screen and the steps read (perf row 24) [promise 1] |
+   | `scan_crosses_the_language_once_per_file` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | One visit for runnable bindings across loads, zero for empty or all-refused without project work; preserve the initial refusal even if a walk would fail. Notes-only project work still visits. |
    | `a_relation_is_filled_up_front_or_on_first_read_once` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | finding 3, build 139's fill (check_session.rs:1209-1243): with a fixture language whose fills are complete, the relations the screen asks first, a relation the language never answers (`Coverage::Absent`) and a node-table relation are filled before the checks screen, every other read relation on its first read and an unread one never; with fills that are not complete, every demanded relation is filled before the checks screen; in both, each relation is filled whole at most once per file, and a partial read the up-front fill records keeps the checks screen from certifying a rule that reads it |
    | `one_fill_serves_the_screen_and_the_steps_whichever_reads_first` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | sheet decision 4 (not on DECISIONS.md): screen first then step, and step first then screen, each fill a relation once [promise 3] |
-   | `a_language_is_bound_once_per_worker_on_its_first_file` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | `ScanWorkers::open` binds no language; over three files of one language and one unclaimed file, a counting `Bind` and a counting `PrepareScreensUseCase` see one bind and one preparation per language, each at that language's first file, and none for a language no file of the worker reads (decision 2, M8, M14) |
+   | `owner_prepares_each_compatible_group_once` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Give claimed and unclaimed ScanTargets different BindingPlaces. Bind and prepare only the listed places for each target and load before spread. Workers borrow that plan and screens; homogeneous jobs create distinct evaluator state. |
    | `file_answers_are_the_only_output` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a scan writes only `FileAnswers` and the `CrossFileSink` it is handed (recording fakes); nothing else is touched [promises 1, 6] |
    | `scan_allocates_nothing_per_cell` | tests/allocations.rs | new | NOCOPY 6n: allocations of `scan` equal at N = 1,000 and N = 100,000; findings equal the expected table |
-   | `scan_crossings_equal_the_cells_read` | tests/crossings.rs | new | NOCOPY 6n: `owned_cell == 0`, `fact_cell + fact_at == 3 * N`, `cell == fact_cell`, set calls equal at both N |
+   | `scan_crossings_equal_the_cells_read` | tests/crossings.rs | new | owned_cell and owned_at are zero; fact_cell + fact_at equals 3*N; cell_reads equals fact_cell. Compare set_calls for N=1000 and 100000. |
    | `screen_file_lends_filled_relations` | tests/screen_file.rs | new | NOCOPY 6n: an earlier reader survives a later fill (A5); a second `facts` fills nothing; no per-cell allocation |
    | `close_returns_the_pool_on_the_worker` | src/domain/scanning/scan_scratch/value_test.rs | new | the scratch is closed on the thread that opened it and gives the store's share back (perf row 37) [promise 4] |
-   | `open_makes_each_request_host_tables_once` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a recording `HostTables` per request sees, per worker, one `shapes` call and one `fill` per host relation, all inside `open`; a rule of a file reads its request's tables through `PlanInputs::hosted` by `EnabledRule.request`, and no `scan` fills them again (build 139's `host(binding, &mut run)` in `visit`'s set-up, check_session.rs:957) |
+   | `open_fills_only_referenced_host_tables` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Only referenced supplied tables are filled. An unused malformed table is untouched; a used malformed table refuses only dependent bindings in its request. |
    | `clear_drops_every_outcome` | src/domain/scanning/file_answers/value_test.rs | new | `FileAnswers::clear` leaves no outcome of the previous file |
-   | `project_tables_contract` | src/inbound/use_cases/scan/fixtures/contract.rs | new | the cases every `ProjectTables` implementer runs: `file_tables` writes each asked relation into its fill (`fills[n]` for `wanted[n]`, by `TableFill::take` and `column`, one column per column of the relation), its Symbol cells numbered in the lent dictionary; partials returned, not dropped; a relation not asked is not written |
+   | `project_tables_contract` | src/inbound/use_cases/scan/fixtures/contract.rs | new | Exercise actual layouts with path, observer and current notes. Two relations in one successful in-visit read count one; slice-only counts zero. Check table values and partials. |
    | `cross_file_sink_contract` | src/inbound/use_cases/scan/fixtures/contract.rs | new | the cases every `CrossFileSink` implementer runs: `rows` once per distinct `CarriedBlock` of a file, before any `frontier` that names it; `frontier` once per enabled cut rule, keyed by rule and request, with `CutFrontier::{Rows, Empty, SyntaxRejected, Refused}`; `notes(file, language, notes)` for a wanted claimed file even with no rule; `manifest` only for a wanted manifest; a file with nothing wanted calls none (decision 15) |
    | `host_tables_contract` | src/inbound/use_cases/scan/fixtures/contract.rs | new | the cases every `HostTables` implementer runs (lint): `shapes` in the load's declaration order; `fill` writes one column per shape column through `take` and `column`, Text cells numbered in the lent dictionary, a File cell by the path's place in the run, a row naming a file not in the run left out (build 139's `bind_tables`, check_session/hosted.rs:91-130) |
-   | `screen_file_contract` | src/domain/scanning/file_inputs/value_test.rs | carried | execute's `FileInputs` passes the screen's `ScreenFile` contract cases (the port's adapter) |
+   | `screen_file_contract` | src/domain/scanning/file_inputs/value_test.rs | carried | Use screen/fixtures and call screen_file_contract(&file_inputs) on the private production view. |
    | `capability::succeeds` | src/inbound/use_cases/scan/use_case_test/request/test.rs | restated | recursive producers and roots run through the injected run service; its refusal is the rule's terminal fault (`FileRefusal::Operator`) |
    | `dispatch::succeeds` | src/inbound/use_cases/scan/use_case_test/request/test.rs | restated | a file-valued rule over a hosted schema answers both declared files apart |
    | `succeeds` | src/domain/scanning/service_test.rs | carried | succeeds: its 4 succeeds case rows, unchanged |
@@ -467,26 +529,31 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | `Scenario: a join that is empty by its keys, though neither input is, runs no candidate` | src/inbound/use_cases/scan/acceptance.feature | restated | a join empty by its keys runs no candidate |
    | `Scenario: a definition asked the same key twice is evaluated once` | src/inbound/use_cases/scan/acceptance.feature | restated | a node asked twice in one file is evaluated once |
    | `Scenario: the file's own tree leaves embedded elements out` | src/inbound/use_cases/scan/acceptance.feature | restated | the file's own tree leaves its embedded elements out |
-   | `share_binds_nothing` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | `ScanWorkers::share` interns nothing and binds nothing: a counting fixture over a frozen `Programs` sees zero `intern` calls and zero `Bind::bind` calls across `share` (levers.md L7, row 13's seam: it holds now and must hold after row 13 lands) |
+   | `share_freezes_before_spread` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | share freezes one bound preparation per admitted load/target before workers open; all opens seed the same IDs. Count shared work once across shards. |
    | `execute_enters_every_point` | tests/points.rs | new | the crate's services over `RecordingInstruments` (`RecordingInstruments::new()`) run the crate's fixture work; `ryo_measure::reports_every_point` passes for every POINTS entry of the work order (every point entered, every enter left) |
    | `screening_pass_service_passes_the_screening_pass_contract` | src/domain/screening_pass/service_test.rs | new | `ScreeningPassService` over a fake `ScreenUseCase` runs `src/domain/screening_pass/fixtures/contract.rs`, the cases every `ScreeningPass` implementer runs: the contents pass before the fill and the checks pass after it (M15), each relation filled at most once, a `Skip` never run, an `Answered` rule's rows published once and never evaluated |
    | `scan_calls_the_injected_screening_pass_once_per_file` | src/inbound/use_cases/scan/use_case_test.rs | new | a recording `ScreeningPass` fixture swapped in through a test `ScanEnv`: `scan` calls `pass` once per file and runs only the rules it leaves (spec.md section 9, Done when) |
    | `a_rule_that_needs_accepted_syntax_answers_syntax_rejected` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a file whose syntax was rejected: a rule with `SyntaxGate::AcceptedOnly` answers `RuleAnswer::SyntaxRejected` and counts as skipped, a cut rule of that kind sends `CutFrontier::SyntaxRejected`, and an `AnySyntax` rule runs (build 139's `rejected_syntax`, check_session.rs:1161-1168) [promise 1] |
    | `an_unbound_rule_is_refused_in_every_file_of_its_language` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a rule whose `BoundPrograms::reads` answers a `RuleRefusal` answers `FileRefusal::Unbound` with the refusal's `Display` sentence byte for byte in each file of that language, the other rules normally (check_session.rs:1041, :1054-1056) [promise 1] |
    | `notes_and_manifest_go_up_only_when_wanted` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | `ProjectNotes::Wanted { manifest: Manifest }` on a claimed file with no rule: `notes(file, language, notes)` and `manifest` are called once; `Unwanted`: neither, and the language is asked for notes only when a rule reads a project relation in the file (check_session.rs:1075-1092, :1115-1124) [promise 1] |
-   | `equal_crossings_of_two_cut_rules_share_one_block` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | two cut rules with equal crossings in one file: one `rows` call with one `CarriedBlock`, and each rule's `frontier` names that block for its input in its cut's order (build 139's `produced` map and `world.frontiers[slot]`, frontier.rs:182; decision 15) [promise 1] |
+   | `equal_crossings_of_two_cut_rules_share_one_block` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Identical unrestricted registered projections share; restricted coverage, demanded or tree-filtered projections keep distinct blocks. Verify independent base sharing. |
    | `the_screening_pass_is_handed_the_lend` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a recording `ScreeningPass` sees `FileLend::Lent` for a claimed, read file inside the language's callback, and `FileLend::NotLent` for an unclaimed file and for a failed read (check_session.rs:1095, :1637-1639; decision 17) [promise 1] |
    | `a_named_relation_read_in_part_carries_its_reason` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a language that gives a named relation's rows in part: each rule reading it carries `PartialRead { relation: PartialRelation::Named(name), cause: the language's reason }` (build 139's `named_partials`, check_session.rs:1514-1523; decision 21) [promise 1] |
-   | `a_store_refusal_of_a_fill_refuses_the_file_s_rules` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a store fixture whose `filled` answers a `TableError`: every enabled rule of the file answers `Refused(FileRefusal::Table)`, and `IncompleteFill` when the fill is on first use (check_session.rs:1223-1229, :1605-1610) [promise 1] |
+   | `a_store_refusal_of_a_fill_refuses_the_file_s_rules` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Assert invalid column count in R and unequal column lengths in R for both named and catalog fills. Malformed provider cells report language, relation spelling and exact ProviderFault. |
    | `answer_rows_carry_the_words_they_name` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | a kept row with a Symbol and a File cell is typed and written once through `FileBuffers::write_answers` (a counting store sees one write per kept row and no second copy, table decision 13), and `RuleAnswer::Rows.words.read()` answers both cells as `AnswerWord::Known`, as build 139's `typed` numbered them into `Layout.words` (answer.rs:268-340; decision 20) [promise 1] |
-   | `a_language_binds_only_the_job_s_rules` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | finding 1, ledger L46: `open` handed `JobRules` of two of a call's three rules; a counting `Bind` sees `BindRequest.rules` equal to those two at the language's first file, and `OpenCounters.requirement_bindings` counts two (build 139's `needed`, check_session.rs:898-906, :952-958) |
-   | `a_file_demand_is_made_once_per_selection` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | finding 4, ledger L46: three files with one `SelectionNumber` and one with another; a counting `BoundPrograms::reads` fixture sees the demand made twice, once per selection, and reused for the other two files (build 139's `demands` map keyed by `jobs.common_id()`, check_session.rs:1048-1053) |
+   | `qualified_job_selects_only_its_bindings` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Only canonical referenced bindings enter share. Open selects the subset for its job by BindingPlace and distinct host/layout addresses. |
+   | `a_file_demand_is_made_once_per_selection` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Repeated Common reuses one demand; many unique Individual files leave the worker map size unchanged. |
    | `each_language_runs_over_its_own_file_buffers` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | finding 2, ledger L22, decision 22: a worker scanning files of two languages opens one `FileBuffers` per language beside its `BoundPrograms`; a node made in one language's buffers is not read by the other's, and `nodes_made` counts each language's nodes once (build 139's fresh `Exec::new(&plan)` per reader visit, check_session.rs:990) |
    | `a_walk_failure_or_no_delivery_is_a_scan_error` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | note 11: a fixture language whose visit fails answers `ScanError::Walk` with its error, and one that calls back other than once answers `ScanError::NotDelivered` (build 139's check_session.rs:1628, :1637-1645) |
-   | `a_refused_project_table_is_a_scan_error` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | note 11, note 12: a `ProjectTables` fixture refusing a file not in its inventory makes `scan` answer `ScanError::ProjectTables(FileRefusal::Project(..))` with the text "<path> is not in the project inventory" (build 139's project.rs:219, check_session.rs:1416-1420) |
-   | `an_unread_file_carries_the_read_s_cause` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | note 11: a `ScanFile` whose read is `CorpusError::Unstable` or `TooLarge` is scanned host-only and each rule's answer carries a `PartialRead` for every relation it reads but the host's own, with the cause "`<path>` changed while it was read" or "`<path>` is <size> bytes, more than the four-byte offsets of the engine can name" (build 139's check_session.rs:1246-1262; corpus errors.rs:15, :21) |
+   | `a_refused_project_table_is_a_scan_error` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | A delivered file followed by a project refusal retains files_lent, distinct_pairs and literal_positions. All enabled outcomes receive the layout fault. |
+   | `an_unread_file_carries_the_read_s_cause` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Missing and unreadable carry their original cause; filesystem.file is partial only for missing. Neither makes filesystem.read-failure partial. Preserve unstable/too-large messages. |
    | `a_certified_rule_is_published_not_evaluated` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | note 11: a rule the checks screen answers with located nodes and no partial read is published from those nodes, counted `certified`, and a counting `Run` sees no `run` for it (build 139's check_session.rs:1290-1307, :1534) |
-   | `one_publish_types_scan_and_cross_file_answers` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | decision 30 (PM ruling on R-EX-8): `AnswerTable::publish` over a fixture table, once with `AdmittedFiles::Every` and `NodeOrigin::File` (the scan's) and once with `AdmittedFiles::Listed` and `NodeOrigin::InCell` (the cross-file run's): rows of unlisted subjects are dropped, rows across files leave in the order of their values, `RowKeeping::OnePerKey` keeps one per key, and the answer words hold exactly the texts and paths the kept rows name (build 139's session.rs:523-544, answer.rs:275-329) [promise 1] |
+   | `one_publish_types_scan_and_cross_file_answers` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | One AnswerWords per run. Reject null File/Node and unlisted file-bearing subjects, admit primitive subjects even with empty list. Invalid bytes on a duplicate and missing origins preserve conversion text. Unique text on a losing candidate remains interned. Check EveryRow and lexicographic OnePerKey. |
+   | `two_loads_one_file_two_inventories` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Use overlapping inventories with distinct layouts and host values, equal ordinals in distinct declaration sets. Assert one visit, separate rows, one fill per live layout and enabled-binding order. |
+   | `restricted_frame_is_private` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Run unrestricted and partial bindings in both orders; positive rows survive with partials; with_restricted_frame restores the shared results; private empty seeds never leak. A fault discards the shared frame and memo. |
+   | `coverage_reused_across_workers_and_calls` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Count one description per admitted rule and slice across workers and repeated calls. |
+   | `skipped_emits_prepare_no_answer_layout` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Skip all bound rules and count zero ordinary and certified preparations. Repeated publications reuse each emit layout. |
+   | `native_reader_precedence` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Pass a recording Catalog through new. Verify its effective extent and tree reading govern the scan. Compare native and table answers for Nodes, Edges, Places and TokenLinks, reader table for each, with and without token order. |
 
 6. PROFILE
    Locked spec: spec.md section 9; `checks/profiling.py` reads this item.
@@ -536,7 +603,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
       and its `fixtures`: `scan_workers/share`, `scan_workers/open`, `scan_use_case/scan`, `screening_pass/pass` over
       the fake language, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
-      `execute.scan` and its eleven `execute.scan.*` points (per file): +0.2% instructions or less against build 139 on
+      `execute.scan` and its `execute.scan.*` points (per file): +0.2% instructions or less against build 139 on
          fastapi and dagster, with InstrumentsOff.
       The `execute.rule.*` points (per rule per file, the per-step class): +0.2% instructions or less against build 139
          on fastapi and dagster, with InstrumentsOff.
@@ -559,14 +626,14 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 6 three drivers joined (loss; admission half) | nothing here admits or re-shapes a request | `open` takes `Programs` already admitted; `scan` takes `EnabledRules` |
-   | 7 file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; equal crossings of one file share one packed block | `CrossFileSink::rows` per `CarriedBlock`, `CrossFileSink::frontier` per cut rule (decision 15) |
+   | 7 file-local rules leave the cross-file phase (dagster 26.13 -> 22.12 s; 1,245 -> 477 MiB) | carrying/: only what the plan's cut says crosses is sent; eligible unrestricted crossings share one packed block | `CrossFileSink::rows` per `CarriedBlock`, `CrossFileSink::frontier` per cut rule (decision 15) |
    | 8 pack lowered once per request (888 -> 586 M instructions), at risk | nothing lowers in `open` or `scan` | `scan` takes rule ordinals into one prepared set |
    | 9 keep switch and parse cache removed (19.00 -> 16.61 s; 1,748 -> 1,479 MiB) | a file's tree, words and bytes are borrowed for one `scan` | no keep flag, no cache in any signature |
    | 12 fill on first use | scanning/file_inputs: up front, between the screens, only what build 139 fills up front (decision 25); every other relation whole on the first read by a step or the screen, once per file | operators' `PlanInputs::fill`, screen's `ScreenFile`, language's `FactSource::fill` |
-   | 13 one frozen prepared set (parked), at risk | not this crate's item; a language is bound once per worker, on its first file, over the job's rules (decisions 2, 23, M8); one `FileBuffers` per worker and language (decision 22) | `ScanWorkers::{share, open}` (the seam for a later frozen set) |
+   | 13 frozen prepared set | Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. | FrozenScan |
    | 18 typed packed answers (peak 1,845 -> 1,510 MiB; answer rows 329 -> 58 MB) | answer_words: each typed row written once through `write_answers(&prepared, rows)`, each typed row written once (table decision 13, store decision 9) (M1) | `RuleAnswer::Rows { rows: S::Answers }` |
-   | 20 one shared plan per reader (64.06 -> 52.95 CPU-s) | the worker's reader plan is merged once per language, on its first file, over the job's rules (M8); `scan` runs every enabled rule of a file over its language's one `FileBuffers` | `BoundPrograms::plan` |
-   | 22 columns and indexes once per file version (-5.6 s) | file_relations/: one frame per file serves every rule | `scan` once per file version |
+   | 20 shared plan | One evaluator per worker and compatible plan | BoundPrograms::plan |
+   | 22 per-file results | Unrestricted bindings share a file frame. Each restricted binding runs inside FileBuffers::with_restricted_frame; a fault ends the frame and clears request memo. | scan |
    | 24 one provider call per file (dagster 13.18 -> 12.33 s) | `scan` lends the file once; screen, fill and every rule read that lend | `ScanFile`, the language's numbered lend |
    | 37 pools for columns and tables (-14 to -17%) | `open` makes the worker's store from the injected factory, `close` ends it on that worker | `ScanEnv::Stores: StoreFactory`, `ScanScratch::close` |
    | 38 empty-run propagation (Django 16.28 -> 14.34 s) | inside `Run::run`: a stop leaf fills its relation through `PlanInputs::fill`, the relation's one whole fill of the file (operators decision 11) | `ScanEnv::Run` |
@@ -576,16 +643,8 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | 50, 51 file versions shared; absence known from the read | `ScanFile.read` is the corpus's `FileVersion` or `CorpusError`; no disk read here | `ScanFile.read` |
    | 54 `PoolBudget::for_workers` | the store's constructor, not here | `ScanEnv::Stores` |
 
-   Rules: no lowering in `open` or `scan`; binding, merging and screen preparation once per worker and language, on its
-   first file of it, over the job's rules, never again (M8, M14; decisions 2, 23); the demand once per rule selection
-   (decision 24); one lend per file; one whole fill per relation per file, up front only as build 139 (decision 25); one
-   frame per file; one `FileBuffers` per worker and language (decision 22), one seeded dictionary (M12), one set of
-   prepared shapes per worker; answers one packed answer-rows value (M1) per rule, not one store table per rule.
-   Mechanisms you must not change (mechanisms.md): M1 answers are the store's packed answer rows; M8 a worker binds a
-   language and merges its reader plan once, on its first file of it; M12 one seeded dictionary per worker; M14 screens
-   prepared once per worker and language; M15 the screen runs twice (`contents`, `checks`) with the fill between; M16
-   the screen reads a store-table copy; M18 (superseded): build 139's per-file phase clocks are read only by
-   `InstrumentsRunCountersAdapter` at execute's points (never a clock in this crate). Counters kept with build 139's
+   Cache Common demands by SelectionNumber. Discard each Individual demand at file end. Measure both checks and nested
+   publication once inside the checks window. Counters keep these
    names and meaning: `CHECK_SESSION live` keys `skipped`, `evaluated`, `productive`, `empty`, `refused`,
    `certified_pairs` (`certified`), `distinct_pairs`, `literal_positions`, `visit_projects` per file in `ScanCounters`;
    `bound_proofs` (a `InstrumentsRunCountersAdapter` reading); `requirement_bindings`, `requirement_programs` per worker
@@ -595,9 +654,9 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
    | Criterion | Command and workload | Who |
    |---|---|---|
    | G1 per crate and total | `for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py <rev> ...` (check I5), after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
-   | G3 allocator calls | `price-malloc-calls.py` over the same traces (gate-nocopy.md:207) | Integrator, gate |
+   | G3 allocator calls | `price-malloc-calls.py` over the same traces (gate-nocopy.md G3) | Integrator, gate |
    | G2 peak, bar cells | `window-nine.sh` three passes beside build 139 (gate-outcome.md "Commands") | gate |
-   | G4 | `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} \| grep -cE 'Crossings\|CountingStore\|dhat'` prints 0 (gate-nocopy.md:217) | Integrator, gate |
+   | G4 | `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} \| grep -cE 'Crossings\|CountingStore\|dhat'` prints 0 (gate-nocopy.md G4) | Integrator, gate |
    | Row 18 bar | check I9 | Integrator |
    | Landing-gate lines | the G1 traces with `InstrumentsOff`, fastapi and dagster | Integrator |
    | Allocation and crossing tests | `cargo test -p idiomatic-sh-ryo-execute --test allocations --test crossings --test screen_file` | Integrator |
@@ -636,11 +695,11 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|
-| A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:46 USE CASES, :122 PORTS, :159 FACTORIES, :208 NO LONGER PUBLIC | Builder |
-| A2 | each use case one trait named like its directory; nothing else public but reachable types | api.txt:46-121: `ScanUseCase::scan` and its handle `ScanWorkers`, and only the types they reach; `ScreeningPass` sits under PORTS | Builder |
-| A3 | each port declared by the crate that uses it | api.txt:122-158: `ScreeningPass`, `ProjectTables`, `CrossFileSink`, `HostTables` declared here, used here | Builder |
+| A1 | api.txt has exactly USE CASES, PORTS, FACTORIES, fixtures, then NO LONGER PUBLIC | headings USE CASES, PORTS, FACTORIES, fixtures and NO LONGER PUBLIC | Builder |
+| A2 | each use case one trait named like its directory; nothing else public but reachable types | api.txt USE CASES: `ScanUseCase::scan` and its handle `ScanWorkers`, and only the types they reach; `ScreeningPass` sits under PORTS | Builder |
+| A3 | each port declared by the crate that uses it | api.txt PORTS: `ScreeningPass`, `ProjectTables`, `CrossFileSink`, `HostTables` declared here, used here | Builder |
 | A4 | everything an implementer needs for a port is public | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
-| A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt:208-: `ExecutePoint` and the removed items, each with its reason; build `ExecutePoint` `pub(crate)` | Builder |
+| A5 | everything else private, with a reason under NO LONGER PUBLIC | api.txt NO LONGER PUBLIC: `ExecutePoint` and the removed items, each with its reason; build `ExecutePoint` `pub(crate)` | Builder |
 | A6 | one factory per adapter; only edges call factories | one `new` per impl (`ScanUseCaseImpl::new`, `ScreeningPassService::new`); you call neither; only edges compose them | Builder |
 | A7 | built public API equals api.txt line for line | B2 prints nothing | Builder |
 | B1 | no `Option` public anywhere | `python3 C/checks/check-plain.py C` prints nothing for application/execute | Builder |
@@ -651,7 +710,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | C1 | long-lived dependencies injected once, through `new` | every collaborator through `ScanEnv` and `ScanUseCaseImpl::new` (item 4) | Builder |
 | C2 | no use-case or port method takes or returns the worker's store | `python3 C/checks/check-di.py C` prints nothing for application/execute | Builder |
 | C3 | methods take only what they act on, plus lent dictionary and writers | `ProjectTables::file_tables` and `HostTables::fill` take the dictionary and writers lent within one call, never kept | Builder |
-| C4 | injected types generic; more than three dependencies means one environment trait | form B: one `ScanEnv` with seven collaborators beside the struct in scan/use_case.rs | Builder |
+| C4 | injected types generic; more than three dependencies means one environment trait | form B: one `ScanEnv` with nine collaborators beside the struct in scan/use_case.rs | Builder |
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `dyn` only on `TableFill`, `FileProject`, `ProjectTables`, `HostTables` (once per call or file); `ScreeningPass` generic | Builder |
 | C6 | only edges name concrete implementations | I4 exits 0 (Tastemaker `factory-calls`) | Integrator |
 | C7 | a fixture can implement each use case and port in a few lines; a test drives the crate through fakes | scan/fixtures/fake.rs implements each port in a few lines; tests `scan_calls_the_injected_screening_pass_once_per_file`, the three contract cases and `screening_pass_service_passes_the_screening_pass_contract` pass | Builder |
@@ -674,12 +733,12 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | H2 | each perf lever could be changed inside this crate alone | levers L19, L21, L44 inside this crate or behind `ScreeningPass`; L20, L7 are later iterations | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for application/execute | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for application/execute | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 185 rows carried, restated or new with reasons; contract cases for each port (item 5) | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 190 rows carried, restated or new with reasons; contract cases for each port (item 5) | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each section 5 check as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for application/execute | Builder |
 | J2 | the ledger has no trait without a fate | `python3 C/checks/check-ledger.py C` prints nothing for application/execute | Builder |
-| J3 | the spec matches the listing | spec.md section 5 describes `ScanUseCase`, `ScanWorkers::{share, open}`, the seven-collaborator `ScanEnv` and `ScreeningPass` as api.txt does | Builder |
+| J3 | the spec matches the listing | spec.md section 5 describes `ScanUseCase`, `ScanWorkers::{share, open}`, the nine-collaborator `ScanEnv` and `ScreeningPass` as api.txt does | Builder |
 | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the use case, ports, impls, and `builds` edges for `ScanUseCaseImpl::new` and `ScreeningPassService::new` from the three edges | Builder |
 | K2 | checks/dataflow.py passes | `python3 C/checks/dataflow.py C` prints nothing for application/execute | Builder |
 | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
@@ -689,7 +748,7 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 | L4 | benchmark packs live only under tools/ and languages/*/benchmarks/ | `python3 C/checks/leaks.py C` prints nothing for application/execute | Builder |
 | M1 | a new family of semantic relations needs no contract change | relations reach the scan through the catalog and `BoundPrograms::reads`; no relation named in the contract | Builder |
 | M2 | nothing assumes a relation is filled by the parser | inputs are filled on first use from whatever source `Programs::input` names (host, project, language) | Builder |
-| M3 | repository-wide answers can reach the rules | `CrossFileSink` and `ProjectTables` carry repository-wide answers (api.txt:130-158) | Builder |
+| M3 | repository-wide answers can reach the rules | `CrossFileSink` and `ProjectTables` carry repository-wide answers (api.txt PORTS) | Builder |
 | M4 | a whole-program phase before the per-file one could be added | `ScanWorkers::share` is the seam for a whole-program part before the per-file one | Builder |
 | M5 | nothing semantic is folded or dropped | partial reads travel with every answer (`PartialRead` in `RuleAnswer`, `CrossFileSink`) | Builder |
 | N1 | wall time P1 | I8 prints no MISSING line for it | Integrator |
@@ -771,13 +830,25 @@ Ryo crates you import (11): idiomatic-sh-ryo-table, -tree, -symbols, -relations,
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
-cargo public-api -p idiomatic-sh-ryo-execute -sss > /tmp/ryo_execute.api && \
+cargo public-api -p idiomatic-sh-ryo-execute --features fixtures -sss > /tmp/ryo_execute.api && \
   python3 $C/checks/listing-diff.py ryo_execute /tmp/ryo_execute.api
-# B4: every tests.tsv test whose destination is a test file is in the built test list.
-cargo test -p idiomatic-sh-ryo-execute -- --list > /tmp/execute-tests.txt; \
-  awk -F'\t' 'NR>2 && $4 ~ /(_test|_test\/[a-z_]+\/test|\/tests\/[a-z_]+|fixtures\/contract)\.rs$/ {print $3}' \
-  $C/application/execute/tests.tsv \
-  | sed 's/.*:://' | sort -u | while read t; do grep -q "$t: test" /tmp/execute-tests.txt || echo "MISSING $t"; done
+# B4: verify every Rust test in its own target using its complete literal identifier.
+python3 - "$C/application/execute/tests.tsv" <<'PYTEST'
+import pathlib, re, subprocess, sys
+from collections import defaultdict
+expected = defaultdict(set)
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines()[2:]:
+    if line.split("\t")[3].endswith(".rs"):
+        target, name = re.search(r"\[target (\w+); test ([\w:]+)\]$", line).groups()
+        expected[target].add(name)
+for target, names in expected.items():
+    args = ["--lib"] if target == "lib" else ["--test", target]
+    command = ["cargo", "test", "-p", "idiomatic-sh-ryo-execute", "--all-features", *args, "--", "--list"]
+    listed = subprocess.check_output(command, text=True).splitlines()
+    missing = names.difference(line[:-6] for line in listed if line.endswith(": test"))
+    if missing:
+        sys.exit(f"MISSING {target} {sorted(missing)}")
+PYTEST
 # B7: no std::fs, threads, layout words, clocks, the step ledger or the bench-hooks feature.
 git grep -n -E 'std::fs|std::thread|rayon|Rc<Table>|Vec<Vec<u64>>|Box<\[u64\]>' \
   -- crates/ryo/crates/application/idiomatic-sh-ryo-execute/src
@@ -825,7 +896,7 @@ benchmark-collector profile image:vec dagster --by-crate --observers heap --out 
 | name a concrete store type |
 | put a `dyn` on a domain interface except `&mut dyn TableFill` |
 | copy a cell out of the store |
-| lower anything; bind, merge or prepare screens in `open`, or more than once per worker and language (decision 2, M8) |
+| lower anything; bind, merge or prepare screens in `open`, or scan (share prepares before spread) |
 | hand the adapter to a crate-private service |
 | time, count or trace anything outside the injected adapter, import ryo_profile, or build an adapter or a tool here |
 | put a point inside a per-cell, per-row, per-element or per-token loop |
@@ -844,35 +915,26 @@ Decisions this page applies (spec.md section 10; DECISIONS.md):
 2. Decision 3: project builds the population and lends each file its slice through `ProjectTables`.
 3. Decision 6: same-layer imports when acyclic: this crate imports application/screen.
 4. Decision 7: main's per-step observer is dropped; per-file counts are kept in `ScanCounters`.
-5. Decision 8: one store per worker, owned by operators' `FileBuffers`; this crate reaches it only through the
-   buffers' calls `prepare`, `write`, `read`, `write_answers`, `pack`, `population`, `release` (`FileBuffers::store` is
-   pub(crate) in operators).
-6. Project decision 5 (the budget guard): build api.txt's eight `FileRefusal` variants, `OverBudget` among them; a
+5. Decision 8: one thread-local pool with host buffers and separate buffers per compatible language plan.
+6. Project decision 5 (the budget guard): build api.txt's ten `FileRefusal` variants, `OverBudget` among them; a
    withheld input answers `RuleAnswer::Empty` with its partials (ledger L40), so there is no `InputWithheld`.
 7. Five crate-private concepts take the moved code over the file-length rule.
 8. The worker's dictionary and store writers are lent to `HostTables::fill` and `ProjectTables::file_tables`
    within one call, never kept (decisions 13, 14).
 9. Each file's `WordMap` is made here and handed to the store when the fill ends (`filled(Filler, &WordMap)`).
 10. `ProjectTables::file_tables` is unchanged; the population writes its packed blocks into the lent writers.
-11. `open` keeps the job's rules and seeds (`Dictionary::seeded`) per worker; `scan` binds (`Bind::bind`) over the job's
-    rules, prepares the screens and opens the language's `FileBuffers` per worker and language on its first file of it
-    (decisions 2, 22, 23); `screen` runs twice per file (`contents`, `checks`); the fill
-    gets the visit's `fact_words` and is whole; test groups are `<x>_test/<group>/test.rs`.
+11. Before spread, share binds the admitted WorkerRules and prepares screens once per compatible load and target. Open
+    seeds from the group's frozen dictionary, clones the locator and fills only referenced host tables.
 12. Decision 15: the hand-over key: `rows(file, CarriedBlock, S::Packed)` per distinct block, `frontier(file, rule,
     request, CutFrontier)` per cut rule.
 13. Decisions 16 to 19: `FileRefusal::Unbound(BindingRefusal)`; `ScreeningPass::pass` takes `FileLend`;
     `ScanFile.project: ProjectNotes`; `ScanEnv::Locate` is `Clone`, one clone per scratch.
-14. Decisions 20 and 21: this crate types answer rows and carries `AnswerWords` beside them; a partial read names a
-    `PartialRelation`. `filled`, `pack`, `population` and `typed` refusals are `FileRefusal::Table`, never an `unwrap`.
-15. `scan` builds a language's `ReservedWords` once per worker at its first file (ledger L63); each file's `WordMap`
-    ends a fill through `filled(Filler, &WordMap)`; `pack` is handed the file, the columns the cut reads and the sink as
-    `CarryNumbers`.
-16. Decision 24: the file's demand once per rule selection (`EnabledRules.selection`), kept in the scratch.
+14. Answer conversion preserves its text. Width and length errors preserve the relation in Fill.
+15. Each pack reborrows transfer numbers from the sink for the current source.
+16. Cache Common demands by SelectionNumber. Discard each Individual demand at file end.
 17. Decision 25: up front, between the screens, only what build 139 fills up front; the rest on first read.
     One `ScreenScratch` per worker and `Screens` (per language, and one for the unclaimed files), never shared by two
     languages (build 139's `pattern_cache`, check_session.rs:913); `ScreenFile::parse` answers `Recovered` when the lent
-    file's syntax is incomplete; `ScanInputs.requirements` is handed unchanged to `prepare_screens`.
-18. Decisions 26 to 29: a project read's failure is `FileRefusal::Project(ProjectRefusal)`; `CrossingOutput` is
-    numbered here by the moved `Registry::identify`; `TermsService` is named where called; `share` has no points of
-    its own beyond `execute.share`.
+    file's syntax is incomplete; `ScanLoad.requirements` is handed unchanged to `prepare_screens`.
+18. The edge supplies Catalog and Terms through new. Share measures preparation. Prepare emit shapes on first publication.
 19. Decision 30: one public `AnswerTable::publish`, called by `scan` and by project's cross-file run once per answer.

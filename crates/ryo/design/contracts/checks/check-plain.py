@@ -66,7 +66,7 @@ def tuples(body):
 
 PATH = r"(?:\w+::)*[A-Z]\w*"
 INTEGER = r"(?:u8|u16|u32|u64|usize|i64)"
-RAW = rf"(?:{INTEGER}|String|bool|&'\w+ (?:str|\[u8\]))"
+RAW = rf"(?:{INTEGER}|f64|String|bool|char|&'\w+ (?:str|\[u8\]))"
 FROM = re.compile(r"impl(?:<'\w+>)? (?:core::convert::|std::convert::)?From<(.+)> for (.+)")
 FUNCTION = re.compile(r"pub (?:const |unsafe )*fn ([\w:]+)")
 TERM = r"ryo_relations::terms::types::(?:DeclarationKind|DependencyKind|DependencyOrigin|MappingKind|ParameterKind|ValueKind)"
@@ -78,6 +78,39 @@ def conversion_types(items):
     headers = {m.groups() for _, line in items if (m := FROM.fullmatch(line))}
     return {(wrapper, raw) for wrapper, raw in headers if wrapper in opaque and re.fullmatch(RAW, raw)
             and (raw, wrapper) in headers}
+
+
+def string_view_impls(items, conversions):
+    """W5: check the declared payload or conversion pair before accepting a text view."""
+    owned = {wrapper for wrapper, raw in conversions if raw == "String"}
+    boxed = re.compile(rf"pub struct ({PATH})\(pub Box<str>\)")
+    owned.update(m[1] for _, line in items if (m := boxed.fullmatch(line)))
+    borrowed = set()
+    for wrapper, raw in conversions:
+        m = re.fullmatch(rf"({PATH})<('\w+)>", wrapper)
+        if m and raw == f"&{m[2]} str":
+            borrowed.add(m[1])
+
+    convert = r"(?:core::convert::|std::convert::)?AsRef<str>"
+    owned_view = re.compile(rf"impl {convert} for ({PATH})")
+    borrowed_view = re.compile(rf"impl<('(?!static\b|_\b)\w+)> {convert} for ({PATH})<\1>")
+    return {line for _, line in items
+            if ((m := owned_view.fullmatch(line)) and m[1] in owned)
+            or ((m := borrowed_view.fullmatch(line)) and m[2] in borrowed)}
+
+
+def byte_view_impls(items):
+    """M2.105: match both impls by wrapper path after verifying each lifetime locally."""
+    lifetime = r"'(?!static\b|_\b)\w+"
+    convert = r"(?:core::convert::|std::convert::)?"
+    opaque = re.compile(rf"pub struct ({PATH})<{lifetime}>")
+    source = re.compile(rf"impl<({lifetime})> {convert}From<&\1 \[u8\]> for ({PATH})<\1>")
+    view = re.compile(rf"impl(?:<({lifetime})>)? {convert}AsRef<\[u8\]> for ({PATH})<(?(1)\1|'_)>")
+    wrappers = {m[1] for _, line in items if (m := opaque.fullmatch(line))}
+    sources = {line: m[2] for _, line in items if (m := source.fullmatch(line))}
+    views = {line: m[2] for _, line in items if (m := view.fullmatch(line))}
+    paired = wrappers.intersection(sources.values(), views.values())
+    return {line for line, wrapper in (sources | views).items() if wrapper in paired}
 
 
 def split_arguments(text):
@@ -104,9 +137,6 @@ def checked_text(body, conversions):
         source, target = impl.groups()
         if (source, target) in conversions or (target, source) in conversions: return ""
         if target == "&'static str" and re.fullmatch(rf"(?:&'\w+ )?{TERM}", source): return ""
-    as_ref = re.fullmatch(rf"impl (?:core::convert::|std::convert::)?AsRef<str> for ({PATH})", body)
-    if as_ref and (as_ref[1], "String") in conversions: return ""
-
     fn = FUNCTION.match(body)
     if fn:
         # A generic bound can itself contain parentheses, e.g. FnMut(T).
@@ -160,7 +190,9 @@ def check(path, rel):
             if ITEM.match(body) and not re.match(r"^pub (use|mod) ", body):
                 items.append((n, body))
     conversions = conversion_types(items)
+    views = byte_view_impls(items) | string_view_impls(items, conversions)
     for n, body in items:
+        if body in views: continue
         plain = checked_text(body, conversions)
         plain = re.sub(r"(?<![\w:])(?:::)?(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", plain)
         hits = [m.group(1) for m in PRIM.finditer(plain)]

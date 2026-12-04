@@ -5,11 +5,12 @@
 # Types named from other sheets (never redefined here): ryo_table::{CellWord, Count, Half, NameText, TableFill};
 # ryo_symbols::{Dictionary, TextId}: every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words
 # (`NumberedFile.fact_words`, build 139's `FileWords`, numbered.rs:61-63), cleared per file by the reader and lent to the
-# caller, which hands it to `fill`, `named` and `render`; the store translates a lent Symbol column into the run's
-# numbers once per column through the word cache (perf row 39; mechanisms.md M13). A fixed name is its place + 1 in the
+# caller. Open independent fact and named layers over the frozen base; clear both on each visit. Fill writes file numbers.
+# Execute binds the needed suffix after fill; the store finishes the column with that lazy word map. On Rendered, execute
+# interns the file spelling in run order through the step's renderer. Lent columns use the word cache (perf row 39; mechanisms.md M13). A fixed name is its place + 1 in the
 # file's own words (`Connection::fixed`). ryo_relations::{Relation, Column, RelationsItem, Rows, RowWriter, FileId,
 # AbsenceCause, Missing, OptionalCapability, UnknownName, Symbol, KindVocabularies, LanguageName};
-# ryo_operators::{Demand, RenderRequests, RenderOutcomes} (they stay operators', sheet decision 4);
+# ryo_operators::{Demand, RenderRequest, RenderOutcome} (they stay operators', sheet decision 4);
 # ryo_tree::{FileTree, FileTreeWriter, KindSet, TreeRead, TreeWrite} and the tree's words (sheet decision 2; no store
 # import, sheet decision 7); every tree call the nine languages make is on `TreeRead`/`TreeWrite` or inherent on
 # `FileTree`/`FileTreeWriter`; `FileTree` is Send + Sync (tree listing).
@@ -53,6 +54,7 @@ pub fn ryo_language::inbound::use_cases::walk::interface::WalkUseCase::source_wo
 pub fn ryo_language::inbound::use_cases::walk::interface::WalkUseCase::unknown_reasons(&self) -> &'static [ryo_relations::UnknownName]
 pub fn ryo_language::inbound::use_cases::walk::interface::WalkUseCase::uses_project(&self) -> ryo_language::ProjectUse
 pub fn ryo_language::inbound::use_cases::walk::interface::WalkUseCase::walk(&self, ryo_language::WalkRequest<'_>, ryo_language::RelationNeeds<'_>, &mut ryo_tree::FileTreeWriter<'_>, &mut Self::Scratch, &mut dyn ryo_language::FileVisit) -> Result<(), ryo_language::WalkError>
+# Complete walks classify and finish on the real writer; spells supplies text kinds, TokenLinks supplies actual ordered links.
 pub trait ryo_language::Fillers: Send + Sync + 'static
 pub type ryo_language::Fillers::File<'f>: Send where Self: 'f
 pub fn ryo_language::Fillers::<relation>(&mut Self::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<Row>) -> ryo_language::Fill
@@ -61,7 +63,7 @@ pub fn ryo_language::Fillers::coverage(ryo_relations::Relation) -> ryo_language:
 pub fn ryo_language::Fillers::fills_are_complete(&mut Self::File<'_>) -> ryo_language::FillCompleteness
 pub fn ryo_language::Fillers::named(&mut Self::File<'_>, ryo_language::NamedRequest<'_, '_>, &mut dyn ryo_table::TableFill) -> Result<ryo_language::FileRows, ryo_language::WalkError>
 pub fn ryo_language::Fillers::notes(&mut Self::File<'_>, &ryo_tree::FileTree, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)
-pub fn ryo_language::Fillers::render(&mut Self::File<'_>, ryo_operators::RenderRequests<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, ryo_language::WalkError>
+pub fn ryo_language::Fillers::render(&mut Self::File<'_>, ryo_operators::RenderRequest<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcome, ryo_language::WalkError>
 pub fn ryo_language::Fillers::spells(ryo_tree::KindBits) -> ryo_language::TextCarriage
 pub fn ryo_language::Fillers::vocabulary() -> ryo_language::WalkVocabulary
 pub trait ryo_language::FileVisit
@@ -70,7 +72,7 @@ pub trait ryo_language::inbound::use_cases::project::interface::ProjectUseCase: 
 pub type ryo_language::inbound::use_cases::project::interface::ProjectUseCase::Derived: Send + Sync + 'static
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::<manifest relation>(&self) -> ryo_language::Support<ryo_language::ManifestReader<Item, Self::Derived>>
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::file_entries(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &mut ryo_language::ProjectEntries)
-pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::file_rows(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &ryo_language::ObservedEntries, &mut ryo_language::Symbols, &mut dyn ryo_relations::RowWriter) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
+pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::file_rows(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &ryo_language::ObservedEntries, &mut ryo_language::Symbols, &mut impl ryo_relations::RowWriter) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::manifests(&self) -> &'static [ryo_language::ManifestName]
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::primary_role(&self, ryo_language::SourcePath<'_>) -> ryo_language::PrimaryFileRole
 pub fn ryo_language::inbound::use_cases::project::interface::ProjectUseCase::project_entries(&self, &ryo_language::ProjectRequest, &mut ryo_language::ProjectEntries)
@@ -83,8 +85,8 @@ pub macro ryo_language::selects!
 pub trait ryo_language::domain::connection::interface::Connection
 pub fn ryo_language::domain::connection::interface::Connection::fixed(&self, &ryo_symbols::Dictionary, ryo_language::FixedWord) -> ryo_symbols::TextId
 pub fn ryo_language::domain::connection::interface::Connection::syntax_error_rows(&self, &ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)
-pub fn ryo_language::domain::connection::interface::Connection::filled<I: ryo_language::FillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill
-pub fn ryo_language::domain::connection::interface::Connection::filled_keyed<I: ryo_language::KeyedFillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill
+pub fn ryo_language::domain::connection::interface::Connection::filled<I: ryo_language::FillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill where ryo_relations::CatalogMembership: From<[I::Relation; 0]>
+pub fn ryo_language::domain::connection::interface::Connection::filled_keyed<I: ryo_language::KeyedFillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill where ryo_relations::CatalogMembership: From<[I::Relation; 0]>
 pub fn ryo_language::domain::connection::interface::Connection::file_source<'a, 'f: 'a, W: ryo_language::Fillers, I: ryo_measure::instruments::interface::Instruments>(&self, &'a mut W::File<'f>, &'a I) -> impl ryo_language::FactSource + 'a
 pub use ryo_language::domain::connection::interface::Connection
 pub struct ryo_language::LanguageConnection
@@ -124,16 +126,22 @@ pub fn ryo_language::FactSource::fill(&mut self, ryo_relations::Relation, &ryo_o
 pub fn ryo_language::FactSource::fills_are_complete(&mut self) -> ryo_language::FillCompleteness
 pub fn ryo_language::FactSource::named(&mut self, ryo_language::NamedRequest<'_, '_>, &mut dyn ryo_table::TableFill) -> Result<ryo_language::FileRows, ryo_language::WalkError>
 pub fn ryo_language::FactSource::notes(&mut self, &ryo_tree::FileTree, ryo_language::ByteSlice<'_>, &mut ryo_language::Bytes)
-pub fn ryo_language::FactSource::render(&mut self, ryo_operators::RenderRequests<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcomes, ryo_language::WalkError>
+pub fn ryo_language::FactSource::render(&mut self, ryo_operators::RenderRequest<'_>, &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcome, ryo_language::WalkError>
 pub trait ryo_language::ProjectEngine: Send + Sync
 pub fn ryo_language::ProjectEngine::coverage(&self, ryo_relations::Relation) -> ryo_language::Coverage
 pub fn ryo_language::ProjectEngine::file_entries(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &mut ryo_language::ProjectEntries)
-pub fn ryo_language::ProjectEngine::file_rows(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &ryo_language::ObservedEntries, &mut ryo_language::Symbols, &mut dyn ryo_relations::RowWriter) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
+pub struct ryo_language::ProjectFileRows
+pub fn ryo_language::ProjectFileRows::new() -> Self
+impl ryo_relations::Rows<ryo_relations::<module>::<Relation>Row> for ryo_language::ProjectFileRows
+pub fn ryo_language::ProjectFileRows::drain_into(&mut self, &mut impl ryo_relations::RowWriter)
+pub fn ryo_language::ProjectEngine::file_rows(&self, &ryo_language::ProjectRequest, ryo_relations::FileId, &ryo_language::Bytes, &ryo_language::ObservedEntries, &mut ryo_language::Symbols, &mut ryo_language::ProjectFileRows) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
 pub fn ryo_language::ProjectEngine::manifest_names(&self) -> &'static [ryo_language::ManifestName]
 pub fn ryo_language::ProjectEngine::primary_role(&self, ryo_language::SourcePath<'_>) -> ryo_language::PrimaryFileRole
 pub fn ryo_language::ProjectEngine::project(&self, &ryo_language::ProjectRequest, &mut ryo_language::Symbols, &mut dyn ryo_relations::RowWriter) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
 pub fn ryo_language::ProjectEngine::project_entries(&self, &ryo_language::ProjectRequest, &mut ryo_language::ProjectEntries)
-pub struct ryo_language::ByteSlice<'a>(pub &'a [u8])
+pub struct ryo_language::ByteSlice<'a>
+impl<'a> core::convert::From<&'a [u8]> for ryo_language::ByteSlice<'a>
+impl<'a> core::convert::From<ryo_language::ByteSlice<'a>> for &'a [u8]
 pub struct ryo_language::Symbols
 impl core::default::Default for ryo_language::Symbols
 pub struct ryo_language::Bytes(pub Vec<u8>)
@@ -145,13 +153,24 @@ pub struct ryo_language::FileColumn { pub name: ryo_relations::NameRef<'static>,
 pub struct ryo_language::FillerSentence(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_language::LinkedName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_language::LinkedNames(pub Vec<ryo_language::LinkedName>)
-pub struct ryo_language::NameNote(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::NameNote  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::NameNote
+impl core::convert::From<ryo_language::NameNote> for u32
+pub const fn ryo_language::NameNote::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_language::NamedRequest<'a, 'w> { pub tree: &'a ryo_tree::FileTree, pub relation: &'a ryo_language::FileRelation, pub request: ryo_language::WalkRequest<'a>, pub project: &'a dyn ryo_language::FileProject, pub words: &'w mut ryo_symbols::Dictionary, pub symbols: &'w mut ryo_language::Symbols }
-pub struct ryo_language::ParseConfigurationIdentity<'a>(pub &'a str)
+pub struct ryo_language::ParseConfigurationIdentity<'a>
+impl<'a> core::convert::From<&'a str> for ryo_language::ParseConfigurationIdentity<'a>
+impl<'a> core::convert::From<ryo_language::ParseConfigurationIdentity<'a>> for &'a str
 pub struct ryo_language::PartialRows { pub cause: ryo_language::FillerSentence, pub missing: ryo_relations::Missing }
 pub struct ryo_language::RelationNeeds<'a>(pub &'a [ryo_relations::Relation])
-pub struct ryo_language::SkippedDirectory(pub &'static str)
-pub struct ryo_language::SourcePath<'a>(pub &'a str)
+pub struct ryo_language::SkippedDirectory  [derives: Clone, Copy, Eq, PartialEq, Ord, PartialOrd]
+impl core::convert::From<&'static str> for ryo_language::SkippedDirectory
+impl core::convert::From<ryo_language::SkippedDirectory> for &'static str
+pub const fn ryo_language::SkippedDirectory::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::SourcePath<'a>
+impl<'a> core::convert::AsRef<str> for ryo_language::SourcePath<'a>
+impl<'a> core::convert::From<&'a str> for ryo_language::SourcePath<'a>
+impl<'a> core::convert::From<ryo_language::SourcePath<'a>> for &'a str
 pub struct ryo_language::UnknownReasons(pub Vec<ryo_relations::UnknownName>)
 pub struct ryo_language::WalkKinds(pub Vec<ryo_table::NameText<'static>>)
 pub struct ryo_language::WalkRequest<'a> { pub path: ryo_language::SourcePath<'a>, pub file: ryo_relations::FileId, pub source: ryo_language::ByteSlice<'a>, pub naming: ryo_language::LanguageNaming, pub notes: ryo_language::NoteRequest, pub fields: ryo_language::FieldRequest }
@@ -203,19 +222,23 @@ pub enum ryo_language::ProjectUse::Ignores
 pub enum ryo_language::FillCompleteness  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::FillCompleteness::Complete
 pub enum ryo_language::FillCompleteness::Incomplete
-pub enum ryo_language::TextCarriage  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub enum ryo_language::TextCarriage::CarriesText
-pub enum ryo_language::TextCarriage::CarriesNoText
+pub use ryo_operators::TextCarriage
+
+
 pub enum ryo_language::SyntaxCompleteness  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::SyntaxCompleteness::Complete
 pub enum ryo_language::SyntaxCompleteness::Incomplete
 pub trait ryo_language::FileProject: Sync
+# Borrowed for a visit. Cross-file lookup reuse belongs to the supplied project, as in upgrades.md section 5.
 pub fn ryo_language::FileProject::entry(&self, &std::path::Path) -> ryo_language::ObservedEntryState
 pub fn ryo_language::FileProject::search_scope(&self) -> &ryo_language::ProjectSearchScope
 pub const ryo_language::UNAVAILABLE_CAPABILITY: ryo_language::Why
 # the project's request and answer types, carried as they are (main unless marked)
 pub struct ryo_language::contract::Collect
-pub struct ryo_language::CollectedCause(pub String)
+pub struct ryo_language::CollectedCause
+impl core::convert::From<String> for ryo_language::CollectedCause
+impl core::convert::From<ryo_language::CollectedCause> for String
+impl core::convert::AsRef<str> for ryo_language::CollectedCause
 pub struct ryo_language::CollectedPartial { pub relation: ryo_relations::Relation, pub cause: ryo_language::CollectedCause, pub missing: ryo_relations::Missing }
 pub struct ryo_language::CollectedPartialAt { pub relation: ryo_relations::Relation, pub file: ryo_relations::FileId, pub cause: ryo_language::CollectedCause }
 pub fn ryo_language::contract::Collect::new(ryo_table::tables::fixtures::store::CountingStore) -> Self
@@ -233,21 +256,27 @@ impl ryo_table::TableRead for ryo_language::contract::CollectedReader<'_>
 pub type ryo_language::contract::CollectedReader::Cursor<'c> = ryo_language::contract::CollectedColumn<'c> where Self: 'c
 pub struct ryo_language::contract::CollectedColumn<'c>  [derives: Clone, Copy, Debug]
 impl ryo_table::ColumnRead for ryo_language::contract::CollectedColumn<'_>
-pub struct ryo_language::EntryObservation { pub path: ryo_language::FilePath, pub state: ryo_language::ObservedEntryState }
-pub struct ryo_language::GivenProjectInventory { pub entries: Vec<ryo_language::EntryObservation>, pub completeness: ryo_language::ProjectInventoryCompleteness }
+pub struct ryo_language::EntryObservation { pub path: ryo_language::FilePath, pub state: ryo_language::ObservedEntryState }  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_language::GivenProjectInventory { pub entries: Vec<ryo_language::EntryObservation>, pub completeness: ryo_language::ProjectInventoryCompleteness }  [derives: Clone, Debug, PartialEq, Eq]
 impl core::default::Default for ryo_language::GivenProjectInventory
 pub enum ryo_language::ProjectInventoryCompleteness  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
 pub enum ryo_language::ProjectInventoryCompleteness::Partial
 pub enum ryo_language::ProjectInventoryCompleteness::CompleteWithinDeclaredScope
 pub struct ryo_language::FilePath(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::AsRef<str> for ryo_language::FilePath
 pub struct ryo_language::ManifestFile { pub path: ryo_language::FilePath, pub text: ryo_language::ManifestText }
 pub struct ryo_language::ManifestInput<'a, D> { pub request: &'a ryo_language::ProjectRequest, pub derived: &'a D }
-pub struct ryo_language::ManifestName(pub &'static str)
-pub struct ryo_language::ManifestReader<R: ryo_relations::RelationsItem, D = ()> { pub read: fn(&ryo_language::ManifestInput<'_, D>, &mut ryo_language::Symbols, &mut dyn ryo_relations::Rows<<R as ryo_relations::RelationsItem>::Row>), pub relation: core::marker::PhantomData<fn() -> R> }
-impl<R: ryo_relations::RelationsItem, D> core::clone::Clone for ryo_language::ManifestReader<R, D>
-impl<R: ryo_relations::RelationsItem, D> core::marker::Copy for ryo_language::ManifestReader<R, D>
+pub struct ryo_language::ManifestName
+impl core::convert::From<&'static str> for ryo_language::ManifestName
+impl core::convert::From<ryo_language::ManifestName> for &'static str
+pub const fn ryo_language::ManifestName::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::ManifestReader<R: ryo_relations::RelationsItem, D = ()> { pub read: fn(&ryo_language::ManifestInput<'_, D>, &mut ryo_language::Symbols, &mut dyn ryo_relations::Rows<<R as ryo_relations::RelationsItem>::Row>), pub relation: core::marker::PhantomData<fn() -> R> } where ryo_relations::CatalogMembership: From<[R; 0]>
+impl<R: ryo_relations::RelationsItem, D> core::clone::Clone for ryo_language::ManifestReader<R, D> where ryo_relations::CatalogMembership: From<[R; 0]>
+impl<R: ryo_relations::RelationsItem, D> core::marker::Copy for ryo_language::ManifestReader<R, D> where ryo_relations::CatalogMembership: From<[R; 0]>
 pub struct ryo_language::ManifestText(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_language::ObservedEntries(pub std::sync::Arc<[ryo_language::EntryObservation]>)
+# Stable path sort, retaining duplicate observations and their order; clone shares the sorted batch.
+pub struct ryo_language::ObservedEntries  [derives: Clone, Debug]
+pub fn ryo_language::ObservedEntries::new(Vec<ryo_language::EntryObservation>) -> Self
 pub struct ryo_language::ProjectEntries(pub Vec<ryo_language::FilePath>)
 pub struct ryo_language::ProjectRequest { pub root: ryo_language::RootPath, pub repository: ryo_language::Repository, pub search_scope: ryo_language::ProjectSearchScope, pub given_inventory: ryo_language::GivenProjectInventory, pub observed_entries: ryo_language::ObservedEntries, pub manifests: Vec<ryo_language::ManifestFile>, pub files: Vec<ryo_language::FilePath>, pub notes: Vec<ryo_language::Bytes>, pub wanted: Vec<ryo_relations::Relation> }
 pub struct ryo_language::Refused { pub path: ryo_language::FilePath, pub reason: ryo_language::ToolMessage }
@@ -276,18 +305,29 @@ pub enum ryo_language::ProjectSearchScope::Undeclared
 pub enum ryo_language::ProjectSearchScope::Declared(Vec<ryo_language::FilePath>)
 pub struct ryo_language::Support<T>
 pub fn ryo_language::absent<T>(ryo_relations::AbsenceCause) -> ryo_language::Support<T>
-pub fn ryo_language::reads_manifests<I: ryo_language::ManifestItem>() -> ryo_language::Support<ryo_language::ManifestReader<I::Relation, I::Derived>>
+pub fn ryo_language::reads_manifests<I: ryo_language::ManifestItem>() -> ryo_language::Support<ryo_language::ManifestReader<I::Relation, I::Derived>> where ryo_relations::CatalogMembership: From<[I::Relation; 0]>
 # the language's fixed names and the conformance kit's sample types
 pub struct ryo_language::CheckedNames<'a>
 pub struct ryo_language::FixedNames(pub Vec<ryo_table::NameText<'static>>)
-pub struct ryo_language::FixedWord(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::FixedWord  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::FixedWord
+impl core::convert::From<ryo_language::FixedWord> for u32
+pub const fn ryo_language::FixedWord::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_language::KindName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_language::KindSample { pub kind: ryo_language::KindName, pub bits: ryo_tree::KindBits, pub sample: ryo_language::Sample }
-pub struct ryo_language::SampleText(pub &'static str)
-pub struct ryo_language::SegmentSeparator(pub char)
+pub struct ryo_language::SampleText
+impl core::convert::From<&'static str> for ryo_language::SampleText
+impl core::convert::From<ryo_language::SampleText> for &'static str
+pub const fn ryo_language::SampleText::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::SegmentSeparator
+impl core::convert::From<char> for ryo_language::SegmentSeparator
+impl core::convert::From<ryo_language::SegmentSeparator> for char
 pub struct ryo_language::SourceFile { pub path: ryo_language::SourcePath<'static>, pub bytes: ryo_language::ByteSlice<'static> }
 pub struct ryo_language::ToolMessage(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_language::Why(pub &'static str)
+pub struct ryo_language::Why
+impl core::convert::From<&'static str> for ryo_language::Why
+impl core::convert::From<ryo_language::Why> for &'static str
+pub const fn ryo_language::Why::literal<const N: usize>(&'static [u8; N]) -> Self
 pub enum ryo_language::FixedNamesError  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_language::FixedNamesError::Empty { place: ryo_language::FixedWord }
 pub enum ryo_language::FixedNamesError::Twice { first: ryo_language::FixedWord, again: ryo_language::FixedWord }
@@ -303,8 +343,8 @@ pub type ryo_language::CheckedNames<'n>::Error = ryo_language::FixedNamesError
 # writes these names through it, as it writes `ryo::languages::*` through the SDK today (195 re-export lines). Each is
 # defined on its owner's listing and is not redefined here; a re-export is written `pub use <owner>::<Name>`.
 pub use ryo_operators::Demand
-pub use ryo_operators::RenderOutcomes
-pub use ryo_operators::RenderRequests
+
+
 # the names below to the next comment were missing. They were found by matching every `languages::<name>`
 # path in the nine languages' code at the tip (447 distinct paths, 299 first names) against this listing: 136 first
 # names were absent; the catalog's 78-relation family covers most of them, these are the rest an owner listing defines.
@@ -363,6 +403,7 @@ pub use ryo_relations::NodeId
 pub use ryo_relations::OptionalCapability
 pub use ryo_relations::Expansions
 pub use ryo_relations::Relation
+pub use ryo_relations::CatalogMembership
 pub use ryo_relations::RelationsItem
 pub use ryo_relations::RowWriter
 pub use ryo_relations::Rows
@@ -446,7 +487,10 @@ pub use ryo_language::domain::builders::interface::Builders
 pub use ryo_language::domain::builders::service::BuildersService
 pub const ryo_language::domain::decoded::constants::FLOAT_TEXT_BYTES: ryo_table::Count
 pub const ryo_language::domain::decoded::constants::WRITTEN_DIGITS_BYTES: ryo_table::Count
-pub struct ryo_language::domain::decoded::types::FloatBits(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::domain::decoded::types::FloatBits  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_language::domain::decoded::types::FloatBits
+impl core::convert::From<ryo_language::domain::decoded::types::FloatBits> for u64
+pub const fn ryo_language::domain::decoded::types::FloatBits::from_le_bytes([u8; 8]) -> Self
 pub enum ryo_language::domain::decoded::types::DecodedText<'e>
 pub enum ryo_language::domain::decoded::types::DecodedText::Text(ryo_table::NameText<'e>)
 pub enum ryo_language::domain::decoded::types::DecodedText::Unrecorded
@@ -507,8 +551,14 @@ pub trait ryo_language::domain::files::interface::Files
 pub fn ryo_language::domain::files::interface::Files::primary_role_from_manifests(&self, ryo_language::SourcePath<'_>, impl Iterator<Item = ryo_language::ManifestName>) -> ryo_language::PrimaryFileRole
 pub use ryo_language::domain::files::interface::Files
 pub use ryo_language::domain::files::service::FilesService
-pub struct ryo_language::domain::flow::types::BlockNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub struct ryo_language::domain::flow::types::EdgeOrdinal(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::domain::flow::types::BlockNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::domain::flow::types::BlockNumber
+impl core::convert::From<ryo_language::domain::flow::types::BlockNumber> for u32
+pub const fn ryo_language::domain::flow::types::BlockNumber::from_le_bytes([u8; 4]) -> Self
+pub struct ryo_language::domain::flow::types::EdgeOrdinal  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::domain::flow::types::EdgeOrdinal
+impl core::convert::From<ryo_language::domain::flow::types::EdgeOrdinal> for u32
+pub const fn ryo_language::domain::flow::types::EdgeOrdinal::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_language::domain::flow::types::FlowBlockFact { pub reachable: ryo_relations::Flag, pub live: ryo_relations::Flag, pub implicit_return: ryo_relations::Flag }
 pub struct ryo_language::domain::flow::types::FlowEdgeFact { pub source: ryo_language::BlockNumber, pub target: ryo_language::BlockNumber, pub kind: ryo_language::FlowEdgeKind, pub ordinal: ryo_language::EdgeOrdinal }
 pub enum ryo_language::domain::flow::types::FlowEdgeKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
@@ -535,7 +585,10 @@ pub enum ryo_language::domain::flow::types::FlowStepKind::Throw
 pub enum ryo_language::domain::flow::types::FlowStepKind::Condition
 pub enum ryo_language::domain::flow::types::FlowStepKind::IterationOf
 pub enum ryo_language::domain::flow::types::FlowStepKind::IterationIn
-pub struct ryo_language::domain::flow::types::StepOrdinal(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::domain::flow::types::StepOrdinal  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::domain::flow::types::StepOrdinal
+impl core::convert::From<ryo_language::domain::flow::types::StepOrdinal> for u32
+pub const fn ryo_language::domain::flow::types::StepOrdinal::from_le_bytes([u8; 4]) -> Self
 pub trait ryo_language::domain::flow::interface::Flow
 pub fn ryo_language::domain::flow::interface::Flow::flow_edge_word(&self, ryo_language::FlowEdgeKind) -> ryo_table::NameText<'static>
 pub fn ryo_language::domain::flow::interface::Flow::flow_step_word(&self, ryo_language::FlowStepKind) -> ryo_table::NameText<'static>
@@ -653,7 +706,10 @@ pub use ryo_language::domain::symbol_table::interface::SymbolTable
 pub use ryo_language::domain::symbol_table::service::SymbolTableService
 pub use ryo_language::domain::symbol_table::types::PlaceLookup
 pub use ryo_language::domain::symbol_table::types::SymbolText
-pub struct ryo_language::domain::targets::types::ResolvedTarget(pub String)
+pub struct ryo_language::domain::targets::types::ResolvedTarget
+impl core::convert::From<String> for ryo_language::domain::targets::types::ResolvedTarget
+impl core::convert::From<ryo_language::domain::targets::types::ResolvedTarget> for String
+impl core::convert::AsRef<str> for ryo_language::domain::targets::types::ResolvedTarget
 pub enum ryo_language::domain::targets::types::TargetReach  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::domain::targets::types::TargetReach::Inside
 pub enum ryo_language::domain::targets::types::TargetReach::Outside
@@ -695,7 +751,7 @@ pub ryo_language::LanguagePoint::TokenWords
 pub ryo_language::LanguagePoint::Notes
 pub ryo_language::LanguagePoint::Fill(ryo_relations::Relation)
 pub ryo_language::LanguagePoint::Named
-pub ryo_language::LanguagePoint::Render
+
 pub ryo_language::LanguagePoint::Projection(ryo_relations::Relation)
 pub ryo_language::LanguagePoint::Project
 pub ryo_language::LanguagePoint::ProjectEntries
@@ -733,7 +789,10 @@ pub struct ryo_language::ProjectToRead<'a> { pub root: &'a ryo_language::RootPat
 pub enum ryo_language::FileNote
 pub enum ryo_language::FileNote::Unwritten
 pub enum ryo_language::FileNote::Written { language: ryo_language::LanguageNumber, notes: ryo_language::Bytes }
-pub struct ryo_language::LanguageNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_language::LanguageNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_language::LanguageNumber
+impl core::convert::From<ryo_language::LanguageNumber> for u32
+pub const fn ryo_language::LanguageNumber::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_language::RefusedManifest { pub language: ryo_relations::LanguageName, pub path: ryo_language::FilePath, pub reason: ryo_language::ToolMessage }
 pub enum ryo_language::LanguageError  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_language::LanguageError::Manifest { reason: ryo_language::ToolMessage }
@@ -742,27 +801,40 @@ impl core::error::Error for ryo_language::LanguageError
 pub enum ryo_language::ManifestReading  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::ManifestReading::Read
 pub enum ryo_language::ManifestReading::NotRead
-pub trait ryo_language::FillItem
+pub trait ryo_language::FillItem where ryo_relations::CatalogMembership: From<[Self::Relation; 0]>
 pub type ryo_language::FillItem::Relation: ryo_relations::RelationsItem
 pub type ryo_language::FillItem::Walk: ryo_language::Fillers
 pub fn ryo_language::FillItem::fill(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)
-pub trait ryo_language::KeyedFillItem: ryo_language::FillItem
+pub trait ryo_language::KeyedFillItem: ryo_language::FillItem where ryo_relations::CatalogMembership: From<[Self::Relation; 0]>
 pub const ryo_language::KeyedFillItem::KEYS: &'static [ryo_relations::Column]
 pub fn ryo_language::KeyedFillItem::fill_key(&mut <Self::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, ryo_relations::Column, ryo_table::CellWord, &mut impl ryo_relations::Rows<<Self::Relation as ryo_relations::RelationsItem>::Row>)
-pub trait ryo_language::ManifestItem: ryo_language::declared::Manifest
+pub trait ryo_language::ManifestItem: ryo_language::declared::Manifest where ryo_relations::CatalogMembership: From<[Self::Relation; 0]>
 pub type ryo_language::ManifestItem::Relation: ryo_relations::RelationsItem
 pub type ryo_language::ManifestItem::Derived: Send + Sync + 'static
 pub const ryo_language::ManifestItem::READER: ryo_language::ManifestReader<Self::Relation, Self::Derived>
 pub trait ryo_language::declared::Manifest
 impl<L: ryo_language::LanguagePort + ?Sized> ryo_language::LanguagePort for &L
 pub mod ryo_language::contract
-pub fn ryo_language::contract::conformance(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &impl ryo_measure::instruments::interface::Instruments)
-pub struct ryo_language::contract::ManifestDir(pub &'static str)
-pub fn ryo_language::contract::conformance_with(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &dyn Fn(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>, &impl ryo_measure::instruments::interface::Instruments)
-pub struct ryo_language::contract::ConfiguredFixture { pub language: ryo_language::LanguageConnection }
+pub fn ryo_language::contract::conformance(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
+pub struct ryo_language::contract::ManifestDir
+impl core::convert::From<&'static str> for ryo_language::contract::ManifestDir
+impl core::convert::From<ryo_language::contract::ManifestDir> for &'static str
+pub const fn ryo_language::contract::ManifestDir::literal<const N: usize>(&'static [u8; N]) -> Self
+pub fn ryo_language::contract::conformance_with(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_language::contract::Fixtures, &dyn Fn(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
+pub enum ryo_language::contract::ConfiguredFixture
+pub enum ryo_language::contract::ConfiguredFixture::Inherit
+pub enum ryo_language::contract::ConfiguredFixture::Configured(ryo_language::LanguageConnection)
 pub struct ryo_language::contract::Fixtures { pub kinds: Vec<ryo_language::KindSample>, pub relations: Vec<ryo_language::contract::Expected>, pub manifests: Vec<ryo_language::contract::ManifestExpected>, pub semantic: Vec<ryo_language::contract::SemanticExpected>, pub shape: ryo_language::contract::FixtureShape, pub oracle: ryo_language::contract::FixtureOracle, pub unfilled: Vec<ryo_language::contract::Unfilled> }
-pub struct ryo_language::contract::FixtureRefusal(pub String)
-pub struct ryo_language::contract::FixtureText<'a>(pub &'a str)
+pub struct ryo_language::contract::FixtureRefusal
+impl core::convert::From<String> for ryo_language::contract::FixtureRefusal
+impl core::convert::From<ryo_language::contract::FixtureRefusal> for String
+impl core::convert::AsRef<str> for ryo_language::contract::FixtureRefusal
+pub struct ryo_language::contract::FixtureText<'a>
+impl<'a> core::convert::From<&'a str> for ryo_language::contract::FixtureText<'a>
+impl<'a> core::convert::From<ryo_language::contract::FixtureText<'a>> for &'a str
+# The conformance fixture kit IMPLEMENTS `ryo_language::ExpectedRow` on its catalog-specific expected row types.
+# Fixture construction CALLS `ryo_language::ExpectedRow` through expected_rows and ManifestExpected::rows.
+# Both helpers read RELATION and collect cells in column order before conformance receives Fixtures.
 pub trait ryo_language::ExpectedRow
 pub const ryo_language::ExpectedRow::RELATION: ryo_relations::Relation
 pub fn ryo_language::ExpectedRow::cells(&self) -> ryo_language::contract::ExpectedCells
@@ -770,7 +842,9 @@ pub enum ryo_language::contract::Leafness  [derives: Clone, Copy, Debug, Partial
 pub enum ryo_language::contract::Leafness::Node
 pub enum ryo_language::contract::Leafness::Token
 pub struct ryo_language::contract::Walked { pub kind: ryo_tree::KindBits, pub leaf: ryo_language::contract::Leafness, pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub children: Vec<ryo_language::contract::Walked> }
-pub struct ryo_language::contract::WalkSource<'a>(pub &'a str)
+pub struct ryo_language::contract::WalkSource<'a>
+impl<'a> core::convert::From<&'a str> for ryo_language::contract::WalkSource<'a>
+impl<'a> core::convert::From<ryo_language::contract::WalkSource<'a>> for &'a str
 pub type ryo_language::contract::LibraryWalk = fn(ryo_language::contract::WalkSource<'_>) -> ryo_language::contract::Walked
 pub type ryo_language::contract::ReferenceWalk = fn(ryo_language::contract::WalkSource<'_>) -> Result<ryo_language::contract::Walked, ryo_language::contract::ReferenceRefusal>
 pub struct ryo_language::contract::ReferenceRefusal
@@ -778,14 +852,18 @@ pub enum ryo_language::contract::ExpectedShape
 pub enum ryo_language::contract::ExpectedShape::Walk(ryo_language::contract::LibraryWalk)
 pub enum ryo_language::contract::ExpectedShape::Standard(ryo_language::contract::LibraryWalk)
 pub enum ryo_language::contract::ExpectedShape::Reference(ryo_language::contract::ReferenceWalk)
-pub struct ryo_language::contract::ExpectedCells(pub Vec<ryo_language::contract::ExpectedCell>)
+# Constant fixture helpers preserve their inputs. literal checks static UTF-8 in a constant expression.
+pub struct ryo_language::contract::ExpectedCells(pub Vec<ryo_language::contract::ExpectedCell>)  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord]
 pub struct ryo_language::contract::RelationRows { pub relation: ryo_relations::Relation, pub rows: Vec<ryo_language::contract::ExpectedCells> }
 pub struct ryo_language::contract::OracleRows(pub Vec<ryo_language::contract::RelationRows>)
 pub fn ryo_language::contract::OracleRows::of(&self, ryo_relations::Relation) -> &[ryo_language::contract::ExpectedCells]
-pub struct ryo_language::contract::OracleFinding(pub String)
+pub struct ryo_language::contract::OracleFinding
+impl core::convert::From<String> for ryo_language::contract::OracleFinding
+impl core::convert::From<ryo_language::contract::OracleFinding> for String
+impl core::convert::AsRef<str> for ryo_language::contract::OracleFinding
 pub type ryo_language::contract::Oracle = fn(ryo_language::contract::WalkSource<'_>, &ryo_language::contract::OracleRows) -> Vec<ryo_language::contract::OracleFinding>
-pub struct ryo_language::contract::ExpectedPoint { pub line: ryo_tree::Line, pub column: ryo_tree::LineColumn }
-pub enum ryo_language::contract::ExpectedCell
+pub struct ryo_language::contract::ExpectedPoint { pub line: ryo_tree::Line, pub column: ryo_tree::LineColumn }  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord]
+pub enum ryo_language::contract::ExpectedCell  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord]
 pub enum ryo_language::contract::ExpectedCell::Unlocated
 pub enum ryo_language::contract::ExpectedCell::Node(ryo_table::Position)
 pub enum ryo_language::contract::ExpectedCell::Name(ryo_language::contract::CellText)
@@ -794,15 +872,27 @@ pub enum ryo_language::contract::ExpectedCell::File(ryo_language::contract::Cell
 pub enum ryo_language::contract::ExpectedCell::Span(ryo_language::contract::ExpectedPoint, ryo_language::contract::ExpectedPoint)
 pub enum ryo_language::contract::ExpectedCell::Number(ryo_relations::Integer)
 pub enum ryo_language::contract::ExpectedCell::Flag(ryo_language::contract::ExpectedFlag)
-pub struct ryo_language::contract::CellText(pub String)
+pub struct ryo_language::contract::CellText  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_language::contract::CellText
+impl core::convert::From<ryo_language::contract::CellText> for String
+impl core::convert::AsRef<str> for ryo_language::contract::CellText
 impl core::fmt::Display for ryo_language::contract::ExpectedCell
 pub enum ryo_language::contract::ExpectedText
 pub enum ryo_language::contract::ExpectedText::Written(ryo_language::contract::ExpectedName)
 pub enum ryo_language::contract::ExpectedText::Unknown(ryo_language::contract::ExpectedReason)
 pub fn ryo_language::contract::ExpectedText::cell(&self) -> ryo_language::contract::ExpectedCell
-pub struct ryo_language::contract::ExpectedName(pub &'static str)
-pub struct ryo_language::contract::ExpectedReason(pub &'static str)
-pub struct ryo_language::contract::ExpectedPath(pub &'static str)
+pub struct ryo_language::contract::ExpectedName  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedName
+impl core::convert::From<ryo_language::contract::ExpectedName> for &'static str
+pub const fn ryo_language::contract::ExpectedName::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::contract::ExpectedReason  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedReason
+impl core::convert::From<ryo_language::contract::ExpectedReason> for &'static str
+pub const fn ryo_language::contract::ExpectedReason::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::contract::ExpectedPath  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedPath
+impl core::convert::From<ryo_language::contract::ExpectedPath> for &'static str
+pub const fn ryo_language::contract::ExpectedPath::literal<const N: usize>(&'static [u8; N]) -> Self
 pub struct ryo_language::contract::ExpectedFileName(pub ryo_language::contract::ExpectedPath)
 pub enum ryo_language::contract::Locating  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_language::contract::Locating::Located
@@ -810,26 +900,36 @@ pub enum ryo_language::contract::Locating::Unlocated
 pub struct ryo_language::contract::ExpectedStretch { pub located: ryo_language::contract::Locating, pub from: ryo_language::contract::ExpectedPoint, pub to: ryo_language::contract::ExpectedPoint }
 pub struct ryo_language::contract::ExpectedSpan { pub from: ryo_language::contract::ExpectedPoint, pub to: ryo_language::contract::ExpectedPoint }
 pub struct ryo_language::contract::ExpectedNumber(pub ryo_relations::Integer)
-pub struct ryo_language::contract::ExpectedFlag(pub bool)
-pub struct ryo_language::contract::NodePlace(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub fn ryo_language::contract::node(ryo_language::contract::NodePlace) -> ryo_table::Position
-pub fn ryo_language::contract::name(ryo_language::contract::ExpectedName) -> ryo_language::contract::ExpectedText
-pub fn ryo_language::contract::unknown(ryo_language::contract::ExpectedReason) -> ryo_language::contract::ExpectedText
-pub fn ryo_language::contract::file(ryo_language::contract::ExpectedPath) -> ryo_language::contract::ExpectedFileName
-pub fn ryo_language::contract::span(ryo_language::contract::ExpectedSpan) -> ryo_language::contract::ExpectedStretch
-pub fn ryo_language::contract::number(ryo_relations::Integer) -> ryo_language::contract::ExpectedNumber
+pub struct ryo_language::contract::ExpectedFlag  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord]
+impl core::convert::From<bool> for ryo_language::contract::ExpectedFlag
+impl core::convert::From<ryo_language::contract::ExpectedFlag> for bool
+pub const ryo_language::contract::ExpectedFlag::TRUE: Self
+pub const ryo_language::contract::ExpectedFlag::FALSE: Self
+pub use ryo_language::contract::NodePlace = ryo_table::Position
+pub const fn ryo_language::contract::node(ryo_language::contract::NodePlace) -> ryo_table::Position
+pub const fn ryo_language::contract::name(ryo_language::contract::ExpectedName) -> ryo_language::contract::ExpectedText
+pub const fn ryo_language::contract::unknown(ryo_language::contract::ExpectedReason) -> ryo_language::contract::ExpectedText
+pub const fn ryo_language::contract::file(ryo_language::contract::ExpectedPath) -> ryo_language::contract::ExpectedFileName
+pub const fn ryo_language::contract::span(ryo_language::contract::ExpectedSpan) -> ryo_language::contract::ExpectedStretch
+pub const fn ryo_language::contract::number(ryo_relations::Integer) -> ryo_language::contract::ExpectedNumber
 impl core::convert::From<ryo_table::Position> for ryo_language::contract::ExpectedCell
 impl core::convert::From<ryo_language::contract::ExpectedText> for ryo_language::contract::ExpectedCell
 impl core::convert::From<ryo_language::contract::ExpectedFileName> for ryo_language::contract::ExpectedCell
 impl core::convert::From<ryo_language::contract::ExpectedStretch> for ryo_language::contract::ExpectedCell
 impl core::convert::From<ryo_language::contract::ExpectedNumber> for ryo_language::contract::ExpectedCell
 pub fn ryo_language::contract::expected_rows<Row: ryo_language::ExpectedRow>(&[Row]) -> ryo_language::contract::Expected
-pub struct ryo_language::contract::ExpectedFolder(pub &'static str)
+pub struct ryo_language::contract::ExpectedFolder
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedFolder
+impl core::convert::From<ryo_language::contract::ExpectedFolder> for &'static str
+pub const fn ryo_language::contract::ExpectedFolder::literal<const N: usize>(&'static [u8; N]) -> Self
 pub struct ryo_language::contract::Expected { pub relation: ryo_language::contract::ExpectedFolder, pub rows: Vec<ryo_language::contract::ExpectedCells> }
-pub struct ryo_language::contract::ManifestCase(pub &'static str)
+pub struct ryo_language::contract::ManifestCase
+impl core::convert::From<&'static str> for ryo_language::contract::ManifestCase
+impl core::convert::From<ryo_language::contract::ManifestCase> for &'static str
+pub const fn ryo_language::contract::ManifestCase::literal<const N: usize>(&'static [u8; N]) -> Self
 pub struct ryo_language::contract::ManifestRow { pub folder: ryo_language::contract::ExpectedFolder, pub cells: ryo_language::contract::ExpectedCells }
 pub struct ryo_language::contract::ManifestExpected { pub case: ryo_language::contract::ManifestCase, pub rows: Vec<ryo_language::contract::ManifestRow> }
-pub fn ryo_language::contract::ManifestExpected::of(ryo_language::contract::ManifestCase) -> Self
+pub const fn ryo_language::contract::ManifestExpected::of(ryo_language::contract::ManifestCase) -> Self
 pub fn ryo_language::contract::ManifestExpected::rows<Row: ryo_language::ExpectedRow>(self, &[Row]) -> Self
 pub struct ryo_language::contract::SemanticExpected { pub source: ryo_language::SourceFile, pub start: ryo_table::Offset, pub end: ryo_table::Offset, pub context: ryo_operators::RenderContext, pub outcome: ryo_operators::RenderOutcome }
 pub enum ryo_language::contract::FixtureShape
@@ -838,13 +938,19 @@ pub enum ryo_language::contract::FixtureShape::Unwalked
 pub enum ryo_language::contract::FixtureOracle
 pub enum ryo_language::contract::FixtureOracle::Checked(ryo_language::contract::Oracle)
 pub enum ryo_language::contract::FixtureOracle::Unchecked
-pub struct ryo_language::contract::ExpectedColumnName(pub &'static str)
+pub struct ryo_language::contract::ExpectedColumnName
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedColumnName
+impl core::convert::From<ryo_language::contract::ExpectedColumnName> for &'static str
+pub const fn ryo_language::contract::ExpectedColumnName::literal<const N: usize>(&'static [u8; N]) -> Self
 pub struct ryo_language::contract::Unfilled { pub relation: ryo_language::contract::ExpectedFolder, pub column: ryo_language::contract::ExpectedColumnName, pub unshown: ryo_language::contract::Unshown, pub reason: ryo_language::Why }
 pub enum ryo_language::contract::Unshown
 pub enum ryo_language::contract::Unshown::Filled
 pub enum ryo_language::contract::Unshown::Word(ryo_language::contract::ExpectedWord)
-pub struct ryo_language::contract::ExpectedWord(pub &'static str)
-pub enum ryo_language::contract::Want
+pub struct ryo_language::contract::ExpectedWord
+impl core::convert::From<&'static str> for ryo_language::contract::ExpectedWord
+impl core::convert::From<ryo_language::contract::ExpectedWord> for &'static str
+pub const fn ryo_language::contract::ExpectedWord::literal<const N: usize>(&'static [u8; N]) -> Self
+pub enum ryo_language::contract::Want  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_language::contract::Want::Unlocated
 pub enum ryo_language::contract::Want::Node(ryo_language::contract::NodePlace)
 pub enum ryo_language::contract::Want::Name(ryo_language::contract::ExpectedName)
@@ -854,20 +960,26 @@ pub enum ryo_language::contract::Want::Span(ryo_language::contract::ExpectedPoin
 pub enum ryo_language::contract::Want::Number(ryo_relations::Integer)
 pub enum ryo_language::contract::Want::Flag(ryo_language::contract::ExpectedFlag)
 pub type ryo_language::contract::Wanted = &'static [&'static [ryo_language::contract::Want]]
-pub fn ryo_language::contract::want_node(ryo_language::contract::NodePlace) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_unknown(ryo_language::contract::ExpectedReason) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_name(ryo_language::contract::ExpectedName) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_file(ryo_language::contract::ExpectedPath) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_span(ryo_language::contract::ExpectedSpan) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_number(ryo_relations::Integer) -> ryo_language::contract::Want
-pub fn ryo_language::contract::want_flag(ryo_language::contract::ExpectedFlag) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_node(ryo_language::contract::NodePlace) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_unknown(ryo_language::contract::ExpectedReason) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_name(ryo_language::contract::ExpectedName) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_file(ryo_language::contract::ExpectedPath) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_span(ryo_language::contract::ExpectedSpan) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_number(ryo_relations::Integer) -> ryo_language::contract::Want
+pub const fn ryo_language::contract::want_flag(ryo_language::contract::ExpectedFlag) -> ryo_language::contract::Want
 pub fn ryo_language::contract::kept(Vec<ryo_language::contract::ExpectedCells>) -> ryo_language::contract::Wanted
-pub fn ryo_language::contract::unlocated() -> ryo_language::contract::ExpectedStretch
-pub struct ryo_language::contract::ReadingCause(pub &'static str)
-pub struct ryo_language::contract::Reading { pub rows: ryo_language::contract::Wanted, pub causes: &'static [ryo_language::contract::ReadingCause] }
-pub struct ryo_language::contract::WrittenPath<'a>(pub &'a str)
+pub const fn ryo_language::contract::unlocated() -> ryo_language::contract::ExpectedStretch
+pub struct ryo_language::contract::ReadingCause  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<&'static str> for ryo_language::contract::ReadingCause
+impl core::convert::From<ryo_language::contract::ReadingCause> for &'static str
+pub const fn ryo_language::contract::ReadingCause::literal<const N: usize>(&'static [u8; N]) -> Self
+pub struct ryo_language::contract::Reading { pub rows: ryo_language::contract::Wanted, pub causes: &'static [ryo_language::contract::ReadingCause] }  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_language::contract::WrittenPath<'a>
+impl<'a> core::convert::From<&'a str> for ryo_language::contract::WrittenPath<'a>
+impl<'a> core::convert::From<ryo_language::contract::WrittenPath<'a>> for &'a str
 pub struct ryo_language::contract::WrittenFiles<'a> { pub files: &'a [ryo_language::contract::WrittenPath<'a>], pub text: ryo_language::ByteSlice<'a> }
 pub struct ryo_language::contract::WrittenRelation<'a> { pub shown: ryo_language::SourcePath<'a>, pub relation: ryo_relations::Relation }
+# The owning public entry delegates to a private helper borrowing the collector; nested kit reads use that helper.
 pub fn ryo_language::contract::written(ryo_language::contract::Collect, ryo_language::Symbols, ryo_language::contract::WrittenFiles<'_>, ryo_language::contract::WrittenRelation<'_>, &'static [ryo_relations::UnknownName]) -> ryo_language::contract::Reading
 pub fn ryo_language::contract::point_of(ryo_language::ByteSlice<'_>, ryo_table::Offset) -> ryo_language::contract::ExpectedPoint
 pub struct ryo_language::contract::Growth { pub relation: ryo_relations::Relation, pub size: ryo_relations::RelationSize, pub small: ryo_table::Count, pub large: ryo_table::Count }
@@ -883,15 +995,20 @@ pub enum ryo_language::contract::GrowthFault::KeyRows(ryo_relations::Column)
 pub enum ryo_language::contract::GrowthFault::KeyGrew(ryo_relations::Column)
 pub struct ryo_language::contract::GrowthReport { pub small: ryo_table::Count, pub large: ryo_table::Count, pub relations: Vec<ryo_language::contract::Growth>, pub keys: Vec<ryo_language::contract::KeyGrowth>, pub faults: Vec<ryo_language::contract::GrowthFault> }
 pub fn ryo_language::contract::grown(&ryo_language::FixedNames, ryo_table::Count, &mut dyn FnMut(ryo_table::Count, &mut dyn FnMut(ryo_language::FileFacts<'_>))) -> ryo_language::contract::GrowthReport
-pub fn ryo_language::contract::project(&impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase)
+pub fn ryo_language::contract::project(&impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase, &mut ryo_language::contract::Collect)
+pub fn ryo_language::contract::project_rows<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase>(&P, &ryo_language::ProjectRequest, &mut ryo_language::Symbols, &mut ryo_language::contract::Collect) -> Result<ryo_language::Resolved, ryo_language::ProjectError>
 pub fn ryo_language::contract::walk(&impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase)
-pub fn ryo_language::contract::allocations_of_linked(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir) -> ryo_language::contract::WalkAllocations
+pub fn ryo_language::contract::allocations_of_linked(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &mut impl FnMut(&ryo_language::SourceFile) -> Result<(), ryo_language::WalkError>, &mut ryo_language::contract::Collect) -> ryo_language::contract::WalkAllocations
 pub struct ryo_language::contract::WalkAllocations(pub Vec<ryo_language::contract::SampleAllocation>)
-pub struct ryo_language::contract::SampleAllocation { pub sample: ryo_language::SourceFile, pub walked: ryo_language::contract::AllocationBlocks }
-pub struct ryo_language::contract::AllocationBlocks(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub fn ryo_language::contract::routes_frozen(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, &impl ryo_measure::instruments::interface::Instruments)
-pub fn ryo_language::contract::record_routes(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, ryo_language::contract::RecordReason, &impl ryo_measure::instruments::interface::Instruments)
-pub fn ryo_language::contract::routes_corpus_frozen(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, ryo_language::contract::CorpusRoots, ryo_language::contract::CorpusName, &impl ryo_measure::instruments::interface::Instruments)
+pub struct ryo_language::contract::SampleAllocation { pub sample: ryo_language::SourceFile, pub walked: ryo_language::contract::AllocationBlocks, pub parser: ryo_language::contract::AllocationBlocks }
+pub struct ryo_language::contract::AllocationBlocks  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_language::contract::AllocationBlocks
+impl core::convert::From<ryo_language::contract::AllocationBlocks> for u64
+pub const fn ryo_language::contract::AllocationBlocks::from_le_bytes([u8; 8]) -> Self
+pub fn ryo_language::contract::routes_frozen(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
+pub fn ryo_language::contract::record_routes(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, ryo_language::contract::RecordReason, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
+pub fn ryo_language::contract::routes_corpus_frozen(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, ryo_language::contract::CorpusRoots, ryo_language::contract::CorpusName, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
+pub fn ryo_language::contract::record_routes_corpus(&ryo_language::LanguageConnection, ryo_language::contract::ManifestDir, &ryo_relations::LanguageName, ryo_language::contract::CorpusRoots, ryo_language::contract::CorpusName, ryo_language::contract::RecordReason, &impl ryo_measure::instruments::interface::Instruments, &mut ryo_language::contract::Collect)
 pub struct ryo_language::contract::RecordReason(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_language::contract::CorpusRoots(pub Vec<std::path::PathBuf>)  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_language::contract::CorpusName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
@@ -1052,9 +1169,9 @@ pub trait ryo_language::inbound::use_cases::parse::named::NumberedFacts  -- repl
 pub fn ryo_language::inbound::use_cases::parse::named::NumberedReader::explicit(&mut self, bool)  -- `WalkRequest::explicit`
 pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::buffers(&self) -> Box<dyn Any + Send>  -- `open` (the reader owns the scratch); its callers are the conformance kit (frozen.rs, walked.rs), the walk use case test and python's contract test, restated on `open` (decision 9)
 pub fn ryo_language::inbound::use_cases::walk::types::WalkEngine::walk_file(..) -> Result<(), WalkError>  -- `open` then `NumberedReader::visit`; same callers as `buffers` (not "doctests and the python bench only"; decision 9)
-pub struct ryo_language::inbound::use_cases::parse::named::NumberedFile<'a>::fact_words  -- the caller's `Dictionary` passed to `fill`/`named`/`render`; the language owns no dictionary and clears none
+pub struct ryo_language::inbound::use_cases::parse::named::NumberedFile<'a>::fact_words  -- the reader lends separate file and named layers; fill and render use fact_words
 pub fn ryo_language::domain::facts::service::{fixed, syntax_error_rows}  -- `ryo_language::fixed(&FixedIds, FixedWord)` and `ryo_language::syntax_error_rows` (section 2), not to symbols
-pub trait ryo_language::domain::semantics::types::SemanticSession  -- `FactSource::render`, a batch
+pub trait ryo_language::domain::semantics::types::SemanticSession  -- `FactSource::render`, one scalar result
 pub trait ryo_language::domain::answers::types::ReadItem  -- the per-element reader of a syntax relation; no language implements it at the tip; the fill (`FillItem`, `fills!`) answers what it answered
 pub trait ryo_language::domain::answers::types::Visiting<R, M>  -- same (it wrote rows one element at a time through `dyn Rows`)
 pub trait ryo_language::domain::answers::types::Semantics<M>  -- same: the optional relations are filled through `Fillers` and listed in `capabilities`

@@ -1267,6 +1267,9 @@ D1 keeps remaining worker records at first ask; D7 shares the measured set (“w
    Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request
    populations. On rule fault call ended() then request_ended(); discard file memo, known and indexes; retain visit
    counters, records and answer pages.
+   For local coverage, execute calls `FileBuffers::with_restricted_frame`. Preserve the shared node results,
+   evaluate in fresh file results in the same store, release them and restore the shared frame before returning.
+   On a returned fault, execute clears the restored frame and request memo. Unrestricted bindings share file results.
 20. **Kernel injection.** PrepareService::new(K,I) and RunService::new(K,T,I) receive the same configured kernel set.
 21. **How the driver turns the tree's kind and field codes into words.** Example: `run.kind_sym` is set per language
    at bind (check_session.rs:891) and read by the in-place tree cell (finish.rs:924; view_cols.rs:60, :64), the need

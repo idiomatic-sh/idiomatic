@@ -13,12 +13,15 @@
 # files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
 # A full scope hit replays the cross-file rules (`KeptScope.whole`, sheet 5b'). The `Box` forwarding impl makes a
 # `Box<dyn CachePort>` a `CachePort` itself, so the contract table runs every store through one type. `keep` writes
-# nothing when the encoding's checksum equals the one on disk (K kept.rs:714). IMPORTS: measure (the measuring
-# adapter). Outside: blake3, object (the build id), thiserror.
+# nothing when complete encoded bytes equal the file under the publication lock. IMPORTS: measure (the measuring
+# adapter). Outside: tempfile, blake3, object (the build id), thiserror.
 # inbound/lint's kept-run adapter `kept_run::factory::cached(C)` is the only caller of `read` and `keep`; the product
 # composes `memory` or `file` into it; `discard` is the tests' null store (spec decision 8, section 9). `running_build`
 # makes the build identity the edge hands `file` (build 139's read, stored.rs:446-454), or `CacheError::Unidentified`. The key and record builders stay
 # public (decision 9: checklist A2 counts the one builder and reader of a reachable type as reachable).
+# A file keep that fails before replacement leaves the previous file intact. After replacement, directory sync failure
+# leaves the complete new file visible with unknown crash durability. Either error is Unwritable; lint emits
+# `publish completed session: {e}` and returns its computed answers.
 # No public line returns or holds an `Option`: `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
 # and `bytes -> Result<_, RecordTruncated>`. No bare integer, byte slice or text in a public line (`KeyField`,
 # `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three stores and `running_build` sit at
@@ -85,9 +88,20 @@ pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter
 pub fn ryo_cache::RecordWriter::number(&mut self, ryo_cache::RecordNumber)
 pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord
 pub struct ryo_cache::RecordWriter  [derives: Default]
-pub struct ryo_cache::KeyField<'a>(pub &'a [u8])
-pub struct ryo_cache::RecordBytes<'a>(pub &'a [u8])
-pub struct ryo_cache::RecordNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_cache::KeyField<'a>
+impl<'a> From<&'a [u8]> for ryo_cache::KeyField<'a>
+impl AsRef<[u8]> for ryo_cache::KeyField<'_>
+pub struct ryo_cache::RecordBytes<'a>
+impl<'a> From<&'a [u8]> for ryo_cache::RecordBytes<'a>
+impl AsRef<[u8]> for ryo_cache::RecordBytes<'_>
+pub struct ryo_cache::RecordNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl From<u64> for ryo_cache::RecordNumber
+impl From<ryo_cache::RecordNumber> for u64
+pub struct ryo_cache::RecordTag  [derives: Clone, Copy, Debug, PartialEq, Eq]
+impl From<u8> for ryo_cache::RecordTag
+impl From<ryo_cache::RecordTag> for u8
+pub fn ryo_cache::RecordWriter::tag(&mut self, ryo_cache::RecordTag)
+pub fn ryo_cache::RecordReader::tag(&mut self) -> Result<ryo_cache::RecordTag, ryo_cache::RecordTruncated>
 pub enum ryo_cache::CacheError  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_cache::CacheError::Unreadable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
 pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
@@ -95,7 +109,7 @@ pub enum ryo_cache::CacheError::Unidentified { reason: ryo_cache::CacheFailure }
 impl core::fmt::Display for ryo_cache::CacheError
 impl core::error::Error for ryo_cache::CacheError
 pub struct ryo_cache::CacheFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_cache::CacheDirectory(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_cache::CacheDirectory(pub std::path::PathBuf)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
 # FACTORIES (not a contract)
 pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
@@ -103,7 +117,7 @@ pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::in
 pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::running_build() -> Result<ryo_cache::BuildIdentity, ryo_cache::CacheError>
 pub struct ryo_cache::BuildIdentity(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: ryo_cache::BuildIdentity }
+pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: Result<ryo_cache::BuildIdentity, ryo_cache::CacheError> }
 
 # NO LONGER PUBLIC
 pub ryo_cache::CachePoint::Keeps  -- not built (flag F4: the point of the removed `keeps`)
@@ -136,7 +150,7 @@ pub fn ryo_executor::check_session::replay::stored::Store::{prepare, probe, reus
 pub fn ryo_executor::check_session::replay::stored::Store::{open, directory, publish, request_inputs, bind_work, offer, truncate_work, bind_version, inventory, contract_file, lookup, lookup_in, lookup_for, packet, put, record, group, changed_record, same_frontier, program_inputs, remember_program_inputs, environment_proof}  -- the other 22: `read`/`keep` and private adapter work
 pub type ryo_executor::check_session::replay::stored::Key = [u8; 32]  -- `KeptKey`
 pub fn ryo_executor::check_session::replay::stored::key(value: impl Hash) -> Key  -- `KeyWriter`
-pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- (corpus decision 3) only `Stamp` goes to outbound/corpus; the content digest is this crate's (`KeyWriter`, made once per file version, only for a file whose stamp moved); `SavedStamp`, `FileObservation`, `Observations`, `InputScope`, `RequestInputs` stay here with the whole-session store (decision 1)
+pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- Hash every listed version on a keeping run. The whole record contains consulted content paths with digest or absence, and separately the observed path kinds. Re-read consulted content and compare both evidence classes before whole replay. Drop the old observation store.
 pub struct ryo_executor::check_session::replay::stored::request_answers::{Record, Packet, Schema, PackedRow, Rows} / enum PackedValue / fn pack_rows, unpack_rows  -- a request's packed answer rows: what a record says is lint's
 pub fn ryo_executor::check_session::stored_block::{encode, pack_column, restore} / enum Column, Word, WordId / struct Header  -- frontier column blocks: never kept (application/project decision 3)
 pub struct ryo_executor::check_session::replay::stored::shards::{Shards, Packets, Records, MappedRecord}  -- the adapter's private file form

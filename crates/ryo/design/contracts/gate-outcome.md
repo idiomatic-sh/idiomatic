@@ -274,7 +274,8 @@ gate.
   replay image (`crates/tastemaker/benchmarks/project/live`, benchmarks DECISIONS.md 23.1): Tastemaker's captured calls
   replayed
   as `Linter::lint` calls through the NEW SDK, linking the SDK and the nine languages and no Tastemaker product code.
-  Its cells:
+  The comparator and floor generator use the same six replay cells. One-worker wall is judged. Compare identical
+  normalized commands, workload identities and worker counts on both arms. The cells are
   `tm --tm-batch` over the check's captured manifests, CPU and wall at one worker and ten-worker wall, the heap
   observer's high
   water at one and ten workers, and start-up on an empty manifest, each against build 139's `tm --tm-batch` (the
@@ -309,7 +310,7 @@ gate.
 | bench | cell | build 139 measured | best measured | noise floor | gate | expected with the plan (item, source) |
 |---|---|---|---|---|---|---|
 | dagster | total CPU, one worker | **nf139 18.167 CPU-s** (wall 18.222 s); recorded earlier: 19.89 CPU-s (G; PP 17.50-20.36, loaded) | 9.65 CPU-s, R60 263836c56 (TABLE.md:65); 10.049 5e10c3cbd (W121:12) | **0.75%**; indicative, recorded earlier: b121 quiet 0.8% (W121:12); b139 loaded 14.4% (PP) | <= b139 x (1+NF) | below b139: [upgrades.md](upgrades.md) sections 1, 2, 3, 5 and 6 (the driver) and 7 (I001). Target: the pre-join control's 10.998 CPU-s (W87, engine/STATE.md:9808-9813), which read the c63 pack. Measured on fastapi at one worker: the driver +6.097 billion Ir and the pack +2.279 billion (I001 +0.941) over the control's 7.950 billion (build/join-split/REPORT.md section 3); this bench is not split (REPORT section 8). Variant C (-0.29% Ir) and no column copies (2,007,200 cells, domain/table/sheet.md:187) as before. |
-| dagster | ten-worker wall | **nf139 4,385.3 ms** (CPU 25.620 CPU-s, heap high water 1,492.5 MiB, RSS 1,569.3 MiB); recorded earlier: not kept (only a loaded multi-worker price run: one-engine/runs/landing-2a207464ceba…-dagster-gate.json, 13.2 s wall at load 12.4); measure: window-nine | 1.668 s, prototype pool-py 89d13a19e (W121:12); tip best 2.974 b121 (W121:12) | **1.15%** (CPU 0.83%, heap 0.19%); indicative, recorded earlier: b121 4.8% (W121:12) | <= b139 x (1+NF) | below b139: upgrades.md section 4 (the frozen prepared set; each worker also carries sections 1-3 and 5-7). Target 1.668 s (pool-py 89d13a19e, W121, which also read the c63 pack on the pre-join driver). The set's own measured figure: fastapi `prep` 1.637 -> 0.351 CPU-s at ten workers, about 1.29 CPU-s (build/join-split/GAINS-SCOPE.md gain 1b); `requirement_bindings` 412 at every worker count (REPORT section 3.3: 2,472 at six shards, +3.98 billion Ir) |
+| dagster | ten-worker wall | **nf139 4,385.3 ms** (CPU 25.620 CPU-s, heap high water 1,492.5 MiB, RSS 1,569.3 MiB); recorded earlier: not kept (only a loaded multi-worker price run: one-engine/runs/landing-2a207464ceba…-dagster-gate.json, 13.2 s wall at load 12.4); measure: window-nine | 1.668 s, prototype pool-py 89d13a19e (W121:12); tip best 2.974 b121 (W121:12) | **1.15%** (CPU 0.83%, heap 0.19%); indicative, recorded earlier: b121 4.8% (W121:12) | <= b139 x (1+NF) | below b139: upgrades.md section 4 (the frozen prepared set; each worker also carries sections 1-3 and 5-7). Target 1.668 s (pool-py 89d13a19e, W121, which also read the c63 pack on the pre-join driver). The set's own measured figure: fastapi `prep` 1.637 -> 0.351 CPU-s at ten workers, about 1.29 CPU-s (build/join-split/GAINS-SCOPE.md gain 1b); `requirement_bindings` 412 at every worker count (REPORT section 3.3: 2,472 at six shards, +3.98 billion Ir); owner binds, merges and prepares once per call and language before spread; workers seed at open, with remaining records first-ask |
 | dagster | peak, one worker | **nf139 heap high water 419.3 MiB** (RSS 461.9 MiB, info); recorded earlier: 461.5 MiB (G; PP 461.4-461.7) | 285.5 MiB 5e10c3cbd (W87, W121:42); R60 304.3 (TABLE.md:65) | **0.00%** on the heap high water (RSS 0.02%, info); indicative, recorded earlier: b121 1.8% (W121:12); b139 0.06% (PP) | <= b139 x (1+NF) | 461.5 (floor). No plan item restores the pre-join peak. Row 7's 477 MiB and row 18 are held |
 | dagster | warm rerun | **nf139 225.2 ms** (CPU 224.9 ms); recorded earlier: 322.3 ms (OS, loaded) | 48 ms build 121 (W121:12); PG 14 claim 49.6 ms | **8.98%** (CPU 8.98%); indicative, recorded earlier: b121 4.2% | <= b139 x (1+NF) | below b139: K's look-up before any preparation (PG 53, 14; outbound/cache, inbound/lint). Dagster not measured on K |
 | dagster | one edit | **nf139 5,384.0 ms** (CPU 5,352.2 ms); recorded earlier: 9,191.6 ms (OS, loaded) | 203 ms 5e10c3cbd (W121:12) | **5.16%** (CPU 3.79%); indicative, recorded earlier: b121 2.3% | <= b139 x (1+NF) | below b139: K (PG 53). Not measured on dagster; Django's ratio 2,469 -> 475 suggests about 1.8 s. 203 ms is not restored: no cross-file contribution is kept (cache decision 5, outbound/cache/sheet.md:551-557) |
@@ -731,8 +732,9 @@ Every real tool is one adapter of `ryo_measure::Instruments` in `ryo_profile` (`
 `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`,
 `InstrumentsInstructionsAdapter`,
 `InstrumentsSamplesAdapter`, `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`,
-`InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool). No cargo feature and no runtime tool list
-exist. No engine crate reads a clock: build 139's printed clock keys are `InstrumentsRunCountersAdapter`'s readings at
+`InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for hardware, trace, counts, run counters and clock).
+No cargo feature and no runtime tool list exist. No engine crate reads a clock.
+Build 139's printed clock keys are `InstrumentsRunCountersAdapter`'s readings at
 the
 owners' points, read in the measuring images (profiling.md 1.7), so they are not gate cells; the judged cells (CPU,
 wall,

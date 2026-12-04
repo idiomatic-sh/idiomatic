@@ -5,6 +5,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use ryo_measure::{Instruments, InstrumentsOff};
+use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
 use ryo_store::{ColumnPool, ColumnPoolService, PackedTable, PoolColumns, PreparedShape, Store, Stores, WorkerTable};
 use ryo_table::{
     CarryNumbers, CellKind, CellWord, ColumnIndex, ColumnNumber, ColumnRead, Count, IndexKey, IndexSpare, InlineKey,
@@ -57,14 +58,14 @@ impl ColumnPool for CountingPool {
         if let Ok(mut book) = self.kept.lock() {
             *book.calls.entry("list").or_default() += 1;
         }
-        PoolColumns(Vec::with_capacity(columns.0))
+        PoolColumns(Vec::with_capacity(usize::from(columns)))
     }
     fn take(&self, room: RowCount, columns: Count, into: &mut PoolColumns) {
         if let Ok(mut book) = self.kept.lock() {
             *book.calls.entry("take").or_default() += 1;
-            for _ in 0..columns.0 {
+            for _ in 0..usize::from(columns) {
                 let mut column = book.columns.pop().unwrap_or_default();
-                column.reserve(room.0);
+                column.reserve(usize::from(room));
                 into.0.push(column);
             }
         }
@@ -91,7 +92,7 @@ fn carried_input<P: ColumnPool, I: Instruments>(
     store.population(step, pieces)
 }
 
-/// Ledger L7 proof: the table listing's form, instantiated at the store.
+/// Prepared-step argument (finish/session.rs:78, input.agrees(&sc.names,&sc.tys)).
 fn p<S: Tables>(s: &mut S, sh: &S::Prepared, k: &[&S::Packed]) -> Result<S::Table, TableError> {
     s.population(sh, k)
 }
@@ -118,7 +119,7 @@ fn contains_keys<P: ColumnPool, I: Instruments>(
     false
 }
 
-/// Findings 6 and 9 and ledger L5 proof: the select kernel's keyed read borrows the rows of a key from the store's
+/// Borrowed hit rows (L5): the select kernel's keyed read borrows the rows of a key from the store's
 /// reader and gathers them, no list filled (mirrors `Some(ix) => match ix.get(&key) {`
 /// @2a207464c:crates/ryo/crates/executor/src/finish/select_kernel.rs:970).
 fn select_by_key<P: ColumnPool, I: Instruments>(
@@ -128,7 +129,7 @@ fn select_by_key<P: ColumnPool, I: Instruments>(
     column: ColumnNumber,
     keys: &[CellWord],
 ) -> WorkerTable<P, I> {
-    let mut out = store.write(shape, RowCount(0));
+    let mut out = store.write(shape, RowCount::from(0));
     let reader = store.read(table);
     for key in keys {
         let rows: MatchedRows<'_> = reader.rows_of(column, *key);
@@ -137,7 +138,7 @@ fn select_by_key<P: ColumnPool, I: Instruments>(
     out.finish()
 }
 
-/// Ledger L5 proof, at the store's reader.
+/// Borrow the hit list as in finish/select_kernel.rs:970, ix.get(&key).
 fn first<R: TableRead>(r: &R, c: ColumnNumber, k: CellWord) -> usize {
     r.rows_of(c, k).0.len()
 }
@@ -155,22 +156,22 @@ fn extend<P: ColumnPool, I: Instruments>(
     let mut out = store.write(shape, reader.rows());
     out.append(&reader);
     let mut column = TableFill::take(&mut out);
-    column.resize(reader.rows().0, value);
+    column.resize(usize::from(reader.rows()), value);
     TableWrite::column(&mut out, column);
     out.finish()
 }
 
-/// Ledger L8 proof, at the store's writer.
+/// Adopt a tail as in finish.rs:2263, out.cols.push(col).
 fn w<W: TableWrite>(w: &mut W, c: Vec<CellWord>) {
     w.column(c)
 }
 
-/// Ledger L34 proof.
+/// Borrow a posting as in finish.rs:3901, get(&self, k: &u64).
 fn g(i: &ColumnIndex) -> usize {
-    i.get(IndexKey(0)).0.len()
+    i.get(IndexKey::from(0)).0.len()
 }
 
-/// Ledger L71 proof.
+/// Acquire reusable key space for from_keys (finish.rs:3854, keys: Vec<u64>).
 fn k(spare: &mut IndexSpare) -> usize {
     spare.keys().len()
 }
@@ -194,6 +195,23 @@ struct PieceBlock {
     columns: Arc<Vec<Vec<CellWord>>>,
     /// The rows of each probed column in key order.
     postings: RefCell<HashMap<ColumnNumber, Vec<RowNumber>>>,
+    /// Stable hit lists lent through rows_of.
+    hits: OnceCell<Vec<OnceCell<ColumnIndex>>>,
+}
+
+impl PieceBlock {
+    /// Borrow a stable posting for the specified key (finish.rs:3901).
+    fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
+        let Some(cells) = self.columns.get(slot(column)) else { return MatchedRows(&[]) };
+        let slots = self.hits.get_or_init(|| (0..self.columns.len()).map(|_| OnceCell::new()).collect());
+        let index = slots[slot(column)].get_or_init(|| {
+            let mut spare = IndexSpare::default();
+            let mut keys = spare.keys();
+            keys.extend(cells.iter().map(|word| IndexKey::from(u64::from(*word))));
+            ColumnIndex::from_keys(RowCount::from(cells.len()), keys, &mut spare)
+        });
+        index.get(IndexKey::from(u64::from(key)))
+    }
 }
 
 impl WorkerRoom {
@@ -204,7 +222,7 @@ impl WorkerRoom {
         let address = Arc::as_ptr(columns) as usize;
         let mut blocks = self.blocks.borrow_mut();
         Rc::clone(blocks.entry(address).or_insert_with(|| {
-            Rc::new(PieceBlock { columns: Arc::clone(columns), postings: RefCell::new(HashMap::new()) })
+            Rc::new(PieceBlock { columns: Arc::clone(columns), postings: RefCell::new(HashMap::new()), hits: OnceCell::new() })
         }))
     }
 }
@@ -227,13 +245,13 @@ struct PieceCursor<'c> {
 
 impl ColumnRead for PieceCursor<'_> {
     fn at(&self, row: RowNumber) -> CellWord {
-        self.cells.get(usize::try_from(row.0).unwrap_or(usize::MAX)).copied().unwrap_or_default()
+        self.cells.get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX)).copied().unwrap_or_default()
     }
 }
 
 /// The slot of a column number.
 fn slot(column: ColumnNumber) -> usize {
-    usize::try_from(column.0).unwrap_or(usize::MAX)
+    usize::try_from(u32::from(column)).unwrap_or(usize::MAX)
 }
 
 impl TableRead for PieceReader<'_> {
@@ -246,6 +264,9 @@ impl TableRead for PieceReader<'_> {
     }
     fn kind(&self, _column: ColumnNumber) -> CellKind {
         CellKind::Node
+    }
+    fn width(&self) -> Count {
+        Count::from(self.block.columns.len())
     }
     fn rows(&self) -> RowCount {
         self.rows
@@ -260,10 +281,10 @@ impl TableRead for PieceReader<'_> {
             RowHit::Miss
         });
     }
-    fn rows_of(&self, _column: ColumnNumber, _key: CellWord) -> MatchedRows<'_> {
-        MatchedRows(&[])
+    fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
+        self.block.rows_of(column, key)
     }
-    /// Finding 4 and 5, ledger L36: the block's postings are made on the first probe of a column and kept in the block
+    /// Sorted-posting branch only (population.rs:307-314): the block's postings are made on the first probe of a column and kept in the block
     /// for the store's life; the walk stops at the first row the closure answers `Hit` for (mirrors
     /// `let posting = indices.entry(col).or_insert_with(|| {`
     /// @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:307).
@@ -271,7 +292,7 @@ impl TableRead for PieceReader<'_> {
         let cursor = self.column(column);
         let mut postings = self.block.postings.borrow_mut();
         let posting = postings.entry(column).or_insert_with(|| {
-            let mut rows: Vec<RowNumber> = (0..u32::try_from(self.rows.0).unwrap_or(u32::MAX)).map(RowNumber).collect();
+            let mut rows: Vec<RowNumber> = (0..u32::try_from(usize::from(self.rows)).unwrap_or(u32::MAX)).map(RowNumber::from).collect();
             rows.sort_unstable_by_key(|row| (cursor.at(*row), *row));
             rows
         });
@@ -310,10 +331,10 @@ impl KeptIndexes {
         let index = once.get_or_init(|| {
             let mut spare = self.room.spare.borrow_mut();
             let mut keys = spare.keys();
-            keys.extend(cells.iter().map(|cell| IndexKey(cell.0)));
-            ColumnIndex::from_keys(RowCount(cells.len()), keys, &mut spare)
+            keys.extend(cells.iter().map(|cell| IndexKey::from(u64::from(*cell))));
+            ColumnIndex::from_keys(RowCount::from(cells.len()), keys, &mut spare)
         });
-        index.get(IndexKey(key.0))
+        index.get(IndexKey::from(u64::from(key)))
     }
 }
 
@@ -330,29 +351,31 @@ impl Drop for KeptIndexes {
     }
 }
 
-/// Note 11: a packed table's keyed read from `&self` on any thread: a `OnceLock` per column built with the table's
-/// own spare, so the type stays `Send + Sync` (mirrors `pub struct CarriedBlock {`
+/// A packed table allocates synchronized index slots only on its first keyed read, with temporary build scratch.
+/// The type stays `Send + Sync` (mirrors `pub struct CarriedBlock {`
 /// @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:572).
 struct PackedIndexes {
     /// The packed columns.
     columns: Vec<Vec<CellWord>>,
     /// One index slot per column, filled on the first ask.
-    indexes: Vec<OnceLock<ColumnIndex>>,
+    indexes: OnceLock<Vec<OnceLock<ColumnIndex>>>,
 }
 
 impl PackedIndexes {
     /// The rows of a key, borrowed from the column's index.
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
-        let (Some(once), Some(cells)) = (self.indexes.get(slot(column)), self.columns.get(slot(column))) else {
+        let Some(cells) = self.columns.get(slot(column)) else { return MatchedRows(&[]) };
+        let indexes = self.indexes.get_or_init(|| (0..self.columns.len()).map(|_| OnceLock::new()).collect());
+        let Some(once) = indexes.get(slot(column)) else {
             return MatchedRows(&[]);
         };
         let index = once.get_or_init(|| {
             let mut spare = IndexSpare::default();
             let mut keys = spare.keys();
-            keys.extend(cells.iter().map(|cell| IndexKey(cell.0)));
-            ColumnIndex::from_keys(RowCount(cells.len()), keys, &mut spare)
+            keys.extend(cells.iter().map(|cell| IndexKey::from(u64::from(*cell))));
+            ColumnIndex::from_keys(RowCount::from(cells.len()), keys, &mut spare)
         });
-        index.get(IndexKey(key.0))
+        index.get(IndexKey::from(u64::from(key)))
     }
 }
 
@@ -363,6 +386,7 @@ fn crosses<T: Send + Sync>() {}
 fn packed_crosses() {
     crosses::<PackedIndexes>();
     crosses::<PackedTable>();
+    crosses::<ryo_store::AnswerRows>();
     crosses::<Stores<ColumnPoolService, InstrumentsOff>>();
 }
 
@@ -371,7 +395,7 @@ fn packed_crosses() {
 struct BoundWriter<P: ColumnPool> {
     /// The pool the columns came from.
     pool: P,
-    /// The columns taken at `write`.
+    /// The columns acquired while filling the copied prefix.
     columns: PoolColumns,
 }
 
@@ -384,56 +408,139 @@ impl<P: ColumnPool> Drop for BoundWriter<P> {
 /// Finding 2 and ledger L35: the store's `distinct` of three or more columns keys its set by the table's one
 /// `InlineKey` (mirrors `seen.insert(inline_key::Key::of(&row));`
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3741).
-fn distinct_rows<R: TableRead>(table: &R, width: u32) -> Vec<RowNumber> {
+fn distinct_rows<R: TableRead>(table: &R) -> Vec<RowNumber> {
+    let width = u32::try_from(usize::from(table.width())).unwrap_or(u32::MAX);
     let mut seen = std::collections::HashSet::new();
     let mut kept = Vec::new();
     let mut row = Vec::new();
-    for at in 0..u32::try_from(table.rows().0).unwrap_or(u32::MAX) {
+    for at in 0..u32::try_from(usize::from(table.rows())).unwrap_or(u32::MAX) {
         row.clear();
-        row.extend((0..width).map(|column| table.cell(RowNumber(at), ColumnNumber(column))));
-        if seen.insert(InlineKey::of(&row)) {
-            kept.push(RowNumber(at));
+        row.extend((0..width).map(|column| table.cell(RowNumber::from(at), ColumnNumber::from(column))));
+        if !seen.contains(&row[..]) {
+            let key = InlineKey::of(&row);
+            let cells: &[CellWord] = core::borrow::Borrow::borrow(&key);
+            assert_eq!(cells, &row[..]);
+            seen.insert(key);
+            kept.push(RowNumber::from(at));
         }
     }
     kept
 }
 
-/// application/project's hand-over numbers as `pack` reads them (mirrors `pub fn file(&mut self, path: &str) -> u32 {`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/frontier.rs:274).
-struct Handover {
-    /// Files numbered on first sight.
-    files: HashMap<CellWord, CellWord>,
-}
-
-impl CarryNumbers for Handover {
-    fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
-        let next = CellWord(u64::try_from(self.files.len()).unwrap_or(u64::MAX));
-        Ok(*self.files.entry(file).or_insert(next))
-    }
-    fn word(&mut self, word: CellWord) -> Result<CellWord, TableError> {
-        Ok(word)
-    }
-}
-
 /// The edge's composition and one worker's round over the store's listed calls: open, write, pack, population, keyed
-/// reads (mirrors `let _budget = finish::PoolBudget::for_workers(workers);`
+/// reads (mirrors `let _budget = finish::PoolBudget::for_workers(shards.len());`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session/worker.rs:194).
-fn worker_round(step: &Shape, key: CellWord) -> Result<usize, TableError> {
+fn worker_round(step: &Shape, wider: &Shape, key: CellWord, mapper: &mut impl CarryNumbers) -> Result<usize, TableError> {
     let stores = Stores::new(CountingPool::default(), InstrumentsOff::new());
-    let mut store = stores.worker(WorkerShare(Count(1)));
+    let mut store = stores.worker(WorkerShare(Count::from(1)));
     let prepared = store.prepare(step);
-    let mut writer = store.write(&prepared, RowCount(1));
+    let mut writer = store.write(&prepared, RowCount::from(1));
     writer.row(&[key]);
     let table = writer.finish();
-    let picked = select_by_key(&mut store, &prepared, &table, ColumnNumber(0), &[key]);
-    let packed = store.pack(&picked, key, &[ColumnNumber(0)], &mut Handover { files: HashMap::new() })?;
+    let picked = select_by_key(&mut store, &prepared, &table, ColumnNumber::from(0), &[key]);
+    let packed = store.pack(&picked, key, &[ColumnNumber::from(0)], mapper)?;
     let joined = carried_input(&mut store, &prepared, &[&packed])?;
     let again = p(&mut store, &prepared, &[&packed])?;
-    let extended = extend(&mut store, &prepared, &joined, key);
-    let found = usize::from(contains_keys(&store, &again, &[(ColumnNumber(0), key)]));
+    let wider = store.prepare(wider);
+    let extended = extend(&mut store, &wider, &joined, key);
+    let found = usize::from(contains_keys(&store, &again, &[(ColumnNumber::from(0), key)]));
     let reader = store.read(&extended);
-    let mut writer = store.write(&prepared, RowCount(0));
+    let mut writer = store.write(&prepared, RowCount::from(0));
     w(&mut writer, vec![key]);
     store.release(writer.finish());
-    Ok(found + first(&reader, ColumnNumber(0), key) + distinct_rows(&reader, 1).len())
+    Ok(found + first(&reader, ColumnNumber::from(0), key) + distinct_rows(&reader).len())
+}
+
+/// Pack must propagate a missing reserved mapping before coordinator renumbering (frontier.rs:377-379).
+/// The input is a nonempty table whose observed Symbol column contains the source absent ID.
+fn missing_absent<S: Tables>(store: &mut S, input: &S::Table, symbol: ColumnNumber, home: CellWord) {
+    /// A source file with a valid home but no public absent mapping.
+    struct MissingAbsent {
+        /// The source home that this mapper can resolve.
+        home: CellWord,
+    }
+    impl CarryNumbers for MissingAbsent {
+        fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {
+            if file == self.home { Ok(CellWord::from(0)) } else { Err(TableError::UnboundFile { file }) }
+        }
+        fn word(&mut self, _: CellWord) -> Result<CellWord, TableError> {
+            Err(TableError::MissingPublicNull)
+        }
+    }
+    assert!(matches!(store.pack(input, home, &[symbol], &mut MissingAbsent { home }), Err(TableError::MissingPublicNull)));
+}
+
+/// The returned schema fault carries both original descriptions (population.rs:398-403, session.rs:77-80).
+fn provider_fault<S: Tables>(store: &mut S, step: &S::Prepared, left: &S::Packed, right: &S::Packed)
+    -> Result<(), TableError>
+{
+    match store.population(step, &[left, right]) {
+        Err(TableError::ProviderShapesDiffer { existing, incoming }) => Err(TableError::ProviderShapesDiffer { existing, incoming }),
+        Err(error) => Err(error),
+        Ok(_) => Ok(()),
+    }
+}
+
+/// A language fills the relation spare, then the caller binds and passes the snapshot (packet.rs:103-120,231-240).
+fn finish_slot<S: Tables>(store: &mut S, shape: &S::Prepared, word: CellWord, bind: impl FnOnce() -> ryo_table::WordMap)
+    -> Result<S::Table, TableError>
+{
+    let mut filler = store.write_filled(shape, RowCount::from(1));
+    let mut column = filler.take();
+    column.push(word);
+    filler.column(column);
+    let snapshot = bind();
+    store.filled(filler, &snapshot)
+}
+
+/// A table with a one-column source can fill a three-column destination (finish.rs:2256-2263).
+fn append_tails<S: Tables>(store: &mut S, wider: &S::Prepared, source: &S::Table, tails: [Vec<CellWord>; 2]) -> S::Table {
+    let reader = store.read(source);
+    assert_eq!(usize::from(reader.width()), 1);
+    let mut writer = store.write(wider, reader.rows());
+    writer.append(&reader);
+    for tail in tails {
+        TableWrite::column(&mut writer, tail);
+    }
+    let table = writer.finish();
+    assert_eq!(usize::from(store.read(&table).width()), 3);
+    table
+}
+
+/// Compare retained inputs and charge the original saturated cost (population.rs:430-448).
+fn repeat<S: Tables>(store: &S, a: &S::Table, b: &S::Table) -> (ryo_table::PopulationEquality, Count) {
+    (store.same_rows(a, b), store.cells(a))
+}
+
+/// Finish typing directly into the published row (finish/answer.rs:333-337).
+fn publish(writer: &mut ryo_store::AnswerRowsWriter, words: Vec<CellWord>, line: u32, col: u32) {
+    let place = ryo_table::AnswerLocation { line: ryo_table::Half::from(line), column: ryo_table::Half::from(col) };
+    ryo_table::AnswerWrite::answer(writer, words.into_boxed_slice(), place);
+}
+
+/// Collect distinct left keys before probing the right side (finish/antijoin_kernel.rs:129-138).
+fn left_keys<S: Tables>(store: &S, left: &S::Table, col: ColumnNumber, keys: &mut Vec<CellWord>) {
+    keys.clear();
+    store.each_key(left, col, |key| keys.push(key));
+}
+
+/// Multi-column pool batch (finish.rs:231-235): record the point, verify its event and read the fixture crossing.
+fn recorded(shape: &Shape, row: &[CellWord], fixture: &ryo_table::tables::fixtures::store::CountingStore) -> Count {
+    const TAKE: ryo_measure::PointName = ryo_measure::PointName::literal(b"store.pool.take");
+    let kit = RecordingInstruments::new();
+    let factory = Stores::new(ColumnPoolService::new(), kit.clone());
+    let mut store = factory.worker(WorkerShare(Count::from(1)));
+    let prepared = store.prepare(shape);
+    let mut writer = store.write(&prepared, RowCount::from(1));
+    writer.row(row);
+    store.release(writer.finish());
+    let point: ryo_measure::PointName = ryo_store::StorePoint::PoolTake.into();
+    assert_eq!(point, TAKE);
+    ryo_measure::reports_every_point(&kit.events(), &[point]);
+    fixture.crossings().fact_cell
+}
+
+/// Diagnostic context and the reserved map input (finish.rs:277; reader_run/packet.rs:104-120).
+fn contexts(name: ryo_table::ColumnName, shape: Shape, absent: CellWord) -> (TableError, ryo_table::ReservedWords) {
+    (TableError::NoSuchColumn { name, shape }, ryo_table::ReservedWords::new(absent))
 }

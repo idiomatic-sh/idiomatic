@@ -15,8 +15,8 @@
 # One language's kind vocabulary is ryo_relations::KindVocabulary, beside KindVocabularies.
 # Lines naming ryo_table::Shape or ryo_table::ColumnNumber are UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) passes.
 # Construct named scalar values and read raw values through the reciprocal From implementations.
-# COUNT: 62 public items (4 traits, 2 trait methods, 17 inherent functions, 21 structs, 10 enums, 8 associated types) plus
-# 34 enum variants, 10 impl lines and 32 root re-exports.
+# COUNT: 64 public items (4 traits, 2 trait methods, 18 inherent functions, 22 structs, 10 enums, 8 associated types) plus
+# 34 enum variants, 10 impl lines and 33 root re-exports.
 #
 # Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer and value types they
 # reach); PORTS is the contract it needs or implements; FACTORIES is the wiring an edge calls, not a contract. Items that
@@ -68,6 +68,9 @@ pub fn ryo_programs::load::programs::value::Programs::plan(&self, ryo_operators:
 # the rule's own plan, split from the catalog lowering and prepared once at load into the load dictionary before it is frozen into
 # `Programs::symbols` (so its `TextId`s hold in every seeded worker dictionary), build 139's `Program.plan`
 # (lower.rs:203, :244); the cross-file run runs it (batch.rs:782-783, closed_workers.rs:272-273)
+# All base occurrences in the rule's lowered step order, with node addresses in Programs::plan(rule).
+pub fn ryo_programs::load::programs::value::Programs::bases(&self, ryo_operators::RuleOrdinal) -> &[ryo_programs::ProgramBase]
+pub struct ryo_programs::load::types::ProgramBase { pub name: ryo_relations::RelationName, pub node: ryo_operators::PlanNodeId }
 pub fn ryo_programs::load::programs::value::Programs::hosted(&self, ryo_operators::RuleOrdinal) -> &[ryo_operators::HostedNumber]
 # the host relations the rule's plan names (batch.rs:252-259)
 pub fn ryo_programs::load::programs::value::Programs::admission(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::load::types::Admission
@@ -134,6 +137,7 @@ pub use ryo_programs::bind::types::BindRequest
 pub use ryo_programs::bind::types::BoundCrossing
 pub use ryo_programs::bind::types::BoundEmit
 pub use ryo_programs::bind::types::BoundKey
+pub use ryo_programs::load::types::ProgramBase
 pub use ryo_programs::load::types::RuleCoverage
 pub use ryo_programs::load::types::Admission
 pub use ryo_programs::load::types::DeclaredRelation

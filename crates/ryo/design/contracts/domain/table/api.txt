@@ -130,7 +130,8 @@ pub fn ryo_table::tables::interface::TableFill::column(&mut self, Vec<ryo_table:
 pub fn ryo_table::tables::interface::TableFill::take(&mut self) -> Vec<ryo_table::CellWord>
 # Each written column crosses twice: one take, one submission.
 # No `TableFill::row`: held as `&mut dyn TableFill` it would be a `dyn` call per row (sheet 5c).
-# `CarryNumbers` is implemented by application/project's `FileHandover` (project/api.txt), handed to `pack` by execute.
+# `FileHandover::numbers` lends the mapper for the duration of pack. Execute's CrossFileSink::numbers returns
+# impl CarryNumbers tied to the source and mutable sink borrow; execute's fit probe names the mapper Transfer<'_>.
 pub trait ryo_table::tables::interface::CarryNumbers
 pub fn ryo_table::tables::interface::CarryNumbers::file(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>
 pub fn ryo_table::tables::interface::CarryNumbers::word(&mut self, ryo_table::CellWord) -> Result<ryo_table::CellWord, ryo_table::TableError>

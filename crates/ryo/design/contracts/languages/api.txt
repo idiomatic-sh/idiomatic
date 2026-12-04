@@ -66,31 +66,40 @@ pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language:
 pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
 pub mod ryo_css::fixtures
+pub fn ryo_css::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_css::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_css::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_go::fixtures
+pub fn ryo_go::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_go::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_go::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_html::fixtures
+pub fn ryo_html::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_html::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_html::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_json::fixtures
+pub fn ryo_json::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_json::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_json::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_markdown::fixtures
+pub fn ryo_markdown::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_markdown::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_markdown::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_python::fixtures
+pub fn ryo_python::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_python::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_python::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub fn ryo_python::fixtures::walk_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_rust::fixtures
+pub fn ryo_rust::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_rust::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_rust::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_toml::fixtures
+pub fn ryo_toml::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_toml::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_toml::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_typescript::fixtures
+pub fn ryo_typescript::fixtures::allocation_samples<I: ryo_language::Instruments>(I, ryo_language::contract::ManifestDir) -> Result<ryo_language::contract::WalkAllocations, ryo_language::FixedNamesError>
 pub fn ryo_typescript::fixtures::expected() -> ryo_language::contract::Fixtures
 pub fn ryo_typescript::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_python::fixtures::contracts
@@ -109,7 +118,7 @@ pub fn ryo_typescript::fixtures::contracts::svelte<I: ryo_language::Instruments>
 pub fn ryo_typescript::fixtures::contracts::tsconfig<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
 pub fn ryo_typescript::fixtures::contracts::vue<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
 pub mod ryo_python::fixtures::configuration
-pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>
+pub fn ryo_python::fixtures::configuration::select<I: ryo_language::Instruments>(ryo_language::contract::FixtureText<'_>, I) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>
 pub mod ryo_python::fixtures::grown
 pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]
 pub enum ryo_python::fixtures::grown::GrownShape  [derives: Clone, Copy, Debug, PartialEq, Eq]
@@ -119,16 +128,17 @@ pub enum ryo_python::fixtures::grown::GrownShape  [derives: Clone, Copy, Debug, 
     Names
     Errors
 pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource
-pub struct ryo_python::fixtures::grown::GrownSource(pub String)
+pub struct ryo_python::fixtures::grown::GrownSource { .. }
+pub fn ryo_python::fixtures::grown::GrownSource::bytes(&self) -> ryo_language::ByteSlice<'_>
 pub mod ryo_python::fixtures::walking
 pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>
 pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }
 pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>
 pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }
-pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>
 
 # Each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
-#   `ryo_language::ManifestItem` and `ryo_language::declared::Manifest` (through `fills!` and `reads!`), and `ryo_language::ExpectedRow` (its fixtures).
+#   `ryo_language::ManifestItem` and `ryo_language::declared::Manifest` (through `fills!` and `reads!`), with kit-owned ExpectedRow implementations consumed by fixtures.
 # Each language crate CALLS, privately, the language author library:
 #   `ryo_language::domain::builders::interface::Builders`, `ryo_language::domain::decoded::interface::Decoded`, `ryo_language::domain::element_reads::interface::ElementReads`,
 #   `ryo_language::domain::expansion_marks::interface::ExpansionMarks`, `ryo_language::domain::files::interface::Files`, `ryo_language::domain::flow::interface::Flow`,
@@ -149,11 +159,11 @@ pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases
 #   the Ruff benchmark sets.
 # - `PythonTargetVersion` keeps build 139's derives (settings.rs:13); its `#[default]` is `Latest`.
 # - `fixtures::expected` answers the conformance kit's `Fixtures` (ryo_language::contract).
-# - The private python fixtures: `walk_words` reserves the language's checked fixed names in order in a fresh layer
-#   (`FrozenDictionary::default().layer()`), as today's `base_words`; `walked` takes the per-file `Dictionary` and writes
+# - The private python fixtures: `walk_words` interns empty text then checked names in order into the base
+#   and freezes it before returning a layer. The visitor holds the layer for fills. `walked` writes
 #   `FileTree::writer(W::KIND_COUNT)`; `walked_structured` always takes the enclosing kind sets and writes
 #   `FileTree::structured_writer`; `walked_rows` asks `fill` with `Demand::Columns` of every catalog column into the kit's
-#   `Collect`; `configuration::select` answers the default settings when a fixture declares no target version.
+#   `Collect`; `configuration::select` answers Inherit when a fixture declares no target version.
 # - `Seen`'s variants are the tip's (2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:28) with named payloads;
 #   each `cases::Word` and `cases::Selection` lists main's variants (`cases.rs:7`, `:20`); `cases::Expect` is the case
 #   table's two answers, as the command line's `ryo_cli::cases::Expect` lists them.
@@ -195,7 +205,7 @@ pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) 
 pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::walking::walked_placements(&ryo_language::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_language::Relation, &mut ryo_language::Dictionary) -> ryo_python::fixtures::walking::WalkedRows  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private:  a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private:  a helper: neither a use case, a port nor a factory
 pub struct ryo_python::fixtures::walking::ElementKey  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub struct ryo_python::fixtures::walking::Placement  -- SURFACE private: named by no use-case, port or factory signature: an inner type

@@ -25,7 +25,7 @@ layer never import the store, and a second store can swap in at the edge with no
 | opening one store per worker: `StoreFactory`, `WorkerShare` | when a step is a set, the kernels: domain/operators |
 | a step's column list: `Shape`, shared, with the one name lookup (`column_number`) | typed cells (`Value`, `to_bits`, `from_bits`, `NodeId`, `FileId`): domain/relations |
 | the word map a filled Symbol column is read through (`WordMap`, `ReservedWords`) | building the word map from the dictionaries: application/execute |
-| the refusals of a fill, a carry and a population (`TableError`) | the hand-over's file and word numbers: application/project (`CarryNumbers`) |
+| the refusals of a fill, a carry and a population (`TableError`) | the hand-over's file and word numbers: the mapper lent by FileHandover::numbers |
 | the cell words both table and tree name: `Position`, `Offset`, `ByteSpan` with `NO_SPAN`, `Count`, `NameText`, `Half` | a file's syntax tree: domain/tree |
 | one column's index (`ColumnIndex` with `key_of`, `IndexSpare`, `IndexKey`) and a row's inline key (`InlineKey`) | when an index is built and kept, grouping lists: the store, operators |
 | the case files every store and store factory runs (`fixtures` feature) | measuring the contract's calls: the store's points |
@@ -245,7 +245,7 @@ pub trait TableFill {
 }
 
 /// The hand-over's numbers for a carried table's run numbers, asked per File and Symbol cell during `pack`.
-/// Implemented by application/project (the hand-over owns its files and words, build 139's `World::file` and `syms`).
+/// FileHandover::numbers lends the mapper for pack. Drop it before calling rows on the same sink.
 pub trait CarryNumbers {
     /// Resolve the source path in the transfer world, reusing its id or assigning one on first use.
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError>;
@@ -724,7 +724,7 @@ contract's calls are benched by the store's bench through `Stores`.
 | 6 | Removing duplicate rows | the table's `Tables::distinct`; operators decide when a step is a set | Accepted | confirmed by variant C |
 | 7 | Tables and the tree in one crate? | split: the tree is `domain/tree` | Made | a tree change never reopens the measured table contract |
 | 8 | How is a Shape shared? | Prepared clones share one Arc; transfer interns carried schemas by content and receipt interns local schemas. | Made | finish.rs:142-144 and population.rs:181-193,579-587; S1 measures the contract |
-| 9 | What is `pack` handed? | what build 139's `World::carry` reads: the source file, retained ordinals and CarryNumbers resolving source paths/spellings into the destination transfer world (implemented by project); `pack` refuses an unbound cell | Made | the moved loop (frontier.rs:304-405) reads them per cell in one pass; no second pass, no copy |
+| 9 | What is `pack` handed? | what build 139's `World::carry` reads: the source file, retained ordinals and CarryNumbers resolving source paths/spellings into the destination transfer world (FileHandover::numbers lends the mapper for the duration of pack); `pack` refuses an unbound cell | Made | the moved loop (frontier.rs:304-405) reads them per cell in one pass; no second pass, no copy |
 | 10 | When does the store get the word map? | when the fill ends: `write_filled` answers a `Filler`, `filled(Filler, &WordMap)` ends it; only the first nonempty symbolic bind snapshots the compact base plus own ids; the map holds these words, the reserved words and the absent word, read by `run_word` | Made | build 139 snapshots the map at bind, after the fill added the file's words (packet.rs:93, :104-120) and reads three things (fact_view.rs:38-41) |
 | 11 | Is the name lookup public? | yes: `Shape::column_number` and `TableError`; operators' prep resolves every column name through it | Made | one lookup (finish.rs:276-278), not a second in operators; a private one is dead code |
 | 12 | Does `matching` clear the caller's list? | yes: it replaces what the list holds; it is a population's whole-key read, and every other keyed read borrows (`rows_of`) or stops at the first hit (`find`), decision 15 | Made | build 139's `matching_rows` clears first (population.rs:458), and the select kernel reuses one list across keys on that (select_kernel.rs:966-968) |

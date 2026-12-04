@@ -40,6 +40,17 @@ where
     type Instruments = I;
 }
 
+/// M1.49: construct the microbench loader with its supplied terms before the kit (reader.rs:45–47).
+fn microbench_loader<E: LoadEnv>(
+    parse: E::Parse,
+    lower: E::Lower,
+    prepare: E::Prepare,
+    terms: E::Terms,
+    kit: E::Instruments,
+) -> LoadService<E> {
+    LoadService::<E>::new(parse, lower, prepare, terms, kit)
+}
+
 /// Findings 1,6,12,16,19: call both real public factories with their supplied dependencies and actual bindings.
 /// Bind the load result into the dictionary seeded from it (check_session.rs:885–891,951–991).
 fn compose<P, L, K, T, I>(
@@ -59,7 +70,7 @@ where
     I: ryo_measure::Instruments,
 {
     let loader =
-        LoadService::<Composition<P, L, K, T, I>>::new(parser, lower.clone(), prepare.clone(), terms, kit.clone());
+        microbench_loader::<Composition<P, L, K, T, I>>(parser, lower.clone(), prepare.clone(), terms, kit.clone());
     let binder = BindService::<Composition<P, L, K, T, I>>::new(lower, prepare, kit);
     let programs = loader.load(load).programs;
     let mut dictionary = Dictionary::seeded(programs.symbols());
@@ -170,6 +181,27 @@ fn execution_words(p: &Programs, reasons: &[ryo_relations::UnknownName], kind: T
 /// Findings 3,4 / M1.47–48,M2.94: borrow the active coverage and read the published sentinel (batch.rs:183,211).
 fn coverage(p: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> (&ryo_programs::RuleCoverage, TextId) {
     (p.coverage(rule, slice), p.absent_word())
+}
+
+/// W8: assemble a named own-plan base from a lowered step (check_session.rs:108–112).
+fn program_base(
+    plan: &Plan,
+    relation: ryo_operators::RelationInput,
+    nodes: &StepNodes,
+    binding: BindingNumber,
+    step: StepNumber,
+) -> Option<ryo_programs::ProgramBase> {
+    let index = usize::try_from(u32::from(relation)).ok()?;
+    Some(ryo_programs::ProgramBase {
+        name: plan.relations.get(index)?.name.clone(),
+        node: nodes.node(binding, step),
+    })
+}
+
+/// W8: project reads every matching occurrence in order, retaining its own-plan node (check_session.rs:108–112).
+fn matching_base_nodes(p: &Programs, rule: RuleOrdinal, name: &ryo_relations::RelationName) -> Vec<PlanNodeId> {
+    let bases: &[ryo_programs::ProgramBase] = p.bases(rule);
+    bases.iter().filter(|base| &base.name == name).map(|base| base.node).collect()
 }
 
 /// L24, M1.39: lend the own plan and emit and read host declarations and frontier shape (batch.rs:252–259,782).

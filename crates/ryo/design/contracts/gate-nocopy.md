@@ -115,8 +115,8 @@ Feature: The no-copy gate
     Then the count is not 0 and the gate fails
 
   Scenario: The profiling binary is the planted case for G6
-    When `InstrumentsOnAdapter|InstrumentsClockAdapter` is grepped over the tools' release `ryo-profile`
-    Then the count is 1 or more
+    When the tools profiler is built separately and runs the pinned README command
+    Then its normal dependencies include the profile crate and its diagnostics contain METER rows
 ```
 
 ## 8. Performance
@@ -244,9 +244,8 @@ Require successful symbol extraction and a nonempty symbol table from each requi
 2. `grep -rlE 'ryo_profile|idiomatic-sh-ryo-profile' crates/ryo/crates/edges/idiomatic-sh-ryo | wc -l` prints 0.
 3. `cargo build -p idiomatic-sh-ryo --release --bins`, then `nm --defined-only target/release/ryo | grep -cE
    'InstrumentsOnAdapter|InstrumentsClockAdapter'` prints 0.
-4. The planted case: `cargo build --manifest-path tools/Cargo.toml -p idiomatic-sh-ryo-profiler --release --bins`,
-   then the same `nm` line over `tools/target/release/ryo-profile` prints 1 or more. The pattern names only adapter
-   types, since the binary's own crate is named `ryo_profile` and that name would match its `main` with no adapter.
+4. Build tools/profiler separately. Its normal dependency tree includes idiomatic-sh-ryo-profile and its release
+   profile integration test checks metered output against the pinned README command. Inspect nm as supporting evidence.
 5. `cargo metadata` shows no `profile` feature on `idiomatic-sh-ryo`.
 
 | Line | Catches |

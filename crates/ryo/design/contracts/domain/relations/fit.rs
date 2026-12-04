@@ -9,10 +9,14 @@ use ryo_relations::{
     UnknownReason, Value, WordBlock,
 };
 
-/// Review 7. Check the group/variant/module/row/column grammar from catalog/service.rs:113-122.
+/// Each catalog item implements RelationsItem with its declared row and column (catalog/types.rs:132-138).
 macro_rules! take_catalog {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )+) => {
         $( $( const _: fn() = || {
+            type Item = ryo_relations::$module::$item;
+            let _: fn(ryo_relations::$module::$row) -> <Item as ryo_relations::RelationsItem>::Words =
+                <Item as ryo_relations::RelationsItem>::words;
+            let _: &'static [ryo_relations::$module::$column] = <Item as ryo_relations::RelationsItem>::columns();
             let _: ryo_relations::CatalogMembership = ([] as [ryo_relations::$module::$item; 0]).into();
         }; )* )+
     };

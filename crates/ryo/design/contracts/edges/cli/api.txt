@@ -14,19 +14,19 @@
 # Two commands: `query run` and `query validate`. `query run` composes lint's `RowsUseCaseImpl` itself (no SDK), with lint's
 # `RefusalPort` filled by the private `CliRefusal` over validate's `ValidateUseCaseImpl`; it calls `RowsUseCase::rows` once,
 # prints the finished `ryo_lint::RunReport` and reads its `--limit` default from `ryo_lint::RowLimit::DEFAULT`. A failed run
-# prints `ryo_lint::RunError::from_lint(error, plurality)` (lint's wording, ledger L54). It is one call per process, so it
+# forwards lint's RunError and prints it with `map_err(|error| error.to_string())`. It is one call per process, so it
 # composes lint's one keep-nothing adapter `kept_run::factory::off()` (owner D4), one `Arc<dyn SchedulerPort>` shared by
 # lint, its spread and the cross-file spread, and one `Stores` cloned to the scan and the population and moved into the
 # cross-file use case. `CliRefusal` words every validate refusal as a spanned rule (`LintError::Rule`), as build 139's
-# edge did (ledger L87); only a text validate accepts stays `Unrunnable`. `query validate` hands validate the language port.
+# edge did (ledger L87); inside the port, successful validation preserves the original reason. `query validate` hands validate the language port.
 # `LintError`'s remedy names all 16 variants and has no wildcard arm (sheet decision 6, ledger L58).
 # COUNT: 6 public lines (`pub mod resources`, `resources::command`, `resources::run`, `resources::CommandLine`, and behind
-# the test-only `fixtures` feature `linked` and `resources::store_directory`). Under NO LONGER PUBLIC: 106 lines private
+# the test-only `fixtures` feature `linked` and `resources::store_directory`). Under NO LONGER PUBLIC: 98 lines private
 # (`  -- SURFACE private:`, each written `pub(crate)`), 27 dropped with the operator and relation commands, 30 removed
 # (`--timings`, the `QUIET` and `PROGRESS` statics), 3 dropped for a bare type or a second language list.
 # No bare primitive in any public line, the command line included: `run` takes the `RootPath` it was started in and the
 # `CommandLine` it parses, `Edge.store` is a `CacheDirectory`, an exit code is an `ExitStatus`, a remedy's text a
-# `RemedyText`, dry runs a `DryRun` enum (`DryRun { Planned, Performed }`: what `--dry-run` asks); a case table writes
+# `RemedyText`, a case table writes
 # `Selection` itself. The compositions name use-case structs and factories by their full paths.
 # Factories sit at `<crate>::outbound::<port>::factory::<adapter>`. Files: sheet section 5t.
 
@@ -66,21 +66,21 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 #   with `workers_to_start::use_case::WorkersToStartUseCaseImpl::new(machine, kit)` and `spread::use_case::SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers, kit)`
 # ryo_cache::CacheDirectory   outbound/cache (the store directory's name only; `query run` hands lint `kept_run::factory::off()`, lint's)
 # ryo_store::{Stores::new(ColumnPoolService::new(), kit)}   outbound/store (one `Stores`: a clone to the scan, a clone to the population, the original to the cross-file)
-# ryo_lint::{LintPorts<CliLint<I, B>>, RowsPorts, RowsUseCaseImpl, RefusalPort, Refusal, RunRequest, RunReport, RowLimit, LintError, RunError, QueryPlurality,
+# ryo_lint::{LintPorts<CliLint<I, B, D, G>>, RowsPorts, RowsUseCaseImpl, RefusalPort, Refusal, RunRequest, RunReport, RowLimit, LintError, RunError,
 #            MemoryBudget, outbound::{load::factory::programs, memory::factory::sysinfo, budget::factory::resident_memory, path_globs::factory::globset,
 #            kept_run::factory::off, session_report::factory::off}}   inbound/lint
-#   `query run` builds `RowsUseCaseImpl::new(RowsPorts { lint: LintPorts<CliLint<I, B>>, memory: Arc::new(sysinfo(budget)) })` and calls
-#   `RowsUseCase::rows(request)` once; `B` is the type `resident_memory(sysinfo(budget))` answers, the cross-file's per-rule budget
+#   `query run` builds `RowsUseCaseImpl::new(RowsPorts { lint: Box::new(build_ports), headings, memory: Arc::new(sysinfo(budget)) })` and calls
+#   `RowsUseCase::rows(request)` once; `B` is the type `resident_memory(sysinfo(budget), bytes)` answers, the cross-file's per-rule budget
 # ryo_validate::{ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments }), ValidateRequest, ValidateError,
 #               outbound::{check::factory::ryoql, judge::factory::plan}}   inbound/validate
 # ryo_ryoql::{SyntaxService::new(kit), ParseService::new(syntax, kit), CheckService::new(syntax, catalog, operators, kit), RefusedQuery, CheckError}   domain/ryoql
-# ryo_plan::{LowerService::new(compare, catalog, operators, passes, partition, kit), PassesService::new(kit), PartitionService::new(kit)}   domain/plan
-# ryo_programs::{LoadService::new(parse, lower, prepare, kit), BindService::new(lower, prepare, kit)}   domain/programs
+# ryo_plan::{LowerService::new(compare, catalog, description, terms, operators, passes, partition, kit), PassesService::new(kit), PartitionService::new(kit)}   domain/plan
+# ryo_programs::{LoadService::new(parse, lower, prepare, terms, kit), BindService::new(lower, prepare, kit)}   domain/programs
 # ryo_operators::{CompareService::new(kit), OperatorCatalogService::new(kit), KernelsService::new(compare, kit), StopsService::new(kit),
-#                RunService::new(kernels, stops, kit), PrepareService::new(kit)}   domain/operators
+#                RunService::new(kernels, stops, kit), PrepareService::new(kernels.clone(), kit)}   domain/operators
 # ryo_relations::CatalogService (a unit value, `Default`); ryo_tree::LocateService::new(kit)   domain/relations, domain/tree
-# ryo_screen::{ScreenUseCaseImpl::new(ClausesService::new(kit), WitnessRunService::new(kit), kit), PrepareScreensUseCaseImpl::new(PriceService::new(kit), compare, kit)}   application/screen
-# ryo_execute::{ScanUseCaseImpl::new(ScreeningPassService::new(screen, kit), run, stores.clone(), bind, prepare_screens, LocateService::new(kit), kit)}   application/execute
+# ryo_screen::{ScreenUseCaseImpl::new(ClausesService::new(kit), WitnessRunService::new(kit), kit), PrepareScreensUseCaseImpl::new(PriceService::new(kit), compare, catalog, description, kit)}   application/screen
+# ryo_execute::{ScanUseCaseImpl::new(ScreeningPassService::new(screen, kit), run, stores.clone(), bind, prepare_screens, LocateService::new(kit), catalog, terms, kit)}   application/execute
 # ryo_cross_file::{ReceiveUseCaseImpl::new(kit), ProjectPopulationUseCaseImpl::new(Arc::clone(&port), stores.clone(), kit),
 #                 CrossFileUseCaseImpl::new(port, stores, run, LocateService::new(kit), SpreadService::new(Arc::clone(&scheduler), workers, kit), budget, kit)}   application/project
 # ryo_relations::{Cells, CellsService, Locatedness, UNLOCATED}; ryo_table::ByteSpan      domain/relations, domain/table (private use in output:
@@ -90,13 +90,17 @@ pub fn ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory
 # This crate CALLS, privately: `ryo_relations::cells::interface::Cells` (`Cells::location`, in output);
 #   `ryo_lint::inbound::use_cases::rows::interface::RowsUseCase` and `ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase`
 #   (`query run`); `ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase` (`query validate`, and `CliRefusal` inside lint's call).
-# This crate IMPLEMENTS, privately, with eight private marker types each generic over the kit `I` of `run<I>` (sheet section 5r):
+# This crate IMPLEMENTS, privately, with nine private marker types each generic over the kit `I` of `run<I>` (sheet section 5r):
 #   `ryo_ryoql::syntax::service::SyntaxEnv` (`CliSyntax<I>`), `ryo_ryoql::check::service::CheckEnv` (`CliCheck<I>`),
 #   `ryo_plan::lower::service::LowerEnv` (`CliLower<I>`), `ryo_programs::load::service::LoadEnv` (`CliLoad<I>`),
 #   `ryo_programs::bind::service::BindEnv` (`CliBind<I>`), `ryo_execute::inbound::use_cases::scan::use_case::ScanEnv` (`CliScan<I>`),
 #   `ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv` (`CliCrossFile<I, B>`) and
-#   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (`CliLint<I, B>`); and `ryo_lint::RefusalPort` (`CliRefusal<I>`, over its
+#   PrepareScreensEnv (CliScreens<I>),
+#   `ryo_lint::inbound::use_cases::lint::use_case::LintEnv` (`CliLint<I, B, D, G>`); and `ryo_lint::RefusalPort` (`CliRefusal<V: ValidateUseCase>`, over its
 #   `ValidateUseCaseImpl<I>`). Private, not listed: `RunSchemaError` and `ValidateSchemaError`, each with its `Remedy`, as build 139.
+# Compose the shared-scan implementation of upgrades.md section 4; lint shares FrozenScan once and workers borrow it.
+# RowsPorts owns headings, memory and a factory taking resolved bytes. Capture ordered language-only exclusions by value.
+# Lowering MissingParameter and UnknownKind bypass the refusal adapter. Both commands check texts after startup.
 # Measuring: no cargo feature but `fixtures`. The package ships one `[[bin]] ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()`
 #   to `resources::run`; never names ryo_profile, so no profile code is linked: G6). `ryo-profile` is not in this package: it is the
 #   tools package `tools/profiler`, which calls `resources::run` with a `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of
@@ -137,7 +141,7 @@ pub struct ryo_cli::resources::relation::list::command::ListArguments  -- droppe
 pub fn ryo_cli::resources::relation::list::command::run(ryo_cli::resources::relation::list::command::ListArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- dropped: "crate? delete both."
 impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, DescribeRelationError, ListOperatorsError, DescribeOperatorError}  -- dropped: "crate? delete both."
 # Private, still in the crate (`pub(crate)`). Each line keeps its signature; `  -- SURFACE private:` gives the reason.
-pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_language::RootPath, ryo_scheduler::WorkerCount, Box<dyn ryo_cli::output::render::interface::Render>) -> ryo_cli::edge::Edge  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_language::RootPath, ryo_scheduler::WorkerCount, &ryo_language::Languages, Box<dyn ryo_cli::output::render::interface::Render>) -> ryo_cli::edge::Edge  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub mod ryo_cli::edge  -- SURFACE private: a module of private items only
 pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub here: ryo_language::RootPath, pub store: ryo_cache::CacheDirectory, pub skipped: ryo_corpus::SkippedDirectories, pub render: Box<dyn ryo_cli::output::render::interface::Render>, pub machine: ryo_scheduler::WorkerCount }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub mod ryo_cli::resources::query  -- SURFACE private: a module of private items only
@@ -148,11 +152,11 @@ pub mod ryo_cli::resources::query::validate::command  -- SURFACE private: a modu
 pub enum ryo_cli::resources::query::QueryCommand  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::resources::query::QueryCommand::Run(ryo_cli::resources::query::run::command::RunArguments)  -- SURFACE private: with its QueryCommand
 pub ryo_cli::resources::query::QueryCommand::Validate(ryo_cli::resources::query::validate::command::ValidateArguments)  -- SURFACE private: with its QueryCommand
-pub fn ryo_cli::resources::query::run(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::run<I: ryo_language::Instruments>(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge, ryo_language::Languages, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub struct ryo_cli::resources::query::run::command::RunArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub fn ryo_cli::resources::query::run::command::run(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::run::command::run<I: ryo_language::Instruments>(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge, ryo_language::Languages, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub struct ryo_cli::resources::query::validate::command::ValidateArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub fn ryo_cli::resources::query::validate::command::run(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::validate::command::run<I: ryo_language::Instruments>(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge, ryo_language::Languages, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub mod ryo_cli::outcome  -- SURFACE private: a module of private items only
 pub mod ryo_cli::outcome::remedy  -- SURFACE private: a module of private items only
 pub enum ryo_cli::outcome::Outcome  -- SURFACE private: named by no use-case, port or factory signature: an inner type
@@ -165,7 +169,6 @@ pub struct ryo_cli::outcome::ExitStatus(pub u8)  -- SURFACE private: named by no
 pub enum ryo_cli::outcome::remedy::Next  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::outcome::remedy::Next::Fix(ryo_cli::outcome::remedy::RemedyText)  -- SURFACE private: with its Next
 pub ryo_cli::outcome::remedy::Next::Report  -- SURFACE private: with its Next
-pub ryo_cli::outcome::remedy::Next::Run(ryo_cli::outcome::remedy::RemedyText)  -- SURFACE private: with its Next
 pub trait ryo_cli::outcome::remedy::Remedy  -- SURFACE private: named by no use case or port
 pub fn ryo_cli::outcome::remedy::Remedy::next(&self) -> ryo_cli::outcome::remedy::Next  -- SURFACE private: with its Remedy
 pub struct ryo_cli::outcome::remedy::RemedyText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
@@ -175,7 +178,6 @@ impl ryo_cli::outcome::remedy::Remedy for ryo_language::FixedNamesError  -- SURF
 impl ryo_cli::outcome::remedy::Remedy for ryo_validate::ValidateError  -- SURFACE private: an impl on a private type
 impl ryo_cli::outcome::remedy::Remedy for tracing::subscriber::SetGlobalDefaultError  -- SURFACE private: an impl on a private type: the progress line's subscriber could not be installed (`output::progress::install`)
 pub mod ryo_cli::output  -- SURFACE private: a module of private items only
-pub mod ryo_cli::output::dry_run  -- SURFACE private: a module of private items only
 pub mod ryo_cli::output::progress  -- SURFACE private: a module of private items only
 pub enum ryo_cli::output::Format  -- SURFACE private: the parsed global format flag only (clap's value); the composition maps it to one render once and nothing else matches it
 pub ryo_cli::output::Format::Json  -- SURFACE private: with its Format
@@ -185,8 +187,8 @@ pub ryo_cli::output::Format::Terminal  -- SURFACE private: with its Format
 pub trait ryo_cli::output::render::interface::Render: Send + Sync  -- SURFACE private: a private adapter of the command line; named by no use case or port
 pub fn ryo_cli::output::render::interface::Render::answer(&self, &dyn ryo_cli::output::Encoded) -> std::io::Result<()>  -- SURFACE private: with its Render: the text, the JSON (`Encoded::json`) or nothing, as the format prints an answer
 pub fn ryo_cli::output::render::interface::Render::document(&self) -> ryo_cli::output::render::types::Document  -- SURFACE private: with its Render: `Whole` for `JsonRender`, which `written` and `RowsSchema` read
-pub fn ryo_cli::output::render::interface::Render::settle(&self)  -- SURFACE private: with its Render: takes the progress line down before an answer, an error or a planned change
-pub fn ryo_cli::output::render::interface::Render::writer(&self) -> Box<dyn std::io::Write + Send>  -- SURFACE private: with its Render: the stream a command writes into (pager and styles for the terminal)
+pub fn ryo_cli::output::render::interface::Render::settle(&self)  -- SURFACE private: with its Render: takes the progress line down before an answer or error
+pub fn ryo_cli::output::render::interface::Render::write_with(&self, Box<dyn FnOnce(Box<dyn std::io::Write + Send>) + '_>) -> std::io::Result<()>  -- SURFACE private: runs the stream body, closes the pipe and waits
 pub fn ryo_cli::output::render::interface::Render::progress_shown(&self) -> ryo_cli::output::render::types::ProgressShown  -- SURFACE private: with its Render: `Silent` for `QuietRender` (F8)
 pub enum ryo_cli::output::render::types::ProgressShown  -- SURFACE private: with its Render
 pub ryo_cli::output::render::types::ProgressShown::Drawn(ryo_cli::output::progress::ProgressSlot)  -- SURFACE private: with its ProgressShown: the slot the line is drawn into
@@ -217,16 +219,10 @@ pub fn ryo_cli::output::quiet(&[std::ffi::OsString])  -- removed: no `QUIET` sta
 pub fn ryo_cli::output::stream(&dyn ryo_cli::output::render::interface::Render, ryo_cli::outcome::Outcome, impl FnOnce(Box<dyn std::io::Write + Send>)) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::unwritten(&std::io::Error) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_cli::output::written<E>(&dyn ryo_cli::output::render::interface::Render, Box<dyn std::io::Write + Send>, impl FnOnce(Box<dyn std::io::Write + Send>) -> Result<(), E>, impl FnOnce(&std::io::Error) -> E) -> Result<(), E>  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub struct ryo_cli::output::dry_run::DryRunSwitch  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub const fn ryo_cli::output::dry_run::DryRunSwitch::dry_run(self) -> ryo_cli::output::dry_run::DryRun  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
-pub fn ryo_cli::output::dry_run::planned(&dyn ryo_cli::output::render::interface::Render, &dyn std::fmt::Display)  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub enum ryo_cli::output::dry_run::DryRun  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub ryo_cli::output::dry_run::DryRun::Planned  -- SURFACE private: with its DryRun
-pub ryo_cli::output::dry_run::DryRun::Performed  -- SURFACE private: with its DryRun
 pub enum ryo_cli::output::progress::ProgressLine<L>  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::output::progress::ProgressLine::Drawn(L)  -- SURFACE private: with its ProgressLine
 pub ryo_cli::output::progress::ProgressLine::Silent  -- SURFACE private: with its ProgressLine
-pub fn ryo_cli::output::progress::layer<S>(&dyn ryo_cli::output::render::interface::Render) -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory: `output::progress::install` matches the two variants (`Drawn` installs the layer, `Silent` nothing)
+pub fn ryo_cli::output::progress::layer<S>(&dyn ryo_cli::output::render::interface::Render) -> ryo_cli::output::progress::ProgressLine<impl tracing_subscriber::Layer<S> + use<S>> where S: tracing::Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>  -- SURFACE private: a helper: neither a use case, a port nor a factory: `output::progress::install` matches the two variants (`Drawn` installs the layer, `Silent` nothing)
 pub fn ryo_cli::output::progress::settle()  -- removed: no `static PROGRESS`; the line is held by the run's `ProgressSlot` and taken down by `ProgressSlot::settle` and `Render::settle`
 pub struct ryo_cli::output::progress::ProgressSlot  [derives: Clone, Debug, Default]  -- SURFACE private: the one progress line of a run, shared by the progress layer and the render (build 139's `static PROGRESS`, made by `run` and handed in)
 pub fn ryo_cli::output::progress::ProgressSlot::settle(&self)  -- SURFACE private: a helper of its value: takes the line down; `run` calls it once the command has ended, as build 139's `run` called `settle()` after `catch_unwind`

@@ -329,6 +329,23 @@ fn outputs<S: Tables, N: ryo_table::CarryNumbers>(
     Ok(())
 }
 
+/// W7, check_session.rs:1555–1559,1596. A restricted evaluation returns its result after restoring shared rows.
+fn restricted_frame<S: Tables>(
+    buffers: &mut FileBuffers<S>, node: PlanNodeId, run: &impl Run<S>, plan: &PreparedProgram,
+    inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources,
+) -> Result<(), OperatorFault> {
+    use ryo_operators::NodeTable;
+    // The unrestricted binding has already materialized this nonconstant node on the current file.
+    let NodeTable::Materialized(shared) = buffers.table(node) else { panic!("expected shared rows") };
+    let result = buffers.with_restricted_frame(|private| {
+        assert!(matches!(private.table(node), NodeTable::Absent));
+        run.run(plan, node, private, inputs, resources)
+    });
+    let NodeTable::Materialized(restored) = buffers.table(node) else { panic!("expected restored rows") };
+    assert_eq!(buffers.same_rows(&shared, &restored), ryo_table::PopulationEquality::Same);
+    result
+}
+
 /// Findings 5–6, session.rs:47 and subject_scope.rs:108. Declare distinct emit subjects and protect carried keys.
 fn closed<S: Tables>(logical: &mut ryo_operators::LogicalProgram<'_>, buffers: &mut FileBuffers<S>,
     frontier: PlanNodeId, rule: ryo_operators::RuleOrdinal, columns: [ColumnNumber; 2], table: S::Table) {

@@ -25,7 +25,7 @@ f4ae3bd802:crates/ryo/crates/execution.
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface (138 lines above `# NO LONGER PUBLIC`: 120 USE CASES, 0 PORTS, 18 FACTORIES) |
+| api.txt | the exact public interface (141 lines above `# NO LONGER PUBLIC`: 123 USE CASES, 0 PORTS, 18 FACTORIES) |
 | moves.tsv | every file or range to move, from where, and how it changes (67 rows) |
 | tests.tsv | every test that must pass (52 rows) |
 | sheet.md | the evidence: 5a the call, 5b what a caller hands in, 5c what a load answers, 5d the prepared set, 5h domain pattern, 5t Files, 5r the design (M8 to M11 as the listing has them), 7 perf gains, 8 benchmarks, 9 checks, 10 decisions, Profiling |
@@ -73,7 +73,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-programs --all-targets --all-features --offline` | Builder |
-| S2 | normalized declarations match api.txt and downstream paths compile | 138 lines match and the external target builds | `cargo public-api` and `listing-diff.py ryo_programs` (section 5) | Builder |
+| S2 | normalized declarations match api.txt and downstream paths compile | 141 lines match and the external target builds | `cargo public-api` and `listing-diff.py ryo_programs` (section 5) | Builder |
 | S3 | no shared mutable state | prints nothing | `git grep 'OnceLock\|Mutex\|RefCell\|Rc<'` over src | Builder |
 | S4 | every tests.tsv test passes | the 52 rows pass by name, none ignored; both compile_fail doctests fail to compile | `cargo test -p idiomatic-sh-ryo-programs` | Builder (stub run), Integrator (full run) |
 | S5 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
@@ -116,7 +116,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
        │   ├── interface.rs                # pub trait Load: Send + Sync { load } (infallible)
        │   ├── service.rs                  # LoadService<E>, LoadEnv { Parse, Lower, Prepare, Terms, Instruments }
        │   ├── service_test.rs             # the load rows of tests.tsv (the restated scenarios are rows here)
-       │   ├── types.rs                    # request, language, refusal, admission types; ProgramsPoint
+       │   ├── types.rs                    # request, language, refusal, admission types; ProgramBase, ProgramsPoint
        │   ├── programs.rs                 # mod lines of the programs value
        │   └── programs/                   # the load's value
        │       ├── value.rs                # Programs (private fields, the reads, Clone shares, compile_fail doctest)
@@ -144,7 +144,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, module files | 6 | new (Cargo.toml, lib.rs, load.rs, load/programs.rs, bind.rs, bind/bound_programs.rs) | 6 new | dependencies as item 1; lib.rs `pub mod load; pub mod bind;` and the flat pub use |
    | load/interface.rs, types.rs, service.rs | 5 | B133 inbound/use_cases/load/{interface, types, use_case, service}.rs; B133 domain/lowering/types.rs 150-174 | 5 restored-133 | LoadUseCase -> `Load` (infallible, no LoadError); LoadSource::Pack goes ("we aren't shipping rule packs"); `LoadedRules { programs, refused }` minus matched; LoadUseCaseImpl -> `LoadService<E: LoadEnv>` (Parse, Lower, Prepare, Terms, Instruments); `RefusedRule`; LoadRefusal -> `RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name }, ProjectFacts { name }, NoEngineSchema, Module(UnreadFragment) }`, `Clone` |
-   | load/programs/value.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `hosted`, `admission`, `coverage`), Clone shares, Debug, pub(crate) construction, its compile_fail doctest |
+   | load/programs/value.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `bases`, `hosted`, `admission`, `coverage`), Clone shares, Debug, pub(crate) construction, its compile_fail doctest |
    | load/service_test.rs (restored-133) | 6 | B133 load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/{orders, unrun, words}/test.rs} | restored-133 | 4 of 12 scenarios restated as test rows over LoadService; the pack and statistics rows dropped |
    | load/ (build 139) | 11 | See moves.tsv, including named.rs 1–9,30–39 and completeness.rs 16–62 | rewritten | Load plans, flags, coverage, refusals and dictionary. |
    | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, checks/leaks.py); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
@@ -170,14 +170,14 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
    application/execute's (ledger L62); named.rs 10-29 (`Catalog::from_readers`) is inbound/lint's (ledger L73); the file
    half of Bound and the call of bind during owner preparation before spread are application/execute's.
 
-3. MATCH THE INTERFACE (api.txt, 138 lines)
+3. MATCH THE INTERFACE (api.txt, 141 lines)
 
-   138 non-comment lines before `# NO LONGER PUBLIC`: 120 USE CASES, 0 PORTS, 18 FACTORIES (128 `pub` and 10 `impl`).
+   141 non-comment lines before `# NO LONGER PUBLIC`: 123 USE CASES, 0 PORTS, 18 FACTORIES (131 `pub` and 10 `impl`).
 
    | Group | Items |
    |---|---|
    | Use cases | `Load` (load), `Bind` (bind), each `Send + Sync` |
-   | Load's types | LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, DeclaredRelation, RelationSupply, Supply, LoadedRules, RefusedRule, RuleRefusal, Admission, RuleCoverage, HostFiles, HostSlicing, InventoryNeed, LayoutUse, `Programs` and its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `hosted`, `admission`, `coverage`) |
+   | Load's types | LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, DeclaredRelation, RelationSupply, Supply, LoadedRules, RefusedRule, RuleRefusal, Admission, ProgramBase, RuleCoverage, HostFiles, HostSlicing, InventoryNeed, LayoutUse, `Programs` and its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `bases`, `hosted`, `admission`, `coverage`) |
    | Bind's types | BindRequest, BindLanguage, BoundPrograms and its reads (`plan`, `node`, `emit`, `reads`, `input`, `crossings`, `bindings`), RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit |
    | Points | `ProgramsPoint` (6 variants, load/types.rs) and `impl From<ProgramsPoint> for ryo_measure::instruments::types::PointName` |
    | Ports | none |
@@ -199,6 +199,10 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
    Prepare the split graph of each accepted rule in the load dictionary. Use an ordinary WorkerRule with no given bases
    and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refuse that rule at load, including a
    project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
+   During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
+   Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
+   repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
+   seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
 
    Check referenced host declarations before row binding. Use the file steps typed by lowering, without building
    an evaluator for each rule. file_cells is Keyed iff a referenced host has a File column. sliced_host is Sliced iff
@@ -245,7 +249,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `LoadService::<E>::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); operators' `Prepare` (`ryo_operators::Prepare + Send + Sync`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
+   | `LoadService::<E>::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); operators' `Prepare` (`ryo_operators::Prepare + Send + Sync`); relations' `Terms` (`ryo_relations::Terms + Send + Sync`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
    | `BindService::<E>::new(E::Lower, E::Prepare, E::Instruments)` where `E: BindEnv` | plan's `Lower`; operators' `Prepare` (`ryo_operators::Prepare + Send`); the adapter | the same edges; handed to application/execute (called during owner preparation before spread) |
 
    The downstream bench imports load::service::LoadEnv, bind::service::BindEnv and load::types::ProgramsPoint.
@@ -310,7 +314,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` only (no `fixtures`
       feature): a bench-local `BenchEnv` implementing `LoadEnv` and `BindEnv` with the real `ParseService`,
       `LowerService`, `PrepareService` and `TermsService` composed as the SDK edge composes them, every adapter
-      `InstrumentsOff::new()`;
+      `InstrumentsOff::new()`. The `microbench_loader` probe in fit.rs checks the load constructor used here,
+      `LoadService::<BenchEnv>::new(parse, lower, prepare, terms, kit)`.
       N = 64 and 4N = 256 generated `select` rules (`rule_<k>`, no pack read); `load/rules`, `bind/rules`, each at N and
       4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
@@ -422,7 +427,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.15):
 | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
 | J2 | no trait without a fate | `check-ledger.py` | Builder |
-| J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, hosted, admission}`, `Admission`, `BoundPrograms::node` | Builder |
+| J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, bases, hosted, admission}`, `Admission`, `BoundPrograms::node` | Builder |
 | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new) (dataflow.dot cluster_ryo_programs); each service implements its trait | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |

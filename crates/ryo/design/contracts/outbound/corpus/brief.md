@@ -16,8 +16,8 @@ CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus  (library ryo_corpus)
 
 The corpus owns the files a request covers, as the disk or the caller has them: it lists them, reads one, and says
 whether a path is there. It is the one place the engine touches source files. It declares one port, `CorpusPort`
-(`inventory`, `read`, `root`, `stat`, `observe_entry`, `observed`), which lint, the SDK and the command line hold
-directly as `Box<dyn CorpusPort>`. An edge builds one corpus value per root per call through `factory::ignore` (the
+(`inventory`, `read`, `root`, `stat`, `missing_contribution`, `observe_entry`, `observed`), held by lint
+through a generic parameter. An edge builds one corpus value per root per call through `factory::ignore` (the
 disk: root, files given beside it, skipped directories) or `factory::memory` (files given as text and the given project
 inventory), each also handed the measuring adapter `I: Instruments`. The code is main's corpus port, its disk adapter
 from build 139 and main's memory adapter and fake restored; the disk reads build 139's executor makes itself move behind
@@ -31,8 +31,8 @@ images.sh folder. TAG = the PRICE_COMPARE_TAG the integrator gave price-line-run
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface: 73 public lines (14 USE CASES, 53 PORTS, 6 FACTORIES) |
-| moves.tsv | every file or range to move, from where, and how it changes (59 rows) |
+| api.txt | the exact public interface: 90 public lines (14 USE CASES, 70 PORTS, 6 FACTORIES) |
+| moves.tsv | every file or range to move, from where, and how it changes (60 rows) |
 | tests.tsv | every test that must pass (34 rows) |
 | sheet.md | the evidence: 5b the port, 5d how it is built, 5f no Option, 5e what stops being public, 5t files, 6 proof, 7 perf, 8 benchmarks, 9 checks, the cache's layering fix (the port, not a use case), Profiling |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
@@ -48,7 +48,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 | Dependency kind | Crates |
 |---|---|
-| Ryo crates imported (2) | `idiomatic-sh-ryo-language` (`FilePath`, `RootPath`, `SourcePath`, `EntryObservation`, `ObservedEntryState`, `GivenProjectInventory`, `ByteSlice`, `Bytes`), `idiomatic-sh-ryo-measure` (`Instruments`) |
+| Ryo crates imported (2) | `idiomatic-sh-ryo-language` (`FilePath`, `RootPath`, `EntryObservation`, `ObservedEntryState`, `GivenProjectInventory`, `ByteSlice`, `Bytes`), `idiomatic-sh-ryo-measure` (`Instruments`) |
 | Outside crates (build 139's versions) | `ignore =0.4.33`, `thiserror =2.0.20`; not rayon, not globset |
 | Dev | `tempfile =3.27.0`, `divan =0.1.21`, `dhat =0.3.3` (the allocation test's counter, build 139's), `idiomatic-sh-ryo-measure` with `features = ["fixtures"]` (`RecordingInstruments`), the crate itself with `fixtures` |
 
@@ -66,8 +66,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 15.1 to 15.12):
 | 8 | unix only: the moved `cfg(unix)` arms stay, the `cfg(not(unix))` arms go |
 | 9 | the disk adapter's `observe_entry` asks the disk alone; the given-first answer is lint's bridge |
 | 10 | `root() -> RootState` answers lint's project root check with the host's text (PM ruling R3) |
-| 11 | `stat` answers `Found`, `NotAFile` or `Missing` (NotFound alone) |
-| 12 | the memory adapter lists every given file for `Walked`, moves `Listed` paths in; its `observed` lists its `Unknown` answers |
+| 11 | `stat` answers `Found`, `NotAFile(size)` or `Missing` (NotFound alone) |
+| 12 | the memory adapter lists every given file for `Walked`, borrows shared `Listed` paths; its `observed` lists its `Unknown` answers |
+| 13 | D7: build the native-key hash map and sorted borrowed receipt visitor with the crate (upgrades.md §5) |
 
 ## 2. Success criteria
 
@@ -80,32 +81,32 @@ flat "+0.5%".
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-corpus --all-targets --all-features --offline` | Builder |
-| S2 | public interface | `listing-diff.py ryo_corpus` prints nothing (73 public lines) | `cargo public-api --features fixtures` (section 5) | Builder |
+| S2 | public interface | `listing-diff.py ryo_corpus` prints nothing (90 public lines) | `cargo public-api --features fixtures` (section 5) | Builder |
 | S3 | tests | tests.tsv, 34 rows: 31 in-crate test rows and the bench pass by name, none ignored; the SDK's `walk_test` and the Tastemaker rule pass when they join | `cargo test -p idiomatic-sh-ryo-corpus --features fixtures` | Builder (stub-free), Integrator |
 | S4 | checklist | every applicable line of REVIEW-CHECKLIST.md A1-N59 PASS | section 4 | Builder, Integrator |
 | S5 | same findings | identical to build 139 on the 12 workloads of short-check.sh and the strace price runs | short-check.sh; the strace loop of section 5 | Integrator, gate |
-| S6 | stat-family syscalls (perf row 51) | `total` calls of the new arm at or below build 139's, `strace -f -c` over the fastapi, hono and ripgrep linter runs, one worker, both arms in the same run | the strace loop of section 5 | Integrator |
+| S6 | stat-family syscalls (perf row 51) | `total` calls of the new arm at or below build 139's, `strace -f -c` over the fastapi, hono and ripgrep at one worker and the check replay at one and ten workers, both arms in the same run | the strace loop of section 5 | Integrator |
 | S7 | G1 instructions, this crate | +0.2% or less against build 139 (a crate under 1% of the total is judged inside the total) on fastapi, dagster, hono, ripgrep, root (Callgrind exclusive Ir, gate-nocopy.md:13) | the `price-root-split.py` loop of section 5 | Integrator |
 | S8 | G1 program total | +0.2% or less on the same five | the same run | Integrator, gate |
 | S9 | G3 allocator calls | +0.5% or less on the same five (gate-nocopy.md:15) | the `price-malloc-calls.py` loop of section 5 | Integrator |
 | S10 | G4 test-only symbols | 0 `CorpusFake`, `Crossings`, `CountingStore`, `dhat` symbols in `tm`, `vec`, `vec_ts`, `vec_rust` | the `nm` line of section 5 | Integrator |
 | S11 | bar cells: CPU one worker and peak one worker (the Ruff, Oxlint, Clippy benches) | each cell `<= b139 x (1 + NF)` (table below) | gate-window.py, gate-compare.py | gate |
-| S12 | Tastemaker one-worker CPU | at build 139 within its floor once that floor is measured (gate-outcome.md:355, NF 1.11%); floor only | the replay image's cell | gate |
+| S12 | Tastemaker one-worker CPU | compare against the matched replay floor measured under gate-outcome.md §8.3; :367 is the pinned product reference | the replay image's cell | gate |
 | S13 | landing-gate lines (per-step points) | `corpus.read`, `corpus.observe_entry`, `corpus.stat`: +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff; for `read` the stat count unchanged, for `stat` the warm cells hold | section 3 item 6 | Integrator |
-| S14 | expected improvements | none of its own (gate-outcome.md) | n/a | n/a |
+| S14 | expected improvements | upgrades.md §5: Python one-worker CPU better beyond NF; record remaining fastapi physical Ir against 693.3 M | gate-outcome.md §8.4 | gate |
 
-Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 median; NF = noise floor):
+Bar cells the read path answers for (gate-outcome.md:311-362; build 139 = nf139 median; NF = noise floor):
 
 | Bench | CPU one worker b139 / NF | Peak heap one worker b139 / NF |
 |---|---|---|
-| dagster | 18.167 CPU-s / 0.75% (:299) | 419.3 MiB / 0.00% (:301) |
-| Django | 8.195 CPU-s / 1.30% (:306) | 386.1 MiB / 0.00% (:308) |
-| pandas | 10.260 CPU-s / 1.85% (:313) | 361.3 MiB / 0.00% (:315) |
-| fastapi | 1.990 CPU-s / 1.67% (:320) | 240.0 MiB / 0.00% (:322) |
-| hono | 0.749 CPU-s / 1.55% (:327) | 94.2 MiB / 0.00% (:329) |
-| vite | 1.327 CPU-s / 0.49% (:334) | 97.6 MiB / 0.00% (:336) |
-| ripgrep | 0.394 CPU-s / 1.64% (:341) | 95.5 MiB / 0.00% (:343) |
-| clap | 0.462 CPU-s / 2.34% (:348) | 67.9 MiB / 0.00% (:350) |
+| dagster | 18.167 CPU-s / 0.75% (:311) | 419.3 MiB / 0.00% (:313) |
+| Django | 8.195 CPU-s / 1.30% (:318) | 386.1 MiB / 0.00% (:320) |
+| pandas | 10.260 CPU-s / 1.85% (:325) | 361.3 MiB / 0.00% (:327) |
+| fastapi | 1.990 CPU-s / 1.67% (:332) | 240.0 MiB / 0.00% (:334) |
+| hono | 0.749 CPU-s / 1.55% (:339) | 94.2 MiB / 0.00% (:341) |
+| vite | 1.327 CPU-s / 0.49% (:346) | 97.6 MiB / 0.00% (:348) |
+| ripgrep | 0.394 CPU-s / 1.64% (:353) | 95.5 MiB / 0.00% (:355) |
+| clap | 0.462 CPU-s / 2.34% (:360) | 67.9 MiB / 0.00% (:362) |
 
 ## 3. Steps
 
@@ -129,18 +130,18 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
    │   ├── performance.rs              # the divan main with the corpus module
    │   └── performance/                 # the bench modules
    │       └── corpus/                  # the corpus workload
-   │           └── bench.rs            # inventory_and_read, stat, observe_entry, observed over Ignore and Memory, at N and 4N
+   │           └── bench.rs            # inventory_and_read, stat, root, missing_contribution, observe_entry, observed over Ignore and Memory, at N and 4N
    ├── tests/                          # tests that need their own process
    │   ├── points.rs                   # corpus_enters_every_point, a_listed_inventory_enters_no_walk_point
    │   └── allocation.rs               # inventory_and_read_allocations_per_file_do_not_grow_with_n
    └── src/                            # the crate's code: one outbound port
-       ├── lib.rs                      # `pub mod outbound; #[cfg(test)] mod cases;` and the flat re-export of api.txt's items
-       ├── cases.rs                    # the case-table harness, test only
+       ├── lib.rs                      # `pub mod outbound; #[cfg(any(test, feature = "fixtures"))] mod cases;` and the flat re-export of api.txt's items
+       ├── cases.rs                    # shared contract harness; unit-only helpers gated by cfg(test)
        ├── outbound.rs                 # module file: `pub mod corpus;`
        └── outbound/                    # the adapters to outside libraries
            ├── corpus.rs               # module file: interface, errors, factory, types public; adapters crate-private; fixtures gated
            └── corpus/                 # the port: the files a request covers
-               ├── interface.rs        # CorpusPort, its six calls
+               ├── interface.rs        # CorpusPort, its seven calls
                ├── types.rs            # CorpusEntry, CorpusFile, CorpusInput, CorpusInventory, CorpusListing, ExecutablePermission, FileIdentity, DeviceNumber, InodeNumber, FileOrigin, FileSize, FileVersion, InputReadFailure, Nanoseconds, PathStat, RootState, SkippedDirectories, Stamp, StampedEntry, CorpusPoint and From<CorpusPoint> for PointName
                ├── types/               # types with their own files
                │   ├── file_bytes.rs   # module file for FileBytes
@@ -153,7 +154,7 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
                ├── fixtures/           # test support behind `fixtures`
                │   ├── contract.rs     # check(&impl CorpusPort): the cases every implementation runs
                │   ├── fake.rs         # CorpusFake: a fake corpus for this crate's tests (others get its Default)
-               │   └── fake_test.rs    # the fake's tests, among them the only test of Unstable
+               │   └── fake_test.rs    # the fake’s contract and unstable-read cases
                ├── adapters.rs         # module file: `pub(super) mod ignore; pub(super) mod memory;`
                └── adapters/            # one folder per adapter
                    ├── ignore.rs       # module file of the disk adapter
@@ -171,42 +172,45 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
                        └── constants.rs # the adapter's constants
    ```
 
-   `lib.rs`: `pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of every type, error and value api.txt
+   `lib.rs`: `pub mod outbound; #[cfg(any(test, feature = "fixtures"))] mod cases;` and the flat `pub use` of every
+   type, error and value api.txt
       names
    at `ryo_corpus::<Item>`. `corpus.rs`: `pub mod interface; pub(crate) mod adapters; pub mod errors; pub mod factory;
       pub mod
    types; #[cfg(any(test, feature = "fixtures"))] pub mod fixtures;`. No `src/inbound/`, no `path_globs`.
 
-2. MOVE THE CODE (moves.tsv, 59 rows)
+2. MOVE THE CODE (moves.tsv, 60 rows)
 
-   Counts: 4 path-only, 7 signature, 16 rewritten, 10 restored-main, 22 left-behind = 59.
+   Counts: 3 path-only, 7 signature, 18 rewritten, 10 restored-main, 22 left-behind = 60.
 
    | Source (rev:path:lines) | Destination | Change | What changes |
    |---|---|---|---|
    | - | Cargo.toml, src/lib.rs, src/outbound.rs | rewritten (3) | as item 1 |
-   | tip core/src/cases.rs | src/cases.rs | path-only | the case harness, `#[cfg(test)]` |
-   | main CORE/interface.rs | corpus/interface.rs | signature | `CorpusPort`, main's name and place: `inventory(CorpusListing)` (the listing is the argument), `read(&CorpusEntry) -> Result<FileVersion, CorpusError>` (the bytes are handed out, not written into a caller buffer), `stat` as main, `observe_entry(SourcePath<'_>) -> ObservedEntryState` (memoised per value), new `observed(&mut Vec<EntryObservation>)` |
+   | tip core/src/cases.rs | src/cases.rs | rewritten | expose the contract harness under fixtures and gate unit-only helpers with cfg(test) |
+   | main CORE/interface.rs | corpus/interface.rs | signature | `CorpusPort`, main's name and place: `inventory(CorpusListing)` (the listing is the argument), `read(&CorpusEntry) -> Result<FileVersion, CorpusError>` (the bytes are handed out, not written into a caller buffer), `stat` returns typed metadata length, `observe_entry(&std::path::Path) -> ObservedEntryState` (memoised per value), `root`, `missing_contribution` and `observed(&mut dyn FnMut(&std::path::Path, ObservedEntryState))` |
    | tip CORE.rs | src/outbound/corpus.rs | signature | the module lines of item 1 |
-   | tip CORE/types.rs | corpus/types.rs | rewritten | CorpusInventory, SkippedDirectories, PathStat (`Found(StampedEntry)`, `Missing`, `NotAFile`); new Stamp, StampedEntry, FileOrigin, FileIdentity, DeviceNumber, InodeNumber, FileVersion, RootState |
+   | tip CORE/types.rs | corpus/types.rs | rewritten | CorpusInventory, SkippedDirectories, PathStat (`Found(StampedEntry)`, `Missing`, `NotAFile(size)`); new Stamp, StampedEntry, FileOrigin, FileIdentity, DeviceNumber, InodeNumber, FileVersion, RootState |
    | main VALUES/types.rs:1-95 | corpus/types.rs | signature | ExecutablePermission, CorpusInput, InputReadFailure, CorpusFile, CorpusListing, Nanoseconds, FileSize moved from values; `CorpusEntry` becomes an enum |
    | tip executor check_session/replay/stored/request_answers.rs:29-60 | corpus/types.rs | rewritten | the store's `Stamp` and `from_metadata` become `Stamp { origin, size, executable }`; its hashing and `older_than` stay out (no stamp rule) |
    | -; main VALUES/types.rs:82-85 | types/file_bytes.rs; file_bytes/value.rs | rewritten (2) | `FileBytes` with a private shared field (`Arc<[u8]>`, perf row 50), `bytes() -> ByteSlice`, `From<Bytes>`, `Clone` a handle |
-   | tip CORE/errors.rs | corpus/errors.rs | signature | `CorpusError { Missing, Unreadable, Unstable, TooLarge }`; `Missing` new (absence from the read, row 51); fields typed |
+   | tip CORE/errors.rs | corpus/errors.rs | signature | `CorpusError { Missing, Unreadable, Unstable, TooLarge }`; `Missing` new (absence from the read, row 51); fields typed; CorpusError implements Debug, PartialEq, Display and Error; preserve the templates in spec §5.2 |
    | main CORE/factory.rs | corpus/factory.rs | restored-main | `ignore(root, beside, skipped, I)` and `memory(files, inventory, I)`; both `-> impl CorpusPort` (no public adapter type) |
    | main CORE/adapters.rs | corpus/adapters.rs | restored-main | two `pub(super) mod` lines: ignore, memory |
    | tip CORE/adapters/ignore.rs, ignore/constants.rs, ignore/fixtures.rs | same names | path-only (3) | constants gain `separator()` |
    | tip CORE/adapters/ignore/fixtures/** | same names | rewritten | over the new shapes; listed.rs lists `a.rs` and `gone.rs` as `CorpusEntry::Listed` and `given/b.rs` `Stamped` with `FileOrigin::Given`, three `Available` entries, no stat; reading.rs's missing file answers `Missing`; permissions.rs with no `cfg` (moves.tsv row 30) |
-   | tip CORE/adapters/ignore/adapter.rs | same | rewritten | `CorpusIgnoreAdapter`: parallel `ignore` walk kept (`build_parallel`, :106); `listed` (:159) goes: a listed inventory makes no syscall (row 51); `read`: one `fstat`, one byte past the size (:293), stamp checked only for `Stamped` (decision 15.5; the :285/:296 pair goes), `Missing` on NotFound with the host's text; `stat`: `Found`, `NotAFile`, `Missing` on NotFound alone (decision 11); `root`: `Usable`, `NotADirectory`, `Unavailable` with the host's text (decision 10); `observe_entry` asks the disk alone, memoised per path in a Mutexed map (decision 9); `observed` lists the disk lookups; unix arms only (decision 8); a `#[cfg(test)]` instance-owned disk-call counter field |
+   | tip CORE/adapters/ignore/adapter.rs | same | rewritten | `CorpusIgnoreAdapter`: parallel `ignore` walk kept (`build_parallel`, :106); `listed` (:159) goes: a listed inventory makes no syscall (row 51); `read`: one `fstat`, one byte past the size (:293), stamp checked only for `Stamped` (decision 15.5; the :285/:296 pair goes), `Missing` on NotFound with the host's text; `stat`: `Found`, `NotAFile(size)`, `Missing` on NotFound alone (decision 11); `root`: `Usable`, `NotADirectory`, `Unavailable` with the host's text (decision 10); `observe_entry` asks the disk alone, memoised per path in a Mutexed map (decision 9); `observed` lists the disk lookups; unix arms only (decision 8); a `#[cfg(test)]` instance-owned disk-call counter field |
    | tip executor check_session.rs:707-725 | ignore/adapter.rs | rewritten | the disk part of `versions` (`std::fs::read` :744, stat and identity :782-789) becomes `read` and `Stamp`'s identity; the slot grouping is inbound/lint's |
+   | batch.rs:721,740-742 (project owns the source range) | corpus adapter implementations | rewritten | For every absent closed contribution, disk reopens and memory supplies its failure or the generic fallback. Keep scan detail separate. |
+   | control 5e10c3cbd provider_packaging.rs:197-199,231 | ignore/adapter.rs | rewritten | HashMap of native paths, borrowed sorted receipt traversal; upgrades.md §5 |
    | tip executor check_session/project.rs:284-289,300-337,583-628 | ignore/adapter.rs | rewritten | `Authority::Disk`, `observe`, `Environment`'s memo, `physical`, `observed` become `observe_entry`/`observed`; `Authority::Given` is the memory adapter |
    | main VALUES/service.rs; main VALUES/constants.rs | ignore/adapter.rs; ignore/constants.rs | signature (2) | `with_separator`, `input_path`, `separator()` private |
    | tip CORE/adapters/ignore/types.rs | same | signature | the private `Stamp` gives way to the public one; `BytesRead`, `Stability` kept; plus the private `pub(super) fn stamp_of(meta: &std::fs::Metadata) -> Stamp` (no public trait impl on a listed type) and `From<PlatformPath<'_>> for FilePath` |
    | tip CORE/adapters/ignore/adapter_test.rs | same | rewritten | the 17 rows over `FileVersion`; the listing row becomes `a_listing_lists_every_named_file_without_a_stat_and_the_given_ones`; the four stability rows compare the entry's stamp with the read's one `fstat`; not-there answers `CorpusError::Missing` (moves.tsv row 31) |
    | main VALUES/service_test.rs | ignore/adapter_test.rs | rewritten | its 3 separator rows join the adapter's case table |
-   | main CORE/adapters/memory.rs, memory/adapter.rs, memory/constants.rs, memory/adapter_test.rs | same | restored-main (4) | `CorpusMemoryAdapter`: files indexed by path; a given file's stamp made once (`FileOrigin::Given`); bytes handed out as `FileBytes` clones of one buffer; 2 test functions over 11 rows |
+   | main CORE/adapters/memory.rs, memory/adapter.rs, memory/constants.rs, memory/adapter_test.rs | same | restored-main (4) | `CorpusMemoryAdapter`: files indexed by path; actual supplied inventory, including its completeness for an empty list; a given file's stamp made once (`FileOrigin::Given`); bytes handed out as `FileBytes` clones of one buffer; 2 test functions over 11 rows |
    | main CORE/fixtures.rs, fixtures/fake.rs, fixtures/fake_test.rs | same | restored-main (3) | `CorpusFake` behind `fixtures`, fields private and named (`listing: FakeListing { Lists, Fails }`, a private read counter); derives Debug, Default |
-   | tip CORE/fixtures/contract.rs | same | rewritten | `pub fn check(&impl CorpusPort)`: the 5 rows restated to FileVersion and Missing, plus the new contract rows; `Scenario`, `CASES` private |
-   | tip core/benches/performance/corpus/bench.rs | benches/performance/corpus/bench.rs | rewritten | 200-file tree, list and read every file; `read` returns a FileVersion |
+   | tip CORE/fixtures/contract.rs | same | rewritten | `pub fn check(&impl CorpusPort)`: inventory/read/stat/absence cases; disk and memory fixtures check physical states independently, plus the new contract rows; `Scenario`, `CASES` private |
+   | tip core/benches/performance/corpus/bench.rs | benches/performance/corpus/bench.rs | rewritten | disk and memory: inventory/read, stat, root, missing_contribution, observe_entry and observed |
    | main core/benches/performance/corpus/bench.rs:44 | same | restored-main | the `Memory` variant |
    | - | benches/performance.rs | rewritten | the divan main with the corpus module |
 
@@ -227,12 +231,12 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
       (`Stamp.executable`),
    the slot grouping of `versions` (inbound/lint), the SDK's `CallCache` and `PathFilter` (inbound/lint).
 
-3. MATCH THE INTERFACE (api.txt, 73 public lines: 14 USE CASES, 53 PORTS, 6 FACTORIES)
+3. MATCH THE INTERFACE (api.txt, 90 public lines: 14 USE CASES, 70 PORTS, 6 FACTORIES)
 
    | Kind | Items |
    |---|---|
    | USE CASES (14) | no use-case trait. `CorpusPoint` and its 7 variants (`Inventory`, `InventoryWalk`, `Read`, `Root`, `Stat`, `ObserveEntry`, `Observed`), 5 derive impls, `From<CorpusPoint> for ryo_measure::instruments::types::PointName` |
-   | PORTS (53) | `ryo_corpus::outbound::corpus::interface::CorpusPort: Send + Sync` and its 6 methods; `CorpusEntry` (`Listed`, `Stamped`); `CorpusError` (4 variants); `CorpusInput` (3 variants); `CorpusInventory`; `CorpusListing` (`Listed`, `Walked`); `FileIdentity`; `FileOrigin` (`Disk`, `Given`); `FileSize`; `FileVersion`; `InputReadFailure`; `Nanoseconds`; `PathStat` (`Found`, `Missing`, `NotAFile`); `RootState` (`NotADirectory`, `Unavailable`, `Usable`); `Stamp`; `StampedEntry`; `DeviceNumber`; `InodeNumber`; `ExecutablePermission` (4 variants); `FileBytes` with `bytes`, `From<Bytes>`, `Clone`; `outbound::corpus::fixtures::contract::check` (behind `fixtures`) |
+   | PORTS (70) | `ryo_corpus::outbound::corpus::interface::CorpusPort: Send + Sync` and its 7 methods; `CorpusEntry` (`Listed`, `Stamped`); `CorpusError` (4 variants); `CorpusInput` (3 variants); `CorpusInventory`; `CorpusListing` (`Listed`, `Walked`); `FileIdentity`; `FileOrigin` (`Disk`, `Given`); `FileSize`; `FileVersion`; `InputReadFailure`; `Nanoseconds`; `PathStat` (`Found`, `Missing`, `NotAFile(size)`); `RootState` (`NotADirectory`, `Unavailable`, `Usable`); `Stamp`; `StampedEntry`; `DeviceNumber`; `InodeNumber`; `ExecutablePermission` (4 variants); `FileBytes` with `bytes`, `From<Bytes>`, `Clone`; `outbound::corpus::fixtures::contract::check` (behind `fixtures`) |
    | FACTORIES (6) | `CorpusFile`, `SkippedDirectories`, `factory::ignore<I>`, `factory::memory<I>`, `fixtures::fake::CorpusFake` and `impl CorpusPort for CorpusFake` (behind `fixtures`) |
 
    Not public: both adapters (`pub(crate)`, no `CorpusAdapter`); `PlatformPath`, `NativeSeparator`, `with_separator`,
@@ -243,12 +247,11 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `factory::ignore<I: Instruments>(RootPath, Vec<CorpusFile>, SkippedDirectories, I)` | the root, files given beside the disk, skipped directories, the measuring adapter | edges/sdk and edges/cli (boxed into lint's `disk_corpus`), the probe; once per root per call |
+   | `factory::ignore<I: Instruments>(RootPath, Vec<CorpusFile>, SkippedDirectories, I)` | the root, files given beside the disk, skipped directories, the measuring adapter | edges/sdk and edges/cli (via lint's concrete disk factory), the probe; once per root per call |
    | `factory::memory<I: Instruments>(Vec<CorpusFile>, GivenProjectInventory, I)` | files given as text, the given project inventory, the measuring adapter | edges/sdk and edges/cli (lint's `given_corpus`), tests |
    | `CorpusFake` (fixtures) | nothing (another crate gets only `CorpusFake::default()`, an empty corpus) | tests in this crate |
 
-   `I` is generic, never `dyn`. Callers hold `Box<dyn CorpusPort>`, crossed once per root and once per file, and
-   `observe_entry` once per project lookup through lint's `FileProject` bridges.
+   Lint picks a concrete corpus once per authority. Its generic bridges call that corpus directly on each lookup.
 
    Never built or reached for inside the crate: a thread pool (no rayon; the `ignore` walk runs its own threads as on
    build 139); a content hash or key (decision 15.3); a clock or allocator counter; a measuring adapter; another crate's
@@ -279,19 +282,19 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
-   | contract (fixtures/contract.rs), run over ignore, memory and the fake: `every_file_listed_reads_back_with_the_size_listed`, `every_file_listed_stats_as_it_is_listed`, `every_file_listed_is_observed_as_a_file`, `a_file_that_is_not_listed_is_refused` | the port's cases | restated |
+   | contract (fixtures/contract.rs), run over ignore, memory and the fake: `every_file_listed_reads_back_with_the_size_listed`, `every_file_listed_stats_as_it_is_listed`, `a_file_that_is_not_listed_is_refused` | the port's cases | restated |
    | `a_path_where_no_file_is_stats_as_none` (contract) | a missing path | carried |
-   | `a_given_file_is_handed_out_shared`, `no_stamp_is_made_up` (contract) | shared bytes, no invented stamp | new |
+   | `a_given_file_is_handed_out_shared` (memory fixture), `no_stamp_is_made_up` (contract) | shared bytes, no invented stamp | new |
    | `a_listed_inventory_makes_no_syscall`, `the_disk_is_asked_once_per_path_and_observed_lists_exactly_those`, `a_path_has_one_identity_under_two_corpus_values`, `a_read_checks_one_fstat_against_the_bytes_and_the_entrys_stamp` (ignore/adapter_test.rs, counted by the adapter's `#[cfg(test)]` disk-call counter) | disk calls | new |
    | `a_path_given_beside_the_disk_is_looked_up_on_the_disk`, `a_directory_stats_as_not_a_file_and_nothing_as_missing`, `the_root_answers_usable_not_a_directory_or_unavailable_with_the_hosts_text` (ignore/adapter_test.rs) | decisions 9, 11, 10 | new |
    | ignore adapter rows (ignore/adapter_test.rs): `succeeds` (15 rows: the listing row and the four stability rows restated, not-there `Missing`), `refuses` (2 rows), `succeeds` (3 separator rows), and the tip's copy of the same 15 and 2 rows | the disk adapter | restated |
    | memory adapter (memory/adapter_test.rs): `succeeds` (contract and 10 rows), `refuses` (`a_file_not_given_is_refused`) | the memory adapter | carried |
-   | `the_memory_corpus_lists_its_unknown_lookups_and_a_usable_root`, `a_listed_memory_inventory_moves_the_paths_in` (memory/adapter_test.rs) | decision 12 | new |
-   | fake (fixtures/fake_test.rs): `succeeds`, `a_file_that_changes_while_it_is_read_is_refused_as_unstable` (the only test of `Unstable`) | the fake | carried |
+   | `the_memory_corpus_lists_its_unknown_lookups_and_a_usable_root`, `a_listed_memory_inventory_copies_the_paths_in` (memory/adapter_test.rs) | decision 12 | new |
+   | fake (fixtures/fake_test.rs): `succeeds`, `a_file_that_changes_while_it_is_read_is_refused_as_unstable` (the fake’s unstable-read case) | the fake | carried |
    | `file_bytes_clone_is_a_handle` (file_bytes/value_test.rs) | shared bytes | new |
    | `observe_entry_allocates_nothing_per_lookup` (ignore/adapter_test.rs); `inventory_and_read_allocations_per_file_do_not_grow_with_n` (tests/allocation.rs, `dhat` as the test binary's global allocator, N and 4N files) | allocation (F3, N22) | new |
    | `a_listed_inventory_enters_no_walk_point`, `corpus_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`) | points (N34, N42) | new |
-   | `corpus workload (divan: inventory_and_read, stat, observe_entry, observed over Ignore and Memory)` | the bench | restated |
+   | `corpus workload (divan: inventory_and_read, stat, root, missing_contribution, observe_entry, observed over Ignore and Memory)` | the bench | restated |
    | `succeeds` (edges/sdk lint/walk_test.rs, accounted by inbound/lint); `tastemaker: io-at-boundary` (no file system outside `**/adapters/**`) | held elsewhere | new |
 
 6. PROFILE
@@ -304,26 +307,25 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
          (`Observed`)
    OUTCOMES: `instruments.outcome(point, OutcomeName)`, each a constant in types.rs: at `corpus.read`: `read`,
       `missing`,
-      `unreadable`, `unstable`, `too_large`; at `corpus.root`: `usable`, `not_a_directory`, `unavailable`; at
+      `unreadable`, `unstable`; at `corpus.root`: `usable`, `not_a_directory`, `unavailable`; at
       `corpus.stat`: `found`, `missing`, `not_a_file`; at `corpus.observe_entry`: `file`, `directory`, `nothing`
    NOT MEASURED AT A POINT: per element, measured out of process by crate:
       the inventory: one walked entry's metadata: none: per-element
       the inventory: a listed path observed (`observed`): none: per-element
       the read: the stability check (`agree`): none: per-element
       `FileBytes::bytes` (the bytes lent): none: per-element
-   SWAPPABLE PARTS: the corpus itself (disk or given): the edge picks `ignore` or `memory`; callers hold `Box<dyn
-      CorpusPort>`;
-      the walker stays private: one implementation (spec.md section 9)
+   SWAPPABLE PARTS: edge-provided disk and memory factories return concrete corpus types. The walker is private.
    OWNS: P29 (stat family, perf row 51)
    BENCH: benches/performance.rs (divan, harness = false) through the public factories (`ignore`, `memory`) with
-      `InstrumentsOff::new()` and the fixtures: `inventory_and_read`, `stat`, `observe_entry`, `observed`, over both
+      `InstrumentsOff::new()` and the fixtures: `inventory_and_read`, `stat`, `root`, `missing_contribution`,
+      `observe_entry`, `observed`, over both
       adapters, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       `corpus.read` (per file version): +0.2% instructions or less against build 139 on fastapi and dagster, with
          InstrumentsOff; the stat-family syscall count (`strace -f -c`, row 51) unchanged.
       `corpus.observe_entry` (per project lookup): +0.2% instructions or less against build 139 on fastapi and dagster,
          with InstrumentsOff.
-      `corpus.stat` (per path checked on a warm run): +0.2% instructions or less against build 139 on fastapi and
+      `corpus.stat` (per live metadata check): +0.2% instructions or less against build 139 on fastapi and
          dagster,
          with InstrumentsOff; the warm cells (P5) hold.
    MAY IMPORT: language (idiomatic-sh-ryo-language), measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure
@@ -334,9 +336,9 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
 
    | Perf gain | Where | Depends on |
    |---|---|---|
-   | row 50: file versions shared by inode; bytes shared, not copied | one corpus value per root per call; `FileBytes` (`Arc<[u8]>`); `Stamp.origin`'s `FileIdentity` | `FileVersion.bytes: FileBytes`, `FileOrigin::Disk { identity }`; the content half is execute's |
+   | row 50: file versions shared by inode; bytes shared, not copied | one corpus value per root per call; `FileBytes` (`Arc<[u8]>`); `Stamp.origin`'s `FileIdentity` | `FileVersion.bytes: FileBytes`, `FileOrigin::Disk { identity }`; lint groups by bytes, permission mask and environment |
    | row 51: a listed inventory makes no syscall; absence from the read | `CorpusIgnoreAdapter::inventory` (Listed), `read` (`Missing`), one `fstat` | `inventory(CorpusListing)`, `CorpusError::Missing` |
-   | row 4: a project environment only for files whose language uses the project | `observe_entry` memoised per path, asked only by a `FileProject` lookup | `observe_entry(SourcePath<'_>) -> ObservedEntryState` |
+   | row 4: a project environment only for files whose language uses the project | `observe_entry` memoised per path, asked only by a `FileProject` lookup | `observe_entry(&std::path::Path) -> ObservedEntryState` |
    | row 10: keys only when the cache keeps | no content hash in a read (decision 15.3) | `Stamp`, one type; no key in `FileVersion` |
 
    Mechanisms not to change (mechanisms.md): M30 (a read computes no content hash, RELOCATE); M31 (one `fstat` per read,
@@ -348,7 +350,7 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
 
    | Criterion | Command (section 5) | Workload |
    |---|---|---|
-   | stat-family syscalls | the `strace -f -c` loop over price.py gate, arms b139 and new | fastapi hono ripgrep |
+   | stat-family syscalls | trace each image alone and compare per workload and worker count | fastapi, hono, ripgrep and the Tastemaker check |
    | G1 | `PRICE_BY_CRATE=1 MECH_PROJECT=$p ... price-root-split.py $TAG` | fastapi dagster hono ripgrep root |
    | G3 | `price-malloc-calls.py $TAG $p` | fastapi dagster hono ripgrep root |
    | G4 | `nm --defined-only` over the four images | tm vec vec_ts vec_rust |
@@ -366,7 +368,7 @@ Bar cells the read path answers for (gate-outcome.md:299-350; build 139 = nf139 
    | 12-workload findings | the same files read, the same findings; exits 0, every step PASS | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $REV --images $NEW_IMAGES` | Integrator per layer, gate |
    | price-line instructions by crate | G1 for `ryo_corpus` and the total, within +0.2% on each | the `price-root-split.py` loop of section 5 | Integrator |
    | price-malloc-calls | G3, exit 0 on each | the `price-malloc-calls.py` loop of section 5 | Integrator |
-   | allocation tests | per-file allocation constant at N and 4N; memo hit allocates nothing | `cargo test -p idiomatic-sh-ryo-corpus --features fixtures --test allocation` and `observe_entry_allocates_nothing_per_lookup` | Integrator |
+   | allocation tests | separate matched budgets at N and 4N for listed result paths, zero memory-read allocations, disk joined path plus staging Vec and Arc; a planted path copy exceeds budget; memo hit allocates nothing | `cargo test -p idiomatic-sh-ryo-corpus --features fixtures --test allocation` and `observe_entry_allocates_nothing_per_lookup` | Integrator |
    | Tastemaker replay image (`tm --tm-batch`) | one-worker CPU through the new SDK, at build 139 within its floor (floor measured first) | the gate window | gate |
 
    `benchmark-collector`, `benchmark_contracts` and the retention matrix do not reach this crate (their "corpus" is a
@@ -405,7 +407,7 @@ line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` 
 | C2 | no store type in a method | `python3 $C/checks/check-di.py` prints nothing | Builder |
 | C3 | methods take only what they act on | listing, entry or path per call | Builder |
 | C4 | injected types generic; env trait past three deps | each adapter holds its inputs and `I` | Builder |
-| C5 | `dyn` only once per call or file | `Box<dyn CorpusPort>` once per root, once per file | Builder |
+| C5 | `dyn` only once per call or file | concrete corpus calls through the outer FileProject boundary | Builder |
 | C6 | only edges name concrete implementations | adapters `pub(crate)`; factories return `impl CorpusPort` | Integrator (`tm check`) |
 | C7 | a fixture implements each port in a few lines; a fake drives a test | `CorpusFake` runs the contract (fake_test.rs) | Builder |
 | D1 | spec matches namespace | `nu-hex` for outbound (`nu-hex-corpus`) | Integrator (`tm check`) |
@@ -480,7 +482,7 @@ line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` 
 | N33 | rows in and out P34 | outputs: counts rows carry `rows_in`, `rows_out` (`a_listed_inventory_enters_no_walk_point`) | Integrator |
 | N34 | outcomes P35 | OUTCOMES line of section 3 item 6; outputs counts rows | Integrator |
 | N35 | growth P36 | bench prints the three growth measures at N and 4N | Integrator |
-| N36 | micro-bench P37 covers every port method | `inventory_and_read`, `stat`, `observe_entry`, `observed` over both adapters | Builder (compiles), Integrator |
+| N36 | micro-bench P37 covers every port method | `inventory_and_read`, `stat`, `root`, `missing_contribution`, `observe_entry`, `observed` over both adapters | Builder (compiles), Integrator |
 | N37 | per-rule compile times P38 | n/a: compiles no rules | - |
 | N38 | binary size by crate P39 | outputs `P39-binary-bytes` | Integrator |
 | N39 | compile time by crate P40 | outputs `P40-compile-s` | Integrator |
@@ -533,7 +535,7 @@ cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_
 | I2 | the bench builds | `cargo bench -p idiomatic-sh-ryo-corpus --bench performance --no-run` | exits 0 |
 | I3 | the crate depends on language and measure only | `cargo tree -p idiomatic-sh-ryo-corpus --edges normal --depth 1 \| grep 'idiomatic-sh-ryo'` | prints itself, idiomatic-sh-ryo-language and idiomatic-sh-ryo-measure only |
 | I4 | one place reads the disk | `git grep -n -E 'std::fs::(read\|metadata\|File::open)' -- crates/ryo/crates/application crates/ryo/crates/inbound` | prints nothing |
-| I5 | stat-family syscalls at or below build 139's (perf row 51) | see I5 below | both runs exit 0 (findings equal), and the `total` calls of /tmp/ryo_corpus.stat.new are at or below those of /tmp/ryo_corpus.stat.b139 |
+| I5 | stat-family syscalls at or below build 139's (perf row 51) | see I5 below | both runs exit 0 (findings equal), and every workload/worker pair has new total calls at or below its own reference |
 | I6 | the Tastemaker entries hold | `tm check crates/ryo` | passes crate-corpus, nu-hex-corpus and the allowlist with no new violation |
 | I7 | instructions in `ryo_corpus` within +0.2% of build 139 (G1) | see I7 below | the ryo_corpus:: row within +0.2% on each (a crate under 1% of the total is judged inside the total) |
 | I8 | allocator calls within +0.5% (G3) | see I8 below | exits 0 on each |
@@ -543,12 +545,47 @@ cargo public-api -p idiomatic-sh-ryo-corpus --features fixtures -sss > /tmp/ryo_
 | I12 | every per-crate measure names the crate | `python3 $C/checks/profiling.py outputs /tmp/ryo_corpus-profile --crate ryo_corpus` | prints nothing |
 
 ```bash
-# I5: stat-family syscalls of the fastapi, hono and ripgrep linter runs, build 139's images against the new ones.
-for arm in b139:/workspaces/ryo-reference-images/2a207464c new:$NEW_IMAGES; do
-  eval "$(bash $G/tip-pack.sh 2a207464c)"
-  ONE_PATH_IMAGES=${arm#*:} strace -f -c -e trace=%stat,statx,newfstatat,fstat -o /tmp/ryo_corpus.stat.${arm%%:*} \
-    python3 -IB $S/price.py gate ryo-corpus-stat-${arm%%:*} fastapi hono ripgrep
-done
+# I5: prepare each frozen request once. Trace only the image, in the same directory with the same argv in both arms.
+bash -eu -o pipefail -s -- "$S" "$G" "$NEW_IMAGES" <<'GATE'
+S=$1 G=$2 NEW_IMAGES=$3
+eval "$(bash "$G/tip-pack.sh" 2a207464c)"
+python3 -IB - "$S/price.py" "$NEW_IMAGES" <<'TRACE'
+import os, runpy, subprocess, sys, tempfile
+from pathlib import Path
+
+price = runpy.run_path(sys.argv[1])
+arms = [price["BASE_IMAGES"], Path(sys.argv[2]).resolve()]
+session = price["gate_paths"].path("CHECK_SESSION")
+current = price["gate_paths"].path("CURRENT_REFERENCE_FILE").read_text().strip()
+
+def compare(work, image, args, output, reference, workers, extra):
+    totals = []
+    for arm in arms:
+        output.unlink(missing_ok=True)
+        trace = work / "trace"
+        env = dict(os.environ, **extra, RAYON_NUM_THREADS=str(workers), LC_ALL="C")
+        subprocess.run(["strace", "-f", "-c", "-e", "trace=%stat,statx,newfstatat,fstat", "-o", trace,
+                        arm / image, *args], env=env, cwd=work, check=True)
+        if output.read_bytes() != reference.read_bytes():
+            raise SystemExit(f"{arm}/{image}, {workers} workers: answers differ")
+        total, = [row.split() for row in trace.read_text().splitlines() if row.split()[-1:] == ["total"]]
+        totals.append(int(total[3]))
+    print(image, args[0], workers, totals)
+    if totals[1] > totals[0]:
+        raise SystemExit("stat-family regression")
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    output = work / "answers"
+    for project, image in [("fastapi", "vec"), ("hono", "vec_ts"), ("ripgrep", "vec_rust")]:
+        pack, request, oracle = price["inputs"](project, work)
+        compare(work, image, [pack, request, output], output, oracle, 1, {})
+    for workers in (1, 10):
+        args = ["--tm-batch", session / "ryo.tsv", output, "--workers", str(workers)]
+        compare(work, "tm", args, output, session / f"{current}-all.answers", workers,
+                {"TM_CORPUS_PROJECTS": str(session / "ryo-projects-present.json")})
+TRACE
+GATE
 # I7: instruction counts by crate on each gate workload, compared with build 139.
 for p in fastapi dagster hono ripgrep root; do
   PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $TAG

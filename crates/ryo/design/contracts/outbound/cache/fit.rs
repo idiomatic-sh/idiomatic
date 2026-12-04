@@ -12,13 +12,14 @@ use ryo_measure::InstrumentsOff;
 
 /// Ledger L57 and L79 (proof): the cache makes the running build's identity or answers why it cannot, as build 139's
 /// `?` does (mirrors `let executable = std::env::current_exe()?;`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:447); the edge composes `file` only on `Ok`.
-pub fn running_build_feeds_file(directory: CacheDirectory) -> Result<impl CachePort, CacheError> {
-    let build: BuildIdentity = factory::running_build()?;
-    Ok(factory::file(CacheLocation { directory, build }, InstrumentsOff::new()))
+/// @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored.rs:447); the edge retains the identity result.
+pub fn running_build_feeds_file(path: std::path::PathBuf) -> impl CachePort {
+    let directory = CacheDirectory(path);
+    let build = factory::running_build();
+    factory::file(CacheLocation { directory, build }, InstrumentsOff::new())
 }
 
-/// Ledger L79 (Proof line): the identity read answers a `Result`.
+/// Ledger L79 (Proof line): the identity read answers a Result (stored.rs:447-454).
 pub fn b() -> Result<BuildIdentity, CacheError> {
     factory::running_build()
 }
@@ -39,42 +40,56 @@ pub enum OwnedLookup {
     Missing,
 }
 
-/// Ledger L45 (consumer) and review N2: lint's `cached(C)` adapter reads its store once per call into a snapshot behind
-/// a lock and hands back a clone of the scope, so nothing borrows past the call; it puts each round's scopes and keeps
-/// once (mirrors `.map(|(_, held)| held.clone())` @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:380).
+/// A generic store holder, mirroring lint's cached(C). K kept.rs:376-381 clones a matching scope.
 pub struct KeptRunCached<C: CachePort> {
-    /// The store handed in: `memory` or `file` in the product.
+    /// The injected store can serve several independent calls.
     store: C,
-    /// The snapshot read at the call's first look-up; dropped at `keep` so the next call reads again.
-    snapshot: Mutex<HashMap<u8, Kept>>,
 }
 
-/// The one slot the snapshot map uses: the probe keeps one snapshot per adapter.
-const CALL: u8 = 0;
+/// The snapshot belongs to the caller until its round completes (SDK session/entry.rs:44-60).
+pub struct Call(Kept);
 
-impl<C: CachePort> KeptRunCached<C> {
-    /// Takes the store.
-    pub fn new(store: C) -> Self {
-        Self { store, snapshot: Mutex::new(HashMap::new()) }
-    }
-    /// One look-up: reads the store once per call (a failed read answers as an empty store), then clones the scope.
-    pub fn lookup(&self, key: &KeptKey) -> OwnedLookup {
-        let mut held = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        let kept = held.entry(CALL).or_insert_with(|| self.store.read().unwrap_or_default());
-        match kept.find(key) {
+impl Call {
+    /// Clone only the selected scope; the answer remains usable after consuming the call.
+    pub fn scope(&self, key: &KeptKey) -> OwnedLookup {
+        match self.0.find(key) {
             ScopeLookup::Found(scope) => OwnedLookup::Found(scope.clone()),
             ScopeLookup::Missing => OwnedLookup::Missing,
         }
     }
-    /// One keep per call: every round scope is put, the store kept once, the snapshot dropped.
-    pub fn keep(&self, round: Vec<(KeptKey, KeptScope)>) -> Result<(), CacheError> {
-        let mut held = self.snapshot.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut kept = held.remove(&CALL).unwrap_or_default();
-        for (key, scope) in round {
-            kept.put(key, scope);
-        }
-        self.store.keep(&kept)
+}
+
+impl<C: CachePort> KeptRunCached<C> {
+    /// Injects the store at composition.
+    pub fn new(store: C) -> Self {
+        Self { store }
     }
+    /// Read errors reach the caller before any scope can be inspected.
+    pub fn lookup(&self) -> Result<Call, CacheError> {
+        self.store.read().map(Call)
+    }
+    /// Consume this call and pass only its changed scopes to the store.
+    pub fn keep(&self, _call: Call, round: Vec<(KeptKey, KeptScope)>) -> Result<(), CacheError> {
+        let mut updates = Kept::default();
+        for (key, scope) in round {
+            updates.put(key, scope);
+        }
+        self.store.keep(&updates)?;
+        Ok(())
+    }
+}
+
+/// Findings 11/23, M3.46: two overlapping call handles retain independently owned snapshots (entry.rs:44-60).
+pub fn overlap<C: CachePort>(port: &KeptRunCached<C>, key: KeptKey, changed: KeptScope)
+    -> Result<(OwnedLookup, OwnedLookup), CacheError>
+{
+    let first = port.lookup()?;
+    let second = port.lookup()?;
+    let found = first.scope(&key);
+    port.keep(first, vec![(key, changed)])?;
+    let other = second.scope(&key);
+    port.keep(second, Vec::new())?;
+    Ok((found, other))
 }
 
 /// The trait another crate implements: a counting fake of `CachePort` with realistic fields, as lint's
@@ -102,26 +117,28 @@ impl CachePort for CountingStore {
 /// Ledger L45 (consumer): `cached<C: CachePort + 'static>(C)` takes a boxed store and every factory's store, and the
 /// adapter is shared across workers (`Send + Sync`), as lint holds it (mirrors
 /// `pub fn cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static>(C)` in inbound/lint/api.txt).
-pub fn every_store_fits_cached() -> Vec<Arc<dyn Send + Sync>> {
+pub fn every_store_fits_cached(path: std::path::PathBuf) -> Vec<Arc<dyn Send + Sync>> {
     let boxed: Box<dyn CachePort> = Box::new(factory::memory(InstrumentsOff::new()));
     vec![
         Arc::new(KeptRunCached::new(boxed)),
+        Arc::new(KeptRunCached::new(running_build_feeds_file(path))),
         Arc::new(KeptRunCached::new(factory::memory(InstrumentsOff::new()))),
         Arc::new(KeptRunCached::new(factory::discard(InstrumentsOff::new()))),
     ]
 }
 
-/// Review B3: one frame. A number is K's 8-byte little-endian u64 both ways, and a byte string is length-prefixed
-/// (mirrors `self.0.extend_from_slice(&value.to_le_bytes());` @ba657e79b:crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs:483).
-pub fn a_record_reads_back(text: &[u8]) -> Result<(RecordNumber, usize), RecordTruncated> {
+/// Findings 7/19/24: type-check borrowed byte access and reciprocal scalar conversions (K kept.rs:479-542).
+/// Exact widths, byte order, payload equality and truncation are runtime assertions in tests.tsv.
+pub fn a_record_reads_back(text: &[u8]) -> Result<(u8, u64, bool), RecordTruncated> {
     let mut writer = RecordWriter::default();
-    writer.number(RecordNumber(7));
-    writer.bytes(RecordBytes(text));
+    writer.tag(ryo_cache::RecordTag::from(1_u8));
+    writer.number(RecordNumber::from(7_u64));
+    writer.bytes(RecordBytes::from(text));
     let record: KeptRecord = writer.record();
     let mut reader = RecordReader::new(&record);
-    let number = reader.number()?;
-    let RecordBytes(read) = reader.bytes()?;
-    Ok((number, read.len()))
+    let tag = u8::from(reader.tag()?);
+    let number = u64::from(reader.number()?);
+    Ok((tag, number, reader.bytes()?.as_ref() == text))
 }
 
 /// Review N7: the derives the moved code and its tests use: a key in a hashed map, a scope compared and printed, a key
@@ -130,7 +147,7 @@ pub fn a_record_reads_back(text: &[u8]) -> Result<(RecordNumber, usize), RecordT
 pub fn keys_and_scopes_compare(fields: &[&[u8]], scope: &KeptScope) -> (HashMap<KeptKey, KeptScope>, String) {
     let mut writer = KeyWriter::default();
     for field in fields {
-        writer.field(KeyField(field));
+        writer.field(KeyField::from(*field));
     }
     let key = writer.key();
     let mut map = HashMap::new();
@@ -141,7 +158,39 @@ pub fn keys_and_scopes_compare(fields: &[&[u8]], scope: &KeptScope) -> (HashMap<
 
 /// Review N7: `CacheError` is an error a caller prints and boxes (mirrors main's
 /// `#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]` @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/errors.rs:4).
-pub fn a_cache_error_prints(directory: CacheDirectory) -> Box<dyn std::error::Error + Send + Sync> {
+pub fn a_cache_error_prints(directory: CacheDirectory) -> (String, Box<dyn std::error::Error + Send + Sync>) {
     let error = CacheError::Unwritable { directory, reason: CacheFailure("disk full".into()) };
-    Box::new(error)
+    (error.to_string(), Box::new(error))
+}
+
+/// M1.3/5, finding 6: the public stores accept a recorder and all six point names reach its verifier (K:640-728).
+pub fn point_coverage(location: CacheLocation) -> Result<(), CacheError> {
+    use ryo_cache::CachePoint::{Keep, KeepEncode, KeepIo, Read, ReadDecode, ReadIo};
+    use ryo_measure::PointName;
+    use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
+    const READ: PointName = PointName::literal(b"cache.read");
+    let kit = RecordingInstruments::new();
+    let _empty = factory::discard(kit.clone()).read()?;
+    let _memory = factory::memory(kit.clone()).read()?;
+    let store = factory::file(location, kit.clone());
+    let mut updates = Kept::default();
+    updates.put(KeyWriter::new().key(), KeptScope {
+        whole: RecordWriter::new().record(),
+        files: Default::default(),
+    });
+    store.keep(&updates)?;
+    let _snapshot = store.read()?;
+    let points = [Read, ReadIo, ReadDecode, Keep, KeepEncode, KeepIo].map(PointName::from);
+    assert_eq!(<&'static str>::from(points[0]), <&'static str>::from(READ));
+    ryo_measure::reports_every_point(&kit.events(), &points);
+    Ok(())
+}
+
+/// Findings 2/8/9: even a failed identity composes a native-path file store. Only read is fallible (entry.rs:51-52).
+pub fn retained_failure(path: std::path::PathBuf, reason: CacheFailure) -> Result<Kept, CacheError> {
+    let location = CacheLocation {
+        directory: CacheDirectory(path),
+        build: Err(CacheError::Unidentified { reason }),
+    };
+    factory::file(location, InstrumentsOff::new()).read()
 }

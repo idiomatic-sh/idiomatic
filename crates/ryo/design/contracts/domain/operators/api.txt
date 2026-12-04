@@ -555,6 +555,8 @@ pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::summary
 #   - the operator's part of the tip's `pair_summary::Builder::step`
 pub struct ryo_operators::prepare::types::StepSummary { pub gate: ryo_operators::Gate, pub fails: ryo_operators::RowFailure, pub columns: Box<[ryo_operators::ColumnOrigin]>, pub tests: Box<[ryo_operators::StepTest]> }
 #   - the screen sheet's decision 1(c) "Screening" description, seeded by main's `PresenceMask` and `RowFailure`
+# Set aside shared file results, release the restricted results and restore the shared frame before returning R.
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::with_restricted_frame<R>(&mut self, impl FnOnce(&mut Self) -> R) -> R
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::ended(&mut self)
 #   - perf rows 22, 37) and reads `counts` before it (execute sheet B4); nothing else ends a file
 #   - main: releases the file's node tables into the store and resets per-file indexes; keeps what spans files on the worker: each node's bound record made at its first ask (`PreparedStep`, decision 18), each node's made mark (the tip's `Exec::made`, for `RunCounts.nodes_made`), constant nodes (the tip's `Exec::run_memo`, cleared by `request_ended`), bound-test answer pages keyed by `TextId` (the worker's dictionary is not cleared per file, execute sheet section 5), each node's `S::Prepared` (`TablePort::prepare`)

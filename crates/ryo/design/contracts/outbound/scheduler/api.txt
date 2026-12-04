@@ -24,16 +24,19 @@
 # USE CASES
 pub trait ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase: core::marker::Send + core::marker::Sync
 pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>
-pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T> }
+pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T> }  [derives: Debug]
 pub trait ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase: core::marker::Send + core::marker::Sync
 pub fn ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase::workers_to_start(&self, ryo_scheduler::WorkersAsked) -> ryo_scheduler::WorkerCount
-pub struct ryo_scheduler::WorkersAsked(pub usize)  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+pub struct ryo_scheduler::WorkersAsked  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+impl core::convert::From<usize> for ryo_scheduler::WorkersAsked
+impl core::convert::From<ryo_scheduler::WorkersAsked> for usize
 
 # The crate's measuring points
 pub enum ryo_scheduler::SchedulerPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub ryo_scheduler::SchedulerPoint::Spread
 pub ryo_scheduler::SchedulerPoint::Run
 pub ryo_scheduler::SchedulerPoint::Job
+pub ryo_scheduler::SchedulerPoint::OffOwnerJob
 pub ryo_scheduler::SchedulerPoint::OnOwner
 pub ryo_scheduler::SchedulerPoint::WorkersToStart
 impl core::convert::From<ryo_scheduler::SchedulerPoint> for ryo_measure::instruments::types::PointName
@@ -48,17 +51,23 @@ pub ryo_scheduler::SchedulerError::Unavailable
 pub ryo_scheduler::SchedulerError::Unavailable::reason: ryo_scheduler::SchedulerFailure
 impl core::fmt::Display for ryo_scheduler::SchedulerError
 impl core::error::Error for ryo_scheduler::SchedulerError
-pub struct ryo_scheduler::JobCount(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
-pub struct ryo_scheduler::JobNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
-pub struct ryo_scheduler::WorkerCount(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+pub struct ryo_scheduler::JobCount  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::JobCount
+impl core::convert::From<ryo_scheduler::JobCount> for u32
+pub struct ryo_scheduler::JobNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::JobNumber
+impl core::convert::From<ryo_scheduler::JobNumber> for u32
+pub struct ryo_scheduler::WorkerCount  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::WorkerCount
+impl core::convert::From<ryo_scheduler::WorkerCount> for u32
 pub struct ryo_scheduler::SchedulerFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq]
 impl core::fmt::Display for ryo_scheduler::SchedulerFailure
 
 # FACTORIES (not a contract)
-pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>
+pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>  [derives: Debug]
 pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase for ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>
-pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>
+pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>  [derives: Debug]
 pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase for ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon<I: ryo_measure::instruments::interface::Instruments>(ryo_scheduler::WorkerCount, I) -> impl ryo_scheduler::SchedulerPort
@@ -67,10 +76,12 @@ pub fn ryo_scheduler::outbound::scheduler::factory::sequential<I: ryo_measure::i
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [derives: Debug, Default]
 pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks>>
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [derives: Clone, Copy, Debug, Default]
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  [derives: Clone, Copy, Debug, PartialEq, Eq]
+impl core::convert::From<u64> for ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks
+impl core::convert::From<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks> for u64
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake;  [derives: Clone, Copy, Debug, Default]
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake  [derives: Clone, Copy, Debug, Default]
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake;  [derives: Clone, Copy, Debug, Default]
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake
 
 # NO LONGER PUBLIC
