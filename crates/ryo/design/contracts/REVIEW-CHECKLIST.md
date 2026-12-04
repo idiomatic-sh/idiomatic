@@ -184,6 +184,7 @@ Why: "we need to prove the data flow before we commit.".
 | K1 | The crate's nodes and edges in `dataflow.dot` match its listing: each use case, port, environment and factory is a node; each held collaborator a `calls` edge, each impl an `implements` edge, each composition an edge's `builds` edge | Read: `dataflow.dot` against `api.txt`  |
 | K2 | `checks/dataflow.py` passes: no cycle, every interface implemented, every use case reached from an edge, every consumed type made upstream, no hot data leaving the store outside pack/lend, decode-at-the-end and the cache write; every path step on the listings | Script: `checks/dataflow.py` |
 | K3 | The composition probe type-checks: `idiomatic-sh-ryo-probe`, written by `checks/stub-workspace.py` from `checks/dataflow_paths.py`, cold with `-D warnings`, 0 errors 0 warnings; a failure is fixed in the sheets, never in the probe | Script: `stub-workspace.py` + `cargo check -p idiomatic-sh-ryo-probe` (the command in `checks/stub-workspace.py`) |
+| K4 | The crate's `fit.rs`, where it has one, compiles with its stub: probes that use the listing as the moved code must, naming only the crate, its `IMPORTS:` crates, `std` and the stub's external crates, each with a `///` line naming the finding it proves and the build 139 line it mirrors; a reviewer reads it as evidence, and a finding a compiler can prove is proven there | Script: `stub-workspace.py` + `cargo check -p <package> --all-targets --all-features` (the stub writes `fit.rs` as `tests/fit.rs`) |
 
 ### 6.L No leaks
 

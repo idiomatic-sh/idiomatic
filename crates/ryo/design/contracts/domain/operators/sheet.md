@@ -376,7 +376,7 @@ compiled once and cached per interned word (perf rows 21, 22):
 pub enum TextTest {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:93
     /// Answered a test for an interned word, cached; kept as the per-word cache behind `holds` (perf row 21).
     pub fn answer(&self, id: u32, test: impl FnOnce() -> bool) -> bool {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:43
-    /// Compiled a pattern once per plan; kept as `Compare::bind` at prepare (perf row 32).
+    /// Compiled a pattern once per plan; kept as `Compare::bind`, once per worker at a node's first ask (perf row 32).
     pub fn re(&mut self, p: &str) -> Result<Rc<Bound<Rc<regex::bytes::Regex>>>, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:386
 ```
 
@@ -474,13 +474,14 @@ pub fn ryo_operators::Prepare::prepare(&self, &LogicalProgram<'_>, &mut impl Int
 pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &mut FileBuffers<S>, &mut impl PlanInputs, &mut impl Resources) -> Result<(), OperatorFault>  @new
 ```
 
-- `plan` gains the dictionary because the gains that matter most here are "bound once when rules load": literal
-  globs compiled once (row 21), symbol tests bound once (22), equijoins bound at plan load (30), filters compiled at
-  plan load (32), per-node data flat at plan load (41). On the tip these happen lazily on first use inside `Exec`
-  (`ksel_prep`, `schemas`, `union_preps`, `antijoin_preps`, all `Rc`), which is why a prepared program cannot be
-  shared by workers (426 `Rc` sites; ten-worker prep 1.637 s against 0.351 s). In the draft `plan` does all of it,
-  once per request, and `PreparedProgram` is `Send + Sync`. The answer caches of bound tests (`Bound::answer` pages)
-  are mutable, so they live in `FileBuffers` (per worker), keyed by the plan's test number.
+- `prepare` takes the worker's dictionary because the summaries' typed tests carry interned literals
+  (`StepTest.literals`). It makes the node graph, shapes, summaries, demands and subject scopes and binds nothing:
+  each node's bound record (row 21's glob, row 22's symbol tests, row 30's equijoins, row 32's filters, row 41's flat
+  per-node data) is made by the driver at the node's first ask, once per worker, and kept in the worker's
+  `FileBuffers` across files, as build 139 makes `ksel_prep`, `union_preps` and `antijoin_preps` lazily inside `Exec`
+  (decision 18, owner D1). `PreparedProgram` is `Send + Sync`; one prepared set shared by every worker (row 13) is a
+  later perf iteration. The answer caches of bound tests (`Bound::answer` pages) are mutable, so they live in
+  `FileBuffers` (per worker), keyed by the plan's test number.
 - `run` keeps main's five arguments and main's meaning: make `node`'s rows for the open file, pulling only what
   it reads. It pulls as build 139 does (M7, decision 11): `RunService` is build 139's driver (`Exec`), and a kernel
   pulls each producer it reads, when it reads it, through its `KernelRun` (crate-private calls on the driver: make
@@ -500,8 +501,8 @@ pub fn ryo_operators::Run::run<S: Tables>(&self, &PreparedProgram, PlanNodeId, &
   `ended()` is public (execute ends each file). `store()` is `pub(crate)`: the fill's implementer writes through the
   buffers' `prepare`/`write`, and the owner reads, packs and releases through `read`, `write_answers`, `pack`,
   `population`, `release`.
-- Crossing: `plan` once per request; `run` once per emitted node per file (the driver's `exec.eval` per emit today), and
-  a kernel's pulls on the driver inside it.
+- Crossing: `prepare` once per worker and language; a node's bound record once per worker at its first ask; `run` once
+  per emitted node per file (the driver's `exec.eval` per emit today), and a kernel's pulls on the driver inside it.
   No kernel, cell or row crosses.
 
 ### 5c. One definition per operator: the collection behind the two calls (crate-internal)
@@ -524,9 +525,10 @@ pub(crate) trait OperatorsItem {                                       @new
     fn gate(arguments: &Self::Arguments) -> Gate;                       // today frame.rs gate + screening pass-through
     /// The step's screening summary from its inputs' summaries (build 139's `Builder::step` arm), read by the screen.
     fn summary(arguments: &Self::Arguments, inputs: &[&StepSummary]) -> StepSummary;   // today Builder::step's arm
-    /// Binds the operator's tests and words once, at prepare; the result the kernel runs with.
+    /// Binds the operator's tests and words once per worker, called by the driver at the node's first ask (decision
+    /// 18); `compare` is the comparisons `KernelsService` was built with; the result the kernel runs with.
     fn prepare<C: Compare>(arguments: &Self::Arguments, inputs: &[&Shape], compare: &C, symbols: &mut impl Intern) -> Result<Self::Prepared, OperatorFault>;   // (describe dropped with inbound/describe)
-    /// What `prepare` hands the kernel, shared by every worker (build 139's per-operator preps).
+    /// What `prepare` hands the kernel, kept in the worker's `FileBuffers` (build 139's per-operator preps).
     type Prepared: Send + Sync;           // today select_preps / union_preps / antijoin_preps / band shapes
     /// Computes the output table, pulling each input it reads through `run` when it reads it (M7); called once per
     /// node the driver runs a kernel for, through `Kernels`, with the kernel set's kit for the in-kernel points.
@@ -653,8 +655,8 @@ NAME: Function; const KIND: FunctionKind (MakesText | Tests); fn apply(&[&[u8]],
     let regex = (test == Test::Matches).then(|| matching.compile_regex(RegexSource(word)));  @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/service.rs:117
 ```
 
-- Built by an edge: `PrepareService::new()`, `RunService::new()` (no `MatchingPort` any more),
-  `OperatorCatalogService::new()`, `CompareService::new()`.
+- Built by an edge: `PrepareService::new(kit)`, `KernelsService::new(compare, kit)`, `RunService::new(kernels, stops,
+  kit)` (no `MatchingPort` any more), `OperatorCatalogService::new(kit)`, `CompareService::new(kit)` (decision 20).
 
 ### 5e. What it imports, and from whom
 
@@ -676,7 +678,11 @@ no nu-hex folders. A domain crate is only concepts (`PATTERN.md`): `prepare/`, `
   move as build 139 has them. Row 36 is "keyed path deleted: every step made whole", except the narrow keyed read that
   came back (keyed.rs), kept; the selects that answer nothing stop at `Stops` or the frame's gate input, as `make_`
   orders them; views are read in place, never made whole unless a reader asks (row 30); filters and equijoins are
-  bound at prepare (rows 30, 32, 41); a pushed scalar test (row 16) stays a select source.
+  bound once per worker, at the node's first ask (rows 30, 32, 41; decision 18); a pushed scalar test (row 16) stays a
+  select source.
+- **Empty program.** `PreparedProgram: Default` is the program with no node, no demand and no refused rule, which
+  programs' bind holds when `Prepare::prepare` faulted (ledger L63, L72); build 139 has no fault at bind
+  (check_session.rs:989-990).
 - **Accessors.** `PreparedProgram::call`/`inputs` (screen A4; carrier of row 35); `refused`/`rule_demands`
   (programs V4/V5); `subject_scope` and the admitted subjects (row 23's subject restriction, plan's
   `Crossing.subject`); `PlanInputs::phase` with `RunPhase` (project V6, the tip's `after_last_file`), whose
@@ -714,7 +720,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 ├── prepare.rs  # module file: its `mod` lines
 ├── prepare/  # the `prepare` folder
 │   ├── interface.rs              # Prepare
-│   ├── service.rs                # PrepareService<K, C, I>, impl Prepare (each item's shape, needs, gate, summary; each node prepared once through the injected `KernelPrepare`)
+│   ├── service.rs                # PrepareService<I>, impl Prepare (each item's shape, needs, gate, summary; binds nothing: a node's bound record is the driver's, at its first ask, decision 18)
 │   ├── service_test.rs  # the concept's service tests
 │   ├── types.rs                  # PlanInput, StepScope, TreeForm, LogicalNode, PlanInputList, TreeInput, BoundObservationPlace,
 │   │                             FrontierPlace, HostedNumber, InputNumber, ObservationBindingId, PlanNodeId, RelationInput,
@@ -763,7 +769,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 ├── kernels.rs  # module file: its `mod` lines
 ├── kernels/  # the `kernels` folder
 │   ├── interface.rs              # Kernels<S> { kernel } (store-generic at the trait, as Run<S>); its handle KernelPrepare { prepare }
-│   ├── service.rs                # KernelsService<I>, new, with; impl KernelPrepare, impl Kernels<S>: the generated match over OperatorCall
+│   ├── service.rs                # KernelsService<C, I>, new, with; impl KernelPrepare, impl Kernels<S>: the generated match over OperatorCall
 │   │                             to each OperatorsItem (build 139's `Exec::step`, finish.rs 2041-2046)
 │   ├── service_test.rs  # the concept's service tests
 │   ├── prepared_step.rs  # module file: its `mod` lines
@@ -1002,10 +1008,10 @@ named (12, 20, 25, 37, 38) and 47 (lost) for room. Figures are the TSV's.
 | Row | State | Gain (TSV figure) | Code at the tip | What in the draft keeps it |
 |---|---|---|---|---|
 | 16 | live | scalar test pushed through an inner join into the scan (23.887 -> 23.267 CPU-s, paired -0.036: flat) | `plan_lowering/pushdown.rs` (to `plan`), `select_kernel.rs` | `SelectArguments` keeps a condition per source; the plan writes it, `prepare` binds it on the scan |
-| 21 | live | literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `Prepare::prepare(.., &mut impl Intern)` binds the glob once; `TextId` stable for the run; the answer pages per worker in `FileBuffers`, kept across files by `ended()`; the bound test visible to screen as `StepSummary::tests` (ADV: the first draft's summary had no field for it) |
+| 21 | live | literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | `symbol_predicate.rs` (`PreparedGlob`, `Bound::answer`), `Run::prepared_globs`, `pair_summary/regexes.rs` | `KernelPrepare::prepare(.., &mut impl Intern)` binds the glob once per worker, at the node's first ask (decision 18); `TextId` stable for the run; the answer pages per worker in `FileBuffers`, kept across files by `ended()`; the bound test visible to screen as `StepSummary::tests` (ADV: the first draft's summary had no field for it) |
 | 22 | live | columns and indexes set up once per file version; symbol tests bound once (paired -5.645 and -2.338 CPU-s) | `symbol_predicate.rs`, `cold_text.rs`, `file_version.rs`, `File::index`, `fact_ix` | fact handles (`PlanInputs::facts -> FactRows<S::Table>`, `tree()`) shared by every rule on the file, read through readers `run` makes (D2); per-file indexes inside `FileBuffers`, reset by `ended()`. At risk where readers are made per kernel run: the store's lent column cache and per-column index must live with the filled table, not in `WorkerReader` (needs outbound/store) |
-| 30 | live | equijoin bound at plan load; joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `prepare` at `plan`; joins read `PlanInputs` readers in place |
-| 32 | live | filters compiled at plan load; row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `prepare`; the borrowed index is the table sheet's `TableRead::matching` on a lent reader |
+| 30 | live | equijoin bound once per worker, at the node's first ask (build 139's `ksel_prep`); joins read base views (small) | `view_pair.rs`, `view_probe.rs`, `select_kernel.rs` | `KernelPrepare::prepare` at first ask (decision 18); joins read `PlanInputs` readers in place |
+| 32 | live | filters compiled once per worker, at the node's first ask (build 139's `ksel_prep`); row-id lists borrow the provider's index (cold-list 2.144 -> 0.961 s, then on another base 0.419 -> 0.137 s: two passes, not one chain) | `cold_word.rs`, `cold_pred.rs`, `cold_test.rs`, `cold_text.rs` | compile in `KernelPrepare::prepare` at first ask (decision 18); the borrowed index is the table's `TableRead::rows_of` (a borrow of the table's own index) on a lent reader |
 | 34 | lost | typed projection kernel; fused tuple pass (no gain on the second half) | - | nothing to carry (TSV: "nothing to keep") |
 | 36 | live | keyed path deleted: every step made whole (django 13.02 -> 11.98) | `finish.rs` `make_`, `File::memo` | `run` makes a node whole once per file and keeps it until `ended()`, except a step its one consumer reads by key; no demand-driven fill crosses `fill` (`fill` once per relation per file). The narrow keyed read that came back (`finish/keyed.rs`, `Exec::probe`; TSV row 36) is pulled inside the kernel as build 139 does (M7) |
 | 42 | live | union and antijoin kernels; the step clock stops calling the system (32.68 -> 24.82) | `union_kernel.rs`, `antijoin_kernel.rs` | `Prepared` per node at `plan`; scratch in `FileBuffers`; no clock in the crate: per-operator CPU, calls and rows at `operators.kernel.<word>` through the injected kit, `InstrumentsOff` (every tool Off) in product, so no system call per step in a product build |
@@ -1226,7 +1232,8 @@ CROSSED: per step
    marks, need records and empty answers at a node's first ask into `Exec` (`views`, `select_preps`, `union_preps`,
    `antijoin_preps`, `keyed_forms`, `constant`, `needs`, `flat`, `empties`, finish.rs:1220-1250), kept for the visit;
    `emitted` is filled at `Exec::new` (:1300). Made: the driver makes each at the node's first ask and keeps it in the
-   worker's `FileBuffers` across files; a fault in making one is met in the file that reaches the node. Why: build
+   worker's `FileBuffers` across files; the emitted set is made when the buffers first see the program, as `Exec::new`
+   fills it; a fault in making one is met in the file that reaches the node. Why: build
    139's first-ask preparation moved as it is (mechanisms.md M8, REVERT); `RunService` is shared (`Run<S>: Sync`,
    `run(&self, ..)`), so the worker's state is its buffers.
 13. **Who can write a kernel, and who answers a keyed read.** Example: `PreparedStep` and `KernelRun` have private
@@ -1250,6 +1257,35 @@ CROSSED: per step
    Vec<KeyedIndex>)` matches `Lowering::Filter` (rewrites/keyed_select/item.rs:75); build 139 has no such pass. Made:
    not built in this build; their 14 files stay on main. Why: build 139's equivalents are plan's existence marks and
    the run-time keyed read, and main's rewrites read the left-behind `Lowering`.
+18. **When each node's bound record is made (owner D1).** Example: at bind build 139 makes only `Exec::new`, every
+   per-node record `None` (check_session.rs:989-990; finish.rs:1279-1310); the select's compiled form is `Exec::sel`,
+   made at the node's first ask and kept for the visit (finish.rs:1586-1627), typing the condition and calling
+   `run.re`, `glob_predicate`, `run.sym` (plan_select.rs:93-145); filters and join keys are `ksel_make` at first ask
+   (select_kernel.rs:341-436), the antijoin prep likewise (antijoin_kernel.rs:40-66). Made: each node's bound record,
+   its bound tests, compiled patterns, interned literals, filters and join keys, is made by the driver at the node's
+   FIRST ASK, once per worker, through `KernelPrepare::prepare`, and kept in the worker's `FileBuffers` across files;
+   `Prepare::prepare` makes only the node graph, shapes, summaries, demands and subject scopes, once per worker and
+   language at the worker's first file of that language (M8; execute decision 2); a bad pattern faults in the files
+   that reach the node, as today. Why: the code's way (owner D1: "1. im not folowing"; an unagreed mechanism goes back
+   to the code).
+19. **The cross-file phase and the end of a request.** Example: before the cross-file run build 139 calls
+   `exec.closed_inputs()` (session.rs:44-56), which makes no node a view and every node constant
+   (finish.rs:1316-1319), and `sel` keeps file-equality tests only for constant sources (finish.rs:1606-1607); batch
+   and closed workers clear the constant memo per request (`release_request`, batch.rs:857, closed_workers.rs:304),
+   and a rule's fault drops the file's frame and releases the request (check_session.rs:1579, :1596). Made: in
+   `RunPhase::AfterLastFile` the driver does the same, with first-ask records in a `FileBuffers` opened for the
+   cross-file run; `FileBuffers::request_ended` clears the constant memo. Why: a reading of the code.
+20. **Who holds the comparisons once binding is at first ask.** Example: build 139's `sel` binds through the worker's
+   `Run` (`run.re`, finish.rs:386-408). Made: `KernelsService::new(C, I)` holds `C` and each item's prepare binds
+   through it; `KernelPrepare::prepare` takes no comparison; `PrepareService::new(I)` holds no kernel set and no
+   comparisons; `RunService::new(K, T, I)` is unchanged. Why: structure: the driver that binds at first ask, as
+   decision 18 says, reaches the comparisons through the kernel set it holds, handed in through `new`.
+21. **How the driver turns the tree's kind and field codes into words.** Example: `run.kind_sym` is set per language
+   at bind (check_session.rs:891) and read by the in-place tree cell (finish.rs:924; view_cols.rs:60, :64), the need
+   records (known.rs:239) and every kind set (`kind_codes`, finish.rs:3507-3515). Made: `PlanInputs::kind_words` and
+   `field_words`, each indexed by the tree's code; the reverse word-to-codes set is made by the driver at first ask;
+   File's native reads (finish.rs:805-1058, 1069-1117) move into run/file_buffers/value.rs over `PlanInputs::tree()`.
+   Why: a reading of the code.
 
 ## 11. Not checked
 
@@ -1310,8 +1346,8 @@ CROSSED: per step
   with one slot per distinct step, keeping per binding `Bound.slots`, rule step to merged slot
   (`@2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:43-52`, `SharedSteps::append`). So `StepNumber`
   (a rule's plan, plan's `Crossing.step`) and `PlanNodeId` (the merged program) differ whenever two rules share a
-  step; the map is made where the merge is, at execute's `open` (mechanisms.md M8, M9), and the screen and cross_file
-  read a rule's cut through it.
+  step; the map is made where the merge is, at the worker's first file of the language (mechanisms.md M8, M9), and the
+  screen and cross_file read a rule's cut through it.
 - `OperatorCatalog::shape` (for the plan's cut): every operator's shape is computable from its inputs' shapes alone,
   read arm by arm (`@2a207464c:crates/ryo/crates/executor/src/finish.rs:1348-1586`, 27 arms): only `base` reads the
   run for a shape (`native_of(run, rel)`, else `run.catalog(rel)`: the native layout or a declared or host relation's
@@ -1371,10 +1407,10 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - Interning a word inside a kernel: none: per-token
 
 Swappable parts injected through `new`: the 34 kernels (build 139's text switch `Exec::step`, plus union, antijoin and
-select dispatched before it), `Kernels<S>` and its handle `KernelPrepare`, into `PrepareService` and `RunService`; the
+select dispatched before it), `Kernels<S>` and its handle `KernelPrepare`, into `RunService`; the
 file-decided early stop (`empty_when`: kinds absent, path test fails, no-row and literal leaves), `Stops<S>`, into
-`RunService`; function and pattern binding at prepare (regex compile, glob compile, word sets), `Compare`, into
-`PrepareService`.
+`RunService`; function and pattern binding at a node's first ask (regex compile, glob compile, word sets), `Compare`,
+into `KernelsService` (decision 20).
 
 Landing-gate lines (per-step points):
 

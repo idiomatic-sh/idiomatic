@@ -87,7 +87,7 @@ pub struct ryo_measure::InstrumentsOff;
 | REQ-NOCOPY-01 (G1) | Instructions per crate and in total | No crate of at least **1%** of build 139's total on that bench (`std` excepted), and no total, MUST exceed build 139 by more than **+0.2%** Ir; a smaller crate is judged only inside the total. | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
 | REQ-NOCOPY-02 (G2) | Peak memory | No workload MUST be worse than build 139 beyond its measured noise floor (gate-outcome.md), median of three passes. | The nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
 | REQ-NOCOPY-03 (G3) | Allocator calls per bench | No workload MUST exceed build 139's count by more than **+0.5%**. | As G1 |
-| REQ-NOCOPY-04 (G4) | No test-only code in a release image | An image MUST hold 0 symbols matching `Crossings`, `CountingStore` or `CountingAllocator`. | `tm`, `vec`, `vec_ts`, `vec_rust` |
+| REQ-NOCOPY-04 (G4) | No test-only code in a release image | An image MUST hold 0 symbols matching `Crossings`, `CountingStore` or `dhat`. | `tm`, `vec`, `vec_ts`, `vec_rust` |
 | REQ-NOCOPY-05 (G5) | No real measuring tool in a release image | A binary MUST hold 0 symbols matching `ryo_profile\|idiomatic_sh_ryo_profile\|profile_tools\|InstrumentsOnAdapter\|InstrumentsClockAdapter\|InstrumentsRunCountersAdapter\|RecordingInstruments`; its `main` passes `InstrumentsOff`. | `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` |
 | REQ-NOCOPY-06 (G6) | The `ryo` binary links no `ryo_profile` code | `target/release/ryo` MUST hold no `ryo_profile` symbol, and the command line package MUST have no profiling feature (its targets are the two binaries `ryo` and `ryo-profile`). | The command line package's `ryo` binary and manifest |
 
@@ -214,7 +214,7 @@ the input. Peak (G2) catches the bytes.
 
 ### 8.4 G4: test-only code
 
-1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|CountingAllocator'` must print
+1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|dhat'` must print
    0
    for each image.
 2. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only (tm-entries.md 6c),

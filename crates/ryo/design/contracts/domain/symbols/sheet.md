@@ -114,7 +114,7 @@ pub struct Run {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:301
     pub field_sym: Vec<u32>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:318
     /// The file paths; whichever crate numbers files.
     pub paths: std::sync::Arc<Vec<String>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:321
-    /// The words kept answers name, behind a lock; stays as build 139's `answer::Words` in the store.
+    /// The words kept answers name, behind a lock; application/execute's `ryo_execute::AnswerWords` (M2).
     pub answer_words: Option<std::sync::Arc<std::sync::RwLock<answer::Words>>>,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:322
     /// The empty word's number; execute's, built with `intern`.
     pub empty: u32,  @2a207464c:crates/ryo/crates/executor/src/finish.rs:323
@@ -136,7 +136,7 @@ pub struct Run {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:301
     pub fn sym(&mut self, t: &[u8]) -> u32 {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:360
     /// The lower-case cache's call; goes to operators.
     pub fn lower_symbol(&mut self, symbol: u32) -> u32 {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:370
-    /// A number's text back; becomes `Lookup::text`, which panics for a foreign number.
+    /// A number's text back; becomes `Lookup::text`, which answers the empty text at or above `count()`.
     pub fn text(&self, s: u32) -> &[u8] {  @2a207464c:crates/ryo/crates/executor/src/finish.rs:379
 ```
 
@@ -149,9 +149,9 @@ pub struct SharedWords<'a>(Vec<(&'a [u8], bool)>);  @2a207464c:crates/ryo/crates
     pub fn share_words(&self) -> SharedWords<'_> {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:15
     /// Seeds a closed worker with the shared words; becomes `Dictionary::seeded`.
     pub fn install(&self, run: &mut super::Run) {  @2a207464c:crates/ryo/crates/executor/src/finish/population.rs:25
-/// The words kept answers name; stays in the store's answer rows (M2).
+/// The words kept answers name; application/execute's `ryo_execute::AnswerWords` (M2; execute decision 20).
 pub struct Words {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:18
-    /// A kept answer's word text; stays in the store.
+    /// A kept answer's word text; moves with `Words` to application/execute.
     pub fn symbol(&mut self, run: &Run, id: u32) -> Result<&Arc<str>, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:269
     /// A kept answer's path number; goes with file numbering.
     pub fn path(&mut self, text: &str) -> Result<u32, crate::check_session::refusal::Refusal> {  @2a207464c:crates/ryo/crates/executor/src/finish/answer.rs:281
@@ -297,7 +297,7 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 
 ## 5. The drafted public interface
 
-`api.txt` beside this sheet: **20 public items** (2 traits, 5 methods, 6 types, 7 inherent functions: `layer`, `same`,
+`api.txt` beside this sheet: **21 public items** (2 traits, 5 methods, 7 types, 7 inherent functions: `layer`, `same`,
 `base`, `clear`, `freeze`, `seeded`, `share`) plus 5 impl lines, 4 enum variants and 9 root re-exports; nothing private.
 
 - Freezing and layering are a concrete pair, `Dictionary::freeze` and `FrozenDictionary::layer`, because the tip already
@@ -367,8 +367,9 @@ serve the two dictionaries build 139 keeps, never one instance for both:
   `Dictionary::seeded(&shared)` (the tip's `install`, `closed_workers.rs:267`); the words a worker adds past that prefix
   are read back with `count`/`text` and re-interned by the coordinator in path order (`frontier.rs:498-529`,
   cross_file's). At the end the coordinator's dictionary is `freeze`d for the decode (`CrossFileAnswers.words`).
-- **A file's words** (the tip's `FileWords` over `BaseWords`): a language's base is a layer over
-  `FrozenDictionary::default()` with its fixed names interned, then `freeze`d (the tip's `base_words`); each worker
+- **A file's words** (the tip's `FileWords` over `BaseWords`): a language's base is composed by outbound/language's
+  `NumberedWalk::new`, a layer over `FrozenDictionary::default()` with its checked fixed names interned, then `freeze`d
+  (the tip's `base_words`; this crate gives only the `freeze` step, moves.tsv row 7); each worker
   takes `base.layer()` once and `clear`s it per file (`file_words`, `clear_words`). `fixed` stays place + 1 in the
   language (one language's base, `Connection::fixed`):
 
@@ -387,10 +388,11 @@ fn place_word(place: FixedWord) -> CellWord {  @2a207464c:crates/ryo/crates/lang
   execute builds the file's `ryo_table::WordMap`: it reads `words.base().count()`, asks `words.base().same(&previous)`
   and on `Separate` re-translates the base through the run dictionary's `intern` and keeps
   `previous = words.base().clone()`; the file's own words past the base are translated one by one (`packet.rs:107-120`).
-  The store applies the map once per file in `Tables::write_filled` (store decision 13.8). That is why `base`, `same`
+  The store applies the map once per file in `Tables::filled` (store decision 13.8). That is why `base`, `same`
   and `BodyMatch` are public.
-- **Answers** keep build 139's `answer::Words` in the store's `AnswerRows` (M2), reading `Lookup::text`; no answer
-  dictionary here. moves.tsv rows 39-40 cite outbound/store, which claims answer.rs's `Words` (store's item 3).
+- **Answers**: the answers' words (build 139's `answer::Words`, now `ryo_execute::AnswerWords`) are
+  application/execute's (M2; execute decision 20), filled through `Lookup::text`; the store's `AnswerRows` holds cells
+  only (store decision 9). No answer dictionary here, and no moves.tsv row of this crate claims answer.rs.
 - **Layout** (private, both values): the parked byte buffer plus offsets and one `hashbrown::HashTable<u32>` hashed
   with `FxBuildHasher` (`b4210de05c`, section 4), the same hash and probe count as the tip's `Run::sym`, Send and Sync
   where the tip's `Rc<[u8]>` texts are not (`FrozenDictionary` crosses workers as `Programs::symbols()` and
@@ -415,17 +417,18 @@ answer pages index `id / 512`):
     pub fn answer(&self, id: u32, test: impl FnOnce() -> bool) -> bool {  @2a207464c:crates/ryo/crates/executor/src/finish/symbol_predicate.rs:43
 ```
 
-A holder of ids that crosses dictionaries (answers, carried tables) holds the dictionary with them. `text` of an id the
-dictionary did not give panics (the tip's `Run::text`), not the language's empty text, which would hide a wrong
-dictionary. `TextBytes<'a>(pub &'a [u8])` is main's `ByteSlice` (section 2) under a word that says what the bytes are.
+A holder of ids that crosses dictionaries (answers, carried tables) holds the dictionary with them. `text` of an id at
+or above `count()` answers the empty text, as the tip's file words (facts/service.rs:225-226, :256), so a cell no
+table holds reads as `""` and no caller guards (decision 7). `TextBytes<'a>(pub &'a [u8])` is main's `ByteSlice`
+(section 2) under a word that says what the bytes are.
 `TextCount(pub u32)` is new. `TextLookup { Found(TextId), Missing }` is `find`'s answer.
 `BodyMatch { Shared, Separate }` is `same`'s answer (no bare bool). No error type: see api.txt "failures".
 
 **What leaves** (all listed by item in api.txt `# NO LONGER PUBLIC`): `lower_symbols`/`lower_symbol` to operators;
 `kind_sym`, `field_sym`, `link_sym`, `links`, `base_word_sym`, `public_word_ids`, `empty`, `absent_word`,
 `unresolved_words`, `reader::{public_words, symbol}` to application/execute (its run state, built with `intern` and
-`reserve`); `paths` and `answer::Words::path` to whichever crate numbers files; `answer_words`/`answer::Words` to the
-store (M2).
+`reserve`); `paths` and `answer::Words::path` to whichever crate numbers files; `answer_words`/`answer::Words` to
+application/execute's `ryo_execute::AnswerWords` (M2; execute decision 20).
 
 **Not taken here, and why.** The cross-file name (`Name { hash, place }`, `NamePlace`, `PlaceNumber`, `Origin`,
 `WorkerNumber`, `CROSS_FILE`, `CROSS_PLACE`) and its `TextHash`
@@ -499,7 +502,7 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
 └── intern/                       # the `intern` concept or value
     ├── interface.rs             # pub trait Intern: Lookup { intern, reserve }
     ├── service.rs               # impl Intern for Dictionary
-    ├── service_test.rs          # one text one id; reserve never found by intern; low ids equal across layers; a foreign id panics
+    ├── service_test.rs          # one text one id; reserve never found by intern; low ids equal across layers
     ├── dictionary.rs            # pub mod value; #[cfg(test)] mod value_test;
     └── dictionary/               # the `dictionary` concept or value
         ├── value.rs             # pub struct Dictionary { .. }: base, clear, freeze, seeded, share
@@ -509,7 +512,7 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
 No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
 `fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
 cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
-Outside src: `tests/allocations.rs` (the allocation binary, ryo_measure's `CountingAllocator` as its global allocator,
+Outside src: `tests/allocations.rs` (the allocation binary, `dhat::Alloc` as its global allocator (build 139's counter),
 one test alone in its process: `intern_allocations_independent_of_n`; moves.tsv's last row) and `benches/performance.rs`
 (brief item 6).
 
@@ -525,7 +528,7 @@ cross_file's closed workers), `Dictionary::share` (cross_file's coordinator), an
 | Proof | Source | Fate |
 |---|---|---|
 | the 10 case rows of the layered dictionary | `language/src/domain/facts/service_test.rs` (tip; rows at lines 47-101) | **restated** against `Dictionary`/`FrozenDictionary` (base code kept, additions after the base once, read back, `clear` forgets, word zero is the empty text); the 4 fixed-word rows stay in language with `fixed` |
-| `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | **restated** as a dictionary case: `reserve(b"") != intern(b"")`, same text |
+| `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | application/screen restates it under its name; this crate proves the dictionary half as `reserved_empty_text_differs_from_interned_empty_text`: `reserve(b"") != intern(b"")`, same text |
 | `resolving_published_terms_leaves_room_only_for_file_symbols` | `X/reader_run/packet.rs:600` | goes with `reader` to application/execute; it uses the dictionary only through `intern`/`reserve` |
 | `reserved_cells_are_not_file_dictionary_offsets` | `X/finish/fact_view.rs:181` | the store's/execute's (cell namespace), not this crate's |
 | main's `table_texts` 4 tests | `operators/src/domain/table_texts/**` (main) | operators sheet (`datum`) |
@@ -534,8 +537,8 @@ cross_file's closed workers), `Dictionary::share` (cross_file's coordinator), an
 | `share` then `seeded` gives every word its number and keeps each reserved word reserved; a seeded dictionary's own additions are numbered from the shared count and do not reach the source | none | **MISSING**: `share_words`/`install` have no test (section 3) |
 | `FrozenDictionary: Send + Sync`, `Dictionary: Send` | none | **MISSING**: a compile-time assertion |
 | a `compile_fail` doctest that the layout cannot be reached | none | **MISSING** (precedent: `BaseWords`'s `compile_fail,E0603`, tip `facts/types.rs:179`) |
-| a file's words allocate per buffer growth, not per word: the same blocks for a second file at N and 4N words; `find`, `text`, `count` allocate nothing | none | **new**: `intern_allocations_independent_of_n` in `tests/allocations.rs`, alone in its process under ryo_measure's `CountingAllocator` (settlement 4; profiling.md section 6.2) |
-| two layers over one frozen dictionary give the same id to different own texts; `clear` gives a voided id to another text; `same` is `Shared` for clones and `Separate` for two equal-content freezes; `text` of a foreign id panics (`#[should_panic]`) | none | **MISSING**: the scope of `TextId` (adversarial A1, A3, A8) |
+| a file's words allocate per buffer growth, not per word: after one warm-up file of 4N new words, a cleared layer interning N or 4N new words makes 0 allocator calls; `find`, `text`, `count` make 0 | none | **new**: `intern_allocations_independent_of_n` in `tests/allocations.rs`, alone in its process under `dhat::Alloc` (build 139's counter, ledger L2; profiling.md section 6.2) |
+| two layers over one frozen dictionary give the same id to different own texts; `clear` gives a voided id to another text; `same` is `Shared` for clones and `Separate` for two equal-content freezes; `text` of an id at or above `count()` answers the empty text | none | **MISSING**: the scope of `TextId` (adversarial A1, A3, A8) |
 
 ## 7. Perf gains it carries
 
@@ -577,10 +580,10 @@ rows 21 and 22 (the binding is operators', the screen's test screen's, the index
 IMPORTS: none
 CROSSED: per cell
 
-- Imports: no Ryo crate; outside, `hashbrown` (the tip's language `WordSet` and the parked `HashTable<u32>`) and
-  `rustc-hash` (`FxBuildHasher`, used by both). Dev only: idiomatic-sh-ryo-measure (its `CountingAllocator`, settlement
-  4, in tests/allocations.rs) and divan (the bench). Relations, operators, the store, execute and every language may
-  import it (domain base, beside `table`).
+- Imports: no Ryo crate; outside, `hashbrown` (the parked `HashTable<u32>`, decision 6) and
+  `rustc-hash` (`FxBuildHasher`, used by both). Dev only: `dhat` =0.3.3 (build 139's allocation counter, in
+  tests/allocations.rs) and divan (the bench). Operators, plan, programs, the screen, execute, project, lint,
+  outbound/language and every language (through `ryo_language`) import it.
 - Layout words: none in a signature (no `Vec`, map, `Rc`, `Arc`, offset or `ids`).
 - Crossing: `intern` and `text` are called per cell in kernels today (`finish.rs:2361`). The owner's rule is "once
   per file or per set, never per row or cell, with the type fixed at compile time". The draft keeps the type fixed:
@@ -614,7 +617,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 
 Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a layer per worker); callers take
 `&impl Lookup` / `&mut impl Intern`. `tests/allocations.rs` holds `intern_allocations_independent_of_n` under
-ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.
+`dhat::Alloc` (build 139's counter), a dev-dependency only.
 
 ## 10. Decisions for the owner
 
@@ -640,7 +643,7 @@ ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.
    `FileWords` codes into run numbers through `Run::sym`, and `base_word_sym` caches the base. Made, as build 139 does
    it (mechanisms.md M13): two dictionaries. A language keeps each file's words in a `Dictionary` layered over its
    frozen base, and a lent Symbol column is translated into the run's numbers once per column through the word cache
-   (`packet.rs:376-392`; `fact_view.rs`; perf row 39); the store applies the map (`Tables::write_filled` with execute's
+   (`packet.rs:376-392`; `fact_view.rs`; perf row 39); the store applies the map (`Tables::filled` with execute's
    `WordMap`). One dictionary is a later perf iteration; never one instance with two numberings.
 4. **Is `mint` still needed?** Example: on main every implementation answers `mint` as `intern`
    (`file_pass/service.rs:306`, `project_pass/.../inputs/service.rs:77`; the fixture records which was called but makes
@@ -649,9 +652,10 @@ ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.
 5. **What the answers hold.** Example: `answer::Words` (`answer.rs:18`) is a lock-guarded map from run number to
    `Arc<str>`, written while workers run so a kept finding can be decoded later; it keeps "Only strings named by a
    retained answer" (`answer.rs:15`), which row 19's retained rows figure depends on. Accepted, as build 139 does it
-   (mechanisms.md M2): kept findings carry build 139's answer words, `answer::Words` behind its lock, filled as each row
-   is typed (`answer.rs:16-22`, `:268-277`, `:326-329`), inside the store's packed answer rows (execute decision 5). A
-   small frozen dictionary of only the texts the answers name is a later perf iteration.
+   (mechanisms.md M2, REVERT: the code's way): the answers' words (build 139's `answer::Words`, now
+   `ryo_execute::AnswerWords`) are application/execute's (execute decision 20), behind its lock, filled as each row is
+   typed (`answer.rs:16-22`, `:268-277`, `:326-329`) and carried beside each answer's rows; the store's `AnswerRows`
+   holds cells only (store decision 9). No answer dictionary here.
 6. **The private layout of both values.** Example: build 139 keeps two layouts for this one concept: the run's
    `texts: Vec<Rc<[u8]>>` plus `ids: FxHashMap<Rc<[u8]>, u32>` (`finish.rs:308-309`, one probe, the text shared by `Rc`,
    not Send) and the language's `WordSet` (`Vec<InternedText>` plus a `hashbrown::HashMap`, `facts/types.rs:234-252`,
@@ -662,6 +666,12 @@ ryo_measure's `CountingAllocator` (settlement 4), a dev-dependency only.
    fine"): (A) for both values, with the run's hash and its one probe; same lookups as build 139, fewer allocations
    (per buffer growth, not per word). It is a representation, not a mechanism (mechanisms.md lists none for it),
    private to the two `value.rs` files; the gate (G1 +0.2% for `ryo_symbols`, allocator calls +0.5%) judges it.
+7. **`text` of an id at or above `count()`.** Example: the tip's file words answer the empty text for a code no table
+   holds (`facts/service.rs:225-226`, `NameText(found.map_or_else(Default::default, ..))` at :257), and the screen's
+   regex tests (`pair_checks.rs:159-166`) and typescript's reading (`reading.rs:107`, `:124`) read any Symbol cell
+   through it with no guard; the run's `Run::text` indexes its vector (`finish.rs:380`). Made, a reading of the code
+   (ledger L17): both values answer the empty text, the file words' way; no caller adds a guard, and operators' capture
+   keeps its own "unbound capture text" refusal (`capture.rs:191`).
 
 ## 11. Not checked
 

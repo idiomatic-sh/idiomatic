@@ -54,7 +54,7 @@ mechanisms that close the gaps, and the checks that hold every crate to it.
 ```rust
 /// The one measuring contract: every service takes it through `new` and calls it at its typed points, so the adapter an
 /// edge passes decides what is measured and the crate never reads a clock itself.
-pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync {
+pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync + 'static {
     /// What `enter` hands back to `leave` (a start time, a counter snapshot, or `Unmeasured` when Off).
     type Start;
     /// Marks entry into a point; called before the work the point covers.
@@ -125,21 +125,13 @@ pub struct ryo_measure::instruments::types::RowsOut(pub u64);
 pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str);
 /// The Off adapter's `Start`: nothing was measured.
 pub struct ryo_measure::instruments::types::Unmeasured;
-/// The one counting allocator (std only, not under fixtures), used by the allocation tests and the metered images.
-pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>;
-/// What the counting allocator counted.
-pub struct ryo_measure::allocations::types::AllocationCounts {
-    /// Allocation calls.
-    pub calls: AllocationCalls,
-    /// Allocated bytes.
-    pub bytes: AllocationBytes,
-}
 /// Test-only (fixtures): records every enter, leave and outcome, so a crate's test can prove it reports every point.
-pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments;
-/// Test-only: passes when every given point was entered at least once.
-pub fn ryo_measure::fixtures::contract::reports_every_point(&RecordedEvents, &[PointName]);
+pub struct ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
+/// Test-only: passes when each given point was entered and each point's enters equal its leaves (no nesting check
+/// across points, so a multi-worker fixture passes).
+pub fn ryo_measure::instruments::fixtures::tool_contract::reports_every_point(&RecordedEvents, &[PointName]);
 /// Test-only: the contract every `Instruments` adapter must satisfy.
-pub fn ryo_measure::fixtures::contract::tool_contract<K: Instruments>(K);
+pub fn ryo_measure::instruments::fixtures::tool_contract::tool_contract<K: Instruments>(K);
 ```
 
 ## 6. Requirements
@@ -181,7 +173,7 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
      never `dyn ryo_measure`. Every `<Name>Env` trait of the crate has a `pub type ..Env::Instruments:
      ryo_measure::..Instruments` line.
   3. (N50) engine crates whose POINTS line is not `none`: api.txt has `pub enum ryo_<x>::..::types::<Crate>Point` and
-     `pub fn ..<Crate>Point::point(self) -> ryo_measure::instruments::types::PointName`; no api.txt line but a `types::`
+     `impl From<<Crate>Point> for ryo_measure::instruments::types::PointName`; no api.txt line but a `types::`
      one constructs `PointName(`.
   4. (N55) every POINTS entry marked `(per step)` has a LANDING GATE line naming it with "+0.2% instructions or less
      against
@@ -396,12 +388,12 @@ no crate is covered on every measure today; after M1-M6 every applicable cell is
 
 | # | Mechanism | Closes | Cost when off | Owner crate | Built from |
 |---|---|---|---|---|---|
-| M1 | The injected instruments (domain/measure): every service takes `I: Instruments` through `new` and calls `enter`/`leave` at its typed points; the edges compose `InstrumentsOff::new()` (product, gate, every default build) or the real tools of ryo_profile (metered images, the command line's `profile` build, an SDK user's `Linter::instrumented`); METER rows through `print_measurement` | P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a point also P6 (samples markers), P13 (Callgrind collection), P15-P17 (hardware), P19 (heap snapshots), P21/P22 (allocations) | zero: `InstrumentsOff`'s slots are zero-sized with empty `#[inline]` methods; G1 and G5 (gate-nocopy.md) prove it on every gate image | ryo_measure (contracts and Offs); ryo_profile (outbound/profile: every real tool, `InstrumentsRunCountersAdapter` included); each crate (its points) | the dormant ledger's 48 call sites (the first points) and its columns; M18's `cpu-time` clock (now a profile_tools adapter) |
+| M1 | The injected instruments (domain/measure): every service takes `I: Instruments` through `new` and calls `enter`/`leave` at its typed points; the edges compose `InstrumentsOff::new()` (product, gate, every default build) or the real tools of ryo_profile (metered images, the command line's `profile` build, an SDK user's `Linter::instrumented`); METER rows through `print_measurement` | P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a point also P6 (samples markers), P13 (Callgrind collection), P15-P17 (hardware), P19 (heap snapshots), P21/P22 (allocations) | zero: `InstrumentsOff`'s slots are zero-sized with empty `#[inline]` methods; G1 and G5 (gate-nocopy.md) prove it on every gate image | ryo_measure (contracts and Offs); ryo_profile (outbound/profile: every real tool, `InstrumentsRunCountersAdapter` included); each crate (its points) | the dormant ledger's 46 enter/leave call sites (the first points) and its columns; M18's `cpu-time` clock (a ryo_profile adapter) |
 | M2 | Crate attribution of every observer: `benchmark-collector profile <target> --by-crate`; source file of each instruction, sample, heap site, allocator call and I/O call to its package (`cargo metadata` manifest dirs; `crate-map-from-moves.tsv` for build 139); one `by-crate.json` | P6, P12, P14, P15, P16, P20, P21, P22, P29, P30 per crate | zero: out of process | benchmarks (`tools/profile_tools`, `attribute/service.rs`; collector application `profile_by_crate`) | `price-root-split.py` `PRICE_BY_CRATE` (Callgrind by file and line, today), `price-callgraph.py` (edges), `price-malloc-calls.py` (allocator entry points), `price-heap.c` (stacks); the scripts' logic moves into the collector so Ryo, Tastemaker and Asymptote all get it (`benchmark-collector profile` is already their shared command) |
 | M3 | Four observers added to `profile_tools::Observer` (one enum, `lib.rs:39-47`): `CacheSim` (Cachegrind with `--cache-sim=yes --branch-sim=yes`), `Counters` (`perf stat` software events always; hardware events where supported, recorded `unsupported` otherwise), `Io` (an LD_PRELOAD shim beside `heap.so` over libc's open/read/write/stat family, recording count, bytes and the native return stack, as `price-heap.c` does for malloc), `OffCpu` (`perf sched` where tracepoints are permitted); and the launcher of `Native` reads `/proc/<pid>/{io,status}` and every `/proc/<pid>/task/*/stat` at exit (`waitid` with `WNOWAIT`, then reap) and GNU time gains `%F %R %w %c` | P15, P16, P17, P26, P27, P28, P29, P30, P11 (per-thread CPU), P7 where permitted | zero: out of process | benchmarks (`tools/profile_tools`) | `Observer::{Native, Samples, Heap, Instructions}` and `price-heap.c`'s hook pattern |
 | M4 | Every crate's benches as a profile target: `[[bench]]` divan targets per crate, one bench per public use case or service method, through the crate's public `new` (with `InstrumentsOff::new()`) and its `fixtures`, each at N and 4N printing `ns-per-element`, `ns-per-element-4n`, `growth-percent`; `benchmark-collector bench crate:<lib>` and `profile crate:<lib>` (builds with `cargo bench --no-run`, runs the binary under any observer); one Asymptote operation template `performance/{crate}` | P1, P2, P18, P19, P26, P27, P28 per crate; P13-P16, P20-P22 for crates no gate workload runs; P36, P37 | zero: separate binaries | each crate writes its bench file (inputs are crate-specific); the runner, template, lock family and observers are benchmarks' | the fillers bench's three measures (benchmarks G11), the corpus/scheduler/harness divan benches |
 | M5 | Build profile: `benchmark-collector build-profile`: `cargo build --release --timings` (per-unit durations from the report's unit data), and `nm -S --size-sort -C` of each image grouped by crate path prefix | P39, P40 | zero: build-time only | benchmarks | none today |
-| M6 | One counting allocator: `ryo_measure::allocations::counting_allocator::value::CountingAllocator` (in ryo_measure proper, std only, not under `fixtures`), the one definition both the engine crates' allocation tests (a dev-dependency) and the `*_metered` images (their `#[global_allocator]`) install; the allocations slot's real adapter in ryo_profile (outbound/profile) reads its counts in the metered images | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | ryo_measure (the allocator); ryo_profile (the allocations adapter that reads it) | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
+| M6 | Allocation counts come from `dhat` (build 139's), never a hand-written allocator: `unsafe_code` is forbid. Each allocation test's binary declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks` (`dhat = "=0.3.3"`, a dev-dependency); the allocations adapter in ryo_profile (outbound/profile) reads the image's dhat heap stats | P23 (symbols, screen), P24 (tree), and the allocation keys at every point | zero: installed only by a metered image's or a test's `#[global_allocator]` | each allocation test (its dhat allocator); ryo_profile (the allocations adapter that reads it) | PATTERN.md section 8 layer 4; lint's `tests/allocation.rs` (`blocks-per-file-beyond-parser`) |
 
 Owner rules held: no mechanism adds a feature or a clock to an engine crate (the instruments are injected; M18's keys
 keep build
@@ -427,13 +419,14 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 
 - Metered images: the `*_metered` image writes its adapter's `lines()` itself, after the session report (F1,
   edges/sdk/spec.md section 9): one row per point and tool, `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (the one
-  METER row format: domain/measure's
-  `MeterLine`, domain/measure/spec.md section 9, `checks/profiling.py outputs`); the clock's keys `calls
+  METER row format: outbound/profile's
+  `MeterLine`, `checks/profiling.py outputs`); the clock's keys `calls
   cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns`, the allocations' `allocs alloc_bytes`, the counts'
   `calls rows_in rows_out`, the others' as their adapter documents. With `InstrumentsOff`, `lines()` is empty and
   nothing is
-  printed, so every gate image's stderr is build 139's. The counts' `calls rows_in rows_out` and the clock's `cpu_ns`
-  are the old ledger's runs, input rows, output rows and CPU, so old STEP-COSTS reports compare.
+  printed, so every gate image's stderr is build 139's. Per point they give runs (every enter), CPU and
+  self CPU (`self_cpu_ns` is the old ledger's CPU), rows in and rows out; the old ledger's per-program split, its
+  cached-read exclusion and its same-node nesting rule are not kept (domain/measure decision 6).
 - The command line: the `ryo` binary prints no timings (no `--timings`); `ryo-profile` prints its adapter's `lines()` to
   stderr after the
   run, the same METER rows, and nothing else: it reads no clock and keeps no view of its own (no tree, trace file or
@@ -499,7 +492,7 @@ execute, project, language, store `facts` restored, cache `lint_store` restored,
 64
 jobs, languages `provider` with python `fillers` registered (G11), lint, validate, sdk, cli one per command (O4),
 measure
-`all_off/enter_leave`), and the extra tests rows (`tree_reads_cross_no_owned_cell`,
+`off_probe`), and the extra tests rows (`tree_reads_cross_no_owned_cell`,
 `intern_allocations_independent_of_n`,
 `screen_allocations_independent_of_n`; benchmarks `by_crate_lists_every_crate`,
 `observer_unsupported_is_recorded_not_numbered`, `metered_images_build`). Every crate's tests.tsv also gains
@@ -511,7 +504,7 @@ measure
 |---|---|---|---|---|
 | O1 | Profiling as its own crate | `ryo_measure` at the bottom of the graph, every crate importing it | Made | one contract, importable by every crate |
 | O2 | build 139's step ledger (M46) | dropped, not moved: its per-operator and per-stage CPU, runs, rows in and rows out come from the instruments at the crates' points | Made | dormant at build 139 (owner: "what is ledger why would you need that"; "who calls it") |
-| O3 | Counting allocator | one definition, `CountingAllocator`, used by the metered images and the allocation tests | Made | one definition per concept |
+| O3 | Allocation counts | allocation counts come from `dhat` (build 139's), never a hand-written allocator: `unsafe_code` is forbid | Made | the code's way (2a207464c:crates/ryo/Cargo.toml:80-81; core/src/outbound/scheduler/fixtures/fake.rs:53-55) |
 | O4 | The command line's bench | restored as the cli's `performance` bench, run by the Asymptote template | Made | every crate has a bench |
 | O5 | Hardware counters (P17) | recorded `unsupported` on this host; Cachegrind's simulated misses (P15, P16) stand in; P17 runs only where a PMU host exists | Made | this host's PMU is unsupported; no paid CI |
 | O6 | A metered image family | `*_metered` images for the in-process measures, never used for a bar cell; bar images stay `InstrumentsOff` | Made | the gate measures the product as shipped |

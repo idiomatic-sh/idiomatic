@@ -22,7 +22,7 @@ Sync, with a layout that can change inside this crate alone.
 | reading a dictionary: `count`, `find`, `text` (`Lookup`) | case folding (`lower`): domain/operators |
 | adding to one: `intern`, `reserve` (`Intern`) | the kind, field and link tables, the reserved words' bookkeeping, the run state built with `intern`/`reserve`: application/execute |
 | the values `FrozenDictionary` (read-only, shared) and `Dictionary` (a frozen base plus its own texts) | translating a lent Symbol column into the run's numbers: execute builds the `WordMap`, the store applies it |
-| seeding a worker (`seeded`), copying out for closed workers (`share`), freezing, layering, clearing | the answers' words (`answer::Words`): outbound/store |
+| seeding a worker (`seeded`), copying out for closed workers (`share`), freezing, layering, clearing | the answers' words (build 139's `answer::Words`, now `ryo_execute::AnswerWords`): application/execute (M2; execute decision 20) |
 | | one file's name number `ryo_relations::Symbol`, `NO_SYMBOL`, `TextHash` and the cross-file `Name`: domain/relations |
 | | the language's `fixed` (place + 1 in the file's own words): the language crates |
 
@@ -35,7 +35,7 @@ Sync, with a layout that can change inside this crate alone.
 | layer | a `Dictionary` over a frozen base: numbers below the base's count are the base's words, its own texts follow |
 | seeded | a worker's own dictionary holding a copy of the declared words under the same numbers, with an empty base |
 | reserved word | a number whose text reads back but which `intern` of the same text never returns (the absent word, an unresolved name) |
-| foreign id | a `TextId` this dictionary did not give; `text` of it panics |
+| id past the count | a `TextId` at or above the dictionary's `count()`; `text` of it answers the empty text (facts/service.rs:225-226, :256) |
 | closed workers | the cross-file workers, seeded from the coordinator's `share()` |
 | word cache | the caller-side map from a file's word numbers to the run's (`ryo_table::WordMap`) |
 | build 139 | the perf branch tip, commit 2a207464c, the baseline every gate compares against |
@@ -45,7 +45,7 @@ Sync, with a layout that can change inside this crate alone.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| none | hashbrown =0.17.1, rustc-hash =2.1.3; dev: measure (`CountingAllocator`), divan =0.1.21 | relations, operators, the screen, programs, the store, execute, project, lint, outbound/language, the language crates | cell (`intern`, `text`, `find`) |
+| none | hashbrown =0.17.1, rustc-hash =2.1.3; dev: dhat =0.3.3 (the allocation test's counter, ledger L2), divan =0.1.21 | operators, plan, programs, the screen, execute, project, lint, outbound/language, the language crates (through `ryo_language`) | cell (`intern`, `text`, `find`) |
 
 ## 5. Contract
 
@@ -60,12 +60,13 @@ pub trait Lookup {
     /// Whether a text is held, and under which number. Never adds: screening and a shared plan ask without growing
     /// a worker's dictionary.
     fn find(&self, text: TextBytes<'_>) -> TextLookup;
-    /// A number's text back. Panics for a number this dictionary did not give, so a wrong dictionary is loud.
+    /// A number's text back. A number at or above `count()` answers the empty text, as build 139's file words
+    /// (facts/service.rs:225-226, :256), so a cell no table holds reads as `""` and no caller guards.
     fn text(&self, id: TextId) -> TextBytes<'_>;
 }
 
-/// Adding to a dictionary. Only a `Dictionary` adds; operators' `Prepare`, the languages' fillers, execute and
-/// programs' load call it as `&mut impl Intern`.
+/// Adding to a dictionary. Only a `Dictionary` adds; operators' `Prepare`, programs' `Bind`, the screen and execute call
+/// it as `&mut impl Intern`; the languages' fillers are handed the concrete `&mut Dictionary` (outbound/language).
 pub trait Intern: Lookup {
     /// The text's number, adding the text if it is new. One text, one number until the dictionary is cleared.
     fn intern(&mut self, text: TextBytes<'_>) -> TextId;
@@ -108,13 +109,17 @@ None. The values are made by `FrozenDictionary::default()`, `Dictionary::seeded`
 
 ```rust
 /// A text's number in the dictionary that gave it, dense from zero; rules compare these instead of strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextId(pub u32);
 /// A text's bytes, which need not be UTF-8 (the dictionary keys bytes, as build 139 does).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct TextBytes<'a>(pub &'a [u8]);
 /// How many texts a dictionary holds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TextCount(pub u32);
 
 /// `find`'s answer, in place of an `Option`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum TextLookup {
     /// The text is held under this number.
     Found(TextId),
@@ -123,6 +128,7 @@ pub enum TextLookup {
 }
 
 /// `same`'s answer, in place of a bool.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum BodyMatch {
     /// One body: a clone of the same frozen dictionary.
     Shared,
@@ -131,8 +137,10 @@ pub enum BodyMatch {
 }
 
 /// A read-only dictionary, safe to read from every worker at once (Send + Sync); `Clone` shares, never copies.
+#[derive(Debug)]
 pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table of numbers */ }
 /// A dictionary that can add: its frozen base plus its own texts, numbered after the base (Send).
+#[derive(Debug)]
 pub struct Dictionary { /* private: its base and its own texts */ }
 ```
 
@@ -145,8 +153,8 @@ The full listing (39 public lines, nothing private) is `api.txt`.
 | REQ-SYMBOLS-01 | `intern` of the same text MUST give the same number every time in one dictionary, until that dictionary is cleared. | tests `a_file_text_is_coded_after_the_base_words_once`, `the_last_file_words_are_forgotten` |
 | REQ-SYMBOLS-02 | A seeded dictionary MUST number the seed's words as the seed does, so workers seeded from the same words agree and the coordinator re-numbers only what a worker added. | tests `a_base_text_keeps_its_base_code`, `numbers_below_the_frozen_count_are_the_same_in_every_layer`, `a_reserved_word_stays_reserved_across_share_and_seeded` |
 | REQ-SYMBOLS-03 | A layer MUST share its base, never copy it, and numbers below the base's count MUST be the base's words in every layer over it. | tests `two_layers_give_one_id_to_different_own_texts`, `same_is_shared_for_clones_and_separate_for_equal_freezes` |
-| REQ-SYMBOLS-04 | A reserved word MUST never equal an ordinary text's number, through `freeze`, `layer`, `share` and `seeded`. | tests `a_reserved_word_stays_reserved_across_freeze_and_layer`, `a_reserved_word_stays_reserved_across_share_and_seeded`, `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` |
-| REQ-SYMBOLS-05 | `find` MUST NOT add; `text` of a number this dictionary did not give MUST panic rather than return a wrong or empty text. | tests `find_never_adds`, `text_of_a_foreign_id_panics` |
+| REQ-SYMBOLS-04 | A reserved word MUST never equal an ordinary text's number, through `freeze`, `layer`, `share` and `seeded`. | tests `a_reserved_word_stays_reserved_across_freeze_and_layer`, `a_reserved_word_stays_reserved_across_share_and_seeded`, `reserved_empty_text_differs_from_interned_empty_text` |
+| REQ-SYMBOLS-05 | `find` MUST NOT add; `text` of an id at or above `count()` MUST answer the empty text (facts/service.rs:225-226, :256). | tests `find_never_adds`, `text_at_or_above_count_is_the_empty_text` |
 | REQ-SYMBOLS-06 | No vector, map, `Rc`, `Arc` or offset MUST appear in a signature; the layout MUST NOT be reachable from outside. | doctest `the_layout_cannot_be_reached`; `checks/check-plain.py`; the listing check |
 
 ## 7. Behaviour
@@ -171,10 +179,10 @@ Feature: Interning and reading texts
     Then it answers Missing
     And count is unchanged
 
-  Scenario: A foreign id panics
-    Given two Dictionaries over different bases
-    When text is called on one with a TextId only the other gave
-    Then the call panics
+  Scenario: An id past the count reads as the empty text
+    Given a Dictionary layered over a frozen base
+    When text is called with TextId(count)
+    Then it answers the empty text
 
   Scenario: Clear forgets own texts
     Given a layer that interned two own texts
@@ -208,10 +216,10 @@ Feature: Sharing bodies
     Then it answers Separate
 
   Scenario: Allocations do not grow with the words
-    Given a layer cleared between files
-    When a second file of N and of 4N words is interned
-    Then it allocates the same blocks as the first file
-    And find, text and count allocate nothing
+    Given a layer that interned one warm-up file of 4N new words
+    When it is cleared and a file of N or of 4N new words is interned
+    Then the allocator is called 0 times
+    And find, text and count call it 0 times
 ```
 
 ## 8. Performance
@@ -227,7 +235,7 @@ Feature: Sharing bodies
 |---|---|
 | M12: each worker's dictionary seeded with the declared words, words past the prefix re-interned by the coordinator in path order | build 139's run dictionary; rows 21 and 22 rely on it |
 | M13: two dictionaries, a file's words translated once per lent column through the word cache | carries row 39 |
-| M2: answers keep build 139's `answer::Words` in the store | row 19's retained rows figure depends on it |
+| M2: the answers' words are build 139's `answer::Words`, now `ryo_execute::AnswerWords` (application/execute; execute decision 20), carried beside each answer's rows; the store's `AnswerRows` holds cells only | row 19's retained rows figure depends on it |
 | M8: every worker prepares every program | the shared prepared set (row 13) is a later iteration |
 
 | Gate cell it answers for | Build 139 | Pass rule |
@@ -273,8 +281,9 @@ the calling service's point (`execute.open.seeded`, `language.open.layer`, `exec
 | 2 | How workers share it | each worker's dictionary is its own, seeded with the declared words, as build 139 (M12); a frozen base with a layer per worker is a later perf iteration | Accepted | move, don't redesign |
 | 3 | One dictionary for languages and the run, or two | two, as build 139: a file's words are translated once per lent column through the word cache (M13) | Made | carries row 39; never one instance with two numberings |
 | 4 | Keep `mint`? | dropped; `intern` is the one call | Accepted | every implementation answered `mint` as `intern` |
-| 5 | What the answers keep | build 139's `answer::Words` inside the store's packed answer rows (M2) | Accepted | move, don't redesign; a small frozen answer dictionary is a later iteration |
+| 5 | What the answers keep | the answers' words (build 139's `answer::Words`, now `ryo_execute::AnswerWords`): application/execute (M2; execute decision 20); no answer dictionary here | Accepted | move, don't redesign (mechanisms.md M2, REVERT: the code's way); the store's `AnswerRows` holds cells only (store decision 9) |
 | 6 | The private layout of both values | the parked one-buffer form with the run's hash and its one probe | Accepted | same lookups as build 139, fewer allocations, Send + Sync; the gate judges it |
+| 7 | `text` of an id at or above `count()` | the empty text in both values, as build 139's file words (facts/service.rs:225-226, :256); callers add no guard (pair_checks.rs:159-166, typescript reading.rs:107, :124); operators' capture keeps its own "unbound capture text" refusal (capture.rs:191) | Made | a reading of the code (ledger L17): build 139's `Run::text` indexes its vector (finish.rs:380); one `Lookup` answers one way, the file words' way |
 
 ## 11. Open items and not checked
 

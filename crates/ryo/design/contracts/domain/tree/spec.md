@@ -11,9 +11,10 @@
 
 `ryo_tree` owns one file's syntax tree: its nodes and tokens in pre-order with their kinds, fields, spans, parents and
 children, what a parser records on them (properties, decoded texts, diagnostics, embedded segments), the one-pass writer
-a language's walk fills it with, and `Locate`, which turns a byte offset into a line and a character column. Every crate
-above it reads the tree. It is its own crate so that a change to the tree's layout or indexes never reopens the table
-contract, which was measured on its own.
+a language's walk fills it with, and `Locate`, which turns a byte offset into a line and a character column (the place
+of an offset the tree's spans name; it lives here as the lowest crate execute and project both import, decision 8).
+Every crate above it reads the tree. It is its own crate so that a change to the tree's layout or indexes never reopens
+the table contract, which was measured on its own.
 
 ## 2. Scope
 
@@ -22,7 +23,7 @@ contract, which was measured on its own.
 | the tree value `FileTree` and its reads (`TreeRead`, `TreeText`) | what a table is and the cell words (`Position`, `Offset`, `ByteSpan`, `Count`, `NameText`): domain/table |
 | the one-pass writer `FileTreeWriter` (`TreeWrite`) | how a language parses and walks its syntax: outbound/language and the language crates |
 | the tree's words (kinds, fields, properties, diagnostics, embedded segments, `NodeColumn`, `ChildOrdinal`) | what a relation means and the catalog: domain/relations |
-| start and end probes, built once per file version | the probe by line: execute's file version (it needs execute's line starts) |
+| the start and end probes and the parent probe (`child_rows`, `attached_roots`), each built on its first ask, once per file | the probe by line: execute's file version (it needs execute's line starts); the column index itself: domain/table (`ColumnIndex`) |
 | placing an offset as line and column (`Locate`) | the finding rows that use the place: inbound/lint, application/execute, application/project |
 | | measuring tools: outbound/profile (the crate only takes the `Instruments` kit) |
 
@@ -33,7 +34,7 @@ contract, which was measured on its own.
 | element | a node or a token of the tree, numbered by `Position` |
 | pre-order | nodes take the first ids in the order they open, then tokens in source order |
 | one pass | the walk writes each element once, in order; child ids are placed by parent as they are written |
-| probe | an index from an offset to the elements that start (or end) there, built once per file version |
+| probe | an index from an offset to the elements that start (or end) there, the inverse of `span_of`, built on its first ask, once per file |
 | implied node | a node the grammar implies with no text of its own (`enter_implied_node`) |
 | embedded segment | a region of the file parsed as another tree inside its host node (`embed`) |
 | `KindSet` | four words of bits naming a set of kinds, used to number a structured column |
@@ -46,7 +47,7 @@ contract, which was measured on its own.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, measure | memchr =2.8.3 (line starts); dev: divan =0.1.21, measure with `fixtures` | relations, operators, the screen, execute, project, lint, the language crates, the SDK | cell (`TreeRead`, `TreeWrite`); file (`Locate`) |
+| table, measure | memchr =2.8.3 (line starts); dev: dhat =0.3.3 (allocation tests), divan =0.1.21, measure with `fixtures` | relations, operators, the screen, execute, project, lint, the language crates, the SDK | cell (`TreeRead`, `TreeWrite`); file (`Locate`) |
 
 ## 5. Contract
 
@@ -66,7 +67,7 @@ pub trait TreeText {
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_;
     /// Whether the parser accepted the file; execute reads it for every file.
     fn acceptance_of(&self) -> SyntaxAcceptance;
-    /// How many syntax errors the parser recorded.
+    /// How many diagnostics the parser recorded, of every phase (parse and validation).
     fn syntax_error_count(&self) -> Count;
 }
 
@@ -87,25 +88,33 @@ pub trait TreeRead: TreeText {
     fn form_of(&self, at: Position) -> ElementForm;
     /// Whether the element is a node the grammar implies with no text.
     fn implied_of(&self, at: Position) -> Implied;
-    /// The last position inside the element's subtree.
+    /// The id after the element's last descendant node (the id after itself for a token): tokens are numbered after
+    /// every node, so a node's subtree end counts its descendant nodes only.
     fn subtree_end_of(&self, at: Position) -> Position;
-    /// The element's children, nodes and tokens merged in source order.
+    /// The element's children, nodes and tokens merged in source order; an embedded root is not among its host's.
     fn children_of(&self, at: Position) -> &[Position];
+    /// The parent probe: the element's children and the embedded roots attached to it, each whose parent it is; the
+    /// attached list is built on the first ask, once per file. Operators' Child reads call it.
+    fn child_rows(&self, at: Position) -> impl Iterator<Item = Position> + '_;
+    /// The roots attached after their host closed (each its own parent), with the field each fills; built on the first
+    /// ask, once per file.
+    fn attached_roots(&self) -> &[AttachedRoot];
     /// Every element of one kind, in pre-order.
     fn ids_of_kind(&self, kind: KindBits) -> &[Position];
     /// Every element filling one field, in pre-order.
     fn ids_of_field(&self, field: FieldCode) -> &[Position];
-    /// The elements that start at an offset, from the start probe built once per file version.
-    fn starting_at(&self, at: Offset) -> &[Position];
-    /// The elements that end at an offset, from the end probe built once per file version.
-    fn ending_at(&self, at: Offset) -> &[Position];
+    /// The elements that start at an offset, in element order, from the start probe (a `ColumnIndex` of the start
+    /// offsets, built on the first ask, once per file); none where no element starts. The inverse of `span_of`.
+    fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_;
+    /// The elements that end at an offset, from the end probe, as `starting_at`.
+    fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_;
     /// The set of kinds the tree holds; a screen skips a file whose kinds a rule cannot match.
     fn kinds_present(&self) -> &KindsPresent;
     /// How many nodes the tree holds.
     fn node_count(&self) -> Count;
     /// How many elements (nodes and tokens) the tree holds.
     fn element_count(&self) -> Count;
-    /// The last position of the file's own tree, before any embedded segment.
+    /// The id after the last element of the file's own tree: the first embedded segment's root, or the element count.
     fn own_end(&self) -> Position;
 }
 
@@ -116,7 +125,7 @@ pub trait TreeWrite {
     fn enter_node(&mut self, kind: KindBits, field: FieldCode, start: Offset);
     /// Opens a node the grammar implies, with no text of its own.
     fn enter_implied_node(&mut self, kind: KindBits, field: FieldCode);
-    /// Opens a node whose start is not yet known; its span comes from its children.
+    /// Opens an implied node whose source location is absent: its span is `NO_SPAN` and stays so.
     fn enter_unlocated_node(&mut self, kind: KindBits, field: FieldCode);
     /// Closes the open node at a byte offset.
     fn leave_node(&mut self, end: Offset);
@@ -138,20 +147,21 @@ pub trait TreeWrite {
     fn embed(&mut self, host: Position, text: EmbeddedText<'_>) -> EmbeddedRoot;
 }
 
-/// Placing a byte offset as a line and a character column. Execute and project each hold one; the line starts
-/// are filled on a file's first call and kept until `next_file`. `LocateService` is `Clone`, so each worker keeps
-/// its own copy of the one injected service.
+/// Placing a byte offset as a line and a character column. The line starts are filled on a file's first call and
+/// kept until `next_file`. `LocateService` is `Clone`: execute keeps one copy per worker and calls `next_file` per
+/// file; project keeps one copy per file id across a batch, as build 139's map of coordinates (decision 10).
 pub trait Locate {
     /// The line and character column of an offset in the file's bytes, or `Missing` past the end.
     fn place_of(&mut self, bytes: PlaceBytes<'_>, at: Offset) -> Place;
-    /// Clears the line starts for the next file and keeps the allocation.
+    /// Clears the line starts for the next file and keeps the allocation; the answers equal a fresh value's.
     fn next_file(&mut self);
 }
 
 impl FileTree {
     /// An empty tree, made once per worker and reused for every file.
     pub fn default() -> FileTree;
-    /// Clears the tree and opens its writer for one file, sized for `kinds` kinds.
+    /// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
+    /// for `kinds` kinds.
     pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;
     /// As `writer`, numbering a structured column per enclosing kind set.
     pub fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'_>;
@@ -164,6 +174,13 @@ impl FileTreeWriter<'_> {
     pub fn finished(&mut self) -> &FileTree;
     /// Sets each written element's field from a classifier that reads the tree written so far.
     pub fn classify_written_fields(&mut self, field: impl Fn(&FileTree, Position) -> FieldCode);
+}
+
+impl KindsPresent {
+    /// Each kind the tree holds, in code order (the screen's kind walk).
+    pub fn kinds(&self) -> impl Iterator<Item = KindBits> + '_;
+    /// Whether the tree holds one kind (a language's table laws).
+    pub fn presence_of(&self, kind: KindBits) -> Presence;
 }
 ```
 
@@ -239,7 +256,7 @@ pub enum TreePoint {
     LineStarts,
 }
 
-/// An element's kind, the language's numbering. `#[repr(transparent)]` so the kind column is handed out as is.
+/// An element's kind, the language's numbering; the tree's kind column is a `Vec<KindBits>`, handed out as is.
 pub struct KindBits(pub u16);
 /// The field an element fills in its parent.
 pub struct FieldCode(pub u16);
@@ -249,6 +266,45 @@ pub struct PropertyId(pub u16);
 pub struct ChildOrdinal(pub u32);
 /// A set of kinds as four words of bits.
 pub struct KindSet(pub [u64; 4]);
+/// A set of fields as two words of bits.
+pub struct FieldSet(pub [u64; 2]);
+
+/// Whether a kind is in a tree, in place of a bool.
+pub enum Presence {
+    /// The tree holds an element of the kind.
+    Present,
+    /// It holds none.
+    Absent,
+}
+
+/// A root attached after its host closed, read by `attached_roots`.
+pub struct AttachedRoot {
+    /// The field the root fills.
+    pub field: FieldCode,
+    /// The root.
+    pub root: Position,
+}
+
+/// What a check reads of an element's neighbours, in one cache line (`#[repr(C, align(64))]`), written by a
+/// structured writer (decision 7).
+pub struct ElementSets {
+    /// The kinds among the element's children.
+    pub child_kinds: KindSet,
+    /// The fields its children fill.
+    pub child_fields: FieldSet,
+    /// The parent's kind.
+    pub parent_kind: KindBits,
+    /// Whether the element is its own parent.
+    pub root: Rootedness,
+}
+
+/// Whether an element is its own parent, in place of a bool.
+pub enum Rootedness {
+    /// It has another parent.
+    Child,
+    /// It is its own parent.
+    Root,
+}
 /// A line number, from one.
 pub struct Line(pub u32);
 /// A character column, from one; CRLF and multibyte counted.
@@ -268,13 +324,13 @@ pub struct Diagnostic<'a> {
     pub metadata: DiagnosticMetadata,
 }
 
-/// One embedded segment: its host node, its root and its last position.
+/// One embedded segment: its host node, its root and the id after its last element.
 pub struct EmbeddedSpan {
     /// The node that holds the segment.
     pub host: Position,
     /// The segment's root element.
     pub root: Position,
-    /// The segment's last element.
+    /// The id after the segment's last element.
     pub end: Position,
 }
 
@@ -286,8 +342,7 @@ pub const NO_FIELD: FieldCode;
 
 The full listing, with `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `EmbeddedText`, `Expanded`, `ExpansionId`,
 `Extent`, `Flags`, `TOKEN`, `IMPLIED`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`,
-`KindsPresent` and the root re-exports, is `api.txt`. `ElementSets` (one cache line of an element's neighbours) is
-carried private.
+`KindsPresent` and the root re-exports, is `api.txt`.
 
 ## 6. Requirements
 
@@ -296,9 +351,10 @@ carried private.
 | REQ-TREE-01 | A language MUST write its tree in one walk, nodes and tokens in order, with child ids placed by parent. | tests `nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order`, `a_node_subtree_ends_after_its_last_descendant_node`, `children_merge_nodes_and_tokens_in_source_order` |
 | REQ-TREE-02 | Every read MUST answer a named case (`TokenText`, `PropertyText`, `ElementForm`), never an `Option` or a `bool`. | tests `the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors`, `form_of_answers_as_is_token_did`; `checks/check-plain.py` |
 | REQ-TREE-03 | No raw column MUST cross the interface except `kind_codes`, typed `&[KindBits]`; the tree's private engine MUST NOT be reachable. | doctest `NodeTable compile_fail,E0603`; listing check |
-| REQ-TREE-04 | A `FileTree` MUST be cleared, not reallocated, between files: a second file written into the same tree allocates nothing past the parser's own. | tests `allocation::language::reading_allocates_as_the_parser_library_does`, `a_second_file_leaves_nothing_of_the_first` |
-| REQ-TREE-05 | The start and end probes MUST be built inside the tree once per file version and read by every rule. | test `parent_probe_includes_each_attached_root_and_concrete_child` |
+| REQ-TREE-04 | A `FileTree`'s columns MUST be cleared, not reallocated, between files, and writing and reading a file MUST allocate per file, never per element: the writer's per-file scratch is build 139's (decision 9). | tests `allocation::language::reading_allocates_as_the_parser_library_does`, `a_second_file_leaves_nothing_of_the_first` |
+| REQ-TREE-05 | The start, end and parent probes MUST be built inside the tree on their first ask, once per file, and read by every rule: `starting_at`/`ending_at` answer the elements at an offset, `child_rows` a parent's children and its attached embedded roots. | tests `start_and_end_probes_answer_each_element_at_its_offset`, `parent_probe_includes_each_attached_root_and_concrete_child` |
 | REQ-TREE-06 | A line MUST count from one and a column MUST be a character of the line, CRLF and multibyte counted; an offset past the bytes MUST answer `Place::Missing`. | test `finding_columns_count_characters_and_accept_an_eof_span` |
+| REQ-TREE-07 | An unlocated node MUST be implied and keep the span `NO_SPAN`. | test `an_unlocated_node_spans_no_span` |
 
 ## 7. Behaviour
 
@@ -331,20 +387,33 @@ Feature: Writing and reading a tree
     When form_of reads each
     Then it answers Node, Node, Token
 
-  Scenario: A reused tree allocates nothing for the next file
-    Given a FileTree that has held one file
-    When a second file is written into it at N and at 4N elements
-    Then the second file makes no allocation
+  Scenario: A reused tree allocates per file, never per element
+    Given a FileTree that has held a file of 4N elements
+    When a second file of N and then one of 4N elements is written into it and read
+    Then the count of allocations at 4N is less than twice the count at N
+    And no column of the tree grows
 
   Scenario: Reads hand out no owned cell
     Given a written tree of N and of 4N elements
     When every element is read in pre-order through TreeRead
     Then no allocation is made and every answer is a Copy value or a borrowed slice
 
-  Scenario: Probes built once per file version
-    Given a written tree with an embedded segment
-    When starting_at and ending_at are read many times
-    Then each probe is built once and the parent probe includes each attached root and concrete child
+  Scenario: The start and end probes
+    Given a written tree whose elements start and end at shared offsets
+    When starting_at and ending_at are read at each offset, twice
+    Then each answers every element at that offset in element order, the same both times
+    And an offset no element starts or ends at answers none
+
+  Scenario: The parent probe
+    Given a written tree with two embedded segments attached to one host
+    When child_rows reads the host
+    Then it answers the host's concrete child and each attached root
+    And a position past the tree answers none
+
+  Scenario: An unlocated node
+    Given a node opened with enter_unlocated_node and left after a child
+    When span_of reads it
+    Then it answers NO_SPAN and implied_of answers Yes
 
 Feature: Locating an offset
 
@@ -365,8 +434,8 @@ Feature: Locating an offset
 
   Scenario: The next file keeps the allocation
     Given a LocateService that placed offsets in one file
-    When next_file is called
-    Then the line starts are cleared and the allocation is kept
+    When next_file is called and an offset of a second file is placed
+    Then the place equals a fresh LocateService's for that file
 
   Scenario: Every point is entered
     Given a LocateService built with RecordingInstruments
@@ -379,11 +448,12 @@ Feature: Locating an offset
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | row 33: the writer takes nodes in one pass, child ids by parent (first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) | `tree_write/service.rs`, `numbering/service.rs` | `TreeWrite` (`enter_node`, `token`, `leave_node`) unchanged, implemented by `FileTreeWriter` |
-| row 22, tree half: start and end probes set up once per file version (set-ups 557,238 -> 24,973, -5.645 CPU-s) | `tree_read/file_tree/value.rs`, `tree_read/service.rs` | `starting_at`, `ending_at` read the probes built inside `FileTree`; the column-index half is the store's |
+| row 22, tree half: start, end and parent probes set up once per file (the figure, set-ups 557,238 -> 24,973, -5.645 CPU-s, is row 22's whole change; the tree half has no figure of its own) | `tree_read/file_tree/value.rs`, `tree_read/service.rs` | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
 
 | Mechanism it must not change | Why |
 |---|---|
 | M43: the node table's layout | build 139's layout moves unchanged; the listing is the tip's |
+| M50 (RELOCATE): start/end probes and attached children, executor FileVersion -> ryo_tree FileTree | built once per file on the first ask, as build 139's lazies; check G3 |
 | the one-pass writer | it carries row 33 |
 
 | Gate cell it answers for | Build 139 | Pass rule |
@@ -416,11 +486,11 @@ Feature: Locating an offset
 | `tree.locate.next_file` (`TreePoint::NextFile`) | `locate/service.rs`, around `next_file`, once per file | no (`RowsIn(0)`, `RowsOut(0)`) |
 | `tree.locate.line_starts` (`TreePoint::LineStarts`) | `locate/service.rs`, the line-start fill on a file's first `place_of` | no |
 
-Places with deliberately no point (measured out of process by crate): every `TreeRead` and `TreeText` read on
-`FileTree` (per element); every `TreeWrite` call on `FileTreeWriter` (per element); `starting_at`, `ending_at` and the
-probes' build (per row); `KindSet` and `ElementSets` (per element); `Locate::place_of` after the fill (per row). The
-calls made once per file or worker (`default`, `writer`, `finished`, `classify_written_fields`) are measured at the
-calling service's point.
+Places with deliberately no point (measured out of process by crate): every `TreeRead` and `TreeText` read on `FileTree`
+(per element); every `TreeWrite` call on `FileTreeWriter` (per element); `starting_at`, `ending_at`, `child_rows`,
+`attached_roots` and the probes' build (per row); `KindSet` and `ElementSets` (per element); `Locate::place_of` after
+the fill (per row). The calls made once per file or worker (`default`, `writer`, `finished`, `classify_written_fields`)
+are measured at the calling service's point.
 
 ## 10. Decisions
 
@@ -431,12 +501,18 @@ calling service's point.
 | 3 | Traits or concrete types? | `TreeRead` and `TreeWrite` stay traits; `FileTree`/`FileTreeWriter` are their one production implementation | Made | operators and the screen stay generic, their tests hand a small tree, every call static |
 | 4 | Where do the tree words relations held go? | the eleven words, `ChildOrdinal` and `NodeColumn` are here; `Half` is the table's | Made | each word has one home, below every crate that names it |
 | 5 | Bool, bare integer, missing calls | `form_of -> ElementForm`, `kind_codes -> &[KindBits]`, `KIND_LIMIT: Count`; `acceptance_of` and `enter_implied_node` added | Made | no `bool`, no bare integer, no call left without a line |
-| 6 | `ElementSets`, on the old SDK surface with no user | carried here beside `KindSet`, private | Accepted | a public SDK item is not dropped without the owner's word |
+| 6 | `ElementSets`, on the old SDK surface with no user | carried here beside `KindSet` (owner: "sure.") | Accepted | a public SDK item is not dropped without the owner's word |
+| 7 | `ElementSets` public or private | public, as build 139 (`pub use ryo::languages::ElementSets`), its fields typed: `KindSet`, `FieldSet`, `KindBits`, `Rootedness` | Made | a private carry does not compile: `parent_kind` and `root` are written and never read, so `dead_code` with `-D warnings` fails and the lint stays on; a public line is build 139's form, named types for its `u16` and `bool` |
+| 8 | Where `Locate` lives | here, the lowest crate execute and project both import; the crate owns the tree and the place of an offset its spans name | Accepted | inbound/lint decision 5 (Accepted): `FindingCoordinates` to domain/tree |
+| 9 | What a reused tree promises about allocation | the columns are cleared, not reallocated; a file allocates per file, never per element, the writer's per-file scratch (`open`, `written`, `opened`, `pending`, `implied`, `LogicalText`) made per file as build 139's `builder` (service.rs:78-92) | Made | a reading of the code: build 139's writer allocates its scratch per file, so "a second file allocates nothing" would be a mechanism change no decision records |
+| 10 | How `Locate` is held per file | `next_file` clears the line starts and keeps the room; its answers equal a fresh value per file. Execute keeps one per worker; project one clone per file id across a batch | Made | a reading of check_session.rs:1432 (a fresh value per file) and batch.rs:849 (one per file id) |
+| 11 | The start and end probes, the attached children and roots | the start and end probes are `ryo_table::ColumnIndex` (L34), each held in a `std::sync::OnceLock` built on the first `starting_at`/`ending_at` (build 139's `RefCell<Option<Index>>` in FileVersion, its `Sync` form), its buffers kept in the FileTree's `IndexSpare` (in a `std::sync::Mutex`, locked once per build) and taken back by `writer`; no thread-local. `child_rows` and `attached_roots` keep their lists in `OnceLock`s the same way | Made | a reading of file_version.rs:20-21, :71-93 (lazy per-file caches) |
+| 12 | What `starting_at`/`ending_at` answer | `impl Iterator<Item = Position> + '_`, the index's borrowed rows mapped to positions, as `child_rows` | Made | structure: table's `ColumnIndex::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the rows are read in place, with no copy |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`) |
+| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`); the stub compile proves the moved layout with its `OnceLock` lazies and `Mutex` spare is `Send + Sync` (fit.rs `moved_tree_is_send_and_sync`) |
 | main's `Elements` compared by name only | none | main's 36 functions were a per-element model of the old reader; the listing is the tip's (mechanisms.md M43) |
 | the 21 `is_token` and 7 `kind_codes` call sites | builder | counted, not read; each becomes `form_of(..) == ElementForm::Token` or a `KindBits` column |

@@ -2,8 +2,8 @@
 #
 # The public interface of domain/operators, one public item per line. The evidence behind each line is in sheet.md
 # (section 5, each quote with @<rev>:<path>:<line>); spec.md states the contract.
-# THE CONTRACT IS THE TWO CALLS: `Prepare::prepare`, once per worker when rules are bound, and `Run::run`, once per node
-# a caller asks for in one file. Everything else below is a type those two calls name, or a read beside them that
+# THE CONTRACT IS THE TWO CALLS: `Prepare::prepare`, once per worker and language, at the worker's first file of that
+# language (M8; execute decision 2), and `Run::run`, once per node a caller asks for in one file. Everything else below is a type those two calls name, or a read beside them that
 # executes nothing (`OperatorCatalog`, `Compare`), or an injected part (`Kernels`/`KernelPrepare`, `Stops`).
 # Four concepts, each a directory with one interface (`interface.rs`) and its service (`service.rs`): `prepare/`
 # (`Prepare`), `run/` (`Run`, with its handles `PlanInputs` and `Resources`), `operator_catalog/` (`OperatorCatalog`, with
@@ -11,7 +11,8 @@
 # line's path shows where the item is defined: its concept directory and primitive file (`types`, `interface`, `service`,
 # `<value>::value`). `src/lib.rs` re-exports every item flat, so callers and the signatures below name it at the root
 # (`ryo_operators::PlanNodeId`). `S: ryo_table::Tables`; `&mut impl ryo_symbols::Intern`:
-# ryo_symbols::Intern is how `prepare` and the kernels intern words into the worker's dictionary.
+# ryo_symbols::Intern is how `prepare` (the summaries' test literals) and a node's bound record at its first ask
+# (through `Resources::symbols`) intern words into the worker's dictionary.
 # `Prepare` and `Run` have generic methods, so they are not object-safe: every holder is generic; no `dyn` of either
 # exists anywhere (static-domain-interfaces), and no method has a body.
 # `Run<S>` is generic at the trait; `FileBuffers::open` makes the worker's store from the injected factory; `PlanInputs::fill`
@@ -28,12 +29,14 @@
 # is the wiring an edge calls, not a contract. Items that are no longer public are listed last under NO LONGER PUBLIC,
 # each with `  -- ` and its reason (`  -- SURFACE private:` for an item kept in the crate as `pub(crate)`).
 
-# ======== prepare/ : the first call, once per worker when rules are bound; the program it takes and the plan it gives ========
+# ======== prepare/ : the first call, once per worker and language; the program it takes and the plan it gives ========
 # USE CASES
 pub trait ryo_operators::prepare::interface::Prepare: Sync
 #   - a domain interface is named for its concept directory `prepare/`, no `UseCase` suffix (kind-suffix 0.2.0; V18)
 pub fn ryo_operators::prepare::interface::Prepare::prepare(&self, &ryo_operators::LogicalProgram<'_>, &mut impl ryo_symbols::Intern) -> Result<ryo_operators::PreparedProgram, ryo_operators::OperatorFault>
-#   - a domain interface is named for its concept directory `prepare/`, no `UseCase` suffix (kind-suffix 0.2.0; V18); main's `plan(&self, program: &LogicalProgram<'_>)` also takes the run's dictionary (its interning port, before it is frozen), so literals, patterns, globs and constant tests are interned and bound once here (perf rows 21, 22, 30, 32, 41); the fault is renamed
+#   - a domain interface is named for its concept directory `prepare/`, no `UseCase` suffix (kind-suffix 0.2.0; V18); main's `plan(&self, program: &LogicalProgram<'_>)` also takes the worker's dictionary (its interning port, before it is frozen), because the summaries' typed tests carry interned literals (`StepTest.literals`, `TextId`s); the fault is renamed
+#   - makes only the node graph, shapes, summaries, demands and subject scopes; each node's bound record (bound tests, compiled patterns, interned literals, filters, join keys) is made by the driver at the node's FIRST ASK, once per worker, and kept in the worker's `FileBuffers` across files, as build 139's `Exec::sel`/`ksel_prep`/`prep` keep it (finish.rs:1279-1310, :1586-1627; owner D1, decision 18); a bad pattern faults in the files that reach the node
+#   - called by programs' `Bind::bind` once per worker and language, at the worker's first file of that language (M8; execute decision 2); the dictionary `Bind::bind` was lent is passed down to this call and kept by neither (PATTERN.md REQ-PAT-9)
 # -- what `prepare` takes: the program the `plan` crate writes --
 pub enum ryo_operators::prepare::types::PlanInput<'p>
 #   - main's four variants (`Copy`, no lifetime); `Relation` carries this crate's number, not the catalog's `Relation`; `Tree` and `Hosted` added
@@ -96,8 +99,10 @@ pub struct ryo_operators::prepare::types::InputSet(pub Box<[ryo_operators::Input
 pub struct ryo_operators::prepare::types::InputDemand { pub input: ryo_operators::RelationInput, pub demand: ryo_operators::Demand }
 pub struct ryo_operators::prepare::types::RuleFault { pub rule: ryo_operators::RuleOrdinal, pub fault: ryo_operators::OperatorFault }
 pub struct ryo_operators::prepare::prepared_program::value::PreparedProgram
-#   - prepared per worker at execute's `open` with the worker's dictionary (`Prepare::prepare(.., &mut impl Intern)`), its bound tests and patterns the worker's, as build 139 binds per visit (check_session.rs:951-991); one plan shared by every worker (perf row 13) is a later perf iteration
-#   - Send + Sync; holds each node's prepared kernel, bound tests and compiled patterns, so one plan serves every worker (perf row 13's room); main's fields stay private
+#   - prepared once per worker and language, at the worker's first file of that language (M8; execute decision 2), with the worker's dictionary (`Prepare::prepare(.., &mut impl Intern)`), as build 139 binds per visit of a reader that has files (check_session.rs:951-991); one plan shared by every worker (perf row 13) is a later perf iteration
+#   - Send + Sync; holds the node graph, each node's call, shape, gate, summary, subject scope and the demands; no bound record: each node's `PreparedStep` is made at the node's first ask and kept in the worker's `FileBuffers` (decision 18); main's fields stay private
+impl core::default::Default for ryo_operators::prepare::prepared_program::value::PreparedProgram
+#   - the empty program: no node, no demand, no refused rule; the plan a bind holds when its `Prepare::prepare` faulted (programs' `BoundPrograms::plan()`, ledger L63, L72); build 139 has no fault at bind (check_session.rs:989-990), so this only makes the failure case writable
 # -- the two calls --
 pub trait ryo_operators::run::interface::Run<S: ryo_table::Tables>: Sync
 #   - generic over the store at the trait, not the method: `run` takes the file's buffers (which hold the worker's store) and names no store of its own; `RunService` implements it for every store; named for `run/` (kind-suffix 0.2.0; V18)
@@ -147,12 +152,15 @@ pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_answers(&mut 
 #   - the store's `write_answers` done by the buffers: execute writes each kept row, typed, once, straight into the rule's packed answer rows, as build 139's `typed` builds `Row.words` (M1; table decision 13, store decision 9); no second copy
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::pack<N: ryo_table::CarryNumbers>(&mut self, &S::Table, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<S::Packed, ryo_table::TableError>
 #   - the store's `pack` done by the buffers, handed what build 139's `World::carry` reads (the file, the columns the cut reads, the caller's `CarryNumbers`): what crosses, once per file per crossing (M3, `CrossFileSink::rows`); the `TableError` is the caller's to answer (execute's hand-over), never unwrapped
-pub fn ryo_operators::run::file_buffers::value::FileBuffers::population(&mut self, &[&S::Packed]) -> Result<S::Table, ryo_table::TableError>
-#   - the store's `population` done by the buffers: a file's share of the project population, or the cross-file run's joined blocks, as a table of the worker's store (M5; project 11.11); the `TableError` is project's to answer, never unwrapped
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::population(&mut self, &S::Prepared, &[&S::Packed]) -> Result<S::Table, ryo_table::TableError>
+#   - the store's `population` done by the buffers, with the step's prepared shape (made by `FileBuffers::prepare(&shape)`): a file's share of the project population, or the cross-file run's joined blocks, as a table of the worker's store (M5; project 11.11); refuses `TableError::ShapesDiffer` for a piece whose shape differs from the step's, and zero pieces answer an empty table of the step's shape (session.rs:77-80, frontier.rs:248); the `TableError` is project's to answer, never unwrapped
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::release(&mut self, S::Table)
 #   - the store's `release` done by the buffers: a table's columns back to the worker's pool
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::request_ended(&mut self)
+#   - clears the constant memo (the constant nodes' tables and the seeded nodes) at the end of one request, as build 139's `release_request` (batch.rs:857, closed_workers.rs:304); called by project after each request of a cross-file job and by execute after a rule's fault in a file, where build 139 drops the file's frame and releases the request (`frame = None; exec.release_request()`, check_session.rs:1579, :1596); the bound records, the made marks and the answer pages stay
 pub struct ryo_operators::run::file_buffers::value::FileBuffers<S: ryo_table::Tables>
 #   - generic over the store; fields private as on main; main's ten public methods and five counter types go behind `run` (NO LONGER PUBLIC)
+#   - one per worker and `PreparedProgram`: a worker keeps one `FileBuffers` per language it scans (and one for the unclaimed set), opened beside that language's bound programs, as build 139 makes a fresh `Exec::new(&plan)` per reader visit (check_session.rs:990); the cross-file run opens its own (decision 19); the node records it keeps are numbered by that one program's `PlanNodeId`s
 # -- reads beside the two calls (no execution) --
 pub trait ryo_operators::operator_catalog::interface::OperatorCatalog
 #   - named for `operator_catalog/`; a concept interface may hold several methods (V34); the tip's `MetadataUseCase` (execution, 2 methods) moved to the crate that owns what it describes
@@ -172,7 +180,8 @@ pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::inputs(&self
 pub struct ryo_operators::operator_catalog::types::StepInputs(pub Vec<ryo_operators::StepNumber>)  [derives: Clone, Debug, PartialEq, Eq]
 #   - what `inputs` answers: a call's input steps in written order (build 139's `Vec<StepNumber>`), named
 # -- what `prepare` takes: the program the `plan` crate writes --
-pub struct ryo_operators::operator_catalog::types::ParameterName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_operators::operator_catalog::types::ParameterName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - ordered, so plan's `RuleContext.parameters` keys a `BTreeMap` by it (plan api.txt:41)
 # -- one operator call: ONE list of the operators (replaces five) --
 # Replaces main's `values::plans::Operation` (27) and `QueryOperator` (26), and the tip's `QueryOperator` (34),
 # `OperationKind` (31), `FinishStep` (27, nine operators only through `Unlisted` text) and the text names in
@@ -505,7 +514,7 @@ pub struct ryo_operators::prepare::types::StepSummary { pub gate: ryo_operators:
 #   - the screen sheet's decision 1(c) "Screening" description, seeded by main's `PresenceMask` and `RowFailure`
 pub fn ryo_operators::run::file_buffers::value::FileBuffers::ended(&mut self)
 #   - perf rows 22, 37) and reads `counts` before it (execute sheet B4); nothing else ends a file
-#   - main: releases the file's node tables into the store and resets per-file indexes; keeps what spans files on the worker: each node's made mark (the tip's `Exec::made`, for `RunCounts.nodes_made`), constant nodes (the tip's `Exec::run_memo`), bound-test answer pages keyed by `TextId` (the worker's dictionary is not cleared per file, execute sheet section 5), each node's `S::Prepared` (`TablePort::prepare`)
+#   - main: releases the file's node tables into the store and resets per-file indexes; keeps what spans files on the worker: each node's bound record made at its first ask (`PreparedStep`, decision 18), each node's made mark (the tip's `Exec::made`, for `RunCounts.nodes_made`), constant nodes (the tip's `Exec::run_memo`, cleared by `request_ended`), bound-test answer pages keyed by `TextId` (the worker's dictionary is not cleared per file, execute sheet section 5), each node's `S::Prepared` (`TablePort::prepare`)
 pub struct ryo_operators::operator_catalog::types::RowsArguments { pub rows: Vec<ryo_operators::ConstantRow>, pub columns: Vec<ryo_table::ColumnName> }
 #   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/literals/types.rs)
 pub fn ryo_operators::compare::bound_comparison::value::BoundComparison::holds(&self, ryo_symbols::TextBytes<'_>) -> ryo_operators::PredicateOutcome
@@ -559,22 +568,23 @@ impl core::convert::From<ryo_operators::PlanExpression> for ryo_operators::compa
 
 # The crate's measuring points (one enum, each variant a stable point name; spec.md section 9) and the parts it injects
 pub trait ryo_operators::kernels::interface::KernelPrepare: Clone + Send + Sync
-#   - one item per operator; CROSSED: per node per prepare, per step
+#   - one item per operator; CROSSED: per node at its first ask in the worker (once per worker and node), never per file
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-pub fn ryo_operators::kernels::interface::KernelPrepare::prepare<C: ryo_operators::Compare>(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape], &C, &mut impl ryo_symbols::Intern) -> Result<ryo_operators::kernels::prepared_step::value::PreparedStep, ryo_operators::OperatorFault>
-#   - CROSSED: per node per prepare (once per worker at execute's open, M8); each column name an argument writes is resolved through `ryo_table::Shape::column_number`, its refusal answered `OperatorFault::NoColumnNamed`
+pub fn ryo_operators::kernels::interface::KernelPrepare::prepare(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape], &mut impl ryo_symbols::Intern) -> Result<ryo_operators::kernels::prepared_step::value::PreparedStep, ryo_operators::OperatorFault>
+#   - called by the driver at the node's first ask (owner D1, decision 18), once per worker and node, with the shapes of the node's inputs from `PreparedProgram::shape` and the worker's dictionary from `Resources::symbols`, as build 139's `Exec::sel`, `ksel_prep` and the union and antijoin `prep` are made at first ask and kept for the visit (finish.rs:1586-1627; select_kernel.rs:341-436; antijoin_kernel.rs:40-66); each column name an argument writes is resolved through `ryo_table::Shape::column_number`, its refusal answered `OperatorFault::NoColumnNamed`; a fault (a bad pattern among them) is the node's answer in the file that asked, as build 139's refusal of that rule in that file (check_session.rs:1589-1603)
+#   - binds each test through the comparisons the kernel set was built with (`KernelsService::new(C, I)`), never a comparison handed per call; `replace` and `source-matches` compile their pattern inside the kernel, after `from` is made, as build 139 (finish.rs:2286-2289, :3316-3319)
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub trait ryo_operators::kernels::interface::Kernels<S: ryo_table::Tables>: ryo_operators::kernels::interface::KernelPrepare
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub fn ryo_operators::kernels::interface::Kernels::kernel<N: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, M: ryo_measure::instruments::interface::Instruments, P: ryo_operators::PlanInputs<S>, R: ryo_operators::Resources>(&self, &ryo_operators::kernels::prepared_step::value::PreparedStep, &mut ryo_operators::kernels::kernel_run::value::KernelRun<'_, ryo_operators::run::service::RunService<N, T, M>, S, P, R>) -> Result<(), ryo_operators::OperatorFault>
 #   - CROSSED: per step (step 7 of `Run::run`); never per row. The run is the driver itself (`RunService<N, T, M>`, build 139's `Exec`; `N`, `T`, `M` the driver's kernel set, stops and kit), so a kernel pulls a producer it reads through `KernelRun`'s crate-private calls on that driver, as build 139's kernels call `ex.eval`, `ex.res`, `ex.probe`, `ex.lazy` (M7); the driver's recursion runs the same injected `N` and `T` for every node it makes
-#   - a kernel answers `OperatorFault::WrongOperation` for a `PreparedStep` another operator's prepare made (a set handed to `RunService` that differs from the one `PrepareService` prepared with)
+#   - a kernel answers `OperatorFault::WrongOperation` for a `PreparedStep` another operator's prepare made (a kernel set whose prepare and kernel disagree on an operator)
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub struct ryo_operators::kernels::prepared_step::value::PreparedStep
-#   - one node's prepared kernel state, private fields; `PreparedProgram` holds one per node; what the node's call and its inputs' shapes decide (build 139's preps' column positions, bound tests, compiled patterns: antijoin_kernel.rs:41-74, union_kernel.rs:52-90, select_kernel.rs `ksel_prep`)
-#   - what the plan graph decides is not in it: it is made at the node's first ask by the driver and kept in the worker's `FileBuffers` across files (crate-private), as the records build 139 makes at a node's first ask and keeps for the whole visit in `Exec` (finish.rs:1220-1250, made `vec![None; k]` in `Exec::new`, finish.rs:1279-1310) and in `Plan`'s `OnceLock`s (finish.rs:491-505): the frame and the consumers (`Plan::frames`, `Plan::consumers`, first ask, :491-492, :500-505), the emitted set (`Exec::emitted` from `plan.emits` at `Exec::new`, :1243, :1300; here from `LogicalProgram::emit`), views (`views`, :1227), the graph-dependent part of the select, union and antijoin preps, the union leaves and the antijoin view key (`select_preps`, `union_preps`, `antijoin_preps`, :1230-1232), keyed forms (`keyed_forms`, :1234), band shapes (:1235), the constant marks (`constant`, :1239), need records (`needs`, `flat`, :1248-1249) and shared empty answers (`empties`, :1250); a fault in making one is met in the file that first reaches the node, as build 139 (decision 12)
+#   - one node's bound record, private fields: made by the driver at the node's first ask and kept in the worker's `FileBuffers` across files (decision 18); what the node's call and its inputs' shapes decide (build 139's preps' column positions, bound tests, compiled patterns, interned literals: antijoin_kernel.rs:41-74, union_kernel.rs:52-90, select_kernel.rs `ksel_prep`)
+#   - what the plan graph decides is not in it: it is made at the node's first ask by the driver and kept in the worker's `FileBuffers` across files (crate-private), as the records build 139 makes at a node's first ask and keeps for the whole visit in `Exec` (finish.rs:1220-1250, made `vec![None; k]` in `Exec::new`, finish.rs:1279-1310) and in `Plan`'s `OnceLock`s (finish.rs:491-505): the frame and the consumers (`Plan::frames`, `Plan::consumers`, first ask, :491-492, :500-505), views (`views`, :1227), the graph-dependent part of the select, union and antijoin preps, the union leaves and the antijoin view key (`select_preps`, `union_preps`, `antijoin_preps`, :1230-1232), keyed forms (`keyed_forms`, :1234), band shapes (:1235), the constant marks (`constant`, :1239), need records (`needs`, `flat`, :1248-1249) and shared empty answers (`empties`, :1250); a fault in making one is met in the file that first reaches the node, as build 139 (decision 12)
 #   - no constructor, reader or writer is public: only this crate's items make and read one; an outside crate can hold a kernel set, never write a kernel (decision 13)
 pub struct ryo_operators::kernels::kernel_run::value::KernelRun<'r, D, S, P, R>
 #   - one kernel run's handles (the program, the node, the buffers, the inputs, the resources, and `D`, the driver `RunService<K, T, I>` with its kernel set, stops and kit), private fields
@@ -651,7 +661,7 @@ pub fn ryo_operators::run::interface::PlanInputs::facts(&self, ryo_operators::Re
 #   - main `facts(&self, relation: Relation) -> FactRows<'_>`; a read of a relation `fill` already filled in this file (Refused if the language refused it); called once per kernel run per input and the reader held for the run, never per row or cell (table spike F8: a reader built per cell cost about 28 Ir each, +0.9 B on dagster)
 pub fn ryo_operators::run::interface::PlanInputs::fill(&mut self, ryo_operators::RelationInput, &ryo_operators::Demand, &mut ryo_operators::FileBuffers<S>)
 #   - the implementer writes the fill through the buffers' `prepare`, `write_filled` and `filled` (a language fill) or `write` (a host or carried fill), never the store itself
-#   - (checks/check-di.py): the store lent to the fill goes through the buffers that hold it, so no method takes the store: the implementer writes the filled relation through `FileBuffers::store` (S::Writer, handed to the language as `&mut dyn TableFill`)
+#   - (checks/check-di.py): the store lent to the fill goes through the buffers that hold it, so no method takes the store
 #   - the worker's dictionary layer is per-worker state, held by the implementer (execute's per-file inputs over the worker's scratch, project's phase inputs), never passed beside the entity; `Resources::symbols` lends the same layer to the operators that intern; new: fill on first use (perf row 12) made a call of its own: `run` calls it at most once per relation per file, the first time a kernel, a view or a stop leaf reads the relation (the tip's `load_fact`, finish.rs:2438-2467), with the relation's entry of `PreparedProgram::demands`; split from `facts` because a lazy fill behind `facts(&self)` needs interior mutability over the language and over the dictionary `Resources::symbols` also lends (a `RefCell` on the hot interning path); the dictionary is the language's own fill argument (`FactSource::fill`)
 pub fn ryo_operators::run::interface::PlanInputs::frontier(&self, ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<S::Table>
 #   - main returned `HeldRows<'_>` over the row `Table`
@@ -661,6 +671,10 @@ pub fn ryo_operators::run::interface::PlanInputs::tree(&self) -> &Self::Tree
 #   - main `Resources::tree(&self) -> &Elements`; the tree is an input, read in place (select reads it without a computed table)
 pub fn ryo_operators::run::interface::PlanInputs::phase(&self) -> ryo_operators::RunPhase<'_>
 #   - one call, the cross-file phase carrying `AdmittedSubjects`; the tip's `frame.after_last_file` (X/finish/session.rs:235), read by the kernels at finish.rs:1841, :1985, :2313, filter_order.rs:44, known.rs:71, :103, walk.rs:19, select_kernel.rs:918; execute's inputs answer `File`, project's `AfterLastFile` (project V6)
+pub fn ryo_operators::run::interface::PlanInputs::kind_words(&self) -> &[ryo_table::CellWord]
+#   - the bound language's kind words, indexed by the tree's kind code, interned in the worker's dictionary: build 139's `run.kind_sym` (check_session.rs:891, `p.kinds()` interned at the worker's first file of the language), read by the in-place tree cell's kind column (finish.rs:924; view_cols.rs:60), the need records (known.rs:239) and every kind set; the reverse word-to-codes set the need records and kind sets use is made by the driver at first ask from it (`kind_codes`, finish.rs:3507-3515); execute's inputs answer the language's, project's cross-file inputs `&[]` (build 139's closed `Run` never sets them)
+pub fn ryo_operators::run::interface::PlanInputs::field_words(&self) -> &[ryo_table::CellWord]
+#   - the bound language's field words, indexed by the tree's field code: build 139's `run.field_sym` (check_session.rs:1134-1139, set per file when the language has no fixed fields), read by the in-place tree cell's field column (view_cols.rs:64); execute's inputs answer the language's, project's `&[]`
 pub enum ryo_operators::run::types::FactRows<R>
 #   - main `FactRows<'a> { Lent(ColumnsView<'a>), Refused }` names a reader, not relations' column layout
 pub enum ryo_operators::run::types::FactRows::Lent(R)
@@ -694,18 +708,16 @@ pub struct ryo_operators::run::types::RenderRequests<'a>(pub &'a [ryo_operators:
 
 # FACTORIES (not a contract)
 # -- how it is built: an edge calls these, once --
-pub struct ryo_operators::prepare::service::PrepareService<K, C, I>
-#   - holds the kernels it prepares each node with, the comparisons it binds tests with, and the instruments
-pub fn ryo_operators::prepare::service::PrepareService::new(K, C, I) -> Self where K: ryo_operators::kernels::interface::KernelPrepare, C: ryo_operators::Compare + Sync, I: ryo_measure::instruments::interface::Instruments
-#   - the per-operator prepare and the test binding are injected so they can be swapped; the instruments are called at `operators.prepare` and `operators.prepare.<word>`
-#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<K: ryo_operators::kernels::interface::KernelPrepare, C: ryo_operators::Compare + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService<K, C, I>
-#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub struct ryo_operators::prepare::service::PrepareService<I>
+#   - holds the instruments; makes the node graph, shapes, summaries, demands and subject scopes from the operators collection (each item's shape, needs, gate, summary), binding nothing (decision 18), so it holds no kernel set and no comparisons
+pub fn ryo_operators::prepare::service::PrepareService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+#   - the instruments are called at `operators.prepare`
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService<I>
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::run::service::RunService<K, T, I>
 #   - holds the kernels, the early stops and the instruments
 pub fn ryo_operators::run::service::RunService::new(K, T, I) -> Self where K: ryo_operators::kernels::interface::KernelPrepare, T: Send + Sync, I: ryo_measure::instruments::interface::Instruments
-#   - the instruments are called at `operators.run`, `operators.kernel.<word>`, `operators.fill`
+#   - the instruments are called at `operators.run`, `operators.prepare.<word>` (a node's bound record made at its first ask through `KernelPrepare::prepare`, decision 18), `operators.kernel.<word>`, `operators.fill`
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, I: ryo_measure::instruments::interface::Instruments> ryo_operators::Run<S> for ryo_operators::run::service::RunService<K, T, I>
@@ -738,13 +750,17 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare
 #                                  per worker and kept in FileBuffers (table spike D2, as the table listing now has it)
 # pub(crate) trait FunctionsItem   src/compare/collections/functions/interface.rs; one item directory per function,
 #                                  src/compare/collections/functions/<name>/{item.rs, item_test.rs}: NAME, kinds,
-#                                  bind (once, in `prepare`), apply (the kernels' answer cached per TextId), cases; each item's
+#                                  bind (once per worker, in the node's bound record at its first ask), apply (the kernels' answer cached per TextId), cases; each item's
 #                                  meaning is build 139's arm of `call` (finish.rs:4180-4278; decision 14)
 # NOT BUILT: pub(crate) trait RewritesItem and main's four plan-time rewrites (existence_probe, keyed_select,
 #                                  ordered_existence, tree_probe): build 139 rewrites nothing at prepare; its equivalents are
 #                                  plan's existence marks and the run-time keyed read (decision 7)
-# pub(crate) FileBuffers' bookkeeping (run/file_buffers/value.rs, private): each node's table until `ended()` (no release
-#                                  after a last reader), the per-file index over a made table, the per-file leaf answers,
+# pub(crate) FileBuffers' bookkeeping (run/file_buffers/value.rs, private): the emitted set, made when the buffers first
+#                                  see the program (build 139's `Exec::new`, finish.rs:1300); each node's bound record
+#                                  (`PreparedStep`) and first-ask records, the kind word-to-codes set, the constant memo
+#                                  (cleared by `request_ended`); each node's table until `ended()` (no release
+#                                  after a last reader), the per-file index over a made table (`ryo_table::ColumnIndex`, its
+#                                  buffers in one `ryo_table::IndexSpare`), the per-file leaf answers,
 #                                  the adjacencies and keyed sizes, the bound tests' answer pages, retain,
 #                                  empty_as, fed, and the per-node counters (NodeCounters, NodeWork,
 #                                  CountedNode, Makings, NodeFed), crate-internal; no feature exports them; the per-operator CPU split is
@@ -753,16 +769,16 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare
 #       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
 
 # The constructors that take the kit and the injected parts
-pub struct ryo_operators::kernels::service::KernelsService<I>
-#   - the standard 34 kernels (the one generated `match` over `OperatorCall`, replacing `Exec::step`); holds the instruments for the in-kernel points
-pub fn ryo_operators::kernels::service::KernelsService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-#   - the standard set; its kit is handed to each item's `kernel`, which enters `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render` with it
+pub struct ryo_operators::kernels::service::KernelsService<C, I>
+#   - the standard 34 kernels (the one generated `match` over `OperatorCall`, replacing `Exec::step`); holds the comparisons each item's `prepare` binds its tests with and the instruments for the in-kernel points
+pub fn ryo_operators::kernels::service::KernelsService::new(C, I) -> Self where C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments
+#   - the standard set over `C` (the edge's `CompareService`), handed to `RunService::new`, whose driver calls `KernelPrepare::prepare` at a node's first ask (decision 18); its kit is handed to each item's `kernel`, which enters `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render` with it
 pub fn ryo_operators::kernels::service::KernelsService::with<X: ryo_operators::kernels::interface::KernelPrepare>(self, ryo_operators::OperatorName, X) -> ryo_operators::kernels::swapped::value::Swapped<Self, X>
 #   - swaps one operator's kernel and prepare for X's; every other operator stays the standard one; X is a set this crate makes (its tests' sets), since no outside crate can write a kernel (decision 13); a keyed read of that operator still runs the standard item (decision 13)
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::service::KernelsService<I>
+impl<C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::service::KernelsService<C, I>
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::service::KernelsService<I>
+impl<S: ryo_table::Tables, C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::service::KernelsService<C, I>
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub struct ryo_operators::kernels::swapped::value::Swapped<K, X>
@@ -780,20 +796,20 @@ pub fn ryo_operators::stops::service::StopsService::new(I) -> Self where I: ryo_
 #   - called at `operators.stop`
 impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_operators::stops::interface::Stops<S> for ryo_operators::stops::service::StopsService<I>
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
-impl<K: core::clone::Clone, C: core::clone::Clone, I: core::clone::Clone> core::clone::Clone for ryo_operators::prepare::service::PrepareService<K, C, I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::prepare::service::PrepareService<I>
+#   - derived (the spec: each derives `Clone`)
 impl<K: core::clone::Clone, T: core::clone::Clone, I: core::clone::Clone> core::clone::Clone for ryo_operators::run::service::RunService<K, T, I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+#   - derived (the spec: each derives `Clone`)
 impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::compare::service::CompareService<I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+#   - derived (the spec: each derives `Clone`)
 impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::operator_catalog::service::OperatorCatalogService<I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
-impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::kernels::service::KernelsService<I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+#   - derived (the spec: each derives `Clone`)
+impl<C: core::clone::Clone, I: core::clone::Clone> core::clone::Clone for ryo_operators::kernels::service::KernelsService<C, I>
+#   - derived (the spec: each derives `Clone`)
 impl<K: core::clone::Clone, X: core::clone::Clone> core::clone::Clone for ryo_operators::kernels::swapped::value::Swapped<K, X>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+#   - derived (the spec: each derives `Clone`)
 impl<I: core::clone::Clone> core::clone::Clone for ryo_operators::stops::service::StopsService<I>
-#   - derived (the spec: each derives `Clone`; the edge hands one kernel set to both `PrepareService` and `RunService`)
+#   - derived (the spec: each derives `Clone`)
 
 # NO LONGER PUBLIC
 pub struct ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit

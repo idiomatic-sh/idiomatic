@@ -15,18 +15,20 @@ CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-plan  (library ryo_plan)
 ## 1. Inputs
 
 The crate lowers RyoQL programs into the plan the engine runs. When rules load, `Lower::lower` lowers each pack of the
-request once, alone, and splits it into one plan per rule; the typed checks, the kind check and the cut (which steps run
-per file, what crosses between files) run inside it. At each worker's `open`, `Lower::logical` merges the worker's rule
-plans into one program, equal steps one node. `Lower::judge` answers one query's steps and headings, or why it cannot be
-planned. Callers: programs (`lower` when rules load, `logical` per worker through execute's `open`); inbound/validate and
-the SDK's `query run` (`judge`). `LowerService::new` is handed operators' `Compare`, relations' `Catalog`, operators'
+request once, alone, and splits it into one plan per rule; the passes, the kind check and the cut (which steps run per
+file, what crosses between files) run inside it, and no typed check does (spec.md section 10 row 9). At each worker's
+`open`, `Lower::logical` merges the worker's rule plans into one program, equal steps one node, each given base under
+its binding's alias. `Lower::judge` runs the typed checks of spec.md section 7 and answers one query's steps and
+headings, or why it cannot be planned. Callers: programs (`lower` when rules load, `logical` per worker through
+execute's `open`); inbound/validate and the SDK's `query run` (`judge`); inbound/lint asks `judge`, through validate,
+only to word a rule lowering refused. `LowerService::new` is handed operators' `Compare`, relations' `Catalog`, operators'
 `OperatorCatalog`, the marking passes (`Passes`), the cut (`Partition`) and the measuring adapter `I: Instruments`.
 
 The build moves build 139's mechanisms behind the contract, never redesigned (mechanisms.md M9): each pack (a module
 catalog's queries, or one rule with its producers, M11) is lowered alone and split into one plan per rule
 (`PlannedRule.steps`, lower.rs:175-204), and the per-worker merge of those plans (`ReaderPlan::append`,
-shared.rs:42-63) is `Lower::logical(plan, rules, ..)`, called at execute's `open`, answering `StepNodes` (build 139's
-`Bound.slots`).
+shared.rs:42-63, keyed by the step alone) is `Lower::logical(plan, rules, ..)`, called at execute's `open`, answering
+`StepNodes` (build 139's `Bound.slots`).
 
 Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts; L =
 crates/ryo/crates/query_language/src/domain/plan_lowering, Q = crates/ryo/crates/query_language/src, V =
@@ -35,10 +37,11 @@ crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src (all at 
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface (152 lines above `# NO LONGER PUBLIC`: 135 USE CASES, 0 PORTS, 17 FACTORIES) |
-| moves.tsv | every file or range to move, from where, and how it changes (147 rows) |
-| tests.tsv | every test that must pass (98 rows) |
-| sheet.md | the evidence: 5a `Lower`, 5b how it is built, 5c the cut, 5d types, 5g domain pattern, 5t Files, 7 perf gains, 8 benchmarks, 9 checks, 10 decisions 4 and 6, Profiling |
+| api.txt | the exact public interface (185 lines above `# NO LONGER PUBLIC`: 168 USE CASES, 0 PORTS, 17 FACTORIES) |
+| moves.tsv | every file or range to move, from where, and how it changes (149 rows) |
+| tests.tsv | every test that must pass (101 rows) |
+| sheet.md | the evidence: 5a `Lower`, 5b how it is built, 5c the cut, 5d types, 5g domain pattern, 5t Files, 7 perf gains, 8 benchmarks, 9 checks, 10 decisions, Profiling |
+| spec.md section 7 | the typed refusals `judge` makes: the 33-row table, the order, the answers that change |
 | C/mechanisms.md | M9, M11, M48 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
@@ -52,45 +55,54 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 | Dependency kind | Crates |
 |---|---|
-| Ryo crates imported (6) | idiomatic-sh-ryo-table, -symbols, -relations, -operators, -ryoql, -measure (the injected adapter) |
+| Ryo crates imported (7) | idiomatic-sh-ryo-table, -tree, -symbols, -relations, -operators, -ryoql, -measure (the injected adapter) |
 | Outside crates (build 139's versions) | rustc-hash =2.1.3, hashbrown =0.17.1, thiserror =2.0.20 |
-| Dev | idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator); divan =0.1.21 |
+| Dev | idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments); divan =0.1.21 |
 | Never | language, matching, values, executor |
 
-symbols is imported because operators' `Compare::holds` takes `ryo_symbols::TextBytes`. Needed from operators (its work
-order): `OperatorCatalog::inputs` (finish_plans/service.rs 1-94, moved; operators decision 16), `OperatorCatalog::shape`.
+symbols is imported because operators' `Compare::bind(Function, TextBytes)` takes `ryo_symbols::TextBytes` (then
+`BoundComparison::holds` per kind); tree because `logical` builds `TreeInput.columns: &[ryo_tree::NodeColumn]`. Needed
+from operators (its work order): `OperatorCatalog::inputs` (finish_plans/service.rs 1-94, moved; operators decision 16),
+`OperatorCatalog::shape`.
 
-Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
+Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
 
 | # | Decision |
 |---|---|
 | 1 | the cut is the plan's (`PlannedRule.cut`), with operators' `OperatorCatalog::shape`; the partition/ and demand.rs rows |
-| 2 | operators own `OperatorCall`; plan owns `Plan`, `PlannedRule`, `Cut`; argument reading stays in plan (design decision C) |
+| 2 | operators own `OperatorCall`; plan owns `Plan`, `PlannedRule`, `Cut`; argument reading stays in plan's expansion |
 | 3 | plan answers steps, headings or the refusal through `judge`; inbound/validate assembles the report |
 | 4 | each pack split per rule at load, merged per worker through `logical` (M9) |
 | 5 | main's 20 kind rows and 8 cut rows restated, the cut test written, main's optimizer tests not carried |
 | 6 | the cut matches the typed `OperatorCall` variants it needs (select, axis, antijoin, the joins) |
-| 7 | design A: computed columns typed and checking continues (up to 694 + 13 oracle mutant rows change) |
+| 7 | computed columns typed and checking continues (up to 694 + 13 oracle mutant rows change) |
 | 8 | `Lower` keeps its three methods (checklist A2 for a domain crate) |
+| 9 | a lint load only lowers; the typed checks run in `judge`, asked only for a rule lowering refused (owner D3) |
+| 10 | `logical` keys a step by the step alone, each given base by its alias (`WorkerRule.given`); a node runs per file when any rule runs it per file |
+| 11 | `judge` with observations: no kind check, the step count of plan's lowering |
+| 12 | the kind check binds each word when asked, per rule, as `names_kind` |
+| 13 | an observing rule's pack refusal is `PlanError::UnplannedPack`, build 139's joined lines |
+| 14 | `Steps` carries every fact the cut reads; `PartitionedRule::new` |
+| 15 | `Plan.relations: Vec<PlanRelation>`; the cut's `origin` and `native_child` move here |
 
 ## 2. Success criteria
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-plan --all-targets --all-features --offline` | Builder |
-| S2 | public interface equals api.txt | prints nothing (152 listing lines) | `cargo public-api` and `listing-diff.py ryo_plan` (section 5) | Builder |
-| S3 | every tests.tsv test passes | the 98 rows whose destination is this crate pass by name, none ignored | `cargo test -p idiomatic-sh-ryo-plan --features fixtures` | Builder (stub run), Integrator (full run) |
+| S2 | public interface equals api.txt | prints nothing (185 listing lines) | `cargo public-api` and `listing-diff.py ryo_plan` (section 5) | Builder |
+| S3 | every tests.tsv test passes | the 101 rows whose destination is this crate pass by name, none ignored | `cargo test -p idiomatic-sh-ryo-plan --features fixtures` | Builder (stub run), Integrator (full run) |
 | S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
 | S5 | findings identical to build 139 | the span oracle `same` but the 707 + 20 named rows; `query run`'s 45 frozen answers byte-identical; 12 of 12 workloads equal | `classify.py`, `command_test`, `short-check.sh` (section 5) | Integrator |
 | S6 | G1 instructions, this crate | +0.2% or less against build 139 where at least 1% of build 139's total, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_plan` | Integrator |
 | S7 | G1 program total | +0.2% or less on the same five (gate-nocopy.md:13, :77-78) | the same run, `TOTAL` | Integrator |
 | S8 | G3 allocator calls | no workload more than build 139 +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator |
-| S9 | G2 peak, dagster (row 7) | heap high water, one worker, window-nine: <= nf139 419.3 MiB x (1 + 0.00%) (gate-outcome.md:173) | window-nine | Integrator |
-| S10 | G2 peak, fastapi (row 7) | <= nf139 240.0 MiB x (1 + 0.00%) (gate-outcome.md:194) | window-nine | Integrator |
+| S9 | G2 peak, dagster (row 7) | heap high water, one worker, window-nine: <= nf139 419.3 MiB x (1 + 0.00%) (gate-outcome.md section 8.4, dagster peak) | window-nine | Integrator |
+| S10 | G2 peak, fastapi (row 7) | <= nf139 240.0 MiB x (1 + 0.00%) (gate-outcome.md section 8.4, fastapi peak) | window-nine | Integrator |
 | S11 | G4 holds | 0 test-only symbols in tm, vec, vec_ts, vec_rust (gate-nocopy.md:16) | `nm` | Integrator (gate .27) |
-| S12 | start-up cells, first language | zero-file start-up, window-nine: dagster <= 299.1 ms x (1 + 2.21%); Django <= 298.0 x (1 + 2.69%); pandas <= 297.8 x (1 + 3.07%); fastapi <= 298.5 x (1 + 6.51%) (gate-outcome.md:176, :183, :190, :197), with typing on the lint path (design decision D) | window-nine | Integrator |
-| S13 | start-up cells, second and third languages | hono <= 27.4 x (1 + 3.20%), vite <= 27.4 x (1 + 1.43%); ripgrep <= 21.7 x (1 + 1.65%), clap <= 21.7 x (1 + 1.26%) (gate-outcome.md:204, :211, :218, :225) | window-nine | Integrator |
-| S14 | one-worker CPU cells | dagster <= 18.167 CPU-s x (1 + 0.75%); Django <= 8.195 x (1 + 1.30%); pandas <= 10.260 x (1 + 1.85%); fastapi <= 1.990 x (1 + 1.67%) (gate-outcome.md:171, :178, :185, :192, :442) | window-nine | Integrator |
+| S12 | start-up cells, first language | zero-file start-up, window-nine: dagster <= 299.1 ms x (1 + 2.21%); Django <= 298.0 x (1 + 2.69%); pandas <= 297.8 x (1 + 3.07%); fastapi <= 298.5 x (1 + 6.51%) (gate-outcome.md section 8.4, each workload's start-up row) | window-nine | Integrator |
+| S13 | start-up cells, second and third languages | hono <= 27.4 x (1 + 3.20%), vite <= 27.4 x (1 + 1.43%); ripgrep <= 21.7 x (1 + 1.65%), clap <= 21.7 x (1 + 1.26%) (gate-outcome.md section 8.4, each workload's start-up row) | window-nine | Integrator |
+| S14 | one-worker CPU cells | dagster <= 18.167 CPU-s x (1 + 0.75%); Django <= 8.195 x (1 + 1.30%); pandas <= 10.260 x (1 + 1.85%); fastapi <= 1.990 x (1 + 1.67%) (gate-outcome.md section 8.4, each workload's total CPU row) | window-nine | Integrator |
 | S15 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, NF from nf139 (never "+0.5%"); an expected improvement that does not show is OWED (gate-outcome.md:41-53) | `gate-window.py`, `gate-compare.py` | Integrator (join and gate) |
 | S16 | per-step landing gate | n/a: this crate has no per-step point | n/a | n/a |
 | S17 | expected improvements | none in this build: rows 1 and 8 (M9), the one-admission cells (M48) and the 64 ms producer re-lowering (M11) are held at build 139 (gate-outcome.md:440-447, :477); gate-outcome.md's estimate still counts the 64 ms (the contract review "Needs other crates") | n/a | Integrator |
@@ -101,8 +113,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 
 1. CREATE THE CRATE
 
-   `Cargo.toml` (moves.tsv row 1): `[dependencies]` ryo_table, ryo_symbols, ryo_relations, ryo_operators, ryo_ryoql,
-   ryo_measure (packages idiomatic-sh-ryo-{table,symbols,relations,operators,ryoql,measure}), rustc-hash, hashbrown,
+   `Cargo.toml` (moves.tsv row 1): `[dependencies]` ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators,
+   ryo_ryoql, ryo_measure (packages idiomatic-sh-ryo-{table,tree,symbols,relations,operators,ryoql,measure}), rustc-hash,
+   hashbrown,
    thiserror; `[dev-dependencies]` idiomatic-sh-ryo-measure with features ["fixtures"], divan =0.1.21; `[[bench]]`
    performance, path benches/performance.rs, harness = false; `[features]` fixtures = [] (test-only: src/fixtures.rs, a
    `Lower` answering a fixed `Plan`, for programs' tests). No other feature. The src tree (sheet 5t Files; every
@@ -110,7 +123,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 
    ```text
    idiomatic-sh-ryo-plan/
-   ├── Cargo.toml                          # the manifest: the six Ryo crates and three outside crates of item 1, the bench
+   ├── Cargo.toml                          # the manifest: the seven Ryo crates and three outside crates of item 1, the bench
    ├── benches/                            # benchmarks only; never built into the product
    │   └── performance.rs                  # divan: lower/*, passes/*, partition/* at N and 4N
    ├── tests/                              # integration tests that need the crate's public face only
@@ -150,7 +163,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
        ├── typing/                         # crate-private: each step's typed columns and the refusals that need them
        │   ├── interface.rs                # pub(crate) trait Typing { typed, contracted, emitted }
        │   ├── service.rs                  # TypingService<'c, O: OperatorCatalog>
-       │   ├── service_test.rs             # one judge row per refusal-table row
+       │   ├── service_test.rs             # one judge row per row of spec.md section 7's table
        │   ├── types.rs                    # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide, ArgumentFault, LocatedFault
        │   └── errors.rs                   # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
        ├── passes.rs                       # mod lines of the passes concept
@@ -161,39 +174,39 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
        ├── kind_check.rs                   # mod lines of the kind_check concept
        ├── kind_check/                     # crate-private: each rule's first unknown kind word
        │   ├── interface.rs                # pub(crate) trait KindCheck { unknown }
-       │   ├── service.rs                  # asks operators' Compare, once per word per load
+       │   ├── service.rs                  # binds each word through operators' Compare when asked, per rule
        │   ├── service_test.rs             # main's 20 kind rows restated
        │   └── types.rs                    # KindVerdict
        ├── partition.rs                    # mod lines of the partition concept
        ├── partition/                      # the injected cut
        │   ├── interface.rs                # pub trait Partition { cut }
-       │   ├── service.rs                  # PartitionService<I>: build 139's cut, per rule at load
+       │   ├── service.rs                  # PartitionService<I>: build 139's cut, per rule at load; origin, native_child
        │   ├── service_test.rs             # the cut contract with its planted bugs; main's cut rows
        │   ├── types.rs                    # RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice
        │   ├── partitioned_rule.rs         # mod lines of the partitioned_rule value
        │   └── partitioned_rule/           # one rule's cut as the seam answers it
-       │       ├── value.rs                # PartitionedRule (private fields)
+       │       ├── value.rs                # PartitionedRule (private fields), new(RuleCut, RuleSlice)
        │       └── value_test.rs           # its own tests
    ```
 
    No nu-hex folder; no `dyn`; every interface without default bodies.
 
-2. MOVE THE CODE (moves.tsv, 147 rows)
+2. MOVE THE CODE (moves.tsv, 149 rows)
 
-   Counts: 90 rewritten (21 of them new, source `-`), 4 signature, 9 path-only, 3 restored-main, 41 left behind = 147.
+   Counts: 92 rewritten (21 of them new, source `-`), 4 signature, 9 path-only, 3 restored-main, 41 left behind = 149.
 
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, module files, fixtures.rs | 4 | new | 4 new | dependencies as item 1; lib.rs concept mod lines (lower, passes, partition public; expansion, typing, kind_check crate-private but for named values) |
-   | lower/ | 29 | L/service.rs; L/types.rs 1-136, 162-200; L/errors.rs; Q/inbound/use_cases/typecheck/{keeper.rs; use_case.rs 134-174; errors.rs 60-72}; V/finish_plans/types.rs 22-144; V/runs/types.rs 38-42; sdk lint types.rs 21, schemas.rs 17, 29-38; X/lower.rs 76-88, 90-115, 207-249; X/check_session/refusal.rs 42; X/check_session/shared.rs 42-63; V/plan_parts/service.rs and its two tests; 8 new (interface, constants, errors, service_test, service_test from typecheck's use_case_test, rule_id/value_test, step_nodes/value, step_nodes/value_test) | 18 rewritten, 3 signature, 8 new | `lowered`, `mark_through`, `passed` fold into `Lower::lower`; `keeper` and typecheck's plan half become `judge` (no second parse); FinishPlan -> `Plan { relations, rules, unplanned }`, each `PlannedRule` (+ steps: Vec<OperatorCall>, + cut, + slice); PlanLoweringError (8 cases) carried in `PlanError::Unplanned`; RuleId moves here (private field, `TryFrom<WrittenText>`), the SDK's copy folds in; `SharedPlanData`/`intern` inside lower; `query_parts` (a rule with observations lowered alone with its producers, M11); `finish_plan` (a pack of one keeps its whole plan; missing emit -> `PlanError::MissingEmit`); `ReaderPlan::append` becomes `logical`, Bound.slots -> `StepNodes`; UnknownKind text "kind `{word}` names no kind of {languages}" kept |
-   | expansion/ | 19 | L/{expansion, context, filters, given, numbering, operators, readers}/*, L/shared.rs, L/fixtures.rs, L/operators/vocabulary_test.rs; Q/domain/assembling/service.rs 140-280 and constants.rs; V/finish_plans/service.rs 95-110; new interface | 13 rewritten, 1 signature, 4 path-only, 1 new | the lowering; a SourceFrame pushed per fragment instance as ryoql's linker does; argument reading (given, operators, filters) stays here with its faults (design decision C); `operator_step` writes the typed `ryo_operators::OperatorCall`; hash-consed steps (numbering, SharedSteps); `inlined` (assembling's fragment checks); the fixtures' prototype passes cited by neutral names (checks/leaks.py) |
-   | typing/ (and expansion/service.rs for the refusal sites) | 20 | Q/domain/lowering/errors.rs 8-243 (-> errors.rs), 244-278 (-> types.rs); Q/inbound/use_cases/typecheck/service.rs 32-88; Q/domain/planning/service.rs 76-265; Q/domain/comparing/constants.rs; the refusal sites of rendering 40-166, spanning 43-145, substituting 52-269, refusing 86-123, comparing 148-364, calling 61-435, reshaping 171-341, traversing 43-302, resolving 32-369, joining 150-344, combining 34-139, iterating 59-104 (-> typing/service.rs and expansion/service.rs); 3 new (interface, service, service_test) | 17 rewritten, 3 new | LoweringError's 26 kept texts verbatim -> one `TypingError`; ArgumentFault's 25 reasons a payload; `unresolved` -> `impl From<LocatedFault> for ryo_ryoql::CheckError`; `scope_of` -> `StepLocality { PerFile, AfterFiles }`; `article`; StepColumns typed once per numbered step; T rows decided in typing, argument rows in expansion |
+   | lower/ | 29 | L/service.rs; L/types.rs 1-136, 162-200; L/errors.rs; Q/inbound/use_cases/typecheck/{keeper.rs; use_case.rs 134-174; errors.rs 60-72}; V/finish_plans/types.rs 22-144; V/runs/types.rs 38-42; sdk lint types.rs 21, schemas.rs 17, 29-38; X/lower.rs 76-88, 90-115, 207-249; X/check_session/refusal.rs 42; X/check_session/shared.rs 42-63; V/plan_parts/service.rs and its two tests; 8 new (interface, constants, errors, service_test, service_test from typecheck's use_case_test, rule_id/value_test, step_nodes/value, step_nodes/value_test) | 18 rewritten, 3 signature, 8 new | `lowered`, `mark_through`, `passed` fold into `Lower::lower`; `keeper` and typecheck's plan half become `judge` (no second parse); FinishPlan -> `Plan { relations, rules, unplanned }`, each `PlannedRule` (+ steps: Vec<OperatorCall>, + cut, + slice); PlanLoweringError (8 cases) carried in `PlanError::Unplanned`; RuleId moves here (private field, `TryFrom<WrittenText>`), the SDK's copy folds in; `SharedPlanData`/`intern` inside lower; `query_parts` (a rule with observations lowered alone with its producers, M11); `finish_plan` (a pack of one keeps its whole plan; missing emit -> `PlanError::MissingEmit`; an observing rule's pack refusal -> `PlanError::UnplannedPack`, lower.rs:100, :211-216); `ReaderPlan::append` becomes `logical`, keyed by the step alone, each given base by its `WorkerRule.given` alias, Bound.slots -> `StepNodes`; FinishPlan's relation names -> `Plan.relations: Vec<PlanRelation>`; UnknownKind text "kind `{word}` names no kind of {languages}" kept |
+   | expansion/ | 19 | L/{expansion, context, filters, given, numbering, operators, readers}/*, L/shared.rs, L/fixtures.rs, L/operators/vocabulary_test.rs; Q/domain/assembling/service.rs 140-280 and constants.rs; V/finish_plans/service.rs 95-110; new interface | 13 rewritten, 1 signature, 4 path-only, 1 new | the lowering; a SourceFrame pushed per fragment instance as ryoql's linker does; argument reading (given, operators, filters) stays here with its faults (spec.md section 7, G rows); `operator_step` writes the typed `ryo_operators::OperatorCall`; hash-consed steps (numbering, SharedSteps); `inlined` (assembling's fragment checks); the fixtures' prototype passes cited by neutral names (checks/leaks.py) |
+   | typing/ (and expansion/service.rs for the refusal sites) | 20 | Q/domain/lowering/errors.rs 8-243 (-> errors.rs), 244-278 (-> types.rs); Q/inbound/use_cases/typecheck/service.rs 32-88; Q/domain/planning/service.rs 76-265; Q/domain/comparing/constants.rs; the refusal sites of rendering 40-166, spanning 43-145, substituting 52-269, refusing 86-123, comparing 148-364, calling 61-435, reshaping 171-341, traversing 43-302, resolving 32-369, joining 150-344, combining 34-139, iterating 59-104 (-> typing/service.rs and expansion/service.rs); 3 new (interface, service, service_test) | 17 rewritten, 3 new | LoweringError's 26 kept texts verbatim -> one `TypingError`; ArgumentFault's 25 reasons a payload; `unresolved` -> `impl From<LocatedFault> for ryo_ryoql::CheckError`; `scope_of` -> `StepLocality { PerFile, AfterFiles }`; `article`; StepColumns typed once per numbered step; T rows decided in typing, argument rows in expansion; run by `judge` only (spec.md section 10 row 9) |
    | passes/ | 11 | L/{axes, counts, semijoins, joins}/service.rs, joins/constants.rs, L/pushdown.rs; axes, counts, semijoins, joins service_test.rs; new interface | 6 rewritten, 4 path-only, 1 new | semijoins, counts, axes with pushdown, build 139's `mark_through`; pushdown writes into operators' `SelectArguments`; joins' constants become private consts of the service |
-   | kind_check/ | 6 | Q/domain/kind_check/service.rs 1-114, 115-136, 137-146; X/check_session/kinds.rs; f4ae3bd802 execution_domain kind_check/service_test.rs; new interface | 4 rewritten, 1 restored-main, 1 new | `asked` over each rule's steps; `names_kind` through operators' `Compare::bind/holds` handed in (no MatchingUseCaseImpl); `unknown_word`, `unknown_message` -> `KindVerdict`; kinds::unknown inside lower, once per word per load; main's 20 kind rows restated |
-   | partition/ | 15 | X/lower.rs 120-205; X/finish/partition.rs 1-35, 36-53, 54-525; X/finish/session/demand.rs 11-92, 93-139, 140-180, 181-190, 299-357, 358-407, 541-598 (the per-file reads 408-540 go to application/execute); X/check_session/replay/batch.rs 149-204; f4ae3bd802 query_language cutting and planning service_test.rs; new interface, service_test | 11 rewritten, 2 restored-main, 2 new | `query_batch`'s split (reach walk and renumbering, 175-204); with_file_slice -> `PlannedRule.slice`; Partition -> `Cut { steps, crossing (sorted by step), emit }`, `Crossing`; the node demand decided at load (`CrossingBound`, `NodeDemand`); the admission's three outcomes -> `RuleCut::{ProjectOnly, FileLocal, Split(Cut)}`; computed once per rule at load; main's 6 cut and 2 planning rows restated |
+   | kind_check/ | 6 | Q/domain/kind_check/service.rs 1-114, 115-136, 137-146; X/check_session/kinds.rs; f4ae3bd802 execution_domain kind_check/service_test.rs; new interface | 4 rewritten, 1 restored-main, 1 new | `asked` over each rule's steps; `names_kind` through operators' `Compare::bind/holds` handed in (no MatchingUseCaseImpl); `unknown_word`, `unknown_message` -> `KindVerdict`; kinds::unknown inside lower, each word bound when asked, per rule; main's 20 kind rows restated |
+   | partition/ | 17 | X/lower.rs 120-205; X/finish/partition.rs 1-35, 36-53, 54-525; X/finish/session/demand.rs 11-92, 93-139, 140-180, 181-190, 191-298 (`origin`), 299-357, 358-407, 485-495 (`native_child`), 541-598 (the per-file reads 408-540 go to application/execute); X/check_session/replay/batch.rs 149-204; f4ae3bd802 query_language cutting and planning service_test.rs; new interface, service_test | 13 rewritten, 2 restored-main, 2 new | `query_batch`'s split (reach walk and renumbering, 175-204); with_file_slice -> `PlannedRule.slice`; Partition -> `Cut { steps, crossing (sorted by step), emit }`, `Crossing`; the node demand decided at load (`CrossingBound`, `NodeDemand`); the admission's three outcomes -> `RuleCut::{ProjectOnly, FileLocal, Split(Cut)}`; computed once per rule at load; main's 6 cut and 2 planning rows restated |
    | outside the crate | 2 | crates/ryo/tastemaker/rules/fact-reads-through-lookup/** (path-only, stays as it is); row 108 (new) -> crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/bind/ (programs owns the binding code, M8: programs' builder moves it) | 1 path-only, 1 new | nothing for you to write in programs |
 
-   Rows: 4 + 29 + 19 + 20 + 11 + 6 + 15 + 2 = 106 moved, 41 rows left behind = 147.
+   Rows: 4 + 29 + 19 + 20 + 11 + 6 + 17 + 2 = 108 moved, 41 rows left behind = 149.
 
    | Left behind | Rows | Why |
    |---|---|---|
@@ -207,15 +220,15 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    are domain/operators'; finish_plans/types.rs 145-159 (UnplannedReason) is not carried; check_session/shared.rs 1-41,
    64-84 are execute's (the binding at open).
 
-3. MATCH THE INTERFACE (api.txt, 152 lines)
+3. MATCH THE INTERFACE (api.txt, 185 lines)
 
-   152 non-comment lines before `# NO LONGER PUBLIC`: 135 USE CASES, 0 PORTS, 17 FACTORIES (139 `pub` and 13 `impl`).
+   185 non-comment lines before `# NO LONGER PUBLIC`: 168 USE CASES, 0 PORTS, 17 FACTORIES (161 `pub` and 24 `impl`).
 
    | Group | Items |
    |---|---|
    | Use case | `Lower` (lower, logical, judge), `Send + Sync` |
-   | Injected seams (named for their dirs) | `Passes` (mark, over `&mut Steps`), `Partition` (cut, over `&Steps` and a `RuleOrdinal`); the values `Steps`, `PartitionedRule` (private fields) |
-   | Types | LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue, DeclaredShape, ObservationProducer, RuleRole, RuleId, RuleIdSchemaError, Plan, PlannedRule, UnplannedRule, RuleEmit, PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanError, PlanLoweringError, StepNodes; the cut: RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice |
+   | Injected seams (named for their dirs) | `Passes` (mark, over `&mut Steps`), `Partition` (cut, over `&Steps` and a `RuleOrdinal`); the values `Steps` (private fields: every fact the cut reads, spec.md 5.2), `PartitionedRule` (private fields, `new(RuleCut, RuleSlice)`) |
+   | Types | LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue, DeclaredShape, ObservationProducer, RuleRole, RuleId, RuleIdSchemaError, Plan, PlanRelation, RelationSource, WorkerRule, GivenBase, BaseAlias, PlannedRule, UnplannedRule, UnplannedPack, UnplannedLine, PackAlias, RuleEmit, PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanError (Clone, Debug, Display), PlanLoweringError, StepNodes; the cut: RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice |
    | Points | `PlanPoint` (12 variants, lower/types.rs) and `impl From<PlanPoint> for ryo_measure::instruments::types::PointName` |
    | Ports | none |
    | Factories (not a contract) | `LowerService<E>` + `new(E::Compare, E::Catalog, E::Operators, E::Passes, E::Partition, E::Instruments)`, `LowerEnv` with its six members; `PassesService<I>` + `new(I)`; `PartitionService<I>` + `new(I)` |
@@ -223,17 +236,21 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 
    How the service runs (build 139's mechanism, moved):
 
-   1. `Lower::lower`, for each pack of the request alone: expansion, typing, passes (with `Observed` rules' emits left
-      out of the marks, as the retain at lower.rs:218); then it splits each emitting rule's plan (a pack of several
-      emitting rules: the steps its emit reaches, renumbered from 0 in step order through SharedSteps,
-      lower.rs:175-204; a pack of one: the whole plan, lower.rs:207-249); then the kind check and the partition per rule
-      over its own steps. Literals are interned across the packs through one SharedPlanData.
-   2. `Lower::logical(plan, rules, then)` appends each given rule's steps, in order, into one SharedSteps keyed by
-      (step, scope), keeps each rule's slots as StepNodes, and writes the LogicalProgram from the merged steps.
-   3. Typing is the design's: StepColumns once per numbered step; TypingError one enum (texts verbatim); ArgumentFault a
-      payload in typing/types.rs; LocatedFault local, for the orphan rule. Argument reading (given, operators, filters)
-      stays in expansion with its faults (design decision C). The cut matches the typed OperatorCall variants it needs:
-      select, axis, antijoin, the joins (decision 6).
+   1. `Lower::lower`, for each pack of the request alone: expansion, passes (with `Observed` rules' emits left out of
+      the marks, as the retain at lower.rs:218); then it splits each emitting rule's plan (in a pack of several
+      emitting rules, the steps its emit reaches, renumbered from 0 in step order through SharedSteps,
+      lower.rs:175-204; in a pack of one, the whole plan, lower.rs:207-249); then the kind check and the partition
+      per rule over its own steps, the cut reading the facts `Steps` carries (spec.md 5.2). No typed check runs
+      (spec.md section 10 row 9). Literals are interned across the packs through one SharedPlanData. Each relation
+      input is a `PlanRelation`.
+   2. `Lower::logical(plan, rules, then)` appends each `WorkerRule`'s steps, in order, into one SharedSteps keyed by
+      the step alone, each given base keyed by its alias first (shared.rs:46-52); declares every non-node input from
+      `Plan.relations` (tree inputs through `Catalog::tree_reading`); keeps each rule's slots as StepNodes; and writes
+      the LogicalProgram from the merged steps (spec.md 5.1).
+   3. `Lower::judge` runs typing on the one lowering: StepColumns once per numbered step; TypingError one enum (texts
+      verbatim, spec.md section 7); ArgumentFault a payload in typing/types.rs; LocatedFault local, for the orphan
+      rule; the order of spec.md section 7. Argument reading (given, operators, filters) stays in expansion with its
+      faults. The cut matches the typed OperatorCall variants it needs: select, axis, antijoin, the joins (decision 6).
 
 4. WIRE ITS DEPENDENCIES
 
@@ -261,9 +278,9 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    lower/constants.rs. Swappable parts instead: the passes and the cut. Measuring: 12 points through the injected
    adapter, none inside a per-element loop; default compositions pass `ryo_measure::InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 98 rows)
+5. WRITE THE TESTS (tests.tsv, 101 rows)
 
-   Row numbers count the data rows of tests.tsv from 1, after the column header. 4 carried, 37 restated, 57 new = 98.
+   Row numbers count the data rows of tests.tsv from 1, after the column header. 4 carried, 37 restated, 60 new = 101.
 
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
@@ -273,12 +290,12 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | Kind check | main's 20 kind rows against `Plan.unplanned` and `judge` (7) | restated |
    | The cut, main's rows | 6 cut rows (8), 2 planning rows (9); `cutting::*` 3 (82-84); `rewrites::*` 7 (85-91) | restated |
    | The older lowering's refusal rows, against judge | the 19 case files: assembling, calling, combining, comparing, idioms, iterating, joining, planning, refusing, refusing/file_key_test, refusing/vertices_test, rendering, reshaping, resolving, rewriting, selecting, spanning, substituting, traversing (10-28); old-Operation rows dropped | restated |
-   | One judge row per refusal-table row | `judge_refusal_row_01_SemanticArgument` .. `judge_refusal_row_33_BadArgument` (29-61; rows 14, 22, 23 not refused under design A; 19, 20, 26 decided by ryoql's front) | new |
-   | judge's shape | `judge_order` (62), `judge_headings` (63), `shared_step_typed_once` (64), `lower_and_judge_refuse_alike` (79) | new |
+   | One judge row per row of spec.md section 7's refusal table | `judge_refusal_row_01_SemanticArgument` .. `judge_refusal_row_33_BadArgument` (29-61; rows 14, 22, 23 not refused, decision 7; 19, 20, 26 decided by ryoql's front); `type_mismatch_is_refused` (99) | new |
+   | judge's shape | `judge_order` (62), `judge_headings` (63), `shared_step_typed_once` (64), `lower_and_judge_refuse_alike` (79), `judge_with_observations` (101) | new |
    | Old answers byte-identical | validate_contract rows moved to plan, 18 (65); the 45 frozen `query run` answers (66); oracle regenerated (67) | new |
-   | The cut | `rule_cut_three_cases` (68), `cut_contract` with its planted bugs (69), `two_cuts_two_nodes` (70) | new |
-   | One lowering per pack, split per rule (M9) | `split_per_query` (71), `literal_interning` (72), `observed_role_marks` (73), `lower_once_per_pack` (74), `step_numbers_map_to_nodes` (80) | new |
-   | The per-worker merge | `logical_merges_equal_steps` (92), `step_nodes_answer_slots` (94) | new |
+   | The cut | `rule_cut_three_cases` (68), `cut_contract` with its planted bugs (69) | new |
+   | One lowering per pack, split per rule (M9) | `split_per_query` (71), `literal_interning` (72), `observed_role_marks` (73), `lower_once_per_pack` (74), `step_numbers_map_to_nodes` (80), `observing_pack_refusal` (100) | new |
+   | The per-worker merge | `logical_merges_equal_steps` (92), `step_nodes_answer_slots` (94), `given_bases_merge_by_alias` (70) | new |
    | Driven through fakes | `lower_through_fakes` (93, all six collaborators), `passes_that_mark_nothing_keep_findings` (97), `fixture_partition_is_carried` (98) | new |
    | End to end and listing | every shipped rule still loads, twelve workloads (75); the listing names no storage (81) | new |
    | Measuring | `plan_enters_every_point` (95, tests/points.rs), `lower_enters_its_points` (96) | new |
@@ -288,7 +305,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 
 6. PROFILE
    MAY IMPORT: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
-      (RecordingInstruments, CountingAllocator)
+      (RecordingInstruments)
    TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`: each
       `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
       the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
@@ -321,7 +338,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | 7: file-local rules leave the cross-file phase (dagster 26.127 -> 22.124 CPU-s, 1,245.4 -> 477.0 MiB) | partition/ | `PlannedRule.cut`: `RuleCut::FileLocal`, `ProjectOnly`, `Split(Cut)`; `Crossing.columns`, `keys` |
    | 8: each pack lowered once, each rule its renumbered subset (888 -> 586 M instructions) | lower/service.rs, partition/service.rs | `lower(LowerRequest { packs, .. })` once per load; `PlannedRule.steps` |
    | 16: pushdown always runs (23.887 -> 23.267) | passes/service.rs (Axes stage) | `Passes::mark`; operators' `SelectArguments` |
-   | 20: the per-worker merge through SharedSteps (64.064 -> 52.952 CPU-s) | lower/service.rs `logical` | `Lower::logical(plan, rules, then)`, `StepNodes` |
+   | 20: the per-worker merge through SharedSteps, keyed by the step alone (64.064 -> 52.952 CPU-s) | lower/service.rs `logical` | `Lower::logical(plan, rules, then)`, `WorkerRule.given`, `StepNodes` |
    | 23: closed capture by subject (project 29.306 -> 3.565) | partition/types.rs | `Crossing.subject: ryo_operators::SubjectScope` |
    | 35: node identity of the merged program (django 11.60 -> 9.10) | lower/step_nodes | `StepNodes`, shared `StepSummary` per node |
    | 40: in process, no encoded pack (8.0 -> 0.093 CPU-s) | lower/ | no encoded or precompiled pack in any signature |
@@ -335,7 +352,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
    | M9 | each pack lowered alone, split per rule; the merge only in `logical`, per worker at open |
    | M11 | an observing rule lowered alone with its producers' text, as today: the 64 ms producer re-lowering stays |
    | M48 | two admissions, as build 139: not this crate's code; the cells it affects are held at build 139 |
-   | design decision D | typing runs on the lint path; a start-up failure is fixed in typing's per-step cost, never with a judge-only path |
+   | owner D3 (spec.md section 10 row 9) | a lint load only lowers; the typed checks run in `judge`, which lint asks only for a rule lowering refused, as build 139 |
 
    | Criterion | Command | Workload | Who |
    |---|---|---|---|
@@ -380,12 +397,12 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|
-| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:26, :165, :168, :189 | Builder |
-| A2 | one trait per concept, methods each with contract cases | `Lower` (lower, logical, judge); `Passes`, `Partition` named for their dirs (api.txt:144-147) | Builder |
-| A3 | each port declared by the crate that uses it | no port (api.txt:165-166) | Builder |
-| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt:148-149) so the seams can be implemented outside; the test-local Passes and Partition build | Builder |
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:29, :201, :204, :225 | Builder |
+| A2 | one trait per concept, methods each with contract cases | `Lower` (lower, logical, judge); `Passes`, `Partition` named for their dirs (api.txt:179-182) | Builder |
+| A3 | each port declared by the crate that uses it | no port (api.txt:201-202) | Builder |
+| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt:183-185); one written outside leaves the steps as they are or answers a fixed cut through `PartitionedRule::new` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
-| A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:171, :183, :186) | Builder |
+| A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:207, :219, :222) | Builder |
 | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_plan` prints nothing | Builder |
 | B1 | no public Option | `python3 C/checks/check-plain.py C` | Builder |
 | B2 | no bare primitives | the same script | Builder |
@@ -394,8 +411,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | B5 | no layout word in a signature | `CrossingBound`, `ContextEntry` (no rows); `Crossing.columns` a column set | Builder |
 | C1 | long-lived deps injected once through `new` | item 4: the passes, the cut and the adapter through `new` | Builder |
 | C2 | no store in a method | `python3 C/checks/check-di.py C` | Builder |
-| C3 | methods take only what they act on | `lower(LowerRequest)`, `logical(&Plan, &[RuleOrdinal], then)`, `judge(&CheckedQuery, &KindVocabularies)` | Builder |
-| C4 | injected types generic; one env trait | `LowerEnv` (form B, six members, api.txt:173-181); PassesService<I>, PartitionService<I> form A | Builder |
+| C3 | methods take only what they act on | `lower(LowerRequest)`, `logical(&Plan, &[WorkerRule], then)`, `judge(&CheckedQuery, &KindVocabularies)` | Builder |
+| C4 | injected types generic; one env trait | `LowerEnv` (form B, six members, api.txt:209-217); PassesService<I>, PartitionService<I> form A | Builder |
 | C5 | no `dyn` on a domain trait | `git grep -n 'dyn ' -- src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | services named only by the edges' compositions | Builder |
 | C7 | fixtures implement each interface; a test drives the crate through fakes | `lower_through_fakes`, `passes_that_mark_nothing_keep_findings`, `fixture_partition_is_carried` | Builder |
@@ -417,8 +434,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | H1 | Owns is one thing | one value, the plan (sheet section 1) | Builder |
 | H2 | each lever changeable inside the crate | L4, L5, L16, L29(b), L36 ONE-CRATE (levers.md:49-50, 61, 74, 81); L16 and L36 through the seams | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
-| I2 | moves.tsv covers every file | `coverage.py`; 147 rows accounted for in item 2 | Builder |
-| I3 | tests.tsv carries every old test or says why | item 5 (98 rows); main's optimizer tests recorded as not carried (decision 5) | Builder |
+| I2 | moves.tsv covers every file | `coverage.py`; 149 rows accounted for in item 2 | Builder |
+| I3 | tests.tsv carries every old test or says why | item 5 (101 rows); main's optimizer tests recorded as not carried (decision 5) | Builder |
 | I4 | every DONE WHEN command runs as written | section 5: values, not prose; result after each | Builder |
 | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
@@ -484,8 +501,8 @@ Decisions in force (spec.md section 10; DECISIONS.md 7.1 to 7.8):
 | N46 | tool: heap | heap row per point | Integrator |
 | N47 | tool: hardware | hardware row or `unsupported` | Integrator |
 | N48 | run counters only through the adapter | n/a: reads no run counter | n/a |
-| N49 | every service `new` takes the adapter, generic | api.txt:171, :181, :183, :186; `profiling.py static domain/plan` | Builder |
-| N50 | `PlanPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:150-163; `git grep -n 'PointName(' -- src` only in lower/types.rs | Builder |
+| N49 | every service `new` takes the adapter, generic | api.txt:207, :217, :219, :222; `profiling.py static domain/plan` | Builder |
+| N50 | `PlanPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:186-199; `git grep -n 'PointName(' -- src` only in lower/types.rs | Builder |
 | N51 | no point in a per-element loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
 | N52 | swappable parts injected | `Passes`, `Partition` through `LowerEnv` (spec.md section 9 rows 6, 10) | Builder |
 | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |
@@ -522,10 +539,10 @@ These need real dependencies, the tree-built tm or images (BUILD.md section 3 st
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | I1 | every tests.tsv row of this crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-plan --features fixtures` | the rows whose destination is in this crate pass, by name; none ignored |
-| I2 | the crate imports exactly its six Ryo crates | see I2 below | prints exactly measure, operators, plan, relations, ryoql, symbols, table |
+| I2 | the crate imports exactly its seven Ryo crates | see I2 below | prints exactly measure, operators, plan, relations, ryoql, symbols, table, tree |
 | I3 | build 139's lowering, cut, merge and kind refusal live only in this crate | see I3 below | prints nothing outside crates/ryo/crates/domain/idiomatic-sh-ryo-plan |
 | I4 | `query run`'s 45 frozen answers are unchanged | `cargo test -p idiomatic-sh-ryo resources::query::run::command_test` | passes every case, the 45 answers byte-identical, no case ignored |
-| I5 | the validate oracle answers as build 139 but for the named classes | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate decision 2 (spec.md section 3); the harness file is removed |
+| I5 | the validate oracle answers as build 139 but for the named classes | see I5 below | prints `same` for every row but at most 707 `(a) computed -> keeper/other refusal` (decision A's 694 mutant + 13 plan rows) and the 20 `unplanned query` rows of validate's decision 2 (spec.md section 7, answers that change); the harness file is removed |
 | I6 | Tastemaker passes on the item 8 entries | `tm check crates/ryo` | no new violation |
 | I7 | instructions within +0.2% of build 139 (gate G1) | see I7 below | no BREACH line: CRATE ryo_plan (where at least 1% of build 139's total) and TOTAL within +0.2% (after `price-line-run.py` wrote the tag) |
 | I8 | allocator calls within +0.5% of build 139 (gate G3) | see I8 below | MALLOC no more than +0.5% on each and no BREACH line |
@@ -582,7 +599,7 @@ done
 | Rule |
 |---|
 | add a public item that is not in api.txt; remove no contract |
-| keep a second lowering or a judge-only path |
+| keep a second lowering, or run a typed check on a lint load (spec.md section 10 row 9) |
 | share steps across packs in `lower`, or merge split plans anywhere but `logical` (M9) |
 | build a PassesService or PartitionService inside LowerService |
 | compute the cut from a run (`exec.schema`) instead of `OperatorCatalog::shape`; add a per-call read to operators for the cut |

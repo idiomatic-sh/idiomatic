@@ -313,8 +313,8 @@ pub fn kit() -> Kit {
 }
 pub type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 pub type Cmp = ryo_operators::compare::service::CompareService<Kit>;
-pub type Kn = ryo_operators::kernels::service::KernelsService<Kit>;
-pub type Prep = ryo_operators::prepare::service::PrepareService<Kn, Cmp, Kit>;
+pub type Kn = ryo_operators::kernels::service::KernelsService<Cmp, Kit>;
+pub type Prep = ryo_operators::prepare::service::PrepareService<Kit>;
 pub type RunS = ryo_operators::run::service::RunService<Kn, ryo_operators::stops::service::StopsService<Kit>, Kit>;
 pub struct SynEnv;
 impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = Ops; type Instruments = Kit; }
@@ -424,7 +424,7 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
     let port: Arc<dyn ryo_language::LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages, kit()));
     let stores = Stores::new(Pool::new(), kit());
     let load = Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(Ops::new(kit()), kit()), kit()), lower_service(), kit());
-    let bind = Bd::new(lower_service(), Prep::new(Kn::new(kit()), Cmp::new(kit()), kit()), kit());
+    let bind = Bd::new(lower_service(), Prep::new(kit()), kit());
     let refusal = EdgeRefusal { validate: compose_validate(Arc::clone(&port)) };
     ryo_lint::inbound::use_cases::lint::use_case::LintPorts {
         languages: Arc::clone(&port),
@@ -433,11 +433,11 @@ pub fn compose_ports(languages: ryo_language::Languages, scheduler: Arc<dyn ryo_
         population: Arc::new(ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(Arc::clone(&port),
                 stores.clone(), kit())),
         scan: Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit()), kit()),
-                      RunS::new(Kn::new(kit()), ryo_operators::stops::service::StopsService::new(kit()), kit()),
+                      RunS::new(Kn::new(Cmp::new(kit()), kit()), ryo_operators::stops::service::StopsService::new(kit()), kit()),
                       stores.clone(), bind, Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
                       ryo_tree::LocateService::new(kit()), kit()),
         receive: Rv::new(kit()),
-        cross_file: Cf::new(port, stores, RunS::new(Kn::new(kit()), ryo_operators::stops::service::StopsService::new(kit()), kit()), ryo_tree::LocateService::new(kit()), ryo_cross_file::domain::spread::service::SpreadService::new(Arc::clone(&scheduler), kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit()),
+        cross_file: Cf::new(port, stores, RunS::new(Kn::new(Cmp::new(kit()), kit()), ryo_operators::stops::service::StopsService::new(kit()), kit()), ryo_tree::LocateService::new(kit()), ryo_cross_file::domain::spread::service::SpreadService::new(Arc::clone(&scheduler), kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit()),
         disk_corpus: Box::new(|root: &ryo_language::RootPath, given: Vec<ryo_corpus::CorpusFile>| -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> {
             // FIXES 29 Nov (pick 5's fix applied to corpus): the corpus's own port, boxed; no lint wrapper
             Box::new(ryo_corpus::outbound::corpus::factory::ignore(
@@ -863,8 +863,8 @@ pub fn x_scan_body(stores: &Stores, programs: &ryo_programs::Programs, connectio
     use ryo_table::TableWrite as _;
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let prepare = Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit());
-    let run = RunS::new(Kn::new(kit()), ryo_operators::stops::service::StopsService::new(kit()), kit());
-    let bind = Bd::new(lower_service(), Prep::new(Kn::new(kit()), Cmp::new(kit()), kit()), kit());
+    let run = RunS::new(Kn::new(Cmp::new(kit()), kit()), ryo_operators::stops::service::StopsService::new(kit()), kit());
+    let bind = Bd::new(lower_service(), Prep::new(kit()), kit());
     let mut buffers: ryo_operators::FileBuffers<Store> = ryo_operators::FileBuffers::open(stores, ryo_table::WorkerShare(ryo_table::Count(1)));
     let mut words = ryo_symbols::Dictionary::seeded(programs.symbols());
     let bound = bind.bind(programs, ryo_programs::BindRequest { language: ryo_programs::BindLanguage::Claimed(linked), rules }, &mut words);

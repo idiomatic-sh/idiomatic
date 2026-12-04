@@ -171,10 +171,17 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       STUB_LOCK=<scratch>/Cargo.lock python3 $C/checks/stub-workspace.py $C <out>   # 32 packages
       ```
 
+      A crate folder may hold `fit.rs`, the crate's compile probes: plain Rust that uses the listed interface the way
+      the moved code must (a borrow, a lifetime, a bound, a method it calls). It may name the crate, the crates on its
+      sheet's `IMPORTS:` line, `std` and the stub's external crates, nothing else; the languages folder's one `fit.rs`
+      names its language through the alias `lang`. The generator writes it as the stub package's `tests/fit.rs`, so
+      `cargo check -p <package> --all-targets` compiles it, and an edit to any listing that breaks it fails. A reviewer
+      reads `fit.rs` as evidence: a finding a compiler can prove is proven there.
+
    4. The builder's crate is its own workspace root (an empty `[workspace]` table), with each Ryo dependency as an
       absolute path into `<out>`, outside crates at build 139's versions, and build 139's lock beside it, resolved
-      offline. Stubs
-      have no `fixtures` feature, so that feature stays off stub dev-dependencies. Bead .26 rewrites the manifest when
+      offline. The stubs carry the `fixtures` feature (checks/stub-workspace.py:39-41); a dev-dependency on
+      idiomatic-sh-ryo-measure always names `features = ["fixtures"]`. Bead .26 rewrites the manifest when
       the crate joins.
    5. Lint settings travel with the builder (section "Compiler, lints and checks" below).
    6. Builders launch in dependency order, five at a time; the next starts when one finishes. A crate launches once the
@@ -297,7 +304,7 @@ The build is proved by the benchmarks we wrote, not by inspection (full list: th
 | 12-workload findings (`short-check.sh`) | the whole engine gives build 139's findings | integrator after each layer, gate |
 | Bar-table windows (`window-nine.sh`: quiet-nine, startup-nine, window-warm, keeper-live) | CPU, wall, peak, start-up, warm and one edit against build 139 | gate |
 | Instruction counts by crate (`price-line-run.py`, Callgrind) | which crate a lost gain is in | integrator, gate |
-| Allocation tests (`CountingAllocator`, N and 4N) | no per-row or per-cell allocation crept in | builder, integrator |
+| Allocation tests (`dhat`, N and 4N) | no per-row or per-cell allocation crept in | builder, integrator |
 | Tastemaker replay image (`tm --tm-batch`) | the Tastemaker workload through the new SDK | gate |
 | Retention bench (`edit_matrix.py`) | one-edit reruns | gate |
 

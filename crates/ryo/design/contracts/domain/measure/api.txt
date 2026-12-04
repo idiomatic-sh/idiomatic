@@ -2,17 +2,18 @@
 #
 # The public interface of domain/measure (folder crates/ryo/crates/domain/idiomatic-sh-ryo-measure). One public item per
 # line, grouped by role. src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::InstrumentsOff`, ..).
-# The crate holds only the trait `Instruments` (`enter`, `leave`, `outcome`), its four newtypes (`PointName`, `RowsIn`,
-# `RowsOut`, `OutcomeName`), `Unmeasured` (the Off start), `InstrumentsOff` (zero-sized, every method an empty `#[inline]` fn:
-# the default every composition passes), the counting allocator, and under `fixtures` the test double `RecordingInstruments`
-# and the contract cases. It imports nothing (Tastemaker `measure-is-pure`). Every real tool is an adapter of `Instruments`
-# in `ryo_profile` (outbound/profile): what is measured is the adapter an edge passes to `new`.
-# Concepts: instruments/ (interface.rs, service.rs, types.rs), allocations/ (types.rs, counting_allocator/value.rs),
-# fixtures/ (feature "fixtures": recording_instruments/, contract.rs).
+# The crate holds only the trait `Instruments` (`enter`, `leave`, `outcome`; `'static`, so a caller may erase what it
+# builds over an adapter), its four newtypes (`PointName`, `RowsIn`, `RowsOut`, `OutcomeName`), `Unmeasured` (the Off
+# start), `InstrumentsOff` (zero-sized, every method an empty `#[inline]` fn: the default every composition passes), and
+# under `fixtures` the test double `RecordingInstruments` and the contract cases. It imports nothing (Tastemaker
+# `measure-is-pure`) and holds no allocator: allocation tests count with `dhat` as build 139. Every real tool is an adapter
+# of `Instruments` in `ryo_profile` (outbound/profile): what is measured is the adapter an edge passes to `new`.
+# Concepts: instruments/ (interface.rs, service.rs, types.rs; fixtures/ under the feature "fixtures":
+# recording_instruments/, tool_contract.rs).
 
 
 # USE CASES
-pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync
+pub trait ryo_measure::instruments::interface::Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static
 pub type ryo_measure::instruments::interface::Instruments::Start
 pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start
 pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
@@ -54,55 +55,35 @@ pub struct ryo_measure::instruments::service::InstrumentsOff  [derives: Clone, C
 pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self
 impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsOff
 pub type ryo_measure::instruments::service::InstrumentsOff::Start = ryo_measure::instruments::types::Unmeasured
-# the counting allocator (in the crate proper, std only)
-pub struct ryo_measure::allocations::counting_allocator::value::CountingAllocator<A> { .. }
-pub fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::counts(&self) -> ryo_measure::allocations::types::AllocationCounts
-unsafe impl<A: core::alloc::GlobalAlloc> core::alloc::GlobalAlloc for ryo_measure::allocations::counting_allocator::value::CountingAllocator<A>
-pub const fn ryo_measure::allocations::counting_allocator::value::CountingAllocator::new(A) -> Self where A: core::marker::Copy
-pub struct ryo_measure::allocations::types::AllocationCounts { pub calls: ryo_measure::allocations::types::AllocationCalls, pub bytes: ryo_measure::allocations::types::AllocationBytes }
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationCounts
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationCounts
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCounts
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCounts
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCounts
-pub struct ryo_measure::allocations::types::AllocationCalls(pub u64)
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationCalls
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationCalls
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationCalls
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationCalls
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationCalls
-pub struct ryo_measure::allocations::types::AllocationBytes(pub u64)
-impl core::clone::Clone for ryo_measure::allocations::types::AllocationBytes
-impl core::marker::Copy for ryo_measure::allocations::types::AllocationBytes
-impl core::fmt::Debug for ryo_measure::allocations::types::AllocationBytes
-impl core::cmp::PartialEq for ryo_measure::allocations::types::AllocationBytes
-impl core::cmp::Eq for ryo_measure::allocations::types::AllocationBytes
 # fixtures (feature "fixtures", test-only-features; never in a release image)
-pub struct ryo_measure::fixtures::recording_instruments::service::RecordingInstruments { .. }
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::events(&self) -> ryo_measure::fixtures::recording_instruments::types::RecordedEvents
-pub fn ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::fixtures::recording_instruments::types::EnterCount
-impl ryo_measure::instruments::interface::Instruments for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
-pub type ryo_measure::fixtures::recording_instruments::service::RecordingInstruments::Start = ryo_measure::instruments::types::PointName
-impl core::clone::Clone for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::service::RecordingInstruments
-pub struct ryo_measure::fixtures::recording_instruments::types::RecordedEvents(pub Vec<ryo_measure::fixtures::recording_instruments::types::RecordedEvent>)
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
-impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvents
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
-pub enum ryo_measure::fixtures::recording_instruments::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)
-impl core::fmt::Debug for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
-impl core::cmp::PartialEq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
-impl core::cmp::Eq for ryo_measure::fixtures::recording_instruments::types::RecordedEvent
-pub struct ryo_measure::fixtures::recording_instruments::types::EnterCount(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
-pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])
-pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)
+pub struct ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments { .. }
+pub fn ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self
+pub fn ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments::events(&self) -> ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents
+pub fn ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments::enters(&self, ryo_measure::instruments::types::PointName) -> ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments
+pub type ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments::Start = ryo_measure::instruments::types::PointName
+impl core::clone::Clone for ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments
+impl core::fmt::Debug for ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments
+impl core::default::Default for ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments
+pub struct ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents(pub Vec<ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent>)
+impl core::fmt::Debug for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents
+impl core::cmp::PartialEq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents
+impl core::cmp::Eq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents
+pub enum ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+pub enum ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent::Entered(ryo_measure::instruments::types::PointName)
+pub enum ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent::Left(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
+pub enum ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent::Answered(ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)
+impl core::clone::Clone for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+impl core::marker::Copy for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+impl core::fmt::Debug for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+impl core::cmp::PartialEq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+impl core::cmp::Eq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
+pub struct ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub fn ryo_measure::instruments::fixtures::tool_contract::reports_every_point(&ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])
+pub fn ryo_measure::instruments::fixtures::tool_contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)
 
 # NO LONGER PUBLIC
-# the per-tool kit design, not public (one trait and one Off replace it):
+# the per-tool kit design, not public (the crate is one trait and one Off):
 pub type ryo_measure::instruments::interface::Instruments::Clock: ryo_measure::clock::interface::Clock  -- removed
 pub type ryo_measure::instruments::interface::Instruments::Allocations: ryo_measure::allocations::interface::Allocations  -- removed
 pub type ryo_measure::instruments::interface::Instruments::Counts: ryo_measure::counts::interface::Counts  -- removed
@@ -293,7 +274,6 @@ impl core::clone::Clone for ryo_measure::fixtures::ticking_run_counters::service
 impl core::marker::Copy for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed
 impl core::fmt::Debug for ryo_measure::fixtures::ticking_run_counters::service::TickingRunCounters  -- removed
 pub type ryo_measure::fixtures::recording_counts::types::RecordingKit = ryo_measure::instruments::kit::value::Kit<ryo_measure::clock::service::ClockOff, ryo_measure::allocations::service::AllocationsOff, ryo_measure::fixtures::recording_counts::service::RecordingCounts, ryo_measure::trace::service::TraceOff, ryo_measure::instructions::service::InstructionsOff, ryo_measure::samples::service::SamplesOff, ryo_measure::heap::service::HeapOff, ryo_measure::hardware::service::HardwareOff, ryo_measure::run_counters::service::RunCountersOff>  -- removed
-pub fn ryo_measure::fixtures::contract::reports_every_point(&ryo_measure::fixtures::recording_counts::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])  -- removed
-pub fn ryo_measure::fixtures::contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)  -- removed
-# Nothing: a new crate. Also never public: design A's `Timed<Inner>`, `Spans`; the `Meter` port, `MeterPoint`,
-# `MeterRowsIn`, `MeterRowsOut` (now `PointName`, `RowsIn`, `RowsOut`); the eight-slot `Kit`; `ryo_scheduler::GateKit`.
+# Also never public: design A's `Timed<Inner>`, `Spans`; the `Meter` port, `MeterPoint`, `MeterRowsIn`, `MeterRowsOut`
+# (`PointName`, `RowsIn`, `RowsOut` in their place); the eight-slot `Kit`; `ryo_scheduler::GateKit`; a counting allocator
+# and its counts (allocation tests install `dhat::Alloc`, build 139's counter).

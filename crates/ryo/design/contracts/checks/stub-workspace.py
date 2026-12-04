@@ -39,7 +39,16 @@ RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and t
 FIXTURES 3 Dec (S5): a crate whose listing has items under a `fixtures` module gets `[features] fixtures = []`, its
 `pub mod fixtures;` lines carry `#[cfg(feature = "fixtures")]`, and a dependent turns the feature on only where its own
 generated code names `<lib>::fixtures` (the SDK's composition, the probe); `--all-features` compiles every fixture.
---target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs"""
+--target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs
+PROBES (bead ryo-fmx3.1.13.23.4.175.2): a crate folder's `fit.rs` (write_fit) is that crate's compile probes: plain
+Rust that uses the listed interface the way the moved code must. It is written as the stub package's integration test
+`tests/fit.rs`, so it sees the crate only through its public interface and may name only the crate, its `IMPORTS:`
+crates, `std` and the stub's external crates (anything else is not a dependency, so the compiler refuses it). The
+generator's header allows the dead code of never-called probes; a probe file holding its own `#[allow]` or `#[expect]`
+is refused here. The languages folder's one `fit.rs` goes into each of the nine language stubs, its crate named through
+the alias `lang` (`extern crate ryo_css as lang;`). A dependency's `fixtures` feature is turned on when the probe names
+it. A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
+--all-targets`."""
 import os, re, sys, shutil, collections
 from sheet_lines import line_value
 
@@ -944,7 +953,8 @@ def write(crates):
     for c in crates:
         cdir = os.path.join(OUT, c.pkg); members.append(c.pkg)
         os.makedirs(os.path.join(cdir, "src"))
-        text = "\n".join("\n".join(v) for v in c.modcode.values()) + (COMPOSITION if c.lib == "ryo" else "")
+        fit = fit_text(c)
+        text = "\n".join("\n".join(v) for v in c.modcode.values()) + (COMPOSITION if c.lib == "ryo" else "") + fit
         deps = [dep_line(d, text) for d in c.deps]
         deps += [f"{e} = {EXTERNAL[e]}" for e in sorted(c.external)]
         features = '\n[features]\nfixtures = []\n' if has_fixtures(c) else ""
@@ -970,11 +980,29 @@ def write(crates):
             path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
+        if fit: write_fit(c, cdir, fit)
     members.append(write_probe(crates))
     open(os.path.join(OUT, "Cargo.toml"), "w").write(
         '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
     if LOCK and os.path.exists(LOCK): shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
 
+
+def fit_text(c):
+    """the crate folder's `fit.rs` (PROBES), or "" when the folder has none"""
+    f = os.path.join(ROOT, c.folder, "fit.rs")
+    if not os.path.exists(f): return ""
+    body = open(f).read()
+    if re.search(r"#!?\[\s*(allow|expect)\b", body): sys.exit(f"{c.folder}/fit.rs: a probe writes no #[allow]; the generator supplies the header")
+    return body
+
+def write_fit(c, cdir, body):
+    """PROBES: the crate's `fit.rs` as its integration test `tests/fit.rs`: the crate seen through its public interface;
+    the probe functions are never called, so the header allows their dead code"""
+    head = [f"//! {c.pkg}: {c.folder}/fit.rs, the crate's compile probes against its stub (never run); throwaway.",
+            "#![allow(dead_code)]"]
+    if c.folder == "languages": head.append(f"extern crate {c.lib} as lang;")
+    os.makedirs(os.path.join(cdir, "tests"), exist_ok=True)
+    open(os.path.join(cdir, "tests", "fit.rs"), "w").write("\n".join(head) + "\n" + body)
 
 def write_probe(crates):
     """the composition probe of the data-flow proof (bead ryo-fmx3.1.13.23.4.132): checks/dataflow_paths.py's PROBE as the crate
@@ -1008,8 +1036,8 @@ fn kit() -> Kit {
 }
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 type Cmp = ryo_operators::compare::service::CompareService<Kit>;
-type Kn = ryo_operators::kernels::service::KernelsService<Kit>;
-type Prep = ryo_operators::prepare::service::PrepareService<Kn, Cmp, Kit>;
+type Kn = ryo_operators::kernels::service::KernelsService<Cmp, Kit>;
+type Prep = ryo_operators::prepare::service::PrepareService<Kit>;
 type RunS = ryo_operators::run::service::RunService<Kn, ryo_operators::stops::service::StopsService<Kit>, Kit>;
 struct SynEnv;
 impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = Ops; type Instruments = Kit; }
@@ -1089,7 +1117,7 @@ fn lower_service() -> Lw {
     Lw::new(Cmp::new(kit()), <ryo_relations::CatalogService as Default>::default(), Ops::new(kit()),
             ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())
 }
-fn kernels() -> Kn { Kn::new(kit()) }
+fn kernels() -> Kn { Kn::new(Cmp::new(kit()), kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
@@ -1097,7 +1125,7 @@ fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
                        RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
-                       Bd::new(lower_service(), Prep::new(kernels(), Cmp::new(kit()), kit()), kit()),
+                       Bd::new(lower_service(), Prep::new(kit()), kit()),
                        Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
                        ryo_tree::LocateService::new(kit()), kit());
     let cross_file = Cf::new(languages, stores, RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()),
@@ -1144,7 +1172,7 @@ fn the_composition_type_checks() {
     shared::<Cf>();
     instruments::<Kit>();
     instruments::<ryo_measure::instruments::service::InstrumentsOff>();
-    instruments::<ryo_measure::fixtures::recording_instruments::service::RecordingInstruments>();
+    instruments::<ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments>();
     validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<Kit>>();
     let _load_port = ryo_lint::outbound::load::factory::programs::<Ld>;
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;

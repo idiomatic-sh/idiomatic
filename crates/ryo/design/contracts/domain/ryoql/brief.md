@@ -24,8 +24,8 @@ Its callers: programs' load calls `Parse` (the lint path); validate and the SDK'
 | File | What it gives you |
 |---|---|
 | C/domain/ryoql/spec.md | what the crate is: contract, requirements, behaviour |
-| C/domain/ryoql/api.txt | the exact public interface your built crate must equal: 210 lines above `# NO LONGER PUBLIC` (189 USE CASES, 5 PORTS, 16 FACTORIES) |
-| C/domain/ryoql/moves.tsv | every file or range to move, from where, and how it changes (268 rows) |
+| C/domain/ryoql/api.txt | the exact public interface your built crate must equal: 211 lines above `# NO LONGER PUBLIC` (190 USE CASES, 5 PORTS, 16 FACTORIES) |
+| C/domain/ryoql/moves.tsv | every file or range to move, from where, and how it changes (271 rows) |
 | C/domain/ryoql/tests.tsv | every test that must pass (44 rows) |
 | C/domain/ryoql/sheet.md | the evidence: sections 5p (domain pattern), 5a (`Check`), 5b (`Parse`), 5h (review additions), 5t (Files, and the drafted rule `lint-path-never-checks`), 7 (perf gains), 8 (benchmarks), 9 (checks), Profiling, Reconciled with other crates |
 | C/domain/plan/spec.md | the one lowering: what ryoql keeps and what goes to plan |
@@ -44,22 +44,22 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline` | Builder |
-| S2 | public interface equals api.txt | prints nothing (210 listing lines) | `cargo public-api` + `checks/listing-diff.py ryo_ryoql` | Builder |
-| S3 | every tests.tsv test passes | the 42 live rows of tests.tsv whose destination is this crate pass by name, none ignored | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures` | Builder (stub run), Integrator (full run) |
+| S2 | public interface equals api.txt | prints nothing (211 listing lines) | `cargo public-api` + `checks/listing-diff.py ryo_ryoql` | Builder |
+| S3 | every tests.tsv test passes | the 41 live rows of tests.tsv whose destination is this crate pass by name, none ignored | `cargo test -p idiomatic-sh-ryo-ryoql --features fixtures` | Builder (stub run), Integrator (full run) |
 | S4 | checklist A to N | every line PASS or n/a with its reason | section 4 | Builder, Integrator |
 | S5 | findings identical to build 139 | `same` for every oracle row but the 707 + 20 named rows (section 5); 12 of 12 workloads equal | the span oracle regenerated (`classify.py`); `short-check.sh` | Integrator, at join |
 | S6 | front answers unchanged | validate's 10 front rows and the oracle's 30,543 front answers byte-identical (tests.tsv rows 33, 34) | the oracle line of section 5 | Integrator, at join |
-| S7 | G1 instructions, this crate | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (judged alone when at least 1% of build 139's total; else inside the total) (gate-nocopy.md:13, :70-73) | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_ryoql` line | Integrator, at join |
-| S8 | G1 instructions, program total | no more than +0.2% against build 139 on the same five workloads (gate-nocopy.md:13, :77-78) | the same run, `TOTAL` line | Integrator, at join |
-| S9 | G3 allocator calls | no workload more than build 139's count +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator, at join |
-| S10 | G2 peak memory | no workload worse than build 139 beyond its noise floor (gate-nocopy.md:14) | `window-nine.sh` cold | Integrator (gate .27) |
-| S11 | G4 holds | 0 `Crossings`, `CountingStore`, `CountingAllocator` symbols (gate-nocopy.md:16) | `nm` over tm, vec, vec_ts, vec_rust | Integrator (gate .27) |
-| S12 | start-up: dagster, Django, pandas, fastapi | median(new) at most 299.1 ms x (1 + 2.21%), 298.0 ms x (1 + 2.69%), 297.8 ms x (1 + 3.07%), 298.5 ms x (1 + 6.51%) (gate-outcome.md:176, :183, :190, :197; rule :41) | zero-file start-up, `window-nine.sh .. startup` | Integrator, at join |
-| S13 | start-up: hono, vite | at most 27.4 ms x (1 + 3.20%) and 27.4 ms x (1 + 1.43%) (gate-outcome.md:204, :211) | the same | Integrator, at join |
-| S14 | start-up: ripgrep, clap | at most 21.7 ms x (1 + 1.65%) and 21.7 ms x (1 + 1.26%) (gate-outcome.md:218, :225) | the same | Integrator, at join |
+| S7 | G1 instructions, this crate | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (judged alone when at least 1% of build 139's total; else inside the total) (gate-nocopy.md REQ-NOCOPY-01, G1) | `PRICE_BY_CRATE=1 price-root-split.py`, `CRATE ryo_ryoql` line | Integrator, at join |
+| S8 | G1 instructions, program total | no more than +0.2% against build 139 on the same five workloads (gate-nocopy.md REQ-NOCOPY-01, G1) | the same run, `TOTAL` line | Integrator, at join |
+| S9 | G3 allocator calls | no workload more than build 139's count +0.5% (gate-nocopy.md REQ-NOCOPY-03, G3) | `price-malloc-calls.py` | Integrator, at join |
+| S10 | G2 peak memory | no workload worse than build 139 beyond its noise floor (gate-nocopy.md REQ-NOCOPY-02, G2) | `window-nine.sh` cold | Integrator (gate .27) |
+| S11 | G4 holds | 0 `Crossings`, `CountingStore`, `dhat` symbols (gate-nocopy.md REQ-NOCOPY-04, G4) | `nm` over tm, vec, vec_ts, vec_rust | Integrator (gate .27) |
+| S12 | start-up: dagster, Django, pandas, fastapi | median(new) at most 299.1 ms x (1 + 2.21%), 298.0 ms x (1 + 2.69%), 297.8 ms x (1 + 3.07%), 298.5 ms x (1 + 6.51%) (gate-outcome.md, the dagster, Django, pandas and fastapi start-up rows; the bar-cell rule) | zero-file start-up, `window-nine.sh .. startup` | Integrator, at join |
+| S13 | start-up: hono, vite | at most 27.4 ms x (1 + 3.20%) and 27.4 ms x (1 + 1.43%) (gate-outcome.md, the hono and vite start-up rows) | the same | Integrator, at join |
+| S14 | start-up: ripgrep, clap | at most 21.7 ms x (1 + 1.65%) and 21.7 ms x (1 + 1.26%) (gate-outcome.md, the ripgrep and clap start-up rows) | the same | Integrator, at join |
 | S15 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, the floor from nf139, never "+0.5%" (gate-outcome.md:41-53) | the start-up window and the gate | Integrator, at join and gate |
 | S16 | per-step landing gate | n/a: this crate has no per-step point | none | none |
-| S17 | expected improvement | each module parsed once per load (perf row 8), part of the start-up cells: held at build 139 in this build, because one admission (M48) and one lowering (M9) are later perf iterations (gate-outcome.md:440-447, :477) | the start-up cells | Integrator, at join |
+| S17 | expected improvement | each module parsed once per load (perf row 8), part of the start-up cells: the move holds build 139's figure; one admission (M48; levers L1 to L3) comes in through its seam in the lift, before the merge (BUILD.md, owner D7); no listing line of this crate changes for it | the start-up cells | Integrator, at join |
 | S18 | crate bench | prints `ns-per-element`, `ns-per-element-4n`, `growth-percent` for `parse`, `check`, `syntax` | the bench line of step 6 | Integrator, after .25 joins |
 | S19 | crate profile | by-crate.json written; no `MISSING` line | `benchmark-collector profile crate:ryo_ryoql --by-crate` + `profiling.py outputs` | Integrator, after .25 joins |
 
@@ -70,8 +70,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
    ```text
    [dependencies]       ryo_table, ryo_relations, ryo_operators, ryo_measure (package idiomatic-sh-ryo-{table,relations,operators,measure});
-                        winnow =0.7.15, thiserror =2.0.20, hashbrown =0.17.1 (build 139's versions)
-   [dev-dependencies]   idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator);
+                        winnow =0.7.15, thiserror =2.0.20 (build 139's versions; no front file uses hashbrown)
+   [dev-dependencies]   idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments);
                         cucumber =0.23.0, tokio =1.53.1 (macros, rt), cargo_metadata =0.23.1 (tests/bdd.rs); divan =0.1.21 (bench)
    [[test]] bdd, harness = false        [[bench]] performance, path benches/performance.rs, harness = false
    [features]           fixtures = []   (test-only: the fixture Syntax, Parse and Check and their contracts; dev-only for callers)
@@ -101,14 +101,14 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        ├── syntax.rs                     # mod lines of the syntax concept
        ├── syntax/                       # RyoQL text to a written program: the port and its adapter
        │   ├── interface.rs              # `Syntax`, the port ParseService and CheckService need
-       │   ├── service.rs                # `SyntaxService<E>`, `SyntaxEnv`, impl Syntax; `OrderBound` (private)
+       │   ├── service.rs                # `SyntaxService<E>`, `SyntaxEnv`, impl Syntax; `identity_of`, `identified` (private)
        │   ├── service_test.rs           # the winnow adapter's tests, carried
        │   ├── fixtures.rs               # the fixture `Syntax` (fixtures feature), a second implementer
        │   ├── fixtures/contract.rs      # the `Syntax` contract cases every implementer runs
        │   ├── constants.rs              # the GRAMMAR rows, crate-private, for grammar-lists-every-parser
        │   ├── types.rs                  # the written program's shared types (QuerySpan, ByteOffset, QueryText, QueryView,
-       │   │                             # QueryOrigin, QueryTraceSite, Attribution, CatalogContent, DeclaredType,
-       │   │                             # ParameterType, ...); private CatalogSource, BareWord, QuerySpelling
+       │   │                             # QueryOrigin, QueryTraceSite, Attribution, CatalogContent,
+       │   │                             # ParameterDeclaration, ParameterType, ...); private CatalogSource, BareWord, QuerySpelling
        │   ├── errors.rs                 # `SyntaxError`
        │   ├── ryo_ql_query.rs           # mod lines of the value
        │   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}   # `RyoQlQuery`, its tests, `QueryBundleError`
@@ -136,7 +136,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        ├── check.rs                      # mod lines of the check concept
        ├── check/                        # the front checks validate and `query run` call
        │   ├── interface.rs              # `Check`
-       │   ├── service.rs                # `CheckService<E>`, `CheckEnv`, impl Check (calls the eight front concepts below)
+       │   ├── service.rs                # `CheckService<E>`, `CheckEnv`, impl Check (the nine front concepts below)
        │   ├── service_test.rs           # the restated refusal rows, `check_through_fixtures`
        │   ├── fixtures.rs               # the fixture `Check` (fixtures feature)
        │   ├── fixtures/contract.rs      # the `Check` contract cases
@@ -166,28 +166,27 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
    No file over the length rule; no catch-all names.
 
-2. MOVE THE CODE (moves.tsv, 268 rows)
-   Counts: 92 rewritten (30 of them new files, source `-`), 20 signature, 19 path-only, 137 left-behind = 268.
+2. MOVE THE CODE (moves.tsv, 271 rows)
+   Counts: 93 rewritten (30 of them new files, source `-`), 20 signature, 19 path-only, 139 left-behind = 271.
    All sources at 2a207464c. Q = crates/ryo/crates/query_language, V = crates/ryo/crates/values/src/domain,
-   S = crates/ryo/crates/sdk/src, X = crates/ryo/crates/executor/src. Move with `git mv`; remove left-behind files
+   K = crates/ryo/crates/sdk/src, X = crates/ryo/crates/executor/src. Move with `git mv`; remove left-behind files
       from their source.
 
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, every `<dir>.rs` | 5 | new + Q/Cargo.toml, Q/src/lib.rs | rewritten (3 new) | deps as step 1; lib.rs: three concept mod lines, flat `pub use`; `pub mod domain` closes; module files hold mod lines only |
    | README.md, LICENSE, benches/, cases.rs | 4 | Q/README.md, Q/LICENSE, Q/benches/performance.rs, Q/src/cases.rs:1-144 | 1 rewritten, 3 path-only | README says what ryoql owns (syntax, parse, front checks); the bench starts as the empty divan main; cases.rs is the cfg(test) runner |
-   | syntax/ | 38 | Q/src/outbound/syntax/{interface, errors, fixtures, fixtures/contract, fixtures/fake, fixtures/fake_test}.rs; adapters/winnow/{adapter.rs:1-177, adapter_test, constants}.rs; Q/src/domain/syntax/{types, service_test}.rs; V/program/{errors, service, service_test}.rs; V/query_tokens/types.rs:26-100, :222-230; V/query_bindings/types.rs:59-74; V/plan_parts/types.rs:6-7; V/plan_orders/types.rs; S/domain/query/{types.rs, errors.rs}; S/resources/query/validate/schemas.rs:31-128; new value tests | 29 rewritten (7 new), 5 signature, 4 path-only | `SyntaxPort` -> `Syntax` (read, read_bundle, read_fragment, read_root); the winnow parsers become `SyntaxService<E: SyntaxEnv>` (operators' catalog through E; `operator_name`/`operator_named` go for `OperatorCatalog::word/find`); `grammar()` and its contract case dropped; ProgramError -> QueryBundleError; QueryBundle -> RyoQlQuery (fields private, `TryFrom<QueryText>`, `with_modules`, `modules()`, Display; `AsRef<str>` goes); QueryModuleSource, QueryModuleCatalog (`try_new`, `content()`, Eq), QuerySourceId (Arc behind a private field, From<QueryView>, Display), QueryTrace (Arc behind a private field, `sites()`); the SDK's copies of ByteOffset, QuerySpan, QueryOrigin, QueryTraceSite fold into one definition; OrderBound private; adapter_test L719 module path becomes the neutral `pack/s..` path (checks/leaks.py) |
+   | syntax/ | 38 | Q/src/outbound/syntax/{interface, errors, fixtures, fixtures/contract, fixtures/fake, fixtures/fake_test}.rs; adapters/winnow/{adapter.rs:1-177, adapter_test, constants}.rs; Q/src/domain/syntax/{types, service_test}.rs; V/program/{errors, service:1-104, service:105-122, service_test}.rs; V/query_tokens/types.rs:26-100, :222-230; V/query_bindings/types.rs:59-74; V/plan_parts/types.rs:6-7; K/domain/query/{types.rs, errors.rs}; K/resources/query/validate/schemas.rs:31-128; new value tests | 29 rewritten (7 new), 5 signature, 4 path-only | `SyntaxPort` -> `Syntax` (read, read_bundle, read_fragment, read_root); the winnow parsers become `SyntaxService<E: SyntaxEnv>` (the kit through E; the parser looks no operator up, as build 139's); `grammar()` and its contract case dropped; ProgramError -> QueryBundleError; QueryBundle -> RyoQlQuery (fields private, `TryFrom<QueryText>`, `with_modules`, `modules()`, Display; `AsRef<str>` goes); QueryModuleSource, QueryModuleCatalog (`try_new`, `content()`, Eq), QuerySourceId (Arc behind a private field, From<QueryView>, Display), QueryTrace (Arc behind a private field, `sites()`); `identity_of`/`identified` crate-private beside SyntaxService; the SDK's copies of ByteOffset, QuerySpan, QueryOrigin, QueryTraceSite fold into one definition; adapter_test L719 module path becomes the neutral `pack/s..` path (checks/leaks.py) |
    | parse/ | 11 | X/lower.rs:26-53, X/check_session/query.rs:83-97, Q/src/domain/plan_lowering/types.rs:137-161, V/program/types.rs:131-134; new interface, tests, fixtures, SharedProgram | 9 rewritten (7 new), 2 signature | the rule loop becomes `ParseService::rules` (order kept, an unread rule is `RuleProgram::Unread`; the dead fragment loop and its println go); `parse_modules` becomes `ParseService::modules` (one unreadable module fails the catalog with `UnreadFragment`, "module {id}: {error}"); RuleProgram/UnreadQuery move here; ParsedModules is an Arc map behind a private field with `fragments()` |
-   | check/ | 18 | Q/src/inbound/use_cases/typecheck/{interface.rs:1-9, :25-31; errors.rs:1-59; service.rs:1-31, :89-113; use_case.rs:1-51, :61-119, :130-133, :175-178; use_case_test.rs}; Q/src/domain/kind_check/location.rs; V/program/types.rs:201-241; V/query_bindings/types.rs:50-58; V/query_requests/types.rs; V/observations/types.rs:10-26, :56-66; S/domain/observation/types.rs:1-21; new check/types.rs | 10 rewritten (1 new), 8 signature | TypecheckUseCase -> `Check` (check, check_parsed, locate); TypecheckUseCaseImpl -> `CheckService<E: CheckEnv>`, no Arc<dyn>; TypecheckError -> CheckError (main's variants; messages `RefusalMessage`; no Catalog variant); `refused()` -> `impl From<CheckError> for RefusedQuery`, same bytes; `located` -> `Check::locate` answering `Attribution`; the 10 refusal rows restated |
+   | check/ | 19 | Q/src/inbound/use_cases/typecheck/{interface.rs:1-9, :25-31; errors.rs:1-59; service.rs:1-31, :89-113; use_case.rs:1-51, :61-119, :130-133, :175-178; use_case_test.rs}; Q/src/domain/assembling/service.rs:44-52; Q/src/domain/kind_check/location.rs; V/program/types.rs:201-241; V/query_bindings/types.rs:50-58; V/query_requests/types.rs; V/observations/types.rs:10-26, :56-66; K/domain/observation/types.rs:1-21; new check/types.rs | 11 rewritten (1 new), 8 signature | TypecheckUseCase -> `Check` (check, check_parsed, locate); TypecheckUseCaseImpl -> `CheckService<E: CheckEnv>` (syntax, relations' and operators' catalogs, kit), no Arc<dyn>; the declared parameter types resolved after validation from the written `TypeName` (assembling:44-52), the first unknown refused unwrapped as `Invalid`, `CheckedQuery.parameters` filled in the same pass; TypecheckError -> CheckError (main's variants; messages `RefusalMessage`; no Catalog variant); `refused()` -> `impl From<CheckError> for RefusedQuery`, same bytes; `located` -> `Check::locate` answering `Attribution` (root steps placed too); `Display for RefusedQuery` (values program/types.rs:231-241 less the Catalog arm) and `Display for RefusalMessage`; the 9 front refusal rows restated |
    | the eight front concepts | 34 | Q/src/domain/{binding, checking, expanding, linking, observation_inputs, remapping, rooting, validation}/* | 26 rewritten (8 new interface.rs), 8 path-only (the service_test.rs files) | each module's code moved verbatim into its concept's service.rs behind a new `pub(crate)` trait; tests carried |
-   | operation_shapes/ | 4 | Q/src/domain/syntax/constants.rs:1-7, :8-291; Q/src/domain/syntax/service.rs; new interface | 4 rewritten (1 new) | what an operation looks like and what a program reads; `parameter_kind_named` feeds DeclaredType at parse |
+   | operation_shapes/ | 4 | Q/src/domain/syntax/constants.rs:1-7, :8-146, :219-283; Q/src/domain/syntax/service.rs; new interface | 4 rewritten (1 new) | what an operation looks like and what a program reads; built by CheckService, handed `&E::Catalog` and `&E::Operators` in place of `relation_named`, `name`, `operator_named`; `parameter_kind_named` read by `check` after validation |
    | program_text/, program_line/, conditions/ | 6 | adapter.rs:178-449, :450-797, :798-1160; new interfaces | 6 rewritten (3 new) | the parser's three parts, each its own private concept |
-   | program/, query_syntax/, query_tokens/ | 6 | V/program/types.rs:1-130, :135-200; V/query_syntax/types.rs; V/query_tokens/types.rs:1-25, :101-241; V/query_tokens/constants.rs | 4 signature, 2 path-only | the written vocabulary, every item public as api.txt lists it; StepSpelling keeps Display, its Deref, AsRef<str> and From impls go; ParameterDeclaration.kind is DeclaredType |
+   | program/, query_syntax/, query_tokens/ | 6 | V/program/types.rs:1-130, :135-200; V/query_syntax/types.rs; V/query_tokens/types.rs:1-25, :101-241; V/query_tokens/constants.rs | 4 signature, 2 path-only | the written vocabulary, every item public as api.txt lists it; StepSpelling keeps Display, its Deref, AsRef<str> and From impls go; ParameterDeclaration.kind stays the written TypeName |
    | tests/ | 3 | Q/tests/bdd.rs; typecheck/acceptance.{rs, feature} | 2 rewritten, 1 signature | the 2 typecheck scenarios restated against `Check`, run from tests/check/ under tests/bdd.rs; the describe feature dropped |
    | outside the crate | 2 | crates/ryo/docs/ryoql.md; crates/ryo/tastemaker/rules/relation-columns-by-name/** | 2 path-only | stay where they are, as they are |
-   | new check/syntax types | (in the rows above) | check/types.rs, syntax/types.rs | new | `DeclaredType { Known(ParameterType), Unknown(TypeName) }` (domain/plan/spec.md section 2) |
 
-   LEFT BEHIND (137 rows):
+   LEFT BEHIND (139 rows):
 
    | What | Rows | Why |
    |---|---|---|
@@ -202,43 +201,43 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | Q/src/outbound/syntax/factory.rs, fixtures/winnow.rs | 2 | `SyntaxService::new` replaces the factory (V67, no factory in a domain crate) |
    | X/lower.rs:21-24 (`PackTexts`) | 1 | rules handed as `&[&RuleText]`, the catalog as `&QueryModuleCatalog` (sheet 5b) |
    | V/query_bindings/types.rs:1-49 (ParameterBinding, BindingTable, BindingCell, RuleBindings) | 1 | no reader in the new crates |
+   | V/plan_orders/types.rs (`OrderBound`); Q/src/domain/syntax/constants.rs:147-218, :284-291 (direction, bound and side words; three rendering constants) | 2 | read only by the older lowering; `dead_code = "deny"` |
 
    Not here either: the rest of plan_lowering/** and kind_check/service.rs are domain/plan's rows; typecheck/keeper.rs
       and
    use_case.rs:134-174 go to domain/plan and inbound/validate.
 
-3. MATCH THE INTERFACE (api.txt, 210 lines)
-   210 non-comment lines before `# NO LONGER PUBLIC`: 189 USE CASES, 5 PORTS, 16 FACTORIES (196 `pub` and 14 `impl`
+3. MATCH THE INTERFACE (api.txt, 211 lines)
+   211 non-comment lines before `# NO LONGER PUBLIC`: 190 USE CASES, 5 PORTS, 16 FACTORIES (193 `pub` and 18 `impl`
       lines).
 
    | Group | Items |
    |---|---|
    | Use cases | `Parse` (modules, rules), `Check` (check, check_parsed, locate), each `Send + Sync` with its `fixtures/contract.rs` |
    | Values a user makes | RyoQlQuery, QueryModuleCatalog, QueryModuleSource, QuerySourceId, QueryTrace, ParsedModules, SharedProgram |
-   | Types | QueryRequest, CheckedQuery, PlanParameter, RuleText, RuleProgram, UnreadFragment, UnreadQuery, Attribution, CheckError, SyntaxError, QueryBundleError, RefusedQuery, RefusedKind, RefusalMessage, the observation names, and the written program with every field and variant (WrittenProgram, FragmentProgram, LetStep, Expression, Select, Condition, ... as listed) |
+   | Types | QueryRequest, CheckedQuery, PlanParameter, RuleText, RuleProgram, UnreadFragment, UnreadQuery, Attribution, CheckError, SyntaxError, QueryBundleError, RefusedQuery (+ Display), RefusedKind, RefusalMessage (+ Display), the observation names, and the written program with every field and variant (WrittenProgram, FragmentProgram, LetStep, Expression, Select, Condition, ... as listed) |
    | Points | `RyoqlPoint` (12 variants, parse/types.rs) and `impl From<RyoqlPoint> for ryo_measure::instruments::types::PointName` |
    | Port | `Syntax` (read, read_bundle, read_fragment, read_root) |
-   | Factories (not a contract) | `SyntaxService<E>` + `new(E::Operators, E::Instruments)`, `SyntaxEnv { Operators, Instruments }`; `ParseService<S, I>` + `new(S, I)`; `CheckService<E>` + `new(E::Syntax, E::Catalog, E::Instruments)`, `CheckEnv { Syntax, Catalog, Instruments }` |
+   | Factories (not a contract) | `SyntaxService<E>` + `new(E::Instruments)`, `SyntaxEnv { Instruments }`; `ParseService<S, I>` + `new(S, I)`; `CheckService<E>` + `new(E::Syntax, E::Catalog, E::Operators, E::Instruments)`, `CheckEnv { Syntax, Catalog, Operators, Instruments }` |
 
    Every moved vocabulary item (program, query_syntax, query_tokens) is public exactly as listed, with its fields and
       variants.
    Derives are written once as `[derives: ..]` lines and are not compared.
    MUST NOT be public (NO LONGER PUBLIC gives each reason): CatalogSource and `QueryModuleCatalog::sources()` (read by
-   ParseService alone); `QuerySourceId::text`; BareWord, QuerySpelling; `identity` and CatalogIdentity (dropped); the
-   GRAMMAR rows; `Alias` (now `ryo_operators::SourceAlias`); `FragmentText`; every describe item; the old
-      `*UseCase`/`*Port`
-   names, `winnow()`, CatalogPort and its adapter, Relations, CatalogError, CheckError::Catalog, Checked; the eight
-      front
-   concepts and the parser's parts (crate-private); fixtures (behind `fixtures`, not public API).
+   ParseService alone); `QuerySourceId::text`; `RyoQlQuery::root_id`; BareWord, QuerySpelling; `identity` and
+   CatalogIdentity (dropped); the GRAMMAR rows; `Alias` (now `ryo_operators::SourceAlias`); `FragmentText`; every
+   describe item; the old `*UseCase`/`*Port` names, `winnow()`, CatalogPort and its adapter, Relations, CatalogError,
+   CheckError::Catalog, Checked; the nine front concepts and the parser's parts (crate-private); fixtures (behind
+   `fixtures`, not public API).
 
 4. WIRE ITS DEPENDENCIES
    a) Constructors:
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `SyntaxService::<E>::new(E::Operators, E::Instruments)` where `E: SyntaxEnv` | operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
+   | `SyntaxService::<E>::new(E::Instruments)` where `E: SyntaxEnv` | the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
    | `ParseService::new(S, I)`, `impl<S: Syntax, I: Instruments> Parse` | a `Syntax` (SyntaxService); the adapter | the same edges, handed to programs' load |
-   | `CheckService::<E>::new(E::Syntax, E::Catalog, E::Instruments)` where `E: CheckEnv` | a `Syntax`; relations' catalog (`ryo_relations::Catalog + Send + Sync`); the adapter | the same edges, handed to inbound/validate and the SDK's `query run` |
+   | `CheckService::<E>::new(E::Syntax, E::Catalog, E::Operators, E::Instruments)` where `E: CheckEnv` | a `Syntax`; relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the adapter | the same edges, handed to inbound/validate and the SDK's `query run` |
 
    All generic, no `dyn`, no `Arc<dyn>`: callers hold each interface as a type parameter. `SyntaxEnv` and `CheckEnv`
       sit in
@@ -249,7 +248,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       counter
    or tracing span; a measuring kit or tool; a global, static or singleton. Each comes through `new` (PATTERN.md
       section 7;
-   `checks/check-di.py`, with no way around it). Only the eight front concepts' private services are built inside
+   `checks/check-di.py`, with no way around it). Only the nine front concepts' private services are built inside
       CheckService.
    c) NO CONFIG FLAGS: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument
       that
@@ -262,15 +261,15 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 5. WRITE THE TESTS (tests.tsv, 44 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
-   10 carried, 6 restated, 26 new, 2 dropped with describe (rows 13, 14: write neither) = 44.
+   10 carried, 5 restated, 26 new, 3 dropped (rows 13, 14 with describe; row 36 with CatalogPort: write none) = 44.
 
    | What it proves | Tests (tests.tsv row) | Kind |
    |---|---|---|
    | The front checks unchanged | binding (1), checking (2), expanding (3), linking (4), observation_inputs (5), remapping (6), rooting (7), validation (8), each `service_test::*` in its own concept | carried |
    | The grammar reads and refuses byte for byte | `domain::syntax::service_test::succeeds` (9, 5 rows); winnow `adapter_test::{succeeds, refuses}` (10, 24 rows) | carried |
-   | The Syntax contract | Syntax contract cases (11, 3 cases, `grammar()` case dropped); the fixture Syntax passes it (12) | restated |
-   | Today's refusals, restated against `check` | typecheck `refuses` 10 rows (15); typecheck `fails` row (36); the 2 typecheck scenarios (16, tests/check/ under tests/bdd.rs); program's 5 rows on the values (17) | restated |
-   | Declared types | `declared_type_rows` (18); `unknown_parameter_type_refused` (19, "no parameter type `set<>`", byte-identical) | new |
+   | The Syntax contract | Syntax contract cases (11, 4 case rows, `grammar()` case dropped); the fixture Syntax passes it (12) | restated |
+   | Today's refusals, restated against `check` | typecheck `refuses` 9 front rows (15; `type_mismatch_is_refused` is plan's `judge` row); the 2 typecheck scenarios (16, tests/check/ under tests/bdd.rs); program's 5 rows on the values (17) | restated |
+   | Declared types | `fragment_parameter_types_as_written` (18); `unknown_parameter_type_refused` (19, "no parameter type `set<>`", byte-identical) | new |
    | CheckedQuery carries the parse | `checked_query_source_and_hosted` (20); `checked_query_parameters` (21); `locate_rows` (22); `check_hands_on_the_parse` (23, no double parse); `refused_query_bytes` (24) | new |
    | Parse | `parse_rules_and_modules` (25); `parse_contract` with its planted bugs (26); `unread_fragment_text` (43) | new |
    | The values | `ryo_ql_query_rows` (27), `module_catalog_rows` (28), `module_source_rows` (29), `source_id_rows` (30), `parsed_modules_rows` (31), `shared_program_rows` (32), `query_trace_rows` (42) | new |
@@ -295,16 +294,16 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       (in CheckService)
    NOT MEASURED AT A POINT: each place below is per token; measured out of process by crate
       Grammar productions (lines, steps, expressions): none: per-token
-      Operator word lookup while parsing (`OperatorCatalog::find`): none: per-token
+      Operator word lookup in the front checks (`OperatorCatalog::find`): none: per call written
    SWAPPABLE PARTS: The parser (the winnow adapter behind `Syntax`) -> `ryo_ryoql::syntax::interface::Syntax`
-      (api.txt:258)
+      (api.txt:322)
    OWNS: P38 (shared with plan, programs)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
       `InstrumentsOff::new()` and its `fixtures`: `parse`, `check`, `syntax` over the crate's fixture queries, each at
       N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE: none (no per-step point)
    MAY IMPORT: table, relations, operators, measure (the injected adapter); dev: measure with ["fixtures"]
-      (RecordingInstruments, CountingAllocator); every one as package idiomatic-sh-ryo-<name>
+      (RecordingInstruments); every one as package idiomatic-sh-ryo-<name>
    DONE WHEN: (Integrator, after benchmarks (.25) joins; the same three lines are section 5's I11, I12, I13)
       cargo bench -p idiomatic-sh-ryo-ryoql --bench performance -- --sample-count 3   exits 0 and prints the three
          growth measures for each bench
@@ -325,13 +324,13 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | 13 (parked): parse outputs shared by workers | parse/shared_program, parse/parsed_modules, syntax/query_source_id | `SharedProgram`, `ParsedModules`, `QuerySourceId` are Send + Sync (Arc behind private fields; no Rc, RefCell, Cell) |
    | (not in the TSV) bdd9c5fc54: fragments read once each per pack | parse/service.rs | `read_fragment`, `ParsedModules` an Arc map |
 
-   Row 10 is not this crate's: lint keys per rule text and drops the whole-call memo (lint sheet row 10, decision 3).
+   Row 10 is not this crate's: it is lint's and the cache's (inbound/lint, outbound/cache).
    Mechanisms it must not change (mechanisms.md): M9 (plans split per query at load, merged per worker, as build 139;
-      one
-   lowering is a later perf iteration); M11 (producers carried with their text and parsed again, as today;
+   the move keeps it, and the frozen prepared set (levers L7) comes in through its seam in the lift, owner D7); M11
+      (producers carried with their text and parsed again, as today;
       `check_parsed`
    stays a listed call with no caller in this build); M48 (two admissions, as build 139; not this crate's code, but the
-   start-up cells are held at build 139 because of it).
+   start-up cells hold build 139's figure through the move; one admission (levers L1 to L3) comes in the lift).
    How each perf criterion is measured (all Integrator, section 5):
 
    | Criterion | Command | Workload |
@@ -379,12 +378,12 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|
-| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:61, :257, :267, :287 | Builder |
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt:23, :318, :331, :366 | Builder |
 | A2 | one trait per concept, its methods each with contract cases | `Parse` (2 methods) and `Check` (3) with parse/ and check/ fixtures/contract.rs | Builder |
-| A3 | each port declared by the crate that uses it | `Syntax` here, used by ParseService and CheckService (api.txt:258-265) | Builder |
+| A3 | each port declared by the crate that uses it | `Syntax` here, used by ParseService and CheckService (api.txt:322-329) | Builder |
 | A4 | an implementer has everything public | syntax/fixtures.rs implements `Syntax` and builds | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (step 3) | Builder |
-| A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:269, 272, 275); no factory function | Builder |
+| A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt:333, :340, :347); no factory function | Builder |
 | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_ryoql` prints nothing | Builder |
 | B1 | no public Option | `python3 C/checks/check-plain.py C` prints nothing for ryoql | Builder |
 | B2 | no bare primitives | the same script | Builder |
@@ -416,7 +415,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | H1 | Owns is one thing | "reading RyoQL" (sheet.md:10) | Builder |
 | H2 | each lever changeable inside the crate | L6 (the winnow adapter, ONE-CRATE, levers.md:51) | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
-| I2 | moves.tsv covers every file | `coverage.py`; 268 rows accounted for in step 2 | Builder |
+| I2 | moves.tsv covers every file | `coverage.py`; 271 rows accounted for in step 2 | Builder |
 | I3 | tests.tsv carries every old test or says why | step 5 (44 rows) | Builder |
 | I4 | every DONE WHEN command runs as written | section 5: paths, flags, values; result after each | Builder |
 | I5 | contracts compile together | the stub workspace builds 0 errors 0 warnings | Builder |
@@ -434,7 +433,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | M2 | nothing assumes a parser-filled relation | the front checks read the catalog | Builder |
 | M3 | repository-wide answers can reach rules | crossed per request, no per-file assumption | Builder |
 | M4 | a whole-program phase could be added | no phase order in the contract | Builder |
-| M5 | nothing semantic folded or dropped | the written program keeps every field (api.txt:61-240) | Builder |
+| M5 | nothing semantic folded or dropped | the written program keeps every field (api.txt:24-271) | Builder |
 | N1 | wall time | crate profile `P1-wall` (step 6 DONE WHEN) | Integrator |
 | N2 | CPU time | crate profile `P2-cpu` | Integrator |
 | N3 | phase clocks | n/a: OWNS P38 only; produces no phase clock | - |
@@ -483,8 +482,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | N46 | tool: heap | heap row per point | Integrator |
 | N47 | tool: hardware | hardware row or `unsupported` | Integrator |
 | N48 | run counters only through the adapter | n/a: the crate reads no run counter | - |
-| N49 | every service `new` takes the adapter, generic | api.txt:269, 272, 275, 284-285; `profiling.py static domain/ryoql` | Builder |
-| N50 | `RyoqlPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:242-255; `git grep -n 'PointName(' -- src` only in parse/types.rs | Builder |
+| N49 | every service `new` takes the adapter, generic | api.txt:333, :340, :347, :363-364; `profiling.py static domain/ryoql` | Builder |
+| N50 | `RyoqlPoint` and its From on the listing; no `PointName(` outside types.rs | api.txt:302-316; `git grep -n 'PointName(' -- src` only in parse/types.rs | Builder |
 | N51 | no point in a per-token loop | NOT MEASURED AT A POINT lines of step 6 | Builder |
 | N52 | swappable parts injected | `Syntax` (spec.md section 9 row 1) | Builder |
 | N53 | only edges pick the tools | no `ryo_profile`, real tool, clock or span in src; `profiling.py static` | Builder |

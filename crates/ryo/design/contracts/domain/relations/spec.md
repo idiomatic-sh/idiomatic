@@ -13,7 +13,7 @@
 relation declares, down to the words and typed cells its rows are written in. It says which relations exist (78), their
 columns, what each column holds, and how each relation's rows come about (form, extent, size, keys, scope). It is pure
 data and compile-time code and runs nothing. It is its own crate because every layer reads the catalog (the languages,
-outbound/language, operators, plan, programs, ryoql, screen, execute, project, lint, validate) and the catalog needs
+outbound/language, plan, programs, ryoql, screen, execute, project, lint, validate) and the catalog needs
 nothing but the table's cell words and the tree's node words. Four concepts sit behind interfaces (`Catalog`,
 `Description`, `Terms`, `Cells`) and one contract (`RowWriter`, the typed row sink a language writes); a crate-private
 concept, `form/`, holds the form, key and extent code so no file passes 400 lines.
@@ -22,7 +22,7 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 
 | In | Out |
 |---|---|
-| the 78 relations, each a sealed `RelationsItem` with its row struct, column enum and declaration macro | the two relations one language fills alone (`indent-region`, `mention`): declared by that language through `WalkUseCase::named_declarations()` |
+| the 78 relations, each a sealed `RelationsItem` with its row struct, column enum and declaration macro | `indent-region` (python) and `mention` (rust): each is filled by one language while every other language answers a `Not*` absence, never `NotYetRead` (checks/leaks.py:150-158); that language declares it as a named relation through `WalkUseCase::named_declarations()` and the engine reads it on the named-relation path (owner, decision D2: "2. no fix it right now"; decision 8) |
 | lookups by relation, column and name (`Catalog`), all total | cell layout words (`CellKind`, `CellWord`, `ByteSpan`, `Position`, `Offset`, `Count`, `NameText`, `Half`): domain/table |
 | form, extent, size, keys, scope, notes, tree reading of each relation | tree words (`NodeColumn`, `ChildOrdinal`, `KindBits`, `FieldCode`, `PropertyId`, `Extent`, `Flags`, `TOKEN`, `NO_FIELD`, `IMPLIED`, `KIND_LIMIT`): domain/tree |
 | what is said of a relation (`Description`): class, folder, provenance, promise, notes, vocabulary | `kinds!`, `Bytes`, `NameNote`: outbound/language |
@@ -54,7 +54,7 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree (dev: measure for `CountingAllocator`) | strum =0.27.2 (`derive`); dev: divan =0.1.21 | every language, outbound/language, operators, plan, programs, ryoql, screen, execute, project, lint, validate, the command line (`Cells::location`), the SDK (re-exports) | element: per relation or column at load and binding, per cell for `symbol_meaning`, `is_term`, `to_bits`, per row for `Rows::write` |
+| table, tree | strum =0.27.2 (`derive`); dev: dhat =0.3.3 (the allocation test), divan =0.1.21 | every language, outbound/language, plan (`Catalog::tree_reading` when it builds `TreeInput`), programs, ryoql, screen, execute, project, lint, validate, the command line (`Cells::location`), the SDK (re-exports) | element: per relation or column at load and binding, per cell for `symbol_meaning`, `is_term`, `to_bits`, per row for `Rows::write` |
 
 ## 5. Contract
 
@@ -105,6 +105,29 @@ pub trait Catalog {
     fn host_cell_kind(&self, k: HostKind) -> ryo_table::CellKind;
 }
 // macro ryo_relations::each_relation! (#[macro_export], defined in catalog/service.rs): expands once per relation
+// macro ryo_relations::relation_names! (#[macro_export], #[doc(hidden)], catalog/service.rs) and one
+// ryo_relations::<relation>! per item (#[macro_export], #[doc(hidden)], its item.rs): exported, hidden, because
+// `each_relation!` callers and the language's generated code expand them by path (build 139 service.rs:103-105)
+
+// ryo_relations::catalog::constants and cells::constants: the words moved callers name (build 139's values)
+/// The `context` argument word of ryoql's front (`"context"`).
+pub const CONTEXT: NameRef<'static>;
+/// The cell kind word of a number (`"number"`), read by ryoql's front and by `kind_name`.
+pub const NUMBER: NameRef<'static>;
+/// The `parent` column and direction word (`"parent"`).
+pub const PARENT: NameRef<'static>;
+/// The `source` column and argument word (`"source"`).
+pub const SOURCE: NameRef<'static>;
+/// Why a file's syntax relations are partial (`"the file has syntax errors"`), read by execute's coverage.
+pub const SYNTAX_ERRORS: NameRef<'static>;
+/// Why a file has no rows (`"the file could not be parsed"`), read by execute's coverage.
+pub const UNPARSED: NameRef<'static>;
+/// The first ordinal `diagnostic_id` gives a diagnostic (0x8000_0000), read by execute's refusal.
+pub const DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal;
+/// The worker of the steps after the files were read (`WorkerNumber(u32::MAX)`), read by the language's symbol table.
+pub const CROSS_FILE: WorkerNumber;
+/// The place bit of a name those steps made (1 << 31), read by the language's symbol table as `CROSS_PLACE.0`.
+pub const CROSS_PLACE: PlaceNumber;
 
 // ryo_relations::description::interface
 /// What is said of a relation beyond its shape: class, folder, provenance, promise, notes and vocabularies. Read by
@@ -176,9 +199,13 @@ pub trait Cells {
 
 ```rust
 // ryo_relations::catalog::collections::relations::interface
+/// The seal: each item of this crate implements it in its `item.rs`; hidden and nameable, so no lint is silenced
+/// (decision 10).
+#[doc(hidden)]
+pub trait Sealed {}
 /// One relation's declaration, implemented only by this crate's items (sealed); a language is generic over it, never
 /// `dyn`, so writing a row is monomorphic.
-pub trait RelationsItem: sealed::Sealed + 'static {
+pub trait RelationsItem: Sealed + 'static {
     /// The relation's row struct, one pub field per column.
     type Row;
     /// The relation's column enum, one unit variant per column.
@@ -208,6 +235,7 @@ pub trait RelationsItem: sealed::Sealed + 'static {
     /// The cell kind of one column.
     fn kind(column: Self::Column) -> ryo_table::tables::types::CellKind;
 }
+// ryo_relations::catalog::types
 /// One entry of `NODE_COLUMNS`: a relation column and the tree node column it is read from.
 pub struct TreeColumn<C> {
     /// The relation's column.
@@ -217,8 +245,16 @@ pub struct TreeColumn<C> {
 }
 
 // ryo_relations::terms::interface
-/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them.
-pub trait Term: Copy { /* .. */ }
+/// The handle of `Terms`: each closed word set implements it, so `term_symbol` takes any of them. Implemented by
+/// `DeclarationKind`, `ParameterKind`, `ValueKind`, `MappingKind`, `DependencyKind` and `DependencyOrigin`.
+pub trait Term: Copy {
+    /// The block of numbers the set's words are in.
+    const BLOCK: WordBlock;
+    /// The word's number within its set.
+    fn number(self) -> ryo_tree::ChildOrdinal;
+    /// The word as text, for where it leaves the engine.
+    fn text(self) -> ryo_table::NameText<'static>;
+}
 
 // ryo_relations::row_writer::interface
 /// The typed row sink for one row type; outbound/language's filler writer implements it, so this crate has no
@@ -260,15 +296,21 @@ pub struct CellsService;
 `CatalogService` answers `fact_form`, `scope_of`, `key_columns`, `is_key`, `effective_extent`, `covers_own_tree_for` and
 `tree_reading` by calling the crate-private `form::service::FormService` (`#[inline]`, static). The `const fn` forms of
 `number_of`, `capability_relation`, `provenance_of`, `owner_of` and `unknown_symbol` stay private in service.rs (a trait
-method cannot be `const`; no caller builds a constant from them). This crate implements, privately, `RowWriter` (the
-blanket impl over every writer of all the catalog's rows), `Term` (each terms set) and `RelationsItem` (each item).
+method cannot be `const`; no caller builds a constant from them). This crate implements `RowWriter` (the blanket impl
+over every writer of all the catalog's rows, not public API), `Term` (the six closed sets, listed) and `Sealed` and
+`RelationsItem` (each item).
 Every filler writes typed rows once per row, statically (`W: RowWriter`); no caller names `dyn Catalog`
 (Tastemaker `static-domain-interfaces`). `tree_reading` is one `match` over `Relation` in the crate-private
 `form/service.rs`, replacing build 139's matches on the six relation names (pair_summary.rs:546-563,
-pair_summary/exact.rs:66-81, first.rs:4-5, finish.rs:606-609); no item's `relation_row!` call changes. Private constants
-keep build 139's values: `DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal` is 0x8000_0000 (the first ordinal `diagnostic_id`
-gives a diagnostic) and `CROSS_PLACE: PlaceNumber` is 1 << 31 (the place bit of a name that left its file);
-`ChildOrdinal` is what the tree's `ordinal_of` answers.
+pair_summary/exact.rs:66-81, first.rs:4-5); plan calls it when `Lower::logical` builds each `PlanInput::Tree(TreeInput)`
+and so replaces finish.rs:606-609 (build 139's `native_of`, finish.rs:603-611); operators reads the answer in
+`TreeInput` and never calls `Catalog`. No item's `relation_row!` call changes. The macros `relation_names!` and the 78
+`<relation>!` are exported, hidden: `each_relation!` callers and the language's generated code expand them by path;
+`baseline_relations!`, `kept_relations!`, `optional_relations!` and `relation_row!` stay private. Constants keep build
+139's values: `DIAGNOSTIC_BASE: ryo_tree::ChildOrdinal` is 0x8000_0000 (public) and `CROSS_PLACE:
+PlaceNumber` is 1 << 31 (the place bit of a name that left its file; public with `CROSS_FILE`, ledger L74);
+`ChildOrdinal` is what the tree's `ordinal_of` answers. `NO_SPAN` is the table's, re-exported here (`pub use
+ryo_table::NO_SPAN`).
 Callers reach the services as methods: outbound/language re-exports `Catalog`, `CatalogService`, `Cells`,
 `CellsService`, `Terms`, `TermsService`; the command line calls `Cells::location`; plan calls `Catalog::scope_of`; the
 SDK's `ryo::languages` re-exports follow.
@@ -277,10 +319,10 @@ SDK's `ryo::languages` re-exports follow.
 
 ```rust
 // catalog/types.rs
-/// One relation of the catalog (78 variants, one per item). Clone + Copy: a `RelationOffer`, a `FilledRead` or a fill
-/// call takes one out of `WalkEngine::projections() -> &'static [Relation]` and `Screens::asked_first()`.
+/// One relation of the catalog (78 variants, one per item). Derives Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord,
+/// Hash as build 139: a fill call takes one out of `WalkEngine::projections()` and callers key sets by it.
 pub enum Relation { /* one variant per item */ }
-/// One column of one relation: `<Relation>(<Relation>Column)` per relation.
+/// One column of one relation: `<Relation>(<Relation>Column)` per relation; the same derives as `Relation`.
 pub enum Column { /* one variant per relation */ }
 /// How a relation's rows come about.
 pub enum FactForm {
@@ -512,7 +554,8 @@ pub enum Flag {
     /// On.
     Raised,
 }
-/// A name that left its file: its text's hash and where its text is.
+/// A name that left its file: its text's hash and where its text is. Equal, ordered and hashed by `hash` alone
+/// (hand-written impls, build 139 types.rs:126-156), so a cross-file join matches one text wherever its place is.
 pub struct Name {
     /// The hash of its text.
     pub hash: TextHash,
@@ -547,9 +590,9 @@ item module as `<module>` (`ryo_relations::syntax_error::SyntaxErrorRow`).
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-RELATIONS-1 | Every lookup MUST be total: it answers for every relation, column or symbol, and a case with nothing to give MUST be a named variant, never an `Option`. | tests `a_name_no_relation_has_finds_nothing`, `a_number_past_the_last_word_is_no_word`, `symbol_meaning_names_every_corner`; listing check |
-| REQ-RELATIONS-2 | Nothing MUST cost anything at run time: every method is a `match` over a closed enum or a static slice on a unit service, called statically; no heap, no state, no port, no `dyn`, no disk. | test `columns_answer_a_static_slice`; `grep -rn 'dyn ' src` prints nothing; G1, G3 |
-| REQ-RELATIONS-3 | Only this crate MUST define a relation: `RelationsItem` is sealed, and a language that tries MUST fail to compile. | test `fail_relation_defined_by_a_language` (tests/ui) |
-| REQ-RELATIONS-4 | One definition per fact: `is_key` MUST be derived from each item's form, never restated by hand and never read from `KEYS`; the extent and size MUST live inside the form, once. | tests `is_key_equals_the_thirteen_columns_it_replaces`, `every_form_names_its_one_extra_fact` |
+| REQ-RELATIONS-2 | Nothing MUST cost anything at run time: every method is a `match` over a closed enum or a static slice on a unit service, called statically; no heap, no state, no port, no `dyn`, no disk. The two list calls are the exception, as at build 139: `words_of` answers a `Vec` and `declared_terms` walks it, once per word block or run. | test `columns_answer_a_static_slice`; `grep -rn 'dyn ' src` prints nothing; G1, G3 |
+| REQ-RELATIONS-3 | Only this crate MUST define a relation: `RelationsItem` needs the hidden `Sealed`, which only this crate's items implement, and a language that implements `RelationsItem` MUST fail to compile. | test `fail_relation_defined_by_a_language` (tests/ui) |
+| REQ-RELATIONS-4 | One definition per fact: `is_key` MUST be derived from each item's form, never restated by hand and never read from `KEYS`; the extent and size MUST live inside the form, once. | tests `is_key_equals_the_twelve_columns_it_replaces`, `every_form_names_its_one_extra_fact`, `a_cross_file_name_is_equal_ordered_and_hashed_by_its_hash` |
 | REQ-RELATIONS-5 | Optional relations and optional capabilities MUST be one set, proved by a round trip both ways. | test `optional capability identities round trip without weakening baseline` |
 
 ## 7. Behaviour
@@ -577,7 +620,7 @@ Feature: keys come from the form
   Scenario: the derived keys equal build 139's list
     Given every item's FORM and NODE_COLUMNS
     When is_key is asked for every column
-    Then exactly build 139's 13 key columns answer Key
+    Then exactly 12 key columns answer Key: build 139's 13 less the key of a relation that left (decision 8)
 
   Scenario: a column only in KEYS is plain
     Given scope's Child column and token_link's Source column, each in KEYS and neither unique
@@ -614,9 +657,16 @@ Feature: optional capabilities
 Feature: no allocation per lookup
 
   Scenario: columns answers a static slice
-    Given CountingAllocator as the global allocator in a process of its own
+    Given dhat::Alloc as the global allocator in a process of its own
     When columns is called for every relation
     Then the allocation count does not change
+
+Feature: a name that left its file
+
+  Scenario: two places of one text
+    Given two Names with the same hash and different places
+    When they are compared, ordered and hashed
+    Then they are equal, compare Equal and hash alike
 
 Feature: the RowWriter contract
 
@@ -654,6 +704,7 @@ No perf gain's code lives here; the catalog holds the declarations these perf-ga
 | G3 allocator calls, same five workloads | measured beside the new tree | +0.5% or less |
 | peak heap at one and ten workers on the eight benches | brief.md section 2 (from gate-outcome.md) | `median(new) <= median(build 139) x (1 + NF)` |
 | findings on the 12 workloads | build 139's findings | identical |
+| Ruff suppression on dagster (`fragments/noqa-ranges.ryoql` reads `indent-region` on the named path; perf row 56) and the Tastemaker rules that read `mention` (decision 8) | gate-outcome.md section 8.4 | answers identical; no worse than build 139 beyond NF |
 
 ## 9. Dependency injection and measurement
 
@@ -663,6 +714,9 @@ No perf gain's code lives here; the catalog holds the declarations these perf-ga
 | `DescriptionService::default()` | nothing | the edges; callers hold `D: Description` (screen's `class_of`, project's `needs_notes`) |
 | `TermsService::default()` | nothing | the edges; callers hold `T: Terms` (execute, screen, the languages) |
 | `CellsService::default()` | nothing | the edges; callers hold `C: Cells` (the languages, outbound/language, execute) |
+
+`CatalogService`, `DescriptionService`, `TermsService` are stateless unit services; a caller may name and build them
+where called (api.txt:486-488).
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -693,6 +747,11 @@ the point. `ryo_relations` is measured out of process by crate (Callgrind `CRATE
 | 5 | Sixteen tree words and macros sat in this crate with no home: where do they go? | The tree words to `domain/tree`; `Half` to the table; `kinds!`, `Bytes`, `NameNote` to outbound/language; `Words` is the store's private form | Made | a catalog that owns one thing; owner: "make it now" |
 | 6 | A test of a catalog refusal that cannot happen with a static catalog (the catalog adapter's `fails`)? | The compiler proves it: the row stays restated as out of reach by type | Accepted | the static `Catalog` cannot fail |
 | 7 | `Description` lost its only caller with describe: keep it? | Keep it; it has callers again (screen's `class_of`, project's `needs_notes`) | Accepted | a designed contract is not removed on dead-code evidence |
+| 8 | `indent-region` and `mention` (each filled by one language; every other answers a `Not*` absence): keep them in the catalog? | They leave the catalog in this build: python declares `indent-region` and rust `mention` as named relations, read on build 139's named path (`supplier.named(schemas, ..)`, partials kept apart); 78 relations, 12 key columns, 74 filled; mechanisms.md row for the move; gate-outcome.md cells for Ruff suppression and the `mention` rules | Accepted | owner (D2): "2. no fix it right now"; the leak rule (languages/sheet.md 5L): "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates" |
+| 9 | `columns(relation)` and `RelationsItem::columns()` built a `Vec` per call at build 139: keep the static slice? | Kept: `&'static [Column]`, the same columns in the same order | Made | structure: a return type; no answer and no cost changes (PM ruling R4) |
+| 10 | Build 139 sealed `RelationsItem` with an inline module and an unnameable trait under two `#[expect]`s, which the build forbids: where does the seal live? | `#[doc(hidden)] pub trait Sealed {}` in the collection's `interface.rs`, beside `RelationsItem`; each item implements it; the compile-fail test is build 139's | Made | structure: the seal's place; a crate that implements `RelationsItem` alone does not compile; the trait is nameable, so `unnameable_types` and `clippy::inline_modules` do not fire and no lint is silenced |
+| 11 | Build 139 numbers a relation and a closed word with `as` under `#[expect]` and `#![allow]`: how without them? | `number_of`: one generated `match` of positions; `Term::number`: one `match` that `term!` generates from the set's variants; `unknown_symbol`: `u32::from_le_bytes([reason.0, 0, 0, 0])` (still `const`); `declared_terms`: `(first..).zip(words)` | Made | a reading of the code: the same numbers, no cast, nothing silenced |
+| 12 | Build 139's `Folder` and `NameRef` deref to a bare `str`, which a public signature may not show: carry the `Deref` impls? | Not carried: a caller reads the text as `.0`; `Display` and `Folder`'s `AsRef<Path>` are carried | Made | structure: the same text, read through the field; no bare primitive in a public signature (checks/check-plain.py) |
 
 ## 11. Open items and not checked
 

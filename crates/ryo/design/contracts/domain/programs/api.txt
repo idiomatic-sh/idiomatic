@@ -8,13 +8,14 @@
 # `ryo_programs::Programs` names the same item.
 # Owns: a request's rules made ready to run, from their text to each worker's bound plan. Parsing is ryoql's, lowering and
 # the file/cross-file cut are plan's, binding steps to kernels is operators', the dictionary is symbols'. programs calls
-# parse and lower once per load, and `logical` and `prepare` once per worker (at `Bind::bind`), and keeps what they made.
+# parse and lower once per load, `logical` and `prepare` once per rule at load (each rule's own plan, `Programs::plan`)
+# and once per worker and language (the merged plan, `Bind::bind`), and keeps what they made.
 # No layout word appears in any signature (no Rc, Vec of rows, column).
 # Names borrowed from domain/plan: ryo_plan::{Lower, RuleCut, RuleId, RuleRole, ContextObservation, PlanError, PlanEmit}.
 # One language's kind vocabulary is ryo_relations::KindVocabulary, beside KindVocabularies.
 # Lines naming ryo_table::Shape or ryo_table::ColumnNumber are UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) passes.
-# COUNT: 46 public items (4 traits, 2 trait methods, 10 inherent functions, 20 structs, 5 enums, 5 associated types) plus
-# 19 enum variants, 8 impl lines and 27 root re-exports.
+# COUNT: 57 public items (4 traits, 2 trait methods, 14 inherent functions, 20 structs, 10 enums, 7 associated types) plus
+# 34 enum variants, 10 impl lines and 31 root re-exports.
 #
 # Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer and value types they
 # reach); PORTS is the contract it needs or implements; FACTORIES is the wiring an edge calls, not a contract. Items that
@@ -37,6 +38,7 @@ pub enum ryo_programs::load::types::Supply::Filled
 pub enum ryo_programs::load::types::Supply::Tree
 pub enum ryo_programs::load::types::Supply::Unavailable
 pub struct ryo_programs::load::types::RelationSupply { pub relation: ryo_relations::Relation, pub supply: ryo_programs::load::types::Supply }
+impl core::clone::Clone for ryo_programs::load::types::RuleRefusal
 impl core::error::Error for ryo_programs::load::types::RuleRefusal
 impl core::fmt::Debug for ryo_programs::load::types::RuleRefusal
 impl core::fmt::Display for ryo_programs::load::types::RuleRefusal
@@ -54,8 +56,29 @@ impl core::fmt::Debug for ryo_programs::load::programs::value::Programs
 pub fn ryo_programs::load::programs::value::Programs::cut(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleCut
 pub fn ryo_programs::load::programs::value::Programs::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::PlanEmit
 pub fn ryo_programs::load::programs::value::Programs::symbols(&self) -> &ryo_symbols::FrozenDictionary
+pub fn ryo_programs::load::programs::value::Programs::plan(&self, ryo_operators::RuleOrdinal) -> &ryo_operators::PreparedProgram
+# the rule's own plan, lowered alone and prepared once at load into the load dictionary before it is frozen into
+# `Programs::symbols` (so its `TextId`s hold in every seeded worker dictionary), build 139's `Program.plan`
+# (lower.rs:203, :244); the cross-file run runs it (batch.rs:782-783, closed_workers.rs:272-273)
+pub fn ryo_programs::load::programs::value::Programs::hosted(&self, ryo_operators::RuleOrdinal) -> &[ryo_operators::HostedNumber]
+# the host relations the rule's plan names (batch.rs:252-259)
+pub fn ryo_programs::load::programs::value::Programs::admission(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::load::types::Admission
+# the admission flags lint reads to choose closed or per-file work and to refuse (batch.rs:274-312); computed at load
+pub struct ryo_programs::load::types::Admission { pub file_cells: ryo_programs::load::types::HostFiles, pub sliced_host: ryo_programs::load::types::HostSlicing, pub file_inventory: ryo_programs::load::types::InventoryNeed, pub layout: ryo_programs::load::types::LayoutUse }  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_programs::load::types::HostFiles  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_programs::load::types::HostFiles::Keyed
+pub enum ryo_programs::load::types::HostFiles::Unkeyed
+pub enum ryo_programs::load::types::HostSlicing  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_programs::load::types::HostSlicing::Sliced
+pub enum ryo_programs::load::types::HostSlicing::Unsliced
+pub enum ryo_programs::load::types::InventoryNeed  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_programs::load::types::InventoryNeed::Needed
+pub enum ryo_programs::load::types::InventoryNeed::Unneeded
+pub enum ryo_programs::load::types::LayoutUse  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_programs::load::types::LayoutUse::Proved
+pub enum ryo_programs::load::types::LayoutUse::Unproved
 pub struct ryo_programs::load::programs::value::Programs
-# ---- the binding (bind/interface.rs; once per worker and language, at execute's `open`) ----
+# ---- the binding (bind/interface.rs; once per worker and language, at the worker's first file of that language) ----
 pub trait ryo_programs::bind::interface::Bind: Send + Sync
 pub fn ryo_programs::bind::interface::Bind::bind(&self, &ryo_programs::load::programs::value::Programs, ryo_programs::bind::types::BindRequest<'_>, &mut impl ryo_symbols::Intern) -> ryo_programs::bind::bound_programs::value::BoundPrograms
 pub struct ryo_programs::bind::types::BindRequest<'a> { pub language: ryo_programs::bind::types::BindLanguage<'a>, pub rules: &'a [ryo_operators::RuleOrdinal] }
@@ -66,10 +89,13 @@ pub struct ryo_programs::bind::bound_programs::value::BoundPrograms
 impl core::fmt::Debug for ryo_programs::bind::bound_programs::value::BoundPrograms
 pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::crossings(&self, ryo_operators::RuleOrdinal) -> &[ryo_programs::bind::types::BoundCrossing]
 pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_programs::bind::types::BoundEmit
+pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::node(&self, ryo_operators::RuleOrdinal, ryo_operators::StepNumber) -> ryo_operators::PlanNodeId
+# the worker's node for one step of a rule's own plan: the `StepNodes` programs keeps from `Lower::logical` (screen maps
+# its cut steps through it)
 pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::input(&self, ryo_operators::RelationInput) -> ryo_programs::bind::types::InputSource
 pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::plan(&self) -> &ryo_operators::PreparedProgram
 pub fn ryo_programs::bind::bound_programs::value::BoundPrograms::reads(&self, ryo_operators::RuleOrdinal) -> Result<&ryo_programs::bind::types::RuleReads, &ryo_programs::load::types::RuleRefusal>
-pub struct ryo_programs::bind::types::BoundCrossing { pub output: ryo_programs::bind::types::CrossingOutput, pub keys: Box<[ryo_programs::bind::types::BoundKey]> }
+pub struct ryo_programs::bind::types::BoundCrossing { pub keys: Box<[ryo_programs::bind::types::BoundKey]> }
 pub struct ryo_programs::bind::types::BoundEmit { pub node: ryo_operators::PlanNodeId, pub subject: ryo_table::ColumnNumber, pub key: Box<[ryo_table::ColumnNumber]> }
 pub struct ryo_programs::bind::types::BoundKey { pub column: ryo_table::ColumnNumber, pub word: ryo_symbols::TextId }
 pub struct ryo_programs::bind::types::FilledRead { pub relation: ryo_relations::Relation, pub demand: ryo_operators::Demand }
@@ -84,7 +110,6 @@ pub enum ryo_programs::bind::types::TreeNeed  [derives: Clone, Copy, Debug, Part
 pub enum ryo_programs::bind::types::TreeNeed::Fields
 pub enum ryo_programs::bind::types::TreeNeed::Render
 pub enum ryo_programs::bind::types::TreeNeed::Words
-pub struct ryo_programs::bind::types::CrossingOutput(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 # Programs is Send + Sync and its Clone shares; auto traits are not listed by the generator, so a compile-time assertion
 # holds them (sheet section 6, "missing").
 pub use ryo_programs::load::interface::Load
@@ -96,8 +121,12 @@ pub use ryo_programs::bind::types::BindRequest
 pub use ryo_programs::bind::types::BoundCrossing
 pub use ryo_programs::bind::types::BoundEmit
 pub use ryo_programs::bind::types::BoundKey
-pub use ryo_programs::bind::types::CrossingOutput
+pub use ryo_programs::load::types::Admission
 pub use ryo_programs::load::types::DeclaredRelation
+pub use ryo_programs::load::types::HostFiles
+pub use ryo_programs::load::types::HostSlicing
+pub use ryo_programs::load::types::InventoryNeed
+pub use ryo_programs::load::types::LayoutUse
 pub use ryo_programs::bind::types::FilledRead
 pub use ryo_programs::bind::types::InputSource
 pub use ryo_programs::load::types::LinkedLanguage
@@ -128,7 +157,7 @@ impl core::convert::From<ryo_programs::load::types::ProgramsPoint> for ryo_measu
 
 # FACTORIES (not a contract)
 impl<E: ryo_programs::load::service::LoadEnv> ryo_programs::load::interface::Load for ryo_programs::load::service::LoadService<E>
-pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower, E::Instruments) -> Self where E: ryo_programs::load::service::LoadEnv
+pub fn ryo_programs::load::service::LoadService::new(E::Parse, E::Lower, E::Prepare, E::Instruments) -> Self where E: ryo_programs::load::service::LoadEnv
 pub struct ryo_programs::load::service::LoadService<E>
 pub use ryo_programs::load::service::LoadService
 impl<E: ryo_programs::bind::service::BindEnv> ryo_programs::bind::interface::Bind for ryo_programs::bind::service::BindService<E>
@@ -141,6 +170,7 @@ pub type ryo_programs::bind::service::BindEnv::Prepare: ryo_operators::Prepare +
 pub trait ryo_programs::load::service::LoadEnv: Send + Sync
 pub type ryo_programs::load::service::LoadEnv::Parse: ryo_ryoql::Parse
 pub type ryo_programs::load::service::LoadEnv::Lower: ryo_plan::Lower
+pub type ryo_programs::load::service::LoadEnv::Prepare: ryo_operators::Prepare + Send + Sync
 
 # `load` has no error. Every way a rule fails is a `RuleRefusal` in `refused` (or, at binding, from `BoundPrograms::reads`).
 # A language's fixed names are checked where the language is linked (`CheckedNames`), not here (sheet section 11).
@@ -161,7 +191,7 @@ pub fn ryo_programs::load::programs::value::Programs::accepted(&self) -> &[ryo_o
 pub fn ryo_programs::load::programs::value::Programs::crossings(&self, ryo_operators::RuleOrdinal) -> &[ryo_programs::bind::types::BoundCrossing]  -- not in the crate: moved to `BoundPrograms::crossings`: the crossing words are interned and the outputs identified per worker (mechanisms.md M8, check_session.rs:668-676)
 pub fn ryo_programs::load::programs::value::Programs::input(&self, ryo_operators::RelationInput, ryo_programs::load::types::LanguageNumber) -> ryo_programs::bind::types::InputSource  -- not in the crate: moved to `BoundPrograms::input`: resolved per worker and language at `Bind::bind` (mechanisms.md M8, M10)
 pub fn ryo_programs::load::programs::value::Programs::input_unclaimed(&self, ryo_operators::RelationInput) -> ryo_programs::bind::types::InputSource  -- not in the crate: moved to `BoundPrograms::input` over `BindLanguage::Unclaimed` (mechanisms.md M8)
-pub fn ryo_programs::load::programs::value::Programs::plan(&self) -> &ryo_operators::PreparedProgram  -- not in the crate: moved to `BoundPrograms::plan`: the merged plan is prepared per worker (mechanisms.md M8, M9; operators' `PreparedProgram`)
+pub fn ryo_programs::load::programs::value::Programs::plan(&self) -> &ryo_operators::PreparedProgram  -- not in the crate: one plan for the load is gone; each rule's own plan is `Programs::plan(rule)` (the cross-file run's) and the worker's merged plan is `BoundPrograms::plan` (mechanisms.md M8, M9)
 pub fn ryo_programs::load::programs::value::Programs::reads(&self, ryo_operators::RuleOrdinal, ryo_programs::load::types::LanguageNumber) -> Result<&ryo_programs::bind::types::RuleReads, &ryo_programs::load::types::RuleRefusal>  -- not in the crate: moved to `BoundPrograms::reads`: bound per worker and language (mechanisms.md M8, M10)
 pub fn ryo_programs::load::programs::value::Programs::reads_unclaimed(&self, ryo_operators::RuleOrdinal) -> Result<&ryo_programs::bind::types::RuleReads, &ryo_programs::load::types::RuleRefusal>  -- not in the crate: moved to `BoundPrograms::reads` over `BindLanguage::Unclaimed` (mechanisms.md M8)
 pub struct ryo_programs::load::types::LanguageNumber(pub u32)  -- not in the crate: named by no signature once `reads` and `input` are per language at `Bind::bind`; execute and screen number their own languages (the contract review, needs other crates)
@@ -178,11 +208,11 @@ pub fn ryo_executor::lower::query_batch(..) -> Vec<Result<(Plan, Arc<FinishPlan>
 pub fn ryo_executor::lower::finish_plan  -- inside load
 pub struct ryo_executor::finish::plan_load::IndexedSteps { pub plan, pub offsets, pub operands }  -- operators' `PhysicalPlan` inside
 pub struct ryo_executor::finish::plan_load::StepInputs { pub graph, pub slot }  -- same
-pub fn ryo_executor::finish::plan_load::from_typed(Arc<FinishPlan>) -> Plan  -- becomes load's one call to operators' `Prepare::prepare`
-pub struct ryo_executor::check_session::Program { pub typed, pub plan, pub accepted_only, pub bases, pub base_steps, pub renders, pub requirements, pub unknown_kind }  -- replaced by `Programs` (one set, not one struct per rule); `requirements` goes to screen's frozen screens (perf row 49), `accepted_only` to execute
+pub fn ryo_executor::finish::plan_load::from_typed(Arc<FinishPlan>) -> Plan  -- becomes operators' `Prepare::prepare`, called by load once per rule (`Programs::plan`) and by bind once per worker and language
+pub struct ryo_executor::check_session::Program { pub typed, pub plan, pub accepted_only, pub bases, pub base_steps, pub renders, pub requirements, pub unknown_kind }  -- replaced by `Programs` (one set, not one struct per rule); `requirements` goes to screen's requirement cache, once per rule and language (perf row 49, ledger L47), `accepted_only` to execute
 pub fn ryo_executor::check_session::Program::prepare(..) -> Result<Program, Refusal>  -- `load`
 pub fn ryo_executor::check_session::Program::assemble(&Query, Plan, Arc<FinishPlan>) -> Result<Program, Refusal>  -- `load`
-pub fn ryo_executor::check_session::Program::refuse_unknown_kind  -- `RuleRefusal::UnknownKind` at load (the languages are in the request)
+pub fn ryo_executor::check_session::Program::refuse_unknown_kind  -- `RuleRefusal::Plan(PlanError::UnknownKind(..))` at load (plan's kind check; the languages are in the request)
 pub fn ryo_executor::check_session::Program::requirements  -- screen's
 pub type ryo_executor::check_session::Requirements = (bool, Vec<Vec<String>>, Vec<Vec<String>>)  -- screen's
 pub type ryo_executor::check_session::Parameters = BTreeMap<Box<str>, PlanConstant>  -- `Parameter`
@@ -190,25 +220,25 @@ pub fn ryo_executor::check_session::Schedule::prepare_many(&mut self, Vec<(Query
 pub fn ryo_executor::check_session::Schedule::prepare(&mut self, Query, Parameters, impl FnOnce(ParsedModules, &mut SharedPlanData) -> Planned) -> usize  -- `load`; the per-rule fallback goes
 pub fn ryo_executor::check_session::Schedule::finish_preparation(&mut self)  -- nothing to release: the parsed fragments live inside one load
 pub struct ryo_executor::check_session::Bound<'p> { 18 pub fields }  -- its program-and-language half is `RuleReads` (`named`, `facts`, `fact_mask`, `executable`, `lines`, `projects_words`, `reads_fields`); its program half is `crossings` (`filters`, `projections`, `outputs`); its file and request half (hosted tables, layout, slots, absent, empty_frontier) is execute's; `requirements`/`test` are screen's
-pub fn ryo_executor::check_session::bind<'p, L>(..) -> Result<Bound<'p>>  -- same split; nothing of it runs per worker for a rule and a language
+pub fn ryo_executor::check_session::bind<'p, L>(..) -> Result<Bound<'p>>  -- same split; its rule-and-language half runs in `Bind::bind`, once per worker and language
 pub struct ryo_executor::check_session::Bindings<'p>  -- execute's
-pub type ryo_executor::check_session::FactMask  -- `RuleReads.filled`, decided at load (execute ORs it per file into a scratch indexed by relation number, memoised per enabled-rule set as the tip does at check_session.rs:1048)
+pub type ryo_executor::check_session::FactMask  -- `RuleReads.filled`, decided at bind (execute ORs it per file into a scratch indexed by relation number, memoised per enabled-rule set as the tip does at check_session.rs:1048)
 pub type ryo_executor::check_session::frontier::ColumnDemand  -- plan's `Crossing.columns`, read through `Programs::cut`; no type of its own
-pub fn ryo_executor::finish::session::contribution::Registry::identify  -- `BoundCrossing.output`, decided at load over the one plan
+pub fn ryo_executor::finish::session::contribution::Registry::identify  -- application/execute's: it numbers a crossing's output (`ryo_execute::CrossingOutput`) from the projection execute makes (ledger L62, L75)
 pub fn ryo_executor::check_session::requested_facts(FactMask, &mut Vec<Relation>)  -- same
-pub struct ryo_executor::check_session::query::Modules { pub sources, pub digest }  -- `PackSource.fragments`; the digest is the cache's
+pub struct ryo_executor::check_session::query::Modules { pub sources, pub digest }  -- `PackSource.modules` (ryoql's `QueryModuleCatalog`); the digest is the cache's
 pub fn ryo_executor::check_session::query::Modules::new(BTreeMap<Box<str>, Arc<str>>) -> Modules  -- same
 pub struct ryo_executor::check_session::query::Query { pub observations, pub accepted_only, pub every_row, pub text, pub digest, pub modules }  -- `RuleSource`; see that line
 pub fn ryo_executor::check_session::query::Query::parse_modules(&self) -> Result<ParsedModules, String>  -- ryoql's `Parse` (`modules`, `rules`), called by load
-pub struct ryo_executor::check_session::shared::ReaderPlan { pub steps, pub hosts, pub outputs }  -- the per-visit re-merge of every bound program's steps: done once, at load, as one `PhysicalPlan`
+pub struct ryo_executor::check_session::shared::ReaderPlan { pub steps, pub hosts, pub outputs }  -- the per-visit merge of every bound program's steps: plan's `Lower::logical` inside `Bind::bind`, once per worker and language (M8, M9)
 pub type ryo_executor::check_session::shared::Aliases = HashMap<String, String>  -- same
 pub fn ryo_executor::check_session::shared::ReaderPlan::{add, append, plan, finish}  -- four methods, same
 pub fn ryo_executor::check_session::kinds::unknown  -- inside load over plan's kind check
 pub type ryo_executor::check_session::refusal::Planned = Result<Program, Refusal>  -- `LoadedRules`
 pub trait ryo_execution_domain::domain::source_partitions::types::ProducerPartitions  -- ledger row 72 (main): per rule, whether a hosted relation, parameter, relation or observation is request-invariant. Replaced by `RuleReads.hosted` (parameters are fixed by the load, relations are the file's, observations are producers of the same load folded into the list) and plan's `RuleCut`
 pub trait ryo_benchmark::outbound::engine::interface::EnginePort  -- ledger rows 27, 187 (main and tip): the benchmark crate's port; its fate is the benchmarks sheet's (review sections C, D), not this one's
-pub struct ryo_executor::check_session::replay::batch::Admission { pub id, pub contract, pub project_bases, pub closed, pub file_cells, pub sliced_host, pub file_inventory, pub layout, pub cut }  -- `cut` and `contract` are `Programs::cut` (plan's `RuleCut`), at load; the host-file fields are execute's
-pub fn ryo_executor::check_session::replay::batch::Admission::prepare(usize, &Program, &[Hosted], &Catalog, &Patterns) -> Result<Admission, Refusal>  -- its per-rule typing (103 ms of Python start-up) is operators' `plan` once per merged node
+pub struct ryo_executor::check_session::replay::batch::Admission { pub id, pub contract, pub project_bases, pub closed, pub file_cells, pub sliced_host, pub file_inventory, pub layout, pub cut }  -- `cut` and `contract` are `Programs::cut` (plan's `RuleCut`), at load; `file_cells`, `sliced_host`, `file_inventory` and `layout` are `Programs::admission` (`Admission`), at load (M48)
+pub fn ryo_executor::check_session::replay::batch::Admission::prepare(usize, &Program, &[Hosted], &Catalog, &Patterns) -> Result<Admission, Refusal>  -- the cut (`batch.rs:149-204`) is plan's `RuleCut` inside `lower`; the flags (`:205-213`) are `load`'s, read through `Programs::admission` (M48)
 pub fn ryo_executor::check_session::replay::batch::Batch::prepare_rules(&mut self, Vec<(Query, Parameters)>)  -- `load`
 pub fn ryo_executor::check_session::replay::batch::Batch::prepared_rule(&mut self, Query, &Parameters) -> usize  -- `load`
 # On main (f4ae3bd802): 49 public items of the concept in `execution` and `execution_runtime`, plus the 4 of the port it was

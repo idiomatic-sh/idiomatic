@@ -359,6 +359,8 @@ gate.
 | Tastemaker check (old SDK, pinned) | one edit | **nf139 15,821.3 ms** (CPU 15,783.1 ms); recorded earlier: 43,236.8 ms (OS, load 6.9; cold was 56.6 s against G's 22.6, so loaded) | 15,142 ms 5e10c3cbd (W121:17) | **1.04%** (CPU 0.93%); indicative, recorded earlier: b121 0.1% | floor only | b139: pinned |
 | Tastemaker check (old SDK, pinned) | start-up | no cell: start-up is per language, and the check has no zero-file row (W121:26) | none | none | none | none |
 | Tastemaker check (old SDK, pinned) | store size | **nf139 2,482,937 B**; recorded earlier: 2,482,937 B (OS; LP store_bytes) | 2,477,287 B, the plain-composition check (engine/STATE.md:10974, PG 52) | **0 B**; indicative, recorded earlier: b121 0.0%; byte spread | floor only | b139: pinned |
+| dagster | Ruff suppression (`fragments/noqa-ranges.ryoql` reads `indent-region`, now python's named relation; owner D2, mechanisms.md M51) | measured beside the new tree in the gate's window (perf row 56: 2.651 -> 0.680 s at c57 -> c62, engine/STATE.md:4902-4911) | 0.680 s, c62 5d7a2846c (perf row 56) | measured before the gate, the nf139 way | answers identical; <= b139 x (1+NF) | b139: the relation moves from the catalog fill to the named path with no new mechanism; nothing below build 139 is expected |
+| Tastemaker replay (`tm --tm-batch`) | the rules that read `mention`, now rust's named relation (`idiomatic-arch-digest-not-stamp-alone`, `idiomatic-arch-no-env-reads`; owner D2, mechanisms.md M51) | the replay image's identity receipts and CPU on build 139 | none | the replay cells' floors (section 8.3) | receipts byte-equal; the replay CPU cells by the rule above | b139: no change of answer or cost |
 
 ### 8.5 Noise floors measured
 

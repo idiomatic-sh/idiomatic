@@ -10,8 +10,9 @@
 ## 1. Purpose
 
 ryoql reads RyoQL, the language rules are written in. It turns query text into a checked program, or into a refusal a
-person can read, placed in the text. It owns three things: the syntax (text to a written program), the parse the lint
-path uses (module catalogs and rule texts), and the front checks (names, links, declarations, parameter types). It is
+person can read, placed in the text. It owns one thing, reading RyoQL, in three steps: the syntax (text to a written
+program), the parse the lint path uses (module catalogs and rule texts), and the front checks (names, links,
+declarations, parameter types). It is
 its own crate so that the language's grammar and its refusals live in one place below `plan`, which lowers what ryoql
 reads, and so that the lint path can parse rules without ever running the checks.
 
@@ -25,6 +26,7 @@ reads, and so that the lint path can parse rules without ever running the checks
 | the RyoQL vocabulary: the written program with every field, the values a user makes (`RyoQlQuery`, `QueryModuleCatalog`, `QueryModuleSource`, `QuerySourceId`), the refusal types | the relation catalog: relations' (`ryo_relations::Catalog`, injected) |
 | refusal texts of the front checks, byte for byte, including "no parameter type `{name}`" | an older second lowering: deleted; its texts move to plan's `typing/errors.rs` |
 | test fixtures behind the test-only `fixtures` feature | a grammar description or describe use case: not built |
+| a relation outside relations' catalog read by name: `check` accepts it as one of the request's `hosted` relations, as build 139's validation does (`validate_with_observations(.., &names, ..)`) | a language's named relations, `indent-region` and `mention` among them (owner D2, ledger L4): the language declares them, plan lowers a read of one as `InputSource::Named` |
 
 ## 3. Definitions
 
@@ -47,7 +49,7 @@ reads, and so that the lint path can parse rules without ever running the checks
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, relations, operators, measure | winnow =0.7.15, thiserror =2.0.20, hashbrown =0.17.1 | domain/programs (`Parse`), domain/plan (the vocabulary, `CheckedQuery`, `CheckError`), inbound/validate and edges/sdk `query run` (`Check`), edges/sdk and edges/cli (factories) | request (`check`); catalog and load (`modules`, `rules`); never per file |
+| table, relations, operators, measure | winnow =0.7.15, thiserror =2.0.20 | domain/programs (`Parse`), domain/plan (the vocabulary, `CheckedQuery`, `CheckError`), inbound/validate and edges/sdk `query run` (`Check`), edges/sdk and edges/cli (factories) | request (`check`); catalog and load (`modules`, `rules`); never per file |
 
 ## 5. Contract
 
@@ -69,14 +71,16 @@ pub trait Parse: Send + Sync {
 /// Lives in check/interface.rs; validate and the SDK's `query run` hold it.
 pub trait Check: Send + Sync {
     /// Reads, links and checks a query and its modules. Takes the query text, the host's relations and the
-    /// observation inputs; returns the checked query, or `CheckError` (syntax, unknown relation, type, invalid
-    /// declaration, observation inputs) placed in the text. Called once per request.
+    /// observation inputs; returns the checked query, or `CheckError` (syntax, unknown relation, invalid declaration,
+    /// observation inputs) placed in the text. Called once per request.
     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError>;
     /// The same as `check`, with the modules already parsed once per catalog: reads only the root. Exists so a caller
     /// that parsed the catalog does not parse it again; answers what `check` answers for the same bundle.
     fn check_parsed(&self, request: QueryRequest, modules: &ParsedModules) -> Result<CheckedQuery, CheckError>;
-    /// Finds where the query compares `kind` with `word`, for an "unknown kind" refusal. Returns `Located` when exactly
-    /// one such comparison exists in a module, else `Unlocated`. Never fails. Called at most once per request.
+    /// Finds where the query compares `kind` with `word`, for an "unknown kind" refusal. Returns `Located` (the
+    /// comparison's step origin, its span the comparison's) when exactly one such comparison exists in the linked
+    /// program and its step has an origin, root steps included; else `Unlocated`. Never fails. Called at most once per
+    /// request.
     fn locate(&self, query: &CheckedQuery, word: QueryView<'_>) -> Attribution;
 }
 ```
@@ -101,17 +105,15 @@ pub trait Syntax: Send + Sync {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-/// The winnow parsers behind `Syntax`. Generic over its environment so the operator catalog is fixed at compile time.
-pub struct SyntaxService<E>;
+/// The winnow parsers behind `Syntax`. Generic over its environment so the measuring kit is fixed at compile time.
+pub struct SyntaxService<E: SyntaxEnv>;
 impl<E: SyntaxEnv> SyntaxService<E> {
-    /// Builds the parser from `operators` (operator words are read through the catalog, never copied) and
-    /// `instruments`, the measuring kit (`InstrumentsOff` in default builds). Called once by the edge.
-    pub fn new(operators: E::Operators, instruments: E::Instruments) -> Self;
+    /// Builds the parser from `instruments`, the measuring kit (`InstrumentsOff` in default builds). The parser looks
+    /// no operator up (build 139's winnow adapter has no operator lookup). Called once by the edge.
+    pub fn new(instruments: E::Instruments) -> Self;
 }
 /// What `SyntaxService` is built from; the edge names one marker type that implements it.
 pub trait SyntaxEnv: Send + Sync {
-    /// The operator catalog the parser reads words through (operators' `OperatorCatalogService`).
-    type Operators: ryo_operators::OperatorCatalog + Send + Sync;
     /// The measuring kit.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
@@ -123,12 +125,13 @@ impl<S: Syntax, I: Instruments> ParseService<S, I> {
     pub fn new(syntax: S, instruments: I) -> Self;
 }
 
-/// The front checks over a `Syntax` and the relation catalog.
-pub struct CheckService<E>;
+/// The front checks over a `Syntax`, the relation catalog and the operator catalog.
+pub struct CheckService<E: CheckEnv>;
 impl<E: CheckEnv> CheckService<E> {
     /// Builds the checks from `syntax`, `catalog` (relations' catalog, which names every relation and column a
-    /// query may read) and `instruments`. Called once by the edge.
-    pub fn new(syntax: E::Syntax, catalog: E::Catalog, instruments: E::Instruments) -> Self;
+    /// query may read), `operators` (operators' catalog, which names every operation a query may call) and
+    /// `instruments`. Called once by the edge.
+    pub fn new(syntax: E::Syntax, catalog: E::Catalog, operators: E::Operators, instruments: E::Instruments) -> Self;
 }
 /// What `CheckService` is built from; the edge names one marker type that implements it.
 pub trait CheckEnv: Send + Sync {
@@ -136,6 +139,9 @@ pub trait CheckEnv: Send + Sync {
     type Syntax: Syntax;
     /// The relation catalog the checks resolve relations and columns against.
     type Catalog: ryo_relations::Catalog + Send + Sync;
+    /// The operator catalog the checks resolve a call's operation against (an unknown one is refused) and from which
+    /// `CheckedQuery.operators` is collected.
+    type Operators: ryo_operators::OperatorCatalog + Send + Sync;
     /// The measuring kit.
     type Instruments: ryo_measure::instruments::interface::Instruments;
 }
@@ -172,7 +178,8 @@ pub struct CheckedQuery {
     pub modules: ParsedModules,
     /// The root with its modules linked in.
     pub linked: WrittenProgram,
-    /// Each declared parameter with the kind the checks resolved; plan makes a placeholder from each.
+    /// Each declared parameter of the linked program with the kind `check` resolved after validation; plan makes a
+    /// placeholder from each.
     pub parameters: Vec<PlanParameter>,
     // observations, hosted, reads, operators: as listed in api.txt.
 }
@@ -181,7 +188,7 @@ pub struct CheckedQuery {
 pub struct PlanParameter {
     /// The parameter's name (operators' one definition).
     pub name: ryo_operators::ParameterName,
-    /// The parameter's kind, resolved at parse.
+    /// The parameter's kind, resolved by `check` from the written type.
     pub kind: ParameterType,
 }
 
@@ -209,12 +216,16 @@ pub enum Attribution {
     Unlocated,
 }
 
-/// A declared parameter's type as written: known, or a name the checks refuse.
-pub enum DeclaredType {
-    /// A type the language has.
-    Known(ParameterType),
-    /// A type it does not have; `check` refuses it with "no parameter type `{name}`".
-    Unknown(TypeName),
+/// One declared parameter, as written; a root's and a fragment's declarations share it and each reads `kind`
+/// against its own vocabulary (fields listed in api.txt).
+pub struct ParameterDeclaration {
+    /// The parameter's name.
+    pub parameter: WrittenParameter,
+    /// Its type as written (`integer`, `list<string>`); `check` resolves it, and refuses one the language does not
+    /// have with "no parameter type `{name}`".
+    pub kind: TypeName,
+    /// Where it is declared.
+    pub span: QuerySpan,
 }
 
 /// The seven kinds a parameter can have.
@@ -251,7 +262,8 @@ pub enum CheckError {
         /// Where the query names it.
         span: QuerySpan,
     },
-    /// Two sides of a test or a column have kinds that do not fit.
+    /// Two sides of a test or a column have kinds that do not fit; only plan's typed refusal carries it, `check`
+    /// never answers it.
     Type {
         /// Where.
         span: QuerySpan,
@@ -310,6 +322,11 @@ pub struct RefusedQuery {
 }
 /// Turns a check error into the printed refusal, byte for byte, so plan's refusals print the same way.
 impl From<CheckError> for RefusedQuery;
+/// What validate, lint and `query validate` print, build 139's text less its Catalog arm: Syntax "{message} at byte
+/// {start}", UnknownRelation "no relation named `{message}`", Type and Invalid "{message}".
+impl Display for RefusedQuery;
+/// The message's text as is.
+impl Display for RefusalMessage;
 
 /// A query the user made: its root text and module catalog. Made with `TryFrom<QueryText>` or `with_modules`;
 /// read with `modules()` and `root()`. Prints its text.
@@ -334,10 +351,10 @@ pub struct QueryTrace;
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-RYOQL-1 | `check` MUST answer a `CheckedQuery` or a placed refusal, and MUST NOT lower to a plan, judge one, or type a step's columns; plan's typed refusals MUST print through `From<CheckError> for RefusedQuery` with today's bytes. | tests `refused_query_bytes`, `check_through_fixtures`; validate_contract front rows |
+| REQ-RYOQL-1 | `check` MUST answer a `CheckedQuery` or a placed refusal, and MUST NOT lower to a plan, judge one, or type a step's columns; plan's typed refusals MUST print through `From<CheckError> for RefusedQuery` and `Display for RefusedQuery` with today's bytes. | tests `refused_query_bytes`, `check_through_fixtures`; validate_contract front rows |
 | REQ-RYOQL-2 | `check` MUST hand on the program it read and linked, its root's id and the hosted relations, so plan never parses the query again. | tests `checked_query_source_and_hosted`, `check_hands_on_the_parse` |
 | REQ-RYOQL-3 | The lint path MUST reach ryoql only through `Parse::modules` and `Parse::rules`; it MUST NOT name `Check`, `CheckService`, `check` or `check_parsed`. | Tastemaker `lint-path-never-checks` |
-| REQ-RYOQL-4 | Today's front refusals MUST be kept: the same error kinds and places; an unreadable module MUST refuse its whole catalog; an unreadable rule MUST come back as `RuleProgram::Unread`, in order; an unknown parameter type MUST be refused with "no parameter type `{name}`". | tests `unknown_parameter_type_refused`, `parse_contract`, `unread_fragment_text`, typecheck `refuses` and `fails` rows; oracle-span front answers |
+| REQ-RYOQL-4 | Today's front refusals MUST be kept: the same error kinds and places; an unreadable module MUST refuse its whole catalog; an unreadable rule MUST come back as `RuleProgram::Unread`, in order; an unknown parameter type MUST be refused with "no parameter type `{name}`"; a fragment parameter type MUST be read against the fragment vocabulary. | tests `unknown_parameter_type_refused`, `fragment_parameter_types_as_written`, `parse_contract`, `unread_fragment_text`, typecheck `refuses` rows; oracle-span front answers |
 | REQ-RYOQL-5 | Parse outputs MUST be shareable by every worker: `Send + Sync`, no `Rc`, `RefCell` or `Cell`. | tests `shared_program_rows`, `parsed_modules_rows` |
 | REQ-RYOQL-6 | The crate MUST import only `table`, `relations`, `operators` and `measure`. | Tastemaker `domain-dependencies`, `internal-package-allowlist`; `cargo tree` |
 
@@ -388,6 +405,11 @@ Feature: check a query
     Then it answers CheckError::Invalid at the declaration's span
     And the message is "no parameter type `set<>`"
 
+  Scenario: a fragment parameter type the fragment vocabulary does not have
+    Given a module declaring a parameter of type path
+    When check is called with a query importing it
+    Then it answers the refusal "unsupported fragment parameter type `path`" at the declaration
+
   Scenario: an unknown relation
     Given a query reading a relation the catalog does not hold
     When check is called
@@ -398,10 +420,15 @@ Feature: locate a kind comparison
   Scenario: exactly one comparison in a module
     Given a checked query that compares kind with a word once, in an imported module
     When locate is called with that word
-    Then it answers Attribution::Located with the module's origin
+    Then it answers Attribution::Located with the module's origin and the comparison's span
+
+  Scenario: exactly one comparison in the root
+    Given a checked query that compares kind with a word once, in a step of the root
+    When locate is called with that word
+    Then it answers Attribution::Located with the root's source id and the comparison's span
 
   Scenario: no place to point at
-    Given a checked query with no comparison, more than one, or one in the root
+    Given a checked query with no comparison of kind with the word, or more than one
     When locate is called
     Then it answers Attribution::Unlocated
 
@@ -431,7 +458,7 @@ Feature: measuring points
 
 | Mechanism it must not change | Why |
 |---|---|
-| M9: plans split per query at load, merged per worker | as build 139; one lowering is a later perf iteration |
+| M9: plans split per query at load, merged per worker | as build 139 through the move; the frozen prepared set (levers L7) comes in through its seam in the lift (owner D7) |
 | M11: producers carried with their text and parsed again | as build 139; `check_parsed` stays a listed call with no caller in this build |
 | M48: two admissions | not this crate's code, but the start-up cells are held at build 139 because of it |
 
@@ -445,19 +472,22 @@ Feature: measuring points
 | every other cell (bar-cell rule) | build 139 re-measured in the same window, medians of three passes | no worse beyond that cell's measured noise floor |
 | findings | the span oracle and the twelve workloads of `short-check.sh` | `same` for every oracle row but the named ones; 12 of 12 workloads equal |
 
-The crate's own improvement (each module parsed once per load, row 8) is held at build 139 in this build: one admission
-(M48) and one lowering (M9) are later perf iterations.
+The crate's own improvement (each module parsed once per load, row 8) holds build 139's figure through the move; one
+admission (M48; levers L1 to L3) then comes in through its seam in the lift, before the merge (BUILD.md, owner D7). No
+listing line of this crate changes for it.
 
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `SyntaxService::new` | `E::Operators: ryo_operators::OperatorCatalog + Send + Sync`, `E::Instruments: Instruments` (`E: SyntaxEnv`) | edges/sdk, edges/cli |
+| `SyntaxService::new` | `E::Instruments: Instruments` (`E: SyntaxEnv`) | edges/sdk, edges/cli |
 | `ParseService::new` | `S: Syntax`, `I: Instruments` | edges/sdk, edges/cli (handed to programs' load) |
-| `CheckService::new` | `E::Syntax: Syntax`, `E::Catalog: ryo_relations::Catalog + Send + Sync`, `E::Instruments: Instruments` (`E: CheckEnv`) | edges/sdk, edges/cli (handed to inbound/validate and the SDK's `query run`) |
+| `CheckService::new` | `E::Syntax: Syntax`, `E::Catalog: ryo_relations::Catalog + Send + Sync`, `E::Operators: ryo_operators::OperatorCatalog + Send + Sync`, `E::Instruments: Instruments` (`E: CheckEnv`) | edges/sdk, edges/cli (handed to inbound/validate and the SDK's `query run`) |
 
-All generic, no `dyn`, no `Arc<dyn>`. `SyntaxEnv` and `CheckEnv` sit in their concept's `service.rs`; `ParseService<S, I>`
-has no bound on the struct. Only the eight crate-private front concepts are built inside `CheckService`.
+All generic, no `dyn`, no `Arc<dyn>`. `SyntaxEnv` and `CheckEnv` sit in their concept's `service.rs`;
+`ParseService<S, I>` has no bound on the struct. Only the nine crate-private front concepts (the eight checks and
+`operation_shapes`) are built inside `CheckService`; it hands each `&E::Catalog` and `&E::Operators` as method
+arguments in place of build 139's free `relation_named`, `name` and `operator_named`.
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -492,7 +522,7 @@ The points are one enum, `RyoqlPoint` (`parse/types.rs`), with `From<RyoqlPoint>
 written outside `types.rs`.
 
 Places with deliberately no point: grammar productions (lines, steps, expressions; per token); the operator word lookup
-while parsing (`OperatorCatalog::find`; per token). Both are measured out of process, by crate.
+in the front checks (`OperatorCatalog::find`; per call written). Both are measured out of process, by crate.
 
 ## 10. Decisions
 
@@ -505,6 +535,12 @@ while parsing (`OperatorCatalog::find`; per token). Both are measured out of pro
 | 5 | who owns a request's declared inputs | `HostedRelation` is relations'; `BoundObservationInput` and `ObservationName` are this crate's | Settled | each type with its concept; ryoql is the lowest crate every user imports |
 | 6 | file length of the moved front, parser and vocabulary | each tip module is a crate-private sibling concept named for it (`binding/`, `checking/`, `expanding/`, `linking/`, `remapping/`, `rooting/`, `validation/`, `observation_inputs/`, `operation_shapes/`; the parser's parts `program_text/`, `program_line/`, `conditions/`), its `interface.rs` one `pub(crate)` trait, its code moved verbatim into `service.rs`; the vocabulary split into `program`, `query_syntax`, `query_tokens`, re-exported flat | Accepted | no file over the length rule, no public item changed |
 | 7 | checklist A2 (one method per use case) for a domain interface | `Parse` keeps two methods and `Check` three, each with its contract (`parse/fixtures/contract.rs`, `check/fixtures/contract.rs`); A2 reads several methods per use case, one trait per concept, for a domain crate | Accepted | the shapes the code and decision 4 already have; Tastemaker's `use-case-methods` admits them beside a contract |
+| 8 | where the operator catalog sits | `CheckEnv::Operators`; `CheckService::new(syntax, catalog, operators, instruments)`; `SyntaxService::new(instruments)`; `CheckService` builds `operation_shapes` and hands each private concept `&E::Catalog` and `&E::Operators` | Made | a reading of the code (ledger L29): build 139's front checks look operators and relations up (validation/service.rs:256-263, syntax/service.rs:280, :293-307, :344) and its parser never does |
+| 9 | where a declared parameter type is resolved | `ParameterDeclaration.kind` stays the written `TypeName`; `check` resolves the linked program's declarations after validation, refuses the first unknown one unwrapped as `Invalid` ("no parameter type `{name}`") and fills `CheckedQuery.parameters` from the same pass | Made | the code's way: a root and a fragment read the written type against different vocabularies (syntax/constants.rs:221-265, checking/service.rs:73-78); the tip resolved it in assembling/service.rs:44-52 |
+| 10 | what a refusal prints | `Display for RefusedQuery` with build 139's text less the Catalog arm, `Display for RefusalMessage` the text as is | Made | the code's way (ledger L28; values program/types.rs:231-241) |
+| 11 | the older lowering's only words in syntax/constants.rs and `plan_orders::OrderBound` | left behind (syntax/constants.rs:147-218, :284-291; values plan_orders) | Made | structure: their only readers are the deleted older lowering, and `dead_code = "deny"` refuses them moved |
+| 12 | where `locate` places a comparison in the root | `Located` at the step's origin, root steps included; `Unlocated` only for none or more than one comparison | Made | the code's way (ledger L32): rooting/service.rs:94-112 gives every root step an origin, location.rs:41-46 reads it |
+| 13 | the derives of the moved vocabulary | each listed type carries build 139's derives; `QueryRequest` and `CheckedQuery` carry `Clone` only, because relations lists `HostedRelation` with `Clone` alone | Made | the code's way: the moved code clones and compares them (typecheck/use_case.rs:79 `parsed.root.clone()`, location.rs:42 `.cloned()`, `BTreeMap<QuerySourceId, _>` keys) |
 
 ## 11. Open items and not checked
 
