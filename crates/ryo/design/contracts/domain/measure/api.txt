@@ -43,7 +43,7 @@ impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName
 impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName
 impl core::cmp::PartialEq for ryo_measure::instruments::types::OutcomeName
 impl core::cmp::Eq for ryo_measure::instruments::types::OutcomeName
-pub struct ryo_measure::instruments::types::Unmeasured
+pub struct ryo_measure::instruments::types::Unmeasured;
 impl core::clone::Clone for ryo_measure::instruments::types::Unmeasured
 impl core::marker::Copy for ryo_measure::instruments::types::Unmeasured
 impl core::fmt::Debug for ryo_measure::instruments::types::Unmeasured

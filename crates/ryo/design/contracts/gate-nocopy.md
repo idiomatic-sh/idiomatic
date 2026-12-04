@@ -89,7 +89,7 @@ pub struct ryo_measure::InstrumentsOff;
 | REQ-NOCOPY-03 (G3) | Allocator calls per bench | No workload MUST exceed build 139's count by more than **+0.5%**. | As G1 |
 | REQ-NOCOPY-04 (G4) | No test-only code in a release image | An image MUST hold 0 symbols matching `Crossings`, `CountingStore` or `dhat`. | `tm`, `vec`, `vec_ts`, `vec_rust` |
 | REQ-NOCOPY-05 (G5) | No real measuring tool in a release image | A binary MUST hold 0 symbols matching `ryo_profile\|idiomatic_sh_ryo_profile\|profile_tools\|InstrumentsOnAdapter\|InstrumentsClockAdapter\|InstrumentsRunCountersAdapter\|RecordingInstruments`; its `main` passes `InstrumentsOff`. | `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` |
-| REQ-NOCOPY-06 (G6) | The `ryo` binary links no `ryo_profile` code | `target/release/ryo` MUST hold no `ryo_profile` symbol, and the command line package MUST have no profiling feature (its targets are the two binaries `ryo` and `ryo-profile`). | The command line package's `ryo` binary and manifest |
+| REQ-NOCOPY-06 (G6) | An install of idiomatic-sh-ryo builds and installs `ryo` only and compiles no profiling tool crate; `ryo-profile` is built from the repository's tools | The normal dependency tree of `idiomatic-sh-ryo` MUST list no `idiomatic-sh-ryo-profile` (nor crabgrind, perf-event2, tracing-chrome, dhat), no source file of the package MUST name `ryo_profile`, `target/release/ryo` MUST hold no adapter symbol, and the package MUST have no profiling feature (its one binary is `ryo`). | The command line package's manifest, sources and `ryo` binary; the profiler package's `ryo-profile` (the planted case) |
 
 ## 7. Behaviour
 
@@ -115,7 +115,7 @@ Feature: The no-copy gate
     Then the count is not 0 and the gate fails
 
   Scenario: The profiling binary is the planted case for G6
-    When the G6 pattern is grepped over target/release/ryo-profile
+    When `InstrumentsOnAdapter|InstrumentsClockAdapter` is grepped over the tools' release `ryo-profile`
     Then the count is 1 or more
 ```
 
@@ -231,14 +231,19 @@ the input. Peak (G2) catches the bytes.
    are
    read in the measuring images instead (profiling.md 1.7).
 
-### 8.6 G6: the `ryo` binary
+### 8.6 G6: an install of idiomatic-sh-ryo
 
-1. `cargo build -p idiomatic-sh-ryo --release --bins`.
-2. `nm --defined-only target/release/ryo | grep -cE
-   'ryo_profile|idiomatic_sh_ryo_profile|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter'`
-   prints 0.
-3. The same over `target/release/ryo-profile` prints 1 or more (the planted case).
-4. `cargo metadata` shows no `profile` feature on `idiomatic-sh-ryo`.
+1. `cargo tree -p idiomatic-sh-ryo --edges normal --prefix none | grep -cE
+   '^(idiomatic-sh-ryo-profile|crabgrind|perf-event2|tracing-chrome|dhat) '` prints 0: installing idiomatic-sh-ryo
+   compiles no profiling tool crate. This is the proof; the symbol lines below are evidence, since fat LTO can inline
+   an adapter away and leave no named symbol.
+2. `grep -rlE 'ryo_profile|idiomatic-sh-ryo-profile' crates/ryo/crates/edges/idiomatic-sh-ryo | wc -l` prints 0.
+3. `cargo build -p idiomatic-sh-ryo --release --bins`, then `nm --defined-only target/release/ryo | grep -cE
+   'InstrumentsOnAdapter|InstrumentsClockAdapter'` prints 0.
+4. The planted case: `cargo build --manifest-path tools/Cargo.toml -p idiomatic-sh-ryo-profiler --release --bins`,
+   then the same `nm` line over `tools/target/release/ryo-profile` prints 1 or more. The pattern names only adapter
+   types, since the binary's own crate is named `ryo_profile` and that name would match its `main` with no adapter.
+5. `cargo metadata` shows no `profile` feature on `idiomatic-sh-ryo`.
 
 | Line | Catches |
 |---|---|
@@ -255,7 +260,7 @@ the input. Peak (G2) catches the bytes.
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| a `profile` cargo feature | the second binary `ryo-profile`, which passes a real adapter (G6) |
+| a `profile` cargo feature | `ryo-profile`, in its own package in the repository's tools (`tools/profiler`), which passes a real adapter (G6) |
 
 ## 10. Decisions
 

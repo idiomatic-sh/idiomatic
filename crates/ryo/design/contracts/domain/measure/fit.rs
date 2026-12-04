@@ -117,6 +117,26 @@ fn listed_adapters() -> usize {
     usize::try_from(count).unwrap_or(usize::MAX)
 }
 
+/// Profile request R1: `Unmeasured` is a unit struct, so an adapter outside measure answers the value itself from
+/// `enter` (mirrors `pub fn enter(node: usize, input: usize) -> Option<ThreadTime> {`
+/// @2a207464c:crates/ryo/crates/values/src/profile.rs:83, whose dormant ledger answers no start).
+#[derive(Clone)]
+struct CountsOnly {
+    /// Outcomes counted, shared by every clone of the adapter.
+    outcomes: Arc<Mutex<u64>>,
+}
+
+impl Instruments for CountsOnly {
+    type Start = Unmeasured;
+    fn enter(&self, _point: PointName) -> Self::Start {
+        Unmeasured
+    }
+    fn leave(&self, _start: Self::Start, _rows_in: RowsIn, _rows_out: RowsOut) {}
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
+        *self.outcomes.lock().unwrap_or_else(std::sync::PoisonError::into_inner) += 1;
+    }
+}
+
 /// Finding N15: `RecordedEvent` is `Copy`, so a test reads an event out of the recorder's list and keeps comparing it
 /// (mirrors `metrics[0] += u64::from(ran);` @2a207464c:crates/ryo/crates/values/src/profile.rs:122).
 fn first_left(events: &RecordedEvents) -> usize {

@@ -11,17 +11,20 @@
 # `FilledColumns` and the run dictionary's maps are absent on purpose (sheet section 9).
 # Lines that name a table type (Position, NameText, CellWord, ColumnNumber, `ryo_tree::TreeRead`) depend on the table
 # contract; the table spike (gate-outcome.md section 8.9, S1) records a pass.
-# Names from other sheets: ryo_programs::{Programs, BoundPrograms} (domain/programs: `plan()`, `cut(RuleOrdinal)`,
-# `reads(RuleOrdinal, LanguageNumber)`, `reads_unclaimed(RuleOrdinal)`), ryo_language::{SourceWords, SourcePath,
-# ByteSlice} (outbound/language), ryo_symbols::{Intern, TextId}, ryo_operators::RuleOrdinal (the rule key execute,
-# programs and project share).
-# Rules the listing follows: two use cases, one method each, at their full paths; no data type implements a use case;
+# Names from other sheets: ryo_programs::{Programs, BoundPrograms} (domain/programs: `Programs::{cut, emit}`,
+# `BoundPrograms::{plan, node, emit}`), ryo_language::{SourceWords, SourcePath, ByteSlice} (outbound/language),
+# ryo_symbols::{Intern, TextId, TextBytes} (domain/symbols), ryo_operators::{RuleOrdinal, StepNumber, Compare,
+# Function} (domain/operators; `RuleOrdinal` is the rule key execute, programs and project share), ryo_tree::Presence
+# (domain/tree, re-exported here).
+# Rules the listing follows: two use cases at their full paths (`prepare_screens`; `contents` and `checks`); no data
+# type implements a use case;
 # `ScreenFile` is a value trait in the screen use case's types.rs, implemented by execute; every two-way answer is a
 # two-variant enum and every tuple a struct; no `Option`; no call takes the worker's dictionary layer except
 # `prepare_screens`, which is lent it within the one call (decision 7); nothing takes a store; `ScreenFile::facts` lends
 # the filled relation in place as a `Copy` reader. Files: sheet section 5t.
-# COUNT: 39 public items (3 traits, 11 trait methods, 2 associated types, 8 structs, 12 enums, 3 inherent functions),
-# plus 28 variant lines and 3 impl lines. Build 139 had 271 public items in the 19 screening files.
+# COUNT: 67 public items (6 traits, 17 trait methods, 2 associated types, 15 structs, 14 enums, 12 inherent functions,
+# 1 re-export), plus 33 variant lines and 10 impl lines: 110 lines (44 USE CASES, 48 PORTS, 18 FACTORIES). Build 139
+# had 271 public items in the 19 screening files.
 
 # ---- the calls it offers ----
 # The public lines are in three sections. USE CASES is the contract the crate offers (its use-case traits and the
@@ -31,7 +34,7 @@
 
 # USE CASES
 pub trait ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase: Send + Sync
-pub fn ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase::prepare_screens(&self, &ryo_programs::Programs, &ryo_programs::BoundPrograms, ryo_screen::ScreenTarget<'_>, &mut impl ryo_symbols::Intern) -> ryo_screen::Screens
+pub fn ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase::prepare_screens(&self, &ryo_programs::Programs, &ryo_screen::ScreenRequirements, &ryo_programs::BoundPrograms, ryo_screen::ScreenTarget<'_>, &mut impl ryo_symbols::Intern) -> ryo_screen::Screens
 pub trait ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase: Send + Sync
 pub fn ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase::contents<F: ryo_screen::ScreenFile>(&self, &ryo_screen::Screens, &[ryo_operators::RuleOrdinal], &F, &mut ryo_screen::ScreenScratch, &mut [ryo_screen::Verdict])
 pub fn ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase::checks<F: ryo_screen::ScreenFile>(&self, &ryo_screen::Screens, &[ryo_operators::RuleOrdinal], &F, &mut ryo_screen::ScreenScratch, &mut [ryo_screen::Verdict])
@@ -42,18 +45,18 @@ pub enum ryo_screen::Verdict::Run
 pub enum ryo_screen::Verdict::Skip
 pub struct ryo_screen::ScreenScratch
 impl core::default::Default for ryo_screen::ScreenScratch
+pub struct ryo_screen::ScreenRequirements
+impl core::default::Default for ryo_screen::ScreenRequirements
 pub struct ryo_screen::Screens
 pub fn ryo_screen::Screens::asked_first(&self) -> &[ryo_relations::Relation]
 pub fn ryo_screen::ScreenScratch::literal_positions(&self) -> ryo_table::Count
 pub fn ryo_screen::Screens::requirement_programs(&self) -> ryo_table::Count
 pub struct ryo_screen::Offered { pub numbered: ryo_screen::Numbering, pub expands: ryo_relations::Expansions, pub available: ryo_screen::Availability, pub absent: ryo_screen::Presence }
-pub struct ryo_screen::ScreenLanguage<'a> { pub kinds: &'a [ryo_table::NameText<'static>], pub fields: &'a [ryo_table::NameText<'static>], pub words: ryo_language::SourceWords, pub relations: &'a [ryo_screen::RelationOffer] }
+pub struct ryo_screen::ScreenLanguage<'a> { pub language: ryo_language::LanguageNumber, pub kinds: &'a [ryo_table::NameText<'static>], pub fields: &'a [ryo_table::NameText<'static>], pub words: ryo_language::SourceWords, pub relations: &'a [ryo_screen::RelationOffer] }
 pub enum ryo_screen::ScreenTarget<'a>
 pub enum ryo_screen::ScreenTarget::Claimed(&'a ryo_screen::ScreenLanguage<'a>)
 pub enum ryo_screen::ScreenTarget::Unclaimed
-pub enum ryo_screen::Presence  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub enum ryo_screen::Presence::Absent
-pub enum ryo_screen::Presence::Present
+pub use ryo_tree::Presence
 pub enum ryo_screen::Numbering  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_screen::Numbering::Numbered
 pub enum ryo_screen::Numbering::Unnumbered
@@ -89,16 +92,18 @@ pub fn ryo_screen::domain::witness_run::interface::WitnessRun::checks<F: ryo_scr
 # The file the screen reads, which execute implements
 pub trait ryo_screen::ScreenFile
 pub type ryo_screen::ScreenFile::Tree: ryo_tree::TreeRead
-pub fn ryo_screen::ScreenFile::any_word(&self, ryo_relations::Relation, ryo_table::ColumnNumber, impl FnMut(ryo_symbols::TextId) -> ryo_screen::WordMatch) -> ryo_screen::WordScan
+pub fn ryo_screen::ScreenFile::any_word(&self, ryo_relations::Relation, ryo_table::ColumnNumber, impl FnMut(ryo_screen::ScreenWord<'_>) -> ryo_screen::WordMatch) -> ryo_screen::WordScan
 pub type ryo_screen::ScreenFile::Reader<'r>: ryo_table::TableRead + Copy where Self: 'r
 pub fn ryo_screen::ScreenFile::facts(&self, ryo_relations::Relation) -> ryo_screen::Facts<Self::Reader<'_>>
 pub fn ryo_screen::ScreenFile::complete(&self) -> ryo_screen::Completeness
 pub fn ryo_screen::ScreenFile::path(&self) -> ryo_language::SourcePath<'_>
+pub fn ryo_screen::ScreenFile::parse(&self) -> ryo_screen::ParseRecovery
 pub fn ryo_screen::ScreenFile::read_in_part(&self) -> &[ryo_relations::Relation]
 pub fn ryo_screen::ScreenFile::rows_known(&self, ryo_relations::Relation) -> ryo_screen::RowsKnown
 pub fn ryo_screen::ScreenFile::source(&self) -> ryo_language::ByteSlice<'_>
 pub fn ryo_screen::ScreenFile::tree(&self) -> &Self::Tree
 pub fn ryo_screen::ScreenFile::words(&self) -> ryo_screen::PositionWords<'_>
+pub fn ryo_screen::ScreenFile::text(&self, ryo_symbols::TextId) -> ryo_symbols::TextBytes<'_>
 pub struct ryo_screen::Completeness { pub kinds: ryo_screen::ProjectionCoverage, pub fields: ryo_screen::ProjectionCoverage, pub words: ryo_screen::ProjectionCoverage }
 pub enum ryo_screen::Facts<R>
 pub enum ryo_screen::Facts::Rows(R)
@@ -117,33 +122,53 @@ pub enum ryo_screen::WordScan::Unknown
 pub enum ryo_screen::WordMatch  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_screen::WordMatch::Matches
 pub enum ryo_screen::WordMatch::Misses
+pub enum ryo_screen::ScreenWord<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_screen::ScreenWord::Known(ryo_symbols::TextId)
+pub enum ryo_screen::ScreenWord::Text(ryo_symbols::TextBytes<'a>)
 pub enum ryo_screen::ProjectionCoverage  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_screen::ProjectionCoverage::Complete
 pub enum ryo_screen::ProjectionCoverage::Partial
+pub enum ryo_screen::ParseRecovery  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_screen::ParseRecovery::Whole
+pub enum ryo_screen::ParseRecovery::Recovered
 
 # FACTORIES (not a contract)
-pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, I>
-pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(P, I) -> Self where P: ryo_screen::domain::price::interface::Price, I: ryo_measure::instruments::interface::Instruments
-impl<P: ryo_screen::domain::price::interface::Price, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, I>
+pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, C, I>
+pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(P, C, I) -> Self where P: ryo_screen::domain::price::interface::Price, C: ryo_operators::Compare + Send + Sync + 'static, I: ryo_measure::instruments::interface::Instruments
+impl<P: ryo_screen::domain::price::interface::Price, C: ryo_operators::Compare + Send + Sync + 'static, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<P, C, I>
 pub struct ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>
 pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(C, W, I) -> Self where C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments
 impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>
 
-# The use cases take their parts at construction (`Price`, `Clauses`, `WitnessRun`) and the kit. The operator's part of
-# screening is read from the plan when the screens are prepared (`PreparedProgram::{gate, summary}`, each node's
-# `PreparedProgram::call`/`inputs`; a `Crossing.step` n is `PlanNodeId(n)`, plan's numbering); the language-aware part
-# stays private here (decision 1).
-# The tree reads (`kinds_present`, `starting_at`/`ending_at` on `ryo_tree::TreeRead`; `decoded_of`, `property_of`,
-# `diagnostics`, `embedded_segments`, `acceptance_of`, `syntax_error_count` on its supertrait `ryo_tree::TreeText`) all
-# come through the one `TreeRead` bound. `ScreenUseCaseImpl` sends `contents` to `C::contents` and `checks` to `W::checks`.
-# The file port is a generic parameter of `contents` and `checks`, fixed at compile time; no `dyn`.
+# The use cases take their parts at construction (`Price`, `Clauses`, `WitnessRun`, operators' `Compare`) and the kit.
+# The operator's part of screening is read from the plan when the screens are prepared (`PreparedProgram::{gate,
+# summary}`, each node's `PreparedProgram::call`/`inputs`); a rule's step (a crossing's `Crossing.step`, an emit) is
+# mapped to the worker's merged plan by `BoundPrograms::node(rule, step)` (L47); the language-aware part stays private
+# here (decision 1). Each glob and regex the screens test is bound with the `Compare` handed to `new`
+# (`Compare::bind(Function::GlobAny, glob)` per glob, `Function::Matches` per regex) at its first use and kept in a
+# `OnceLock` inside `Screens` (decision 8), filled from one memo `(Function, pattern text) -> Arc<bound comparison>`
+# that the use case holds behind a lock for the linter's life and shares with every `Screens` it prepares, so a pattern
+# compiles once across workers, languages and calls (decision 10); the memo keeps the `Compare` as
+# `Arc<dyn Compare + Send + Sync>`, crossed once per pattern, never per word, hence `C: 'static`.
+# `ScreenRequirements` is the requirement cache (decision 9): one per loaded `Programs`, kept by lint beside it and
+# handed through execute's `ScanInputs` to every `prepare_screens`, found or made under its lock once per rule and
+# `ScreenLanguage.language` (or the unclaimed files). `ScreenFile::parse` says whether the file's parse was whole: on a
+# recovered parse `checks` runs no witness program (build 139's check_session.rs:1280; decision 15).
+# The tree reads (`kinds_present` and `span_of` on `ryo_tree::TreeRead`; `decoded_of`, `property_of`, `diagnostics`,
+# `embedded_segments`, `acceptance_of`, `syntax_error_count` on its supertrait `ryo_tree::TreeText`) all come through
+# the one `TreeRead` bound. `ScreenUseCaseImpl` sends `contents` to `C::contents` and `checks` to `W::checks`.
+# The file port is a generic parameter of `contents` and `checks`, fixed at compile time; no `dyn`. `ScreenFile::text`
+# reads the worker's dictionary for a word's text; `any_word` hands each cell as `ScreenWord::Known(TextId)`, or as
+# `ScreenWord::Text` when its word has no number in the worker's dictionary (build 139's CS/pairs.rs:245-255).
 # Screens is Send + Sync and ScreenScratch is Send; auto traits are not listed by the generator, so a compile-time
 # assertion holds them (sheet section 6).
 # Errors: none. `prepare_screens` is infallible; a pattern that does not compile is a `Need` the screen cannot use, so
 # the program is `Run`. `contents` and `checks` cannot fail: a relation the screen cannot read is `Facts::Unknown`.
 
-# This crate CALLS, privately: `ryo_relations::description::interface::Description`
-#   (`class_of`, to skip engine relations when the screens are prepared, build 139's check_session/pairs.rs:87).
+# This crate CALLS, privately: `ryo_relations::description::interface::Description` (`class_of`, to skip engine
+#   relations when the screens are prepared, build 139's check_session/pairs.rs:87) and
+#   `ryo_relations::catalog::interface::Catalog` (`tree_reading`), each through its stateless unit service named where
+#   called (`DescriptionService`, `CatalogService`; domain/relations/spec.md section 9, L60).
 
 # The constructors that take the kit, for the injected parts
 pub struct ryo_screen::domain::price::service::PriceService<I>
@@ -195,7 +220,7 @@ pub struct ryo_screen::Screen  -- use-case-declares: the data type that implemen
 impl core::default::Default for ryo_screen::Screen  -- use-case-declares: `PrepareScreensUseCaseImpl::new()`, `ScreenUseCaseImpl::new()`
 impl ryo_screen::ScreenUseCase for ryo_screen::Screen  -- use-case-declares: the two impls below
 # On main (f4ae3bd802) the concept has no public item. Its three precursors are not this crate's:
-pub enum ryo_execution_domain::domain::operator::contract::presence::types::PresenceMask  -- to domain/operators: its `AllOf`/`AnyOf`/`Always` per operator is operators' drafted `Gate` (`AllOf`/`AnyOf`/`Never`, read through `PhysicalPlan::gate`), not a per-operator `Screening` (operators sheet 5a(3) rejects it; sheet decision 1); deleted on the tip at c46607e439
+pub enum ryo_execution_domain::domain::operator::contract::presence::types::PresenceMask  -- to domain/operators: its `AllOf`/`AnyOf`/`Always` per operator is operators' `Gate` (`AllOf`/`AnyOf`/`Always`, read through `PreparedProgram::gate`), not a per-operator `Screening` (operators sheet 5a(3) rejects it; sheet decision 1); deleted on the tip at c46607e439
 pub struct ryo_execution_domain::domain::operator::contract::presence::types::InputMask  -- same
 pub enum ryo_execution_domain::domain::operator::contract::presence::types::RowFailure  -- same
 # (`NodeMove::Empty` is pub(crate) in execution_runtime: execute's, perf row 38. `gate_rules` is pub(in ..) in core: execute's, decision 5.)
@@ -215,5 +240,7 @@ pub struct ryo_executor::pair_skip::Demand { pub kinds, pub fields, pub words } 
 pub fn ryo_executor::check_session::pairs::host_executable(&Run, FileId, &mut FilledColumns) -> bool  -- execute's: it answers the host's relation through `ScreenFile::facts`
 # ryo_executor::first (7): SYNTAX, CHILD, Vocab, WalkFact, Language, declaration, span_bytes  -- `Vocab` and `Language` replaced by `ScreenLanguage`; the two name lists stay inside, read through ryo_relations
 # ryo_executor::reader_run (2) and reader_run::pairs (1): file_requirements, fact_family, vocabulary  -- inside `prepare_screens`
-# Also leaving the driver: `pub requirements: Mutex<Vec<(Option<usize>, Arc<Requirements>)>>` and `pub type Requirements` on
-# `check_session::Program` (perf row 49 now lives in `Screens`), and `pub screens: pairs::Retained` on `ReaderState`.
+# Also leaving the driver: `pub requirements: Mutex<Vec<(Option<usize>, Arc<Requirements>)>>` and
+# `pub type Requirements` on `check_session::Program` (perf row 49: computed by `prepare_screens` once per rule and
+# language for the life of the loaded `Programs`, shared by every worker under its lock: `ScreenRequirements`), and
+# `pub screens: pairs::Retained` on `ReaderState`.

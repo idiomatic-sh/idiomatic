@@ -261,7 +261,9 @@ pub trait Resources {
     /// The text of a path word, for path tests.
     fn path(&self, word: CellWord) -> TextBytes<'_>;
     /// Renders the requested nodes through the language, or `OperatorFault` when it refuses; the render-syntax
-    /// kernel asks one request per row, as build 139 does (decision 15).
+    /// kernel asks one request per row, as build 139 does (decision 15). An `Unsupported(RenderReason)` outcome is
+    /// the node's `OperatorFault::UnsupportedRender { context, reason }`, printed as build 139's
+    /// "unresolved render in {context}: {reason}" (packet.rs:484).
     fn render(&mut self, requests: RenderRequests<'_>) -> Result<RenderOutcomes, OperatorFault>;
     /// The open file's bytes.
     fn source(&self) -> OpenFileBytes<'_>;
@@ -736,6 +738,7 @@ process, by crate.
 | 19 | the cross-file phase and the end of a request | in `RunPhase::AfterLastFile` the driver makes no node a view, marks every node constant and keeps a select's file-equality tests, with first-ask records in a `FileBuffers` opened for the cross-file run; `FileBuffers::request_ended` clears the constant memo per request and after a rule's fault in a file | Made | a reading of the code: build 139's `closed_inputs` (session.rs:44-56, finish.rs:1316-1319, :1606-1607) and `release_request` (batch.rs:857, closed_workers.rs:304, check_session.rs:1579, :1596) |
 | 20 | who holds the comparisons once binding is at first ask | `KernelsService::new(C, I)` holds `C` and each item's prepare binds through it; `KernelPrepare::prepare` takes no comparison; `PrepareService::new(I)` holds no kernel set and no comparisons; `RunService::new(K, T, I)` is unchanged | Made | structure: the driver that binds at first ask (decision 18) reaches the comparisons through the kernel set it holds, handed in through `new` |
 | 21 | how the driver turns the tree's kind and field codes into words | `PlanInputs::kind_words` and `field_words`, each indexed by the tree's code; the reverse word-to-codes set made by the driver at first ask; File's native reads (finish.rs:805-1058, 1069-1117) move into `run/file_buffers/value.rs` over `PlanInputs::tree()` | Made | a reading of the code: build 139's `run.kind_sym`/`run.field_sym` and `kind_codes` (check_session.rs:891, finish.rs:924, :3507-3515) |
+| 22 | the type of a render refusal's reason | `RenderOutcome::Unsupported(RenderReason)` and `OperatorFault::UnsupportedRender { context: RenderContext, reason: RenderReason }`, printed `unresolved render in {context}: {reason}`; `RenderReason(pub u8)` is this crate's type, which the language fills from relations' `UnknownReason(u8)` | Made | structure: build 139's text and code kept (packet.rs:484; language semantics/types.rs:88; ledger L81); operators imports no relations (decision 5), so the ledger's `ryo_relations::UnknownReason` cannot be named here |
 
 ## 11. Open items and not checked
 

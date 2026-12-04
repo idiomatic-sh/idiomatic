@@ -21,7 +21,7 @@ pool or a word slice.
 | In | Out |
 |---|---|
 | columnar tables, their size-class column pool and each worker's share of it | a file's tree: domain/tree (`FileTree`) |
-| Copy readers and column cursors; one index per column, built on first use | a join's hash over several columns: operators' scratch |
+| Copy readers and column cursors; one `ryo_table::ColumnIndex` per column, built on first use and kept | the index type, its spare and `InlineKey`: domain/table; a join's index over several columns: operators |
 | the packed forms that carry a file's tables out (`pack`, `renumber`, `population`) and the packed answer rows (`write_answers`) | measuring process memory (`MemoryPort`): inbound/lint |
 | the translation of a filled Symbol column through the word cache | building the file's word map: execute (`WordMap`, handed in by `filled`) |
 | retained tables (`write_retained`), not taken from the pool | a disk-spill store: not built |
@@ -45,6 +45,7 @@ pool or a word slice.
 | answer rows | the packed rows a rule reports for a file (`AnswerRows`) |
 | `Instruments` | the measuring adapter `Stores::new` takes (domain/measure); `InstrumentsOff` in the product and gate images |
 | build 139 | the frozen perf baseline, commit 2a207464c |
+| piece block | a packed table as one worker store reads it: its packed columns and the postings made on its first probe, kept for the store's life |
 | M1, M2, M3, M4, M5, M6, M13, M20, M22, M25, M47 | mechanisms kept from build 139 (mechanisms.md), named in section 8 |
 
 ## 4. Context
@@ -95,7 +96,9 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     type Pieces<'t> = WorkerPieces<'t, P, I>;
     /// Keeps a clone of the step's shape (a reference count) by every table of the step; once per step per worker.
     fn prepare(&mut self, shape: &Shape) -> PreparedShape;
-    /// Starts a table whose columns come from the pool in one `take`, with the room the caller passes; once per table.
+    /// Starts a table: its list and the shape's columns come from the pool in one `list` and one `take`, with the room
+    /// the caller passes (build 139's `with_rows`); every fill of the writer writes those columns in order; once per
+    /// table.
     fn write(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;
     /// Starts a table kept past its step: exact room, not pooled (build 139's `Table::retained`, seven sites).
     fn write_retained(&mut self, shape: &PreparedShape, room: RowCount) -> WorkerWriter<P, I>;
@@ -110,7 +113,8 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     /// Drops repeated rows with build 139's `finish::distinct` (hash sets per call), for every column count; the same
     /// table back when no row repeats. Once per table.
     fn distinct(&mut self, table: WorkerTable<P, I>) -> WorkerTable<P, I>;
-    /// Gives a table's columns back to this worker's pool in one `give` (a filled table's to its shape's spare).
+    /// Gives a table's columns back to this worker's pool in one `give` (a filled table's to its shape's spare); for a
+    /// handle that is not the last, only drops the count (recycle.rs:123-132).
     fn release(&mut self, table: WorkerTable<P, I>);
     /// Packs a table into its sendable form: the per-column loop of build 139's `World::carry`, once per file per
     /// crossing. A column not in `read` packs as the null word with no payload; a File column all of whose cells are
@@ -125,18 +129,22 @@ impl<P: ColumnPool, I: Instruments> Tables for Store<P, I> {
     /// and Flag cells unchanged, a Constant column in place and the others repacked; the home file through `files`.
     fn renumber(&mut self, packed: PackedTable, files: FileRenumbering<'_>, words: WordRenumbering<'_>)
         -> PackedTable;
-    /// Reads every file's packed pieces as one table, in place; once per cross-file run. Refuses pieces of two shapes
-    /// (`ShapesDiffer`) and more rows than a row number holds (`TooManyRows`).
-    fn population(&mut self, pieces: &[&PackedTable]) -> Result<WorkerTable<P, I>, TableError>;
+    /// Reads every file's packed pieces as one table of the step's shape, in place; once per cross-file run. Refuses a
+    /// piece whose shape differs from the step's (`ShapesDiffer`, session.rs:77-80) and more rows than a row number
+    /// holds (`TooManyRows`); zero pieces answer an empty table of the step's shape (`Population::default()`,
+    /// frontier.rs:248). Each piece reads through the store's piece block for its packed table, made once per store.
+    fn population(&mut self, shape: &PreparedShape, pieces: &[&PackedTable])
+        -> Result<WorkerTable<P, I>, TableError>;
     /// Opens a rule's packed answer rows in one file; execute writes each kept row once, typed, as build 139's
     /// `typed` builds `Row.words` (answer.rs:293-340); `finish` answers the `AnswerRows` lint decodes.
     fn write_answers(&mut self, shape: &PreparedShape, room: RowCount) -> AnswerRowsWriter;
-    /// The pieces a key of `column` can be in, each a reader of the population's shape, read in place (build 139's
-    /// `Population::find`: the key's file's pieces through `by_file` when the column names its file, else every
-    /// piece, population.rs:490-527); a table that is not a population is its one piece.
+    /// The pieces a key of `column` can be in, each a reader of the population's shape, read in place: the key's
+    /// file's pieces when `reach` answers `FilePieces` and the key is not the absent word, else every piece
+    /// (population.rs:499, :519-525); a table that is not a population is its one piece.
     fn pieces<'t>(&self, table: &'t WorkerTable<P, I>, column: ColumnNumber, key: CellWord) -> WorkerPieces<'t, P, I>;
     /// `FilePieces` when a key of `column` names its file (build 139's `can_probe`, population.rs:468-488: a Node
-    /// column, or a File column constant per piece), else `EveryPiece`.
+    /// column, or a File column that every piece holds constant at that piece's own file or the null word, :483),
+    /// else `EveryPiece`.
     fn reach(&self, table: &WorkerTable<P, I>, column: ColumnNumber) -> KeyReach;
 }
 
@@ -153,15 +161,25 @@ impl<P: ColumnPool, I: Instruments> TableRead for WorkerReader<'_, P, I> {
     /// Answers a Copy cursor over one column, matched once per column; on a population, over its whole form.
     fn column(&self, column: ColumnNumber) -> WorkerColumn<'_>;
     /// Replaces what `rows` holds with the rows whose cell equals `word`, through the column's index (built on first
-    /// use, kept); on a population, build 139's `matching_rows` (global rows through the offsets, population.rs:449-459).
+    /// use, kept); on a population, build 139's `matching_rows` (global rows through the offsets,
+    /// population.rs:449-459) when `reach` answers `FilePieces`, else the index over the whole form
+    /// (select_kernel.rs:918-944).
     fn matching(&self, column: ColumnNumber, word: CellWord, rows: &mut Vec<RowNumber>);
+    /// Borrows the rows whose cell equals `word` from the column's kept index (build 139's `Index::get`,
+    /// finish.rs:3901-3911); on a population, the whole form's index.
+    fn rows_of(&self, column: ColumnNumber, word: CellWord) -> MatchedRows<'_>;
+    /// Walks the rows whose cell equals `word` and stops at the first the closure answers `Hit` for; on a piece,
+    /// build 139's `ColumnBlock::find` over the piece block's postings (population.rs:288-338); on a population,
+    /// `Population::find`.
+    fn find(&self, column: ColumnNumber, word: CellWord, hit: impl FnMut(RowNumber) -> RowHit) -> RowHit;
 }
-/// Reads a packed table in place, on any thread.
+/// Reads a packed table in place, on any thread; its keyed reads build a column's index on the first ask into a
+/// `OnceLock` with its own `IndexSpare` (decision 18).
 impl TableRead for PackedTable {
     /// A cursor over one packed column.
     type Cursor<'c> = WorkerColumn<'c> where Self: 'c;
 }
-/// Reads answer rows in place, on any thread.
+/// Reads answer rows in place, on any thread; keyed reads as `PackedTable`'s (decision 18).
 impl TableRead for AnswerRows {
     /// A cursor over one answer column.
     type Cursor<'c> = WorkerColumn<'c> where Self: 'c;
@@ -171,15 +189,17 @@ impl ColumnRead for WorkerColumn<'_> {
     /// Answers the cell at a row.
     fn at(&self, row: RowNumber) -> CellWord;
 }
-/// Writes a computed table: by rows (`row`, `gather`, `append`) or by whole columns, never both.
+/// Writes a computed table into the columns `write` took, in order: by rows (`row`, `gather`, `append`) into its first
+/// columns, then each further column whole (`column`, or `TableFill::take` then `column`).
 impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
     /// The table it finishes into.
     type Table = WorkerTable<P, I>;
     /// Appends one row.
     fn row(&mut self, cells: &[CellWord]);
-    /// Writes the shape's next column, whole.
-    fn column(&mut self, cells: &[CellWord]);
-    /// Appends the chosen rows and columns of another table, by one cursor per column.
+    /// Moves a whole column in as the next column (build 139's `out.cols.push(col)`, finish.rs:2263); a column it
+    /// displaces goes back to the pool with the table's `give`.
+    fn column(&mut self, cells: Vec<CellWord>);
+    /// Appends the chosen rows of the named columns of another table into the first columns, by one cursor per column.
     fn gather(&mut self, from: &impl TableRead, rows: &[RowNumber], columns: &[ColumnNumber]);
     /// Appends every row of another table.
     fn append(&mut self, from: &impl TableRead);
@@ -188,11 +208,19 @@ impl<P: ColumnPool, I: Instruments> TableWrite for WorkerWriter<P, I> {
 }
 /// Lets a host or project fill write a computed table column by column with no copy.
 impl<P: ColumnPool, I: Instruments> TableFill for WorkerWriter<P, I> {
-    /// Answers a cleared column from the pool, room kept.
+    /// Answers the next of the columns `write` took, cleared, room kept; no further pool call (build 139's
+    /// `push_const_col`, finish.rs:252-256).
     fn take(&mut self) -> Vec<CellWord>;
     /// Adopts a filled column by value as the shape's next column.
     fn column(&mut self, cells: Vec<CellWord>);
 }
+/// Writes a rule's packed answer rows: each kept row once (`row`), as execute typed it.
+impl TableWrite for AnswerRowsWriter {
+    /// The answer rows it finishes into.
+    type Table = AnswerRows;
+}
+/// Gives an unfinished writer's columns back through `P::give` (build 139's `Drop for Table`, finish.rs:209-215).
+impl<P: ColumnPool, I> Drop for WorkerWriter<P, I> {}
 /// Lets a language fill a relation column by column with no copy.
 impl<P: ColumnPool, I: Instruments> TableFill for WorkerFiller<P, I> {
     /// Answers the next spare column of this shape, cleared, room kept.
@@ -253,13 +281,15 @@ pub struct WorkerTable<P: ColumnPool, I>;
 pub struct WorkerReader<'t, P: ColumnPool, I>;
 /// A Copy column cursor.
 pub struct WorkerColumn<'c>;
-/// A computed table being written.
-pub struct WorkerWriter<P, I>;
+/// A computed table being written; the bound lets its drop give the columns back (rustc E0367).
+pub struct WorkerWriter<P: ColumnPool, I>;
 /// A language's fill being written.
 pub struct WorkerFiller<P, I>;
 /// A table's sendable form: Send + Sync; it holds the step's `Shape`, its rows, its home file and its packed columns.
 pub struct PackedTable;
-/// The packed rows a rule reports for a file: Send + Sync.
+/// The packed rows a rule reports for a file: Send + Sync; each kept row as build 139's `Row` (answer.rs:101-105): its
+/// words in one boxed slice and its place; read through `TableRead`, the place is the last two Number columns of the
+/// answer shape execute prepares.
 pub struct AnswerRows;
 /// A rule's packed answer rows being written.
 pub struct AnswerRowsWriter;
@@ -323,7 +353,8 @@ impl From<StorePoint> for PointName;
 Every field is private but `PoolColumns`' (the pool contract's own column list). The derives and the hand-written
 `Clone`, `Copy` and `Drop` impls are api.txt's. No error type of its own: `filled`, `pack` and `population` refuse with
 the table listing's `TableError` (section 7); nothing fails per cell or per row; running out of memory is the
-allocator's abort. Crate-private: `ColumnIndex`, `Words`, `Population`, `CarriedBlock`, `KeptRoom`, `Poolable`, and
+allocator's abort. Crate-private: `KeptIndexes` (a table's `ryo_table::ColumnIndex` per column), `WorkerRoom` (the
+store's `IndexSpare`, kept index allocations and piece blocks), `PieceBlock`, `Words`, `Population`, `CarriedBlock`, and
 the null word `NULL` (`u64::MAX`, constants.rs).
 
 ## 6. Requirements
@@ -354,8 +385,13 @@ Feature: tables through the table contract
 
   Scenario: an index is built once per column
     Given one table
-    When matching is called twice on the same column
-    Then the column's index is built once and kept with the table
+    When rows_of then matching are called on the same column
+    Then the column's index is built once and kept with the table, and rows_of borrows its rows
+
+  Scenario: an unfinished writer gives its columns back
+    Given a writer that took the shape's columns
+    When it is dropped before finish
+    Then its columns go back to the pool through give
 
   Scenario: a retained table takes no pooled column
     Given a step that keeps a table past its end
@@ -396,7 +432,6 @@ Feature: packed tables
       | Short    |
       | Int      |
       | Full     |
-      | Stored   |
 
   Scenario: pack carries what the cut reads
     Given a table of a File, a Node, a Symbol and a Number column, the file's number and the hand-over's numbers
@@ -413,12 +448,24 @@ Feature: packed tables
     And the block's home file is re-numbered, and the null word and every Span, Number and Flag cell are unchanged
 
   Scenario: a population reads in place
-    Given packed pieces from several files
+    Given packed pieces from several files and the step's prepared shape
     When population is called
     Then they read as one table with no copy of their words
     And pieces for a key of a Node column hands out only that key's file's pieces, each read in place
+    And a File column a one-row piece holds constant at another file answers EveryPiece
+    And each piece's find stops at the first row its closure hits
     And a whole read of a column reads the whole form, made once
-    And pieces of two shapes are refused with ShapesDiffer
+    And a piece whose shape differs from the step's is refused with ShapesDiffer
+
+  Scenario: a population of no pieces
+    Given the step's prepared shape and no packed piece
+    When population is called
+    Then it answers an empty table of the step's shape
+
+  Scenario: postings shared on one store
+    Given two populations made on one store over the same packed table
+    When each probes the same column
+    Then the piece block's postings are made once and read by both
 
   Scenario: answer rows
     Given a rule's kept rows, typed by execute, for one file
@@ -440,7 +487,8 @@ Feature: filled tables and the word cache
   Scenario: a fill of the wrong shape
     Given a filler of a shape with three columns
     When two columns with rows, or three columns of different lengths, are filled
-    Then filled refuses with WrongColumnCount or UnequalColumnLengths, and the spare is kept for the next fill
+    Then filled refuses with WrongColumnCount or UnequalColumnLengths and the refused fill's columns are freed, as
+      build 139's fill_into drops them (packet.rs:231-239)
 
   Scenario: thread bounds
     Given the store's types
@@ -461,10 +509,10 @@ Feature: measuring points
 |---|---|---|
 | row 9: keep switch and retention eviction removed (19.00 to 16.61 s; 1,747.6 to 1,478.5 MiB) | the memory budget enters only at the worker's store | `StoreFactory::worker(WorkerShare)` |
 | row 18: packed answer rows (dagster peak 1,845.1 to 1,510.0 MiB; retained 329,091,157 to 58,324,039 bytes) | packed_words, packed_table (`pack`), carried_block (`renumber`), answer_rows (`write_answers`: the typed rows' words) | `Tables::{pack, renumber, write_answers}`, `PackedTable`, `AnswerRows` |
-| row 22: one index per column per table (set-ups 557,238 to 24,973; -5.645 CPU-s) | column_index, built on the first `matching`, kept in the table's shared inner | `WorkerReader::matching` |
-| row 23: shared project populations (132.153 to 120.127 CPU-s; 9,487.7 to 1,874.2 MiB) | population: packed pieces read as one table in place | `Tables::population(&[&PackedTable])` |
+| row 22: one index per column per table (set-ups 557,238 to 24,973; -5.645 CPU-s) | kept_indexes: one `ryo_table::ColumnIndex` per column, built on the first keyed read, kept in the table's shared inner, its buffers in the store's `IndexSpare` | `WorkerReader::{rows_of, matching, find}` |
+| row 23: shared project populations (132.153 to 120.127 CPU-s; 9,487.7 to 1,874.2 MiB) | population: packed pieces read as one table in place; piece_block: a block's postings made once per store | `Tables::population(&PreparedShape, &[&PackedTable])`, `Tables::pieces`, `TableRead::find` |
 | row 25: filled columns read in place (django start-up 166.1 to 77.6 ms; fastapi 0.97 to 0.86 CPU-s) | the language fills the `WorkerWriter`; `finish()` gives a table read with no copy | `TableFill::{take, column}`, `WorkerWriter::finish` |
-| row 32: row-id lists borrow the index (cold-list django 2.144 to 0.961 s) | column_index: `matching` copies the key's rows into the caller's reused list (build 139 borrowed the slice on three paths: view_probe.rs:191-192, view_entry.rs:72-78, finish.rs:3561-3562; variant C's figure does not cover it) | `TableRead::matching` |
+| row 32: row-id lists borrow the index (cold-list django 2.144 to 0.961 s) | kept_indexes: `rows_of` borrows the key's rows from the kept index, as build 139's `Index::get` (view_probe.rs:191-192, view_entry.rs:72-78, finish.rs:1085-1091; ledger L5) | `TableRead::rows_of` |
 | row 37: size-class pool, 32 MB, 1/16 cap (jemalloc -14 to -17%; second-half allocations -67 to -73%) | column_pool (`ColumnPoolService`); `release` and drop return columns to the worker's pools, one borrow per table | `ColumnPool::{list, take, give}`, `Stores::new(P, I)`, `Tables::release` |
 | row 39: text cells to symbol ids through a word cache (django 16.29 to 13.93 CPU-s; `native_get` 229.2 M to 12.5 M calls) | worker_reader: the lent column's one-pass translation, cached in the filled table | `Tables::filled(.., &WordMap)`, `WordMap::run_word`, `WorkerColumn::at` |
 | row 54: share per active worker (ten workers, peak down 7 to 10%) | store: the share set on the job's thread by `ColumnPool::share`, restored when the store drops | `StoreFactory::worker(WorkerShare)` |
@@ -475,7 +523,7 @@ Feature: measuring points
 | M2: the answer words travel with the rows: execute's `AnswerWords` in each `RuleAnswer::Rows` beside `S::Answers`, decoded by lint (execute decision 20) | row 18 |
 | M3: `pack` is the per-column loop of build 139's `World::carry`, handed the file, the read columns and `CarryNumbers` | row 18; row 7's columns with no payload |
 | M4: no `lend`; `renumber` is build 139's `CarriedBlock::receive`, once per block at the coordinator | row 18 |
-| M5: `Population` read in place; postings per piece per column, on first probe | row 23 |
+| M5: `Population` read in place; a packed block's postings made on its first probe and kept per block for the worker store's life, shared by every population on that store (ledger L36) | row 23 |
 | M6: no `column_into`; the keyed antijoin reads its keys by cursor | no column copies |
 | M13: the lent-column translation through the word cache stays in the store | row 39 |
 | M20: an empty answer makes no table | nothing is made for nothing |
@@ -517,8 +565,9 @@ population's use cases; operators reach it at `FileBuffers::open`. Generic over 
 
 The thread-locals the crate keeps (build 139's, unchanged): behind `ColumnPool` in `ColumnPoolService`, `POOL` (the
 size-class columns), `POOL_LIMIT` (the share) and `COLS` (the column lists); private beside it, `RCS` (the shared
-tables' own allocations, recycle.rs:16); in `column_index`, `IX_SCRATCH`, `IX_KEPT` and `IX_RCS` (an index's scratch
-and the kept index buffers, finish.rs:3796-3797, :3960). Only the first three are swappable through the pool contract.
+tables' own allocations, recycle.rs:16). Only these three are swappable through the pool contract. Build 139's index
+thread-locals are not kept as thread-locals: `IX_SCRATCH` and `IX_KEPT` are domain/table's `IndexSpare` and `IX_RCS`
+the kept index allocations, both held in the store's `WorkerRoom` (ledger L34, L71; finish.rs:3796-3797, :3960).
 
 | No flags: switches of earlier drafts and builds | Replaced by |
 |---|---|
@@ -544,8 +593,9 @@ and the kept index buffers, finish.rs:3796-3797, :3960). Only the first three ar
 | `store.pool.take` | per table's columns taken | yes |
 
 Places with deliberately no point: `Tables::read` (a pointer copy); `WorkerReader::cell`, `kind`, `rows`, `column`;
-`WorkerColumn::at` (per cell); `WorkerReader::matching` and `WorkerWriter::row` (per row); `ColumnPoolService::give` and
-`share` (per table, enclosed by `store.tables.release` and `store.factory.worker`); `WordMap::run_word` (per cell).
+`WorkerColumn::at` (per cell); `WorkerReader::matching`, `rows_of`, `find` and `WorkerWriter::row` (per row);
+`ColumnPoolService::give` and `share` (per table, enclosed by `store.tables.release` and `store.factory.worker`);
+`WordMap::run_word` (per cell).
 
 ## 10. Decisions
 
@@ -553,7 +603,7 @@ Places with deliberately no point: `Tables::read` (a pointer copy); `WorkerReade
 |---|---|---|---|---|
 | 1 | is a file's tree the store's | no: domain/tree holds it; the store has no tree section and does not import relations | Made | one thing per crate |
 | 2 | who measures process memory (`MemoryPort`) | inbound/lint, not the store | Accepted | the store owns one thing, tables |
-| 3 | where the pools live | thread-local inside the store, as build 139's measured code; no disk-spill store; main's `KeptRoom` and `Poolable` kept as crate-internal concepts; the contract test takes the adapter as a parameter | Made | the measured code |
+| 3 | where the pools live | thread-local inside the store, as build 139's measured code; no disk-spill store; main's `KeptRoom` and `Poolable` are not carried (build 139's size-class pool replaced them and calls neither: finish.rs:192-207, :258-275); the contract test takes the adapter as a parameter | Made | the measured code |
 | 4 | the per-worker maker and the tree lines the table contract lacked | the tree is domain/tree's (`FileTree::writer`); the maker is the table's `StoreFactory`, which `Stores` implements, injected at `new` | Made | owner: dependency injection "makes testing so much easier" |
 | 5 | translation of a language's file words | the store keeps build 139's translation: a lent Symbol column is translated into the run's numbers once per column through the word cache (`fact_view.rs`; the maps made at `packet.rs:85-86`, `:104-120`, `:277`); the language keeps its `FileWords`; the store imports table and measure only | Made | owner: "take what we already learned and just put it into a sensible architecture" (M13; perf row 39) |
 | 6 | the store importing scheduler's `WorkerCount` | not needed: `worker` takes the table's `WorkerShare` | Settled | no outbound-to-outbound import |
@@ -564,12 +614,16 @@ Places with deliberately no point: `Tables::read` (a pointer copy); `WorkerReade
 | 11 | the pool contract | `ColumnPool { type Share; share; list(Count) -> PoolColumns; take(RowCount, Count, &mut PoolColumns); give(PoolColumns) }`: `PoolBudget`'s guard, `recycle::take_cols`, `with_rows`'s and `push_const_col`'s one borrow, `release` plus `give_cols` (finish.rs:172-184, :231-235, :253, :263-274; recycle.rs:76-100); hit or miss is not reported | Made | a second pool must see the share; the calls, borrows, keeps and allocations are build 139's |
 | 12 | where the pool bound sits | on `Store`, `WorkerTable` and `WorkerReader`: a `Drop` impl's bounds must be the struct's (rustc E0367), the dropped table gives back through `P::give` and the store holds `P::Share`; PATTERN.md 6.7's "no bound on the struct" is for services, and these are values | Made | build 139's `Drop for Table` releases into the pool (finish.rs:209-215) |
 | 13 | how a packed table's shape crosses | the `PackedTable` holds the step's `Shape` (shared, Send + Sync, table decision 8); no `CarriedSchemas`, which build 139 needed because names and kinds sat behind `Rc` | Made | nothing to intern; shapes are compared by content |
-| 14 | a population's reads | kernels read the pieces in hand: `pieces(table, column, key)` hands the key's file's pieces (`reach` = `FilePieces`) or every piece, each read in place with its own postings (per piece per column, on first probe); `cell`, `column` and `at` read the whole form `full()`, made once; `matching` is `matching_rows` | Made | build 139's piece-in-hand read moved as it is (fate REVERT): `find`, `contains_keys`, `neighbors`, `probe` (population.rs:490-567; keyed.rs:80-87; antijoin_kernel.rs:93-104; finish.rs:3430-3432), `full()` in `make_` (finish.rs:1724-1727), `matching_rows` in the select kernel (select_kernel.rs:966-968) |
-| 15 | who refuses | `filled` refuses a fill of the wrong shape and `population` pieces of two shapes or too many rows, with `TableError` | Made | the moved checks (packet.rs:234-240, population.rs:398-403) refuse in build 139 |
+| 14 | a population's reads | kernels read the pieces in hand: `pieces(table, column, key)` hands the key's file's pieces (`reach` = `FilePieces`, the key not the absent word) or every piece, each read in place; `contains_keys` reads each piece with `find`, stopping at the first full-key hit; a packed block's postings are made on its first probe and kept in the store's piece block for the store's life, shared by every population on that store (ledger L36); `cell`, `column` and `at` read the whole form `full()`, made once; `matching` is `matching_rows` when `reach` is `FilePieces`, else the index over `full()`, built once and kept; `rows_of` borrows that index (ledger L5) | Made | build 139's piece-in-hand read moved as it is (fate REVERT): `find`, `contains_keys`, `neighbors`, `probe` (population.rs:490-567; keyed.rs:80-87; antijoin_kernel.rs:93-104; finish.rs:3430-3432), the block's postings (population.rs:164, :306-314) and `local_blocks` (closed_workers.rs:268, :286), `full()` in `make_` (finish.rs:1724-1727), the select kernel's choice (select_kernel.rs:918-944, :966-973) |
+| 15 | who refuses | `filled` refuses a fill of the wrong shape; `population` refuses a piece whose shape differs from the step's and more rows than a row number (`RowNumber`, u32) holds, with `TableError`; build 139 refused a usize overflow (population.rs:403) and already numbered a population's rows in u32 (`matching_rows`, :454) | Made | the moved checks (packet.rs:234-240, session.rs:77-80, population.rs:398-403) refuse in build 139; the u32 bound is the named row type's |
+| 16 | which columns a writer fills | `write` takes the list and the shape's columns in one `list` and one `take` (build 139's `with_rows`, finish.rs:227-237); `row`, `gather` and `append` fill the first columns; `TableFill::take` on the writer hands out the next taken column and `TableWrite::column(Vec)` moves a whole column in as the next one, its displaced column given back with the table; a writer dropped before `finish` gives its columns back (build 139's `Drop for Table`, :209-215) | Made | a reading of the code: build 139's `copy` took the source's columns and `push_const_col` one more per constant (finish.rs:239-256, :2074-2083), the same pops as the shape's columns taken at once; no allocation is added (a built column, finish.rs:2263, :2299, is moved in as build 139 pushes it) |
+| 17 | build 139's stored block form (`Words::Stored`, `StoredWords`, `StoredValues`, `BlockBytes`, `FixedColumn`) | not carried: its only maker, check_session/stored_block.rs:199, stays behind (application/project/moves.tsv:82, nothing carried is stored); `Words` keeps Constant, Sequence, Byte, Short, Int, Full | Made | a reading of the code: no caller in the new tree makes a stored block |
+| 18 | a packed table's and answer rows' keyed reads | `rows_of`, `matching` and `find` on `PackedTable` and `AnswerRows` build a column's index on the first ask into a `OnceLock` per column with its own `IndexSpare` (the forms are `Send + Sync`); kernels read a population's pieces through `WorkerReader`, not these | Made | structure: build 139 probed only worker-side blocks (population.rs:164, a `RefCell`); the sendable forms read cells in place |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| a join's hash over several columns stays operators' scratch | domain/operators | only one column's index is behind `TableRead::matching` |
+| a join's index over several columns (`index_of`, `table_index` over `ryo_table::ColumnIndex`) | domain/operators | the store keeps one index per column behind `rows_of`, `matching` and `find` |
+| project's repeat check (`Population::same_rows`, `cells`, readers.rs:273, :287) has no store call: project reads the population through `rows`, `pieces` and `cell` | application/project | requests/store.md asks project to state it |
 | no Asymptote lock yet for the fill into the store's writer (the fillers provider bench) | languages work order | registered there |

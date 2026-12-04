@@ -19,21 +19,20 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | File | What it gives you |
 |---|---|
 | C/application/screen/spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| C/application/screen/api.txt | the exact public interface (102 lines above `# NO LONGER PUBLIC`: 44 USE CASES, 40 PORTS, 18 FACTORIES) |
-| C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (108 rows) |
-| C/application/screen/tests.tsv | every test that must pass (30 rows) |
+| C/application/screen/api.txt | the exact public interface (110 lines above `# NO LONGER PUBLIC`: 44 USE CASES, 48 PORTS, 18 FACTORIES) |
+| C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (124 rows) |
+| C/application/screen/tests.tsv | every test that must pass (34 rows) |
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/mechanisms.md | M14, M15, M16, the mechanisms this build moves unchanged |
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file
-(`Skip`, `Run`, `Absent`, `Answered`). application/execute calls `PrepareScreensUseCase::prepare_screens` when a worker
-opens, once per language the worker reads and once for unclaimed files, from the worker's `Programs` and
-   `BoundPrograms`,
-interning the clause words into the worker's lent dictionary; then, on each file, `ScreenUseCase::contents` before
-execute's fill and `ScreenUseCase::checks` after it. The use cases get their parts through `new` (`Price` for
-preparation; `Clauses` and `WitnessRun` for the two passes) and the measuring adapter `I: Instruments`; the file arrives
-in each call as `F: ScreenFile`, which execute implements.
+(`Skip`, `Run`, `Absent`, `Answered`). application/execute calls `PrepareScreensUseCase::prepare_screens` on a worker's
+first file of each language it reads and once for unclaimed files, from the loaded `Programs` and the worker's
+`BoundPrograms`, interning the clause words into the worker's lent dictionary; then, on each file,
+`ScreenUseCase::contents` before execute's fill and `ScreenUseCase::checks` after it. The use cases get their parts
+through `new` (`Price` and operators' `Compare` for preparation; `Clauses` and `WitnessRun` for the two passes) and the
+measuring adapter `I: Instruments`; the file arrives in each call as `F: ScreenFile`, which execute implements.
 
 The build moves build 139's mechanisms behind the contract and never redesigns them: M14, the screens prepared per
    worker
@@ -54,10 +53,10 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean | B1, B5 | Builder |
-| S2 | interface | the built listing equals api.txt (102 lines) | B2 | Builder |
-| S3 | tests exist and pass | of the 30 tests in tests.tsv, the 29 of tests.tsv whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
+| S2 | interface | the built listing equals api.txt (110 lines) | B2 | Builder |
+| S3 | tests exist and pass | of the 34 tests in tests.tsv, the 33 whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
 | S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | B6 | Builder |
-| S5 | `Screens` is Send + Sync, words not kept | the screens grep prints nothing | B7 | Builder |
+| S5 | `Screens` is Send + Sync, words not kept, no thread-local or `RefCell` | the screens grep prints nothing | B7 | Builder |
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
 | S7 | findings and parity identical to build 139 | parity 412/413 on three benches and 411/413 on dagster; cases 12,770, 2,644, 1,015, Tastemaker 294; 12 of 12 workloads equal | `landing-gate.sh`, `three-scores.py`, `short-check.sh` | Integrator |
 | S8 | pairs asked equal to build 139 | row 19 199,111; row 35 Django 111,944; row 28 hono 4,196 | `landing-gate.sh` step 4 | Integrator |
@@ -77,19 +76,21 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml (moves.tsv row 1). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan,
+   Cargo.toml (moves.tsv row 3). MAY IMPORT: the Ryo crates table, tree, symbols, relations, operators, plan,
    programs, language (exactly these 8) and measure (idiomatic-sh-ryo-measure, the injected adapter); outside crates
-   at build 139's versions: regex =1.13.1, smallvec =1.16.3, rustc-hash =2.1.3, bumpalo =3.20.3. Never execute,
-   project, matching (the compiled glob comes from operators' `PreparedProgram::call`) or execution_domain.
+   at build 139's versions: regex =1.13.1 (the literal glob gate, spec decision 8), smallvec =1.16.3, rustc-hash
+   =2.1.3, bumpalo =3.20.3. Never execute, project, matching (each glob and regex is bound through operators'
+   `Compare`, handed to `PrepareScreensUseCaseImpl::new`, spec decision 8) or execution_domain.
 
    ```toml
    [dependencies]       ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators, ryo_plan, ryo_programs, ryo_language, ryo_measure
                         (package idiomatic-sh-ryo-<name>); regex, smallvec, rustc-hash, bumpalo
    [dev-dependencies]   idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
-                        (RecordingInstruments, CountingAllocator); divan =0.1.21 (bench)
+                        (RecordingInstruments); dhat =0.3.3 (allocation counts); divan =0.1.21 (bench)
    [[bench]] performance, path benches/performance.rs, harness = false
    [features]           fixtures = []   (test-only: gates the screen use case's fixtures, the fake ScreenFile and the
-                        contract cases execute runs; the parity and crossings tests use it)
+                        contract cases execute runs, and the three ports' fixtures/contract.rs; the parity and
+                        crossings tests use it)
    [lints] workspace = true
    ```
 
@@ -115,7 +116,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        │       ├── prepare_screens.rs  # mod lines
        │       ├── prepare_screens/    # the per-worker preparation use case
        │       │   ├── interface.rs    # PrepareScreensUseCase
-       │       │   ├── use_case.rs     # PrepareScreensUseCaseImpl<P, I>
+       │       │   ├── use_case.rs     # PrepareScreensUseCaseImpl<P, C, I>
        │       │   ├── types.rs        # ScreenTarget, ScreenLanguage, RelationOffer, Offered, Numbering, Availability
        │       │   └── use_case_test.rs # its tests
        │       ├── screen.rs           # mod lines
@@ -123,7 +124,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        │           ├── interface.rs    # ScreenUseCase { contents, checks }
        │           ├── use_case.rs     # ScreenUseCaseImpl<C, W, I>
        │           ├── types.rs        # ScreenFile (execute implements it), Verdict, Completeness, ProjectionCoverage,
-       │           │                   # Facts, PositionWords, RowsKnown, WordScan, WordMatch
+       │           │                   # Facts, PositionWords, RowsKnown, WordScan, WordMatch, ScreenWord,
+       │           │                   # ParseRecovery
        │           ├── use_case_test.rs # its tests
        │           ├── fixtures.rs     # mod lines (feature `fixtures`)
        │           └── fixtures/        # test-only fakes and contract cases (feature `fixtures`)
@@ -136,24 +138,30 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
            │   ├── interface.rs        # Screening
            │   ├── service.rs          # ScreeningService
            │   ├── service_test.rs     # its tests
-           │   ├── types.rs            # LocationColumn, LocatedNodes, Occupancy, Presence; ids, inputs, Domain, Need
+           │   ├── types.rs            # LocationColumn, LocatedNodes, Occupancy; ids, inputs, Domain, Need
            │   ├── constants.rs        # SYNTAX, CHILD (compared through ryo_relations catalog words)
            │   ├── node_set.rs         # mod lines
            │   ├── node_set/           # NodeSet: value.rs, value_test.rs
+           │   ├── pattern.rs          # mod lines
+           │   ├── pattern/            # Pattern, Matcher (bound on first use): value.rs, value_test.rs
+           │   ├── screen_requirements.rs # mod lines
+           │   ├── screen_requirements/ # ScreenRequirements (the requirement cache): value.rs, value_test.rs
            │   ├── screen_scratch.rs   # mod lines
            │   ├── screen_scratch/     # ScreenScratch: value.rs, value_test.rs
            │   ├── screens.rs          # mod lines
            │   └── screens/            # Screens: value.rs, value_test.rs
-           ├── price/                  # public port Price: types.rs, constants.rs, schedule_plan/value.rs, fixtures/contract.rs
-           ├── clauses/                # public port Clauses: bound_summary/value.rs, projection/value.rs, fixtures/contract.rs
-           ├── witness_run/            # public port WitnessRun: fixtures/contract.rs
+           ├── price/                  # public port Price: types.rs, constants.rs, schedule_plan/value.rs,
+           │                           # service_test.rs, fixtures.rs, fixtures/contract.rs
+           ├── clauses/                # public port Clauses: bound_summary/value.rs, projection/value.rs,
+           │                           # service_test.rs, fixtures.rs, fixtures/contract.rs
+           ├── witness_run/            # public port WitnessRun: service_test.rs, fixtures.rs, fixtures/contract.rs
            ├── summarize/              # pub(crate): Builder's core; summary/value.rs
            ├── atoms/                  # pub(crate): native, base, symbol, literal, matching, regex, number
            ├── filters/                # pub(crate): same_row, filter, file_test, file_guard, in_branch
-           ├── selections/             # pub(crate): select, at_distance, ordered
-           ├── witness_program/        # pub(crate): the compiler roots and its case table
+           ├── selections/             # pub(crate): select, at_distance, ordered; Builder::step's language-aware arms
+           ├── compile/                # pub(crate): the compiler roots and its case table
            ├── optimize/               # pub(crate): collections/passes/{interface.rs, compact, groups, paths, patterns,
-           │                           # precheck, project, regexes}/item.rs
+           │                           # precheck, project}/item.rs
            ├── projections/            # pub(crate): base, fact_projection, group, required_facts
            ├── predicates/             # pub(crate): predicate, below, above, select, captured_suffix
            ├── guards/                 # pub(crate): guards, possible_rows, Exclusion
@@ -169,27 +177,30 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    1. No error type and no errors.rs: neither use case can fail.
    2. Every file within 400 lines (file-length).
    3. No private value beyond sheet 5t's list: every private struct with an inherent impl lands in `Screens`,
-      `ScreenScratch`, `NodeSet` or a value of a concept of sheet 5x (`Summary`, `SchedulePlan`, `BoundSummary`,
-      `Projection`, `FileSymbols`).
+      `ScreenScratch`, `ScreenRequirements`, `NodeSet`, `Pattern` or a value of a concept of sheet 5x (`Summary`, `SchedulePlan`,
+      `BoundSummary`, `Projection`, `FileSymbols`).
    4. The compiler's `Builder` methods are split across `summarize`, `atoms`, `filters`, `selections`; enums go to
       types.rs, literals to constants.rs.
+   5. The moved names that clash with the contract's are renamed (spec decision 14): build 139's struct `Clauses` is
+      `ClauseList`, `cost::Price` is `TestPrice`, the compiler concept is `compile` (`Compile`, `CompileService`).
 
-2. MOVE THE CODE (moves.tsv, 108 rows)
-   102 rewritten (44 of them new files, source `-`), 2 path-only, 4 left behind = 108. 6,882 build 139 lines without
+2. MOVE THE CODE (moves.tsv, 124 rows)
+   118 rewritten (59 of them new files, source `-`), 2 path-only, 4 left behind = 124. 6,882 build 139 lines without
    tests. Every file is rewritten because its inputs change: typed plan nodes for `FinishStep`, `TreeRead` for
-   `NodeTable`, `TextId` for `run.sym`. All sources are at 2a207464c:crates/ryo/crates/executor/src unless named.
+   `NodeTable`, `TextId` for `run.sym`, operators' `Compare` for `ryo_matching`. All sources are at
+   2a207464c:crates/ryo/crates/executor/src unless named.
 
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, inbound.rs, inbound/use_cases.rs, domain.rs | 5 | new; executor Cargo.toml and lib.rs restated | 5 new | dependencies as item 1; no `pair-diagnostics` feature and no `VEC_PAIR_*`/`VEC_PAY_PREP` read |
-   | inbound/use_cases/prepare_screens/ | 11 | check_session/pairs.rs 13-27, 28-33, 34-167, 427-483; check_session.rs 72-85, 959-974; reader_run/pairs.rs; first.rs 7-47; new module file, interface, use_case_test | 8 rewritten, 3 new | `Checks` fields become the prepared `Screens`; called per worker by execute's `open`, once per language (M14; `Retained::merged`); the per-worker requirement cache; `reader_declaration(parser)` -> `ScreenLanguage` data; `vocabulary(parser)` over `Option<&L>` -> the two cases of `ScreenTarget`; `Vocab`, `WalkFact`, `Language` -> `ScreenTarget`, `ScreenLanguage`; words interned into the lent dictionary (decision 7) |
+   | inbound/use_cases/prepare_screens/ | 11 | check_session/pairs.rs 13-27, 28-33, 34-167, 427-483; check_session.rs 72-85, 959-974; reader_run/pairs.rs; first.rs 7-47; new module file, interface, use_case_test | 8 rewritten, 3 new | `Checks` fields become the prepared `Screens`; called per worker on its first file of a language (M14; `Retained::merged`); the requirement cache once per rule and language for the loaded `Programs`, shared by every worker (spec decision 9); the use case's `Compare` handed to each `Screens` (decision 8); `reader_declaration(parser)` -> `ScreenLanguage` data; `vocabulary(parser)` over `Option<&L>` -> the two cases of `ScreenTarget`; `Vocab`, `WalkFact`, `Language` -> `ScreenTarget`, `ScreenLanguage`; words interned into the lent dictionary (decision 7) |
    | inbound/use_cases/screen/ | 10 | check_session/pairs.rs 168-352, 353-392; check_session.rs 1179-1183; new module file, interface, types, use_case_test, fixtures, fixtures/fake, fixtures/contract | 3 rewritten, 7 new | `Checks::exclude`, `asked_first`, `exact_locations`: two calls per file, `contents` then `checks` (M15); `asked_first` computed at preparation, read as `Screens::asked_first`; the driver's `Demand` -> `Completeness`; a fake `ScreenFile` and its contract cases |
-   | domain/screening/ | 22 | pair_summary.rs 1-40, 41-108, 109-128, 129-153; exact.rs 1-62; pair_checks.rs 172-376; pair_skip.rs 423-527; check_session/pairs/atoms.rs; check_session/pairs.rs 393-426; reader_run.rs 12-42; first.rs 4-5, 48-50; new module files, interface, node_set/{value, value_test}, screen_scratch/value_test, screens/value_test, types | 12 rewritten, 10 new | ids, `Domain` (28 variants), `Need` (12), `Attribute`, `Column`; the compiled witness `Program` without its `RefCell<Scratch>` -> `Screens`; `Table.cells`/`WitnessTables` column storage does NOT move into `ScreenScratch` (M16: the cells are execute's store-table copy, lent by `facts`); `FileSummary` per file in `ScreenScratch`; `Atoms::bind` once in `Screens`; `host_executable` via `ScreenFile::facts`; `span_bytes` over `TreeRead::{starting_at, ending_at}` |
-   | the fourteen concepts of sheet 5x | 53 | pair_summary.rs 154-239, 240-529, 530-745, 746-1055, 1056-1334, 1622-1892; pair_summary/{compact, cost 1-107, 108-206, 207-323, exact 63-314, 315-587, 588-712 + 1026-1061, 713-1025, groups, paths, patterns, precheck, project, regexes}.rs; pair_checks.rs 1-171, 377-618, 619-668, 669-764, 765-850, 851-908, 909-1022, 1023-1121, 1122-1162, 1163-1330, 1331-1378; pair_checks/{counts, witness}.rs; pair_skip.rs 1-251, 252-372, 373-422, 528-610; 16 new (the interfaces, optimize/service.rs, passes/interface.rs) | 35 rewritten, 16 new, 2 path-only (the witness tests to evaluate/service_test.rs, the four content-screen tests to clauses/service_test.rs) | summarize, atoms, filters, selections, witness_program, optimize + passes, price (arrange; `Meter`, `Sample` and the switch-reading `omitted` dropped), projections, predicates, guards, certify (behind `Verdict::Answered`), evaluate + six domain families (`nodes_miss` split by its `Domain` arms, each under 120 lines), witness_run, clauses; `allowed` (pair_checks.rs:1062) read by cursor, not collected; pair_summary.rs:1771-1783 (`VEC_PAIR_METER`, the `PAYREGEX` print) and exact.rs:776-784, :898-905, :906-921 (`VEC_PAY_PREP`/`PAYPROOF`, `VEC_PAIR_TRACE`/`PROVEN`, `VEC_EXACT_DIAG`/`PROOF`) dropped |
-   | tests/ | 3 | new tests/allocations.rs, parity.rs, crossings.rs | 3 new | the reader `facts` lends is over execute's store-table copy (M16); the screen never changes a finding; crossings equal the cells read |
+   | domain/screening/ | 28 | pair_summary.rs 1-40, 41-108, 109-128, 129-153; pair_summary/regexes.rs; exact.rs 1-62; pair_checks.rs 172-376; pair_skip.rs 423-527; check_session/pairs/atoms.rs; check_session/pairs.rs 393-426; reader_run.rs 12-42; first.rs 4-5, 48-50; new module files, interface, node_set/{value, value_test}, pattern/value_test, screen_requirements/{value, value_test}, screen_scratch/value_test, screens/value_test, types | 13 rewritten, 15 new | ids, `Domain` (28 variants), `Need` (12), `Attribute`, `Column`; the compiled witness `Program` without its `RefCell<Scratch>` -> `Screens`; `Table.cells`/`WitnessTables` column storage does NOT move into `ScreenScratch` (M16: the cells are execute's store-table copy, lent by `facts`); `FileSummary` per file and the pattern answers per `TextId` across files in `ScreenScratch` (decision 11); `Atoms::bind` once in `Screens`; regexes.rs's `Pattern`/`Matcher` into `screening/pattern/value.rs`, each bound at its first use from the use case's compiled-pattern memo over `Compare` behind the literal gate, the memo being build 139's `PREPARED` in injected form (decisions 8, 10); `host_executable` via `ScreenFile::facts`; `target_steps`/`domain_steps` through `BoundPrograms::node` and `Crossing.bound` (decision 12); `span_bytes` is `TreeRead::span_of` |
+   | the fourteen concepts of sheet 5x | 61 | pair_summary.rs 154-239, 240-529, 530-745, 746-1055, 1056-1334, 1347-1388 + 1470-1481 + 1484-1597 (`Builder::step`'s language-aware arms; operators keeps the rest, L73), 1622-1892; pair_summary/{compact, cost 1-107, 108-206, 207-323, exact 63-314, 315-587, 588-712 + 1026-1061, 713-1025, groups, paths, patterns, precheck, project}.rs; pair_checks.rs 1-171, 377-618, 619-668, 669-764, 765-850, 851-908, 909-1022, 1023-1121, 1122-1162, 1163-1330, 1331-1378; pair_checks/{counts, witness}.rs; pair_skip.rs 1-251, 252-372, 373-422, 528-610; 24 new (the interfaces, optimize/service.rs, passes/interface.rs, the three ports' fixtures.rs and fixtures/contract.rs, price and witness_run service_test.rs) | 35 rewritten, 24 new, 2 path-only (the witness tests to evaluate/service_test.rs, the four content-screen tests to clauses/service_test.rs) | summarize, atoms, filters, selections (with the arms), compile, optimize + passes, price (arrange; `Meter`, `Sample` and the switch-reading `omitted` dropped), projections, predicates, guards, certify (behind `Verdict::Answered`), evaluate + six domain families (`nodes_miss` split by its `Domain` arms, each under 120 lines), witness_run, clauses; `allowed` (pair_checks.rs:1062) read by cursor, not collected; pair_summary.rs:1771-1783 (`VEC_PAIR_METER`, the `PAYREGEX` print) and exact.rs:776-784, :898-905, :906-921 (`VEC_PAY_PREP`/`PAYPROOF`, `VEC_PAIR_TRACE`/`PROVEN`, `VEC_EXACT_DIAG`/`PROOF`) dropped |
+   | tests/, benches/ | 5 | new tests/allocations.rs, parity.rs, crossings.rs, points.rs; benches/performance.rs | 5 new | the reader `facts` lends is over execute's store-table copy (M16), allocations counted by `dhat`; the screen never changes a finding; crossings equal the cells read; every point entered; the crate bench |
 
-   Rows: 5 + 11 + 10 + 22 + 53 + 3 = 104 moved, 4 left behind = 108. The dropped `pair-diagnostics` blocks are named
-   in moves.tsv rows 3, 40 and 49.
+   Rows: 5 + 11 + 10 + 28 + 61 + 5 = 120 moved, 4 left behind = 124. The dropped `pair-diagnostics` blocks are named
+   in moves.tsv rows 3, 41 and 50.
 
    Left behind (4 rows), and code that is not this crate's:
 
@@ -203,30 +214,34 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | reader_run/packet.rs, host_columns.rs | execute's, behind `ScreenFile` (`executable` is outbound/corpus) |
    | project.rs:134-158 (`witness_columns`) | application/project's; rows through execute's `ScreenFile::facts` |
 
-3. MATCH THE INTERFACE (api.txt, 102 lines)
-   The 102 non-comment lines before `# NO LONGER PUBLIC` (44 USE CASES, 40 PORTS, 18 FACTORIES) are the built
+3. MATCH THE INTERFACE (api.txt, 110 lines)
+   The 110 non-comment lines before `# NO LONGER PUBLIC` (44 USE CASES, 48 PORTS, 18 FACTORIES) are the built
    listing.
 
    | Group | Items |
    |---|---|
-   | Use cases | `PrepareScreensUseCase::prepare_screens(&Programs, &BoundPrograms, ScreenTarget<'_>, &mut impl Intern) -> Screens`; `ScreenUseCase::contents<F: ScreenFile>` and `ScreenUseCase::checks<F: ScreenFile>` (same arguments: `&Screens, &[RuleOrdinal], &F, &mut ScreenScratch, &mut [Verdict]`) |
-   | Use-case types | Verdict (Skip, Run, Absent, Answered); Screens (`asked_first`, `requirement_programs`); ScreenScratch (`absent`, `located`, `literal_positions`, Default); ScreenTarget, ScreenLanguage, RelationOffer, Offered, Presence, Numbering, Availability; LocationColumn, NodeSet (`iter`, `occupancy`), Occupancy, LocatedNodes |
-   | Ports | `Price::arrange(&mut WitnessProgram)` and `WitnessProgram`; `Clauses::contents`; `WitnessRun::checks`; `ScreenFile` (Tree, Reader, any_word, facts, complete, path, read_in_part, rows_known, source, tree, words) and Completeness, Facts, PositionWords, RowsKnown, WordScan, WordMatch, ProjectionCoverage |
-   | Factories (not a contract) | `PrepareScreensUseCaseImpl<P, I>` + `new(P, I)`; `ScreenUseCaseImpl<C, W, I>` + `new(C, W, I)`; `PriceService<I>`, `ClausesService<I>`, `WitnessRunService<I>`, each `new(I)` and Clone |
+   | Use cases | `PrepareScreensUseCase::prepare_screens(&Programs, &ScreenRequirements, &BoundPrograms, ScreenTarget<'_>, &mut impl Intern) -> Screens`; `ScreenUseCase::contents<F: ScreenFile>` and `ScreenUseCase::checks<F: ScreenFile>` (same arguments: `&Screens, &[RuleOrdinal], &F, &mut ScreenScratch, &mut [Verdict]`) |
+   | Use-case types | Verdict (Skip, Run, Absent, Answered); ScreenRequirements (Default); Screens (`asked_first`, `requirement_programs`); ScreenScratch (`absent`, `located`, `literal_positions`, Default); ScreenTarget, ScreenLanguage, RelationOffer, Offered, Presence (`pub use ryo_tree::Presence`, L69), Numbering, Availability; LocationColumn, NodeSet (`iter`, `occupancy`), Occupancy, LocatedNodes |
+   | Ports | `Price::arrange(&mut WitnessProgram)` and `WitnessProgram`; `Clauses::contents`; `WitnessRun::checks`; `ScreenFile` (Tree, Reader, any_word, facts, complete, parse, path, read_in_part, rows_known, source, text, tree, words) and Completeness, Facts, PositionWords, RowsKnown, WordScan, WordMatch, ScreenWord, ParseRecovery, ProjectionCoverage |
+   | Factories (not a contract) | `PrepareScreensUseCaseImpl<P, C, I>` + `new(P, C, I)` (`C: ryo_operators::Compare + Send + Sync + 'static`); `ScreenUseCaseImpl<C, W, I>` + `new(C, W, I)`; `PriceService<I>`, `ClausesService<I>`, `WitnessRunService<I>`, each `new(I)` and Clone |
    | Points | `ScreenPoint` (types.rs) and its `From<ScreenPoint> for PointName`: private, under NO LONGER PUBLIC |
 
-   MUST NOT be public: a pass-mode enum (the two passes are two methods); `Screens::symbols`; a language number on
-   `ScreenLanguage`; the eleven crate-private concepts; every item NO LONGER PUBLIC lists with its reason.
+   MUST NOT be public: a pass-mode enum (the two passes are two methods); `Screens::symbols`; the eleven crate-private
+   concepts; every item NO LONGER PUBLIC lists with its reason.
 
 4. WIRE ITS DEPENDENCIES
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `PrepareScreensUseCaseImpl::new(P, I)` | `P: ryo_screen::domain::price::interface::Price`; `I: ryo_measure::instruments::interface::Instruments` | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`); handed to application/execute |
+   | `PrepareScreensUseCaseImpl::new(P, C, I)` | `P: ryo_screen::domain::price::interface::Price`; `C: ryo_operators::Compare + Send + Sync + 'static` (the edge's `CompareService`); `I: ryo_measure::instruments::interface::Instruments` | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`); handed to application/execute |
    | `ScreenUseCaseImpl::new(C, W, I)` | `C: Clauses` (contents pass); `W: WitnessRun` (checks pass); the adapter | the same edges; handed to application/execute |
    | `PriceService::new(I)`, `ClausesService::new(I)`, `WitnessRunService::new(I)` | the adapter | the same edges, passed into the two use cases |
 
-   All generic (form A), never `dyn`. The file is `F: ScreenFile`, generic per call, so no call is virtual.
+   All generic (form A). The file is `F: ScreenFile`, generic per call, so no call is virtual. The one `dyn` is the
+   comparison each `Screens` keeps (`Arc<dyn Compare + Send + Sync>`), called once per pattern at its first use and
+   never per word (spec decision 8). Relations' `CatalogService` and `DescriptionService` are stateless unit services,
+   named where called (`DescriptionService::default().class_of(..)`, `CatalogService::default().tree_reading(..)`;
+   domain/relations/spec.md section 9, L60).
 
    Never built or reached for by the crate itself:
    1. a `PriceService`, `ClausesService` or `WitnessRunService` inside a use case (they come through `new`); the adapter
@@ -235,7 +250,11 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    3. a column copied out of the store; one `Screens` shared across workers;
    4. `host_columns`, `Layout`, a language crate, execute or project;
    5. a clock (`thread_cpu`, `cpu_time`, `Instant::now`), a `Meter`, a `const PROFILE`;
-   6. a global, static, `RefCell`, `Rc` or `Mutex` (PATTERN.md section 7; `checks/check-di.py` passes as written).
+   6. a global, static, thread-local (build 139's per-thread `PREPARED` becomes the use case's memo, spec decision
+      10), `RefCell` or `Rc` (PATTERN.md section 7; `checks/check-di.py` passes as written). The two locks are build
+      139's: the requirement cache's inside `ScreenRequirements`, handed in per call (decision 9), and the
+      compiled-pattern memo's in `PrepareScreensUseCaseImpl` (decision 10), each taken once per rule or pattern on its
+      first use, never per file or row.
 
    No flags: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
    picks an algorithm; no cfg switch (cfg(test) only). Build 139's flags in this code and what replaces them:
@@ -251,8 +270,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    pass). Measuring: 14 points through the injected adapter; six are per step (per file) and have landing-gate lines;
    none sits inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 30 rows)
-   7 carried, 23 new = 30 (29 in this crate; row 26 is the listing check run by listing-diff.py). Main's gating test
+5. WRITE THE TESTS (tests.tsv, 34 rows)
+   7 carried, 27 new = 34 (33 in this crate; row 26 is the listing check run by listing-diff.py). Main's gating test
    goes to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are
    rows 2-31.
 
@@ -265,7 +284,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | `a_screened_relation_is_read_in_place` (12, tests/allocations.rs); `screen_crossings_equal_the_cells_read` (13, tests/crossings.rs); `screen_allocations_independent_of_n` (28, N and 4N) | hot data read in place | new |
    | `unknown_facts_never_skip` (14), `a_partial_read_never_skips_nor_answers` (15), `probes_never_fill` (16) | the `ScreenFile` guards | new |
    | `a_clause_word_and_a_file_word_share_one_id` (17), `screens_prepared_per_worker_answer_alike` (18), `prepare_builds_and_screen_builds_nothing` (19) | preparation per worker (M14) | new |
-   | `witness_compiler_case_table` (20), `asked_first_is_fixed_at_prepare` (21), `node_set_iterates_each_position_once` (22), `a_scratch_keeps_nothing_of_the_last_file` (23), `screen_writes_no_row` (25) | the compiler and the values | new |
+   | `witness_compiler_case_table` (20), `asked_first_is_fixed_at_prepare` (21), `node_set_iterates_each_position_once` (22), `a_scratch_keeps_no_file_state_of_the_last_file` (23), `screen_writes_no_row` (25) | the compiler and the values | new |
+   | `a_second_file_reuses_the_pattern_answers` (32), `a_pattern_binds_once_at_first_use` (33), `requirements_computed_once_per_rule_and_language` (34) | the caches that carry perf rows 21 and 49 (decisions 8 to 11) | new |
+   | `a_recovered_parse_runs_no_witness_screen` (35) | the checks pass on a recovered parse (decision 15) | new |
    | `screen_file_contract` (24, the cases execute runs); `price_service_passes_the_price_contract` (29), `clauses_service_passes_the_clauses_contract` (30), `witness_run_service_passes_the_witness_run_contract` (31) | the contracts | new |
    | nodes leave as a NodeSet (26, checks) | the listing | new |
    | `screen_enters_every_point` (27, tests/points.rs) | measuring | new |
@@ -294,7 +315,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       each rule's verdict (`Skip`, `Run`, `Absent`, `Answered`): none: per-element; counted as rows in (rules screened)
          and rows out (rules left `Run`) at `screen.screen.contents` and `screen.screen.checks`, and by execute's
          `CHECK_SESSION` `skipped`, `certified`
-   SWAPPABLE PARTS: prepare phase "arrange": cost order, then `paths::compile` -> `screen.prepare.arrange`; trait
+   SWAPPABLE PARTS: prepare phase "arrange": `Price::arrange`, the cost order -> `screen.prepare.arrange` (the paths
+      pass after it is optimize's, inside `screen.prepare_screens`, spec decision 13); trait
       `Price` (domain/price/interface.rs); contents pass (`FileSummary::excludes`) -> `screen.screen.contents`; trait
       `Clauses` (domain/clauses/interface.rs); checks pass (`Checks::exclude`) -> `screen.screen.checks`; trait
       `WitnessRun` (domain/witness_run/interface.rs)
@@ -310,21 +332,21 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
    MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
-      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments,
-         CountingAllocator)
+      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments)
+         and dhat (allocation counts)
    DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
 
    | Perf gain (perf-gains.tsv row) | Where | Depends on |
    |---|---|---|
-   | 11: empty-answer verifier removed from screening | screen use case | `Verdict` is final: no verify call on `ScreenUseCase`; execute does not re-check a `Skip` |
-   | 19: pair screen across the session (22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111) | prepare_screens | `prepare_screens` per worker at `open` (M14), the merged screen of the worker's admitted rules, read by every file of the worker |
-   | 21: literal glob compiled once, answer reused per interned word (57.226 -> 36.237 CPU-s) | prepare_screens, optimize/passes/regexes | clause words and literal patterns bound to `TextId`s once per worker into `Screens`; the glob from operators' `PreparedProgram::call` |
+   | 11: empty-answer verifier removed from screening | screen use case | `Verdict` is final: no verify call on `ScreenUseCase`; execute answers a `Skip` empty without evaluating it, unless a partial read found after the screen reaches the rule (check_session.rs:1524) |
+   | 19: pair screen across the session (22.34 -> 17.04 CPU-s; pairs 557,238 -> 199,111) | prepare_screens | `prepare_screens` per worker on its first file of a language (M14), the merged screen of the worker's admitted rules, read by every file of the worker |
+   | 21: literal glob compiled once, answer reused per interned word (57.226 -> 36.237 CPU-s) | prepare_screens, screening/pattern, ScreenScratch | clause words bound to `TextId`s once per worker; each pattern bound once per `Screens` at its first use from the use case's memo over `Compare`, compiled once per linter (decisions 8, 10); answers kept per `TextId` in the worker's `ScreenScratch` across its files (decision 11) |
    | 28: pair decisions for two more languages (hono 19,716 -> 4,196 pairs) | prepare_screens types | `ScreenLanguage` is data; `SYNTAX`/`CHILD` are catalog names through `ryo_relations` |
    | 29: first-half tests ordered by cost (Django 9.93 -> 8.91) | price/ | the order fixed inside `Screens` at preparation (`Price::arrange`); the screen never looks a cost up |
    | 35: step summaries decide pairs (Django 11.60 -> 9.10) | prepare_screens | `PreparedProgram::{gate, summary}` read from the plan's steps |
-   | 49: requirement cache per prepared program and reader (5,110 -> 552) | Screens | content clauses computed at preparation, once per program, language and worker |
+   | 49: requirement cache per prepared program and reader (5,110 -> 552) | prepare_screens | a rule's file requirements computed once per rule and language for the loaded `Programs`, shared by every worker under one lock (decision 9); only `BoundSummary::bind` per worker |
    | 12 (through `ScreenFile`): fill on first use | ScreenFile port | `facts` fills on the first ask; `rows_known`, `read_in_part`, `any_word` never fill |
    | 24 (through `asked_first`): one provider call per file | Screens | `Screens::asked_first` |
 
@@ -335,7 +357,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    this crate (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
    Mechanisms it must not change (mechanisms.md): M14 (prepare per worker, once per language, on execute's first file of
-   the language in the worker);
+   the language in the worker; the requirement cache once per rule and language for the loaded `Programs`; patterns
+   bound on first use in `Screens`; pattern answers in the worker's `ScreenScratch`);
    M15 (two calls per file, `contents` before execute's fill, `checks` after); M16 (`facts` reads execute's
    store-table copy, lent, never copied here).
 
@@ -498,10 +521,10 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
 | B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
-| B4 | the 29 tests of tests.tsv whose destination is in this crate exist | see B4 below | prints nothing |
+| B4 | the 33 tests of tests.tsv whose destination is in this crate exist | see B4 below | prints nothing |
 | B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings` | exits 0 |
 | B6 | no diagnostics feature, switch, clock or meter is left | see B6 below | prints nothing |
-| B7 | `Screens` is Send + Sync and keeps no words of its own | see B7 below | prints nothing |
+| B7 | `Screens` is Send + Sync, keeps no words of its own and no thread-local | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static application/screen` | prints nothing |
 
 ```bash
@@ -515,8 +538,9 @@ cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/scree
 # B6: build 139's diagnostics feature, switches, clocks and meters stay behind.
 git grep -n -E 'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' \
   -- crates/ryo/crates/application/idiomatic-sh-ryo-screen
-# B7: no interior mutability, cell copy, bit mask, old tree type or run dictionary in Screens.
-git grep -n -E 'RefCell|Rc<|Mutex|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' \
+# B7: no cell copy, bit mask, old tree type, run dictionary, thread-local or RefCell in Screens (its patterns bind once
+# through a OnceLock, spec decision 8).
+git grep -n -E 'RefCell|Rc<|Mutex|thread_local|Vec<CellWord>|&\[u64\]|NodeTable|run\.sym' \
   -- crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/screening/screens
 ```
 
@@ -565,11 +589,11 @@ done
 |---|
 | add a public item or change a line of api.txt; remove a contract |
 | use `Option` in a public signature, a bare primitive, or a silenced lint (`#[allow]`, `#[expect]`) |
-| take a dictionary in any call but `prepare_screens` (decision 7), or a store or a `FileFacts` in any call |
+| take a dictionary in any call but `prepare_screens` (decision 7), or a store or a `FileFacts` in any call; read a word's text other than through `ScreenFile::text` |
 | copy a column out of the store |
 | add a cargo feature or read an environment switch (`pair-diagnostics`, `VEC_PAIR_*`, `VEC_PAY_PREP` stay behind); read a clock |
 | hand the measuring adapter to a crate-private service |
-| prepare anything per file, or share one `Screens` across workers (M14) |
+| prepare anything per file but a pattern's bind at its first use (decision 8), or share one `Screens` across workers (M14); compute a rule's file requirements per worker (decision 9) |
 | screen both passes in one call, or add a pass-mode argument (M15) |
 | read `host_columns`, `Layout` or a language crate |
 | decide rule applicability (execute's) |
@@ -578,7 +602,7 @@ done
 | put a point inside a per-cell, per-row, per-element or per-token loop |
 | touch anything outside your crate folder, the files moves.tsv names, and build-notes.md; touch another crate, the workspace manifest or lock, `main`, CI, or the contracts |
 
-Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
+Decisions this page applies (spec.md section 10):
 
 1. The operator's part of screening is read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`; the
    language-aware part is here.
@@ -589,3 +613,15 @@ Decisions this page applies (spec.md section 10; DECISIONS.md 9.1 to 9.7):
 6. Same-layer imports when acyclic: execute imports this crate; nothing to build here.
 7. `prepare_screens` takes the worker's `BoundPrograms` and lent dictionary and interns the clause words into it; it
    calls `ryo_relations::Description::class_of` to skip engine relations, as build 139's check_session/pairs.rs:87.
+8. Each glob and regex is bound through operators' `Compare` at its first use and kept in a `OnceLock` in `Screens`;
+   build 139's literal gate stays in front of a glob disjunction.
+9. A rule's file requirements once per rule and language in the `ScreenRequirements` lint keeps beside the loaded
+   `Programs`, handed through execute's `ScanInputs`, shared by every worker.
+10. Build 139's compiled-pattern memo is kept: one memo `(Function, pattern text) -> Arc<bound comparison>` in the
+    use case behind a lock for the linter's life; each `Screens`' `OnceLock` fills from it.
+11. The pattern answers per `TextId` live in the worker's `ScreenScratch`, one per worker and `Screens`, across files.
+12. A cut rule's steps reach the merged plan through `BoundPrograms::node`; `domain_steps` reads `Crossing.bound`.
+13. `screen.prepare.arrange` covers `Price::arrange` only.
+14. Build 139's `Clauses` is `ClauseList`, `cost::Price` is `TestPrice`, the compiler concept is `compile`.
+15. `ScreenFile::parse` answers `ParseRecovery`; on `Recovered`, `checks` runs no witness program (check_session.rs:1280)
+    and makes a rule the contents pass excluded `Skip` when nothing it reads is read in part (:1524).

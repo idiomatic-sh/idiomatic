@@ -15,7 +15,7 @@ the
 nine languages call (14 concepts), the macros (`link!`, `fills!`, `reads!`), the conformance kit
 `ryo_language::contract`
 (behind `fixtures`) and the outbound port `LanguagePort` with its one adapter, built by `factory::linked(Languages,
-I)`. The nine languages import this crate alone (94 re-exports); project, lint and validate call the port. Through the
+I)`. The nine languages import this crate alone (102 re-exports); project, lint and validate call the port. Through the
 constructors (`factory::linked`, `NumberedWalk::new`, `LinkedProject::new`) it is handed the linked languages, the
 engines
 and the `I: Instruments` adapter.
@@ -34,9 +34,9 @@ and the `I: Instruments` adapter.
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface (892 listing lines: 631 USE CASES, 169 PORTS with the kit `contract`, 92 FACTORIES) your built crate must equal |
-| moves.tsv | every file or range to move, from where, and how it changes (184 rows) |
-| tests.tsv | every test that must pass (95 rows) |
+| api.txt | the exact public interface (913 listing lines: 644 USE CASES, 178 PORTS with the kit `contract`, 91 FACTORIES) your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes (185 rows) |
+| tests.tsv | every test that must pass (98 rows) |
 | sheet.md | the evidence: sections 5a-5f (one per-file contract, one linked language, the author surface, the hot path, keys, what stops being public), 5o and 5v (no Option), 5t (files), 5u (domain pattern), 6 (proof), 7 (perf gains), 9 (checks), 10 (decisions 12.1-12.16), and the sections "Reconciled with the other crates' needs" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M13: each file's own words stay the reader's, lent with the file |
@@ -51,16 +51,21 @@ and the `I: Instruments` adapter.
   feature (`stub-workspace.py`), so B1 to B3 compile the kit against the stubs.
   Ryo crates you import (6): idiomatic-sh-ryo-table, -tree, -symbols, -relations, -operators, -measure.
   Outside crates (build 139's language crate, unchanged): thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3,
-  sha2 =0.10.9 (optional, `fixtures` only). Dev: cargo_metadata =0.23.1, cucumber =0.23.0, tokio =1.53.1 (macros, rt),
+  sha2 =0.10.9 and dhat =0.3.3 (optional, `fixtures` only; dhat counts the kit's allocation row, as build 139's
+  workspace pins it). Dev: cargo_metadata =0.23.1, cucumber =0.23.0, tokio =1.53.1 (macros, rt),
   trybuild =1.0.120, divan (bench), the crate itself with features ["fixtures"].
 
 Decisions already made (spec.md section 10; build as written):
 
-- 12.1: one per-file contract: the walk; `ParseUseCase` goes. 12.2: the tree is domain/tree's (`NodeTable` goes).
+- 12.1: one per-file contract: the walk; `ParseUseCase` goes. Owner D2 (accepted): the two relations one language alone
+  fills leave the catalog; that language declares each as a named relation, read on build 139's named path (the
+  surviving programs' named relations, read in the visit; partials kept apart). 12.2: the tree is domain/tree's.
 - 12.3: keys are stated once, by the catalog item (`fills!` key clauses checked;
-  `fail_key_clause_on_an_undeclared_column`).
-- 12.4, 12.5 made: `file_rows(.., &mut dyn RowWriter)` kept on the project path. 12.6 no longer asked.
-- 12.8: the nine import this crate alone, through the 94 re-exports.
+  `fail_key_clause_on_an_undeclared_column`); `KeyedFillItem::KEYS` lists the columns an item has a key body for, and
+  `filled_keyed` runs a body only for those (build 139's fillers/service.rs:93).
+- 12.5 accepted: one `dyn` call per file and per fill. 12.6 measured: `file_rows(.., &mut dyn RowWriter)` kept on the
+  project path. 12.7 settled: no store import.
+- 12.8: the nine import this crate alone, through the 102 re-exports.
 - 12.9: `walk_file`, `buffers`, `project_structure` replaced by `open` then `visit`.
 - 12.10: `ProjectToRead.notes` holds each file's `FileNote` (writer by `LanguageNumber`); the adapter gives each
   language its own notes alone.
@@ -68,8 +73,12 @@ Decisions already made (spec.md section 10; build as written):
   body runs only for a key the kit's growth harness asks.
 - 12.13: `NumberedWalk::new`, `link!` and the nine `linked` answer `Result<_, FixedNamesError>`; the private reads of
   decoded, elements and the project steps answer a value (moves.tsv): no `expect`, no waiver.
-- 12.14, 12.15: a parser failure is `WalkError::Library { reason }`; `render` is a batch over the file's own words.
+- 12.14: a parser failure is the walk's `WalkError::Library`; the numbered visit answers `Unsupported` for any walk
+  failure, as build 139 (numbered.rs:141). 12.15: `render` is a batch over the file's own words.
 - 12.16: `Connection::file_source(file, &I)` is public; the walk passes the kit it holds.
+- 12.17: the fixture language is `walk::fixtures::linked<I>(I)`, public behind `fixtures`. 12.18:
+  `contract::Collect::new(CountingStore)`. 12.19: `contract::allocations_of_linked` answers `WalkAllocations`;
+  `contract::walk` holds the walk cases. 12.20: the kit's five projecting entries take `&impl Instruments`.
 - Pick 11: the kit `ryo_language::contract` is listed whole behind `fixtures`, every primitive and `Option` named;
   check-plain
   has no test-only exception.
@@ -84,19 +93,19 @@ Decisions already made (spec.md section 10; build as written):
 | ID | Criterion | Measure | Pass | Checked by | When |
 |---|---|---|---|---|---|
 | S1 | Compiles clean | `cargo check --all-targets --all-features` | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
-| S2 | Public interface equals api.txt | `cargo public-api --features fixtures -sss` through `checks/listing-diff.py` | prints nothing (892 listing lines) | Builder (item 9) | in the worktree |
-| S3 | Every tests.tsv test passes | `cargo test --features fixtures` | the 95 rows of tests.tsv, bdd and compile_fail included; none ignored; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| S2 | Public interface equals api.txt | `cargo public-api --features fixtures -sss` through `checks/listing-diff.py` | prints nothing (913 listing lines) | Builder (item 9) | in the worktree |
+| S3 | Every tests.tsv test passes | `cargo test --features fixtures` | the 98 rows of tests.tsv, bdd and compile_fail included; none ignored; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
 | S4 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | S5 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's on all five or it stops; identical on all twelve | Integrator, gate | after the layer joins |
 | S6 | Instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_language`, `price-root-split.py` with `PRICE_BY_CRATE=1` | no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md REQ-NOCOPY-01) | Integrator | after G1 step 1 |
 | S7 | Program total instructions (G1) | the same traces, total Ir | no more than +0.2% on the same five (gate-nocopy.md REQ-NOCOPY-01) | Integrator, gate | as above |
 | S8 | Allocator calls (G3) | `price-malloc-calls.py` | MALLOC delta no more than +0.5% on each of the five (gate-nocopy.md REQ-NOCOPY-03) | Integrator | as above |
-| S9 | Test-only and real-tool symbols (G4, G5) | `nm --defined-only` over tm, vec, vec_ts, vec_rust, ryo | 0 symbols matching `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `CountingAllocator` in each (gate-nocopy.md REQ-NOCOPY-04, -05) | Integrator | images built |
+| S9 | Test-only and real-tool symbols (G4, G5) | `nm --defined-only` over tm, vec, vec_ts, vec_rust, ryo | 0 symbols matching `profile_tools`, `RecordingInstruments`, `Crossings`, `CountingStore`, `dhat` in each (gate-nocopy.md REQ-NOCOPY-04, -05) | Integrator | images built |
 | S10 | Bar cells CPU, one worker, Python | window-nine | `median(new) <= median(b139) x (1 + NF)`; dagster 18.167 CPU-s NF 0.75%; Django 8.195 NF 1.30%; pandas 10.260 NF 1.85%; fastapi 1.990 NF 1.67% (gate-outcome.md, the bar table) | Integrator (cold window), gate | quiet window |
 | S11 | Bar cells CPU, one worker, TypeScript and Rust | window-nine | as above; hono 0.749 CPU-s NF 1.55% (gate-outcome.md, the bar table); vite 1.327 NF 0.49%; ripgrep 0.394 NF 1.64%; clap 0.462 NF 2.34% | Integrator, gate | quiet window |
 | S12 | Bar cells wall and peak (Python, TypeScript, Rust) | window-nine cold | every wall, cpu and peak cell at or below b139's median x (1 + that cell's NF from nf139) | Integrator | quiet window |
 | S13 | Bar cells Tastemaker | window-nine | floor only: check CPU 21.476 CPU-s NF 1.11% (gate-outcome.md, the bar table) | gate | quiet window |
-| S14 | Bar cells warm rerun and one edit (decision 12.5) | `window-warm.py`, three repetitions | no worse than build 139 re-measured in the same window beyond NF: Django nf139 85.8 ms NF 6.67%, 2,313.2 ms NF 6.05% (gate-outcome.md, the bar table); the same for pandas, fastapi, dagster, hono, vite, ripgrep, clap, check | Integrator | quiet window |
+| S14 | Bar cells warm rerun and one edit (decision 12.6) | `window-warm.py`, three repetitions | no worse than build 139 re-measured in the same window beyond NF: Django nf139 85.8 ms NF 6.67%, 2,313.2 ms NF 6.05% (gate-outcome.md, the bar table); the same for pandas, fastapi, dagster, hono, vite, ripgrep, clap, check | Integrator | quiet window |
 | S15 | The fill share of CPU | the CPU cells above | 13% today (plan 10.4), no worse; rides in the CPU cells | Integrator | with the cells |
 | S16 | Per-step seams' landing gate | Callgrind with `InstrumentsOff` | `language.walk`, `.consume`, `.token_words`, `.notes` (per file; also hono and ripgrep for the typescript and rust walks); `language.fill.<relation>`; `language.named`, `.render`; `language.project.file_rows`, `.file_entries`: each +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | Integrator | with G1 |
 | S17 | Expected improvements | none of its own (gate-outcome.md) | - | - | - |
@@ -110,11 +119,12 @@ Decisions already made (spec.md section 10; build as written):
       [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols,
       idiomatic-sh-ryo-relations,
          idiomatic-sh-ryo-operators, idiomatic-sh-ryo-measure, thiserror, hashbrown, rustc-hash, sha2 (optional)
-      [dev-dependencies] cargo_metadata, cucumber, tokio, trybuild, idiomatic-sh-ryo-measure with features ["fixtures"]
-         (`RecordingInstruments`, `CountingAllocator`), divan, idiomatic-sh-ryo-language with features ["fixtures"]
-      [features] fixtures = ["dep:sha2", "idiomatic-sh-ryo-table/fixtures", "idiomatic-sh-ryo-measure/fixtures"]
-         only (test support: the kit `ryo_language::contract`, whose `Collect` writes through ryo_table's fixture
-         `CountingStore`; the re-exported `RecordingInstruments` and `reports_every_point`; the fixture languages)
+      [dev-dependencies] cargo_metadata, cucumber, tokio, trybuild, dhat =0.3.3, idiomatic-sh-ryo-measure with
+         features ["fixtures"] (`RecordingInstruments`), divan, idiomatic-sh-ryo-language with features ["fixtures"]
+      [features] fixtures = ["dep:sha2", "dep:dhat", "idiomatic-sh-ryo-table/fixtures",
+         "idiomatic-sh-ryo-measure/fixtures"] only (test support: the kit `ryo_language::contract`, whose `Collect` is
+         handed ryo_table's fixture `CountingStore`; the re-exported `RecordingInstruments`, `reports_every_point` and
+         `CountingStore`; the fixture language `walk::fixtures::linked`)
       [[test]] name = "bdd", harness = false; [[bench]] name = "performance", harness = false
       No outbound crate (no store), no SDK.
    The src tree (sheet 5t; every file named by its primitive):
@@ -129,11 +139,11 @@ Decisions already made (spec.md section 10; build as written):
    ├── tests/                                     # the integration tests
    │   ├── bdd.rs                                 # runs the walk and project acceptance features
    │   ├── compile_fail.rs                        # runs the ui cases
-   │   ├── allocation.rs                          # a walk allocates as the parser library does; a second fill no column
+   │   ├── allocation.rs                          # `dhat::Alloc`: the fixture language's walk; a second fill no column
    │   ├── points.rs                              # the services enter every point over `RecordingInstruments`
    │   └── ui/                                    # *.rs + .stderr: 9 cases of this crate, the SDK's 11, decision 12.3's
    └── src/                                       # the crate's source
-       ├── lib.rs                                 # pub mod inbound, outbound, domain; the kit behind fixtures; the 94 re-exports
+       ├── lib.rs                                 # pub mod inbound, outbound, domain; the kit behind fixtures; the 102 re-exports
        ├── cases.rs                               # the case harness and `selects!`, behind `fixtures`
        ├── inbound.rs                             # pub mod use_cases
        ├── inbound/use_cases.rs                   # pub mod walk; pub mod project
@@ -148,7 +158,7 @@ Decisions already made (spec.md section 10; build as written):
        │   ├── use_case_test.rs                   # the walk use case's case table
        │   ├── acceptance.feature                 # the walk feature (8 scenarios)
        │   ├── acceptance.rs                      # its runner
-       │   ├── fixtures.rs                        # the walk fixtures' module file
+       │   ├── fixtures.rs                        # the walk fixtures: `linked`, the fixture language (public, `fixtures`)
        │   ├── fixtures/contract.rs               # the cases every `WalkUseCase` runs
        │   ├── fixtures/kit.rs                    # the conformance kit's module file
        │   └── fixtures/kit/                      # collect, conformance, expected, frozen, reading, routes, ..
@@ -175,7 +185,7 @@ Decisions already made (spec.md section 10; build as written):
        │   ├── adapters/linked.rs                 # the linked adapter's module file
        │   ├── adapters/linked/adapter.rs         # `LanguageLinkedAdapter`, pub(crate)
        │   ├── adapters/linked/adapter_test.rs    # the port's contract over `linked`
-       │   ├── adapters/linked/constants.rs       # `UNAVAILABLE_CAPABILITY` as a `Why`
+       │   ├── adapters/linked/constants.rs       # the texts of the port's two `project` refusals, private
        │   ├── fixtures.rs                        # the port fixtures' module file
        │   ├── fixtures/fake.rs                   # the fake port with `connections()`
        │   └── fixtures/contract.rs               # the port's contract cases, run by the linked adapter and the fake
@@ -210,8 +220,8 @@ Decisions already made (spec.md section 10; build as written):
 
    Each author-library concept: `interface.rs` named for its directory (`Builders`, `Decoded`, `ElementReads`, ..) whose
    methods are build 139's public functions, same names, `&self` first, on a unit `<Dir>Service` made by `Default`.
-2. MOVE THE CODE (moves.tsv, 184 rows)
-   Counts by kind: 64 rewritten + 48 signature + 34 path-only + 30 left-behind + 8 restored-main = 184. Every build 139
+2. MOVE THE CODE (moves.tsv, 185 rows)
+   Counts by kind: 65 rewritten + 50 signature + 32 path-only + 30 left-behind + 8 restored-main = 185. Every build 139
    file
    of crates/ryo/crates/language, core/src/outbound/language, sdk/src/resources/languages and sdk/src/domain/language
    has a row.
@@ -222,24 +232,24 @@ Decisions already made (spec.md section 10; build as written):
    | Destination | Source -> kind | What changes |
    |---|---|---|
    | Cargo.toml, LICENSE, README.md, src/cases.rs | L manifest rewritten; LICENSE, cases.rs path-only; README rewritten | item 1's manifest; the README names the two use cases, `LanguagePort`, `link!` and the kit |
-   | lib.rs | L/src/lib.rs rewritten; S/resources/languages.rs rewritten | module lines, the exported macros, the kit behind `fixtures`, the 94 re-exports (decision 12.8) |
+   | lib.rs | L/src/lib.rs rewritten; S/resources/languages.rs rewritten | module lines, the exported macros, the kit behind `fixtures`, the 102 re-exports (decision 12.8) |
    | inbound.rs, inbound/use_cases.rs | path-only; signature | `pub mod walk; pub mod project;` (parse goes) |
-   | inbound/use_cases/walk.rs, interface.rs, types.rs, errors.rs | L walk files signature; L/src/domain/fillers/types.rs:34-194 signature | `WalkUseCase: Fillers` keeps its 10 methods with no default body, walking into `ryo_tree::FileTreeWriter`; `WalkRequest` gains `notes`, `fields`, `naming: LanguageNaming`; `FillItem::fill(file, words, rows)` as build 139 (no demand, 12.12), rows through `&mut impl Rows<Row>`; `KEYS` goes (keys read from the catalog item); one `WalkError` with `Library { reason: ToolMessage }`; coverage answers `Coverage`; no Option |
-   | inbound/use_cases/walk/service.rs | L/src/domain/fillers/types.rs:195-419 rewritten; S/resources/languages/macros/fills.rs rewritten | the fill macros and `fills!` without `KEYS`, its arms as build 139 (`\|file, words, rows\|`; each key clause checked against `RelationsItem::KEYS` by a const assertion) |
+   | inbound/use_cases/walk.rs, interface.rs, types.rs, errors.rs | L walk files signature; L/src/domain/fillers/types.rs:34-194 signature | `WalkUseCase: Fillers` keeps its 10 methods with no default body, walking into `ryo_tree::FileTreeWriter`; `WalkRequest` gains `notes`, `fields`, `naming: LanguageNaming`; `FillItem::fill(file, words, rows)` as build 139 (no demand, 12.12), rows through `&mut impl Rows<Row>`; `KeyedFillItem::KEYS` lists the columns the item has a key body for (12.3); one `WalkError { Unsupported, Library }` with build 139's texts; coverage answers `Coverage`; no Option |
+   | inbound/use_cases/walk/service.rs | L/src/domain/fillers/types.rs:195-419 rewritten; S/resources/languages/macros/fills.rs rewritten | the fill macros and `fills!`, which writes `KEYS` from its key clauses, its arms as build 139 (`\|file, words, rows\|`; each key clause checked against `RelationsItem::KEYS` by a const assertion) |
    | inbound/use_cases/walk/use_case.rs, use_case_test.rs, fixtures.rs, acceptance.* | rewritten / signature / path-only (8 scenarios); L parse/acceptance.{feature,rs} rewritten | walks into the caller's `FileTreeWriter`, no tree owned by the language; tests restated on the tree, the run's `Dictionary` and a `TableFill` double; parse's 2 scenarios restated on the walk |
-   | inbound/use_cases/walk/constants.rs, fixtures/contract.rs, fixtures/kit.rs, fixtures/kit/** | L parse/constants.rs path-only; one new; L parse/fixtures.rs, parse/fixtures/**, parse/collect.rs rewritten | the walk's contract cases the nine run; the kit's helpers under the walk. `contract::Collect` (api.txt) holds no cells: each row goes to the relation's `CountingStore` writer (`TableWrite::row`) and comes back through `Collect::read` (`CollectedReader`, `CollectedColumn`: `TableRead`, `ColumnRead`); `Collect::fill(relation)` lends the relation's store writer as `&mut dyn TableFill`, so a language's test fills into the kit with no ryo_table dependency; no `words` list, `CollectedWord`, `CollectedRow`, `rows()` or `count()`, and no `chunks`/`to_vec` of cells in frozen, manifests, routes, walked or reading |
-   | inbound/use_cases/project.rs and its files | L project files: 8 path-only, 5 signature (interface, types, service), 2 rewritten (S macros reads.rs, statements.rs) | `ProjectUseCase` with no default body; `file_rows(.., &mut dyn RowWriter)` kept (decision 12.5); `absence_of -> Option` becomes `coverage -> Coverage`; `reads!` (manifests arm) and its statements in project/service.rs |
+   | inbound/use_cases/walk/constants.rs, fixtures/contract.rs, fixtures/kit.rs, fixtures/kit/** | L parse/constants.rs path-only; one new; L parse/fixtures.rs, parse/fixtures/**, parse/collect.rs rewritten | the walk's contract cases the nine run; the kit's helpers under the walk. `contract::Collect` (api.txt), made by `Collect::new(CountingStore)`, holds no cells: each row goes to the relation's `CountingStore` writer (`TableWrite::row`) and comes back through `Collect::read` (`CollectedReader`, `CollectedColumn`: `TableRead`, `ColumnRead`); `Collect::fill(relation)` lends the relation's store writer as `&mut dyn TableFill`, so a language's test fills into the kit with no ryo_table dependency; no `words` list, `CollectedWord`, `CollectedRow`, `rows()` or `count()`, and no `chunks`/`to_vec` of cells in frozen, manifests, routes, walked or reading |
+   | inbound/use_cases/project.rs and its files | L project files: 8 path-only, 5 signature (interface, types, service), 2 rewritten (S macros reads.rs, statements.rs) | `ProjectUseCase` with no default body; `file_rows(.., &mut dyn RowWriter)` kept (decision 12.6); `absence_of -> Option` becomes `coverage -> Coverage`; `reads!` (manifests arm) and its statements in project/service.rs |
    | inbound/use_cases/project/types.rs, service.rs | L/src/domain/answers/types.rs:18-31 signature, :151-183 path-only; L/src/domain/answers/service.rs:1-11 signature | `declared::Manifest` (the seal of `ManifestItem`), `Support<R>` and its private `Answer<R>`, `absent<T>(AbsenceCause) -> Support<T>` |
    | domain.rs, domain/connection.rs, connection/interface.rs | 3 new | concept mod lines; `Connection { file_source, fixed, syntax_error_rows, filled, filled_keyed }` public (12.16) |
-   | domain/connection/service.rs | L/src/domain/fillers/service.rs:1-146 rewritten; L/src/domain/facts/service.rs:317-341 signature, :96-118 rewritten, :29-35 path-only; S macros catalog.rs, constants.rs rewritten | `file_source(file, &I)` (its `FileSource<W, I>` enters `language.fill.<relation>`), `filled` (with `&Demand`; every column of every row, one column per catalog column in order, at most once per relation per file, 12.12); `syntax_error_rows`; `fixed` is the fixed name's place + 1 in the file's own words (M13); `place_word`; `catalog_names`, `language_crate_version!` |
+   | domain/connection/service.rs | L/src/domain/fillers/service.rs:1-99 rewritten; L/src/domain/facts/service.rs:317-341 signature, :96-118 rewritten, :29-35 path-only; S macros catalog.rs, constants.rs rewritten | `file_source(file, &I)` (its `FileSource<W, I>` enters `language.fill.<relation>`), `filled` (with `&Demand`; every column of every row, one column per catalog column in order, at most once per relation per file, 12.12); `filled_keyed` (a key body only for a column of the item's `KEYS`, 12.3); `syntax_error_rows`; `fixed` is the fixed name's place + 1 in the file's own words (M13); `place_word`; `catalog_names`, `language_crate_version!` |
    | domain/connection/types.rs | L parse/named.rs rewritten; L/src/domain/facts/types.rs:1-160, 290-377 rewritten | `NumberedReader::visit` (`WalkRequest`, `WalkError`, `&mut ryo_tree::FileTree`, `&dyn FileProject`); `FileFacts`, `ProjectFacts`, `FactSource::fill(relation, &Demand, &mut Dictionary, &mut dyn TableFill)` |
    | domain/connection/service_test.rs, fixtures.rs, fixtures/growth.rs | L facts/service_test.rs rewritten; L fillers/service_test.rs, fixtures.rs, fixtures/growth.rs signature | restated on `Demand` and a `TableFill` double; growth keys from the catalog item |
-   | domain/connection/fixtures/contract.rs | S/resources/languages/contract.rs rewritten | the conformance kit (`conformance`, `conformance_with`), verify-only (`routes_frozen`); `record_routes` and `routes_corpus_frozen` explicit functions (F11) |
+   | domain/connection/fixtures/contract.rs | S/resources/languages/contract.rs rewritten | the conformance kit (`conformance`, `conformance_with`), verify-only (`routes_frozen`); `record_routes` and `routes_corpus_frozen` explicit functions (F11); these five take `&impl Instruments` and enter `language.projection.<relation>` (12.20); `walk`, the walk cases; `allocations_of_linked -> WalkAllocations` through `dhat::HeapStats` (12.19) |
    | domain/connection/language_connection/value.rs, value_test.rs | K/adapters/use_case/connection.rs, S/domain/language/types.rs:30-175, S macros link.rs rewritten; one new | `LanguageConnection` (private fields, Clone, two engines: walk and project), made by `LanguageConnection::new` and `link!(name, walk: .., project: .., instruments: ..)`, which answers `Result<LanguageConnection, FixedNamesError>` (the walk wrapped once in `NumberedWalk`, 12.13) |
    | domain/connection/languages/value.rs, value_test.rs | S/domain/language/types.rs:176-219 rewritten; one new | `Languages(pub Vec<LanguageConnection>)`, the plain list a user writes, with `reads` and `skipped` |
-   | domain/connection/numbered_walk/value.rs, value_test.rs | L walk/numbered.rs:1-336 rewritten, :337-356 signature | `NumberedWalk<W, I>`: the one adapter from a walk to the numbered visit (row 5); `new` answers `Result<Self, FixedNamesError>` (12.13); the reader's own words of each file, cleared per file and lent as `fact_words` (M13); Library errors |
+   | domain/connection/numbered_walk/value.rs, value_test.rs | L walk/numbered.rs:1-336 rewritten; L/src/domain/facts/service.rs:36-77 rewritten, :337-356 signature | `NumberedWalk<W, I>`: the one adapter from a walk to the numbered visit (row 5); `new` answers `Result<Self, FixedNamesError>` (12.13); the base of fixed names built as build 139's `base_words` (facts/service.rs:36-77, L18); the reader's own words of each file, cleared per file and lent as `fact_words` (M13); any walk error answered `Unsupported` (12.14) |
    | outbound.rs, outbound/language.rs, interface.rs, types.rs, errors.rs | one new; K files signature | `LanguagePort` moved from core: `walks()` becomes `connections()`, no default body, no `impl for Arc<L>`; `ProjectAnswer`, `ProjectToRead`, `ManifestReading`, `UnknownReasons`, `LinkedNames`; `LanguageError` reasons are `ToolMessage` |
-   | outbound/language/factory.rs, adapters.rs, adapters/linked.rs, linked/adapter.rs, constants.rs, adapter_test.rs | K factory.rs, adapter.rs rewritten; adapters.rs, use_case.rs signature; constants.rs path-only; one new | `factory::linked(Languages, I) -> impl LanguagePort`; `LanguageLinkedAdapter` pub(crate); `UNAVAILABLE_CAPABILITY` as a `Why`; the port's contract over `linked` |
+   | outbound/language/factory.rs, adapters.rs, adapters/linked.rs, linked/adapter.rs, constants.rs, adapter_test.rs | K factory.rs, adapter.rs rewritten; adapters.rs, use_case.rs signature; constants.rs path-only; one new | `factory::linked(Languages, I) -> impl LanguagePort`; `LanguageLinkedAdapter` pub(crate), every linked language asked in order; the texts of its two refusals (`TWO_LANGUAGES_UNLISTED`, `OBSERVATION_RECEIPT_DIFFERS`), private; the port's contract over `linked` |
    | outbound/language/fixtures.rs, fixtures/fake.rs, fixtures/contract.rs | K fixtures.rs, fake.rs signature; one new | the fake with `connections()`; the port's contract cases, run by the linked adapter and the fake |
    | domain/<14 author concepts> | `L/src/domain/<module>/**` rewritten (13), `builders/**` path-only + `builders/service.rs` rewritten; module files signature | free functions become `impl <Concept> for <Concept>Service` methods, same names, `&self` first; `elements` -> `element_reads`, `expansions` -> `expansion_marks`, `symbols` -> `symbol_table` (renamed directories) |
    | domain/fixed_names/** | types.rs:1-37, errors.rs path-only; module file, types.rs:38-57, service_test.rs signature; service.rs rewritten | `CheckedNames<'n>` built by `TryFrom<&[NameText]>` (was the free `checked`) |
@@ -264,14 +274,14 @@ Decisions already made (spec.md section 10; build as written):
    | M's 4 ui cases of the old reader contract | they hold the old reader contract |
    | S/tests/ui/fail_declaration_without_kinds, fail_read_item_written_by_hand (.rs, .stderr) | their subjects go: the syntax arm's `kinds:` clause, `ReadItem` |
 
-3. MATCH THE INTERFACE (api.txt, 892 lines)
+3. MATCH THE INTERFACE (api.txt, 913 lines)
    The built crate's generated listing (`--features fixtures`) must equal it.
 
    | Group | Lines | Items |
    |---|---|---|
-   | USE CASES | 631 | `WalkUseCase` and `ProjectUseCase` by their full paths and every type they reach; `Fillers`, `FillItem`, `KeyedFillItem`, `FactSource`, `NumberedReader`, `WalkEngine`, `ProjectEngine`; the author library (14 interfaces and services, made by `Default`); the macros; the 94 re-exports (decision 12.8) |
-   | PORTS | 169 | `LanguagePort` (`connections`, `kind_vocabularies`, `linked`, `project`, `project_entries`, `reads_manifest`, `unknown_reasons`) and its answers; the fixtures kit `ryo_language::contract` listed whole behind `fixtures`, every primitive and `Option` named (about 50 named types and the 80 `<Relation>ExpectedRow`), with `routes_frozen`, `record_routes`, `routes_corpus_frozen` |
-   | FACTORIES (not a contract) | 92 | `outbound::language::factory::linked`; `LanguageConnection::new`; `NumberedWalk::new` (answers `Result<Self, FixedNamesError>`); `LinkedProject::new`; the services' `Default` impls; `CheckedNames::try_from` |
+   | USE CASES | 644 | `WalkUseCase` and `ProjectUseCase` by their full paths and every type they reach; `Fillers`, `FillItem`, `KeyedFillItem`, `FactSource`, `NumberedReader`, `WalkEngine`, `ProjectEngine`; the author library (14 interfaces and services, made by `Default`); the macros; the 102 re-exports (decision 12.8) |
+   | PORTS | 178 | `LanguagePort` (`connections`, `kind_vocabularies`, `linked`, `project`, `project_entries`, `reads_manifest`, `unknown_reasons`) and its answers; the fixtures kit `ryo_language::contract` listed whole behind `fixtures`, every primitive and `Option` named (about 50 named types and the 78 `<Relation>ExpectedRow`), with `routes_frozen`, `record_routes`, `routes_corpus_frozen` (each taking `&impl Instruments`), `walk`, `allocations_of_linked`; the fixture language `walk::fixtures::linked` |
+   | FACTORIES (not a contract) | 91 | `outbound::language::factory::linked`; `LanguageConnection::new`; `NumberedWalk::new` (answers `Result<Self, FixedNamesError>`); `LinkedProject::new`; the services' `Default` impls; `CheckedNames::try_from` |
 
    No `impl LanguagePort for Arc<L>`; no Option in a public line; no `NodeTable`, `NodeTableBuilder`, `FilledColumns`,
    `FactColumn`, `Wanted`, `FileWords`, `FixedIds` anywhere public; no `pub fn` outside an impl but `absent`,
@@ -313,14 +323,14 @@ Decisions already made (spec.md section 10; build as written):
    | Build 139 flag in this code | Replaced by |
    |---|---|
    | F11: the kit's `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` env reads | `routes_frozen` verifies only; `record_routes(&LanguageConnection, ManifestDir, &LanguageName, RecordReason)` and `routes_corpus_frozen(.., CorpusRoots, CorpusName)` are explicit functions; the recorder is the tools-workspace binary `routes-record` |
-   | `RYO_X_FILLS` (the SPIKE fill counters) | left behind (moves row fillers/service.rs:147-261) |
+   | `RYO_X_FILLS` (the SPIKE fill counters) | left behind (moves row fillers/service.rs:100-261) |
    | `WalkRequest.explicit: bool` and the other bools | named types (`LanguageNaming`, ..) set from data |
 
    Swappable parts taken instead: whole languages, through `WalkEngine` and `ProjectEngine` in `LanguageConnection::new`
    and
    `Languages` in `factory::linked`.
-5. WRITE THE TESTS (tests.tsv, 95 rows)
-   Counts: 53 restated, 27 carried, 15 new = 95.
+5. WRITE THE TESTS (tests.tsv, 98 rows)
+   Counts: 54 restated, 27 carried, 17 new = 98.
    What they cover: the walk use case (3 tests, 12 rows) and project (2); 11 scenarios (walk 8, parse's 2 restated on
    the walk,
    project 1); the contract's domain service files and the author library's; 10 compiler cases (2 carried, 7 restored
@@ -441,14 +451,18 @@ Decisions already made (spec.md section 10; build as written):
    a named relation writes its declared columns in order (REQ-LANGUAGE-7)
       `a_fill_writes_every_column_of_every_row`, `a_fixed_word_is_its_place_in_each_languages_own_words`,
       `a_fill_crosses_once_per_column`, `a_named_relation_writes_its_declared_columns_in_order`
-   File `src/domain/connection/numbered_walk/value_test.rs` (new, 1): fixed names that repeat are refused at link
-      `a_language_whose_fixed_names_repeat_is_refused_at_link`
+   File `src/domain/connection/numbered_walk/value_test.rs` (new, 1; restated, 1): fixed names that repeat are refused
+   at link, and the refusal prints build 139's text naming the places
+      `a_language_whose_fixed_names_repeat_is_refused_at_link`,
+      `Scenario: a vocabulary that states a fixed name twice is refused, naming it` (restated as a case row)
    File `src/outbound/language/fixtures/contract.rs` (new, 1): LanguagePort cases run over linked(Languages) and
    the fake: conne...
       `the_language_port_contract`
-   File `src/outbound/language/adapters/linked/adapter_test.rs` (new, 2): the contract over linked(Languages) of the
-   fixture languages; each language reads only its own notes (REQ-LANGUAGE-8)
-      `succeeds`, `each_language_reads_only_its_own_notes`
+   File `src/outbound/language/adapters/linked/adapter_test.rs` (new, 4): the contract over linked(Languages) of the
+   fixture languages; each language reads only its own notes; the port's two refusals (REQ-LANGUAGE-8)
+      `succeeds`, `each_language_reads_only_its_own_notes`,
+      `the_port_refuses_two_languages_that_name_different_unlisted_manifests`,
+      `the_port_refuses_a_changed_observation_receipt`
    File `src/outbound/language/fixtures/fake.rs` (restated, 1): the contract over the fake (connections in place of
    walks)
       `fake LanguagePort (fixture)`
@@ -544,7 +558,7 @@ Decisions already made (spec.md section 10; build as written):
       `language.walk.recognize` (`WalkRecognize`); `language.consume` (`Consume`) (per step); `language.token_words`
       (`TokenWords`) (per step); `language.notes` (`Notes`) (per step); `language.fill.<relation>` (`Fill`) (per step);
       `language.named` (`Named`) (per step); `language.render` (`Render`) (per step); `language.projection.<relation>`
-      (`Projection`) (entered by the kit alone; held by the bench); `language.project` (`Project`);
+      (`Projection`) (entered by the kit's projecting entries through the caller's kit); `language.project` (`Project`);
       `language.project_entries` (`ProjectEntries`);
       `language.project.resolve` (`ProjectResolve`); `language.project.file_rows` (`ProjectFileRows`) (per step);
       `language.project.file_entries` (`ProjectFileEntries`) (per step); `language.project.context` (`ProjectContext`);
@@ -553,7 +567,7 @@ Decisions already made (spec.md section 10; build as written):
       (`VocabularyFreeze`); `language.walk.writer` (`WalkWriter`);
       `language.walk.finished` (`WalkFinished`)
    OUTCOMES: each answer counted at its point through `Instruments::outcome` (domain/measure api.txt:45):
-      `language.walk` walked / `WalkError::Library` / `WalkError::Unsupported` (api.txt:405-407);
+      `language.walk` walked / `WalkError::Library` / `WalkError::Unsupported` (api.txt:418-420);
       `language.fill.<relation>` `Fill::Written` / `Fill::Absent` (api.txt:173-175)
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own);
       measured out of process by crate
@@ -584,7 +598,7 @@ Decisions already made (spec.md section 10; build as written):
       `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less
          against build 139 on fastapi and dagster, with InstrumentsOff.
    MAY IMPORT: table, tree, symbols, relations, operators, measure (idiomatic-sh-ryo-measure); dev:
-      idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments, CountingAllocator)
+      idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments), dhat
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN: I12, I13, I14
@@ -629,7 +643,7 @@ Decisions already made (spec.md section 10; build as written):
    | benches/performance.rs (divan): `walk/visit`, `fill/<relation>`, `render`, `project/resolve`, `project/file_rows`, `port/{project, project_entries, reads_manifest, kind_vocabularies}` | each public use case and port method alone is no slower and grows no worse than linearly; held by the `performance/language` Asymptote lock | `cargo bench -p idiomatic-sh-ryo-language --bench performance -- --sample-count 3` | exits 0, prints ns-per-element, ns-per-element-4n, growth-percent | Builder compiles it; Integrator runs it |
    | the crate's profile | every per-crate measure reports `ryo_language` | `benchmark-collector profile crate:ryo_language --by-crate --observers all --out /tmp/ryo_language-profile` then `profiling.py outputs` | no `MISSING` line | Integrator |
    | each language's provider bench (`benchmarks/provider/bench.rs`), python `fillers`, python and typescript `manifest_reading` | parsing and filling cost per language through `WalkEngine` and `Project` | the languages' work order (the languages sheet restores or retires them; `fillers` gains its `[[bench]]` and Asymptote lock there) | as that work order states | Integrator (languages, .20) |
-   | allocation test (`tests/allocation.rs`, counting allocator) | a walk allocates as the parser library does; a second file's fill allocates no column | `cargo test -p idiomatic-sh-ryo-language --test allocation` | passes, alone in its process | Integrator |
+   | allocation test (`tests/allocation.rs`, `dhat::Alloc`) | a walk allocates as the parser library does; a second file's fill allocates no column | `cargo test -p idiomatic-sh-ryo-language --test allocation` | passes, alone in its process | Integrator |
    | the conformance kit (`ryo_language::contract`) | each of the nine meets the contract (routes against frozen rows, the growth harness) | run per language by the languages' work order | passes per language | Integrator (languages) |
    | price lines by crate (Callgrind) | exclusive Ir of `ryo_language` and allocator calls | the `PRICE_BY_CRATE=1` and `price-malloc-calls.py` loops of item 9 | within +0.2% and +0.5% on each | Integrator |
    | lint images `vec`, `vec_ts`, `vec_rust`, `tm` | the measure of rows 3 to 44; they reach this crate through the SDK | built by the gate's images.sh | build unchanged | Integrator, gate |
@@ -696,7 +710,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | H2 | each perf lever could be changed inside this crate alone | levers L26, L27 inside a language; L9, L10, L19, L41 other crates'; L28 additive by design | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for outbound/language | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for outbound/language | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 95 rows carried or restated with reasons; the port's contract over the adapter and the fake | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 98 rows carried or restated with reasons; the port's contract over the adapter and the fake | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `python3 C/checks/stub-workspace.py C <out>` then `RUSTFLAGS=-Dwarnings cargo check --all-targets`: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 C/checks/check-quotes.py C` prints nothing for outbound/language | Builder |
@@ -813,7 +827,7 @@ python3 $C/checks/profiling.py static outbound/language
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | the crate's tests pass | see I1 below | passes the 95 rows of tests.tsv, bdd and compile_fail included; none ignored |
+| I1 | the crate's tests pass | see I1 below | passes the 98 rows of tests.tsv, bdd and compile_fail included; none ignored |
 | I2 | the allocation and crossing tests pass, alone in their process | see I2 below | passes, alone in its process |
 | I3 | the crate depends only on its listed crates | see I3 below | prints itself, table, tree, symbols, relations, operators, measure only |
 | I4 | no withdrawn per-file twin, layout or word name is left | see I4 below | prints nothing |
@@ -854,7 +868,7 @@ for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p 
 for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py <tag> $p || exit 1; done
 
 # I9: no test-only or real-tool symbol in the images (G4, G5).
-for i in tm vec vec_ts vec_rust ryo; do nm --defined-only OUTDIR/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|CountingAllocator'; done
+for i in tm vec vec_ts vec_rust ryo; do nm --defined-only OUTDIR/$i | grep -cE 'profile_tools|RecordingInstruments|Crossings|CountingStore|dhat'; done
 
 # I10: every bar-table cell holds against build 139.
 bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh <tag> "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold && python3 $G/window-table.py <tag>-new

@@ -25,9 +25,9 @@ sequential). The crate reads no clock: build 139's `worker_cpu` is the profiling
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface (43 public lines: 13 USE CASES, 14 PORTS, 16 FACTORIES) your built crate must equal |
-| moves.tsv | every file or range to move, from where, and how it changes (56 rows) |
-| tests.tsv | every test that must pass (38 rows: 14 carried, 8 restated, 16 new) |
+| api.txt | the exact public interface (44 public lines: 13 USE CASES, 14 PORTS, 17 FACTORIES) your built crate must equal |
+| moves.tsv | every file or range to move, from where, and how it changes (57 rows) |
+| tests.tsv | every test that must pass (39 rows: 14 carried, 8 restated, 17 new) |
 | sheet.md | the evidence: sections 5 (the interface and the three limits of `run`), 5t (files and Tastemaker), 6 (proof), 7 (perf), 8 (benchmarks), 9 (checks), Profiling |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
@@ -47,31 +47,31 @@ re-measured in the same quiet window, medians of three passes, NF from the build
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles (`cargo check --all-targets --all-features` with `-D warnings`) | 0 errors, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | Builder |
-| S2 | interface (`cargo public-api -sss` with `--features fixtures`) | `listing-diff.py ryo_scheduler` prints nothing (43 public lines) | `cargo public-api ... --features fixtures -sss` then `listing-diff.py` (section 5) | Builder |
-| S3 | tests | the 35 tests.tsv rows whose destination is in this crate pass by name, none ignored; the listing, Tastemaker and ryo_profile rows pass by their own lines | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures` | Builder (stub-free), Integrator |
+| S2 | interface (`cargo public-api -sss` with `--features fixtures`) | `listing-diff.py ryo_scheduler` prints nothing (44 public lines) | `cargo public-api ... --features fixtures -sss` then `listing-diff.py` (section 5) | Builder |
+| S3 | tests | the 37 tests.tsv rows whose destination is in this crate pass by name, none ignored; the listing and Tastemaker rows pass by their own lines | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures` | Builder (stub-free), Integrator |
 | S4 | checklist | every applicable line A1 to N59 PASS | section 4 | Builder, Integrator |
 | S5 | same findings | 12 workloads of short-check.sh identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev> --images $OUTDIR` | Integrator, gate |
 | S6 | G1 instructions, this crate | Callgrind exclusive Ir of `ryo_scheduler` +0.2% or less (under 1% of the total it is judged inside the total) on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | `price-root-split.py` lines of section 5 | Integrator |
 | S7 | G1 instructions, program total | +0.2% or less on the same five | same | Integrator, gate |
 | S8 | G3 allocator calls | +0.5% or less on the same five (gate-nocopy.md:15) | `price-malloc-calls.py` lines of section 5 | Integrator |
-| S9 | G4 test-only symbols | 0 `CountingSchedulerFake`, `Crossings`, `CountingStore`, `CountingAllocator` symbols in `tm`, `vec`, `vec_ts`, `vec_rust` | `nm` line of section 5 | Integrator |
+| S9 | G4 test-only symbols | 0 `CountingSchedulerFake`, `Crossings`, `CountingStore`, `dhat` symbols in `tm`, `vec`, `vec_ts`, `vec_rust` | `nm` line of section 5 | Integrator |
 | S10 | bar cells: ten-worker wall and heap | each cell `<= b139 x (1 + NF)` (table below) | gate-window.py | gate |
-| S11 | Tastemaker ten-worker cell | the replay image's cell (gate-outcome.md:117-126) at build 139 within its floor once that floor is measured | the gate window | gate |
+| S11 | Tastemaker ten-worker cell | the replay image's cell (gate-outcome.md section 8.3) at build 139 within its floor once that floor is measured | the gate window | gate |
 | S12 | landing-gate line `scheduler.job` (per job, at most per file) | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | `price-root-split.py` | Integrator |
-| S13 | expected improvements | none of its own: the port must not cost (G1 +0.2%). It carries row 13's borrowed jobs; row 13 (the frozen prepared set) is a later perf iteration, at build 139 in this build (gate-outcome.md:172, :431-435); its targets then: fastapi 0.276 s, Django 0.842 s, pandas 1.090 s, dagster 1.668 s ten-worker wall | - | - |
+| S13 | expected improvements | none of its own: the port must not cost (G1 +0.2%). It carries row 13's borrowed jobs; row 13 (the frozen prepared set) is built in programs, symbols and screen in the lift step after the move (owner D7; BUILD.md; gate-outcome.md sections 8.4, 8.7); its targets: fastapi 0.276 s, Django 0.842 s, pandas 1.090 s, dagster 1.668 s ten-worker wall | - | - |
 
-Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = the noise-floor run's median):
+Bar cells the worker threads answer for (gate-outcome.md section 8.4; build 139 = the noise-floor run's median):
 
 | Bench | Ten-worker wall b139 / NF | Ten-worker heap high water b139 / NF |
 |---|---|---|
-| dagster | 4,385.3 ms / 1.15% (:172) | 1,492.5 MiB / 0.19% |
-| Django | 1,898.9 ms / 1.90% (:179) | 1,411.6 MiB / 1.18% |
-| pandas | 2,141.9 ms / 2.58% (:186) | 1,337.6 MiB / 0.07% |
-| fastapi | 807.1 ms / 3.95% (:193) | 704.8 MiB / 0.52% |
-| hono | 189.6 ms / 5.32% (:200) | 305.9 MiB / 1.98% |
-| vite | 328.7 ms / 10.55% (:207) | 330.8 MiB / 1.24% |
-| ripgrep | 117.7 ms / 8.84% (:214) | 285.4 MiB / 1.50% |
-| clap | 129.2 ms / 16.36% (:221) | 249.5 MiB / 0.20% |
+| dagster | 4,385.3 ms / 1.15% | 1,492.5 MiB / 0.19% |
+| Django | 1,898.9 ms / 1.90% | 1,411.6 MiB / 1.18% |
+| pandas | 2,141.9 ms / 2.58% | 1,337.6 MiB / 0.07% |
+| fastapi | 807.1 ms / 3.95% | 704.8 MiB / 0.52% |
+| hono | 189.6 ms / 5.32% | 305.9 MiB / 1.98% |
+| vite | 328.7 ms / 10.55% | 330.8 MiB / 1.24% |
+| ripgrep | 117.7 ms / 8.84% | 285.4 MiB / 1.50% |
+| clap | 129.2 ms / 16.36% | 249.5 MiB / 0.20% |
 
 ## 3. Steps
 
@@ -82,7 +82,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    |---|---|
    | `[package]`, `[lib]` | `[package] name = "idiomatic-sh-ryo-scheduler"`, `[lib] name = "ryo_scheduler"` |
    | `[dependencies]` | idiomatic-sh-ryo-measure; `rayon =1.12.0`; `thiserror =2.0.20`; `dhat =0.3.3` (`optional = true`). No cpu-time. |
-   | `[dev-dependencies]` | `divan =0.1.21`, dhat, idiomatic-sh-ryo-measure with `features = ["fixtures"]` (RecordingInstruments, CountingAllocator; leave the feature off against the stubs, which have none; bead .26 adds it), idiomatic-sh-ryo-scheduler with `features = ["fixtures"]` |
+   | `[dev-dependencies]` | `divan =0.1.21`, dhat, idiomatic-sh-ryo-measure with `features = ["fixtures"]` (`RecordingInstruments`, `reports_every_point`; the stubs carry the feature), idiomatic-sh-ryo-scheduler with `features = ["fixtures"]` |
    | `[features]` | `fixtures = ["dep:dhat"]` (test-only: the fakes) |
    | `[[bench]]` | `[[bench]] name = "performance"`, `harness = false` |
 
@@ -106,7 +106,8 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
        │   ├── scheduler.rs   # module file: `mod` lines
        │   └── scheduler/   # the `scheduler` concept
        │       ├── interface.rs   # SchedulerPort (run, on_owner; no default body)
-       │       ├── types.rs   # JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerPoint + From<SchedulerPoint> for PointName
+       │       ├── types.rs   # JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerPoint
+       │       ├── constants.rs   # the outcome names RAN, NO_WORKERS, UNAVAILABLE (pub(crate))
        │       ├── errors.rs   # SchedulerError
        │       ├── factory.rs   # rayon, rayon_over, sequential
        │       ├── adapters.rs   # module file: `mod` lines
@@ -126,7 +127,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
        │       ├── fixtures.rs   # pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;
        │       └── fixtures/   # test fakes and the contract cases
        │           ├── contract.rs   # CASES, check (crate-private)
-       │           ├── fake.rs   # SchedulerFake, FailingSchedulerFake, CountingSchedulerFake
+       │           ├── fake.rs   # SchedulerFake, FailingSchedulerFake, CountingSchedulerFake, HeapBlocks
        │           └── fake_test.rs   # the fakes' tests
        ├── inbound.rs   # module file: `mod` lines
        └── inbound/   # the use cases the crate offers
@@ -147,12 +148,12 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    ```
 
    `lib.rs`: `pub mod inbound; pub mod outbound; #[cfg(test)] mod cases;` and the flat `pub use` of SchedulerPort,
-   JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerError, Spread, WorkersAsked (use cases, their Impls,
-   factories and fakes stay at their module paths). `scheduler.rs`: adapters `pub(crate)`, fixtures behind
-   `cfg(any(test, feature = "fixtures"))`.
+   JobCount, JobNumber, WorkerCount, SchedulerFailure, SchedulerError, Spread, SchedulerPoint, WorkersAsked (use
+   cases, their Impls, factories and fakes stay at their module paths). `scheduler.rs`: adapters and constants
+   `pub(crate)`, fixtures behind `cfg(any(test, feature = "fixtures"))`.
 
-2. MOVE THE CODE (moves.tsv, 56 rows: 6 path-only, 8 signature, 19 rewritten, 5 restored-main, 3 from-branch, 15
-   left-behind; line 59 of the file is blank)
+2. MOVE THE CODE (moves.tsv, 57 rows: 6 path-only, 8 signature, 20 rewritten, 5 restored-main, 3 from-branch, 15
+   left-behind; line 60 of the file is blank)
    Revisions: main = f4ae3bd802, tip = 2a207464c (build 139), W = d2502dca4 (branch claude/wayback-u1-scheduler-port).
    SCHED = crates/ryo/crates/core/src/outbound/scheduler; RUNS = crates/ryo/crates/values/src/domain/runs.
 
@@ -164,29 +165,30 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | main SCHED/interface.rs | interface.rs | restored-main | `SchedulerPort` with `run`; `run`'s doc gains: one thread per worker within a run; limits (a) per run, (b) nested work may run another worker's loop, (c) closures dropped by the caller |
    | tip SCHED/interface.rs:9-13 | interface.rs | signature | `on_owner(&self, &mut (dyn FnMut() + Send))` kept (M19) with its doc; the default body (:11-13) goes: every adapter and fake answers it |
    | tip SCHED/types.rs | types.rs | path-only | JobCount, JobNumber, WorkerCount; gains `SchedulerFailure`, `SchedulerPoint` |
+   | - | constants.rs | rewritten | the outcome names `RAN`, `NO_WORKERS`, `UNAVAILABLE` as `pub(crate) const` `OutcomeName` items (ledger L3) |
    | tip SCHED/errors.rs | errors.rs | signature | `Unavailable { reason: SchedulerFailure }`; `NoWorkers` unchanged |
    | main SCHED/factory.rs | factory.rs | restored-main | `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`, each `-> impl SchedulerPort` |
    | main SCHED/adapters.rs | adapters.rs | rewritten | three `pub(super) mod` lines: rayon, rayon_over, sequential |
    | main SCHED/adapters/rayon.rs | same | path-only | `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` |
-   | main SCHED/adapters/rayon/adapter.rs:1-34,41-90 | rayon/adapter.rs | rewritten | main's adapter: the owning pool, `refused` (cfg test), `run` (one `scope.spawn` per worker draining one AtomicU32 queue), `built` answers `SchedulerFailure`; `over` leaves for rayon_over |
-   | tip SCHED/adapters/rayon/adapter.rs:50-66 | rayon/adapter.rs | rewritten | the `on_owner` override (M19): thread 0 directly when `current_thread_index() == Some(0)`, `install` on a one-thread pool, `broadcast` to worker 0 otherwise (the `expect("session owner")` on the broadcast mutex kept) |
-   | tip SCHED/adapters/rayon/adapter_test.rs | same | signature | `SchedulerFailure`; runs the contract over `rayon(WorkerCount(2))` |
+   | main SCHED/adapters/rayon/adapter.rs:1-34,41-90 | rayon/adapter.rs | rewritten | main's adapter: the owning pool, `refused` (cfg test), `run` (one `scope.spawn` per worker draining one AtomicU32 queue), `built` answers `SchedulerFailure`; `over` leaves for rayon_over; `Debug` written by hand as main's `Pool` (`Instruments` has no `Debug`) |
+   | tip SCHED/adapters/rayon/adapter.rs:50-66 | rayon/adapter.rs | rewritten | the `on_owner` override (M19): thread 0 directly when `current_thread_index() == Some(0)`, `install` on a one-thread pool, `broadcast` to worker 0 otherwise; the broadcast mutex locked with `.lock().unwrap_or_else(PoisonError::into_inner)` (decision 8) |
+   | tip SCHED/adapters/rayon/adapter_test.rs | same | signature | `SchedulerFailure`; runs the contract over `rayon(WorkerCount(1))`, `(2)` and `(10)` |
    | main SCHED/adapters/rayon.rs | rayon_over.rs | path-only | module file copied for the new directory |
-   | main SCHED/adapters/rayon/adapter.rs:10-18,35-40,49-77 | rayon_over/adapter.rs | rewritten | `SchedulerRayonOverAdapter` over the caller's pool (`Pool(Box<dyn AsRef<ThreadPool> + Send + Sync>)`), the same `run` loop; never builds or copies the pool |
-   | tip SCHED/adapters/rayon/adapter.rs:50-66 | rayon_over/adapter.rs | rewritten | the same `on_owner` override over the caller's pool |
+   | main SCHED/adapters/rayon/adapter.rs:10-18,35-40,49-77 | rayon_over/adapter.rs | rewritten | `SchedulerRayonOverAdapter` over the caller's pool (`Pool(Box<dyn AsRef<ThreadPool> + Send + Sync>)`), the same `run` loop; never builds or copies the pool; `Debug` by hand |
+   | tip SCHED/adapters/rayon/adapter.rs:50-66 | rayon_over/adapter.rs | rewritten | the same `on_owner` override over the caller's pool, its mutex locked as above |
    | - | rayon_over/adapter_test.rs | rewritten | new: the contract at 1, 2 and 10 threads; jobs run on the caller's pool |
    | main SCHED/adapters/sequential.rs, sequential/adapter.rs, sequential/adapter_test.rs | same | restored-main (3) | the one-thread adapter (25 lines) and its 2 tests; gains `on_owner` (the job once on the calling thread) |
    | main SCHED/fixtures.rs | same | signature | `pub mod fake; #[cfg(test)] mod contract; #[cfg(test)] mod fake_test;` |
-   | main SCHED/fixtures/contract.rs | same | rewritten | `CASES`, `check` private; keeps every_job_runs_once, no_jobs_run_no_job, the peak assert; adds a worker on one thread, closures dropped on the caller's thread, `on_owner` on one thread, the `Arc<dyn>` form |
+   | main SCHED/fixtures/contract.rs | same | rewritten | `CASES`, `check(adapter: &(impl SchedulerPort + ?Sized), workers)` private; keeps every_job_runs_once, no_jobs_run_no_job, the peak assert; adds a worker on one thread, closures dropped on the caller's thread, `on_owner` on one thread, a run inside a run job, a panicking job, the job point, the `Arc<dyn>` form |
    | W core SCHED/adapters/rayon/adapter_test.rs:38-55,86-108 | fixtures/contract.rs | from-branch | the three `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers` rows under their own names |
-   | main SCHED/fixtures/fake.rs, fake_test.rs | same | signature (2) | `fails: bool` becomes two fakes, `SchedulerFake` (runs) and `FailingSchedulerFake` (fails), no `FakeOutcome` (F12); `CountingSchedulerFake.blocks: Mutex<Vec<JobCount>>`; dhat behind `fixtures`; every fake answers `on_owner` |
+   | main SCHED/fixtures/fake.rs, fake_test.rs | same | signature (2) | `fails: bool` becomes two fakes, `SchedulerFake` (runs) and `FailingSchedulerFake` (fails), no `FakeOutcome` (F12); `CountingSchedulerFake.blocks: Mutex<Vec<HeapBlocks>>`, one per job of the last run; dhat behind `fixtures`; every fake answers `on_owner` |
    | - | src/inbound.rs, inbound/use_cases.rs, use_cases/spread.rs, use_cases/workers_to_start.rs | rewritten (4) | `mod` lines only |
    | - | spread/interface.rs, spread/types.rs | rewritten (2) | `SpreadUseCase::spread<J, T>(&self, Vec<J>, impl Fn(J) -> T + Sync) -> Result<Spread<T>, SchedulerError>`; `Spread<T> { values: Vec<T> }` |
-   | W executor check_session/jobs.rs:1-48 | spread/use_case.rs | from-branch | `SpreadUseCaseImpl { scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount, instruments }`: `jobs::run`'s body as it stands (owner thread id, jobs and slots in Mutexes, `workers.clamp(1, count.max(1))` closures, one `run` per set, answers in job order), the port's refusal answered with `?`, panics above `u32::MAX` jobs; no CPU timing in the crate |
+   | W executor check_session/jobs.rs:1-48 | spread/use_case.rs | from-branch | `SpreadUseCaseImpl<I> { scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount, instruments: I }`: `jobs::run`'s data flow (jobs and slots in Mutexes, `workers.clamp(1, count.max(1))` closures, one `run` per set, answers in job order), entered as `scheduler.spread` only (each adapter enters `scheduler.job`); written to the workspace lints (decision 8): no owner thread id (its one use, the CPU read, is gone), `usize::try_from` and `.get(..)` for the job index, `unwrap_or_else(PoisonError::into_inner)` on the locks, the port's refusal answered with `?`, the three panics (over `u32::MAX` jobs, a job taken twice, a job that did not run) as `assert!`s under `# Panics`; fit.rs `MovedSpread` is the body |
    | W executor check_session/jobs.rs:49-89 | spread/use_case_test.rs | from-branch | the two jobs tests over `spread`, plus the active-count row |
    | - | workers_to_start/interface.rs | rewritten | `WorkersToStartUseCase::workers_to_start(&self, WorkersAsked) -> WorkerCount` |
    | tip RUNS/types.rs:21-23 | workers_to_start/types.rs | path-only | `WorkersAsked(pub usize)` unchanged |
-   | tip RUNS/service.rs:1-12 | workers_to_start/use_case.rs | signature | `WorkersToStartUseCaseImpl { machine: WorkerCount }`, the old body over `self.machine` |
+   | tip RUNS/service.rs:1-12 | workers_to_start/use_case.rs | signature | `WorkersToStartUseCaseImpl<I> { machine: WorkerCount, instruments: I }`, the old body over `self.machine` |
    | tip RUNS/service_test.rs | use_case_test.rs | signature | the 3 rows, read as `WorkerCount` |
    | tip core/benches/performance/scheduler/bench.rs | benches/performance/scheduler/bench.rs | rewritten | `use` lines re-pointed; each factory and `new` given `InstrumentsOff::new()`; benches added for `spread`, `workers_to_start`, `on_owner` |
    | tip core/benches/performance.rs | benches/performance.rs | rewritten | the divan main with the scheduler module only |
@@ -207,14 +209,14 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    Also staying out: tip executor check_session/jobs.rs (replaced by `spread`); the run_clock files,
    `InstrumentsRunCountersAdapter` and `thread_cpu()` (outbound/profile's); `GateKit` (withdrawn).
 
-3. MATCH THE INTERFACE (api.txt, 43 public lines)
+3. MATCH THE INTERFACE (api.txt, 44 public lines)
 
    | Section | Items |
    |---|---|
    | USE CASES (13) | `SpreadUseCase` and `spread`; `Spread<T> { values }`; `WorkersToStartUseCase` and `workers_to_start`; `WorkersAsked`; `SchedulerPoint` and its 5 variants (`Spread`, `Run`, `Job`, `OnOwner`, `WorkersToStart`); `From<SchedulerPoint> for PointName` |
    | PORTS (14) | `SchedulerPort: Send + Sync + Debug` with `run` and `on_owner`; `SchedulerError` (`NoWorkers`, `Unavailable { reason }`) with `Display` and `Error`; `JobCount`, `JobNumber`, `WorkerCount`; `SchedulerFailure` with `Display` |
-   | FACTORIES (16) | `SpreadUseCaseImpl` with `new<I>(Arc<dyn SchedulerPort>, WorkerCount, I)` and its `impl SpreadUseCase`; `WorkersToStartUseCaseImpl` with `new<I>(WorkerCount, I)` and its impl; `factory::rayon<I>`, `factory::rayon_over<P, I>`, `factory::sequential<I>`; behind `fixtures`: `CountingSchedulerFake` (field `blocks`) and its impl, `SchedulerFake` and its impl, `FailingSchedulerFake` and its impl |
-   | Derives | write each `[derives: ..]` tag of api.txt as `#[derive(..)]` (10 tags); derive impls are not listing lines |
+   | FACTORIES (17) | `SpreadUseCaseImpl<I>` with `new(Arc<dyn SchedulerPort>, WorkerCount, I)` and its `impl<I: Instruments> SpreadUseCase`; `WorkersToStartUseCaseImpl<I>` with `new(WorkerCount, I)` and its `impl<I: Instruments>`; `factory::rayon<I>`, `factory::rayon_over<P, I>`, `factory::sequential<I>`; behind `fixtures`: `CountingSchedulerFake` (field `blocks`) and its impl, `HeapBlocks`, `SchedulerFake` and its impl, `FailingSchedulerFake` and its impl |
+   | Derives | write each `[derives: ..]` tag of api.txt as `#[derive(..)]` (11 tags); derive impls are not listing lines; the adapters' `Debug` (which `SchedulerPort` needs) is written by hand, since `Instruments` has no `Debug` |
    | Not public | `impl SchedulerPort for Arc<P>`; a free `spread` or `workers_to_start`; the contract (`CASES`, `check`, cfg test); the adapters; every line under NO LONGER PUBLIC (`ChildCpu` among them; `FakeOutcome` is not written at all) |
 
 4. WIRE ITS DEPENDENCIES
@@ -222,10 +224,10 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | Constructor | Takes | Composed by |
    |---|---|---|
    | `factory::rayon<I: Instruments>(WorkerCount, I)` | the worker count (once), the measuring adapter | edges/sdk, edges/cli |
-   | `factory::rayon_over<P: AsRef<ThreadPool> + Send + Sync + 'static, I: Instruments>(P, I)` | a pool the caller owns, the measuring adapter | edges/sdk (the benchmark harness's pool, Tastemaker's composition) |
+   | `factory::rayon_over<P: AsRef<ThreadPool> + Send + Sync + 'static, I: Instruments>(P, I)` | a pool the caller owns, the measuring adapter | Tastemaker's composition and the benchmark harness (tools/benchmark), handed to the SDK through `WorkerPool::over` |
    | `factory::sequential<I: Instruments>(I)` | the measuring adapter | tests, the crate's bench |
-   | `SpreadUseCaseImpl::new<I: Instruments>(Arc<dyn SchedulerPort>, WorkerCount, I)` | the scheduler, the started worker count, the measuring adapter | edges/sdk, edges/cli (handed to lint) |
-   | `WorkersToStartUseCaseImpl::new<I: Instruments>(WorkerCount, I)` | the machine's worker count (the edge reads the machine), the measuring adapter | edges/sdk, edges/cli |
+   | `SpreadUseCaseImpl<I: Instruments>::new(Arc<dyn SchedulerPort>, WorkerCount, I)` | the scheduler, the started worker count, the measuring adapter | edges/sdk, edges/cli (handed to lint) |
+   | `WorkersToStartUseCaseImpl<I: Instruments>::new(WorkerCount, I)` | the machine's worker count (the edge reads the machine), the measuring adapter | edges/sdk, edges/cli |
 
    `I` is generic, never `dyn`. The port is held as `Arc<dyn SchedulerPort>`, crossed once per set; jobs are boxed
    closures, one indirect call per job (decision 16.4, measured within noise).
@@ -235,8 +237,9 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    pool other than the one the factory builds or is handed.
 
    No flags. The only feature is the test-only `fixtures` (`dep:dhat`, listed in `test-only-features`). No environment
-   read (`RAYON_NUM_THREADS` is the bench runner's input to its own pool; the engine's pool is sized by `WorkerCount`
-   through the factory), no mode or boolean argument, no `cfg` switch beyond `test` and `fixtures`.
+   read in the crate's code (the edge passes the started `WorkerCount`; as at build 139, `rayon(WorkerCount(0))` builds
+   `num_threads(0)`, which rayon sizes from `RAYON_NUM_THREADS` or the cores), no mode or boolean argument, no `cfg`
+   switch beyond `test` and `fixtures`.
 
    | Build 139 mechanism | What replaces it |
    |---|---|
@@ -244,22 +247,24 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | `on_owner`'s default body (one `run` of one job) | no default: every adapter and fake answers it |
    | `jobs::run` reaching rayon directly in the executor | `SpreadUseCase` over the port |
    | `jobs::run`'s private CPU timer (`cpu_time::ThreadTime`) | none in the crate; `InstrumentsRunCountersAdapter` at `scheduler.job` (measuring images only) |
-   | `MachineWorkers`, `StartedWorkers`, `WorkersAsked` passed per call | `WorkerCount` given once at `new` |
+   | `MachineWorkers` and `StartedWorkers` passed per call | the machine's `WorkerCount` given once at `new`; `WorkersAsked` stays the argument |
 
    Swappable part: the pool and its adapter (rayon, rayon over a given pool, sequential), picked by the edge. Default
    compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 38 rows: 14 carried, 8 restated, 16 new)
-   In this crate: 35 rows (the bench among them). Elsewhere: the listing check, the Tastemaker rule, and
-   `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` (ryo_profile's run_counters/service_test.rs). Every
-   adapter test and every fake runs `contract::check`.
+5. WRITE THE TESTS (tests.tsv, 39 rows: 14 carried, 8 restated, 17 new)
+   In this crate: 37 rows (the bench among them). Elsewhere: the listing check and the Tastemaker rule. Build 139's
+   off-thread CPU rule is outbound/profile's test (`spread_counts_only_the_cpu_of_jobs_off_the_calling_thread`, in its
+   tests.tsv). Every adapter test and `SchedulerFake` run
+   `contract::check`; `FailingSchedulerFake` runs the refusal rows; `CountingSchedulerFake` runs only its own fake_test
+   row (its `run` reads dhat's heap stats, which panic with no dhat profiler running).
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
    | contract (fixtures/contract.rs): `every_job_runs_once`, `no_jobs_run_no_job` | every job once, peak at most workers; an empty run calls no worker | carried |
    | contract: `run_from_inside_on_owner_runs_every_job_once_over_one_worker`, `.._over_two_workers`, `.._over_ten_workers` | a nested run finishes (100 jobs, back on the owner thread) | restated |
-   | contract: `a_worker_stays_on_one_thread_for_the_whole_run`, `a_shared_scheduler_runs_every_job_once` (`Arc<dyn>` by deref), `the_closures_are_dropped_on_the_callers_thread`, `on_owner_lands_on_one_thread_every_call`, `run_enters_one_job_point_per_job_on_its_thread` (`RecordingInstruments`) | promises 2, 3, 7 and the points | new |
-   | rayon adapter (rayon/adapter_test.rs): `succeeds`, `refuses` | the contract over `rayon(WorkerCount(2))`; Unavailable, NoWorkers | carried; restated `succeeds` (1 row), `refuses` (2 rows) |
+   | contract: `a_worker_stays_on_one_thread_for_the_whole_run`, `a_shared_scheduler_runs_every_job_once` (`Arc<dyn>` by deref), `the_closures_are_dropped_on_the_callers_thread`, `on_owner_lands_on_one_thread_every_call`, `run_from_inside_a_run_job_runs_every_job_once` (1, 2, 10 workers), `a_panicking_job_reaches_the_caller`, `run_enters_one_job_point_per_job_on_its_thread` (`RecordingInstruments`) | promises 2, 3, 4, 7, 8 and the points | new |
+   | rayon adapter (rayon/adapter_test.rs): `succeeds`, `refuses` | the contract over `rayon(WorkerCount(1))`, `(2)` and `(10)`; Unavailable, NoWorkers | carried; restated `succeeds` (1 row), `refuses` (2 rows) |
    | rayon adapter: `refuses` row `on_owner_cannot_run_over_a_pool_that_could_not_be_built` | `on_owner` answers Unavailable, never calls the job | new |
    | rayon_over adapter: `succeeds` (1, 2, 10 threads; jobs on the caller's pool), `refuses` (NoWorkers) | the adapter over a handed pool | new |
    | sequential adapter: `succeeds`, `refuses` | the one-thread adapter | carried |
@@ -270,7 +275,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | workers_to_start: `succeeds` (3 rows) | sizing | carried |
    | points: `scheduler_enters_every_point` (tests/points.rs, `RecordingInstruments::new()`) | every point entered and left (N42) | new |
    | bench: `scheduler workload (divan: run over rayon, rayon_over, sequential with 64 jobs; spread; workers_to_start; on_owner)` | builds and runs again; no `thread_cpu` bench (the crate reads no clock) | restated |
-   | elsewhere: `listing: the port takes no settings` (checks, every gate); `tastemaker: one-place-spreads-jobs`; `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` (ryo_profile) | promises 5, 6; `worker_cpu` | new |
+   | elsewhere: `listing: the port takes no settings` (checks, every gate); `tastemaker: one-place-spreads-jobs` | promises 5, 6 | new |
 
 6. PROFILE
    TAKES INSTRUMENTS: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`,
@@ -279,8 +284,10 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
       hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
    POINTS: `scheduler.spread` (`Spread`); `scheduler.run` (`Run`); `scheduler.job` (`Job`) (per step);
       `scheduler.on_owner`
-      (`OnOwner`); `scheduler.workers_to_start` (`WorkersToStart`)
-   OUTCOMES: `instruments.outcome(point, OutcomeName)`, each a constant in types.rs: at `scheduler.run`,
+      (`OnOwner`); `scheduler.workers_to_start` (`WorkersToStart`). Build 139's clocks: every job runs inside one
+      `scheduler.job` entered by the adapter on the job's thread, while the calling thread holds `scheduler.spread` or
+      `scheduler.run` open (`jobs.rs:11-15`'s owner), so off-owner CPU is read there
+   OUTCOMES: `instruments.outcome(point, OutcomeName)`, each a constant in constants.rs: at `scheduler.run`,
       `scheduler.on_owner` and `scheduler.spread`: `ran`, `no_workers`, `unavailable`
    NOT MEASURED AT A POINT: per element, measured out of process by crate:
       `spread`: one answer put in its slot in job order: none: per-element
@@ -297,7 +304,7 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
       `scheduler.job` (per job, at most per file): +0.2% instructions or less against build 139 on fastapi and dagster,
          with InstrumentsOff.
    MAY IMPORT: measure (idiomatic-sh-ryo-measure); dev: idiomatic-sh-ryo-measure with features ["fixtures"]
-      (RecordingInstruments, CountingAllocator)
+      (RecordingInstruments, reports_every_point)
    DONE WHEN: I10, I11, I12
 
 7. HOLD THE PERFORMANCE
@@ -318,13 +325,13 @@ Bar cells the worker threads answer for (gate-outcome.md:172-221; build 139 = th
    | G1 | `PRICE_BY_CRATE=1 MECH_PROJECT=<p> ... price-root-split.py scheduler-gate` (traces from price-line-run.py with `PRICE_COMPARE_TAG=scheduler-gate`) | fastapi dagster hono ripgrep root |
    | G3 | `price-malloc-calls.py scheduler-gate <p>` | fastapi dagster hono ripgrep root |
    | G4 | `nm --defined-only` over the four images | tm vec vec_ts vec_rust |
-   | ten-worker wall and heap | the gate's gate-window.py and gate-compare.py (gate-outcome.md:71-78) | the eight benches |
+   | ten-worker wall and heap | the gate's gate-window.py and gate-compare.py (gate-outcome.md section 8.1) | the eight benches |
    | growth | `cargo bench ... --sample-count 3` | the crate's bench at N and 4N |
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|
    | `benches/performance.rs` (divan) | `run`, `spread`, `workers_to_start`, `on_owner` over each adapter, linear growth; Asymptote `performance/scheduler` lock; it builds (it did not build on the tip) | `cargo bench -p idiomatic-sh-ryo-scheduler --bench performance --no-run`, then `-- --sample-count 3` (prints the three growth measures per bench) | Builder compiles (`cargo check --all-targets`), Integrator runs |
-   | the three linter benches, ten workers (gate window) | the port route holds the ten-worker wall and heap; the harness's pool reaches `rayon_over` | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` (gate-outcome.md:71-78); exit 0, no cell FAILs | gate |
+   | the three linter benches, ten workers (gate window) | the port route holds the ten-worker wall and heap; the harness's pool reaches `rayon_over` | `bash -c "$W python3 -IB $E/build/tm-int/scripts/gate-window.py gate<rev> b139=$R new=<images>@<rev>"`, then `python3 -IB $E/build/tm-int/scripts/gate-compare.py gate<rev>` (gate-outcome.md section 8.1); exit 0, no cell FAILs | gate |
    | linter parity (12,770, 2,644 and 1,015 cases) | every job runs once: scores equal build 139's | `python3 /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/three-scores.py` | gate |
    | 12-workload findings | findings unchanged | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh <rev> --images $OUTDIR` (exits 0, every step PASS) | Integrator per layer, gate |
    | price-line instructions by crate | G1 for `ryo_scheduler` and the total, within +0.2% | `price-root-split.py` lines of section 5 (traces from price-line-run.py with `PRICE_COMPARE_TAG=scheduler-gate`) | Integrator |
@@ -368,7 +375,7 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 | C1 | long-lived dependencies through `new` | scheduler, worker counts, pool, adapter at `new` and factories | Builder |
 | C2 | no store type in a method | `python3 $C/checks/check-di.py` prints nothing | Builder |
 | C3 | methods take only what they act on | `spread(jobs, work)`, `workers_to_start(asked)`, `run(workers, count)` | Builder |
-| C4 | injected types generic; env trait past three deps | `SpreadUseCaseImpl<I>` holds `Arc<dyn SchedulerPort>`, a count and `I` | Builder |
+| C4 | injected types generic; env trait past three deps | `SpreadUseCaseImpl<I>` holds `Arc<dyn SchedulerPort>`, a count and `I`; `WorkersToStartUseCaseImpl<I>` a count and `I` | Builder |
 | C5 | `dyn` only once per call or file | `Arc<dyn SchedulerPort>` per set; boxed jobs per job (decision 16.4) | Builder |
 | C6 | only edges name concrete implementations | adapters `pub(crate)` | Integrator (`tm check`) |
 | C7 | a fixture implements each port in a few lines; a fake drives a test | `SchedulerFake`, `FailingSchedulerFake`, `CountingSchedulerFake` | Builder |
@@ -478,7 +485,7 @@ the line's measure (Integrator). Lines marked n/a: profiling.md section 3 gives 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | exits 0 with no warning |
-| B2 | the public interface equals api.txt (43 lines) | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B2 | the public interface equals api.txt (44 lines) | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-scheduler --features fixtures --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
 | B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/scheduler` | prints nothing |
 
@@ -521,7 +528,7 @@ for p in fastapi dagster hono ripgrep root; do
 done
 # I9: count test-only symbols in the four lint images.
 nm --defined-only "$OUTDIR"/tm "$OUTDIR"/vec "$OUTDIR"/vec_ts "$OUTDIR"/vec_rust \
-  | grep -cE 'CountingSchedulerFake|Crossings|CountingStore|CountingAllocator'
+  | grep -cE 'CountingSchedulerFake|Crossings|CountingStore|dhat'
 ```
 
 ## 6. If the work order is wrong

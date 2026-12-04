@@ -160,7 +160,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    |---|---|---|---|
    | 2a207464c:language/src/domain/facts/types.rs:204-232 | intern/dictionary/value.rs | rewritten | `FileWords` renamed `Dictionary` (a frozen base plus additions, Send); the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept |
    | 2a207464c:language/src/domain/facts/service.rs:15-28 | intern/service.rs | rewritten | the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept |
-   | 2a207464c:language/src/domain/facts/service.rs:36-82 | intern/dictionary/value.rs | rewritten | contributes only the `freeze` step (`FrozenDictionary`); the fixed-name interning is outbound/language's `NumberedWalk::new` |
+   | 2a207464c:language/src/domain/facts/service.rs:78-82 | intern/dictionary/value.rs | rewritten | contributes only the `freeze` step (`FrozenDictionary`); the fixed-name interning (36-77) is outbound/language's `NumberedWalk::new` |
    | 2a207464c:language/src/domain/facts/service.rs:140-157 | intern/dictionary/value.rs | signature | `clear_words` becomes `Dictionary::clear(&mut self)` |
    | 2a207464c:language/src/domain/facts/service.rs:159-177 | intern/dictionary/value.rs | rewritten | `base_count` becomes `Dictionary::base(&self) -> &FrozenDictionary`, public (the translating caller reads `base().count()`, M13) |
    | 2a207464c:language/src/domain/facts/service.rs:260-280 | intern/service.rs | signature | `intern(words, NameText) -> CellWord` becomes `Intern::intern(&mut self, TextBytes) -> TextId` |
@@ -285,7 +285,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
          `freeze`, `clear`, `layer`) are made by services that hold the kit, and a point at that call site measures that
             span:
          `execute.open.seeded`, `language.open.layer`, `execute.scan.clear`, `language.walk.clear`, `cross_file.share`,
-         `execute.share.freeze`, `language.vocabulary.freeze` (application/execute/spec.md section 9, 11-project.md,
+         `programs.load`, `language.vocabulary.freeze` (application/execute/spec.md section 9, 11-project.md,
             12-language.md).
          A kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`,
             programs'

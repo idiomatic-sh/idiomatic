@@ -8,11 +8,12 @@
 # 4 boxed jobs, 7 the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
 #
 # Public items: 2 use cases with their types, the point type, the port and its 5 types, 2 use-case factories, 3 adapter
-# factories, plus the fakes behind `fixtures`. Variants and fields are listed under their type and not counted as items.
+# factories, plus the fakes and their `HeapBlocks` count behind `fixtures`. Variants and fields are listed under their type and not counted as items.
 # `spread` and `workers_to_start` are use cases: the scheduler and the worker counts go in at `new`. `on_owner` has no
 # default body (no-default-trait-methods): every adapter and fake answers it. The three factories sit at
 # `ryo_scheduler::outbound::scheduler::factory::*`, each named for its adapter directory; no `impl SchedulerPort for
 # Arc<P>` (no-sync-in-public-api); `Unavailable.reason` is `SchedulerFailure`; the fakes at the port's fixtures path.
+# The two use-case structs are generic over the measuring adapter `I` they keep (`Instruments` is not object-safe).
 # Files: sheet section 5t.
 #
 # Sections (owner: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract the crate
@@ -54,18 +55,19 @@ pub struct ryo_scheduler::SchedulerFailure(pub Box<str>)  [derives: Clone, Debug
 impl core::fmt::Display for ryo_scheduler::SchedulerFailure
 
 # FACTORIES (not a contract)
-pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl
-pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new<I: ryo_measure::instruments::interface::Instruments>(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self
-impl ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase for ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl
-pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl
-pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new<I: ryo_measure::instruments::interface::Instruments>(ryo_scheduler::WorkerCount, I) -> Self
-impl ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase for ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl
+pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>
+pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase for ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>
+pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase for ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon<I: ryo_measure::instruments::interface::Instruments>(ryo_scheduler::WorkerCount, I) -> impl ryo_scheduler::SchedulerPort
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static, I: ryo_measure::instruments::interface::Instruments>(P, I) -> impl ryo_scheduler::SchedulerPort
 pub fn ryo_scheduler::outbound::scheduler::factory::sequential<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_scheduler::SchedulerPort
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [derives: Debug, Default]
-pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::JobCount>>
+pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks>>
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  [derives: Clone, Copy, Debug, Default]
 impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake
 pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake  [derives: Clone, Copy, Debug, Default]

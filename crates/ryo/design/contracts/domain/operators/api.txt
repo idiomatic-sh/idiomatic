@@ -427,7 +427,8 @@ pub enum ryo_operators::operator_catalog::types::OperatorFault::RenderRefused { 
 pub enum ryo_operators::operator_catalog::types::OperatorFault::ShapeMismatch
 pub enum ryo_operators::operator_catalog::types::OperatorFault::Unbound
 pub enum ryo_operators::operator_catalog::types::OperatorFault::UnboundKey
-pub enum ryo_operators::operator_catalog::types::OperatorFault::UnsupportedRender
+pub enum ryo_operators::operator_catalog::types::OperatorFault::UnsupportedRender { context: ryo_operators::RenderContext, reason: ryo_operators::RenderReason }
+#   - build 139's render refusal with its reason, printed `unresolved render in {context}: {reason}` (2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:484; ledger L81): the render-syntax kernel answers it for `RenderOutcome::Unsupported`
 pub enum ryo_operators::operator_catalog::types::OperatorFault::Withheld(ryo_operators::WithheldInput)
 pub enum ryo_operators::operator_catalog::types::OperatorFault::WrongBinding
 pub enum ryo_operators::operator_catalog::types::OperatorFault::WrongOperation
@@ -697,7 +698,10 @@ pub enum ryo_operators::run::types::RenderOutcome
 pub enum ryo_operators::run::types::RenderOutcome::NotApplicable
 pub enum ryo_operators::run::types::RenderOutcome::Rendered(ryo_symbols::TextId)
 #   - the rendered text, interned by the implementor; the run's text number is `TextId` (review B2, symbols decision 1)
-pub enum ryo_operators::run::types::RenderOutcome::Unsupported
+pub enum ryo_operators::run::types::RenderOutcome::Unsupported(ryo_operators::RenderReason)
+#   - the language's reason it cannot prove the rendered text (build 139's `RenderOutcome::Unsupported(UnknownReason)`, language semantics/types.rs:88; ledger L81)
+pub struct ryo_operators::run::types::RenderReason(pub u8)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - the reason code build 139 prints (`reason.0`, packet.rs:484); this crate's own type because operators imports no relations (decision 5): the language hands relations' `UnknownReason(u8)` over as `RenderReason(u8)`
 pub struct ryo_operators::run::types::OpenFileBytes<'a>(pub &'a [u8])
 pub struct ryo_operators::run::types::RenderContext(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 #   - language's `RenderContext` (an outbound type), restated as the argument of render-syntax

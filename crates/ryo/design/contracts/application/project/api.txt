@@ -6,30 +6,34 @@
 # The quotes behind every line are in sheet.md section 5, each with @<rev>:<path>:<line>.
 # Owns: the cross-file phase of a lint call, once per call over every request.
 # How: each file's hand-over is held until its last reader. The cross-file rules run once, after the last file, over every
-# request of the call. The project's own relations are read once per project and lent to each file's visit through execute's `ProjectTables`.
-# 71 public lines: 42 USE CASES, 4 PORTS (`CrossFileSpread` and the two opaque values it names), 25 FACTORIES (the kit, `Run` and
+# request of the call. Before the files, the project's own relations are read once per (root, repository, inventory, relation
+# set) and lent to each file's visit through execute's `ProjectTables`; after the files, `cross_file` reads the closed
+# project population itself, from the hand-overs' notes and manifests (build 139's `layout` and `collect`).
+# 72 public lines: 43 USE CASES, 4 PORTS (`CrossFileSpread` and the two opaque values it names), 25 FACTORIES (the kit, `Run` and
 # `Spread` in `CrossFileEnv`, `SpreadService`, the kit in the two other impls); the private `CrossFilePoint` (27 lines).
 # Inside the crate, seven crate-private concepts (sheet 5t).
 # No layout word appears in any signature: `World`, `Block`, `Words`, `Population`, `Transfer`, `Rc<Table>`,
 # `HashMap<usize, FileFrontier>` and `Vec<u64>` are absent on purpose (sheet section 9).
-# `run` is once per call over every request (lint calls it so); the Send/Sync bounds the scheduler needs are stated.
+# `cross_file` is once per call over every request (lint calls it so); the Send/Sync bounds the scheduler needs are stated.
 # No `Option` in a public line: execute calls `ryo_execute::CrossFileSink<S>` (rows, frontier, notes, manifest), which this crate's
-# `FileHandover` implements; the request's project, a request's files and the project observation are named cases.
-# Types named from other sheets: `ryo_execute::{CrossFileSink, PartialRead, RuleAnswer, ProjectTables}`
-# (application/execute), `ryo_programs::Programs` (domain/programs), `ryo_language::{LanguagePort, FileProject, FilePath,
-# Refused}` (outbound/language), `ryo_scheduler::SchedulerPort` (outbound/scheduler), `ryo_corpus::FileVersion`
+# `FileHandover` implements; a request's files, the project root's check and the project observation are named cases.
+# Types named from other sheets: `ryo_execute::{CrossFileSink, PartialRead, RuleAnswer, ProjectTables, HostTables}`
+# (application/execute), `ryo_programs::Programs` (domain/programs: `plan(rule)`, `cut`, `emit`, `symbols`),
+# `ryo_language::{LanguagePort, FileProject, FilePath, SourcePath, RootPath, Repository, Refused, ToolMessage}`
+# (outbound/language), `ryo_scheduler::{SchedulerPort, WorkerCount}` (outbound/scheduler), `ryo_corpus::FileVersion`
 # (outbound/corpus). What each must hold is section 5c of the sheet.
 # Main had 20 public items plus 5 trait methods for the concept, the tip 183 (sheet section 5f).
 # `pack` runs when `CrossFileSink::rows` takes the table (build 139's `World::carry`), so `FileHandover` and `Handover` hold
 # `S::Packed` blocks only; the join re-numbers each block once with `Tables::renumber` (the tip's `World::receive`); no `lend`.
-# `pack` is handed the file, the columns the cut reads and the `FileHandover` as its `ryo_table::CarryNumbers`: the
-# hand-over's file for a run file (`World::file`) and its word for a run word (`syms`, the source text interned on a miss),
-# frontier.rs:304-323, :352-356, :377-390 (table decision 9).
+# `pack` is handed the file, the columns the cut reads and the `FileHandover` as its `ryo_table::CarryNumbers`:
+# `CarryNumbers::word` and `CarryNumbers::file` answer the worker's own word and file unchanged, so a hand-over keeps the
+# worker's numbering; `receive(.., &ScanScratch)` copies the texts past the seeded prefix from `ScanScratch::symbols()`
+# as `World::transfer` does, and the join renumbers (frontier.rs:352-356, :377-390; table decision 9).
 # Cross-file answers are packed; the subject restriction reads plan's `Crossing.subject` and operators' `subject`/`subjects`;
 # `PhaseInputs::phase()` answers `AfterLastFile`.
 # Three use cases, one method each, at their full paths: `project_population`, `receive`, `cross_file`; `per_file` answers
 # `ProjectReach`, `budget` answers `BudgetCheck`; `Handover` and `ProjectPopulation` are behaviour values. Files: sheet section 5t.
-# No method takes a store or is generic over one: the store factory goes in at `CrossFileUseCaseImpl::new` (form A), `receive`
+# No method takes a store or is generic over one: the store factory goes in at `CrossFileUseCaseImpl::new` (`CrossFileEnv::Stores`), `receive`
 # takes the worker's `ScanScratch` (its store and layer), and `ReceiveUseCase<S>` is generic at the trait.
 
 # ---- the calls it offers ----
@@ -42,36 +46,37 @@
 
 # USE CASES
 pub trait ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S: ryo_table::Tables>: Send + Sync
-pub fn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase::project_population<'a>(&'a self, &'a ryo_programs::Programs, ryo_cross_file::ProjectInputs<'a>) -> ryo_cross_file::ProjectPopulation<'a, S::Packed>
+pub fn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase::project_population(&self, &ryo_programs::Programs, ryo_cross_file::ProjectInputs<'_>) -> ryo_cross_file::ProjectPopulation<S::Packed>
 pub trait ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S: ryo_table::Tables>: Send + Sync
 pub fn ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase::receive(&self, ryo_cross_file::FileHandover<'_, S>, &ryo_execute::ScanScratch<'_, S>)
 pub trait ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase: Send + Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::Store: ryo_table::Tables
-pub fn ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::cross_file<P: ryo_execute::ProjectTables + ?Sized>(&self, ryo_cross_file::CrossFileRun<'_, P>, ryo_cross_file::Handovers<Self::Store>) -> Result<ryo_cross_file::CrossFileAnswers<Self::Store>, ryo_cross_file::CrossFileError>
+pub fn ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::cross_file(&self, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Self::Store>) -> Result<ryo_cross_file::CrossFileAnswers<Self::Store>, ryo_cross_file::CrossFileError>
 pub fn ryo_cross_file::Handover::new(&ryo_programs::Programs) -> Self
 pub fn ryo_cross_file::Handover::file(&mut self) -> ryo_cross_file::FileHandover<'_, S>
 pub struct ryo_cross_file::FileHandover<'h, S: ryo_table::Tables>
 impl<S: ryo_table::Tables> ryo_execute::CrossFileSink<S> for ryo_cross_file::FileHandover<'_, S>
 impl<S: ryo_table::Tables> ryo_table::CarryNumbers for ryo_cross_file::FileHandover<'_, S>
-pub struct ryo_cross_file::CrossFileRequest<'r, P: ryo_execute::ProjectTables + ?Sized = dyn ryo_execute::ProjectTables> { pub project: ryo_cross_file::RequestProject<'r, P>, pub rules: &'r [ryo_operators::RuleOrdinal], pub files: &'r [ryo_cross_file::RequestFile<'r>], pub hosted: &'r [&'r dyn ryo_execute::HostTables] }
-pub struct ryo_cross_file::CrossFileRun<'r, P: ryo_execute::ProjectTables + ?Sized = dyn ryo_execute::ProjectTables> { pub programs: &'r ryo_programs::Programs, pub requests: &'r [ryo_cross_file::CrossFileRequest<'r, P>] }
+pub struct ryo_cross_file::CrossFileRequest<'r> { pub inputs: ryo_cross_file::ProjectInputs<'r>, pub rules: &'r [ryo_operators::RuleOrdinal], pub files: &'r [ryo_cross_file::RequestFile<'r>], pub hosted: &'r [&'r dyn ryo_execute::HostTables] }
+pub struct ryo_cross_file::CrossFileRun<'r> { pub programs: &'r ryo_programs::Programs, pub requests: &'r [ryo_cross_file::CrossFileRequest<'r>] }
 pub enum ryo_cross_file::RequestFile<'r>
-pub enum ryo_cross_file::RequestFile::Read { file: ryo_relations::FileId, version: &'r ryo_corpus::FileVersion }
-pub enum ryo_cross_file::RequestFile::Unread(ryo_relations::FileId)
-pub enum ryo_cross_file::RequestProject<'r, P: ryo_execute::ProjectTables + ?Sized = dyn ryo_execute::ProjectTables>
-pub enum ryo_cross_file::RequestProject::Read(&'r P)
-pub enum ryo_cross_file::RequestProject::NotRead
+pub enum ryo_cross_file::RequestFile::Absent { file: ryo_relations::FileId, path: ryo_language::SourcePath<'r> }
+pub enum ryo_cross_file::RequestFile::Read { file: ryo_relations::FileId, path: ryo_language::SourcePath<'r>, version: &'r ryo_corpus::FileVersion }
+pub enum ryo_cross_file::RequestFile::Unread { file: ryo_relations::FileId, refused: ryo_language::Refused }
 pub struct ryo_cross_file::Handover<S: ryo_table::Tables>
 pub struct ryo_cross_file::Handovers<S: ryo_table::Tables>(pub Vec<ryo_cross_file::Handover<S>>)
-pub struct ryo_cross_file::ProjectInputs<'a> { pub inventory: &'a [ryo_language::FilePath], pub observe: &'a (dyn ryo_language::FileProject + Sync) }
-pub struct ryo_cross_file::ProjectPopulation<'a, K: ryo_table::TableRead + Send + Sync + 'static>
+pub struct ryo_cross_file::ProjectInputs<'a> { pub root: &'a ryo_language::RootPath, pub repository: ryo_language::Repository, pub root_check: ryo_cross_file::ProjectRoot, pub inventory: &'a [ryo_language::FilePath], pub observe: &'a (dyn ryo_language::FileProject + Sync) }
+pub enum ryo_cross_file::ProjectRoot  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub enum ryo_cross_file::ProjectRoot::Refused(ryo_language::ToolMessage)
+pub enum ryo_cross_file::ProjectRoot::Usable
+pub struct ryo_cross_file::ProjectPopulation<K: ryo_table::TableRead + Send + Sync + 'static>
 pub fn ryo_cross_file::ProjectPopulation::per_file(&self, ryo_operators::RuleOrdinal) -> ryo_cross_file::ProjectReach
-impl<K: ryo_table::TableRead + Send + Sync + 'static> ryo_execute::ProjectTables for ryo_cross_file::ProjectPopulation<'_, K>
-pub struct ryo_cross_file::CrossFileAnswer<S: ryo_table::Tables> { pub request: ryo_cross_file::RequestNumber, pub rule: ryo_operators::RuleOrdinal, pub answer: ryo_execute::RuleAnswer<S>, pub skipped: Box<[ryo_relations::FileId]>, pub partial: Box<[ryo_cross_file::CrossFilePartial]> }
+impl<K: ryo_table::TableRead + Send + Sync + 'static> ryo_execute::ProjectTables for ryo_cross_file::ProjectPopulation<K>
+pub struct ryo_cross_file::CrossFileAnswer<S: ryo_table::Tables> { pub request: ryo_cross_file::RequestNumber, pub rule: ryo_operators::RuleOrdinal, pub answer: ryo_execute::RuleAnswer<S>, pub skipped: Box<[ryo_language::FilePath]>, pub partial: Box<[ryo_cross_file::CrossFilePartial]> }
 pub struct ryo_cross_file::CrossFilePartial { pub at: ryo_cross_file::PartialPlace, pub read: ryo_execute::PartialRead }
 pub enum ryo_cross_file::PartialPlace
 pub enum ryo_cross_file::PartialPlace::Repository
-pub enum ryo_cross_file::PartialPlace::File(ryo_relations::FileId)
+pub enum ryo_cross_file::PartialPlace::File(ryo_language::FilePath)
 pub struct ryo_cross_file::RequestNumber(pub u32)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_cross_file::ProjectReach  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_cross_file::ProjectReach::PerFile
@@ -79,13 +84,14 @@ pub enum ryo_cross_file::ProjectReach::WholeProject
 pub enum ryo_cross_file::BudgetCheck  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_cross_file::BudgetCheck::Fits
 pub enum ryo_cross_file::BudgetCheck::Exceeds
-pub struct ryo_cross_file::CrossFileAnswers<S: ryo_table::Tables> { pub rules: Vec<ryo_cross_file::CrossFileAnswer<S>>, pub words: ryo_symbols::FrozenDictionary, pub unread: Box<[ryo_cross_file::RequestUnread]> }
+pub struct ryo_cross_file::CrossFileAnswers<S: ryo_table::Tables> { pub rules: Vec<ryo_cross_file::CrossFileAnswer<S>>, pub unread: Box<[ryo_cross_file::RequestUnread]> }
 pub struct ryo_cross_file::RequestUnread { pub request: ryo_cross_file::RequestNumber, pub files: Box<[ryo_language::Refused]> }
 pub enum ryo_cross_file::CrossFileError  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_cross_file::CrossFileError::WorkersFailed
 
 # PORTS
-# the part the cross-file use case is handed through `CrossFileEnv`, swappable: only this crate's `CrossFileUseCaseImpl` calls it; a collaborator it needs, with what an implementer builds
+# the part the cross-file use case is handed through `CrossFileEnv`, swappable inside this crate only: only this crate's `CrossFileUseCaseImpl` calls it, and
+# `CrossFileJobs` and `JobAnswers` have no public method, so its implementers are this crate's `SpreadService` and its test fixture
 pub trait ryo_cross_file::domain::spread::interface::CrossFileSpread<S: ryo_table::Tables>: Send + Sync
 pub fn ryo_cross_file::domain::spread::interface::CrossFileSpread::spread(&self, ryo_cross_file::CrossFileJobs<'_, S>) -> Result<ryo_cross_file::JobAnswers<S>, ryo_cross_file::CrossFileError>
 pub struct ryo_cross_file::CrossFileJobs<'r, S: ryo_table::Tables>
@@ -98,7 +104,7 @@ impl<E: ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv> 
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl::Store = <E::Stores as ryo_table::StoreFactory>::Store
 pub trait ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv: Send + Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Stores: ryo_table::StoreFactory + Send
-pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Locate: ryo_tree::Locate
+pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Locate: ryo_tree::Locate + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Run: ryo_operators::Run<<Self::Stores as ryo_table::StoreFactory>::Store> + Send + Sync
 pub struct ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F, I>
 pub fn ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, F, I) -> Self where F: ryo_table::StoreFactory + Send, I: ryo_measure::instruments::interface::Instruments
@@ -117,11 +123,14 @@ impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> 
 #           built once per run as a store table over the pieces (R3b), its postings and whole form
 #           lazy inside the store and kept across kernels and requests; never a reader built per kernel or cell,
 #           never a piece search per `ColumnRead::at`, never a column layout of this crate's
-# (private) the cross-file work runs on the scheduler only for a large cohort (the tip: no kept store, more than
-#           one worker, at least 128 works, more than one rule group, batch.rs:766); else on one store
+# (private) the cross-file work runs on the scheduler only for a large cohort: more than one worker, at least 128
+#           works, more than one rule group (batch.rs:766; build 139's fourth condition, no kept store, always holds:
+#           decision 3); then `WorkerCount` shards, `skip(shard).step_by(count)`, one store and one dictionary per
+#           shard (batch.rs:763-768); else on one store
 # (private) last-reader counts per carried table, so a table is released after its last cross-file reader [main: uses_of; perf: readers::Closed::release]
-# (private) the project population: project relations read once per request through the language port,
-#           only the relations and columns a loaded cross-file rule reads                                 [perf: project::collect]
+# (private) the closed project population: read by `cross_file` after the join, once per (root, repository,
+#           inventory) over its requests' project relations, from the hand-overs' notes and manifests through the
+#           held language port, unread inputs refused with lint's `Refused`; dropped after its last reader [perf: project::collect]
 # (private) repeat answers: an equal rule over equal inputs answers once (the tip's `readers::Evaluated`, `Reuse`)
 #           `Evaluated` (whole answers, across requests) is private here; `Reuse` (a node's result seeded; `Reuse` is carried: operators' `FileBuffers::seed` takes the memo's table (finish/session.rs:205-221)
 #           into the executor, session.rs:217) needs domain/operators (the adversarial review P4)
@@ -140,7 +149,7 @@ pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv:
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Spread: ryo_cross_file::domain::spread::interface::CrossFileSpread<<Self::Stores as ryo_table::StoreFactory>::Store>
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Budget: ryo_cross_file::domain::budget::interface::RuleBudget
 pub struct ryo_cross_file::domain::spread::service::SpreadService<I>
-pub fn ryo_cross_file::domain::spread::service::SpreadService::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, I) -> Self where I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_cross_file::domain::spread::service::SpreadService::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
 pub trait ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync
 pub fn ryo_cross_file::domain::budget::interface::RuleBudget::check(&self, ryo_operators::RuleOrdinal) -> ryo_cross_file::BudgetCheck
 pub struct ryo_cross_file::domain::budget::service::UnboundedBudget  [derives: Clone, Copy, Debug, Default]
@@ -159,7 +168,7 @@ pub enum ryo_cross_file::CrossFilePoint::PopulationNumbers  -- "cross_file.popul
 pub enum ryo_cross_file::CrossFilePoint::PopulationProvider  -- "cross_file.population.provider" (`collect-provider`)
 pub enum ryo_cross_file::CrossFilePoint::PopulationFileTables  -- "cross_file.population.file_tables"
 pub enum ryo_cross_file::CrossFilePoint::Receive  -- "cross_file.receive"
-pub enum ryo_cross_file::CrossFilePoint::CrossFile  -- "cross_file.cross_file" (scope "closed")
+pub enum ryo_cross_file::CrossFilePoint::CrossFile  -- "cross_file.cross_file" (scope "closed"); carries build 139's `clocks.project` on the owner thread for `finish_projects` only (replay/batch.rs:675-776, :885); the registration share of `clocks.project` (batch.rs:313-365) is inbound/lint's route per request, not this point
 pub enum ryo_cross_file::CrossFilePoint::CarryJoin  -- "cross_file.carry.join"
 pub enum ryo_cross_file::CrossFilePoint::LastReaderCount  -- "cross_file.last_reader.count"
 pub enum ryo_cross_file::CrossFilePoint::JoinedInputs  -- "cross_file.joined.inputs" (`closed-deliver`)
@@ -175,7 +184,7 @@ pub enum ryo_cross_file::CrossFilePoint::EvaluatePublish  -- "cross_file.evaluat
 pub enum ryo_cross_file::CrossFilePoint::Locate  -- "cross_file.locate" (`closed-locate`)
 pub enum ryo_cross_file::CrossFilePoint::LastReaderRelease  -- "cross_file.last_reader.release" (`closed-release`)
 pub enum ryo_cross_file::CrossFilePoint::Spread  -- "cross_file.spread"
-pub enum ryo_cross_file::CrossFilePoint::SpreadJob  -- "cross_file.spread.job"
+pub enum ryo_cross_file::CrossFilePoint::SpreadJob  -- "cross_file.spread.job"; carries build 139's `project_workers_cpu` (replay/batch.rs:775): the run-counters adapter counts a job only off the owner thread (jobs.rs:11-15)
 pub enum ryo_cross_file::CrossFilePoint::Share  -- "cross_file.share"
 pub enum ryo_cross_file::CrossFilePoint::LocateNextFile  -- "cross_file.locate.next_file"
 impl core::convert::From<ryo_cross_file::CrossFilePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private
@@ -191,14 +200,14 @@ pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv:
 # Items that left the public interface earlier.
 # On main (f4ae3bd802): 20 public items and 5 trait methods for the concept, all gone (re-exported by execution's
 # interface.rs:35-49 and named by core's cross_file):
-pub trait ryo_execution_runtime::application::file_dag::program::project_phase::interface::ProjectRootExecution  -- becomes `CrossFileUseCase::run`; its four callbacks per occurrence (before, partials, guard, complete) go: the rows come back as a table, the guard is `run`'s budget `Fn`
-pub trait ryo_execution_runtime::application::file_dag::program::project_phase::interface::ProgramProjectPhasePort  -- `finish` goes: the hand-over is consumed by `run`
-pub trait ryo_execution_runtime::application::file_dag::program::observation_stage::interface::ProgramObservationStagePort  -- `run_batches` goes: batches and publication slots are inside `run`
+pub trait ryo_execution_runtime::application::file_dag::program::project_phase::interface::ProjectRootExecution  -- becomes `CrossFileUseCase::cross_file`; its four callbacks per occurrence (before, partials, guard, complete) go: the rows come back as a table, the guard is the injected `RuleBudget`
+pub trait ryo_execution_runtime::application::file_dag::program::project_phase::interface::ProgramProjectPhasePort  -- `finish` goes: the hand-over is consumed by `cross_file`
+pub trait ryo_execution_runtime::application::file_dag::program::observation_stage::interface::ProgramObservationStagePort  -- `run_batches` goes: batches and publication slots are inside `cross_file`
 pub fn ryo_execution_runtime::application::file_dag::program::request_execution::interface::ProgramRequestExecutionPort::project_phase  -- `Handover::new`
 pub fn ryo_execution_runtime::application::file_dag::program::request_execution::interface::ProgramRequestExecutionPort::observations  -- same
 pub struct ryo_execution_runtime::application::file_dag::program::project_phase::types::{ProjectPhase, PhaseRules, PhasePartials, OccurrenceNumber}  -- the per-occurrence protocol; `PhaseRules`' corpus and coverage lists come in through execute's `CrossFileSink` (no Option)
 pub enum ryo_execution_runtime::application::file_dag::program::project_phase::types::PhaseStop  -- per-rule refusals in execute's `FileRefusal` (R1); `CrossFileError` keeps only the phase-wide failure
-pub struct ryo_execution_runtime::application::file_dag::program::observation_stage::types::{ObservationStage, ObservationBatches, BatchOccurrence, BatchNumber, Install, AdmittedOutput}  -- inside `run`
+pub struct ryo_execution_runtime::application::file_dag::program::observation_stage::types::{ObservationStage, ObservationBatches, BatchOccurrence, BatchNumber, Install, AdmittedOutput}  -- inside `cross_file`
 pub enum ryo_execution_runtime::application::file_dag::program::rule_outcome::types::{ProjectBatch, ProjectObservation}  -- `CrossFileAnswer` (its `answer` is execute's `RuleAnswer`)
 pub struct ryo_execution_runtime::application::file_dag::program::rule_outcome::types::ProjectOutputOutcome  -- `CrossFileAnswer`
 pub enum ryo_execution_runtime::application::file_dag::frontiers::errors::FrontiersError  -- execute's `FileRefusal`, a withheld-input case requested (R1)
@@ -207,17 +216,17 @@ pub struct ryo_core::application::cross_file::service::CrossFile  -- `CrossFileU
 # being public where they are. Where each goes:
 pub struct ryo_executor::check_session::frontier::World  -- inside `Handover` (its `run`, `files`, `frontiers`, `empty_blocks`, `unavailable`, `project_words`, `boundaries` fields private)
 pub fn ryo_executor::check_session::frontier::World::{carry, insert_empty}  -- `CrossFileSink::rows` (one packed block per `CarriedBlock`) / `frontier` (`CutFrontier::Empty`) on `FileHandover` (with the `world.unavailable` writes, the ports' `PartialRead`s)
-pub fn ryo_executor::check_session::frontier::World::{joined, frontier_parts, productive, file, empty_block}  -- inside `run`
-pub fn ryo_executor::check_session::frontier::World::release  -- inside `run`, after a table's last reader; never a caller's call
+pub fn ryo_executor::check_session::frontier::World::{joined, frontier_parts, productive, file, empty_block}  -- inside `cross_file`
+pub fn ryo_executor::check_session::frontier::World::release  -- inside `cross_file`, after a table's last reader; never a caller's call
 pub fn ryo_executor::check_session::frontier::World::restore_frontier  -- DROPPED with the kept store's frontier blocks: no carried row crosses the cache (decision 3)
 pub struct ryo_executor::check_session::frontier::Transfer  -- `Handovers`; with `World::transfer`, `World::receive`, `World::receive_blocks`
-pub struct ryo_executor::check_session::frontier::SharedFrontier  -- inside `run` (cross-file jobs reading shared tables)
+pub struct ryo_executor::check_session::frontier::SharedFrontier  -- inside `cross_file` (cross-file jobs reading shared tables)
 pub enum ryo_executor::check_session::frontier::FileFrontier  -- execute's `CrossFileSink::frontier` per cut rule (keyed by file, `RuleOrdinal`, `RequestPlace`; its `CarriedInput`s name the blocks `rows` sent), collected by `FileHandover` (with `Part`, `EmptyFrontier`)
 pub struct ryo_executor::check_session::frontier::FileInputs  -- application/execute: the per-file contribution (with `contribute`)
 pub type ryo_executor::check_session::frontier::ColumnDemand  -- domain/programs: which columns of a cut input are carried, decided when rules load (with `FileInputs::column_demand`)
 pub struct ryo_executor::check_session::project::Population  -- private: the project population (with `collect`)
 pub struct ryo_executor::check_session::project::{Layout, Part, Visit, FileRead}  -- private behind `ProjectPopulation`, lent to each file's visit through execute's `ProjectTables` (with `layout`, `declare`, `witness_columns`, `slice`, `reads_in_visit`, `read_file`) (decision 4)
-pub struct ryo_executor::check_session::project::Contribution  -- execute's `CrossFileSink::notes` and `CrossFileSink::manifest`, collected by `FileHandover`
+pub struct ryo_executor::check_session::project::Contribution  -- execute's `CrossFileSink::notes` and `CrossFileSink::manifest`, collected by `FileHandover`; the closed read hands them to the language (`collect`)
 pub enum ryo_executor::check_session::project::Authority  -- outbound/corpus (with `disk`, `with_roots`, `observe`): reads the disk; reaches this crate only as `ProjectInputs.observe` (decision 4)
 pub struct ryo_executor::check_session::project::Environment  -- outbound/corpus (with `new`, `observed`, `physical`): a memo of disk lookups shared by files and the project (decision 4)
 pub fn ryo_executor::check_session::project::World::declare_words  -- `Handover::new` over the frozen dictionary (symbols' `reserve`)
@@ -226,7 +235,7 @@ pub type ryo_executor::finish::population::Inputs  -- private
 pub enum ryo_executor::finish::population::Words  -- outbound/store: packed column layout (with `StoredValues`, `StoredWords`, `BlockBytes`, `FixedColumn`, `Posting`)
 pub struct ryo_executor::finish::population::ColumnBlock  -- outbound/store (with `Block`, `WorkerBlock`, `SharedBlock`, `LocalSchemas`, `Piece`, `CarriedBlock`, `CarriedSchemas`)
 pub struct ryo_executor::finish::population::SharedWords  -- already listed by the symbols sheet (replaced by `FrozenDictionary`)
-pub fn ryo_executor::finish::session::{evaluate_covered, restrict_uncertain, gather, publish_table, covered_empty, reachable_partials, proven_empty}  -- private: the cross-file evaluation inside `run`, over operators' `Run::run`
+pub fn ryo_executor::finish::session::{evaluate_covered, restrict_uncertain, gather, publish_table, covered_empty, reachable_partials, proven_empty}  -- private: the cross-file evaluation inside `cross_file`, over operators' `Run::run`
 pub fn ryo_executor::finish::session::{frame, pair, keep_finding, publish_locations, absence_input, scalar}  -- application/execute (per file)
 pub struct ryo_executor::finish::session::reuse::Reuse  -- private (repeat answers); with its constants `HOST`, `INVENTORY`, `VARIABLE`, `RESTORED`
 pub struct ryo_executor::finish::session::contribution::{Projection, Output, Registry}  -- application/execute (the projection a file carries); `Registry::identify` to domain/programs (equal producers found when rules load)
@@ -234,5 +243,5 @@ pub fn ryo_executor::finish::session::demand::{local_class, ancestor_domains, re
 pub fn ryo_executor::finish::session::certificate::{total, empty_frontier}  -- domain/plan (a certified empty frontier's shape)
 pub enum ryo_executor::check_session::replay::closed_workers::Inputs  -- `CrossFileAnswer` (with `absent_files`, `accepted_files`, `inputs`, `run`, `SharedTable`, `SharedPopulation`, `Job`)
 pub struct ryo_executor::check_session::replay::readers::{Closed, PathLists, Evaluated, Evaluation}  -- private: last-reader counts and repeat answers
-pub fn ryo_executor::check_session::replay::batch::Batch::finish_projects  -- `CrossFileUseCase::run` (once per call)
-pub fn ryo_executor::check_session::hosted::execute_ids  -- private, inside `run`
+pub fn ryo_executor::check_session::replay::batch::Batch::finish_projects  -- `CrossFileUseCase::cross_file` (once per call)
+pub fn ryo_executor::check_session::hosted::execute_ids  -- private, inside `cross_file`

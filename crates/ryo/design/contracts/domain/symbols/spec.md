@@ -271,7 +271,8 @@ Places with deliberately no point (measured out of process by crate, Callgrind `
 and `Intern::reserve` (per token), `Lookup::find` and `Lookup::count` (per token), `Lookup::text` (per cell). The value
 calls that do real work once per worker, file or phase (`seeded`, `share`, `freeze`, `clear`, `layer`) are measured at
 the calling service's point (`execute.open.seeded`, `language.open.layer`, `execute.scan.clear`,
-`language.walk.clear`, `cross_file.share`, `execute.share.freeze`, `language.vocabulary.freeze`).
+`language.walk.clear`, `cross_file.share`, `programs.load` (the declared words frozen at load),
+`language.vocabulary.freeze`).
 
 ## 10. Decisions
 

@@ -231,3 +231,22 @@ fn empty_program() -> usize {
     let empty = PreparedProgram::default();
     empty.demands().len() + empty.refused().len()
 }
+
+/// Ledger L81 (owned): a render the language cannot prove keeps its reason (mirrors
+/// `l::RenderOutcome::Unsupported(reason) => Err(format!("unresolved render in {context}: {}", reason.0)),`
+/// @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:484).
+fn r(o: &ryo_operators::RenderOutcome) -> bool {
+    matches!(o, ryo_operators::RenderOutcome::Unsupported(_))
+}
+
+/// Ledger L81 (owned): the render-syntax kernel turns the outcome into the node's fault and prints build 139's text
+/// (mirrors the same line, packet.rs:484).
+fn unsupported_render(outcome: &ryo_operators::RenderOutcome, context: &ryo_operators::RenderContext) -> String {
+    match outcome {
+        ryo_operators::RenderOutcome::Unsupported(reason) => {
+            let fault = OperatorFault::UnsupportedRender { context: context.clone(), reason: *reason };
+            format!("{fault} ({})", reason.0)
+        }
+        ryo_operators::RenderOutcome::NotApplicable | ryo_operators::RenderOutcome::Rendered(_) => String::new(),
+    }
+}

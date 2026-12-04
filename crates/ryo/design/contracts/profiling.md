@@ -68,13 +68,19 @@ pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync 
 
 ### 5.2 Ports (what the crate needs or implements)
 
-The real tools are adapters of one port in `ryo_profile` (outbound/profile), which adds the output:
+The real tools are adapters of the port in `ryo_profile` (outbound/profile), which adds the output:
 
 ```rust
 /// A real measuring tool: an `Instruments` adapter that can also print what it measured.
 pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_measure::instruments::interface::Instruments {
     /// The METER rows of this run, printed by `ryo-profile` or a metered image after the run.
     fn lines(&self) -> ryo_profile::outbound::instruments::types::MeterLines;
+}
+
+/// The run counters' tool (the run-counters adapter and `on`): it also answers build 139's clock keys.
+pub trait ryo_profile::outbound::instruments::interface::RunClocksPort: InstrumentsPort {
+    /// The one `CHECK_SESSION clocks` line (outbound/profile/spec.md section 9), printed after the run.
+    fn clocks(&self) -> ryo_profile::outbound::instruments::types::ClocksLine;
 }
 ```
 
@@ -85,30 +91,31 @@ pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_me
 pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self;
 /// Thread CPU, wall, self CPU, off-CPU and latency histogram per point (`ryo_profile::outbound::instruments::factory`).
 pub fn clock() -> impl InstrumentsPort;
-/// Allocation calls and bytes per point.
+/// dhat's allocated blocks and bytes per point, in a binary whose global allocator is `dhat::Alloc`.
 pub fn allocations() -> impl InstrumentsPort;
 /// Calls, rows in and rows out per point.
 pub fn counts() -> impl InstrumentsPort;
-/// One `tracing` span per point, for trace viewers.
-pub fn trace() -> impl InstrumentsPort;
-/// Callgrind collection around each point.
+/// One span per point entry in build 139's Chrome trace, written to the file the edge names.
+pub fn trace(file: TraceFile) -> impl InstrumentsPort;
+/// Callgrind collection switched on while any point is open, for a run started with collection off.
 pub fn instructions() -> impl InstrumentsPort;
-/// perf markers at each point.
-pub fn samples() -> impl InstrumentsPort;
-/// A heap snapshot at each point.
+/// perf sampling enabled while any point is open, through the control FIFO the collector made.
+pub fn samples(control: PerfControl) -> impl InstrumentsPort;
+/// dhat's live and peak bytes per point, in a binary whose global allocator is `dhat::Alloc`.
 pub fn heap_snapshot() -> impl InstrumentsPort;
 /// Hardware cache and branch counters, where the host supports them.
 pub fn hardware() -> impl InstrumentsPort;
-/// Build 139's printed run counters, including the phase clocks (mechanisms.md M18).
-pub fn run_counters() -> impl InstrumentsPort;
-/// Every tool at once, for `ryo-profile` with no `--tool`.
-pub fn on() -> impl InstrumentsPort;
+/// Build 139's run clocks: METER rows and one `CHECK_SESSION clocks` line through `RunClocksPort::clocks`.
+pub fn run_counters() -> impl RunClocksPort;
+/// The five in-process tools at once (hardware, trace, counts, run counters, clock): `ryo-profile` with no `--tool`.
+pub fn on(file: TraceFile) -> impl RunClocksPort;
 ```
 
 | Composition | Passes |
 |---|---|
 | The product: the SDK's `Linter::new`, the `ryo` binary, the `tm`, `vec`, `vec_ts`, `vec_rust` images | `InstrumentsOff::new()` |
-| `ryo-profile` (the command line package's second binary) | `factory::on()`, or the one adapter `--tool <name>` names |
+| `ryo-profile` (the profiler package `idiomatic-sh-ryo-profiler` in `tools/profiler`, outside the `ryo` package) | `factory::on(trace_file)`, or the one adapter `--tool <name>` names |
+| `ryo-profile-alloc` (the same package; its global allocator is `dhat::Alloc`) | `factory::allocations()`, or `factory::heap_snapshot()` with `--tool heap` |
 | An SDK user who wants measurement | depends on `ryo_profile` and passes an adapter to `Linter::instrumented(languages, pool, cache, instruments, report)` |
 | The `*_metered` images | a `ryo_profile` adapter in their `main`, through `Linter::instrumented` |
 
@@ -304,49 +311,50 @@ after the rebuild as drafted (a brief or tests.tsv line), not today; `O` this cr
 (a cell with `·` is not covered until Mk lands). Columns: tab tree sym rel ops rql plan prog (domain) | scr exe proj
 (application) | lang store cache corp sched (outbound) | L9 (the nine languages) | lint val (inbound) | sdk cli (edges)
 |
-bm (tools/benchmarks). L9 `x/y`: python, typescript, rust first, then the other six.
+bm (tools/benchmarks) | prof (outbound/profile, measured through its own bench). L9 `x/y`: python, typescript, rust
+first, then the other six.
 
-| Id | tab | tree | sym | rel | ops | rql | plan | prog | scr | exe | proj | lang | store | cache | corp | sched | L9 | lint | val | sdk | cli | bm |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| P1 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 |
-| P2 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 |
-| P3 | n | n | n | n | n | n | n | n | n | O | O | n | n | n | n | n | n | O | n | O | n | n |
-| P4 | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | O | D | O |
-| P5 | n | n | n | n | n | n | n | n | n | n | n | n | n | O | n | n | n | O | n | O | n | O |
-| P6 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 |
-| P7 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 |
-| P8 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 |
-| P9 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 |
-| P11 | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | W·3 | n | O | n | n | n | n |
-| P12 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | n | W·2 | W·2 | n | n | W·2 | W·2 | W·2 | n | W·2 | W·2 | n |
-| P13 | T | T | T | T | T | T | T | T | T | T | T | T | T | ·4 | T | T | T/·4 | T | ·4 | T | ·4 | ·4 |
-| P14 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | ·2,4 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 |
-| P15 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2 | ·3,2/·3,2,4 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2,4 | ·3,2,4 |
-| P16 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2 | ·3,2/·3,2,4 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2,4 | ·3,2,4 |
-| P17 | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e |
-| P18 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 |
-| P19 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 |
-| P20 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 |
-| P21 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 |
-| P22 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 |
-| P23 | D | D | ·6 | n | D | n | n | n | ·6 | D | D | D | D | D | D | D | D | D | n | n | n | n |
-| P24 | D | ·6 | n | n | D | n | n | n | D | D | D | D | D | n | n | n | D | D | n | n | n | n |
-| P25 | n | n | n | n | n | n | n | n | n | D | n | n | n | n | n | n | n | n | n | n | n | n |
-| P26 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
-| P27 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
-| P28 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
-| P29 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | D·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 |
-| P30 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 |
-| P31 | n | n | n | n | n | n | n | n | n | n | n | n | n | O | n | n | n | n | n | n | n | O |
-| P32 | n | n | n | n | n | n | n | n | O | O | O | n | n | n | n | n | n | O | n | O | n | n |
-| P33 | n | n | n | n | n | n | n | n | n | O | n | n | n | n | n | n | n | O | n | O | n | n |
-| P34 | n | n | n | n | ·1 | n | n | n | n | ·1 | ·1 | D | n | n | n | n | D | n | n | n | n | n |
-| P35 | n | n | n | n | ·1 | ·1 | ·1 | ·1 | O·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | O·1 | ·1 | ·1 | n | ·1 |
-| P36 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | ·4 |
-| P37 | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | D | D | D | D | D | ·4 | ·4 | ·4 | ·4 | T |
-| P38 | n | n | n | n | n | W | W | W | n | n | n | n | n | n | n | n | n | n | n | n | n | O |
-| P39 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 |
-| P40 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 |
+| Id | tab | tree | sym | rel | ops | rql | plan | prog | scr | exe | proj | lang | store | cache | corp | sched | L9 | lint | val | sdk | cli | bm | prof |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| P1 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 | ·4 |
+| P2 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 | ·4 |
+| P3 | n | n | n | n | n | n | n | n | n | O | O | n | n | n | n | n | n | O | n | O | n | n | O |
+| P4 | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | O | D | O | n |
+| P5 | n | n | n | n | n | n | n | n | n | n | n | n | n | O | n | n | n | O | n | O | n | O | n |
+| P6 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 | ·2,4 |
+| P7 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 | n |
+| P8 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 | n |
+| P9 | n | ·1 | n | n | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | n | ·1 | n |
+| P11 | n | n | n | n | n | n | n | n | n | n | n | n | n | n | n | W·3 | n | O | n | n | n | n | O |
+| P12 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | n | W·2 | W·2 | n | n | W·2 | W·2 | W·2 | n | W·2 | W·2 | n | n |
+| P13 | T | T | T | T | T | T | T | T | T | T | T | T | T | ·4 | T | T | T/·4 | T | ·4 | T | ·4 | ·4 | ·4 |
+| P14 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | ·2,4 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 | ·2,4 |
+| P15 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2 | ·3,2/·3,2,4 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2,4 | ·3,2,4 | ·3,2,4 |
+| P16 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2 | ·3,2/·3,2,4 | ·3,2 | ·3,2,4 | ·3,2 | ·3,2,4 | ·3,2,4 | ·3,2,4 |
+| P17 | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e | ·3e |
+| P18 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 | ·4 |
+| P19 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4 | W·4/·4 | W·4 | ·4 | W·4 | ·4 | ·4 | ·4 |
+| P20 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 | ·2,4 |
+| P21 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 | ·2,4 |
+| P22 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2 | W·2/·2,4 | W·2 | ·2,4 | W·2 | ·2,4 | ·2,4 | ·2,4 |
+| P23 | D | D | ·6 | n | D | n | n | n | ·6 | D | D | D | D | D | D | D | D | D | n | n | n | n | n |
+| P24 | D | ·6 | n | n | D | n | n | n | D | D | D | D | D | n | n | n | D | D | n | n | n | n | n |
+| P25 | n | n | n | n | n | n | n | n | n | D | n | n | n | n | n | n | n | n | n | n | n | n | n |
+| P26 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
+| P27 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
+| P28 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 | ·3,4 |
+| P29 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | D·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 |
+| P30 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 | ·3,2 |
+| P31 | n | n | n | n | n | n | n | n | n | n | n | n | n | O | n | n | n | n | n | n | n | O | n |
+| P32 | n | n | n | n | n | n | n | n | O | O | O | n | n | n | n | n | n | O | n | O | n | n | n |
+| P33 | n | n | n | n | n | n | n | n | n | O | n | n | n | n | n | n | n | O | n | O | n | n | n |
+| P34 | n | n | n | n | ·1 | n | n | n | n | ·1 | ·1 | D | n | n | n | n | D | n | n | n | n | n | n |
+| P35 | n | n | n | n | ·1 | ·1 | ·1 | ·1 | O·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | ·1 | O·1 | ·1 | ·1 | n | ·1 | n |
+| P36 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | ·4 | D |
+| P37 | ·4 | ·4 | ·4 | ·4 | D | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | ·4 | D | D | D | D | D | ·4 | ·4 | ·4 | ·4 | T | D |
+| P38 | n | n | n | n | n | W | W | W | n | n | n | n | n | n | n | n | n | n | n | n | n | O | n |
+| P39 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 |
+| P40 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 | ·5 |
 
 Notes on the matrix:
 
@@ -362,6 +370,11 @@ Notes on the matrix:
   lint).
 - `n` in P7-P9 and P35 for cli: no real adapter reaches the command line; its commands are measured at the SDK's
   and the engine crates' points and out of process.
+- prof (outbound/profile, `ryo_profile`): `n` in P7-P9, P34 and P35, as it has no point (a point inside a tool would
+  measure the measuring); `n` in P4, P5, P12, P23-P25, P31-P33 and P38, as it runs in no gate image and keeps nothing;
+  `O` in P3 and P11, as its run-counters adapter produces the clock keys and `admission`; every per-crate measure
+  comes from its own bench under every observer (M4), the two dhat tools from `ryo-profile-alloc`'s profile run, and
+  the binary size and compile time (P39, P40) from the build profile over `ryo-profile` (M5).
 - `n` in P23 for relations, ryoql, plan, programs, validate, sdk, cli, bm: once per request or per worker, not on the
   per-file
   path; their allocations are P21/P22. Symbols and screen run per file (`·6`). `n` in P24: the crate touches no cell
@@ -427,11 +440,10 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
   printed, so every gate image's stderr is build 139's. Per point they give runs (every enter), CPU and
   self CPU (`self_cpu_ns` is the old ledger's CPU), rows in and rows out; the old ledger's per-program split, its
   cached-read exclusion and its same-node nesting rule are not kept (domain/measure decision 6).
-- The command line: the `ryo` binary prints no timings (no `--timings`); `ryo-profile` prints its adapter's `lines()` to
-  stderr after the
-  run, the same METER rows, and nothing else: it reads no clock and keeps no view of its own (no tree, trace file or
-  phase table
-  printer in the command line).
+- The command line: the `ryo` binary prints no timings (no `--timings`). The profiler package's `ryo-profile` and
+  `ryo-profile-alloc` print their adapter's `lines()` to stderr after the run, the same METER rows, and for the run
+  counters and `on` the `CHECK_SESSION clocks` line (`RunClocksPort::clocks`); they read no clock and keep no view of
+  their own: the trace tool of `ryo_profile` writes build 139's Chrome trace to the file the binary names.
 - `benchmark-collector profile <target> --by-crate --observers <list>` (target `image:<vec|vec_ts|vec_rust|tm|ryo>
   <workload>`
   or `crate:<lib>`), writing per observer its raw output and one `by-crate.json`:
@@ -450,7 +462,7 @@ point); every public item is a newtype or an enum (no `Option`, no bare primitiv
 | api.txt gate (A7) | every service's `new` line shows its `I: Instruments` (or `E::Instruments`); the crate's `<Crate>Point` and its `point` are on the listing | every listing |
 | Tastemaker (tm-entries.md section 10) | `service-takes-instruments`, `instruments-composed-at-edge`, `measure-is-pure`, `no-local-timing`; `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures` | five rules |
 | Checks | `checks/profiling.py static` over every sheet set; `checks/profiling.py outputs` over the collector's output; `check-graph.py` with `measure` first in the domain order | new script; check-graph data |
-| Gate | G5 (gate-nocopy.md): 0 real-tool symbols (`ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `InstrumentsRunCountersAdapter`, `RecordingInstruments`) in the default builds `tm`, `vec`, `vec_ts`, `vec_rust` and `ryo`; G6: an install with cargo's defaults leaves the command line package's second binary `ryo-profile` off; G1 (+0.2% instructions per crate against build 139) with `InstrumentsOff` | G5, G6 |
+| Gate | G5 (gate-nocopy.md): 0 real-tool symbols (`ryo_profile`, `idiomatic_sh_ryo_profile`, `profile_tools`, `InstrumentsRunCountersAdapter`, `RecordingInstruments`) in the default builds `tm`, `vec`, `vec_ts`, `vec_rust` and `ryo`; G6: an install of idiomatic-sh-ryo builds and installs `ryo` only and compiles no profiling tool crate (its normal dependency tree lists no idiomatic-sh-ryo-profile); `ryo-profile` is built from the repository's tools (`tools/profiler`); G1 (+0.2% instructions per crate against build 139) with `InstrumentsOff` | G5, G6 |
 
 ### 9.4 The PROFILE item every brief carries
 

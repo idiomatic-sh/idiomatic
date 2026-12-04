@@ -173,7 +173,7 @@ let inventory = walk.inventory().map_err(|error| LintError::Io { what: Port::Cor
 `SkippedDirectories` (4 files). `MatchingPort::compile` has no product caller; only `parse` is called,
 `match super::composition::build_matching().parse(&CoreGlob(text.into())) {` (lint/schemas.rs:45).
 
-**What the run actually calls: the executor's own disk reads, in six places.**
+**What the run actually calls: the executor's own disk reads, in seven places.**
 
 - Reading: `pub fn versions<'s>(` (src/check_session.rs:726), one call per group of
   sources that share a relative path across roots: alone,
@@ -214,8 +214,13 @@ let inventory = walk.inventory().map_err(|error| LintError::Io { what: Port::Cor
   `pub fn observed(&self, mut read: impl FnMut(&Path, l::ObservedEntryState)) {` (check_session/project.rs:603), and
   lent to languages through
   `impl l::FileProject for Environment {` (check_session/project.rs:629).
+- The project root, checked by `collect` before it reads the project, with the host's text in the refusal:
+  `let entry = std::fs::metadata(root)` (check_session/project.rs:414), then
+  `.map_err(|e| format!("unavailable project root {root}: {e}"))?;` (check_session/project.rs:415) and
+  `return Err(format!("project root is not a directory: {root}").into());` (check_session/project.rs:417). It is
+  `CorpusPort::root` (spec.md decision 10); lint words the two refusals and hands them to project (PM ruling R3).
 
-And a seventh, in the kept store (outbound/cache's sheet): `pub struct Stamp {` (stored/request_answers.rs:29), built by
+And an eighth, in the kept store (outbound/cache's sheet): `pub struct Stamp {` (stored/request_answers.rs:29), built by
 `pub fn from_metadata(m: &fs::Metadata) -> Self {` (stored/request_answers.rs:38), and
 `pub fn observe(&mut self, p: &Path, mode: Probe) -> Option<Key> {` (stored/request_answers.rs:202), which stats
 (`fs::metadata(p).ok()?` (stored/request_answers.rs:220)),
@@ -284,6 +289,10 @@ pub fn physical(&self, path: &Path) -> l::ObservedEntryState {  @2a207464c:crate
 /// Lists every path the disk was asked about, for the kept store's proof; it becomes observed.
 pub fn observed(&self, mut read: impl FnMut(&Path, l::ObservedEntryState)) {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:603
 impl l::FileProject for Environment {  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:629
+/// The project root check of collect; it becomes CorpusPort::root, its two refusals worded by lint.
+let entry = std::fs::metadata(root)  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:414
+.map_err(|e| format!("unavailable project root {root}: {e}"))?;  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:415
+return Err(format!("project root is not a directory: {root}").into());  @2a207464c:crates/ryo/crates/executor/src/check_session/project.rs:417
 /// The kept store's file stamp; it becomes the corpus's Stamp, its hashing staying with the cache.
 pub struct Stamp {  @2a207464c:crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs:29
 /// Builds a stamp from file metadata; the disk adapter builds Stamp the same way from its one fstat.
@@ -317,8 +326,7 @@ let digest = *blake3::hash(&self.buffer).as_bytes();  @2a207464c:crates/ryo/crat
   while it is read is refused as unstable" test, the matching fake; the read-stability check (main reads twice and
   refuses
   an unstable file; the tip's `std::fs::read` takes whatever it gets); one place that reads the disk (the tip reads it
-  in
-  seven).
+  in eight).
 
 Quoted in this section, one per line:
 
@@ -328,7 +336,7 @@ Self::Memory => Box::new(memory(files.to_vec(), GivenProjectInventory::default()
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
-`api.txt` beside this sheet has **66 public lines** (13 USE CASES: `CorpusPoint`; 47 PORTS: `CorpusPort` and the values
+`api.txt` beside this sheet has **73 public lines** (14 USE CASES: `CorpusPoint`; 53 PORTS: `CorpusPort` and the values
 it reaches; 6 FACTORIES), against 38 public items on main and 35 + about 14 on the tip. The path globs are lint's (5df).
 
 ### 5a. The claim it starts from, checked
@@ -361,9 +369,11 @@ pub trait CorpusPort: Send + Sync {                                        @main
     fn inventory(&self, listing: CorpusListing) -> Result<CorpusInventory, CorpusError>;  // CHANGED: the listing is the argument
     /// Reads one file version with one fstat; returns the bytes shared and their stamp.
     fn read(&self, entry: &CorpusEntry) -> Result<FileVersion, CorpusError>;   // CHANGED
-    /// Stats one path for the kept store's warm check; Found always carries a stamp.
-    fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;      // main
-    /// Answers a language's project lookup, memoised per value, allocating nothing on a hit.
+    /// Says whether a project may be read below the root, with the host's text when not (project.rs:413-418).
+    fn root(&self) -> RootState;                                           // NEW: the eighth read
+    /// Stats one path; Found (a regular file) carries a stamp, NotAFile and Missing (NotFound alone) do not.
+    fn stat(&self, path: &FilePath) -> Result<PathStat, CorpusError>;      // main; CHANGED: NotAFile
+    /// Answers a project lookup from the disk alone, memoised per value, allocating nothing on a hit.
     fn observe_entry(&self, path: SourcePath<'_>) -> ObservedEntryState;   // CHANGED: borrowed in, Copy out; memoised per value
     /// Lists every path observe_entry asked the disk about, for the kept store's proof.
     fn observed(&self, into: &mut Vec<EntryObservation>);                  // tip's Environment::observed
@@ -392,14 +402,15 @@ pub trait CorpusPort: Send + Sync {                                        @main
   Tastemaker cell, undoing row 51. Absence comes from the read: `CorpusError::Missing { path, reason }`, told
   apart from `Unreadable`, where main folded "not found" into `Unreadable`; `reason` is the host's text, which the tip
   keeps
-  (`ReadFailed { reason, missing }`) and prints in a refusal (`batch.rs:740`). So: `is_absent` (`:209`),
-  `closed_workers.rs:33`, the executable stat (`host_columns.rs:15`, now `FileVersion.stamp.executable`) and the
-  refusal's
-  reopen (`batch.rs:740`) are answered by the read; the inode stat (`check_session.rs:782`) is a `stat` the caller makes
-  only
-  to group one path seen under two corpus values, and the shard-weight stat (`worker.rs:117`) a `stat` only when
-  sharding,
-  both as on the tip.
+  (`ReadFailed { reason, missing }`) and prints in a refusal (`batch.rs:740`). So: a read file's absence (`saw`,
+  `:217`), the executable stat (`host_columns.rs:15`, now `FileVersion.stamp.executable`) and the refusal's reopen
+  (`batch.rs:740`) are answered by the read. A listed file no read reached is still asked of the disk, as on the tip:
+  `is_absent`'s stat (`:209-210`) and `closed_workers.rs:33-34` (a path no source holds) count NotFound alone as absent,
+  which is `stat`'s `PathStat::Missing`; a directory there answers `NotAFile`, present (ledger L50, spec.md decision
+  11).
+  The inode stat (`check_session.rs:782`) is a `stat` the caller makes only to group one path seen under two corpus
+  values, and the shard-weight stat (`worker.rs:117`) a `stat` only when sharding (the size of `Found`, zero for any
+  other answer, as `.map_or(0, ..)`), all as on the tip.
 - `stat` is main's but for its found answer: `PathStat::Found(StampedEntry)` always carries a stamp (5f), so the kept
   store's validity check
   (`request_answers.rs:220`) asks the corpus instead of the disk.
@@ -417,15 +428,20 @@ pub trait CorpusPort: Send + Sync {                                        @main
   `FileProject::entry(&self, &Path) -> ObservedEntryState` calls it per lookup, and main's `&FilePath ->
   EntryObservation`
   made the bridge allocate a `FilePath(Box<str>)` and drop a cloned one on every memo hit, where the tip's hit allocates
-  nothing (`BTreeMap<PathBuf, _>::get`, `project.rs:622`). It answers a given path `File` and a prefix of one
-  `Directory`
-  (the tip's `Environment::entry`, `project.rs:642`; main's ignore adapter answered only an exact given path), then one
-  disk
-  lookup per path for the life of the value, in a `Mutex`ed map the workers share (the tip's `Environment::physical`).
+  nothing (`BTreeMap<PathBuf, _>::get`, `project.rs:622`). The disk adapter makes one disk lookup per path for the
+  life of the value, in a `Mutex`ed map the workers share (the tip's `Environment::physical`), and never answers from
+  the files given beside the disk: the tip's collection and `read_file` call `physical` directly (`project.rs:224-226`,
+  `:470-473`), so a given path absent from the disk is `Missing` there and enters the memo, while only
+  `FileProject::entry` answers a given path `File` and a prefix of one `Directory` first (`project.rs:637-646`). That
+  given-first answer is lint's walk bridge (spec.md decision 9; main's ignore adapter answered an exact given path
+  first, which is not carried).
   `observed` lists the disk lookups, for the kept store's proof (the tip's `Environment::observed`, `project.rs:603`).
   The
   `Given` authority is the memory adapter (`GivenProjectInventory`'s completeness claim decides `Missing` against
-  `Unknown`; its default, `Partial`, answers as the tip's `Authority::Given`), `Disk` is the ignore adapter. `Scoped {
+  `Unknown`; its default, `Partial`, answers as the tip's `Authority::Given`), `Disk` is the ignore adapter. The
+  memory adapter's `observed` lists every lookup it answered `Unknown`, so the kept store declines to keep, as the tip
+  keeps no proof for a given environment (`stored.rs:1443`, test `:1590-1594`); for `Listed(paths)` it moves the paths
+  in as `CorpusEntry::Listed`, for `Walked` it lists every given file (spec.md decision 12). `Scoped {
   roots }` is not the corpus's: the roots are a language request's search scope (`ryo_language::ProjectSearchScope`).
 - `factory::ignore` and `factory::memory` return `impl CorpusPort` over the private `CorpusIgnoreAdapter` and
   `CorpusMemoryAdapter`; lint holds the port as `Box<dyn CorpusPort>` (form C: one call per root and per file), so a
@@ -433,17 +449,20 @@ pub trait CorpusPort: Send + Sync {                                        @main
   request and a disk request share one holder type (main hid this behind `Arc<dyn CorpusPort>`, sdk
   `composition.rs:141`).
 - The `impl FileProject for Environment` cannot move here: `FileProject` is outbound/language's trait and language must
-  not
-  depend on corpus. The bridge, about 20 lines over `CorpusPort::observe_entry` and the request's supplied paths, goes
-  to
-  inbound/lint, privately, which imports both and holds the corpus value (it builds `ScanFile.observe` and
-  `ProjectInputs.observe`; lint's listing declares the impl). The project sheet's decision 4 says "Environment and
-  Authority to outbound/corpus"; this sheet takes their disk part and their memo, and hands the bridge to lint.
-  No Option, for project's `ProjectInputs.observe` and execute's `ScanFile.observe`, both now
-  always given): every request has a corpus value (lint makes one per root and given files, with `disk_corpus` or
-  `given_corpus`), so the bridge over it is the request's `FileProject` in every case. The tip's fallback when no
-  `Environment` was built, the bare `Authority` (`project.rs:54-57`), is that same value: `Given` the memory adapter,
-  `Disk` the ignore adapter; no second, memo-less `FileProject` is offered, and none is `Option`.
+  not depend on corpus. The bridges go to inbound/lint, privately, which imports both and holds the corpus value: the
+  walk's bridge for `ScanFile.observe` (about 20 lines: a supplied path `File`, a prefix of one `Directory`, then
+  `CorpusPort::observe_entry`, as `Environment::entry`) and the collection's bridge for `ProjectInputs.observe`
+  (`observe_entry` alone, as `physical`); lint's listing declares the impl.
+  The project sheet's decision 4 says "Environment and Authority to outbound/corpus"; this sheet takes their disk part
+  and their memo, and hands the bridges to lint. No Option, for project's `ProjectInputs.observe` and execute's
+  `ScanFile.observe`, both always given: every request has a corpus value (lint makes one per root and given files,
+  with `disk_corpus` or `given_corpus`), so a bridge over it is the request's `FileProject` in every case. The tip's
+  fallback when no `Environment` was built, the bare `Authority` (`project.rs:54-57`), is that same value: `Given` the
+  memory adapter, `Disk` the ignore adapter; no memo-less `FileProject` is offered, and none is `Option`.
+- `root` answers the project root check build 139 makes in `collect` (`project.rs:413-418`): `Usable` for a directory,
+  `NotADirectory`, or `Unavailable` with the host's text; the memory adapter answers `Usable`, as the tip checks no
+  root for `Authority::Given`. Lint calls it before the run and words build 139's two refusals into project's
+  `ProjectInputs` (PM ruling R3); a listed inventory makes no syscall, so no other call can carry the host's text.
 
 ### 5c. Path globs
 
@@ -491,7 +510,8 @@ a type that names its cases.
   identity
   that groups one path seen under two corpus values, and the two times the cache's trust rule reads
   (`pub fn older_than(self, second: i64) -> bool {` (request_answers.rs:51)), exist only under `FileOrigin::Disk`.
-- No other `Option` is in a public line. `PathStat { Found, Missing }` was already a named lookup.
+- No other `Option` is in a public line. `PathStat` (`Found`, `Missing`, `NotAFile`) and `RootState` (`Usable`,
+  `NotADirectory`, `Unavailable`) name their cases.
 
 Quoted in this section, one per line:
 
@@ -509,7 +529,7 @@ pub fn older_than(self, second: i64) -> bool {  @2a207464c:crates/ryo/crates/exe
 |---|---|---|
 | main `f4ae3bd802` | 38 (11 + 6 + 21) | 19 named in api.txt's `# NO LONGER PUBLIC` (`FileBytes`, `GlobsMatcher`, `Matching`, `MatchCandidate`, `Hits`, `PlatformPath`, `NativeSeparator`, `with_separator`, `input_path`, `separator`, `FileNumber`, `SourceView`, `MatchingPort`, `answer`, the 3 matching methods with their 3 types, `Scenario`, `CASES`); `MatchingFake` is restored in lint as `PathGlobsFake` |
 | tip `2a207464c` | 35 + about 14 in the executor | the executor's 14 (`versions`, `Version`, `ReadFailed`, `Source::is_absent`, three `SEEN_*`, `Authority` with `disk`/`with_roots`/`observe`, `Environment` with `new`/`observed`/`physical`, the store's `Stamp`, `host_columns::executable`) leave the executor; the SDK's `PathFilter` was never public |
-| drafted | 66 public lines (api.txt) | |
+| drafted | 73 public lines (api.txt) | |
 
 `FileNumber` is named by nothing outside `values` at the tip (word grep); `SourceView` serves findings' line starts
 (core's
@@ -562,23 +582,24 @@ rows V13, V26, V41, V63, V64, V67 (corpus' part) and V75 FIXED.
   `src/outbound/corpus/types.rs` (`CorpusEntry`, `CorpusFile`, `CorpusInput`, `CorpusInventory`,
   `CorpusListing`, `ExecutablePermission`, `FileIdentity`, `DeviceNumber`, `InodeNumber`, `FileOrigin`, `FileSize`,
   `FileVersion`, `InputReadFailure`,
-  `Nanoseconds`, `PathStat`, `SkippedDirectories`, `Stamp`, `StampedEntry`, and `CorpusPoint`, the crate's point type),
+  `Nanoseconds`, `PathStat`, `RootState`, `SkippedDirectories`, `Stamp`, `StampedEntry`, and `CorpusPoint`, the crate's
+  point type),
   behaviour value `corpus/types/file_bytes.rs` +
   `file_bytes/value.rs` + `file_bytes/value_test.rs` (`FileBytes`), `corpus/errors.rs` (`CorpusError`),
   `corpus/factory.rs` (`ignore`, `memory`),
   `corpus/adapters.rs`, `corpus/adapters/{ignore,memory}.rs`, `corpus/adapters/{ignore,memory}/adapter.rs` +
   `adapter_test.rs` + `constants.rs`,
-  `corpus/adapters/ignore/types.rs` (`BytesRead`, `Stability`, the private `PlatformPath`, and two trait impls that keep
-  adapter.rs under the
-  400-line `file-length` budget: `impl From<&std::fs::Metadata> for Stamp` and `impl From<PlatformPath<'_>> for
-  FilePath`),
+  `corpus/adapters/ignore/types.rs` (`BytesRead`, `Stability`, the private `PlatformPath`, and what keeps adapter.rs
+  under the 400-line `file-length` budget: `stamp_of`, a private function from `&std::fs::Metadata` to `Stamp`,
+  never a public `From` impl on a listed type, and the `From` from the private `PlatformPath` into language's
+  `FilePath`, which this listing does not carry),
   `corpus/adapters/ignore/fixtures.rs` + `fixtures/**` (test repositories), `corpus/fixtures.rs` (`pub mod fake;`),
   `corpus/fixtures/fake.rs` (`CorpusFake`) + `fake_test.rs`.
 - `benches/performance.rs`, `benches/performance/corpus/bench.rs`; `tests/points.rs` (`corpus_enters_every_point`,
   `a_listed_inventory_enters_no_walk_point`), `tests/allocation.rs`
   (`inventory_and_read_allocations_per_file_do_not_grow_with_n`)
 
-**Surface.** api.txt has three sections: 66 public lines (13 USE CASES: `CorpusPoint`; 47 PORTS: `CorpusPort`, its
+**Surface.** api.txt has three sections: 73 public lines (14 USE CASES: `CorpusPoint`; 53 PORTS: `CorpusPort`, its
 contract
 and the values it reaches; 6 FACTORIES). The adapters are private and the factories return `impl CorpusPort`; the fake
 stays behind `fixtures`. `FileBytes::bytes` stays public: lint reads the bytes a read answers.
@@ -611,13 +632,15 @@ are moved, not redesigned.
 | Proof | Source | Fate |
 |---|---|---|
 | the port contract, 5 rows | `fixtures/contract.rs` (both revisions) | **carried**, run by both adapters; restated where `read` returns `FileVersion` and `Missing` is its own answer |
-| ignore adapter, 17 rows (`succeeds`, `refuses`) | `adapters/ignore/adapter_test.rs` (both) | **carried**; `a_file_that_is_not_there_is_refused_naming_its_path_once` restated to `CorpusError::Missing` |
+| ignore adapter, 17 rows (`succeeds`, `refuses`) | `adapters/ignore/adapter_test.rs` (both) | **restated**: the listing row lists every named path with no stat (`a_listing_lists_every_named_file_without_a_stat_and_the_given_ones`), the four stability rows compare the entry's stamp with the read's one `fstat`, `a_file_that_is_not_there_is_refused_naming_its_path_once` answers `CorpusError::Missing`; the fixtures are rebuilt over the new shapes (moves.tsv rows 30, 31) |
 | memory adapter, 11 rows | `adapters/memory/adapter_test.rs` (main only) | **restored from main** |
 | corpus fake, 2 tests | `fixtures/fake_test.rs` (main only) | **restored from main** (the unstable-read test is the only test of `Unstable`) |
 | globs contract, 3 rows; globset adapter, 2 tests | `execution/.../matching/fixtures/contract.rs`, `adapter_test.rs` | **carried**, restated against `PathGlobsUseCase` |
 | matching fake, 1 test | `execution/.../matching/fixtures/fake_test.rs` (main only) | **restored from main** as `PathGlobsFake` (decision 4) |
 | a listed inventory makes no syscall; a listed file's stamp and absence come from its read | none | **NEW** (tests.tsv `a_listed_inventory_makes_no_syscall`): a row of the ignore adapter's tests, counted by its `#[cfg(test)]` disk-call counter field (row 51) I3: was "a counting row in the port contract", which cannot read an adapter's counter |
-| a given path observes `File`, a prefix of one `Directory`, without the disk | tip `project_test.rs` (read: no test calls `Authority::observe`, section 11) | **NEW** contract row `a_given_path_is_observed_without_the_disk`, over a given path absent from the disk I3 |
+| a path given beside the disk is looked up on the disk by the disk adapter | tip `project_test.rs` (read: no test calls `Authority::observe`, section 11) | **NEW** ignore adapter row `a_path_given_beside_the_disk_is_looked_up_on_the_disk` (decision 9); the given-first answer is tested with lint's bridge |
+| `stat` tells a directory from nothing; `root` answers with the host's text | none | **NEW** ignore adapter rows `a_directory_stats_as_not_a_file_and_nothing_as_missing`, `the_root_answers_usable_not_a_directory_or_unavailable_with_the_hosts_text` (decisions 11, 10) |
+| the memory adapter's `observed` and `Listed` inventory | none | **NEW** memory adapter rows `the_memory_corpus_lists_its_unknown_lookups_and_a_usable_root`, `a_listed_memory_inventory_moves_the_paths_in` (decision 12) |
 | `walk_test.rs`, 1 (store directory skipped) | sdk (tip) | stays with the SDK (the skip is the edge's composition) |
 | `select` equals a plain scan for literal, prefixed and other sets | none | lint's  |
 | a listed file read once per identity; nothing stats a listed file again | none | **NEW**, split by owner I3: this crate's half is `a_path_has_one_identity_under_two_corpus_values` (ignore adapter tests: one `FileOrigin::Disk { identity }` from `stat`, a walk and `read`; no stat of a listed file before its read); the read-once count is the grouping's, application/execute's (the contract review, Needs other crates) |
@@ -633,7 +656,7 @@ table); hand out a copy instead of the given `Arc` (caught by an `Arc::ptr_eq` r
 | Row | What | State | What in this draft keeps it |
 |---|---|---|---|
 | 50 | file versions shared by inode and content (Ryo workspace: 38,645 shared versions; 23,076,649 duplicate source bytes avoided; `build/tm-int/ONE-PATH.md:129`) | live | one corpus value per (root, given files) per call, so requests over one root share it, as they share the tip's root id; the caller reads each (value, path) once, and for one path seen under several values `stat`s each and calls `read` once per `Stamp.identity`, as the tip does (`check_session.rs:782`); `FileVersion.bytes` is an `Arc` shared by every slot. The content half (equal bytes under two identities, keyed with the permission and the project environment, `check_session.rs:799`) stays in execute, comparing `FileVersion.bytes`; it needs no new call |
-| 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | a listed inventory makes no syscall and absence comes only from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `closed_workers.rs:33`, `host_columns.rs:15` and `batch.rs:740` are answered by the read, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
+| 51 | a listed file's absence known from the read made of it (stat-family calls on the Tastemaker check 119,444 -> 57,985; +2.0% CPU removed; `engine/STATE.md:11167`, `:11175`) | live | a listed inventory makes no syscall and a read file's absence comes from `read` (`CorpusError::Missing`), exactly the tip's mechanism; `host_columns.rs:15` and `batch.rs:740` are answered by the read, and a listed file no read reached is one `stat` (`is_absent`, `closed_workers.rs:33-34`, absent on `PathStat::Missing` alone), as on the tip, so the draft makes at most the tip's stats. The check: stat-family syscalls on the Tastemaker check at or below 57,985, on one worker and on many |
 | 4 | a project environment only for files whose language uses the project (`perf-gains.tsv` row 4) | live | `CorpusPort::observe_entry`  is asked only by a `FileProject` lookup and memoised per path for the value's life; the corpus builds nothing per file, so a file whose language uses no project costs it nothing (the bridge and its "no `FileProject`" choice are execute's and lint's) F1: was in the work order's PERF only |
 | 10 | keys only when the cache keeps (`perf-gains.tsv` row 10) | live | a read makes no content hash (decision 3); a file's identity is `Stamp.origin`'s `FileOrigin::Disk { identity }`, the one type the cache keys with (it was `Stamp.identity` before the no-Option pass) F1: was prose below the table only |
 | 55 (added to perf-gains.tsv by its review) | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s; `engine/STATE.md:6746`), and prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo; `engine/STATE.md:7130`) | live, in the SDK | `PathGlobsUseCase::select` over a sorted `&[FilePath]`, with `PathGlobs` concrete; **a finding for the perf-gain inventory: a landed gain with no row**  held in lint now, with the path globs (lint sheet 7, section 5df) |
@@ -718,8 +741,11 @@ CROSSED: per file
   it
   (as the tip reads inside `visit`, `check_session.rs:996`). `stat`: per path the store checks on a warm run, and per
   member
-  when one path is seen under several values or files are sharded. `observe_entry`: per project lookup, memoised, no
-  allocation. Never per row or per cell. Held as `Box<dyn CorpusPort>`: one `dyn` call per root and per file.
+  when one path is seen under several values or files are sharded, and per listed file no read reached. `root`: once per
+  request whose rules read the project. `observe_entry`: per project lookup, memoised, no allocation, through two `dyn`
+  calls (the language's `&dyn FileProject`, then lint's `Box<dyn CorpusPort>`) where the tip makes one; the
+  `corpus.observe_entry` landing-gate line holds it. Never per row or per cell. Held as `Box<dyn CorpusPort>`: one
+  `dyn` call per root and per file.
 - **Enforcement.** Cargo: only an edge depends on `ryo_corpus`'s factories; the executor and lint lose `std::fs` reads
   of
   source files, held by nu-hex's `idiomatic.arch/io-at-boundary` (tm-entries.md section 5.14: no file system outside
@@ -826,14 +852,40 @@ corpus: Corpus::Listed(corpus.to_vec()),  @2a207464c:crates/tastemaker/crates/co
    Outbound/cache (three calls) is in the same shape.
    Accepted: one use case `CorpusUseCase` keeps its five calls, with its contract beside it; checklist A2 allows several
    methods per use case. With pick 5's fix applied to corpus, the one use case is the one port
-   `ryo_corpus::outbound::corpus::interface::CorpusPort`, its five calls and its contract beside it unchanged; lint
-   holds it directly.
+   `ryo_corpus::outbound::corpus::interface::CorpusPort`, its calls and its contract beside it; lint holds it directly.
+   `root` (decision 10) is a sixth call on the same port.
+8. **Which platforms the disk adapter builds for.** Example: `#[cfg(not(unix))] fn changed(_meta: &std::fs::Metadata)`
+   (ignore/adapter.rs:227-230) and `#[cfg(not(unix))] fn executable(` (:368-371), while build 139's executor reads
+   `use std::os::unix::fs::MetadataExt;` (check_session.rs:735) with no cfg, so build 139 builds on unix only, and
+   `FileIdentity` needs `dev()` and `ino()`. (A) unix only: the unix arms stay, the `not(unix)` arms go (drafted). (B)
+   keep both arms and invent an identity off unix. **Made: A**, a reading of the code; no answer changes.
+9. **Whether the disk adapter answers a given path before the disk.** Example: `Some(env) if
+   visit.authority.disk().is_some() && env.authority == visit.authority => {` (project.rs:225) asks `physical`, which
+   checks no given file, for the collection and `read_file`; only `fn entry(&self, path: &Path)` (project.rs:637)
+   answers a supplied path `File` and a prefix `Directory` first. (A) `observe_entry` asks the disk alone; lint's walk
+   bridge adds the given-first answer, its collection bridge calls `observe_entry` alone (drafted). (B) one given-first
+   `observe_entry` for both, which changes the collection's answers and `observed` whenever files are given beside the
+   disk. **Made: A**, a reading of the code (B is a mechanism no one agreed).
+10. **How lint checks the project root (PM ruling R3).** Example: `let entry = std::fs::metadata(root)`
+    (project.rs:414) and the refusal with the host's text (:415). (A) a sixth call, `root`, answering `RootState`
+    (`Usable`, `NotADirectory`, `Unavailable` with an `InputReadFailure`); the memory adapter answers `Usable`
+    (drafted). (B) read the root through `stat` or `observe_entry`, which carry no host text and take a path below the
+    root. **Made: A**, structure.
+11. **How `stat` tells a non-file from nothing (ledger L50).** Example: `Ok(metadata.is_file().then(|| CorpusEntry {`
+    (ignore/adapter.rs:150) folds a directory into `Missing`, while `.is_err_and(|error| error.kind() ==
+    std::io::ErrorKind::NotFound),` (closed_workers.rs:34) counts NotFound alone. (A) `PathStat { Found, Missing,
+    NotAFile }` (drafted). **Made: A**, structure; no answer changes.
+12. **What the memory adapter lists and observes.** Example: main's memory `fn inventory(&self)`
+    (memory/adapter.rs:88) lists every given file, and lint's `Corpus::Given` names no listing; the tip keeps no proof
+    for a given environment, `let state = environment.authority.disk().and_then(|_| entry_kind(observed));`
+    (stored.rs:1443). (A) `Walked` lists every given file, `Listed(paths)` moves the paths in, `observed` lists the
+    `Unknown` answers (drafted). **Made: A**, a reading of the code.
 
 ## 11. Not checked
 
 - **The syscall arithmetic.** With no stat in a listed inventory, the draft's stats are the tip's by construction
-  (a read's `fstat`, a `stat` to group or shard), minus those the read answers (`host_columns.rs:15`,
-  `closed_workers.rs:33`, `batch.rs:740`); not measured.
+  (a read's `fstat`, a `stat` to group, to shard, or for a listed file no read reached), minus those the read answers
+  (`host_columns.rs:15`, `batch.rs:740`); not measured.
 - **How many project lookups** (`FileProject::entry`) dagster or the Tastemaker check makes: the allocation removed
   from `observe_entry` is argued per lookup, not counted.
 - **The content half of row 50.** Whether execute's content grouping can key on `FileVersion.bytes` plus the permission
@@ -924,10 +976,10 @@ each.
   settled.
 - **The fix, as the cache's.** Corpus declares one port, `ryo_corpus::outbound::corpus::interface::CorpusPort` (main's
   name and
-  place), with the same five calls (`inventory`, `read`, `stat`, `observe_entry`, `observed`) and its contract
+  place), with its calls (`inventory`, `read`, `root`, `stat`, `observe_entry`, `observed`) and its contract
   `outbound::corpus::fixtures::contract::check` beside it. The factories `ignore` and `memory` return `impl CorpusPort`.
   USE
-  CASES is empty; the 47 lines it held are the port and the values it reaches, under PORTS.
+  CASES is empty; the lines it held are the port and the values it reaches, under PORTS.
 - **Its callers hold it directly.** Lint's `disk_corpus` and `given_corpus` return `Box<dyn
   ryo_corpus::outbound::corpus::interface::CorpusPort>`
   (form C: `inventory` once per root, `read` once per file, `observe_entry` once per lookup, as before). The SDK's and
@@ -946,6 +998,7 @@ Takes the kit: `factory::ignore`, `factory::memory` (api.txt). Points: one `<Cra
 - `corpus.inventory` (`Inventory`)
 - `corpus.inventory.walk` (`InventoryWalk`)
 - `corpus.read` (`Read`)
+- `corpus.root` (`Root`)
 - `corpus.stat` (`Stat`)
 - `corpus.observe_entry` (`ObserveEntry`)
 - `corpus.observed` (`Observed`)

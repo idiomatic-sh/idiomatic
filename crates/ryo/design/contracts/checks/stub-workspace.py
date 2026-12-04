@@ -48,7 +48,10 @@ generator's header allows the dead code of never-called probes; a probe file hol
 is refused here. The languages folder's one `fit.rs` goes into each of the nine language stubs, its crate named through
 the alias `lang` (`extern crate ryo_css as lang;`). A dependency's `fixtures` feature is turned on when the probe names
 it. A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
---all-targets`."""
+--all-targets`.
+UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct ryo_measure::instruments::types::Unmeasured;`
+as `cargo public-api` prints a unit struct) is written as a unit struct, so any crate makes its value; a struct line
+with no body stays opaque (a private marker field)."""
 import os, re, sys, shutil, collections
 from sheet_lines import line_value
 
@@ -317,7 +320,7 @@ def expand_templates(c, n, b):
         mod, item = MANIFEST_SAMPLE
         b = b.replace("<manifest relation>", mod).replace("ManifestReader<Item,", f"ManifestReader<ryo_relations::{mod}::{item},")
         return [(n, b)]
-    if "(the 80-relation family)" in b and b.startswith("pub use "):
+    if re.search(r"\(the \d+-relation family\)", b) and b.startswith("pub use "):
         out = []
         for mod, item in SAMPLES:
             for suffix in ("", "Row", "Column"): out.append((n, f"pub use ryo_relations::{mod}::{item}{suffix}"))
@@ -398,6 +401,7 @@ def first_pass(c):
             if rest.startswith("{") or rest.startswith("("):
                 e = balanced(rest, 0); body = rest[:e]; rest = rest[e:].strip()
             if rest.startswith("where"): where = rest[5:].strip()
+            if kind == "struct" and not body and rest == ";": body = ";"   # UNIT: `pub struct X;`, a unit struct
         d = Def(kind, path, gen, body, bounds, where, attrs)
         d.line = n
         d.private = is_priv(c, n)
@@ -690,6 +694,8 @@ def emit_struct(c, d):
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join(out)} }}"
     if d.body.startswith("("):
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{d.body}{w};"
+    if d.body == ";":   # UNIT: a unit struct, its value written by any crate
+        return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w};"
     if d.fields:
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen, is_copy(c, d))} }}"
     return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
@@ -819,6 +825,7 @@ def synth(c, ty, depth=0):
             fs = split_top(d.body[1:-1])
             if all(f.startswith("pub ") and ":" in f for f in fs):
                 return f"{base} {{ " + ", ".join(f"{f[4:].split(':')[0].strip()}: {synth(oc, f.split(':', 1)[1], depth + 1)}" for f in fs) + " }"
+        if d.body == ";" and not d.gen: return base   # UNIT: the unit struct's value
         if not d.body and not d.fields and oc is c and not d.gen:
             return f"{base} {{ _private: () }}"
         return "todo!()"

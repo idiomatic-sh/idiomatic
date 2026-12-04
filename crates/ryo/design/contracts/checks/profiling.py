@@ -308,7 +308,7 @@ COLUMNS = {"tab": ["ryo_table"], "tree": ["ryo_tree"], "sym": ["ryo_symbols"], "
            "store": ["ryo_store"], "cache": ["ryo_cache"], "corp": ["ryo_corpus"], "sched": ["ryo_scheduler"],
            "L9": ["ryo_python", "ryo_typescript", "ryo_rust", "ryo_go", "ryo_html", "ryo_css", "ryo_markdown", "ryo_json",
                   "ryo_toml"],
-           "lint": ["ryo_lint"], "val": ["ryo_validate"], "sdk": ["ryo"], "cli": ["ryo_cli"],
+           "lint": ["ryo_lint"], "val": ["ryo_validate"], "sdk": ["ryo"], "cli": ["ryo_cli"], "prof": ["ryo_profile"],
            "bm": ["benchmark", "benchmark_contracts", "profile_tools"]}
 PER_CRATE = ["P1", "P2", "P6", "P12", "P13", "P14", "P15", "P16", "P17", "P18", "P19", "P20", "P21", "P22", "P26", "P27",
              "P28", "P29", "P30", "P39", "P40"]

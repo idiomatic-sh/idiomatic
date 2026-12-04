@@ -14,7 +14,7 @@
 # `CorpusPort` is the port at `ryo_corpus::outbound::corpus::interface` (main's place and name), its contract
 #   `outbound::corpus::fixtures::contract::check` beside it; lint, the SDK, the command line and the probe hold it directly.
 #   The path globs are lint's (`ryo_lint::PathGlobsPort`).
-# COUNT: the public lines above NO LONGER PUBLIC are 13 USE CASES (the `CorpusPoint` lines), 47 PORTS, 6 FACTORIES = 66.
+# COUNT: the public lines above NO LONGER PUBLIC are 14 USE CASES (the `CorpusPoint` lines), 53 PORTS, 6 FACTORIES = 73.
 
 # ---- 1. the port: the files a request covers, as the disk or the caller has them ----
 # The public lines are in three sections. USE CASES is the contract the crate offers (its use-case or interface traits and
@@ -31,6 +31,7 @@ pub enum ryo_corpus::CorpusPoint
 pub ryo_corpus::CorpusPoint::Inventory
 pub ryo_corpus::CorpusPoint::InventoryWalk
 pub ryo_corpus::CorpusPoint::Read
+pub ryo_corpus::CorpusPoint::Root
 pub ryo_corpus::CorpusPoint::Stat
 pub ryo_corpus::CorpusPoint::ObserveEntry
 pub ryo_corpus::CorpusPoint::Observed
@@ -47,6 +48,7 @@ pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::inventory(&self, ryo
 pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::observe_entry(&self, ryo_language::SourcePath<'_>) -> ryo_language::ObservedEntryState
 pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::observed(&self, &mut Vec<ryo_language::EntryObservation>)
 pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::read(&self, &ryo_corpus::CorpusEntry) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError>
+pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::root(&self) -> ryo_corpus::RootState
 pub fn ryo_corpus::outbound::corpus::interface::CorpusPort::stat(&self, &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError>
 pub enum ryo_corpus::CorpusEntry
 pub enum ryo_corpus::CorpusEntry::Listed(ryo_language::FilePath)
@@ -64,8 +66,8 @@ pub struct ryo_corpus::CorpusInventory(pub Vec<ryo_corpus::CorpusInput>)
 pub enum ryo_corpus::CorpusListing
 pub enum ryo_corpus::CorpusListing::Listed(Vec<ryo_language::FilePath>)
 pub enum ryo_corpus::CorpusListing::Walked
-pub struct ryo_corpus::FileIdentity { pub device: ryo_corpus::DeviceNumber, pub inode: ryo_corpus::InodeNumber }
-pub enum ryo_corpus::FileOrigin
+pub struct ryo_corpus::FileIdentity { pub device: ryo_corpus::DeviceNumber, pub inode: ryo_corpus::InodeNumber }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_corpus::FileOrigin  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 pub enum ryo_corpus::FileOrigin::Disk { identity: ryo_corpus::FileIdentity, modified: ryo_corpus::Nanoseconds, changed: ryo_corpus::Nanoseconds }
 pub enum ryo_corpus::FileOrigin::Given
 pub struct ryo_corpus::FileSize(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
@@ -75,7 +77,12 @@ pub struct ryo_corpus::Nanoseconds(pub u64)  [derives: Clone, Copy, Debug, Parti
 pub enum ryo_corpus::PathStat
 pub enum ryo_corpus::PathStat::Found(ryo_corpus::StampedEntry)
 pub enum ryo_corpus::PathStat::Missing
-pub struct ryo_corpus::Stamp { pub origin: ryo_corpus::FileOrigin, pub size: ryo_corpus::FileSize, pub executable: ryo_corpus::ExecutablePermission }
+pub enum ryo_corpus::PathStat::NotAFile
+pub enum ryo_corpus::RootState
+pub enum ryo_corpus::RootState::NotADirectory
+pub enum ryo_corpus::RootState::Unavailable(ryo_corpus::InputReadFailure)
+pub enum ryo_corpus::RootState::Usable
+pub struct ryo_corpus::Stamp { pub origin: ryo_corpus::FileOrigin, pub size: ryo_corpus::FileSize, pub executable: ryo_corpus::ExecutablePermission }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 pub struct ryo_corpus::StampedEntry { pub path: ryo_language::FilePath, pub stamp: ryo_corpus::Stamp }
 pub struct ryo_corpus::DeviceNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub struct ryo_corpus::InodeNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
@@ -107,12 +114,19 @@ impl ryo_corpus::outbound::corpus::interface::CorpusPort for ryo_corpus::outboun
 # - `inventory`: the listing is the argument (moved into the entries, no copy), so one corpus value serves every request of
 #   a call over one root and given files; a walked entry carries the walk's `Stamp`, a listed entry none and no syscall is
 #   made for it (perf row 51); absence comes from `read`.
-# - `observe_entry`: borrowed in and `Copy` out, so a lookup through `FileProject::entry(&Path)` allocates nothing; a given
-#   path answers `File`, a prefix of one `Directory`, else one disk lookup per path for the life of the corpus value, in a
-#   `Mutex`ed map shared by the workers. `observed`: every entry `observe_entry` asked the disk about, for the kept store's proof.
+# - `observe_entry`: borrowed in and `Copy` out, so a lookup through `FileProject::entry(&Path)` allocates nothing; the
+#   disk adapter asks the disk once per path for the life of the corpus value, in a `Mutex`ed map shared by the workers
+#   (build 139's `Environment::physical`); the given-first answer of `Environment::entry` is lint's bridge. `observed`:
+#   every entry `observe_entry` asked the disk about (the memory adapter: every lookup it answered `Unknown`).
 # - `read`: the bytes shared with the stamp of the read's one `fstat` (the only stamp a listed file gets).
+# - `stat`: `Found` for a regular file, `NotAFile` for something there that is not one, `Missing` for nothing there
+#   (NotFound alone, as build 139's absence checks count it, `closed_workers.rs:33-34`, `check_session.rs:209-210`).
+# - `root`: what build 139's project collection asks of the disk before it reads the project (`project.rs:413-418`):
+#   `Unavailable` carries the host's text, which lint words as "unavailable project root {root}: {text}"; the memory
+#   adapter answers `Usable` (build 139 checks no root for given files).
 # - `CorpusError::Missing.reason` is the host's text, which a refusal prints; `FileIdentity` is the tip's
-#   `(meta.dev(), meta.ino(), ..)` key in `versions` and the store's `device`, `inode`, as one type; a given file carries
+#   `(meta.dev(), meta.ino(), ..)` key in `versions` (a `HashMap` key: `Hash`, `Eq`) and the store's `device`, `inode`, as
+#   one type; `Stamp` is `Copy` and `Eq`, as the tip's adapter stamp its stability check compares; a given file carries
 #   `FileOrigin::Given`: the tip's cache hashes a given file's bytes itself and reads no stamp for it (`stored.rs:790`).
 # - `FileBytes`: a file's bytes, shared between requests and versions behind a private field (perf row 50: 23,076,649
 #   duplicate source bytes avoided), so no signature names `Arc`; `bytes` lends them, `From<Bytes>` takes a caller's given
@@ -176,8 +190,8 @@ pub const ryo_core::outbound::corpus::fixtures::contract::CASES  -- private to t
 # On the tip, the concept's other homes, which this crate replaces (all `pub` today, none a contract):
 pub fn ryo_executor::check_session::versions<'s>(..) -> Vec<Version<'s>>  -- `std::fs::read` and the inode key: `CorpusPort::read` and `Stamp.identity`; the slot grouping is inbound/lint's
 pub struct ryo_executor::check_session::{Version, ReadFailed}  -- `FileVersion` and `CorpusError::{Missing, Unreadable}`
-pub fn ryo_executor::check_session::Source::is_absent(&self) -> bool  -- with `SEEN_UNKNOWN`, `SEEN_PRESENT`, `SEEN_MISSING` and `Source::seen`: `CorpusError::Missing` from the read (no inventory variant)
+pub fn ryo_executor::check_session::Source::is_absent(&self) -> bool  -- with `SEEN_UNKNOWN`, `SEEN_PRESENT`, `SEEN_MISSING` and `Source::seen`: `CorpusError::Missing` from the read, or `PathStat::Missing` for a file no read reached (no inventory variant)
 pub enum ryo_executor::check_session::project::Authority  -- `Given` is the memory adapter, `Disk` the ignore adapter; `observe` is `CorpusPort::observe_entry`
-pub struct ryo_executor::check_session::project::Environment  -- its memo is the corpus value's; its `impl FileProject` moves to inbound/lint, privately, which holds the corpus value and builds every `observe` (lint's listing)
+pub struct ryo_executor::check_session::project::Environment  -- its memo (`physical`) is the corpus value's `observe_entry`; its `impl FileProject` (`entry`, the given-first answer) moves to inbound/lint, privately, which holds the corpus value and builds every `observe` (lint's listing)
 pub struct ryo_executor::check_session::replay::stored::request_answers::Stamp  -- `ryo_corpus::Stamp`; its hashing stays with outbound/cache
 pub fn ryo_executor::host_columns::executable(..)  -- `Stamp.executable`

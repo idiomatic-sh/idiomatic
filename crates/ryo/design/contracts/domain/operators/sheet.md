@@ -737,7 +737,7 @@ crates/domain/idiomatic-sh-ryo-operators/src/
 │   ├── service.rs                # RunService<K, T, I>, impl Run (build 139's driver, M7; each node's stop asked of the injected `Stops<S>`, its kernel of the injected `Kernels<S>`)
 │   ├── service_test.rs  # the concept's service tests
 │   ├── types.rs                  # NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, WithheldInput,
-│   │                             RenderOutcome, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes,
+│   │                             RenderOutcome, RenderReason, RenderOutcomes, RenderContext, RenderRequest, RenderRequests, OpenFileBytes,
 │   │                             OperatorsPoint
 │   ├── fixtures.rs               # a PlanInputs and a Resources over fixture rows (the kernels' item tests use them)
 │   ├── fixtures/                 # contract.rs (PlanInputs, Resources cases) and the case-table fixtures of moves.tsv
@@ -1286,6 +1286,11 @@ CROSSED: per step
    `field_words`, each indexed by the tree's code; the reverse word-to-codes set is made by the driver at first ask;
    File's native reads (finish.rs:805-1058, 1069-1117) move into run/file_buffers/value.rs over `PlanInputs::tree()`.
    Why: a reading of the code.
+22. **The type of a render refusal's reason.** Example: build 139 answers `Unsupported(reason)` with
+   `format!("unresolved render in {context}: {}", reason.0)` (reader_run/packet.rs:484), the reason relations'
+   `UnknownReason(u8)` (language semantics/types.rs:88). Made: `RenderOutcome::Unsupported(RenderReason)` and
+   `OperatorFault::UnsupportedRender { context, reason }` with that text; `RenderReason(pub u8)` is this crate's type,
+   filled by the language from relations' `UnknownReason`. Why: structure: operators imports no relations (decision 5).
 
 ## 11. Not checked
 

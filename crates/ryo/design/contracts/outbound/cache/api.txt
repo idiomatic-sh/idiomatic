@@ -11,14 +11,17 @@
 # file, a finding, a plan or a table, so no plan and no cross-file column can cross it as a typed value (spec decision 4).
 # What a record says, which rules may be replayed and which file a key names are inbound/lint's; reading the corpus's
 # files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
-# A full scope hit replays the cross-file rules (`KeptScope.whole`, sheet 5b'). The `Box` forwarding impl lets an edge
-# that picks `discard` or `file` at run time pass one value. `keep` writes nothing for an unchanged snapshot; `KeptKey`
-# carries the derives a map key needs. IMPORTS: measure (the measuring adapter). Outside: blake3.
-# The cache declares `CachePort` and lint uses it directly (spec decision 8); the key and record builders stay public
-# (decision 9: checklist A2 counts the one builder and reader of a reachable type as reachable).
+# A full scope hit replays the cross-file rules (`KeptScope.whole`, sheet 5b'). The `Box` forwarding impl makes a
+# `Box<dyn CachePort>` a `CachePort` itself, so the contract table runs every store through one type. `keep` writes
+# nothing when the encoding's checksum equals the one on disk (K kept.rs:714). IMPORTS: measure (the measuring
+# adapter). Outside: blake3, object (the build id), thiserror.
+# inbound/lint's kept-run adapter `kept_run::factory::cached(C)` is the only caller of `read` and `keep`; the product
+# composes `memory` or `file` into it; `discard` is the tests' null store (spec decision 8, section 9). `running_build`
+# makes the build identity the edge hands `file` (build 139's read, stored.rs:446-454), or `CacheError::Unidentified`. The key and record builders stay
+# public (decision 9: checklist A2 counts the one builder and reader of a reachable type as reachable).
 # No public line returns or holds an `Option`: `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
 # and `bytes -> Result<_, RecordTruncated>`. No bare integer, byte slice or text in a public line (`KeyField`,
-# `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three factories sit at
+# `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three stores and `running_build` sit at
 # `ryo_cache::outbound::cache::factory::*`. Corpus hands `Stamp`; this crate makes the content digest.
 # Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its
 # calls carry; the tip has 160 public declarations in four files and no trait; K has 1 (sheet section 5g).
@@ -53,39 +56,44 @@ impl<C: ryo_cache::outbound::cache::interface::CachePort + ?Sized> ryo_cache::ou
 pub fn ryo_cache::outbound::cache::interface::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>
 pub fn ryo_cache::Kept::find(&self, &ryo_cache::KeptKey) -> ryo_cache::ScopeLookup<'_>
 pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)
-pub struct ryo_cache::Kept
+pub struct ryo_cache::Kept  [derives: Clone, Debug, Default, PartialEq, Eq]
 pub struct ryo_cache::KeptKey(pub [u8; 16])
 impl core::clone::Clone for ryo_cache::KeptKey
 impl core::marker::Copy for ryo_cache::KeptKey
+impl core::fmt::Debug for ryo_cache::KeptKey
+impl core::hash::Hash for ryo_cache::KeptKey
 impl core::cmp::PartialEq for ryo_cache::KeptKey
 impl core::cmp::Eq for ryo_cache::KeptKey
 impl core::cmp::PartialOrd for ryo_cache::KeptKey
 impl core::cmp::Ord for ryo_cache::KeptKey
-pub struct ryo_cache::KeptRecord(pub Box<[u8]>)
-pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }
-pub enum ryo_cache::ScopeLookup<'k>
+pub struct ryo_cache::KeptRecord(pub Box<[u8]>)  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_cache::ScopeLookup<'k>  [derives: Debug, PartialEq, Eq]
 pub enum ryo_cache::ScopeLookup::Found(&'k ryo_cache::KeptScope)
 pub enum ryo_cache::ScopeLookup::Missing
 pub fn ryo_cache::KeyWriter::field(&mut self, ryo_cache::KeyField<'_>)
 pub fn ryo_cache::KeyWriter::key(self) -> ryo_cache::KeptKey
 pub fn ryo_cache::KeyWriter::new() -> ryo_cache::KeyWriter
-pub struct ryo_cache::KeyWriter
+pub struct ryo_cache::KeyWriter  [derives: Default]
 pub fn ryo_cache::RecordReader::bytes(&mut self) -> Result<ryo_cache::RecordBytes<'r>, ryo_cache::RecordTruncated>
 pub fn ryo_cache::RecordReader::new(&'r ryo_cache::KeptRecord) -> ryo_cache::RecordReader<'r>
 pub fn ryo_cache::RecordReader::number(&mut self) -> Result<ryo_cache::RecordNumber, ryo_cache::RecordTruncated>
 pub struct ryo_cache::RecordReader<'r>
-pub struct ryo_cache::RecordTruncated
+pub struct ryo_cache::RecordTruncated  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub fn ryo_cache::RecordWriter::bytes(&mut self, ryo_cache::RecordBytes<'_>)
 pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter
 pub fn ryo_cache::RecordWriter::number(&mut self, ryo_cache::RecordNumber)
 pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord
-pub struct ryo_cache::RecordWriter
+pub struct ryo_cache::RecordWriter  [derives: Default]
 pub struct ryo_cache::KeyField<'a>(pub &'a [u8])
 pub struct ryo_cache::RecordBytes<'a>(pub &'a [u8])
 pub struct ryo_cache::RecordNumber(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub enum ryo_cache::CacheError
+pub enum ryo_cache::CacheError  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_cache::CacheError::Unreadable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
 pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
+pub enum ryo_cache::CacheError::Unidentified { reason: ryo_cache::CacheFailure }
+impl core::fmt::Display for ryo_cache::CacheError
+impl core::error::Error for ryo_cache::CacheError
 pub struct ryo_cache::CacheFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_cache::CacheDirectory(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
@@ -93,6 +101,7 @@ pub struct ryo_cache::CacheDirectory(pub Box<str>)  [derives: Clone, Debug, Part
 pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::interface::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::running_build() -> Result<ryo_cache::BuildIdentity, ryo_cache::CacheError>
 pub struct ryo_cache::BuildIdentity(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: ryo_cache::BuildIdentity }
 

@@ -201,7 +201,12 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
       | 9 | application/project | .14 | execute, scheduler |
       | 10 | inbound/lint | .21 | project, cache |
       | 11 | edges/sdk | .23 | lint, validate |
-      | 12 | edges/cli, benchmarks | .24, .25 | sdk, languages, profile |
+      | 12 | edges/cli, benchmarks, the profiler package `tools/profiler` | .24, .25, .28 | sdk, languages, profile, cli |
+
+      The tools list: the profiler package `idiomatic-sh-ryo-profiler` (`tools/profiler`, the binaries `ryo-profile` and
+      `ryo-profile-alloc`, described on outbound/profile's pages) joins the tools' workspace `tools/Cargo.toml` beside
+      `benchmark`, `benchmark_contracts` and `profile_tools`; it is never a member of `crates/ryo`'s workspace nor on
+      `release-plz.toml`'s crate list, so installing idiomatic-sh-ryo compiles no profiling tool crate (ledger L77).
 
    7. When a builder's imports are already integrated, it may rebase onto the PR stack and run its tests against the
       real crates instead of the stubs; that only adds tests it can run, it changes nothing it must pass.
