@@ -1569,7 +1569,7 @@ crates/ryo/crates/executor/src/check_session/jobs.rs	application/execute	left-be
 crates/ryo/crates/executor/src/check_session/kinds.rs	domain/plan	rewritten
 crates/ryo/crates/executor/src/check_session/kinds_test.rs	domain/programs	rewritten
 crates/ryo/crates/executor/src/check_session/linked.rs	outbound/language	left-behind
-crates/ryo/crates/executor/src/check_session/named.rs	application/execute,domain/programs	rewritten
+crates/ryo/crates/executor/src/check_session/named.rs	application/execute,domain/programs,inbound/lint	rewritten
 crates/ryo/crates/executor/src/check_session/pairs.rs	application/screen	rewritten
 crates/ryo/crates/executor/src/check_session/pairs/atoms.rs	application/screen	rewritten
 crates/ryo/crates/executor/src/check_session/project.rs	application/execute,application/project,outbound/corpus	left-behind+rewritten+signature
@@ -2542,8 +2542,8 @@ crates/ryo/crates/sdk/src/resources/query/describe/types.rs	edges/sdk	left-behin
 crates/ryo/crates/sdk/src/resources/query/run.rs	edges/sdk	path-only
 crates/ryo/crates/sdk/src/resources/query/run/entry.rs	edges/sdk,inbound/lint	rewritten
 crates/ryo/crates/sdk/src/resources/query/run/entry_test.rs	edges/sdk	path-only
-crates/ryo/crates/sdk/src/resources/query/run/errors.rs	edges/sdk	signature
-crates/ryo/crates/sdk/src/resources/query/run/schemas.rs	edges/sdk	left-behind
+crates/ryo/crates/sdk/src/resources/query/run/errors.rs	edges/sdk,inbound/lint	rewritten+signature
+crates/ryo/crates/sdk/src/resources/query/run/schemas.rs	edges/sdk,inbound/lint	left-behind+rewritten
 crates/ryo/crates/sdk/src/resources/query/run/schemas_test.rs	edges/sdk	signature
 crates/ryo/crates/sdk/src/resources/query/run/types.rs	inbound/lint	signature
 crates/ryo/crates/sdk/src/resources/query/validate.rs	edges/sdk	path-only
@@ -2810,7 +2810,7 @@ crates/ryo/languages/css/src/domain/walked_targets.rs	languages	path-only
 crates/ryo/languages/css/src/domain/walked_targets/service.rs	languages	signature
 crates/ryo/languages/css/src/fixtures.rs	languages	signature
 crates/ryo/languages/css/src/fixtures/kinds.rs	languages	path-only
-crates/ryo/languages/css/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/css/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/css/src/inbound.rs	languages	path-only
 crates/ryo/languages/css/src/inbound/contracts.rs	languages	rewritten
 crates/ryo/languages/css/src/inbound/contracts/parse.rs	languages	left-behind
@@ -2848,7 +2848,7 @@ crates/ryo/languages/css/src/outbound/syntax/interface.rs	languages	signature
 crates/ryo/languages/css/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/css/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/css/tastemaker.toml	languages	signature
-crates/ryo/languages/css/tests/conformance.rs	languages	path-only
+crates/ryo/languages/css/tests/conformance.rs	languages	signature
 crates/ryo/languages/css/tests/fixtures/allocation/normalize.css	languages	path-only
 crates/ryo/languages/css/tests/fixtures/allocation/site.css	languages	path-only
 crates/ryo/languages/css/tests/fixtures/corpus/NOTICE	languages	path-only
@@ -2956,7 +2956,7 @@ crates/ryo/languages/css/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/css/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/css/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/css/tests/numbered.rs	languages	signature
-crates/ryo/languages/css/tests/routes.rs	languages	path-only
+crates/ryo/languages/css/tests/routes.rs	languages	signature
 crates/ryo/languages/go/Cargo.toml	languages	rewritten
 crates/ryo/languages/go/LICENSE	languages	path-only
 crates/ryo/languages/go/README.md	languages	path-only
@@ -3143,7 +3143,7 @@ crates/ryo/languages/go/src/fixtures/found.rs	languages	path-only
 crates/ryo/languages/go/src/fixtures/invalid_module.rs	languages	path-only
 crates/ryo/languages/go/src/fixtures/kinds.rs	languages	path-only
 crates/ryo/languages/go/src/fixtures/projects.rs	languages	signature
-crates/ryo/languages/go/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/go/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/go/src/fixtures/workspace.rs	languages	path-only
 crates/ryo/languages/go/src/inbound.rs	languages	path-only
 crates/ryo/languages/go/src/inbound/contracts.rs	languages	rewritten
@@ -3205,7 +3205,7 @@ crates/ryo/languages/go/src/outbound/syntax/interface.rs	languages	signature
 crates/ryo/languages/go/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/go/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/go/tastemaker.toml	languages	signature
-crates/ryo/languages/go/tests/conformance.rs	languages	path-only
+crates/ryo/languages/go/tests/conformance.rs	languages	signature
 crates/ryo/languages/go/tests/fixtures/allocation/generics.go	languages	path-only
 crates/ryo/languages/go/tests/fixtures/allocation/hello.go	languages	path-only
 crates/ryo/languages/go/tests/fixtures/allocation/server.go	languages	path-only
@@ -3680,7 +3680,7 @@ crates/ryo/languages/go/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/go/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/go/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/go/tests/numbered.rs	languages	signature
-crates/ryo/languages/go/tests/routes.rs	languages	path-only
+crates/ryo/languages/go/tests/routes.rs	languages	signature
 crates/ryo/languages/html/Cargo.toml	languages	rewritten
 crates/ryo/languages/html/LICENSE	languages	path-only
 crates/ryo/languages/html/README.md	languages	path-only
@@ -3740,7 +3740,7 @@ crates/ryo/languages/html/src/domain/walked_values.rs	languages	path-only
 crates/ryo/languages/html/src/domain/walked_values/service.rs	languages	path-only
 crates/ryo/languages/html/src/fixtures.rs	languages	signature
 crates/ryo/languages/html/src/fixtures/kinds.rs	languages	path-only
-crates/ryo/languages/html/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/html/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/html/src/inbound.rs	languages	path-only
 crates/ryo/languages/html/src/inbound/contracts.rs	languages	rewritten
 crates/ryo/languages/html/src/inbound/contracts/parse.rs	languages	left-behind
@@ -3775,7 +3775,7 @@ crates/ryo/languages/html/src/outbound/syntax/interface.rs	languages	signature
 crates/ryo/languages/html/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/html/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/html/tastemaker.toml	languages	signature
-crates/ryo/languages/html/tests/conformance.rs	languages	path-only
+crates/ryo/languages/html/tests/conformance.rs	languages	signature
 crates/ryo/languages/html/tests/fixtures/allocation/document.html	languages	path-only
 crates/ryo/languages/html/tests/fixtures/corpus/NOTICE	languages	path-only
 crates/ryo/languages/html/tests/fixtures/corpus/README.md	languages	path-only
@@ -3943,7 +3943,7 @@ crates/ryo/languages/html/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/html/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/html/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/html/tests/numbered.rs	languages	signature
-crates/ryo/languages/html/tests/routes.rs	languages	path-only
+crates/ryo/languages/html/tests/routes.rs	languages	signature
 crates/ryo/languages/json/Cargo.toml	languages	rewritten
 crates/ryo/languages/json/LICENSE	languages	path-only
 crates/ryo/languages/json/README.md	languages	path-only
@@ -3998,7 +3998,7 @@ crates/ryo/languages/json/src/domain/walked_values.rs	languages	path-only
 crates/ryo/languages/json/src/domain/walked_values/service.rs	languages	signature
 crates/ryo/languages/json/src/fixtures.rs	languages	signature
 crates/ryo/languages/json/src/fixtures/kinds.rs	languages	path-only
-crates/ryo/languages/json/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/json/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/json/src/inbound.rs	languages	path-only
 crates/ryo/languages/json/src/inbound/contracts.rs	languages	rewritten
 crates/ryo/languages/json/src/inbound/contracts/parse.rs	languages	left-behind
@@ -4034,7 +4034,7 @@ crates/ryo/languages/json/src/outbound/syntax/interface.rs	languages	signature
 crates/ryo/languages/json/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/json/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/json/tastemaker.toml	languages	signature
-crates/ryo/languages/json/tests/conformance.rs	languages	path-only
+crates/ryo/languages/json/tests/conformance.rs	languages	signature
 crates/ryo/languages/json/tests/fixtures/allocation/byte-order-mark.json	languages	path-only
 crates/ryo/languages/json/tests/fixtures/allocation/empty.json	languages	path-only
 crates/ryo/languages/json/tests/fixtures/allocation/package.json	languages	path-only
@@ -4669,7 +4669,7 @@ crates/ryo/languages/json/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/json/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/json/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/json/tests/numbered.rs	languages	signature
-crates/ryo/languages/json/tests/routes.rs	languages	path-only
+crates/ryo/languages/json/tests/routes.rs	languages	signature
 crates/ryo/languages/markdown/Cargo.toml	languages	rewritten
 crates/ryo/languages/markdown/LICENSE	languages	path-only
 crates/ryo/languages/markdown/README.md	languages	path-only
@@ -4734,7 +4734,7 @@ crates/ryo/languages/markdown/src/domain/walked_prose.rs	languages	path-only
 crates/ryo/languages/markdown/src/domain/walked_prose/service.rs	languages	path-only
 crates/ryo/languages/markdown/src/fixtures.rs	languages	signature
 crates/ryo/languages/markdown/src/fixtures/kinds.rs	languages	path-only
-crates/ryo/languages/markdown/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/markdown/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/markdown/src/inbound.rs	languages	path-only
 crates/ryo/languages/markdown/src/inbound/contracts.rs	languages	rewritten
 crates/ryo/languages/markdown/src/inbound/contracts/parse.rs	languages	left-behind
@@ -4772,7 +4772,7 @@ crates/ryo/languages/markdown/src/outbound/syntax/interface.rs	languages	signatu
 crates/ryo/languages/markdown/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/markdown/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/markdown/tastemaker.toml	languages	signature
-crates/ryo/languages/markdown/tests/conformance.rs	languages	path-only
+crates/ryo/languages/markdown/tests/conformance.rs	languages	signature
 crates/ryo/languages/markdown/tests/fixtures/allocation/html-block.md	languages	path-only
 crates/ryo/languages/markdown/tests/fixtures/allocation/html-inline.md	languages	path-only
 crates/ryo/languages/markdown/tests/fixtures/allocation/language-contract.md	languages	path-only
@@ -6153,7 +6153,7 @@ crates/ryo/languages/markdown/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/markdown/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/markdown/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/markdown/tests/numbered.rs	languages	signature
-crates/ryo/languages/markdown/tests/routes.rs	languages	path-only
+crates/ryo/languages/markdown/tests/routes.rs	languages	signature
 crates/ryo/languages/python/.gitignore	languages	path-only
 crates/ryo/languages/python/Cargo.toml	languages	rewritten
 crates/ryo/languages/python/LICENSE	languages	path-only
@@ -8411,9 +8411,9 @@ crates/ryo/languages/python/src/domain/relations/collections/relations/syntax_er
 crates/ryo/languages/python/src/domain/relations/collections/relations/syntax_error/item.rs	languages	path-only
 crates/ryo/languages/python/src/domain/relations/collections/relations/syntax_tree.rs	languages	left-behind
 crates/ryo/languages/python/src/domain/relations/collections/relations/syntax_tree/item.rs	languages	left-behind
-crates/ryo/languages/python/src/domain/rendering.rs	languages	path-only
-crates/ryo/languages/python/src/domain/rendering/constants.rs	languages	path-only
-crates/ryo/languages/python/src/domain/rendering/service.rs	languages	path-only
+crates/ryo/languages/python/src/domain/rendering.rs	languages	rewritten
+crates/ryo/languages/python/src/domain/rendering/constants.rs	languages	signature
+crates/ryo/languages/python/src/domain/rendering/service.rs	languages	signature
 crates/ryo/languages/python/src/domain/scopes.rs	languages	left-behind
 crates/ryo/languages/python/src/domain/scopes/service.rs	languages	left-behind
 crates/ryo/languages/python/src/domain/scopes/types.rs	languages	left-behind
@@ -8483,7 +8483,7 @@ crates/ryo/languages/python/src/fixtures.rs	languages	signature
 crates/ryo/languages/python/src/fixtures/configuration.rs	languages	signature
 crates/ryo/languages/python/src/fixtures/configuration_test.rs	languages	path-only
 crates/ryo/languages/python/src/fixtures/contracts.rs	languages	signature
-crates/ryo/languages/python/src/fixtures/grown.rs	languages	path-only
+crates/ryo/languages/python/src/fixtures/grown.rs	languages	signature
 crates/ryo/languages/python/src/fixtures/invalid_project.rs	languages	path-only
 crates/ryo/languages/python/src/fixtures/kinds.rs	languages	path-only
 crates/ryo/languages/python/src/fixtures/projects.rs	languages	signature
@@ -8522,7 +8522,7 @@ crates/ryo/languages/python/src/inbound/contracts/project.rs	languages	rewritten
 crates/ryo/languages/python/src/inbound/contracts/project/contract.rs	languages	signature
 crates/ryo/languages/python/src/inbound/contracts/project/contract_test.rs	languages	path-only
 crates/ryo/languages/python/src/inbound/contracts/project/file_rows_test.rs	languages	signature
-crates/ryo/languages/python/src/inbound/contracts/project/fixtures.rs	languages	path-only
+crates/ryo/languages/python/src/inbound/contracts/project/fixtures.rs	languages	rewritten
 crates/ryo/languages/python/src/inbound/contracts/project/fixtures/independent_applicability.rs	languages	path-only
 crates/ryo/languages/python/src/inbound/contracts/project/fixtures/module_identity_only.rs	languages	path-only
 crates/ryo/languages/python/src/inbound/contracts/project/fixtures/namespace_partial.rs	languages	path-only
@@ -8656,7 +8656,7 @@ crates/ryo/languages/python/src/settings.rs	languages	signature
 crates/ryo/languages/python/src/settings/constants.rs	languages	path-only
 crates/ryo/languages/python/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/python/tastemaker.toml	languages	signature
-crates/ryo/languages/python/tests/conformance.rs	languages	path-only
+crates/ryo/languages/python/tests/conformance.rs	languages	signature
 crates/ryo/languages/python/tests/fixtures/allocation/annotated_metadata.py	languages	path-only
 crates/ryo/languages/python/tests/fixtures/allocation/bindings.py	languages	path-only
 crates/ryo/languages/python/tests/fixtures/allocation/crlf.py	languages	path-only
@@ -9612,7 +9612,7 @@ crates/ryo/languages/python/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/python/tests/frozen/metadata.tsv	languages	rewritten
 crates/ryo/languages/python/tests/frozen/rows.digests	languages	rewritten
 crates/ryo/languages/python/tests/numbered.rs	languages	signature
-crates/ryo/languages/python/tests/routes.rs	languages	path-only
+crates/ryo/languages/python/tests/routes.rs	languages	signature
 crates/ryo/languages/rust/Cargo.toml	languages	rewritten
 crates/ryo/languages/rust/LICENSE	languages	path-only
 crates/ryo/languages/rust/README.md	languages	path-only
@@ -10260,7 +10260,7 @@ crates/ryo/languages/rust/src/outbound/syntax/interface.rs	languages	path-only
 crates/ryo/languages/rust/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/rust/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/rust/tastemaker.toml	languages	signature
-crates/ryo/languages/rust/tests/conformance.rs	languages	path-only
+crates/ryo/languages/rust/tests/conformance.rs	languages	signature
 crates/ryo/languages/rust/tests/fixtures/allocation/crlf.rs	languages	path-only
 crates/ryo/languages/rust/tests/fixtures/allocation/point.rs	languages	path-only
 crates/ryo/languages/rust/tests/fixtures/corpus/NOTICE	languages	path-only
@@ -11250,7 +11250,7 @@ crates/ryo/languages/rust/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/rust/tests/frozen/metadata.tsv	languages	rewritten
 crates/ryo/languages/rust/tests/frozen/rows.digests	languages	rewritten
 crates/ryo/languages/rust/tests/numbered.rs	languages	signature
-crates/ryo/languages/rust/tests/routes.rs	languages	path-only
+crates/ryo/languages/rust/tests/routes.rs	languages	signature
 crates/ryo/languages/toml/Cargo.toml	languages	rewritten
 crates/ryo/languages/toml/LICENSE	languages	path-only
 crates/ryo/languages/toml/README.md	languages	path-only
@@ -11314,7 +11314,7 @@ crates/ryo/languages/toml/src/domain/walked_values.rs	languages	path-only
 crates/ryo/languages/toml/src/domain/walked_values/service.rs	languages	signature
 crates/ryo/languages/toml/src/fixtures.rs	languages	signature
 crates/ryo/languages/toml/src/fixtures/kinds.rs	languages	path-only
-crates/ryo/languages/toml/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/toml/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/toml/src/inbound.rs	languages	path-only
 crates/ryo/languages/toml/src/inbound/contracts.rs	languages	rewritten
 crates/ryo/languages/toml/src/inbound/contracts/parse.rs	languages	left-behind
@@ -11353,7 +11353,7 @@ crates/ryo/languages/toml/src/outbound/syntax/interface.rs	languages	signature
 crates/ryo/languages/toml/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/toml/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/toml/tastemaker.toml	languages	signature
-crates/ryo/languages/toml/tests/conformance.rs	languages	path-only
+crates/ryo/languages/toml/tests/conformance.rs	languages	signature
 crates/ryo/languages/toml/tests/fixtures/allocation/cargo-lock.toml	languages	path-only
 crates/ryo/languages/toml/tests/fixtures/allocation/cargo.toml	languages	path-only
 crates/ryo/languages/toml/tests/fixtures/allocation/empty.toml	languages	path-only
@@ -12851,7 +12851,7 @@ crates/ryo/languages/toml/tests/frozen/completeness.tsv	languages	path-only
 crates/ryo/languages/toml/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/toml/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/toml/tests/numbered.rs	languages	signature
-crates/ryo/languages/toml/tests/routes.rs	languages	path-only
+crates/ryo/languages/toml/tests/routes.rs	languages	signature
 crates/ryo/languages/typescript/Cargo.toml	languages	rewritten
 crates/ryo/languages/typescript/LICENSE	languages	path-only
 crates/ryo/languages/typescript/README.md	languages	path-only
@@ -13273,7 +13273,7 @@ crates/ryo/languages/typescript/src/fixtures.rs	languages	signature
 crates/ryo/languages/typescript/src/fixtures/invalid_manifest.rs	languages	path-only
 crates/ryo/languages/typescript/src/fixtures/kinds.rs	languages	path-only
 crates/ryo/languages/typescript/src/fixtures/projects.rs	languages	signature
-crates/ryo/languages/typescript/src/fixtures/relations.rs	languages	path-only
+crates/ryo/languages/typescript/src/fixtures/relations.rs	languages	signature
 crates/ryo/languages/typescript/src/fixtures/workspace.rs	languages	path-only
 crates/ryo/languages/typescript/src/fixtures/workspaces.rs	languages	path-only
 crates/ryo/languages/typescript/src/inbound.rs	languages	path-only
@@ -13378,7 +13378,7 @@ crates/ryo/languages/typescript/src/outbound/syntax/interface.rs	languages	signa
 crates/ryo/languages/typescript/src/outbound/syntax/types.rs	languages	path-only
 crates/ryo/languages/typescript/src/tastemaker.toml	languages	path-only
 crates/ryo/languages/typescript/tastemaker.toml	languages	signature
-crates/ryo/languages/typescript/tests/conformance.rs	languages	path-only
+crates/ryo/languages/typescript/tests/conformance.rs	languages	signature
 crates/ryo/languages/typescript/tests/fixtures/allocation/types.ts	languages	path-only
 crates/ryo/languages/typescript/tests/fixtures/corpus/NOTICE	languages	path-only
 crates/ryo/languages/typescript/tests/fixtures/corpus/README.md	languages	path-only
@@ -13517,7 +13517,7 @@ crates/ryo/languages/typescript/tests/frozen/completeness.tsv	languages	path-onl
 crates/ryo/languages/typescript/tests/frozen/metadata.tsv	languages	path-only
 crates/ryo/languages/typescript/tests/frozen/rows.digests	languages	path-only
 crates/ryo/languages/typescript/tests/numbered.rs	languages	signature
-crates/ryo/languages/typescript/tests/routes.rs	languages	path-only
+crates/ryo/languages/typescript/tests/routes.rs	languages	signature
 crates/ryo/release-plz.toml	workspace	rewritten
 crates/ryo/scripts/routes-rerecord.sh	edges/cli	rewritten
 crates/ryo/tastemaker.lock	workspace	rewritten

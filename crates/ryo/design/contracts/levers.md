@@ -22,7 +22,7 @@ Status: drafted, not reviewed.
 
 | In | Out |
 |---|---|
-| 45 future perf levers (L1 to L45), each with a verdict | An experiment convention for PATTERN.md (dropped by the owner: "feels like process we dont actually want or need when we're rapidly prototyping") |
+| 46 future perf levers (L1 to L46), each with a verdict | An experiment convention for PATTERN.md (dropped by the owner: "feels like process we dont actually want or need when we're rapidly prototyping") |
 | Proposed listing lines for each lever that crosses a contract | Editing sheets, listings or PATTERN.md (the proposals are for the sheets' author) |
 | Changes that are not levers, and why | Running any lever |
 
@@ -149,7 +149,7 @@ Feature: Verdict of a lever
 
 ## 8. Performance
 
-**45 levers: 37 ONE-CRATE, 2 SPLITS, 4 CROSSES-CONTRACT, 2 SPLIT FIRST.**
+**46 levers: 38 ONE-CRATE, 2 SPLITS, 4 CROSSES-CONTRACT, 2 SPLIT FIRST.**
 
 | Crossing lever | Why |
 |---|---|
@@ -211,6 +211,7 @@ room) are not crossing levers under the drafts: they cross only through calls al
 | L43 | decoding answers | 10.4 (2-3%) | lint's decode of `AnswerRows` (M44) | lint | none | ONE-CRATE |
 | L44 | the three-driver join loss, its CPU and peak half | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
 | L45 | `query run`, one large query | .16.12 (2.18 -> 2.66 CPU-s, 87 -> 115 MB) | unknown: in read, parse or evaluation of the function relation | candidates: execute, operators, languages/rust | unknown | SPLIT FIRST |
+| L46 | release any of the five between calls (six with the screens' requirement cache) | owner D4 part (3); mechanisms.md M19; perf rows 7 and 23 (peak memory), row 10 (hashing) | whether the lint session keeps answered pairs, populations, admissions, interned host tables, the selection memo and glob filters, and each `Programs`' `ScreenRequirements` between calls, and the per-file content key and record made under `off()` on the one path: decided by a measurement on Ryo's own cells after the move, not on Tastemaker's needs | lint | none | ONE-CRATE |
 
 ### 8.2 Per-lever notes
 

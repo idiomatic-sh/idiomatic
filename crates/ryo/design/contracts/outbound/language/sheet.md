@@ -266,7 +266,7 @@ after the adversarial review, 360 before;
 one item, trait member or variant each; 15 traits), against 280 public items on main and 392 at the tip (counted
 without members or variants, so the sides are not like for like). 210 lines are the contract, by tag 68 `[main]`, 66
 `[perf]`, 76 change tags; 119 are the author library listed by name
-and kept as it is (all `[main]`; 143 before the contract review, see 5f); 102 are re-exports for the nine languages (5c,
+and kept as it is (all `[main]`; 143 before the contract review, see 5f); 103 are re-exports for the nine languages (5c,
 decision 8). Nothing in it is agreed.
 
 **The claim it starts from.** The plan's first draft says "exists; two changes" (`WalkUseCase::walk` takes `FactDemand`
@@ -362,8 +362,8 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
 `text` on the run's layer do not resolve): 83 lines; then the ten tree words the nine write in their syntax adapters or
 receive from tree calls (`SyntaxAcceptance`, `DiagnosticCode`, `TokenText`, ..) and `LanguageName`, which `link!`
 expands to: 94 lines; then `FrozenDictionary` and `ColumnSet` (a file's words with no loaded programs and a whole
-demand, ledger L52), `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn` (the kit's checks, ledger L59) and `RenderReason`
-(an unprovable render's reason, ledger L81): 102 lines.
+demand, ledger L52), `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn` (the kit's checks, ledger L59) `RenderReason`
+(an unprovable render's reason, ledger L81) and `Presence` (`KindsPresent::presence_of`, ledger L11): 103 lines.
 The author functions `syntax_error_rows` (all nine call it) and `fixed` (python) were missing
 too and are in section 2.
 
@@ -986,8 +986,8 @@ Made (owner: make it now): **no longer arises**: the tree is `domain/tree`'s, so
 **8. The nine languages import this crate alone, through re-exports** (the languages sheet's decision 4 (a); the
 contract review B10 asks the languages sheet to fix its IMPORTS line or say so). Example: a filler names
 `languages::Annotates`, `Count`, `FileWords`, `NodeTableBuilder` today through the SDK. What we get: `IMPORTS: language`
-holds for the nine; api.txt section 4b re-exports the 102 names (the 78-relation family as one line; ADV: 41 added,
-then the tree words and `LanguageName`, then the eight of ledger L52, L59 and L81, 5c).
+holds for the nine; api.txt section 4b re-exports the 103 names (the 78-relation family as one line; ADV: 41 added,
+then the tree words and `LanguageName`, then the nine of ledger L52, L59, L81 and L11, 5c).
 **My pick:** yes, as drafted.
    Accepted (owner: accept all picks for now): the nine languages import this crate alone, through its re-exports.
 

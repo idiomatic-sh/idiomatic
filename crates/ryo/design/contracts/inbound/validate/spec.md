@@ -20,11 +20,11 @@ own: it composes RyoQL's check and the plan's judgement, so it can never disagre
 
 | In | Out |
 |---|---|
-| one call per query: check, ask the kinds, judge, map the answer | reading and checking RyoQL text (domain/ryoql) |
+| one call per query: ask the kinds, check, judge, map the answer | reading and checking RyoQL text (domain/ryoql) |
 | mapping each refusal to its own `ValidateError` variant | lowering and judging the plan, the step count (domain/plan) |
 | locating an unknown kind where the query writes it (through ryoql's `locate`) | knowing any language; the kinds come from the language port (outbound/language) |
 | the `ValidateReport` type | printing the verdict (edges/sdk, edges/cli) |
-| its measuring points | wording a lint rule the executor refused (the SDK edge asks validate; inbound/lint never imports it) |
+| its measuring points | wording a lint rule lowering refused (lint's `RefusalPort`, which the SDK edge implements over validate; inbound/lint never imports validate) |
 
 ## 3. Definitions
 
@@ -36,7 +36,7 @@ own: it composes RyoQL's check and the plan's judgement, so it can never disagre
 | kind vocabulary | the node kinds the linked languages declare (`KindVocabularies`), asked from the language port once per call. |
 | `Attribution` | ryoql's place of a refusal: `Located(QueryOrigin)` or `Unlocated`. |
 | step count | `StepCount`, the number of steps of the plan that actually runs (`ryo_operators::StepCount(pub u64)`). |
-| oracle | the 31 recorded answers of build 139's `query::validate` (29 refusals, 2 accepted reports), the gate for this crate. |
+| oracle | the 31 recorded answers of build 139's `query::validate` (29 refusals, 2 accepted reports): 30 rows of one test and the one refusal of a second, the gate for this crate. |
 | the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | form C | PATTERN.md section 7: a collaborator crossed once per query is held as `Arc<dyn ..Port>`, with no type parameter. |
@@ -45,7 +45,7 @@ own: it composes RyoQL's check and the plan's judgement, so it can never disagre
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| relations, operators, ryoql, plan, language, measure | thiserror | edges/sdk (`query::validate`, the refused-rule wording), edges/cli (`query validate`) | request |
+| relations, operators, ryoql, plan, language, measure | thiserror | edges/sdk (`query::validate`; lint's `RefusalPort` for a rule lowering refused), edges/cli (`query validate`; lint's `RefusalPort` in `query run`) | request |
 
 ## 5. Contract
 
@@ -73,8 +73,9 @@ pub trait CheckPort: Send + Sync {
     /// Parses and checks the query; returns the checked query (what it reads and uses) or the check's
     /// refusal. Called once per query.
     fn check(&self, request: ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>;
-    /// Finds where the query compares `word` with `kind`: `Located` when in exactly one place in a module,
-    /// `Unlocated` otherwise. Called at most once per query, only for an unknown kind.
+    /// Finds where the linked query compares `word` with `kind`: `Located` (the comparison's step origin, its span
+    /// the comparison) when it does so exactly once, in a module or in the root, `Unlocated` when nowhere or more
+    /// than once. Called at most once per query, only for an unknown kind.
     fn locate(&self, checked: &ryo_ryoql::CheckedQuery, word: ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution;
 }
 /// What validate needs from the plan: lowering, the kind check and the step count. Declared here, its one
@@ -117,7 +118,7 @@ pub fn plan<L: ryo_plan::Lower + 'static>(lower: L) -> impl JudgePort;
 ### 5.4 Key types
 
 ```rust
-/// One query to validate, as the caller writes it.
+/// One query to validate, as the caller writes it. Derives `Clone`, `Debug`, `PartialEq`, `Eq`, as build 139.
 pub struct ValidateRequest {
     /// The bound observations the query reads; empty when it reads none.
     pub observations: Vec<ryo_ryoql::BoundObservationInput>,
@@ -126,31 +127,34 @@ pub struct ValidateRequest {
     /// The host's relations the query may read.
     pub hosted: Vec<ryo_relations::HostedRelation>,
 }
-/// What a valid query uses, for the caller to show.
+/// What a valid query uses, for the caller to show. Derives `Clone`, `Debug`, `PartialEq`, `Eq` (the oracle prints it).
 pub struct ValidateReport {
     /// The relations the query reads, each once, in first use order.
     pub relations: Vec<ryo_relations::RelationName>,
-    /// The operators the query writes, each once, in first use order.
+    /// The operators the query writes, each once, in first use order; each is its variant, its written word
+    /// through `OperatorCatalog::word`.
     pub operators: Vec<ryo_operators::OperatorName>,
     /// The step count of the plan that runs (`JudgedQuery.steps`).
     pub steps: ryo_operators::StepCount,
 }
-/// Why a query is not valid; each refusal has its own variant. Implements `Error`, `Debug` and `Display`.
+/// Why a query is not valid; each refusal has its own variant. Derives `Clone`, `Debug`, `PartialEq`, `Eq`;
+/// `Display` and `Error` through thiserror, as build 139.
 pub enum ValidateError {
     /// The text or its types are wrong: a check refusal, or the plan's typed checks (`PlanError::Refused`).
+    /// Display: the `RefusedQuery`'s (`#[error("{error}")]`).
     Refused {
         /// The refusal with its kind, message, span and origin.
         error: ryo_ryoql::RefusedQuery,
     },
-    /// The text is valid but the plan cannot run it (`PlanError::Unplanned`, `MissingEmit`); its span is the
-    /// whole root text.
+    /// The text is valid but the plan cannot run it (`PlanError::Unplanned`, `MissingEmit`, and `UnplannedPack`,
+    /// which `judge` never answers); its span is the whole root text. Display: the `RefusedQuery`'s.
     Uncompilable {
         /// The refusal, made by RyoQL's `From<CheckError>` over the whole root text.
         error: ryo_ryoql::RefusedQuery,
     },
-    /// The query compares a kind no linked language has.
+    /// The query compares a kind no linked language has. Display: the reason (`#[error("{reason}")]`).
     UnknownKind {
-        /// The plan's message for the unknown kind.
+        /// The plan's message for the unknown kind: `PlanError::UnknownKind`'s Display.
         reason: ryo_ryoql::RefusalMessage,
         /// Where the word is compared: `Located` or `Unlocated`.
         origin: ryo_ryoql::Attribution,
@@ -179,9 +183,10 @@ pub enum ValidatePoint {
 | REQ-VALIDATE-1 | The crate MUST offer one entry, `ValidateUseCase::validate`, and MUST keep no state between calls. | listing check (api.txt); test `each_collaborator_is_crossed_once_per_request` |
 | REQ-VALIDATE-2 | The crate MUST take its verdict only from the check port and the judge port, holding no validity rule of its own. | tests `check_ryoql_adapter_passes_the_contract`, `judge_plan_adapter_passes_the_contract` |
 | REQ-VALIDATE-3 | `ValidateReport.steps` MUST be `JudgedQuery.steps`, the count of the plan that runs. | test `succeeds` |
-| REQ-VALIDATE-4 | An unknown kind MUST be refused with `Located` when the word is compared in exactly one place in a module, and `Unlocated` when it is written nowhere, more than once, or in the root. | test `refuses` |
-| REQ-VALIDATE-5 | Each refusal MUST have its own variant: a check or typed-check refusal is `Refused`, `PlanError::Unplanned` and `MissingEmit` are `Uncompilable` with the span 0..whole root text, a missing kind is `UnknownKind`. | tests `refuses`, `fails` |
-| REQ-VALIDATE-6 | The crate MUST ask the language port for its kinds once per call; with no language linked, `judge` MUST be given the empty vocabularies and the kinds are not checked. | tests `no_language_linked_asks_no_kind`, `each_collaborator_is_crossed_once_per_request` |
+| REQ-VALIDATE-4 | An unknown kind MUST be refused with `Located` (the comparison's step origin, its span the comparison) when the linked program compares the word exactly once and that step has an origin, root included, and `Unlocated` when it compares it nowhere or more than once (location.rs:41-46). | tests `refuses`, `check_ryoql_adapter_passes_the_contract` |
+| REQ-VALIDATE-5 | Each refusal MUST have its own variant: a check or typed-check refusal is `Refused`, `PlanError::Unplanned`, `MissingEmit` and `UnplannedPack` are `Uncompilable` with the span 0..whole root text, a missing kind is `UnknownKind`. | tests `refuses`, `fails` |
+| REQ-VALIDATE-6 | The crate MUST ask the language port for its kinds once per call, before the checks, as build 139 (use_case.rs:51); with no language linked, `judge` MUST be given the empty vocabularies and the kinds are not checked. | tests `no_language_linked_asks_no_kind`, `each_collaborator_is_crossed_once_per_request` |
+| REQ-VALIDATE-7 | When a query has more than one fault, the answer MUST be build 139's: a check refusal first, then `judge`'s first of `PlanError::Refused`, then `Unplanned`/`MissingEmit`, then `UnknownKind` (typecheck use_case.rs:120-152; domain/plan REQ-PLAN-8). A request with observations MUST reach `judge` with the linked vocabularies; `judge` runs no kind check for it and answers its own step count (use_case.rs:141-160). | tests `succeeds`, `judge_plan_adapter_passes_the_contract`, `judge_fake_passes_the_contract` |
 
 ## 7. Behaviour
 
@@ -218,10 +223,10 @@ Feature: validate one query
 
     Examples:
       | where                            | origin   |
-      | in exactly one place in a module | Located  |
+      | in exactly one place in a module | Located   |
+      | in exactly one place in the root | Located   |
       | nowhere                          | Unlocated |
       | more than once                   | Unlocated |
-      | in the root                      | Unlocated |
 
   Scenario: no language linked
     Given a language port with empty kind vocabularies
@@ -229,13 +234,25 @@ Feature: validate one query
     Then the judge is given the empty vocabularies
     And the query is valid
 
+  Scenario: a query with more than one fault
+    Given a query with a typed fault and an unknown kind word
+    When validate is called
+    Then the answer is ValidateError::Refused, as build 139 orders the refusals
+
+  Scenario: a query with observations and a linked language
+    Given a request with observations and a language port with kinds
+    When validate is called
+    Then the judge is given the checked query and the linked vocabularies
+    And the report's steps are the judge's
+
   Scenario: each collaborator once per request
     When validate is called once
-    Then check, kind_vocabularies and judge are each called exactly once
+    Then kind_vocabularies and check are each called exactly once, kind_vocabularies first
+    And judge is called at most once, only when the check passes
     And locate is called at most once
 
   Scenario: the oracle at the gate
-    Given build 139's 31 recorded answers
+    Given build 139's 31 recorded answers (30 rows of one test, one of a second)
     When the oracle test runs against the new tree
     Then every answer is equal in kind, message, span and origin, row for row
 ```
@@ -290,15 +307,16 @@ is crossed once per query, so there is no per-step landing-gate line.
 |---|---|---|---|---|
 | 1 | Does validate keep the language port for its one call? | Keep it: `ValidatePorts.language: Arc<dyn LanguagePort>`, asked `kind_vocabularies()` once per call. | Settled | Contracts are not dropped for having one caller; main's shape and tested paths stay. |
 | 2 | What does `Uncompilable` mean, when build 139 never builds it? | Built again from `PlanError::Unplanned` and `MissingEmit`, with the whole root text as its span, plus a new oracle case. | Accepted | A designed variant with no producer is hollow; this restores main's meaning. |
-| 3 | Where is a refused lint rule worded? | At the SDK edge, which asks validate; inbound/lint returns `Unrunnable { id, reason }` and never imports validate. The command line does the same for `query run`. | Settled | An inbound crate may not import another; calling ryoql and plan in lint would be a second validate. |
-| 4 | The report's operator words for a written join | Operators keeps `OperatorName::Join` as a written name with no kernel, so the report keeps its bytes. | Settled | `ValidateReport.operators` lists what the query writes. |
-| 5 | The SDK's second family of validate types | The SDK re-exports this crate's `ValidateRequest`, `ValidateReport`, `ValidateError` and operators' `StepCount`; its 318 lines of mapping go. Callers matching `ValidateError::Catalog` and `UnknownRelation` match `Refused { error }` by `RefusedKind`. | Accepted | One definition per concept. |
+| 3 | Where is a refused lint rule worded? | Through lint's `RefusalPort`, which lint asks during the run only for a rule lowering refused; the SDK edge implements it over validate, and the command line over its own composition for `query run`. A lint load only lowers each rule and runs no typed check; `ryo query validate` always runs the full check (owner D3). | Settled | An inbound crate may not import another; calling ryoql and plan in lint would be a second validate. |
+| 4 | The report's operator words for a written join | Operators keeps `OperatorName::Join` as a written name with no kernel. The report keeps the written operator words, through `OperatorCatalog::word`, not the bytes: `OperatorName` is a fieldless enum, so the report prints `Select` where build 139 printed `OperatorName("select")`, and the oracle's 2 accepted rows are translated, proved equal by word. | Settled | `ValidateReport.operators` lists what the query writes (validate_contract.rs:101, :137-138). |
+| 5 | The SDK's second family of validate types | The SDK re-exports this crate's `ValidateRequest`, `ValidateReport`, `ValidateError` and operators' `StepCount`; its 318 lines of mapping go. Callers matching `UnknownRelation` match `Refused { error }` by `RefusedKind`; their `ValidateError::Catalog` arms go, as no catalog refusal has a producer (ryoql removed `CheckError::Catalog`). | Accepted | One definition per concept. |
 | 6 | Byte identity of `ryo::query::validate` under decision 5 | Semantic identity row for row: the oracle's generator translates each old row to its new form and proves kind, message, span and origin equal. | Accepted | Byte identity and one definition per concept cannot both hold for the 29 refusal rows. |
+| 7 | A request with observations | validate hands it to `judge` as any request, with the linked vocabularies; `judge` runs no kind check for it and answers its own step count (domain/plan REQ-PLAN-8 and its section 10 row 11). | Made | a reading of the code: build 139 skips the kind check for it (typecheck use_case.rs:141-160); the count follows ryoql decision 1 (Settled). |
+| 8 | `PlanError::UnplannedPack` in validate's match | Mapped as `Unplanned`, to `Uncompilable` over the whole root text; `judge` never answers it (plan makes it only for a pack's observing rule in `lower`). | Made | structure: the match over `PlanError` is exhaustive. |
+| 9 | When the kinds are asked | First, on every call, before the checks, as build 139 (`kind_vocabularies()` is the argument of `typecheck_kinds`, use_case.rs:51). | Made | a reading of the code: the same answers and crossings. |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
 | The cost of one validate call, and of rebuilding the composition on every SDK call | edges/sdk | not measured; an edge can build one `ValidateUseCaseImpl` and reuse it, the SDK's call |
-| `QueryView(&word.0)` from plan's `KindWord(pub Box<str>)` | this crate | checked on the listings, not in code |
-| What this crate needs from ryoql's listing: `RyoQlQuery::root(&self) -> QueryView<'_>` (the borrow of the root text; `RyoQlQuery` has `TryFrom<QueryText>`, no `as_ref`), `QuerySpan { start, end }` with `ByteOffset`, `Check: Send + Sync`, and `RefusalMessage` as the type of `CheckError::Invalid.message` and `UnknownKind.reason` | domain/ryoql | listed there; validate builds `Uncompilable`'s whole-text span from them |

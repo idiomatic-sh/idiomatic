@@ -229,6 +229,13 @@ fn kept_check_error(error: &CheckError) -> String {
     format!("{kept:?} {message:?}")
 }
 
+/// `check` and `check_parsed` answer equal `CheckedQuery`s for one bundle, and a request is compared and printed
+/// (decision row 13; mirrors `#[derive(Clone, Debug, PartialEq)]` above `pub struct QueryRequest {`
+/// @2a207464c:crates/ryo/crates/values/src/domain/query_requests/types.rs).
+fn same_answer(request: &ryo_ryoql::QueryRequest, first: &ryo_ryoql::CheckedQuery, second: &ryo_ryoql::CheckedQuery) -> String {
+    format!("{request:?} {} {first:?}", first == second && request.clone() == *request)
+}
+
 /// Programs keeps a load's refusal and prints it again (ledger L27, consumed; mirrors
 /// `.map_err(|e| format!("module {name}: {e}"))` @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:93):
 /// `UnreadFragment` is `Clone` and `Debug` beside its `Display`.
@@ -256,6 +263,7 @@ fn probes_type_check() {
     let _ = placed;
     let _ = printed;
     let _ = kept_check_error;
+    let _ = same_answer;
     let _ = kept_refusal;
     let _ = relations_constants;
     let _ = |v: &ArgumentValue| matches!(v, ArgumentValue::Step(_));

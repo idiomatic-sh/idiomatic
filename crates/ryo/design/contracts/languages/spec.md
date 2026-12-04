@@ -13,11 +13,9 @@
 `idiomatic-sh-ryo-<lang>`, library `ryo_<lang>`). Each owns the facts of its one language: how its files are recognised,
 parsed by its parser library, walked into the tree, filled into the catalog's relations, and how its manifests are read.
 Each implements outbound/language's two use cases, `WalkUseCase` and `ProjectUseCase`, once and privately; an edge
-   reaches
-a language only through `linked(I)`. They are separate crates so that each language is one thing with its own parser
-dependencies, and so that a language change (a fill, a walker, a rule pack in its benchmark folder) lands inside one
-   crate
-alone. A language depends on `ryo_language` alone and never names the SDK, the linter or the query engine.
+reaches a language only through `linked(I)`. They are separate crates so that each language is one thing with its own
+parser dependencies, and so that a language change (a fill, a walker, a rule pack in its benchmark folder) lands inside
+one crate alone. A language depends on `ryo_language` alone and never names the SDK, the linter or the query engine.
 
 ## 2. Scope
 
@@ -27,9 +25,9 @@ alone. A language depends on `ryo_language` alone and never names the SDK, the l
 | writing the tree through `ryo_tree::TreeWrite` and the store's inherent writer calls | the tree, `FileTree`, `KindSet`, the tree calls (domain/tree) |
 | filling the catalog's relations through `Fillers` and `FillItem` | the catalog's shared relations (domain/relations) |
 | reading manifests (python, typescript, rust, go) through `ProjectUseCase` | scheduling files and running rules (application/execute, inbound/lint) |
-| the two relations one language alone fills: python's `indent-region`, rust's `mention` (named relations) | the run's dictionary (domain/symbols) |
+| the two relations one language alone fills: python's `indent-region`, rust's `mention`, each a named relation of its language (owner D2) | the run's dictionary (domain/symbols) |
 | composing its own parser, manifest readers, notes codec, module context (python) and job scheduler (rust) inside `linked` | building a measuring adapter or naming a real tool (edges, outbound/profile) |
-| test support behind `fixtures`: `fixtures::walk`, `fixtures::expected`, the project fixtures, the case harness `cases` | collecting the nine into the list the lint crate takes (the edges) |
+| test support behind `fixtures`: `fixtures::walk`, `fixtures::expected`, the project fixtures, python's walk fixtures; the case harness `cases` (unit tests only) | collecting the nine into the list the lint crate takes (the edges) |
 | restoring the allocation test and the provider bench in all nine | the linter benchmarks' harness code (benchmarks) |
 
 ## 3. Definitions
@@ -44,9 +42,9 @@ alone. A language depends on `ryo_language` alone and never names the SDK, the l
 | fill | one `Fillers::<relation>` call that writes a relation's columns for one file. |
 | named relation | a relation one language alone declares (`WalkUseCase::named_declarations`) and fills (`Fillers::named`). |
 | frozen routes | each language's `tests/routes` tables: row counts and digests of every relation it fills, recorded at build 139. |
-| conformance | each language's catalog rows compared with its hand-written `expected.rs` fixtures (python 53, typescript 35, rust 26, go 23, html 12, markdown 12, json 11, toml 11, css 10). |
+| conformance | each language's catalog rows compared with its hand-written `expected.rs` fixtures (python 52, typescript 35, rust 25, go 23, html 12, markdown 12, json 11, toml 11, css 10; python's `indent-region` and rust's `mention` fixtures leave conformance for their service tests). |
 | husk | a file holding only a comment; 96 of them (43 tests) are not carried. |
-| the kit | the injected measuring adapter `I: ryo_language::Instruments` (the re-export of `ryo_measure::Instruments`); `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: ryo_language::Instruments` (the re-export of `ryo_measure::Instruments`, whose trait carries `Clone + Send + Sync + 'static`); `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | B133 | commit f0219b3b3, cited for tests and benches that existed only there. |
 
@@ -86,6 +84,8 @@ impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase for Pr
 /// parser, manifest readers and notes codec inside, and hands the measuring kit on. Takes the kit (InstrumentsOff in
 /// default builds); returns the connection the lint crate's language list holds, or `FixedNamesError` when the
 /// language's fixed names repeat or one is empty (outbound/language decision 13). Called once per run, at start-up.
+/// The kit's trait is `'static` (domain/measure), so the walk holding a clone goes into the connection with no bound
+/// written here.
 pub fn linked<I: ryo_language::Instruments>(instruments: I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>;
 
 /// Python only: links Python parsing the version a caller picks (a benchmark sets its target version this way).
@@ -115,6 +115,30 @@ pub fn pep621<I: ryo_language::Instruments>(instruments: I)
 /// Rust, behind `fixtures`, in `fixtures::contracts`: the project reader on its own, for the project contract cases.
 pub fn project<I: ryo_language::Instruments>(instruments: I)
     -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
+
+/// TypeScript, behind `fixtures`, in `fixtures::contracts`: the walk with one embedded adapter (`vue`, and `svelte` of
+/// the same shape), for the restored `embedded` workload of the provider bench.
+pub fn vue<I: ryo_language::Instruments>(instruments: I)
+    -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
+
+/// TypeScript, behind `fixtures`, in `fixtures::contracts`: the project reader with one manifest adapter (`npm`, and
+/// `bun`, `pnpm`, `tsconfig` of the same shape), for the restored `manifest_reading` workload and the project cases.
+pub fn npm<I: ryo_language::Instruments>(instruments: I)
+    -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
+
+/// Python, behind `fixtures`, in `fixtures::configuration`: the language a text fixture configures, the default
+/// settings when it declares no target version; called by `tests/conformance.rs` from outside the crate.
+pub fn select(text: ryo_language::contract::FixtureText<'_>)
+    -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>;
+
+/// Python, behind `fixtures`, in `fixtures::grown`: a generated source of one shape and about `elements` elements, for
+/// the fillers bench (with `GrownShape`, `SHAPES` and `GrownSource`, api.txt).
+pub fn grown_source(shape: GrownShape, elements: ryo_language::Count) -> GrownSource;
+
+/// Python, behind `fixtures`, in `fixtures::walking`: the language's fixed names reserved in a fresh word layer, for the
+/// fillers bench (with `walked`, `declared_keys`, `WalkWords` and `DeclaredKey`, api.txt).
+pub fn walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(walk: &W)
+    -> Result<WalkWords, ryo_language::FixedNamesError>;
 ```
 
 ### 5.4 Key types
@@ -148,26 +172,30 @@ pub enum PythonTargetVersion {
     Latest,
 }
 
-/// The parser's settings (in settings::parser_settings::value): the target version, held privately.
+/// The parser's settings (in settings::parser_settings::value): the target version, held privately; copied into the
+/// walk and the parser port, and `Default` is the `Latest` version `linked` uses.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct PythonParserSettings { /* private field */ }
 
 impl PythonParserSettings {
     /// Builds the settings for one target version. Takes the version; returns the settings.
-    pub fn new(version: PythonTargetVersion) -> Self;
+    pub const fn new(version: PythonTargetVersion) -> Self;
 }
 
-// 53 public lines in all: python 19, rust 6, the other seven 4 each; every other item is private (api.txt)
+// 73 public lines in all: python 32, typescript 11, rust 6, the other six 4 each; every other item is private (api.txt)
 ```
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-LANGUAGES-1 | A language MUST be reached only through `linked(I)` (python also `linked_with_settings(PythonParserSettings, I)`); `walk()` MUST NOT be on the product surface. | listing check (api.txt); `git grep 'pub fn walk(_with_settings)?\('` prints nothing; Tastemaker `idiomatic.ryo/language (one way in)` |
+| REQ-LANGUAGES-1 | A language MUST be reached only through `linked(I)` (python also `linked_with_settings(PythonParserSettings, I)`); `walk()` MUST NOT be on the product surface. | listing check (api.txt, `cargo public-api`); Tastemaker `idiomatic.ryo/language (one way in)` |
 | REQ-LANGUAGES-2 | Each language MUST implement the walk and the project reader once, as outbound/language's `WalkUseCase` and `ProjectUseCase`; `ParseContract` MUST NOT exist. | tests `walk_contract_cases`, `project_contract_cases`; conformance and frozen routes |
 | REQ-LANGUAGES-3 | A language MUST import `ryo_language` alone among Ryo crates and MUST NOT name the SDK, the linter or the query engine. | `cargo tree` prints `idiomatic-sh-ryo-<lang>` and `idiomatic-sh-ryo-language` only; Tastemaker `language-dependencies` |
-| REQ-LANGUAGES-4 | Rows and the tree MUST be written through generic and concrete calls: no `&mut dyn Rows` in a fill path (the 45 hand-written lines become generic), one `dyn` call per file and one per column. | test `a_fill_crosses_once_per_column_and_never_per_row`, `a_second_files_fill_allocates_no_column`, `allocation (allocations_of_linked)` |
-| REQ-LANGUAGES-5 | What each language fills MUST NOT change: the same facts and rows as build 139; `indent-region` and `mention` are filled by python and rust as named relations with the same rows. | conformance, frozen routes, the `indent_region` and `mention` service tests; gate findings and parity |
+| REQ-LANGUAGES-4 | Rows and the tree MUST be written through generic and concrete calls: no `&mut dyn Rows` in a fill path (the 45 hand-written lines become generic), one `dyn` call per file and one per column; a walk MUST allocate no more than its parser library alone on the same sample. | test `a_fill_crosses_once_per_column_and_never_per_row`, `a_second_files_fill_allocates_no_column`, `allocation (allocations_of_linked)` (each sample's walk against the parser alone, through `dhat`) |
+| REQ-LANGUAGES-5 | What each language fills MUST NOT change: the same facts and rows as build 139; `indent-region` and `mention` are filled by python and rust as named relations of their language with the same rows (owner D2: "2. no fix it right now"). | conformance, frozen routes, the `indent_region` and `mention` service tests; gate findings and parity, the Ruff suppression cell on dagster (gate-outcome.md) |
+| REQ-LANGUAGES-6 | A render MUST answer one outcome per request of the batch, keep build 139's text and keep its unprovable reason by number (`RenderReason(UnknownReason.0)`). | python's walk `succeeds` cases; findings and parity (Ruff rules over `render-syntax`) |
+| REQ-LANGUAGES-7 | The moved code MUST compile under build 139's lint tables with no `#[allow]` or `#[expect]`. | brief.md B1 and the clippy check of BUILD.md section 7; sheet.md 5x lists the 141 sites |
 
 ## 7. Behaviour
 
@@ -220,6 +248,20 @@ Feature: test support
     When a test calls ryo_css::fixtures::walk(InstrumentsOff::new())
     Then it gets the css walk with its type fixed at build time
 
+  Scenario: the walk allocates as the parser does
+    Given the allocation test with dhat as the global allocator
+    When it calls ryo_language::contract::allocations_of_linked on the linked language
+    Then each sample's walk allocates no more blocks than the parser library alone on the same bytes
+
+Feature: render
+
+  Scenario: python renders a batch
+    Given render requests for three nodes, one of a form the tree does not prove
+    When the engine asks render with the file's own words
+    Then the answer has three outcomes in request order
+    And a rendered text is a TextId in those words
+    And the unprovable one is Unsupported(RenderReason(24))
+
   Scenario: a python fixture declares no target version
     Given a text fixture with no target version
     When configuration::select reads it
@@ -267,16 +309,16 @@ no worse than build 139's at N and 4N.
 |---|---|---|
 | `ryo_<lang>::linked` (all nine) | `I: ryo_language::Instruments`, passed to `link!`; inside, the language builds its `SyntaxPort` (held in `WalkPorts`, one `dyn` call per file) | edges/sdk, edges/cli, the lint images, the linter benchmarks, Tastemaker |
 | `ryo_python::linked_with_settings` | `PythonParserSettings`, `I: ryo_language::Instruments` | the Ruff benchmark |
-| python, inside `linked` | `ProjectContract::new(adapters, notes, module_context, instruments)`: manifest readers, notes codec, module context | itself |
+| python, inside `linked` | `ProjectContract::new(adapters, notes, module_context, instruments)`: manifest readers, notes codec, module context; the walk's `Fillers::notes` makes its postcard notes adapter, a unit value, per call, as build 139 (fillers.rs:282) | itself |
 | rust, inside `linked` | `ProjectContract::new(.., scheduler: Arc<dyn JobSchedulingPort>, instruments)`: its job scheduler on the caller's pool | itself |
-| `fixtures::walk`, python `walk_with_settings` and `contracts::*`, rust `contracts::project` | `I: ryo_language::Instruments` | tests and provider benches |
+| `fixtures::walk`, python `walk_with_settings` and `contracts::*`, rust `contracts::project`, typescript `contracts::*` | `I: ryo_language::Instruments` | tests and provider benches |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
 | the SDK, the linter, the query engine, any Ryo crate but `ryo_language` | not used |
 | a store, dictionary or tree other than the ones `ryo_language` lends per file | through the walk request |
 | a clock, allocator counter, tracing span or measuring adapter | `I` through `linked` |
-| a global or static | not used |
+| a global or static, but python's | python keeps build 139's two process-wide name tables of `annotation_evaluation` and two of `standard_library` (`OnceLock`, built once from the language's own constant lists) and the per-thread scratch of `annotation_evaluation` (`thread_local!`, its buffers kept between files), decision 7 |
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
@@ -292,6 +334,7 @@ no worse than build 139's at N and 4N.
 | Measuring point | Where | Rows in / out |
 |---|---|---|
 | `language.walk.syntax` (`LanguagePoint::WalkSyntax`) | all nine, around the parse and tree write in the walk | out: elements written (python, typescript) |
+| `language.walk.finished` (`WalkFinished`) | all nine, around `FileTreeWriter::finished` | no |
 | `language.walk.model` (`WalkModel`) | python, around string annotations read as type expressions | in: strings examined |
 | `language.walk.recognize` (`WalkRecognize`) | typescript, around the embedded script search | no |
 | `language.walk.tree` (`WalkTree`) | rust (tape replayed into the tree), go (field roles classified) | out: elements written / classified |
@@ -304,8 +347,7 @@ point is placed once by `ryo_language` for all nine.
 
 Places with deliberately no point: each tree element written inside the syntax adapter (per element); one
 `Fillers::<relation>` row (per row); recognising a path (per element); python, one file's note decoded (per element);
-   rust,
-one project job (per element). These are measured out of process by crate.
+rust, one project job (per element). These are measured out of process by crate.
 
 ## 10. Decisions
 
@@ -316,6 +358,12 @@ one project job (per element). These are measured out of process by crate.
 | 3 | Restore the allocation test and the per-language provider bench in all nine? | Yes, re-pointed at the walk as go's is, plus python's `fillers`/`manifest_reading` and typescript's `embedded`/`manifest_reading` workloads | Accepted | they held the contract, not the old reader; the language spec requires the allocation test |
 | 4 | One dependency: how does a language reach the words it writes? | `ryo_language` re-exports them, so the nine import it alone | Accepted | five fewer edges to hold; the outbound/language listing has the re-export section (its 4b, decision 8) |
 | 5 | Delete the 96 comment-only files during the move? | Yes: listed `left-behind` in moves.tsv with the reason | Accepted | they hold no code, two are misnamed as the home of measured gains; no hollow artifacts |
+| 6 | Where `indent-region` and `mention` live | python declares `indent-region` and rust `mention` as named relations of the language (`named_declarations`, `Fillers::named`), read on build 139's named path; the catalog does not have them, and the other seven drop their absence arms | Accepted | owner (D2): "2. no fix it right now"; the leak rule (sheet 5L): "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; the cost is held by the Ruff suppression cell on dagster (`noqa-ranges`, perf row 56) and the Tastemaker rules that read `mention` (gate-outcome.md) |
+| 7 | Python's process-wide tables and per-thread scratch | kept as build 139: `annotation_evaluation`'s two `OnceLock` name tables and `thread_local!` scratch, `standard_library`'s `COMMON` and `RELEASE` tables | Made | the code's way: built once from the language's constants, the scratch keeps a file after the first from allocating; moving them is a mechanism change no decision makes |
+| 8 | The moved code's 141 lint silencers and the crate-level `dead_code` expectations | each fixed in the code by the per-lint rule of brief R3 (sheet 5x lists every site); fixture-only items `#[cfg(test)]`; `lib_test.rs` reaches the public items no unit test calls | Made | structure: the same answers and the same algorithms; every denied lint of BUILD.md section 7 is met in the code; the split hot functions are held by the G1 line of each crate |
+| 9 | How python renders through the batch contract | one outcome per request, in order; the context text read once per request into python's own `RenderRole`; a rendered text interned into the lent words (`Rendered(TextId)`); `Unsupported(RenderReason(UNRENDERED.0))` | Made | structure over outbound/language decision 15 and ledger L81: the same text and the same reason (24) build 139 prints |
+| 10 | Test support reached from outside the crate | public behind `fixtures`: python's `configuration::select`, `grown::{GrownShape, SHAPES, grown_source, GrownSource}`, `walking::{declared_keys, DeclaredKey, walk_words, WalkWords, walked}`; typescript's `fixtures::contracts::{vue, svelte, bun, npm, pnpm, tsconfig}` restored from main | Made | an integration test or bench is another crate and reaches only public items (python tests/conformance.rs:9, fillers bench.rs:16-17; typescript's main benches) |
+| 11 | The allocation row's baseline | each language's test compares the walk's blocks per sample (`allocations_of_linked`) with its parser library alone on the same bytes, through `dhat` | Made | main's row held "reading a file allocates no more than the parser library does on its own" (go tests/allocation.rs:1); the kit answers the walk's count and the language owns its parser (ledger L59) |
 
 ## 11. Open items and not checked
 
@@ -326,4 +374,5 @@ one project job (per element). These are measured out of process by crate.
 | whether the kit carries the language's name into a point, so `language.walk.syntax` splits by language | domain/measure | without it the split is by crate, out of process |
 | python's `language.walk.syntax` holds the nested `language.consume`; self time by subtraction | the build | not tried |
 | the six languages without a gate image | the build | measured only through their provider bench; no instruction count taken |
-| `tm check` and a compile of the draft lines | the build | not run at drafting |
+| `tm check` on the nine | the build | not run at drafting; the listing and the probes of `fit.rs` compile against the stubs |
+| the hot functions split for `too_many_lines` (python's field and schedule walkers, the schema tables; typescript's `held`, `project`; rust's `kind_of`) | the build | the G1 line of each crate holds the cost; not measured at drafting |

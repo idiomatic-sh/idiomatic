@@ -58,7 +58,7 @@ languages, the engine and the conformance kit must read one contract and one lin
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 and dhat =0.3.3 (`fixtures` only) | the nine languages (through 102 re-exports; they import this crate alone); application/execute (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`); application/screen, outbound/corpus (the walk's answers and the project's words); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
+| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 and dhat =0.3.3 (`fixtures` only) | the nine languages (through 103 re-exports; they import this crate alone); application/execute (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`); application/screen, outbound/corpus (the walk's answers and the project's words); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
 
 No `store` import: the tree is a domain crate (decision 2), so this crate has no outbound-to-outbound edge (decision 7).
 Callers read: inbound/lint maps `coverage` (`Absent(_)` absent, `Absent(NotYetRead)` not available) and `SourceWords`;
@@ -705,7 +705,7 @@ inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `r
 | 5 | The two `dyn` crossings that remain | one `dyn` call per file and one per relation fill, accepted | Accepted | nine languages are held in one run-time list |
 | 6 | Project rows still cross one `dyn` call each | keep `&mut dyn RowWriter` on the project path; the warm and one-edit cells no worse in CPU than build 139 beyond their noise floor | Measured | not on the per-file hot path; no perf row rests on it |
 | 7 | May the language import the store | no longer asked: the tree is a domain crate, so the language imports no outbound crate | Settled | decision 2 removed the edge |
-| 8 | The nine languages import this crate alone, through 102 re-exports | yes | Accepted | one import per language; no SDK re-export |
+| 8 | The nine languages import this crate alone, through 103 re-exports | yes | Accepted | one import per language; no SDK re-export |
 | 9 | `walk_file`, `buffers`, `project_structure` serve only the kit and tests | replaced by `open` then `visit` | Accepted | one execution path for engine and kit |
 | 10 | What the project's population hands the language | `ProjectToRead.notes` holds each file's `FileNote` (its writer by `LanguageNumber`, as build 139's `FileNotes`); the linked adapter makes one `ProjectRequest` per language with that language's notes alone and an empty `Bytes` for every other file | Made | a language refuses another language's notes, so it must be given its own only, as build 139's adapter does (core adapter.rs:26-51) |
 | 11 | The conformance kit's public items | listed whole behind `fixtures`, every primitive and `Option` given a named type; check-plain.py is unchanged; the kit holds no cells (`Collect` reads back through `CountingStore`) | Accepted | more types make the work faster; no test-only exception |

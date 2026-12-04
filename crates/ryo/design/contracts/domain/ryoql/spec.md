@@ -540,7 +540,7 @@ in the front checks (`OperatorCatalog::find`; per call written). Both are measur
 | 10 | what a refusal prints | `Display for RefusedQuery` with build 139's text less the Catalog arm, `Display for RefusalMessage` the text as is | Made | the code's way (ledger L28; values program/types.rs:231-241) |
 | 11 | the older lowering's only words in syntax/constants.rs and `plan_orders::OrderBound` | left behind (syntax/constants.rs:147-218, :284-291; values plan_orders) | Made | structure: their only readers are the deleted older lowering, and `dead_code = "deny"` refuses them moved |
 | 12 | where `locate` places a comparison in the root | `Located` at the step's origin, root steps included; `Unlocated` only for none or more than one comparison | Made | the code's way (ledger L32): rooting/service.rs:94-112 gives every root step an origin, location.rs:41-46 reads it |
-| 13 | the derives of the moved vocabulary | each listed type carries build 139's derives; `QueryRequest` and `CheckedQuery` carry `Clone` only, because relations lists `HostedRelation` with `Clone` alone | Made | the code's way: the moved code clones and compares them (typecheck/use_case.rs:79 `parsed.root.clone()`, location.rs:42 `.cloned()`, `BTreeMap<QuerySourceId, _>` keys) |
+| 13 | the derives of the moved vocabulary | each listed type carries build 139's derives; `QueryRequest` carries build 139's `Clone, Debug, PartialEq` (query_requests/types.rs), and `CheckedQuery`, new, the same, the most its fields allow (`WrittenProgram` has no `Eq`) | Made | the code's way: the moved code clones and compares them (typecheck/use_case.rs:79 `parsed.root.clone()`, location.rs:42 `.cloned()`, `BTreeMap<QuerySourceId, _>` keys) |
 
 ## 11. Open items and not checked
 

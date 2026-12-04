@@ -190,10 +190,8 @@ pub struct ryo_relations::description::types::FixedName(pub Box<str>)  [derives:
 pub struct ryo_relations::description::types::HostColumnName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub struct ryo_relations::description::types::HostRelationName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 impl core::fmt::Display for ryo_relations::description::types::HostRelationName
-pub struct ryo_relations::description::types::HostedColumn { pub name: ryo_relations::HostColumnName, pub kind: ryo_relations::HostKind }
-pub struct ryo_relations::description::types::HostedRelation { pub name: ryo_relations::HostRelationName, pub columns: Vec<ryo_relations::HostedColumn> }
-impl core::clone::Clone for ryo_relations::description::types::HostedRelation
-impl core::clone::Clone for ryo_relations::description::types::HostedColumn
+pub struct ryo_relations::description::types::HostedColumn { pub name: ryo_relations::HostColumnName, pub kind: ryo_relations::HostKind }  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_relations::description::types::HostedRelation { pub name: ryo_relations::HostRelationName, pub columns: Vec<ryo_relations::HostedColumn> }  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_relations::description::types::KindVocabularies(pub Vec<ryo_relations::KindVocabulary>)
 pub struct ryo_relations::description::types::KindVocabulary { pub language: ryo_relations::LanguageName, pub kinds: Vec<ryo_relations::KindWord>, pub fields: Vec<ryo_relations::FieldWord>, pub fixed: Vec<ryo_relations::FixedName> }
 pub struct ryo_relations::description::types::KindWord(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]

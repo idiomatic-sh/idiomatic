@@ -1059,7 +1059,8 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this section
 holds.
 
-- `impl Clone for HostedRelation` and `HostedColumn` listed (the tip's derives; the edges' refusal adapter hands
+- `HostedRelation` and `HostedColumn` derive Clone, Debug, PartialEq, Eq (the tip's derives,
+  values/src/domain/hosted/types.rs:4, :17; the edges' refusal adapter hands
   validate the lent declarations). The `kinds!` rows 79-80 cite outbound/language, which claims them. tm-entries.md:
   `test-only-features` lists `idiomatic-sh-ryo-relations/fixtures`; `domain-relations` names `form/` and
   `description/types.rs`.

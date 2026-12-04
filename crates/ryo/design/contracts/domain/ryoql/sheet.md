@@ -877,8 +877,8 @@ CROSSED: per request
     included; `Unlocated` only for none or more than one comparison.
 13. [MADE, the code's way.] **The derives of the moved vocabulary.** Example:
     `let root = parsed.root.clone();  @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:79`.
-    Outcome: each listed type carries build 139's derives; `QueryRequest` and `CheckedQuery` carry `Clone` only, since
-    relations lists `HostedRelation` with `Clone` alone.
+    Outcome: each listed type carries build 139's derives; `QueryRequest` carries build 139's `Clone, Debug, PartialEq`
+    (query_requests/types.rs), and `CheckedQuery`, new, the same, the most its fields allow (`WrittenProgram` has no `Eq`).
 
 ## 11. Not checked
 

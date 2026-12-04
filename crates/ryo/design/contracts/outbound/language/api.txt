@@ -408,10 +408,11 @@ pub use ryo_tree::PropertyText
 pub use ryo_relations::LanguageName
 # what a language must write to make a file's words with no loaded programs and a whole-relation demand (build 139:
 # python/src/fixtures/walking.rs:356, key_facts/service_test.rs:45), what its allocation and walk checks name, and
-# the reason an unprovable render answers (ledger L81)
+# the reason an unprovable render answers (ledger L81), and the answer of `KindsPresent::presence_of` (ledger L11)
 pub use ryo_symbols::FrozenDictionary
 pub use ryo_operators::ColumnSet
 pub use ryo_operators::RenderReason
+pub use ryo_tree::Presence
 pub use ryo_measure::RowsIn
 pub use ryo_measure::RowsOut
 pub use ryo_relations::NameRef

@@ -470,15 +470,15 @@ pub struct KindVocabulary {
 }
 /// Every linked language's words, which validate checks a query's kinds against.
 pub struct KindVocabularies(pub Vec<KindVocabulary>);
-/// A relation a host declares for one request. Clone: the edges' refusal adapter lends them to validate
-/// (`ValidateRequest.hosted: Vec<HostedRelation>`).
+/// A relation a host declares for one request. Derives Clone, Debug, PartialEq, Eq as build 139: the edges' refusal
+/// adapter lends them to validate (`ValidateRequest.hosted: Vec<HostedRelation>`), whose request compares and prints.
 pub struct HostedRelation {
     /// Its name.
     pub name: HostRelationName,
     /// Its columns.
     pub columns: Vec<HostedColumn>,
 }
-/// One column of a hosted relation. Clone.
+/// One column of a hosted relation. Derives Clone, Debug, PartialEq, Eq.
 pub struct HostedColumn {
     /// Its name.
     pub name: HostColumnName,

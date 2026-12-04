@@ -10,9 +10,12 @@
 # Paths name the DEFINING crate so the listings can be checked by machine; a language crate imports `ryo_language` alone
 # and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
 # section 4b; sheet decision 4). So IMPORTS is `language`.
-# Python's walk fixtures take the per-file `Dictionary` and `walk_words` answers it. The fixtures and the benches need
-# ryo_language to re-export ryo_language::FrozenDictionary, ryo_operators::ColumnSet and ryo_language::ColumnNumber, and
-# the store to list the tree calls `ordinal_of`, `own_end`, `kinds_present`.
+# Python's walk fixtures take the per-file `Dictionary` and `walk_words` answers it. Every name the fixtures, tests and
+# benches write is a `ryo_language` re-export (its section 4b, ledger L52 and L59): `FrozenDictionary`, `ColumnSet`,
+# `ColumnNumber`, `RenderReason`, `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn`, `Presence` (ledger L11); the tree
+# calls `ordinal_of`, `own_end`, `kinds_present` are domain/tree's.
+# `I: ryo_language::Instruments` carries `'static` in the trait itself (domain/measure, ledger L1), so a walk that holds a
+# clone of the kit goes into `LanguageConnection::new` and no line here writes a bound of its own.
 # A language implements ryo_language::inbound::use_cases::walk::interface::WalkUseCase (with Fillers, through ryo_language::fills!) and
 # ryo_language::inbound::use_cases::project::interface::ProjectUseCase; those impls are not listed here (they are the outbound/language contract).
 # The two contracts are named by their full paths; every fixture line names its words through `ryo_language::` (a language
@@ -45,8 +48,8 @@ pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python
 pub mod ryo_python::settings
 pub mod ryo_python::settings::parser_settings
 pub mod ryo_python::settings::parser_settings::value
-pub struct ryo_python::settings::parser_settings::value::PythonParserSettings
-pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self
+pub struct ryo_python::settings::parser_settings::value::PythonParserSettings  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash]
+pub const fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self
 pub mod ryo_python::settings::types
 pub enum ryo_python::settings::types::PythonTargetVersion  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
     Py37
@@ -98,6 +101,31 @@ pub fn ryo_python::fixtures::contracts::poetry<I: ryo_language::Instruments>(I) 
 pub fn ryo_python::fixtures::contracts::uv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
 pub mod ryo_rust::fixtures::contracts
 pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub mod ryo_typescript::fixtures::contracts
+pub fn ryo_typescript::fixtures::contracts::bun<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_typescript::fixtures::contracts::npm<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_typescript::fixtures::contracts::pnpm<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_typescript::fixtures::contracts::svelte<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub fn ryo_typescript::fixtures::contracts::tsconfig<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase
+pub fn ryo_typescript::fixtures::contracts::vue<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase
+pub mod ryo_python::fixtures::configuration
+pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>
+pub mod ryo_python::fixtures::grown
+pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]
+pub enum ryo_python::fixtures::grown::GrownShape  [derives: Clone, Copy, Debug, PartialEq, Eq]
+    Statements
+    Scopes
+    Expression
+    Names
+    Errors
+pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource
+pub struct ryo_python::fixtures::grown::GrownSource(pub String)
+pub mod ryo_python::fixtures::walking
+pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>
+pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>
+pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>
 
 # Each language crate IMPLEMENTS, privately: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`,
 #   `ryo_language::ManifestItem` and `ryo_language::declared::Manifest` (through `fills!` and `reads!`), and `ryo_language::ExpectedRow` (its fixtures).
@@ -159,25 +187,9 @@ pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_set
 pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
 # Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
-pub mod ryo_python::fixtures::configuration  -- SURFACE private: a module of private items only
-pub mod ryo_python::fixtures::grown  -- SURFACE private: a module of private items only
 pub mod ryo_python::fixtures::table_laws  -- SURFACE private: a module of private items only
-pub mod ryo_python::fixtures::walking  -- SURFACE private: a module of private items only
-pub fn ryo_python::fixtures::configuration::select(ryo_language::contract::FixtureText<'_>) -> Result<ryo_language::contract::ConfiguredFixture, ryo_language::contract::FixtureRefusal>  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  -- SURFACE private: an inner constant: no public signature names it
-pub enum ryo_python::fixtures::grown::GrownShape  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-    Statements  -- SURFACE private: with its GrownShape
-    Scopes  -- SURFACE private: with its GrownShape
-    Expression  -- SURFACE private: with its GrownShape
-    Names  -- SURFACE private: with its GrownShape
-    Errors  -- SURFACE private: with its GrownShape
-pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub struct ryo_python::fixtures::grown::GrownSource(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub fn ryo_python::fixtures::walking::column_kinds(ryo_language::Relation) -> &'static [ryo_language::CellKind]  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>  -- SURFACE private: a helper: neither a use case, a port nor a factory
-pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, &mut ryo_language::Dictionary, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- SURFACE private:  a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::walking::walked_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) -> ryo_language::Count  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- SURFACE private: a helper: neither a use case, a port nor a factory
@@ -197,8 +209,6 @@ pub enum ryo_python::fixtures::walking::Seen::File  -- SURFACE private: with its
 pub enum ryo_python::fixtures::walking::Seen::Span(ryo_language::ByteSpan)  -- SURFACE private: with its Seen
 pub enum ryo_python::fixtures::walking::Seen::Number(ryo_language::Integer)  -- SURFACE private: with its Seen
 pub enum ryo_python::fixtures::walking::Seen::Flag(ryo_language::Flag)  -- SURFACE private: with its Seen
-pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }  -- SURFACE private:  named by no use-case, port or factory signature: an inner type
 pub struct ryo_python::fixtures::walking::WalkedRows { pub rows: Vec<Vec<ryo_python::fixtures::walking::Seen>>, pub answer: ryo_language::FactAnswer }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub struct ryo_python::fixtures::walking::SeenText(pub String)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub mod ryo_css::cases  -- SURFACE private: a module of private items only

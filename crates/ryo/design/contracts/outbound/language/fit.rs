@@ -363,3 +363,9 @@ macro_rules! count_relations {
 // @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:103).
 ryo_relations::each_relation!(count_relations);
 count_relations!(syntax_child syntax_error);
+
+/// Ledger L11 (languages' request R-LANGS-1): a language's table laws compare `presence_of(..)` with `Presence::Present`
+/// through `ryo_language` alone (mirrors python's table laws, 2a207464c:crates/ryo/languages/python/src/fixtures/table_laws.rs:144).
+fn present(answer: ryo_language::Presence) -> bool {
+    answer == ryo_language::Presence::Present
+}

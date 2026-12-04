@@ -11,7 +11,7 @@
 # No line names a table type. No layout word in any signature.
 # COUNT: 12 public items (traits ValidateUseCase, CheckPort, JudgePort; structs ValidateRequest, ValidateReport,
 # ValidateUseCaseImpl, ValidatePorts; enums ValidateError, ValidatePoint; fns ValidateUseCaseImpl::new, factory::ryoql,
-# factory::plan); 35 lines above NO LONGER PUBLIC: 23 USE CASES (12 of them `ValidatePoint`), 5 PORTS, 7 FACTORIES.
+# factory::plan); 34 lines above NO LONGER PUBLIC: 22 USE CASES (12 of them `ValidatePoint`), 5 PORTS, 7 FACTORIES.
 # Main and build 139 each had 7 public items (+1 method, 3 variants; build 139 never builds `Uncompilable`).
 # The struct holds `CheckPort` (adapter `ryoql`), `JudgePort` (adapter `plan`) and the language port, each `Arc<dyn ..Port>`,
 # each crossed once per query. Files: sheet section 5t.
@@ -23,14 +23,16 @@
 # USE CASES
 pub trait ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase: Send + Sync
 pub fn ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase::validate(&self, ryo_validate::ValidateRequest) -> Result<ryo_validate::ValidateReport, ryo_validate::ValidateError>
-pub struct ryo_validate::ValidateReport { pub relations: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub steps: ryo_operators::StepCount }
-pub struct ryo_validate::ValidateRequest { pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation> }
-pub enum ryo_validate::ValidateError
+pub struct ryo_validate::ValidateReport { pub relations: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName>, pub steps: ryo_operators::StepCount }  [derives: Clone, Debug, PartialEq, Eq]
+#   - build 139's derives (values descriptions/types.rs:206); the oracle prints its `Debug`, each operator as its variant (decision 4)
+pub struct ryo_validate::ValidateRequest { pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation> }  [derives: Clone, Debug, PartialEq, Eq]
+#   - build 139's derives (validate/types.rs:7)
+pub enum ryo_validate::ValidateError  [derives: Clone, Debug, PartialEq, Eq]
+#   - build 139's derives (validate/errors.rs:7); `Display` and `Error` through thiserror as there: `Refused` and `Uncompilable` print the `RefusedQuery`'s Display, `UnknownKind` prints its reason (ryoql L28)
 pub enum ryo_validate::ValidateError::Refused { error: ryo_ryoql::RefusedQuery }
 pub enum ryo_validate::ValidateError::Uncompilable { error: ryo_ryoql::RefusedQuery }
 pub enum ryo_validate::ValidateError::UnknownKind { reason: ryo_ryoql::RefusalMessage, origin: ryo_ryoql::Attribution }
 impl std::error::Error for ryo_validate::ValidateError
-impl core::fmt::Debug for ryo_validate::ValidateError
 impl core::fmt::Display for ryo_validate::ValidateError
 
 # the crate's measuring points (spec.md section 9)

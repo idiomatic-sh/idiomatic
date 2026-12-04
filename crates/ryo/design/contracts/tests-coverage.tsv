@@ -808,10 +808,10 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	test	both_timestamps_must_precede_the_snapshot_tick	1	outbound/cache/tests.tsv:49	dropped
 2a207464c	crates/ryo/crates/executor/src/check_session/replay/stored/request_answers.rs	test	restored_rows_preserve_nulls_negative_one_and_multiplicity	1	outbound/cache/tests.tsv:50	restated
 2a207464c	crates/ryo/crates/executor/src/check_session/report_slots.rs	test	delivery_skips_only_confirmed_empty_answers_within_the_range	1	inbound/lint/tests.tsv:202	restated
-2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_batch_with_one_project_language_gives_the_environment_to_its_files_only	1	-	MISSING
-2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	no_language_that_uses_the_project_means_no_environment	1	-	MISSING
-2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_request_that_names_a_reader_keeps_the_environment_for_every_file	1	-	MISSING
-2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	the_environment_follows_the_language_the_scheduler_routes_a_path_to	1	-	MISSING
+2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_batch_with_one_project_language_gives_the_environment_to_its_files_only	1	inbound/lint/tests.tsv:215	restated
+2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	no_language_that_uses_the_project_means_no_environment	1	inbound/lint/tests.tsv:216	restated
+2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	a_request_that_names_a_reader_keeps_the_environment_for_every_file	1	inbound/lint/tests.tsv:217	restated
+2a207464c	crates/ryo/crates/executor/src/check_session/source.rs	test	the_environment_follows_the_language_the_scheduler_routes_a_path_to	1	inbound/lint/tests.tsv:218	restated
 2a207464c	crates/ryo/crates/executor/src/finish.rs	test	a_language_that_does_not_cover_its_embedded_content_reads_the_own_tree	1	domain/operators/tests.tsv:162	restated
 2a207464c	crates/ryo/crates/executor/src/finish/answer.rs	test	closed_span_after_an_unlocated_node_places_the_finding	1	application/execute/tests.tsv:137	carried
 2a207464c	crates/ryo/crates/executor/src/finish/fact_view.rs	test	reserved_cells_are_not_file_dictionary_offsets	1	outbound/store/tests.tsv:16	restated

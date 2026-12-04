@@ -50,6 +50,12 @@ fn cross_place(
     (made, number.0 & ryo_relations::CROSS_PLACE.0 != 0, ryo_relations::Origin::Derived(ryo_relations::CROSS_FILE))
 }
 
+/// Request V1 (validate): a hosted declaration compares and prints, as validate's request needs (mirrors
+/// `#[derive(Clone, Debug, PartialEq, Eq)]` @2a207464c:crates/ryo/crates/values/src/domain/hosted/types.rs:4).
+fn hosted_twice(declared: &ryo_relations::HostedRelation) -> (bool, String) {
+    (declared.clone() == *declared, format!("{declared:?}"))
+}
+
 /// Finding 5 (real Rust): ryoql matches a word against `NUMBER` as a pattern, which needs the derived `PartialEq, Eq`
 /// (mirrors `"integer" | ryo_relations::domain::relations::constants::NUMBER => {`
 /// @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs:259).

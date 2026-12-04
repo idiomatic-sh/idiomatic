@@ -282,10 +282,12 @@ gate.
   warm
   rerun, one edit and store size). Reason: they measure the Tastemaker product, which in this build is built on build
   139's Ryo
-  (the pin), so both arms would run the old SDK and the cells could not show the new tree; the warm, one-edit and store
-  cells
-  also need the product's kept cache, which the replay image does not have. They return when Tastemaker moves onto the
-  new SDK.
+  (the pin), so both arms would run the old SDK and the cells could not show the new tree. They return when Tastemaker
+  moves onto the new SDK.
+- **No line waives a Tastemaker cell** (owner D4, inbound/lint decision 4): the replay image passes the SDK's
+  `cache::memory()` (owner D4: a linter called again keeps its answers within the process), so every replay cell above,
+  the repeated calls of the check among them, is judged by the rule above against build 139; no reuse between calls is
+  dropped (mechanisms.md M19).
   The table's "Tastemaker check (old SDK, pinned)" rows below are kept as the record and are no cell of this gate.
 - No improvement is expected or credited there. The double admission's 16.6% of call wall, row 10's +600 M instructions
   and

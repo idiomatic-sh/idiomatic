@@ -12,7 +12,7 @@
 # outbound/{memory, load, population, kept_run, session_report, path_globs}, domain/{admit, route, decode}; sheet 5t Files).
 # No layout word appears in any signature: no table, column store, row slot, `Batch`, `World`, `Run` or `Live`.
 # Lines marked UNPROVEN name a type of ryo_table and stand only once the table spike (gate-outcome.md section 8.9, S1) records a pass.
-# COUNT (counted by script): 192 public lines above NO LONGER PUBLIC: 128 USE CASES, 33 PORTS, 31 FACTORIES.
+# COUNT (counted by script): 213 public lines above NO LONGER PUBLIC: 143 USE CASES, 38 PORTS, 32 FACTORIES.
 # Main had 41 public items for the concept in core beside the SDK lint module's 37 (sheet section 2), build 139 34 in
 # core beside the SDK lint module's 38 (section 3); the SDK's types that are not lint's move to their concepts' sheets.
 # Shape: the use case is object safe, so an edge holds `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>`; the memory port
@@ -133,6 +133,20 @@ pub enum ryo_lint::Port::Language
 pub enum ryo_lint::Port::Memory
 pub enum ryo_lint::Port::Scheduler
 pub enum ryo_lint::Port::Store
+pub enum ryo_lint::RunError  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_lint::RunError::Evaluate { reason: ryo_lint::Message }
+pub enum ryo_lint::RunError::Io { what: ryo_lint::Port, reason: ryo_lint::ReadFailure }
+pub enum ryo_lint::RunError::Language { reason: ryo_lint::Message }
+pub enum ryo_lint::RunError::MemoryBudgetExceeded { used: ryo_lint::MemoryBytes, budget: ryo_lint::MemoryBytes, plans: Vec<ryo_plan::RuleId> }
+pub enum ryo_lint::RunError::PathNotText { path: std::path::PathBuf }
+pub enum ryo_lint::RunError::Query { reason: ryo_lint::Message }
+pub enum ryo_lint::RunError::TooLarge { size: ryo_corpus::FileSize, budget: ryo_corpus::FileSize }
+impl core::fmt::Display for ryo_lint::RunError
+impl core::error::Error for ryo_lint::RunError
+pub fn ryo_lint::RunError::from_lint(ryo_lint::LintError, ryo_lint::QueryPlurality) -> ryo_lint::RunError
+pub enum ryo_lint::QueryPlurality  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_lint::QueryPlurality::One
+pub enum ryo_lint::QueryPlurality::Several
 
 # the crate's measuring points (spec.md section 9)
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint
@@ -141,6 +155,7 @@ pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Rows
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Memory
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Admit
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::AdmitChunk
+pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Register
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Globs
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Kept
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Load
@@ -167,10 +182,15 @@ pub trait ryo_lint::SessionReportPort: Send + Sync
 pub fn ryo_lint::SessionReportPort::round(&self, &ryo_lint::RoundTally)
 pub struct ryo_lint::RoundTally { .. }  [derives: Clone, Debug]
 pub trait ryo_lint::KeptRunPort: Send + Sync
-pub fn ryo_lint::KeptRunPort::lookup(&self, &ryo_lint::ScopeInputs) -> ryo_cache::ScopeLookup<'_>
+pub fn ryo_lint::KeptRunPort::lookup(&self, &ryo_lint::ScopeInputs) -> Result<ryo_lint::KeptLookup, ryo_cache::CacheError>
 pub fn ryo_lint::KeptRunPort::keep(&self, ryo_lint::KeptRound)
-pub struct ryo_lint::ScopeInputs { .. }
-pub struct ryo_lint::KeptRound { .. }
+pub enum ryo_lint::KeptLookup
+pub enum ryo_lint::KeptLookup::Found(ryo_cache::KeptScope)
+pub enum ryo_lint::KeptLookup::Missing
+pub struct ryo_lint::ScopeInputs { pub rules: std::sync::Arc<std::collections::BTreeMap<ryo_plan::RuleId, ryo_lint::Rule>>, pub globs: std::sync::Arc<[ryo_lint::Glob]>, pub inputs: ryo_lint::RequestInputs }
+pub struct ryo_lint::RequestInputs { pub source_language: ryo_lint::SourceLanguage, pub root: ryo_language::RootPath, pub project_search_scope: ryo_language::ProjectSearchScope, pub hosted: std::sync::Arc<[ryo_lint::HostRelation]>, pub listed: std::sync::Arc<[ryo_language::FilePath]> }
+pub struct ryo_lint::KeptRound { pub scopes: Vec<ryo_lint::RoundScope> }
+pub struct ryo_lint::RoundScope { pub inputs: ryo_lint::ScopeInputs, pub scope: ryo_cache::KeptScope }
 pub trait ryo_lint::RefusalPort: Send + Sync
 pub fn ryo_lint::RefusalPort::refusal(&self, ryo_ryoql::RyoQlQuery, &[ryo_relations::HostedRelation]) -> ryo_lint::Refusal
 pub enum ryo_lint::Refusal
@@ -206,17 +226,18 @@ pub fn ryo_lint::outbound::kept_run::factory::off() -> impl ryo_lint::KeptRunPor
 pub fn ryo_lint::outbound::kept_run::factory::cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static>(C) -> impl ryo_lint::KeptRunPort
 pub fn ryo_lint::outbound::budget::factory::resident_memory<M: ryo_lint::MemoryPort + 'static>(M) -> impl ryo_cross_file::domain::budget::interface::RuleBudget
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub kept_run: std::sync::Arc<dyn ryo_lint::KeptRunPort>, pub session_report: std::sync::Arc<dyn ryo_lint::SessionReportPort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount, pub instruments: E::Instruments }
-pub struct ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>
+pub struct ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv>
 pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::lint::interface::LintUseCase for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>  [hand-written]
+impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> core::ops::drop::Drop for ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E>
 pub trait ryo_lint::inbound::use_cases::lint::use_case::LintEnv: Send + Sync
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Scan: ryo_execute::inbound::use_cases::scan::interface::ScanUseCase
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Receive: ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<<Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::CrossFile: ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase<Store = <Self::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>
 pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Spread: ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase
 pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub lint: ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>, pub memory: std::sync::Arc<dyn ryo_lint::MemoryPort> }
-pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>
+pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv>
 pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::rows::interface::RowsUseCase for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [hand-written]
@@ -249,23 +270,40 @@ pub enum ryo_lint::MemoryBudget::Machine
 #                                                                             `ryo_relations::LanguageName` (relations api.txt:190)
 # ryo_corpus::{outbound::corpus::interface::CorpusPort, FileSize, ExecutablePermission, CorpusListing, CorpusFile}   outbound/corpus:
 #                                                                             the corpus's own port, held directly; lint passes `CorpusListing`
-#                                                                             to `inventory` per request
-# ryo_cache::{outbound::cache::interface::CachePort, Kept, KeptKey, KeyWriter, RecordWriter, RecordReader, CacheKeeping, CacheError}
-#                                                                             outbound/cache: the cache's own port, held directly (no lint wrapper,
-#                                                                             no `CacheUseCase`); lint uses `Kept`, `KeptKey`, `KeyWriter`,
-#                                                                             `RecordWriter`, `RecordReader` privately: what a record says is lint's
+#                                                                             to `inventory` per request (`Walked` for `Corpus::Given`), asks
+#                                                                             `root` before the run (`RootState` to `ProjectInputs.root_check`)
+#                                                                             and counts only `PathStat::Missing` as absent (ledger L80, L50)
+# ryo_cache::{outbound::cache::interface::CachePort, Kept, KeptKey, KeptScope, KeptRecord, ScopeLookup, KeyWriter, RecordWriter, RecordReader, CacheError}
+#                                                                             outbound/cache: the cache's own port, held only inside lint's
+#                                                                             `kept_run::factory::cached(C)` adapter, which the edge composes over
+#                                                                             `memory` or `file` (ledger L45, owner D4); lint uses `KeptKey`,
+#                                                                             `KeyWriter`, `RecordWriter`, `RecordReader` privately: what a record
+#                                                                             says is lint's; a `CacheError` from `lookup` refuses the request
 # ryo_scheduler::{SchedulerPort, WorkerCount, inbound::use_cases::spread::interface::SpreadUseCase}   outbound/scheduler: lint calls
 #                                                                             `run`, `spread` and `on_owner`; the owner-thread call reaches its
-#                                                                             thread-local session (mechanisms.md M19)
+#                                                                             thread-local session (mechanisms.md M19), keyed per `LintUseCaseImpl`
+#                                                                             and released by its `Drop` through `on_owner`
+# ryo_screen::ScreenRequirements                                              application/screen: one per loaded `Programs`, made with it and
+#                                                                             kept beside it in the session; handed as `ScanInputs.requirements`
+# ryo_programs::{Admission, HostFiles}                                        domain/programs: `Programs::admission(rule)` read by the closed
+#                                                                             route (`register_query`, batch.rs:274-319); `Programs::hosted(rule)`
+#                                                                             dedupes a file's rules by the host relations each names
 # ryo_store::Stores                                                           outbound/store: named only by the edges, which pass
 #                                                                             `Stores::new(..)` to the scan's and the cross-file's `new`; lint never names it
 #
-# This crate IMPLEMENTS, privately: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both
-#   `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value);
+# This crate IMPLEMENTS, privately: `ryo_language::FileProject` twice over its corpus value (ledger L80): the walk's bridge
+#   (`ScanFile.observe`: a path given beside the disk answers `File` and a prefix of one `Directory` first, then
+#   `CorpusPort::observe_entry`, build 139's `Environment::entry`, project.rs:637-646) and the collection's bridge
+#   (`ProjectInputs.observe`: `CorpusPort::observe_entry` alone, build 139's `physical`, project.rs:470-473);
 #   `ryo_execute::HostTables` (one per request over its `HostRelation`s: `shapes()` from each `HostRelation.declaration`, kinds by
 #   relations' `Catalog::host_cell_kind`; `fill` as build 139's `bind_tables`, hosted.rs:91-130: Text through the lent dictionary,
 #   File by the path's place in the run, a row naming a file not in the run left out; widths and kinds checked at admission,
 #   hosted.rs:62-120, so `fill` cannot fail); handed as `ScanInputs.hosted` and `CrossFileRequest.hosted` in `RequestPlace` order.
+# `RunError` and its wording are build 139's `query run` failures (sdk query/run/errors.rs, schemas.rs:39-69), moved here so
+#   both edges print one mapping (ledger L54): `from_lint` maps `Rule` and `MissingParameter` to `Query`, prefixed "rule
+#   `{id}`: " only for `QueryPlurality::Several`; `Io` to `Io`; `PathNotText`, `TooLarge`, `MemoryBudgetExceeded` as they
+#   are; `Execution` and `ObservationExecution` to `Evaluate`; every other to `Language` with the error's text.
+#   `RunError` is `#[non_exhaustive]`, as build 139's (sdk query/run/errors.rs:8).
 # Build 139's session flushed the operators' `Profile` once per round (SDK lint/session/entry.rs:407); the ledger is dropped (O2),
 #   so lint calls no `Profile`.
 
@@ -300,7 +338,7 @@ pub fn ryo_lint::outbound::corpus::factory::corpus<C: ryo_corpus::inbound::use_c
 # SDK's lint entries:
 pub fn ryo_lint::outbound::screens::factory::screen(Box<dyn ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase>) -> impl ryo_lint::ScreensPort  -- goes with `ScreensPort` (M14); the edges hand `PrepareScreensUseCaseImpl::new()` to execute's `ScanUseCaseImpl::new` instead
 pub trait ryo_lint::ScreensPort: Send + Sync  -- goes with `prepare_screens` (M14); its adapter `ScreensScreenAdapter` goes
-pub fn ryo_lint::ScreensPort::prepare_screens(&self, &ryo_programs::Programs, ryo_screen::ScreenTarget<'_>) -> ryo_screen::Screens  -- execute's `open` prepares the screens per worker (screen's items 1-2, execute's item 4, M14: `prepare_screens` reads the worker's `BoundPrograms`, which exist only after `open` binds); lint hands each language's `ScreenLanguage` in `ScanLanguage.screen` instead; the session keeps no `Screens` (M19's session keeps the last `Programs` and glob matchers)
+pub fn ryo_lint::ScreensPort::prepare_screens(&self, &ryo_programs::Programs, ryo_screen::ScreenTarget<'_>) -> ryo_screen::Screens  -- execute's `open` prepares the screens per worker (screen's items 1-2, execute's item 4, M14: `prepare_screens` reads the worker's `BoundPrograms`, which exist only after `open` binds); lint hands each language's `ScreenLanguage` in `ScanLanguage.screen` instead; the session keeps no `Screens` (M19's session keeps the six things of spec.md section 7, among them each loaded `Programs` with its `ScreenRequirements`)
 pub struct ryo_core::inbound::use_cases::lint::use_case::LintUseCaseImpl (+ new, compiling_into, counting)  -- `LintUseCaseImpl::new(LintParts)`; the compiled-plan cache is programs' (decision 4), the per-row observer goes
 pub struct ryo_core::inbound::use_cases::lint::types::{LintRequest, Rule, RuleParameter, ParameterTable, ParameterCell, LintReport, ProjectDependency, RuleWork, StepFed, FeatureFed}  -- core's family; the SDK's family is the one kept
 pub enum ryo_core::inbound::use_cases::lint::types::{SourceProvider, ParameterValue, ProjectDependencyState, ProviderFault}  -- same

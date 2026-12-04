@@ -235,8 +235,9 @@ order, keep the latest event of each (namespace, name),`
 ## 5. The drafted public interface
 
 The listing is `languages/api.txt` beside this sheet. **Product surface: 15 items** (main 15, tip 19), **test support:
-113 items** behind the `fixtures` feature (main 111, tip 115; 60 of them the per-crate case harness `cases`, unchanged;
-python's walk and grown fixtures 20). Counted by `pub` lines, enum variants not counted.
+120 items** behind the `fixtures` feature (main 111, tip 115; 60 of them the per-crate case harness `cases`, unchanged;
+python's walk and grown fixtures 20; typescript's restored `fixtures::contracts` 7). Counted by `pub` lines, enum
+variants not counted.
 
 **The claim it starts from.** The plan's first draft: `pub fn linked() -> LanguageConnection` (today `->
 ryo::languages::Language`); `walk()` on python, typescript and rust "stays or goes on the owner's word". Checked: true,
@@ -248,10 +249,12 @@ author surface out of the SDK.
 - `pub fn linked<I>(I) -> Result<ryo_language::LanguageConnection, FixedNamesError>`, made by
   `ryo_language::link!(name, walk: .., project: .., instruments: ..)` (outbound/language spec.md 5.3, decision 13).
   The `parse:` argument goes; `link!` wraps the walk once in `NumberedWalk`.
-- python keeps `linked_with_settings(PythonParserSettings)` and `settings::{PythonTargetVersion, PythonParserSettings}`:
+- python keeps `linked_with_settings(PythonParserSettings, I)` and `settings::{PythonTargetVersion, PythonParserSettings}`:
   the Ruff benchmark sets the target version through them (section 8). Its other answers are unchanged. The enum is
   `settings::types::PythonTargetVersion` (its `components` becomes `impl From<PythonTargetVersion> for TargetVersion`,
-  PATTERN types.rs) and the value `settings::parser_settings::value::PythonParserSettings` (private field, `new`); the
+  PATTERN types.rs) and the value `settings::parser_settings::value::PythonParserSettings` (private field, `const fn
+  new`, build 139's derives `Clone, Copy, Debug, Default, PartialEq, Eq, Hash`, settings.rs:84-94: `linked` is
+  `linked_with_settings(PythonParserSettings::default(), I)` and `settings` is copied into the walk and the parser); the
   Ruff benchmark's five lines name the new paths (5r, Needs other crates).
 - `walk()`, `walk_with_settings()` leave the product surface (decision 2).
 
@@ -350,8 +353,11 @@ checked fixed names in a fresh layer as `base_words` does today; `walked` and `w
 `&mut Dictionary`; `walked_rows` asks with `Demand::Columns` of every catalog column (there is no `Whole`) into the
 kit's `contract::Collect` (`Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), read
 back through `Collect::read` (`TableRead::cell`) and decoded into `Seen` (no-cell-copies excuses no fixture;
-owner: "No, no exception"). They need three re-exports and the tree's `ordinal_of`, `own_end`, `kinds_present` (Needs
-other sheets):
+owner: "No, no exception"). Every name they write is a `ryo_language` re-export (`FrozenDictionary`, `ColumnSet`,
+`ColumnNumber`, ledger L52, L59) or a tree call on domain/tree's listing (`ordinal_of`, `own_end`, `kinds_present`).
+`select`, `grown::{GrownShape, SHAPES, grown_source, GrownSource}` and `walking::{declared_keys, DeclaredKey,
+walk_words, WalkWords, walked}` are public behind `fixtures`: `tests/conformance.rs` and the fillers bench are other
+crates and reach only public items (decision 10):
 
 ```text
 /// Python's fixture that reserves the fixed names in a fresh word layer; it now answers WalkWords over the file's Dictionary.
@@ -379,8 +385,8 @@ pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {  @2a207
 **5e. What stops being public:** `walk`, `walk_with_settings` (python), `walk` (typescript, rust) from the crate root;
 `fixtures::contracts::parse` (go, rust, python). Nothing else of main's surface goes.
 
-**How it is built.** An edge calls `ryo_<language>::linked()` and collects the nine into the list the lint crate takes
-(`LintParts.languages: ryo_language::Languages`, inbound/lint api.txt; the SDK re-exports it as
+**How it is built.** An edge calls `ryo_<language>::linked(instruments)?` and collects the nine into the list the lint
+crate takes (`LintParts.languages: ryo_language::Languages`, inbound/lint api.txt; the SDK re-exports it as
 `ryo::linter::Languages`, edges/sdk api.txt). No other constructor.
 
 ### 5s. System review
@@ -418,8 +424,8 @@ tm-entries.md.
 
 **Files, per language crate (`crates/languages/<lang>`; the new `language`/`contract` spec versions place them):**
 
-- `src/lib.rs`: `pub fn linked()` (and python's `linked_with_settings`, `settings`), `#[cfg(feature = "fixtures")] pub
-  mod fixtures;`, `pub mod cases;`.
+- `src/lib.rs`: `pub fn linked<I>(I)` (and python's `linked_with_settings`, `settings`), `#[cfg(any(test, feature =
+  "fixtures"))] pub mod fixtures;`, `#[cfg(test)] mod cases;`, `#[cfg(test)] mod lib_test;`.
 - `src/inbound/use_cases.rs` (`mod project; mod walk;`), `src/inbound/use_cases/walk.rs`, `walk/use_case.rs`: the
   language's `WalkUseCase` impl (with the `IdentifierTest` unit type); `walk/service.rs`: its `Fillers` impl (the tip's
   fillers file); `walk/readers/<concept>/composition.rs`: a reader (python's six, its `model` and the `source_location`
@@ -505,12 +511,14 @@ String)`), `Unknown(UnknownReason)` (was `u8`), `Span(ByteSpan)` (was `(Offset, 
 `i64`), `Flag(Flag)` (was `bool`), all through `ryo_language`'s re-exports.
 
 **Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections. Public lines:
-48 (0 USE CASES, 0 PORTS, 48 FACTORIES). 165 lines are listed private, each with its reason. FACTORIES only: each
-language's `linked()` (python's `linked_with_settings` and its settings), and the test fixtures that implement the
-language contract, behind `fixtures` (`fixtures::walk`, `expected`, python's `walk_with_settings` and
-`fixtures::contracts::*`), as the owner asked (fixtures that implement a use case or port stay public). Each language
-implements the walk and project use cases privately. Private: each crate's own case harness (`cases`), python's `grown`,
-`walking` and `configuration::select` helpers (its own tests reach them in the crate).
+73 (0 USE CASES, 0 PORTS, 73 FACTORIES: python 32, typescript 11, rust 6, the other six 4 each). FACTORIES only: each
+language's `linked(I)` (python's `linked_with_settings` and its settings), and the test fixtures that implement the
+language contract or that a test or bench outside the crate calls, behind `fixtures` (`fixtures::walk`, `expected`,
+python's `walk_with_settings`, `fixtures::contracts::*`, `configuration::select` and the grown and walking items the
+fillers bench calls; typescript's `fixtures::contracts::*`), as the owner asked (fixtures that implement a use case or
+port stay public). Each language implements the walk and project use cases privately. Private, each with its reason:
+each crate's own case harness (`cases`, its unit tests only) and python's other `grown`, `walking` and `table_laws`
+helpers.
 
 ### 5L. Leaks (checks/leaks.py)
 
@@ -523,7 +531,11 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   item tests in tests.tsv): each relation is filled by that language alone, so the language declares it through
   `WalkUseCase::named_declarations()` and fills it through `Fillers::named`, and the engine's catalog keeps 78 shared
   relations. Ruff's `fragments/noqa-ranges.ryoql` and the two Tastemaker rules over macros read them by name as before;
-  their parity cells and cost are held at the gate (gate-outcome.md).
+  their parity cells and cost are held at the gate (gate-outcome.md: the Ruff suppression cell on dagster, perf row 56,
+  2.651 s to 0.680 s, and the Tastemaker rules that read `mention`). The owner decided the move (D2): "2. no
+  fix it right now" (decision 6); no page keeps either in the catalog. The other seven languages
+  drop their `indent_region` and `mention` absence arms with the catalog's two relations (python its `mention` arms,
+  rust its `indent_region` arms).
 - Each relation is a concept of its language: python `src/domain/indent_region/` (`constants.rs`: `INDENT_REGION:
   ryo_language::FileRelation`, its name and seven `FileColumn`s from the catalog item's `columns` block in order;
   `service.rs`: `fill(file, words, sink: &mut dyn TableFill) -> FileRows`, the tip's `fills!` body writing each column
@@ -537,6 +549,99 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   tables re-key `IndentRegion` (83 lines in python's `rows.digests`, one in `metadata.tsv`) and `Mention` (32, one) to
   the declared names, counts and digests unchanged, which needs the kit's `routes_frozen` to digest named relations
   (5r).
+
+### 5x. Lint silencers in the moved code
+
+The tip's nine crates carry 141 `#[expect(..)]` attributes in 96 `.rs` files outside the test source fixtures (one more
+match, `rust/benchmarks/linters/clippy/schemas_test.rs:45`, is text inside a string), and every `lib.rs` carries the
+crate-level `expect(dead_code_pub_in_binary)` under `test` and, in five, `allow(dead_code)` under `fixtures`. BUILD.md
+section 7 denies every `#[allow]` and `#[expect]` and builds with build 139's lint tables, so each goes in the move and
+the code is fixed, by the per-lint rule of brief.md R3 (decision 8). The sites, by lint (paths under `LG/`, line of the
+attribute at 2a207464c; one attribute may name several lints):
+
+- **wildcard_enum_match_arm** (67): `go/src/domain/declarations/service_test.rs:86`,
+  `go/src/domain/expressions/service_test.rs:90`, `go/src/domain/shapes/service.rs:67`,
+  `go/src/domain/statements/service_test.rs:75`, `go/src/domain/walked/assignments.rs:14`,
+  `go/src/domain/walked/definitions.rs:46`, `go/src/domain/walked/names.rs:44`, `go/src/domain/walked/names.rs:184`,
+  `go/src/domain/walked/names.rs:224`, `go/src/domain/walked/names.rs:262`, `go/src/domain/walked/signatures.rs:65`,
+  `go/src/domain/walked/signatures.rs:94`, `go/src/domain/walked/slots.rs:35`, `go/src/domain/walked/specs.rs:14`,
+  `python/src/domain/expression_fields/service.rs:42`, `python/src/domain/expression_fields/service.rs:149`,
+  `python/src/domain/expression_fields/service.rs:199`, `python/src/domain/key_facts/service.rs:70`,
+  `python/src/domain/key_facts/service.rs:104`, `python/src/domain/layout_facts/service.rs:34`,
+  `python/src/domain/literal_facts/service.rs:55`, `python/src/domain/literal_facts/service.rs:178`,
+  `python/src/domain/model/definitions/service.rs:121`, `python/src/domain/model/lexical/service.rs:77`,
+  `python/src/domain/model/lexical/service.rs:88`, `python/src/domain/model/lexical/service.rs:240`,
+  `python/src/domain/model/lexical/service.rs:335`, `python/src/domain/model/reaching/service.rs:122`,
+  `python/src/domain/model/schedule/service.rs:111`, `python/src/domain/model/schedule/service.rs:145`,
+  `python/src/domain/model/schedule/service.rs:171`, `python/src/domain/model/schedule/service.rs:333`,
+  `python/src/domain/name_facts/service.rs:20`, `python/src/domain/name_facts/service.rs:130`,
+  `python/src/domain/node/service.rs:186`, `python/src/domain/node/service.rs:210`,
+  `python/src/domain/node_fields/service.rs:27`, `python/src/domain/node_fields/service.rs:110`,
+  `python/src/domain/node_fields/service.rs:237`, `python/src/domain/rendering/service.rs:26`,
+  `python/src/domain/rendering/service.rs:44`, `python/src/domain/shape_facts/service.rs:53`,
+  `python/src/domain/shape_facts/service.rs:157`, `python/src/domain/string_annotations/service.rs:25`,
+  `python/src/domain/string_annotations/service.rs:75`, `python/src/domain/string_annotations/service.rs:217`,
+  `python/src/domain/terminal_facts/service.rs:15`, `python/src/domain/terminal_facts/service.rs:133`,
+  `python/src/domain/type_facts/service.rs:61`, `python/src/fixtures/walking.rs:138`,
+  `python/src/fixtures/walking.rs:211`, `python/src/outbound/syntax/adapters/ruff_python_parser/lexical.rs:18`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/lexical.rs:49`, `rust/src/domain/fields/service.rs:95`,
+  `rust/src/domain/fields/service.rs:149`, `rust/src/domain/fields/service.rs:195`,
+  `rust/src/domain/fields/service.rs:230`, `rust/src/domain/fields/service.rs:299`,
+  `rust/src/domain/labels/service.rs:11`, `rust/src/domain/labels/service.rs:162`,
+  `rust/src/domain/references/service.rs:111`, `typescript/src/domain/fact_notes/service.rs:33`,
+  `typescript/src/domain/fact_notes/service.rs:78`, `typescript/src/domain/names/service.rs:3`,
+  `typescript/src/outbound/syntax/adapters/oxc_parser/fixtures/oracle.rs:3`,
+  `typescript/src/outbound/syntax/adapters/oxc_parser/schemas.rs:241`,
+  `typescript/src/outbound/syntax/adapters/oxc_parser/schemas_test.rs:57`.
+- **too_many_lines** (28): `go/src/fixtures/workspace.rs:9`, `python/benchmarks/linters/ruff/adapter_test.rs:139`,
+  `python/src/domain/expression_fields/service.rs:46`, `python/src/domain/model/schedule/service.rs:175`,
+  `python/src/domain/node_fields/service.rs:114`, `python/src/domain/nodes/service.rs:19`,
+  `python/src/fixtures/kinds.rs:30`, `python/src/fixtures/walking.rs:142`, `python/src/fixtures/workspace.rs:10`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/schemas.rs:35`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/schemas.rs:147`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/schemas.rs:271`,
+  `rust/src/domain/dependencies/service_test.rs:65`, `rust/src/fixtures/kinds/node.rs:9`,
+  `rust/src/fixtures/kinds/token.rs:9`, `rust/src/fixtures/packages.rs:10`,
+  `rust/src/outbound/syntax/adapters/ra_ap_syntax/schemas.rs:44`,
+  `rust/src/outbound/syntax/fixtures/trees/bindings.rs:7`, `rust/src/outbound/syntax/fixtures/trees/control.rs:7`,
+  `rust/src/outbound/syntax/fixtures/trees/expressions.rs:7`, `rust/src/outbound/syntax/fixtures/trees/modules.rs:7`,
+  `rust/src/outbound/syntax/fixtures/trees/signatures.rs:7`, `rust/src/outbound/syntax/fixtures/trees/uses.rs:7`,
+  `typescript/src/domain/fields/numbered/holding.rs:35`, `typescript/src/fixtures/kinds.rs:29`,
+  `typescript/src/fixtures/workspace.rs:10`, `typescript/src/outbound/syntax/adapters/oxc_parser/adapter.rs:218`,
+  `typescript/src/outbound/syntax/adapters/oxc_parser/schemas.rs:21`.
+- **as_conversions** (13): `css/src/domain/syntax/service.rs:17`, `go/src/domain/roles/service.rs:18`,
+  `go/src/domain/walked/names.rs:22`, `html/src/domain/syntax/service.rs:82`, `json/src/domain/syntax/service.rs:39`,
+  `markdown/src/domain/syntax/service.rs:18`, `python/src/domain/constant_numbers/service.rs:9`,
+  `python/src/domain/constant_numbers/service.rs:49`, `python/src/domain/labels/service.rs:11`,
+  `python/src/domain/names/service.rs:19`, `rust/src/domain/fields/service.rs:34`,
+  `toml/src/domain/syntax/service.rs:57`, `typescript/src/domain/fields/service.rs:12`.
+- **inline_modules** (9): `css/src/fixtures/relations.rs:3`, `go/src/fixtures/relations.rs:3`,
+  `html/src/fixtures/relations.rs:3`, `json/src/fixtures/relations.rs:3`, `markdown/src/fixtures/relations.rs:3`,
+  `python/src/fixtures/relations.rs:3`, `rust/src/fixtures/relations.rs:3`, `toml/src/fixtures/relations.rs:3`,
+  `typescript/src/fixtures/relations.rs:3`.
+- **expect_used** (6): `go/benchmarks/provider/bench.rs:4`, `python/benchmarks/linters/ruff/adapter_test.rs:135`,
+  `python/benchmarks/linters/ruff/engine_test/adapter_scenario_test.rs:31`,
+  `python/benchmarks/provider/performance/manifest_reading/bench.rs:6`, `typescript/src/fixtures/projects.rs:3`,
+  `typescript/src/outbound/syntax/adapters/oxc_parser/fixtures/walk.rs:3`.
+- **unnecessary_wraps** (5): `go/src/domain/links/service.rs:45`,
+  `go/src/outbound/syntax/adapters/tree_sitter_go/schemas_test.rs:234`, `python/src/domain/links/service.rs:47`,
+  `rust/src/domain/links/service.rs:394`, `typescript/src/domain/links/service.rs:47`.
+- **too_many_arguments** (3): `python/src/fixtures/walking.rs:394`,
+  `python/src/inbound/contracts/walk/contract.rs:142`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/walk.rs:101`.
+- **trivially_copy_pass_by_ref** (2): `python/src/outbound/syntax/adapters/ruff_python_parser/options.rs:9`,
+  `python/src/outbound/syntax/adapters/ruff_python_parser/walk.rs:82`.
+- **large_include_file** (2): `go/src/outbound/syntax/adapters/tree_sitter_go/fixtures/oracle.rs:9`,
+  `go/src/outbound/syntax/adapters/tree_sitter_go/fixtures/walk.rs:12`.
+- **cast_possible_truncation, cast_precision_loss, float_cmp** (with as_conversions):
+  `python/src/domain/constant_numbers/service.rs:9`, `python/src/domain/constant_numbers/service.rs:49`.
+- **one each**: `go/src/outbound/syntax/adapters/tree_sitter_go/fixtures/walk.rs:74` (panic),
+  `json/src/domain/walked_values/service.rs:160` (use_debug),
+  `python/benchmarks/provider/performance/fillers/bench.rs:204` (print_stdout),
+  `python/src/outbound/manifest_reading/adapters/pep621/schemas.rs:58` (empty_enum_variants_with_brackets),
+  `typescript/src/domain/tokens/types.rs:19` (enum_variant_names),
+  `typescript/src/outbound/manifest_reading/adapters/tsconfig/schemas.rs:66`
+  (case_sensitive_file_extension_comparisons).
 
 ### 5r. Needs other crates
 
@@ -563,15 +668,15 @@ For the reconcile pass; nothing here edits them:
 
 | Proof | Source | Fate |
 |---|---|---|
-| conformance (catalog against `expected.rs`: 53 / 35 / 26 / 23 / 12 / 12 / 11 / 11 / 10 fixtures) | `LG/*/tests/conformance.rs`, tip | carried; `ryo::languages::contract::conformance(` becomes `ryo_language::contract::conformance(` (`ryo::languages::contract::conformance(`  `@2a207464c:crates/ryo/languages/go/tests/conformance.rs:4`) |
+| conformance (catalog against `expected.rs`: 52 / 35 / 25 / 23 / 12 / 12 / 11 / 11 / 10 fixtures, python's `indent_region` and rust's `mention` held by their service tests) | `LG/*/tests/conformance.rs`, tip | carried; `ryo::languages::contract::conformance(` becomes `ryo_language::contract::conformance(` with the kit as its last argument (`&InstrumentsOff::new()`, outbound/language decision 20) (`ryo::languages::contract::conformance(`  `@2a207464c:crates/ryo/languages/go/tests/conformance.rs:4`) |
 | frozen routes, numbered visit | `LG/*/tests/{routes,numbered}.rs`, tip | carried |
 | per-module case tables that test kept code (rust's 59 scenarios, manifests, project contracts) | tip | carried as they are |
 | python growth harness | `LG/python/src/inbound/contracts/walk/contract_test/growth_test.rs` | carried; **missing** for the other eight |
-| allocation row, all nine | `LG/*/tests/allocation.rs` at main (`allocations_of_linked`) | **restored and restated**: a walk into the tree (`ryo_tree::FileTree`) allocates no more than the parser library alone (the spec at tip line 186 already demands it) |
+| allocation row, all nine | `LG/*/tests/allocation.rs` at main (`allocations_of_linked`) | **restored and restated**: `ryo_language::contract::allocations_of_linked(&linked, ManifestDir) -> WalkAllocations` counts each sample's walk through `dhat::HeapStats`, and the test compares it with its parser library alone on the same bytes (ledger L59; decision 11; the spec at tip line 186 already demands it) |
 | syntax adapter tests (python 10, rust 2 and 18 scenarios, toml 4, go 2, typescript 2) | B133 | **restated** against the walk's tree where the adapter code still exists; which of them carry over: not sorted |
 | rust conformance on token kinds | bdb7371617 "Known open" | not checked |
 | per-relation item tests of the old reader | B133 | not restored (their code is gone; conformance holds the relations) |
-| what the rows above call | the SDK's `languages::contract` kit, moving to `ryo_language::contract` | **no lines yet**: `routes_frozen(&linked, ManifestDir, name)` (all nine `tests/routes.rs`), `ManifestDir`, the restored `allocations_of_linked`, and about 60 names the nine's fixtures import (`Expected`, `expected_rows`, `file`, `span`, `node`, `name`, `number`, `Unfilled`, `Unshown`, `ManifestExpected`, `project`, `read_project`, `Walked`, `Collect`, `Oracle`, the `<Relation>ExpectedRow` family, `grown`, `GrowthReport`, `GrowthFault`) are absent from the language listing (Needs other sheets) |
+| what the rows above call | the SDK's `languages::contract` kit, moving to `ryo_language::contract` | listed on outbound/language's listing behind `fixtures`: `conformance`, `conformance_with`, `routes_frozen` (each with the kit as its last argument), `ManifestDir`, `allocations_of_linked` and `WalkAllocations`, `walk` (the walk cases), `project`, `grown` and the names the nine's fixtures import (`Expected`, `expected_rows`, `file`, `span`, `node`, `name`, `number`, `Unfilled`, `Unshown`, `ManifestExpected`, `Walked`, `Collect`, `Oracle`, the `<Relation>ExpectedRow` family, `GrowthReport`, `GrowthFault`); `fit.rs` compiles the calls against the stubs |
 
 ## 7. Perf gains it carries
 
@@ -603,11 +708,11 @@ under this draft: making the per-node `&mut dyn Output` of the go, rust and type
 
 | Benchmark | What it calls in a language today | Afterwards |
 |---|---|---|
-| Ruff (`LG/python/benchmarks/linters/ruff`, its own crate; its four `ryo_python::settings::PythonParserSettings::new` calls and one `settings::PythonTargetVersion` import name `settings::parser_settings::value::` and `settings::types::` (5r)) | `ryo_python::linked_with_settings(ryo_python::settings::PythonParserSettings::new(v))` and `settings::PythonTargetVersion` (`let languages = ryo::linter::Languages(vec![ryo_python::linked_with_settings(`  `@2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:86`); plus `ryo_executor::request_input` and the `benchmark` crate | the same two python items, unchanged; `linked_with_settings` returns `ryo_language::LanguageConnection`; the list around it is `ryo::linter::Languages`, the SDK's re-export of `ryo_language::Languages(pub Vec<LanguageConnection>)` (edges/sdk api.txt), so the line compiles unchanged |
-| Clippy (`LG/rust/benchmarks/linters/clippy`) | `let languages = ryo::linter::Languages(vec![ryo_rust::linked()]);`  `@2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:66` | `ryo_rust::linked()`, unchanged |
-| Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked()`, unchanged |
-| lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | unchanged |
-| Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | unchanged |
+| Ruff (`LG/python/benchmarks/linters/ruff`, its own crate; its four `ryo_python::settings::PythonParserSettings::new` calls and one `settings::PythonTargetVersion` import name `settings::parser_settings::value::` and `settings::types::` (5r)) | `ryo_python::linked_with_settings(ryo_python::settings::PythonParserSettings::new(v))` and `settings::PythonTargetVersion` (`let languages = ryo::linter::Languages(vec![ryo_python::linked_with_settings(`  `@2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:86`); plus `ryo_executor::request_input` and the `benchmark` crate | the same two python items; each of the three calls becomes `ryo_python::linked_with_settings(settings, ryo::linter::InstrumentsOff::new())?` (the kit and the `Result<LanguageConnection, FixedNamesError>`, ledger L53), in a composition function answering `Result`; the list around it is `ryo::linter::Languages`, the SDK's re-export of `ryo_language::Languages(pub Vec<LanguageConnection>)` (edges/sdk api.txt) |
+| Clippy (`LG/rust/benchmarks/linters/clippy`) | `let languages = ryo::linter::Languages(vec![ryo_rust::linked()]);`  `@2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:66` | `ryo_rust::linked(ryo::linter::InstrumentsOff::new())?` (ledger L53) |
+| Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked(ryo::linter::InstrumentsOff::new())?` (ledger L53) |
+| lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | `provider::linked(InstrumentsOff::new())`, the `Result` handled by the image (ledger L53; benchmarks work order) |
+| Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | `ryo_<language>::linked(instruments)?`, the edge building `Languages` and handling the `Result` (ledger L53) |
 | go provider bench | `linked.parse_engine()` then the numbered visit | `linked.walk().open()` (`WalkEngine::open`); the visit also takes a `FileTree`, and its request the per-file `Dictionary` the bench makes from `FrozenDictionary` (a re-export of the language listing) |
 | python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> the kit (`ryo_language::contract::Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), the rows read back through `Collect::read` (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8); no-cell-copies excuses no fixture or test (owner: "No, no exception"); a language depends on `ryo_language` alone |
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
@@ -632,14 +737,14 @@ CROSSED: per file
   engine/STATE.md:11655; the plan's first draft: languages import `outbound/language`, "and through it the catalog's words").
   `ryo_language` re-exports the names a language writes (the catalog's relations, columns, rows and `each_relation!`;
   `Count`, `KindBits`, `CellWord` and the table's traits; the run's `Dictionary`; `Demand` and the render types;
-  `ryo_tree::FileTree`, `FileTreeWriter`, `KindSet` and the tree's traits and words): 37 `pub use` lines in the language
-  listing's section 4b, as the SDK does today with
-  195. This listing writes each name by its defining crate (so `check-types.py` can check it); in the code each is
-       written `ryo_language::<Name>`. That is what makes `IMPORTS: language` true. The rule at tip line 22 gets a new
-       version naming `idiomatic-sh-ryo-language`; `provider-imports` (185) a new version allowing `ryo_language::*`. It
-       holds only if python's unused `ryo_relations` dependency goes (section 3) and the language listing also
-       re-exports `ryo_symbols::FrozenDictionary`, `ryo_operators::ColumnSet` and `ryo_table::ColumnNumber`, which
-       python's walk fixtures and the restored benches name (5d; Needs other sheets).
+  `ryo_tree::FileTree`, `FileTreeWriter`, `KindSet` and the tree's traits and words): 103 `pub use` lines in the language
+  listing's section 4b, as the SDK does today with 195. This listing writes each name by its defining crate (so
+  `check-types.py` can check it); in the code each is written `ryo_language::<Name>`. That is what makes `IMPORTS:
+  language` true. The rule at tip line 22 gets a new version naming `idiomatic-sh-ryo-language`; `provider-imports`
+  (185) a new version allowing `ryo_language::*`. Python's unused `ryo_relations` dependency goes (section 3), and the
+  language listing re-exports what the fixtures, tests and benches name (`FrozenDictionary`, `ColumnSet`,
+  `ColumnNumber`, `RenderReason`, `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn`; ledger L52, L59; `Presence`,
+  ledger L11); `fit.rs` compiles each through `ryo_language` alone.
 - **No layout word in a signature.** The product surface names only `LanguageConnection` and python's settings. Python's
   walk fixtures name the tree as `domain/tree`'s opaque type.
 - **How often crossed.** Per request: `linked()` once per edge start; the walk's metadata once at load. Per worker:
@@ -692,6 +797,39 @@ hollow artifacts); they are not contracts. What we get: the moves of the work or
 pick:** yes, listed `left-behind` in `moves.tsv` with this reason. Accepted: the 96 comment-only files are deleted
 during the move.
 
+**6. `indent-region` and `mention` are python's and rust's named relations.** Example: python fills `indent-region`
+through the catalog arm `indent_region: IndentRegion => ..IndentRegionItem` (fillers.rs:181), and the seven others
+answer an absence for it. Why: the leak rule (5L) and the owner's decision D2. What we get: the engine's catalog
+keeps 78 shared relations; python declares `INDENT_REGION` and rust `MENTION` and fills them through `Fillers::named`,
+read on build 139's named path. Accepted: owner (D2): "2. no fix it right now"; the cost is held by the Ruff
+suppression cell on dagster and the Tastemaker rules that read `mention` (gate-outcome.md).
+
+**7. Python's process-wide tables and per-thread scratch stay.** Example: `annotation_evaluation` keeps `static NAMES:
+OnceLock` (service.rs:18, :24) and `thread_local! { static SCRATCH }` (:93-95); `standard_library` keeps `COMMON` and
+`RELEASE` (service.rs:33-34). Why: the move keeps the code's mechanism; the tables are built once from the language's
+own constants and the scratch keeps a file after the first from allocating. Made: kept as build 139; spec.md section 9
+says so.
+
+**8. Every lint silencer of the moved code goes, fixed in the code.** Example: `#[expect(clippy::as_conversions)]` on
+`field_bits` in seven languages (5x). Why: BUILD.md section 7 admits no `#[allow]` or `#[expect]`. Made: brief.md R3
+gives the fix per lint, the same answers and algorithms; the split hot functions are held by each crate's G1 line.
+
+**9. Python renders a batch.** Example: build 139's `render(file, RenderRequest) -> RenderOutcome` answered
+`Known(RenderedNode(Arc::from(text)))` or `Unsupported(UNRENDERED)` (fillers.rs:231-248). Made: one outcome per request
+in order; the context text read once into python's `RenderRole`; the text interned into the lent words
+(`Rendered(TextId)`); `Unsupported(RenderReason(UNRENDERED.0))`, so the refusal prints build 139's text and reason
+(ledger L81).
+
+**10. Test support another crate calls is public behind `fixtures`.** Example: `tests/conformance.rs:9` calls
+`ryo_python::fixtures::configuration::select`, and the fillers bench calls `fixtures::grown` and `fixtures::walking`
+(bench.rs:16-17). Made: those items are public behind `fixtures`, and typescript's `fixtures::contracts` is restored
+from main for its two bench workloads; an integration test or bench reaches only public items.
+
+**11. The allocation row compares the walk with the parser alone.** Example: main's test "reading a file allocates no
+more than the parser library does on its own" (go tests/allocation.rs:1). Made: `allocations_of_linked` answers each
+sample's walk count (ledger L59) and the language's test counts its parser library alone on the same bytes, both
+through `dhat`.
+
 ## 11. Not checked
 
 - Whether `conformance`, `routes`, `numbered` pass at the tip in each language (no Cargo); rust's open conformance item.
@@ -720,7 +858,7 @@ during the move.
 - Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted). The dir holds one
   file, `languages/python/src/settings/constants.rs`, beside `settings.rs` (`git ls-tree` at 2a207464c); its 10 items
   are all `pub(super) const` (parse configuration identities), so no public item.
-- What `ryo_language` must re-export: enumerated on its listing (37 lines, the 80-relation family as one), from the
+- What `ryo_language` must re-export: enumerated on its listing (103 lines, the 78-relation family as one), from the
   names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195
   re-exports: checked: of the 324 distinct names the nine languages take through `ryo::languages` at 2a207464c (`git
   grep -o`), every one is on the language listing, under its 80-relation family line (`<Relation>`, `<Relation>Row`,
@@ -772,8 +910,8 @@ Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_jso
 
 - none of its own type; each language enters `ryo_language::LanguagePoint` variants in its own walk and project reader:
   python `WalkSyntax`, `WalkModel`, `ProjectManifest`, `ProjectContext`; typescript `WalkRecognize`, `WalkSyntax`; rust
-  `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; html, css, markdown, json, toml `WalkSyntax`
-  (spec.md section 9)
+  `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; html, css, markdown, json, toml `WalkSyntax`;
+  all nine `WalkFinished` around `FileTreeWriter::finished` (spec.md section 9)
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 
@@ -784,7 +922,8 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - rust: one project job: none: per-element
 
 Swappable parts injected through `new`: all nine: the parser library (syntax port); python: module context, manifest
-readers, notes codec; rust: the job scheduler.
+readers, notes codec (`ProjectContract::new(.., instruments)`); rust: the job scheduler (`ProjectContract::new(..,
+scheduler, instruments)`).
 
 Landing-gate lines (per-step points):
 
@@ -797,3 +936,5 @@ Landing-gate lines (per-step points):
 - go, html, css, markdown, json, toml `language.walk.syntax`, go `language.walk.tree` (per file): +0.2% instructions or
   less against build 139 on fastapi and dagster, with InstrumentsOff (their own files run only in their
   provider benches: the bench at N and 4N no worse than build 139's).
+- all nine `language.walk.finished` (per file): +0.2% instructions or less against build 139 on fastapi and dagster,
+  with InstrumentsOff (typescript also on hono, rust also on ripgrep).
