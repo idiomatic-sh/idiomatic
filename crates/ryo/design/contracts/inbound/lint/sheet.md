@@ -535,6 +535,8 @@ call per call). The SDK's `query::run` and the command line's `query run` compos
   one, ledger L58).
 - **Memory.** `MemoryPort` and `MemoryError` are main's verbatim. `MemoryBudget` and `MemoryBytes` are this crate's:
   today the SDK's `capacity::MemoryBudget` and values' `runs::{Budget, MemoryBytes}` are two types for one concept.
+  `MemoryBudget` keeps build 139's `#[non_exhaustive]` and derives `Clone, Copy, Debug, PartialEq, Eq`
+  (sdk domain/capacity/types.rs:32-34).
   `memory::sysinfo(budget)` is main's factory, called only by edges.
 - **Measurement.** `SessionReportPort` with `RoundTally` and its adapters `off()`, `check_session_line()` and
   `node_counters_event()` (spec.md section 9): no `bench-hooks` feature, no `print_measurement`, no `MEASURED` static.

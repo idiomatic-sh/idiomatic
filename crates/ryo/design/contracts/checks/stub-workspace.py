@@ -628,6 +628,10 @@ def body_for(c, ret, mod):
 
 def standin_value(c, ret, mod):
     ret = ret.strip()
+    ok = re.match(r"^Result<(.*)>$", ret)
+    if ok and len(split_top(ok.group(1), ",")) == 2 and split_top(ok.group(1), ",")[0].strip().startswith("impl "):
+        # `Result<impl Trait, E>` (edges/sdk `cache::at`, ledger L79): the stand-in inside `Ok`
+        return "Ok(" + standin_value(c, split_top(ok.group(1), ",")[0], mod) + ")"
     m = re.match(r"^impl\s+(.*)$", ret)
     if not m:
         # an `impl Trait` inside another type, e.g. ProgressLine<impl Layer<S>>
@@ -1047,7 +1051,7 @@ type Kn = ryo_operators::kernels::service::KernelsService<Cmp, Kit>;
 type Prep = ryo_operators::prepare::service::PrepareService<Kit>;
 type RunS = ryo_operators::run::service::RunService<Kn, ryo_operators::stops::service::StopsService<Kit>, Kit>;
 struct SynEnv;
-impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Operators = Ops; type Instruments = Kit; }
+impl ryo_ryoql::syntax::service::SyntaxEnv for SynEnv { type Instruments = Kit; }
 type Syn = ryo_ryoql::syntax::service::SyntaxService<SynEnv>;
 struct LwEnv;
 impl ryo_plan::lower::service::LowerEnv for LwEnv {
@@ -1063,6 +1067,7 @@ struct LdEnv;
 impl ryo_programs::load::service::LoadEnv for LdEnv {
     type Parse = ryo_ryoql::parse::service::ParseService<Syn, Kit>;
     type Lower = Lw;
+    type Prepare = Prep;
     type Instruments = Kit;
 }
 type Ld = ryo_programs::load::service::LoadService<LdEnv>;
@@ -1070,14 +1075,14 @@ struct BdEnv;
 impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Prepare = Prep; type Instruments = Kit; }
 type Bd = ryo_programs::bind::service::BindService<BdEnv>;
 struct CkEnv;
-impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Instruments = Kit; }
+impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Operators = Ops; type Instruments = Kit; }
 type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
 /// RECHECK-SHARED 29 Nov (N52): the store takes its column pool and the kit through `new`
 type Pool = ryo_store::domain::column_pool::service::ColumnPoolService;
 type Stores = ryo_store::Stores<Pool, Kit>;
 type Store = ryo_store::Store<Pool, Kit>;
 type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
-type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Kit>;
+type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<ryo_screen::domain::price::service::PriceService<Kit>, Cmp, Kit>;
 struct ScanEnv;
 impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
     type Stores = Stores;
@@ -1105,7 +1110,7 @@ impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
     type Scan = Ex;
     type Receive = Rv;
     type CrossFile = Cf;
-    type Spread = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
+    type Spread = ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<Kit>;
     type Instruments = Kit;
 }
 type Lint = ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<LintEnv>;
@@ -1127,17 +1132,17 @@ fn lower_service() -> Lw {
 fn kernels() -> Kn { Kn::new(Cmp::new(kit()), kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
 fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
-        scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) {
+        scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, workers: ryo_scheduler::WorkerCount) -> (Ex, Cf) {
     let stores = Stores::new(Pool::new(), kit());
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
                        RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
                        Bd::new(lower_service(), Prep::new(kit()), kit()),
-                       Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), kit()),
+                       Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), kit()),
                        ryo_tree::LocateService::new(kit()), kit());
     let cross_file = Cf::new(languages, stores, RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()),
                              ryo_tree::LocateService::new(kit()),
-                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
+                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, workers, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1145,7 +1150,7 @@ fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
 fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::WorkerShare) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanWorkers as _;
     let shared = ex.share(inputs);
-    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(&shared, share);
+    let scratch: ryo_execute::ScanScratch<'_, Store> = ex.open(&shared, share, ryo_execute::JobRules(&[]));
     scratch.close();
 }
 fn per_file(ex: &Ex, rv: &Rv, file: ryo_execute::ScanFile<'_>, scratch: &mut ryo_execute::ScanScratch<'_, Store>,
@@ -1162,7 +1167,7 @@ fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_fi
 }
 #[test]
 fn the_composition_type_checks() {
-    let _wire: fn(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>) -> (Ex, Cf) = wire;
+    let _wire: fn(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
     let _per_file: fn(&Ex, &Rv, ryo_execute::ScanFile<'_>, &mut ryo_execute::ScanScratch<'_, Store>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>) = per_file;
     let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>) = cross;
@@ -1185,12 +1190,12 @@ fn the_composition_type_checks() {
     let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
     let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
     let _new = Lint::new;
-    let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::discard(kit()));
+    let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::memory(kit()));
     let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
         -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> { Box::new(ryo_corpus::outbound::corpus::factory::memory(files, given, kit())) };
     let _wired: (Ld, Lw) = (
-        Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(Ops::new(kit()), kit()), kit()), lower_service(), kit()),
+        Ld::new(ryo_ryoql::parse::service::ParseService::new(Syn::new(kit()), kit()), lower_service(), Prep::new(kit()), kit()),
         lower_service());
 }
 """

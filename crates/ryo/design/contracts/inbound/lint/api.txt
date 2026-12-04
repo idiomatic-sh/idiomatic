@@ -243,7 +243,7 @@ impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [hand-written]
 pub fn ryo_lint::outbound::load::factory::programs<L: ryo_programs::Load + 'static>(L) -> impl ryo_lint::LoadPort
 pub fn ryo_lint::outbound::path_globs::factory::globset() -> impl ryo_lint::PathGlobsPort
-pub enum ryo_lint::MemoryBudget
+pub enum ryo_lint::MemoryBudget  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_lint::MemoryBudget::Bytes(core::num::NonZeroU64)
 pub enum ryo_lint::MemoryBudget::Machine
 
@@ -304,6 +304,8 @@ pub enum ryo_lint::MemoryBudget::Machine
 #   `{id}`: " only for `QueryPlurality::Several`; `Io` to `Io`; `PathNotText`, `TooLarge`, `MemoryBudgetExceeded` as they
 #   are; `Execution` and `ObservationExecution` to `Evaluate`; every other to `Language` with the error's text.
 #   `RunError` is `#[non_exhaustive]`, as build 139's (sdk query/run/errors.rs:8).
+# `MemoryBudget` is `#[non_exhaustive]` with build 139's derives (sdk domain/capacity/types.rs:32-34), so an edge copies
+#   one budget into the rows use case's memory port and the cross-file `resident_memory` port.
 # Build 139's session flushed the operators' `Profile` once per round (SDK lint/session/entry.rs:407); the ledger is dropped (O2),
 #   so lint calls no `Profile`.
 

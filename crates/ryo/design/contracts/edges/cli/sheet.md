@@ -4,38 +4,39 @@ Two commands remain, `query run` and `query validate`: `ryo operator list|descri
 dropped (owner: "crate? delete both."), with their benches (`benches/performance/{operator,relation}`), tests, the two
 describe remedy tests and the four describe `Remedy` impls; `describe` is not in IMPORTS. There is no `query describe`
 command at the tip. Sections below that name them are evidence of build 139, not the build. The compositions (section
-5r) follow the listings (lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, programs' `LoadService::new(parse,
-lower, kit)`), the tests' seam is named, rows 37 and 54 are the perf rows this crate carries, and decision 9 fixes the
-`idiomatic.arch/cli` version the listing needs. `query run` prints the finished table inbound/lint answers and shapes
-nothing (B8); it asks validate to word an `Unrunnable` rule; `query validate` hands validate the language port. `query
-run` composes `ryo_cache::discard()`, not `memory()`, one shared scheduler and one `Stores` for the scan and cross-file
-jobs; validate (not lint) takes ryoql's check; an `Unrunnable` id is the query's place from 1; `LintError`'s
-`#[non_exhaustive]` keeps one wildcard arm (decision 6). It composes as the SDK does, and `rows` relies on lint's
-promise that rule ids are query places from 1.
+5r) are written from the listings as they are and compile in this crate's `fit.rs`: eight private markers generic over
+the kit, lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, one shared scheduler and one `Stores`. `query run`
+prints the finished table inbound/lint answers and shapes nothing (B8); lint words a rule it could not run through the
+command's `CliRefusal` over validate, every validate refusal a spanned rule as build 139's edge words it (ledger L87);
+`query validate` hands validate the language port. `query run` is one call per process and hands lint its one
+keep-nothing adapter `kept_run::factory::off()` (owner D4); its failures are lint's `RunError` and wording (ledger L54);
+`LintError` is exhaustive and the remedy names all 16 variants (decision 6, ledger L58).
 
-Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; binaries `ryo` and `ryo-profile`.
+Folder today `crates/ryo/cli`; package `idiomatic-sh-ryo`; library `ryo_cli`; one binary `ryo`. `ryo-profile` is not in
+this package (owner D5: "agreed shouldbnt be part of ryo"): it is the tools package `tools/profiler`, which calls
+`ryo_cli::resources::run(here, machine, CommandLine(rest), adapter)` (ledger L48, L77; outbound/profile's pages).
 Revisions: MAIN = f4ae3bd802 (release 0.2.0), TIP = 2a207464c (build 139), B133 = f0219b3b3 (not needed on this sheet).
 Every read was `git -C /workspaces/idiomatic-public-benchmark show|grep|ls-tree|log` at a fixed revision.
 
 No flags (spec.md section 9): F8: no global `QUIET` AtomicBool; `layer` and `planned` take the render. F9: one private
 `Render` adapter (`TerminalRender`, `JsonRender`, `MarkdownRender`, `QuietRender`) picked once from `--format` by
-`output::render::factory::render`; nothing else matches `Format`. F10: no `--timings` and no `TimingsView` (next
-paragraph). F17: no per-language cargo features: the `ryo` composition passes all nine languages' `linked(..)`
-connections (owner: "For now let's just include all the languages"); a per-registry build is its own binary passing its
-own language set, never a feature.
+`output::render::factory::render`; nothing else matches `Format`; the render prints an answer's JSON through
+`Encoded::json` and answers `Document::Whole` for JSON, which `written` and `RowsSchema` read. F10: no `--timings` and
+no `TimingsView` (next paragraph). F17: no per-language cargo features: the `ryo` composition passes all nine
+languages' `linked(kit)` connections (owner: "For now let's just include all the languages"); a per-registry build is
+its own binary passing its own language set, never a feature.
 
 No timings flag (owner: "i dont want flags. i want different adapters"). The `ryo` binary has no `--timings`:
 `src/timings.rs`, `src/timings/phases.rs`, `Timings`, `TimingsArgs`, `TimingsTree`, `TimingsView` and its four adapters,
 `EventName`, `resources.rs`'s `Instant::now()` and the `tracing-chrome` dependency go (api.txt: removed; moves.tsv: left
-behind; tests.tsv: the 14 timings tests dropped). `ryo` passes `InstrumentsOff` and prints no timings. Build 139's
-`Timings::Off` branch also installed the progress line's subscriber (timings.rs:92-99); that moves to the private
-`output::progress::install(&dyn Render)`, which reads no clock. Timing a run is the `ryo-profile` binary:
-`src/bin/ryo_profile/entry.rs` passes the adapter chosen once at its edge
-(`ryo_profile::outbound::instruments::factory::on()` or the one `--tool <name>` adapter) to `resources::run`, and its
-output prints that adapter's `lines()`; it reads no clock of its own. Build 139's views map to adapters: `tree` to
-`--tool clock`, `chrome` to `--tool trace`, `phases` to `--tool run_counters`; no view behaviour is kept in the command
-line (spec.md section 9). The crate is inside `no-local-timing` (tm-entries.md 10b); only `idiomatic-sh-ryo-profile`
-stays outside.
+behind or to the tools package; tests.tsv: the 14 timings tests dropped). `ryo` passes `InstrumentsOff` and prints no
+timings. Build 139's `Timings::Off` branch also installed the progress line's subscriber (timings.rs:92-99); that moves
+to the private `output::progress::install(&dyn Render)`, which reads no clock. Build 139's `static PROGRESS` becomes the
+run's `ProgressSlot`, made by `run`, handed to the render and settled by `run` when the command ends. Timing a run is
+the tools package's `ryo-profile`: it passes a `ryo_profile` adapter to `resources::run` and prints that adapter's
+`lines()`; build 139's views map to its tools: `tree` to `--tool clock`, `chrome` to `--tool trace`, `phases` to
+`--tool run_counters`; no view behaviour is kept in the command line (spec.md section 9). The crate is inside
+`no-local-timing` (tm-entries.md 10b).
 
 ## 1. Owns
 
@@ -168,12 +169,11 @@ service: DescribeRelationUseCaseImpl::new(Arc::new(crate::languages::linked())),
 ```
 
 The SDK's `query::run` does the shaping that main's command did: each text a rule, the headings checked once more
-through ryoql, a lint with no cache, the findings turned back into rows with `rule`, `line` and `column` columns:
+through ryoql, one lint call, the findings turned back into rows with `rule`, `line` and `column` columns:
 
 ```text
 /// The SDK's `query run` that shaped the table at build 139; lint's `rows` takes that shaping over (decision 2).
 pub fn run(  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:20
-let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
 let report = sdk::lint::rows::answer(&linter, lint, usize::try_from(request.limit.0).unwrap_or(usize::MAX), memory)  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:70
 ```
 
@@ -253,8 +253,8 @@ fails at the tip or it is not run there.
 
 ## 5. The drafted public interface
 
-The listing is `edges/cli/api.txt`: 59 public items and 24 public modules (58 before the owner's no-Option change
-below). Its paths are the real module paths, because they are fixed by the shared spec (decision 3).
+The listing is `edges/cli/api.txt`: 6 public lines (section 5j, Surface), every other item `pub(crate)` with its reason.
+Its paths are the real module paths, because they are fixed by the shared spec (decision 3).
 
 **What stays, and why it is not smaller.** Every public item the tip has except two. The shape (`resources`, `edge`,
 `outcome`, `output`, `timings`, `cases`, one module per command, `run(arguments, edge: &Edge) -> Outcome`) is written by
@@ -288,17 +288,13 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   ```
 
   where `rows` is lint's `RowsUseCaseImpl`, built field by field in the command's own `composition.rs` (section 5r: the
-  `LintPorts<CliLint>` fields, the six marker types, one scheduler, one `Stores`). `query run` keeps nothing, so the
-  cache is `ryo_cache::discard()`, as the tip's `Cache::None` and main's SDK mapping of it:
+  `LintPorts<CliLint<I, B>>` fields, the eight marker types, one scheduler, one `Stores`). `query run` is one call per
+  process, so it hands lint the one keep-nothing adapter `ryo_lint::outbound::kept_run::factory::off()` (owner D4;
+  inbound/lint decision 4).
 
-  ```text
-  let linter = sdk::Linter::new(languages, pool.clone(), sdk::Cache::None);  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:69
-  None => Arc::new(lint_store::factory::discard()),  @f4ae3bd802:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:117
-  ```
-
-  The scheduler is built ONCE, `Arc<dyn SchedulerPort>`, and shared with the cross-file use case by `Arc::clone`
-  (scheduler has no `impl for Arc<P>`, no-sync-in-public-api; two `rayon(..)` calls would start two pools; main built
-  one, the tip one `WorkerPool`):
+  The scheduler is built ONCE, `Arc<dyn SchedulerPort>`, and shared by `Arc::clone` with lint's spread and the
+  cross-file spread (scheduler has no `impl for Arc<P>`, no-sync-in-public-api; two `rayon(..)` calls would start two
+  pools; main built one, the tip one `WorkerPool`):
 
   ```text
   Arc::new(scheduler::factory::rayon(started)),  @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84
@@ -308,16 +304,19 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   This is main's shape (main composition.rs:23-91) on the new crates. The command builds nothing of the table: `rows`
   answers the finished `RunReport` (columns, rows, unread, total, shown; review B8). `query run` is always walked, so
   lint's `given_corpus` is never called, though `LintPorts` names both corpus factories; the skips are `edge.skipped`,
-  the store directory among them. A rule lint cannot run is worded through `CliRefusal(validate)`, lint's
-  `RefusalPort`: its id is the query's place from 1, as the tip numbers rules; only validate's `Refused { error }`
-  becomes `LintError::Rule { id, error }`, while `Uncompilable` and `UnknownKind` (which carries no `RefusedQuery`)
-  leave `Unrunnable { id, reason }` (lint api.txt `LintError::Rule`, as build 139's edge answers; validate decision 3):
+  the store directory among them. A rule lint cannot run is worded inside lint's call through `CliRefusal(validate)`,
+  lint's `RefusalPort`: its id is the query's place from 1, as the tip numbers rules; validate's `Refused`,
+  `Uncompilable` and `UnknownKind` each answer `Refusal::Spanned`, so lint answers `LintError::Rule { id, error }`, and
+  only a text validate accepts answers `Unspanned`, leaving `Unrunnable { id, reason }` (ledger L87, as build 139's
+  edge words it, sdk lint/session/entry.rs:200-203):
 
   ```text
   let id = (place + 1).to_string();  @2a207464c:crates/ryo/crates/sdk/src/resources/query/run/entry.rs:33
   ```
 
-  `ryo_ryoql::CheckService` is validate's part, not `LintPorts`'.
+  A failed run prints `RunSchemaError::Failed(ryo_lint::RunError)`, made by `RunError::from_lint(error, plurality)`
+  (`QueryPlurality::Several` when more than one `--text`): lint's mapping and wording, which build 139's SDK held
+  (ledger L54), so the frozen answers' error texts stay byte for byte.
   `--limit`'s default is lint's `RowLimit::DEFAULT`, the value unchanged (20), defined once with the table it limits;
   written `default_value_t = ryo_lint::RowLimit::DEFAULT.0` over a `usize` field (clap needs a `Display` and
   value-parsed type; `RowLimit` is neither), the tip's `u64` field becoming `usize` as `RowLimit(pub usize)` is:
@@ -326,10 +325,13 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   pub const DEFAULT_LIMIT: u64 = 20;  @f4ae3bd802:crates/ryo/crates/core/src/inbound/use_cases/lint/constants.rs:4
   ```
 
-- Three `impl Remedy` lines: one for `ryo_lint::LintError` in place of core's dead `LintError` and the SDK's `RunError`;
-  `ryo_validate::ValidateError` in place of core's (the describe errors are dropped). The `Remedy` trait and its
-  no-wildcard rule are unchanged, except for `LintError`: it is the SDK's `#[non_exhaustive]` enum, so a match
-  outside lint needs one `_` arm, as the tip's `RunError` impl has (decision 6):
+- The `impl Remedy` lines: `ryo_lint::LintError` in place of core's dead `LintError`, naming all 16 variants with no
+  wildcard arm (lint lists `LintError` exhaustive; decision 6, ledger L58); `ryo_lint::RunError` in place of the SDK's
+  `RunError`, the error `query run` prints, keeping its one `_ => Next::Report` arm because `RunError` is
+  `#[non_exhaustive]`, as at the tip; `ryo_validate::ValidateError` in place of core's; `ryo_language::FixedNamesError`
+  (`Next::Report`, ledger L53); the describe errors' impls are dropped. No remedy text names a dropped command: the
+  tip's "`ryo operator list` shows the operations it may call" (remedy.rs:60), `Next::Run("ryo relation list")` (:61)
+  and "`ryo operator describe <name>` shows them" (:80, :94) are rewritten (moves.tsv row 31):
 
   ```text
   _ => Next::Report,  @2a207464c:crates/ryo/cli/src/outcome/remedy.rs:96
@@ -337,17 +339,25 @@ these items, and no crate may import `ryo_cli`, so the size of this surface cost
   ```
 
 - `linked` (feature `fixtures`): `pub fn linked() -> Result<ryo_language::Languages, FixedNamesError>  @new`, the one
-  list of the languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4).
+  list of the languages this build links, replacing `linked_connections` and `linked_sdk` (decision 4). It calls the
+  private `languages::connections(InstrumentsOff::new())`; `run_from` calls `connections(kit.clone())` once, so each
+  language's points reach `run`'s kit, and hands the built `&Languages` to `edge_at` (the skips) and to the
+  composition (ledger L53).
+- `resources::run` takes the `CommandLine` it parses (`ryo`'s `main` hands `std::env::args_os()`), so the tools
+  package's `ryo-profile` hands it the arguments less its own `--tool <name>` (ledger L48).
 
 **What the other commands call** (private compositions, against the inbound/validate listing): `query validate` ->
-`ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check, judge, language })`  (validate keeps the language port,
-review B) with ryoql's `CheckService::new(SyntaxService::new(), ryo_relations::CatalogService)` and plan's
-`LowerService::new(ryo_operators::CompareService::new(), ryo_relations::CatalogService,
-ryo_operators::OperatorCatalogService::new())` (each behind validate's `ryoql`/`plan` adapter). The `relation` and
-`operator` commands are dropped. At the tip the operator commands call core's unit structs and validate takes core's
-typecheck and `LanguagePort`.
+`ryo_validate::ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` (validate keeps the
+language port, review B), the same private `validate(port, kit)` `CliRefusal` holds: ryoql's
+`CheckService::<CliCheck<I>>::new(SyntaxService::new(kit), CatalogService, OperatorCatalogService::new(kit), kit)`
+behind validate's `ryoql` adapter, plan's `LowerService::<CliLower<I>>::new(CompareService::new(kit), CatalogService,
+OperatorCatalogService::new(kit), PassesService::new(kit), PartitionService::new(kit), kit)` behind its `plan` adapter.
+The `relation` and `operator` commands are dropped. At the tip the operator commands call core's unit structs and
+validate takes core's typecheck and `LanguagePort`.
 
-**Printing `query run`.** The command writes a `ryo_lint::RunReport` straight to its writer. Core's `RowSinkPort` (one
+**Printing `query run`.** The command writes a `ryo_lint::RunReport` straight to its writer, as one JSON document
+when the render answers `Document::Whole` and row by row otherwise (build 139's `rows(out, format)` with `json: format
+== Format::Json`, output/schemas.rs:147). Core's `RowSinkPort` (one
 production implementor, this crate's `RowsSchema`) leaves core and is not lint's (lint sheet, decision 5); here it
 becomes private code, not a port, and the copy in `rendering.rs` goes. `UNLOCATED` and `Cells::location` (on
 `CellsService`) still decide how an absent span prints.
@@ -382,34 +392,30 @@ owner's rule over Tastemaker's: the command line keeps no bare primitive either 
 `cli/src/**` goes, tm-entries.md), so the 9 lines Tastemaker allowed are typed, and V67's flat factories are gone from
 its compositions.
 
-- `resources::run(RootPath, WorkerCount, I)`; `Edge.store: ryo_cache::CacheDirectory`.
+- `resources::run(RootPath, WorkerCount, CommandLine, I)`; `Edge.store: ryo_cache::CacheDirectory`;
+  `Edge.render: Box<dyn Render>`.
 - `Outcome::code -> ExitStatus`; `Next::{Fix, Run}(RemedyText)`; `DryRunSwitch::dry_run -> DryRun { Planned, Performed
   }`; `cases::selects(bool)` goes (a case table writes `Selection` itself); no `install_with_events` and no `EventName`
   (no `--timings`).
 - **Compositions** (`factory-calls`, `import-directions` "directions-composition"): each resource's `composition.rs`
-  builds its use case from the full paths, e.g.
-  `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(LintPorts { load:
+  builds its use case from the full paths, every service handed the kit through `new` (section 5r), e.g.
+  `ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(RowsPorts { lint: LintPorts { load:
   Arc::new(ryo_lint::outbound::load::factory::programs(..)), globs:
-  Arc::new(ryo_lint::outbound::path_globs::factory::globset()) (lint's, 5df), languages:
-  Arc::new(ryo_language::outbound::language::factory::linked(linked())), .. })`; the domain crates' structs are the
-  pattern's `<Dir>Service`s (PATTERN.md): `ryo_operators::{OperatorCatalogService, CompareService, PrepareService,
-  RunService}` (each `new()`), `ryo_relations::CatalogService` (a unit value), `ryo_ryoql::{SyntaxService, ParseService,
-  CheckService}`, `ryo_plan::LowerService`, `ryo_programs::LoadService`.
+  Arc::new(ryo_lint::outbound::path_globs::factory::globset()), kept_run:
+  Arc::new(ryo_lint::outbound::kept_run::factory::off()), .. }, memory: .. })`; the domain crates' structs are the
+  pattern's `<Dir>Service`s (PATTERN.md), each `new(.., kit)`.
 
 **Files**, per the `cli` and `command` specs (the crate's src folder; tests, benches and the build script are in the
 brief):
 
 ```text
 src/
-├── main.rs                         # cli-main: the `ryo` binary; jemalloc statics; passes InstrumentsOff::new() to run
-├── bin/                            # the second binary, so `ryo` links no profile code
-│   └── ryo_profile/                # the `ryo-profile` binary ([[bin]] path set)
-│       └── entry.rs                # an edge entry: passes factory::on() or the --tool adapter, prints its lines()
+├── main.rs                         # cli-main: `ryo`; jemalloc (mimalloc on Windows); InstrumentsOff, args_os()
 ├── lib.rs                          # `pub mod resources;`, the private modules, `pub use languages::linked;` under fixtures
-├── edge.rs                         # Edge: where and how a command runs
+├── edge.rs                         # Edge: where and how a command runs, with the render it prints through
 ├── cases.rs                        # the case-table harness
-├── languages.rs                    # `linked`: generated by build.rs, the one file naming the nine languages
-├── resources.rs                    # `command`, `run`, `edge_at`, the store constant, `store_directory` under fixtures
+├── languages.rs                    # generated: `connections(kit)`, `linked()`; the one file naming languages
+├── resources.rs                    # `command`, `run`, `CommandLine`, `edge_at`, the store, `store_directory`
 ├── resources/                      # one file and folder per resource (cli spec `resource`)
 │   ├── query.rs                    # the `resource` template: two mod lines, QueryCommand and its run
 │   └── query/                      # the two query commands
@@ -417,8 +423,8 @@ src/
 │       ├── validate.rs             # command-module: mod lines only
 │       ├── run/                    # `query run`
 │       │   ├── command.rs          # RunArguments, run and the private `answered` seam
-│       │   ├── composition.rs      # pool, build and the six Cli* marker types: the one file naming factories
-│       │   └── schemas.rs          # checks the texts; prints the RunReport
+│       │   ├── composition.rs      # pool, build, CliRefusal, the eight Cli* markers: names the factories
+│       │   └── schemas.rs          # checks the texts; RunSchemaError over RunError; prints the report
 │       └── validate/               # `query validate`
 │           ├── command.rs          # ValidateArguments and run
 │           ├── composition.rs      # ValidateUseCaseImpl over CliSyntax, CliLower, CliCheck
@@ -427,15 +433,27 @@ src/
 ├── outcome/                        # the remedies
 │   └── remedy.rs                   # Next, RemedyText, Remedy and its impls
 ├── output.rs                       # Format, FormatSwitch, Spacing, Encoded, fail, panicked, present, stream, unwritten, written
-└── output/                         # the private Render adapters (F9)
+└── output/                         # how answers are printed
     ├── dry_run.rs                  # DryRunSwitch, DryRun, planned
     ├── pager.rs                    # the terminal pager
-    ├── progress.rs                 # ProgressLine, layer, settle, and the private install of its subscriber
+    ├── progress.rs                 # ProgressLine, ProgressSlot, layer, and the private install of its subscriber
+    ├── render.rs                   # module file of render/: mod lines only
+    ├── render/                     # the private Render adapters (F9)
+    │   ├── interface.rs            # Render: answer, writer, progress_shown, document, settle
+    │   ├── types.rs                # ProgressShown, Document
+    │   ├── factory.rs              # render(Format, ProgressSlot): the one match of the format
+    │   ├── adapters.rs             # module file of adapters/: mod lines only
+    │   └── adapters/               # one folder per format, each `adapter.rs` and its module file
+    │       ├── terminal/adapter.rs # TerminalRender: the pager, styles, the progress line
+    │       ├── json/adapter.rs     # JsonRender: `Encoded::json`, `Document::Whole`
+    │       ├── markdown/adapter.rs # MarkdownRender: the text with styles dropped
+    │       └── quiet/adapter.rs    # QuietRender: nothing, `ProgressShown::Silent`
     └── schemas.rs                  # RowsSchema: writes lint's RunReport to the writer
 ```
 
 Each file above has its test file beside it where tests.tsv names one. There is no timings module (`ryo` has no
-`--timings`) and no operator or relation resource (describe dropped).
+`--timings`), no `src/bin/` (`ryo-profile` is the tools package's) and no operator or relation resource (describe
+dropped).
 
 ### 5j. Injection (PATTERN.md rule 3)
 
@@ -446,16 +464,16 @@ service holds another crate's service or more than three (B), `dyn` only at a bo
 scratch; a method takes only the entity; only edges name concrete types.
 
 `query run`'s `composition.rs` composes as the SDK does (SDK sheet 5j): one
-`ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` passed to
-`ScanUseCaseImpl::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())` (through the command's private
-`ScanEnv` marker) and to `CrossFileUseCaseImpl::new(languages, stores, RunService::new(..),
-LocateService::new(kit.clone()), spread, budget, kit)`; `LintPorts` has no
-`stores` field and no closure over `stores.worker(active)`; the lint use case is `LintUseCaseImpl<CliLint>` over the
-command's private `LintEnv` marker. Only the edges name `Stores`.
+`ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, a clone to `ScanUseCaseImpl::new(..)` (through the
+command's private `CliScan<I>` marker), a clone to `ProjectPopulationUseCaseImpl::new(port, stores.clone(), kit)`, the
+original moved into `CrossFileUseCaseImpl::new(port, stores, run, LocateService::new(kit), SpreadService::new(scheduler,
+workers, kit), budget, kit)`; `LintPorts` has no `stores` field and no closure over `stores.worker(active)`; the lint
+use case is `LintUseCaseImpl<CliLint<I, B>>` inside `RowsUseCaseImpl`. Only the edges name `Stores`.
 
-**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections and 5 public
-lines: 3 USE CASES (`pub mod resources`, `resources::command()` and `resources::run(..)`, which the binaries' `main` and
-the cli spec's contract tests call), 0 PORTS, and 2 FACTORIES behind the test-only `fixtures` feature (section 5r).
+**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections and 6 public
+lines: 4 USE CASES (`pub mod resources`, `resources::command()`, `resources::run(..)` and the `CommandLine` it takes,
+which `ryo`'s `main`, the tools package's `ryo-profile` and the cli spec's contract tests call), 0 PORTS, and 2
+FACTORIES behind the test-only `fixtures` feature (section 5r).
 Every other item is private, each listed with its reason: the command modules, `Edge`, `edge_at`, `Outcome`, the output
 formats, progress and the remedies. No other crate imports ryo_cli (import-directions), and its binary and tests reach
 them in the crate. Its compositions change as the SDK's do.
@@ -484,93 +502,122 @@ are moved, not redesigned.
 ### 5r. Composition
 
 This section is build 139's wiring moved (the tip's `query run` through the SDK's entry, main's `composition.rs` shape),
-written against the listings: lint's `RowsUseCase` (lint api.txt `rows::interface`), scheduler's
-`WorkersToStartUseCase`, programs' `LoadService::new(E::Parse, E::Lower, E::Instruments)`, ryoql's
-`SyntaxService::new(E::Operators)`, and lint's `LintError::Rule` (only validate's `Refused` becomes it). It is the same
-`LintPorts` the SDK's section 5r composes, with this crate's own marker names, `discard()` for the cache and its own
-language list (decision 1: the two edges share nothing).
+written against the listings as they are (ledger L24, L29, L39, L45, L47, L51, L55, L66, L76) and compiled in this
+crate's `fit.rs` (`query_run`, `validate`, `CliRefusal`, `connections`, `run_query`). It is the same `LintPorts` the
+SDK's rows composition builds (`checks/dataflow_paths.py`), with this crate's own marker names and its own language
+list (decision 1: the two edges share nothing).
 
-**`query run`** (`src/resources/query/run/composition.rs`, the one file of the command that names a factory):
+**`query run`** (`src/resources/query/run/composition.rs`, the one file of the command that names a factory; `I` is
+the kit `run<I>` was handed):
 
-1. `pool(edge) -> Pool`: `workers = WorkersToStartUseCaseImpl::new(edge.machine).workers_to_start(WorkersAsked(0))` (the
-   tip's `workers_to_start(WorkersAsked(0), edge.machine)`, command.rs:41-44 at 2a207464c), then
-   `scheduler: Arc<dyn SchedulerPort> = Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(workers))`, once per
-   process; `Pool { scheduler, workers }` is a private struct (no tuple).
-2. `build(edge, budget: MemoryBudget, pool: Pool) -> Composed`: `languages = crate::languages::linked()` (decision 4,
-   the one list; a language's `FixedNamesError` is reported as a failed start-up, outbound/language decision 13),
-   `port: Arc<dyn LanguagePort> =
-   Arc::new(ryo_language::outbound::language::factory::linked(languages))`, and `stores =
-   ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` (the pool and the kit through `new`), once; a clone to
-   the scan, the original to the cross-file (row 54); `LocateService::new(kit.clone())` into execute and cross-file
-   (N49).
-3. Six private marker types, defined once in this file and named by no library crate (PATTERN.md section 7); `query
-   validate` reaches the three it needs as `crate::resources::query::run::composition::{CliSyntax, CliLower, CliCheck}`:
-   `CliSyntax: SyntaxEnv { Operators = OperatorCatalogService }`; `CliLower: LowerEnv { Compare = CompareService,
-   Catalog = CatalogService, Operators = OperatorCatalogService }`; `CliLoad: LoadEnv { Parse =
-   ParseService<SyntaxService<CliSyntax>>, Lower = LowerService<CliLower>, Instruments = the kit }`; `CliCheck: CheckEnv
-   { Syntax = SyntaxService<CliSyntax>, Catalog = CatalogService }`; `CliScan: ScanEnv { Stores = ryo_store::Stores,
-   Screen = ScreenUseCaseImpl, Run = RunService }`; `CliLint: LintEnv { Scan = ScanUseCaseImpl<CliScan>,
-   Receive = ReceiveUseCaseImpl, CrossFile = CrossFileUseCaseImpl<ryo_store::Stores> }`.
-4. `LintPorts<CliLint>`, each field built once:
+1. `pool(edge, kit) -> Pool`: `workers = WorkersToStartUseCaseImpl::new(edge.machine,
+   kit.clone()).workers_to_start(WorkersAsked(0))` (the tip's `workers_to_start(WorkersAsked(0), edge.machine)`,
+   command.rs:41-44 at 2a207464c), then `scheduler: Arc<dyn SchedulerPort> =
+   Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(workers, kit.clone()))`, once per process; `Pool {
+   scheduler, workers }` is a private struct (no tuple).
+2. `build(edge, languages: Languages, memory: MemoryBudget, pool: Pool, kit: I) -> Box<dyn RowsUseCase>`: `port: Arc<dyn
+   LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(languages, kit.clone()))` over the
+   languages `run_from` built once (`languages::connections(kit)`, decision 4; ledger L53), and `stores =
+   ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`, once: a clone to the scan, a clone to the
+   population, the original moved into the cross-file use case (row 54).
+3. Eight private marker types, defined once in this file, each generic over `I` (a marker with no `I` cannot write
+   `type Instruments = I`); `query validate` reaches the three it needs as
+   `crate::resources::query::run::composition::{CliSyntax, CliLower, CliCheck}`:
+   - `CliSyntax<I>: SyntaxEnv { Instruments = I }` (the parser reads no operator, ledger L29);
+   - `CliCheck<I>: CheckEnv { Syntax = SyntaxService<CliSyntax<I>>, Catalog = CatalogService, Operators =
+     OperatorCatalogService<I>, Instruments = I }`;
+   - `CliLower<I>: LowerEnv { Compare = CompareService<I>, Catalog = CatalogService, Operators =
+     OperatorCatalogService<I>, Passes = PassesService<I>, Partition = PartitionService<I>, Instruments = I }`;
+   - `CliLoad<I>: LoadEnv { Parse = ParseService<SyntaxService<CliSyntax<I>>, I>, Lower = LowerService<CliLower<I>>,
+     Prepare = PrepareService<I>, Instruments = I }` (ledger L24);
+   - `CliBind<I>: BindEnv { Lower = LowerService<CliLower<I>>, Prepare = PrepareService<I>, Instruments = I }`;
+   - `CliScan<I>: ScanEnv { Stores = Stores<ColumnPoolService, I>, ScreeningPass = ScreeningPassService<
+     ScreenUseCaseImpl<ClausesService<I>, WitnessRunService<I>, I>, I>, Run = RunService<KernelsService<
+     CompareService<I>, I>, StopsService<I>, I>, Bind = BindService<CliBind<I>>, PrepareScreens =
+     PrepareScreensUseCaseImpl<PriceService<I>, CompareService<I>, I>, Locate = LocateService<I>, Instruments = I }`;
+   - `CliCrossFile<I, B>: CrossFileEnv { Stores = Stores<ColumnPoolService, I>, Locate = LocateService<I>, Run = (as
+     the scan's), Spread = SpreadService<I>, Budget = B, Instruments = I }`, `B` the per-rule budget
+     `ryo_lint::outbound::budget::factory::resident_memory(sysinfo(memory))` answers (an `impl RuleBudget`, so the
+     marker names it by a parameter; the rows edge's budget, application/project decision 5);
+   - `CliLint<I, B>: LintEnv { Scan = ScanUseCaseImpl<CliScan<I>>, Receive = ReceiveUseCaseImpl<I>, CrossFile =
+     CrossFileUseCaseImpl<CliCrossFile<I, B>>, Spread = SpreadUseCaseImpl<I>, Instruments = I }`.
+4. `LintPorts<CliLint<I, B>>`, each field built once, every service `new(.., kit.clone())`:
    - `languages: Arc::clone(&port)`;
-   - `load:
-     Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<CliLoad>::new(ParseService::new(SyntaxService::new(OperatorCatalogService::new())),
-     LowerService::<CliLower>::new(CompareService::new(), CatalogService, OperatorCatalogService::new()),
-     kit.clone())))`;
-   - `screens: Arc::new(ryo_lint::outbound::screens::factory::screen(Box::new(PrepareScreensUseCaseImpl::new())))`;
-   - `population:
-     Arc::new(ryo_lint::outbound::population::factory::project(Box::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port)))))`;
-   - `scan: ScanUseCaseImpl::<CliScan>::new(ScreenUseCaseImpl::new(), RunService::new(), stores.clone())`; `receive:
-     ReceiveUseCaseImpl::new()`; `cross_file: CrossFileUseCaseImpl::new(Arc::clone(&port), stores,
-     RunService::new(..), LocateService::new(kit.clone()), SpreadService::new(Arc::clone(&pool.scheduler), kit.clone()),
-     UnboundedBudget::new(), kit.clone())`;
-   - `disk_corpus: Box::new(move |root, given|
-     Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(root.0.clone()), given, edge.skipped.clone())))`
-     (the corpus's own `CorpusPort`, boxed with no wrapper) (`edge.skipped`: the linked languages' skipped directories,
-     `Languages::skipped`'s keys, and the store directory, as `edge_at` builds them today);
-   - `given_corpus: Box::new(|given| Box::new(ryo_corpus::outbound::corpus::factory::memory(given,
-     GivenProjectInventory::default())))` (the corpus's own `CorpusPort`, boxed with no wrapper) (never called: `query
-     run` always walks a root; `LintPorts` names both);
+   - `load: Arc::new(ryo_lint::outbound::load::factory::programs(LoadService::<CliLoad<I>>::new(
+     ParseService::new(SyntaxService::new(kit), kit), lower(kit), PrepareService::new(kit), kit)))`, where `lower(kit)`
+     is `LowerService::<CliLower<I>>::new(CompareService::new(kit), CatalogService, OperatorCatalogService::new(kit),
+     PassesService::new(kit), PartitionService::new(kit), kit)`;
+   - `population: Arc::new(ProjectPopulationUseCaseImpl::new(Arc::clone(&port), stores.clone(), kit))` (held directly);
+   - `scan: ScanUseCaseImpl::<CliScan<I>>::new(ScreeningPassService::new(ScreenUseCaseImpl::new(
+     ClausesService::new(kit), WitnessRunService::new(kit), kit), kit), run(kit), stores.clone(),
+     BindService::<CliBind<I>>::new(lower(kit), PrepareService::new(kit), kit),
+     PrepareScreensUseCaseImpl::new(PriceService::new(kit), CompareService::new(kit), kit), LocateService::new(kit),
+     kit)`, where `run(kit)` is `RunService::new(KernelsService::new(CompareService::new(kit), kit),
+     StopsService::new(kit), kit)` (ledger L47, L66);
+   - `receive: ReceiveUseCaseImpl::new(kit)`;
+   - `cross_file: CrossFileUseCaseImpl::<CliCrossFile<I, B>>::new(Arc::clone(&port), stores, run(kit),
+     LocateService::new(kit), SpreadService::new(Arc::clone(&pool.scheduler), pool.workers, kit), budget, kit)`
+     (ledger L39: the same `WorkerCount` lint's spread takes), `budget = resident_memory(sysinfo(memory))`;
+   - `disk_corpus: Box::new(move |root, given| Box::new(ryo_corpus::outbound::corpus::factory::ignore(RootPath(
+     root.0.clone()), given, edge.skipped.clone(), kit.clone())))` (the corpus's own `CorpusPort`, boxed with
+     no wrapper; `edge.skipped`: the linked languages' skipped directories, `Languages::skipped`'s keys, and the store
+     directory, as `edge_at` builds them today);
+   - `given_corpus: Box::new(move |given| Box::new(ryo_corpus::outbound::corpus::factory::memory(given,
+     GivenProjectInventory::default(), kit.clone())))` (never called: `query run` always walks a root; `LintPorts`
+     names both);
    - `globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset())`;
-   - `cache: Arc::new(ryo_cache::outbound::cache::factory::discard())` (`query run` keeps nothing; the cache's own port,
-     no lint wrapper);
-   - `scheduler: pool.scheduler` and `workers: pool.workers`.
-5. `rows = RowsUseCaseImpl::new(RowsPorts { lint: ports, memory:
-   Arc::new(ryo_lint::outbound::memory::factory::sysinfo(budget)) })`; `budget` is `MemoryBudget::Machine` for
-   `--memory-budget 0` and `MemoryBudget::Bytes(n)` otherwise (the tip's `schemas::memory`). `validate =
-   ValidateUseCaseImpl::new(ValidatePorts { check:
-   Arc::new(ryoql(CheckService::<CliCheck>::new(SyntaxService::new(OperatorCatalogService::new()), CatalogService))), judge:
-   Arc::new(plan(LowerService::<CliLower>::new(CompareService::new(), CatalogService,
-   OperatorCatalogService::new()))), language: Arc::clone(&port) })`. `Composed { rows, validate }` is a private struct
-   holding both as `impl RowsUseCase` and `impl ValidateUseCase`.
+   - `kept_run: Arc::new(ryo_lint::outbound::kept_run::factory::off())` (one call per process; owner D4);
+   - `session_report: Arc::new(ryo_lint::outbound::session_report::factory::off())`;
+   - `refusal: Arc::new(CliRefusal { validate: validate(Arc::clone(&port), kit) })`;
+   - `spread: SpreadUseCaseImpl::new(Arc::clone(&pool.scheduler), pool.workers, kit)` (ledger L51);
+   - `scheduler: pool.scheduler`, `workers: pool.workers` and `instruments: kit`.
+5. `Box::new(RowsUseCaseImpl::new(RowsPorts { lint: ports, memory:
+   Arc::new(ryo_lint::outbound::memory::factory::sysinfo(memory)) }))`; `memory` is `MemoryBudget::Machine` for
+   `--memory-budget 0` and `MemoryBudget::Bytes(n)` otherwise (the tip's `schemas::memory`), made twice from the
+   argument, once for `RowsPorts.memory` and once for the cross-file budget (lint's `resident_memory` takes its port by
+   value). `build` answers `Box<dyn RowsUseCase>`: crossed once per run, so the command names no marker type.
+
+**`CliRefusal<I>`** (in the same file): `struct CliRefusal<I> { validate: ValidateUseCaseImpl<I> }` implements
+`ryo_lint::RefusalPort`. `refusal(query, hosted)` asks `validate.validate(ValidateRequest { observations: Vec::new(),
+text: query, hosted: hosted.to_vec() })` and answers, as build 139's edge words a refused rule (ledger L87;
+`2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:200-203`):
+`Err(Refused { error })` and `Err(Uncompilable { error })` -> `Refusal::Spanned(error)`; `Err(UnknownKind { reason,
+origin })` -> `Refusal::Spanned(RefusedQuery::from(CheckError::Located { origin, error: Box::new(CheckError::Invalid {
+span: origin.span, message: reason }) }))` when `origin` is `Attribution::Located(origin)`, else from
+`CheckError::Invalid { span: 0..the root text's length, message: reason }` (validate/schemas.rs:229-260 at
+2a207464c); `Ok(_)` -> `Refusal::Unspanned`. Lint asks it only for a rule lowering refused (owner D3).
 
 **The command** (`src/resources/query/run/command.rs`): `run(arguments, edge)` checks the texts through its schemas
 (each `--text` a `RyoQlQuery::try_from(QueryText(..))`, refused before anything is built, as the tip's
-`schemas::request`), builds `pool(edge)` and `build(edge, budget, pool)`, and calls the private `answered(rows: &impl
-RowsUseCase, validate: &impl ValidateUseCase, texts: &[String], request: RunRequest, edge: &Edge, out: Box<dyn Write +
-Send>) -> Result<(), RunSchemaError>`. `answered` calls `rows.rows(request)` once, `RunRequest { root:
-PathBuf::from(&*edge.start.0), queries, limit: RowLimit(arguments.limit) }`. On `Err(LintError::Unrunnable { id, reason
-})` it reads the query's place from `id` (the place from 1, as the tip numbers rules: `(place + 1).to_string()`, sdk
-query/run/entry.rs:33), asks `validate.validate(ValidateRequest { observations: Vec::new(), text: <that text as a
-RyoQlQuery>, hosted: Vec::new() })`, and answers `LintError::Rule { id, error }` for `Err(Refused { error })`; every
-other answer (`Uncompilable`, `UnknownKind`, `Ok`) leaves `Unrunnable { id, reason }` (lint api.txt `LintError::Rule`).
-The texts are the command's own arguments, so nothing is copied for this. On `Ok(report)` it prints the `RunReport` as
-the edge's format prints it (`output/schemas.rs`, the private writer that replaced core's `RowSinkPort`). `query run`
-hosts no relations, so the request's declarations are empty. Lint's listing takes the `RefusalPort`, so this crate
-composes `CliRefusal(validate)` and `answered` does no after-call wording (RECONCILE below).
+`schemas::request`), builds `pool(edge, kit)` and `build(edge, languages, memory, pool, kit)`, and calls the private
+`answered(rows: &dyn RowsUseCase, request: RunRequest, edge: &Edge, out: Box<dyn Write + Send>) -> Result<(),
+RunSchemaError>` through `output::written(&*edge.render, out, .., schemas::unwritten)`. `answered` calls
+`rows.rows(request)` once, `RunRequest { root: PathBuf::from(&*edge.start.0), queries, limit: RowLimit(arguments.limit)
+}`; `Err(error)` becomes `RunSchemaError::Failed(RunError::from_lint(error, plurality))`; `Ok(report)` is printed as
+the edge's render prints it (`output/schemas.rs`, the private writer that replaced core's `RowSinkPort`). `answered`
+does no after-call wording: lint words a refused rule through `CliRefusal` inside its call. `query run` hosts no
+relations, so the request's declarations are empty.
 
-**`query validate`** (`src/resources/query/validate/composition.rs`): `linked()`, `port`, and the same
-`ValidateUseCaseImpl` as step 5, over `CliSyntax`, `CliLower`, `CliCheck` from the run composition; `validate(request)`
-once.
+**`query validate`** (`src/resources/query/validate/composition.rs`): the `port` over the languages `run_from` built,
+and the same `validate(port, kit)` as `CliRefusal` holds, over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` from the
+run composition; `validate(request)` once. It always runs the full typed check (owner D3 is about the lint path only).
+
+**The entry** (`src/resources.rs`): `run(here, machine, arguments, kit)` makes the run's `ProgressSlot`, calls
+`run_from(arguments, here, machine, kit, slot.clone())` inside `catch_unwind` and calls `slot.settle()` when it returns
+or unwinds (the tip's `run`, resources.rs:87-98, with its `settle()` after `catch_unwind`). `run_from` parses
+`arguments.0` (the tip parsed `std::env::args_os()` itself, resources.rs:93), picks `render(format, slot)`, installs the
+progress layer (`output::progress::install(&*render)`), builds `languages::connections(kit.clone())` once (on `Err`
+it prints the `FixedNamesError` through `fail` with `Next::Report` and ends as `Outcome::Error`), then
+`edge_at(start, here, machine, &languages, render)` and the command.
 
 **The tests' seam (C7).** `answered` is what the command's tests drive: `query_run_crosses_lint_once` hands it a fake
 `RowsUseCase` (an `AtomicU32` call counter and a fixed `RunReport`, a few lines) and asserts one call and one print;
-`an_unrunnable_query_is_worded_by_validate` hands it a fake answering `Unrunnable { id: "2", .. }` over two texts and a
-fake `ValidateUseCase` that records the text it is asked and answers `Refused { error }` (then `UnknownKind`), and
-asserts `Rule { id: "2", error }` (then `Unrunnable`) and that the second text was asked;
-`query_run_composes_one_scheduler` calls `build(edge, MemoryBudget::Machine, Pool { scheduler: Arc::clone(&recording),
-workers })` with a recording `SchedulerPort` and asserts `Arc::strong_count(&recording) == 3` (the test's own,
-`LintPorts.scheduler`, the cross-file use case's); the 45 frozen answers run the real composition.
+`the_refusal_port_spans_every_validate_refusal` hands `CliRefusal` a fake `ValidateUseCase` answering `Refused`,
+`Uncompilable`, `UnknownKind` (located and unlocated) and a report, and asserts `Spanned` for the first four and
+`Unspanned` for the last; `query_run_composes_one_scheduler` calls `build(edge, languages, MemoryBudget::Machine, Pool
+{ scheduler: Arc::clone(&recording), workers }, InstrumentsOff::new())` with a recording `SchedulerPort` and asserts
+`Arc::strong_count(&recording) == 4` (the test's own, `LintPorts.scheduler`, lint's `SpreadUseCaseImpl` and the
+cross-file `SpreadService`); the 45 frozen answers run the real composition.
 
 **The crate's own integration tests (A4, A5).** The replay suite's `tests/fixtures/replay/base.rs` and
 `tests/replay/languages.rs` (an integration-test target, outside the library) call `ryo_cli::linked()` in place of
@@ -578,11 +625,12 @@ workers })` with a recording `SchedulerPort` and asserts `Arc::strong_count(&rec
 and values' `MachineWorkers` at the tip (base.rs:79-88). A `pub(crate)` item is out of their reach, so two items are
 public, behind the test-only `fixtures` feature (the tip's own gate on `linked_connections`; `test-only-features` keeps
 it out of release, G4): `ryo_cli::linked() -> Result<ryo_language::Languages, FixedNamesError>`, and
-`ryo_cli::resources::store_directory() ->
-ryo_cache::CacheDirectory` (the store directory `edge_at` puts in `Edge.store`, from the one private constant), `linked`
-from `src/languages.rs` and `store_directory` from `src/resources.rs`, each named at its own path in api.txt. base.rs's
-`store_at(root)` becomes `sdk::Cache::At(root.join(&*ryo_cli::resources::store_directory().0))`; `edge_at`, `Edge` and
-`Format` stay private. Owner: "except anything that might need to be public".
+`ryo_cli::resources::store_directory() -> ryo_cache::CacheDirectory` (the store directory `edge_at` puts in
+`Edge.store`, from the one private constant), `linked` from `src/languages.rs` and `store_directory` from
+`src/resources.rs`, each named at its own path in api.txt. base.rs's `store_at(root)` becomes
+`sdk::linter::cache::at(root.join(&*ryo_cli::resources::store_directory().0))`; `edge_at`, `Edge` and `Format` stay
+private. The suite reaches them through the crate's own dev-dependency on itself with `fixtures` (brief section 1).
+Owner: "except anything that might need to be public".
 
 **Files.** As section 5t lists them.
 
@@ -598,7 +646,8 @@ from `src/languages.rs` and `store_directory` from `src/resources.rs`, each name
   validate's); `query/run/command_test.rs` (5, with the 45 frozen answers, which must still match byte for byte; they
   are the byte gate of `RowsUseCase::rows`'s table, review B8) and `query/run/schemas_test.rs` (3);
   `query/validate/*_test.rs` (4); `languages_test.rs` (2: one list).
-- **The replay suite** (61 tests): restated only in `base.rs` and `languages.rs`, which call `linked` in place of
+- **The replay suite** (40 tests here; the rule-reading files went to benchmarks): restated only in `base.rs` and
+  `languages.rs`, which call `linked` in place of
   `linked_sdk`. It keeps linting through the SDK's `Linter::new`/`lint` as a dev-dependency, which the allowlist permits
   (decision 5).
 - **From main**: `tests/smoke.rs` (main's crates.io smoke, `test = false`) replaces the tip's `../distribution` test and
@@ -611,19 +660,21 @@ from `src/languages.rs` and `store_directory` from `src/resources.rs`, each name
 - **Missing**: a test that `query run` builds no SDK type (the `edges-apart` rule covers the manifest; nothing covers a
   dev-dependency leaking into `src`; `fixtures-only-in-tests` is the nearest).
 - **Not carried**: the 14 `timings` tests (no `--timings`) and the 12 operator and relation tests (describe dropped).
-- **Counts** (tests.tsv): 154 rows: carried 88, restated 32, new 6, dropped 28. Run by default in this crate: 114 (148
+- **Counts** (tests.tsv): 152 rows: carried 88, restated 32, new 4, dropped 28. Run by default in this crate: 112 (146
   rows here less the 28 dropped and the 6 smoke rows, which are main's 3 tests of `tests/smoke.rs`, `test = false`, run
   at release, decision 8); the 6 distribution rows stay under `crates/ryo/distribution` (decision 7). The 4 new `query
   run` tests drive the command through the seam of section 5r (fakes of `RowsUseCase`, `ValidateUseCase` and
-  `SchedulerPort`); the 2 new `tests/profile.rs` tests prove the two binaries.
+  `SchedulerPort`). The `ryo-profile` test is the tools package's (outbound/profile tests.tsv); `ryo` linking no profile
+  code is held by the manifest (no profile dependency) and the gate's `nm` line (brief I6).
 
 ## 7. Perf gains it carries
 
 Rows of `perf-gains.tsv` whose crate column names edges/cli: 37 and 54 (perf-gains.tsv lines 38 and 55); row 52's names
 edges/sdk and inbound/lint, so it is room here, not a gain carried. Row 54 (per-worker memory budget,
 `PoolBudget::for_workers`) is KEPT BY the composition of section 5r: one
-`ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` handed to `ScanUseCaseImpl::new` (a clone) and
-`CrossFileUseCaseImpl::new`, and lint hands each job's active worker count as the `WorkerShare` (store review S3; lint's
+`ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())`: a clone to `ScanUseCaseImpl::new`, a clone to
+`ProjectPopulationUseCaseImpl::new`, the original moved into `CrossFileUseCaseImpl::new`, and lint hands each job's
+active worker count as the `WorkerShare` (store review S3; lint's
 `LintPorts.workers`); there is no closure over `stores.worker(active)`; `LocateService::new(kit.clone())` goes into
 execute and cross-file (N49).
 
@@ -646,13 +697,13 @@ execute and cross-file (N49).
   29.7 s). Its files are Tastemaker's command line and adapter, not Ryo's: Ryo's command line has no `mem::forget` or
   `process::exit` today (grep of `crates/ryo/cli` at the tip). KEPT BY / ROOM: each command composes its own use case
   inside its own `composition.rs` and drops it when `run` returns, so forgetting it after the answer is written would
-  land in this crate alone. `query run` composes `ryo_cache::discard()` (`memory()` would keep
-  every record in the process for nothing), so nothing waits on a teardown to reach disk
-  (lint's contract: every record on disk before `lint` returns). Not proposed: not measured for `ryo`.
+  land in this crate alone. `query run` is one call per process and hands lint the one keep-nothing adapter
+  `kept_run::factory::off()` (owner D4), so nothing waits on a teardown to reach disk. Not proposed: not measured for
+  `ryo`.
 - **Aim 3.** The changes of section 10.3 that land inside the command line alone: the binary's allocator (row 37's
   `main.rs` part), and a teardown skip like row 52's. The move of `query run` onto the executor (7360de99c4, 2bde413a94;
   no figure of its own) crossed the command line and the SDK; with decision 2 it lands in inbound/lint alone. Still
-  crossing into this crate: any change that adds or changes a part of `ryo_lint::LintParts` (row 54's per-worker stores,
+  crossing into this crate: any change that adds or changes a part of `ryo_lint::LintPorts` (row 54's per-worker stores,
   row 13's parked frozen plan shared by every worker, a cache mode as in rows 2, 14 and 53): the command line composes,
   so it edits its `composition.rs`, as the SDK edits its own. That is the agreed price of composing at both edges; it
   touches no other crate.
@@ -682,10 +733,11 @@ execute and cross-file (N49).
 ## 9. Checks
 
 IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen,
-  execute, project, relations, table, languages, measure, profile
+  execute, project, relations, table, languages, measure
 
-Profile is used only by the package's second binary `ryo-profile`, never by the library or the `ryo` binary. Measure: the
-edge composes `ryo_measure::InstrumentsOff` for the `ryo` binary and hands a clone to every service's `new`.
+No profile: the package has no dependency on idiomatic-sh-ryo-profile (owner D5). Measure: `ryo`'s `main` passes
+`ryo_measure::InstrumentsOff`, and the composition hands a clone of whatever kit `run<I>` was given to every service's
+`new`.
 
 CROSSED: per request
 
@@ -705,7 +757,7 @@ CROSSED: per request
    `edges-apart` (tastemaker.toml:36); on main the command built core's lint use case with fourteen ports
    (composition.rs:23-91). Why: two edges that share nothing is the existing rule, and "built in the SDK and again in
    the command line" is the plan's first draft. What we get: the command line names 15 Ryo crates in its composition
-   instead of one, and a constructor change in `LintParts` is made in both edges. My pick: compose here, as main did.
+   instead of one, and a constructor change in `LintPorts` is made in both edges. My pick: compose here, as main did.
    Accepted (owner: accept all picks for now): the command line builds `query run` itself, as the released version did.
 2. **Where `query run`'s table is shaped.** Example: the tip's SDK `query::run` (entry.rs:20-106) turns texts into
    rules, checks the headings a second time, runs the lint and turns findings back into rows with `rule`, `line` and
@@ -737,8 +789,9 @@ CROSSED: per request
    get: one `connections()` building `ryo_language::Languages`, the skips read from each connection's walk engine
    (`WalkEngine::skips`, outbound/language api.txt line 95), one test-support function `linked()`. My pick: one list;
    `build.rs`'s generated text changes with it. `LanguagePort` is implemented for `Languages` only, and `query run`
-   hands a port to lint (`LintParts.languages`), project and validate; the language listing has `impl LanguagePort for
-   Arc<L>` and `for &L`, so the composition calls `connections()` once per process and shares the list. Accepted (owner:
+   hands a port to lint (`LintPorts.languages`), project and validate; the language listing has `impl LanguagePort for
+   &L`, and holders call through `Arc<dyn LanguagePort>` by deref, so the composition calls `connections(kit)` once per
+   process and shares the one port. Accepted (owner:
    accept all picks for now): one language list.
 5. **Where the replay suite lives.** Example: 61 tests in `tests/replay/` that lint through `ryo_sdk::Linter` (111 SDK
    paths), placed in the command line by the cli spec's `replay-suite` template; main's
@@ -753,17 +806,13 @@ CROSSED: per request
    crate"). What we get by keeping: no spec change, no move during the build; the cost is a dev-dependency on the SDK.
    My pick: keep them here, restated only where they name `linked_sdk`. Made (owner: make it now): they stay in
    the command line (no spec change, no move); nothing is moved afterwards.
-6. **`ryo_lint::LintError` keeps the SDK's `#[non_exhaustive]`, or not.** Example: the tip's `impl Remedy for
-   ryo_sdk::query::RunError` ends in `_ => Next::Report` (remedy.rs:96) because `RunError` is `#[non_exhaustive]` (sdk
-   query/run/errors.rs:7); the SDK's `LintError` is too (lint/errors.rs:10), and the SDK re-exports lint's. Why:
-   `remedy.rs` denies `clippy::wildcard_enum_match_arm` so a new variant does not compile until it has a next step; a
-   non-exhaustive foreign enum cannot be matched without a wildcard, so that guarantee is lost for the one error `query
-   run` ends with. What we get: exhaustive, the command line names all 17 variants and a new one fails its build, but
-   SDK users lose additive variants; non-exhaustive, SDK users keep them and the command line keeps one `_ =>
-   Next::Report` arm. My pick: keep `#[non_exhaustive]` (a published SDK type) and the one arm, as at the tip;
-   `remedy_test.rs` names every variant known today so a new one shows as `Report` in review. Accepted (owner: accept
-   all picks for now): `LintError` stays open (`#[non_exhaustive]`); one catch-all arm; a test names every variant known
-   today.
+6. **`ryo_lint::LintError` exhaustive or not.** Example: the tip's `impl Remedy for ryo_sdk::query::RunError` ends in
+   `_ => Next::Report` (remedy.rs:96) because `RunError` is `#[non_exhaustive]` (sdk query/run/errors.rs:7), while
+   `remedy.rs` denies `clippy::wildcard_enum_match_arm` so a new variant does not compile until it has a next step.
+   inbound/lint lists `LintError` with no `#[non_exhaustive]` (inbound/lint api.txt); against an exhaustive enum, a
+   wildcard after the named arms is unreachable (`-D warnings` refuses it). Made (structure, ledger L58):
+   `LintError` is exhaustive; `remedy.rs` names all 16 variants with no wildcard arm; `RunError`, which lint marks
+   `#[non_exhaustive]` as at the tip, keeps its one `_ => Next::Report` arm.
 7. **The tip's distribution proof.** Example: six tests of
    `crates/ryo/distribution/target_test.rs`, `proof/contract_test.rs` and `proof/summary_test.rs` prove what main's
    `tests/smoke.rs` does not (registries have targets and are declared, findings mismatches refused whatever the speed,
@@ -777,7 +826,7 @@ CROSSED: per request
    `pub fn layer<S>() -> Option<impl tracing_subscriber::Layer<S>>` (`output-progress`), `pub const fn code(self) -> u8`
    (`outcome`), `pub const fn dry_run(self) -> bool` (`output-dry-run`), `pub enum Outcome`, `pub mod remedy`
    (f4ae3bd802:tastemaker/specs/cli/0.13.0/templates/). This listing, by the owner's later rules, has
-   `ProgressLine { Drawn, Silent }` (no Option), `ExitStatus`, `DryRun`, `RemedyText`, `EventName`
+   `ProgressLine { Drawn, Silent }` (no Option), `ExitStatus`, `DryRun`, `RemedyText`
    (owner: no bare types "for the command line" either) and everything but `resources::{command, run}`
    `pub(crate)` (owner: "the ONLY contracts that we should see are the use cases"). Decision 3's accepted pick
    ("keep the surface the cli spec writes; no new `idiomatic.arch/cli`
@@ -788,10 +837,45 @@ CROSSED: per request
    move (no work order edits `crates/tastemaker`, gate-outcome.md). **Recommend: 0.14.0 for Ryo's command line only,
    drafted in tm-entries.md section 4; decision 3 reads "superseded by decision 9".** Accepted (owner: "sure whatever
    those look fine"): a new version, `idiomatic.arch/cli` 0.14.0, whose templates write this listing's shapes
-   (`ProgressLine { Drawn, Silent }`, `ExitStatus`, `DryRun`, `RemedyText`, `EventName`, Ryo's typed `Edge`, every item
-   but `resources::{command, run}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone (tm-entries.md section 4);
+   (`ProgressLine { Drawn, Silent }`, `ExitStatus`, `DryRun`, `RemedyText`, Ryo's typed `Edge`, every item but
+   `resources::{command, run, CommandLine}` `pub(crate)`), locked by Ryo's `tastemaker.lock` alone (tm-entries.md
+   section 4);
    Tastemaker's and Asymptote's command lines keep 0.13.0 until they move. Decision 3 now reads "superseded by decision
    9".
+
+10. **The `PAGER` the pager reads.** Example: `output/pager.rs` reads `std::env::var_os("PAGER")` (2a207464c
+    pager.rs:20, :54) to pick the program that shows a long answer. Made (a reading of the code): kept as build 139
+    reads it; it is the user's own choice of pager, read at the edge, and picks no behaviour of Ryo's.
+11. **How the compositions name the services' environments.** Example: every service takes the kit through `new`, so a
+    marker must write `type Instruments = I` for the `I` of `run<I>`; lint's `resident_memory` answers an `impl
+    RuleBudget`, which no marker can name. Made (structure): eight markers generic over `I`, the cross-file's and
+    lint's also over `B`, the budget's type; `build` answers `Box<dyn RowsUseCase>`, crossed once per run.
+12. **Where the progress line lives.** Example: `static PROGRESS: std::sync::Mutex<Option<indicatif::ProgressBar>>`
+    (progress.rs:12 at 2a207464c), a process-wide value `settle()` reaches. Made (structure: a dependency handed in for
+    a static): `run` makes a `ProgressSlot`, hands it to `render(format, slot)` (the layer draws into it) and settles it
+    after `catch_unwind`; every print settles through `Render::settle` first, at the same points as the tip.
+13. **How JSON reaches stdout.** Example: the tip prints JSON through `Encoded::json` (output.rs:268-270), holds the
+    whole document only for JSON (`written`, output.rs:159-180) and builds `RowsSchema` with `json: format ==
+    Format::Json` (output/schemas.rs:147); 19 of the 45 frozen answers use `--json`. Made (structure):
+    `Render::answer(&dyn Encoded)` and `Render::document() -> Document { Whole, Lines }`, which `written` and
+    `RowsSchema` read.
+14. **Where `ryo-profile` lives (owner D5).** Accepted (owner decision D5: "5. agreed shouldbnt be part of ryo"): not
+    in this package; `cargo install idiomatic-sh-ryo` builds and installs `ryo` only and compiles no profiling tool
+    crate; the tools package `tools/profiler` calls `resources::run(here, machine, CommandLine(rest), adapter)`
+    (ledger L48, L77).
+15. **What `query run` hands lint to keep between calls (owner D4).** Accepted (owner decision D4: "4. you should do what
+    is best for ryo's perf profile and tm will figure it out after" / "we've worked hard to avoid ... many paths and
+    just hve a single one"): the one keep-nothing adapter `kept_run::factory::off()`, since `query run` is one call per
+    process; lint asks it on every call and never branches on it.
+16. **Which validate answers word a rule lint could not run.** Example: build 139's edge answers `Unrunnable` only for
+    `Ok(_)` and `Catalog`, and `Rule` for every other refusal (sdk lint/session/entry.rs:200-203). Made (a reading of
+    the code, ledger L87): `CliRefusal` answers `Spanned` for `Refused`, `Uncompilable` and `UnknownKind`, and
+    `Unspanned` only for a text validate accepts.
+17. **How `query run`'s failure is printed.** Example: the tip printed the SDK's `RunError` through
+    `RunSchemaError::Failed` (query/run/schemas.rs:11-12), its wording the SDK's mapping (sdk
+    query/run/schemas.rs:39-69).
+    Made (structure, ledger L54): `RunSchemaError::Failed(ryo_lint::RunError)`, made by `RunError::from_lint(error,
+    plurality)`; the mapping and its texts are lint's.
 
 ## 11. Not checked
 
@@ -821,9 +905,9 @@ CROSSED: per request
   one row in edges/cli/tests.tsv: 57 carried and 3 restated (tests-coverage.tsv), and the fixture's
   `composed_span_witness_checks_both_boundaries_and_nonempty_extent` restated (tests.tsv:95; tests-coverage.py skips
   `tests/fixtures/`).
-- Whether `ryo_store::Stores` implements `ryo_table::Tables` as `LintParts` needs: the store sheet's claim; UNPROVEN
-  until the table spike passes. The store's `Store` is not `Send` by design (store review S4); lint's adversarial
-  review dropped the `Send` bound, so the composition type-checks on paper; not compiled.
+- Whether `ryo_store::Stores` does at run time what `LintPorts` needs: the composition type-checks in this crate's
+  `fit.rs` against the stubs (`Stores<ColumnPoolService, I>` as both environments' `StoreFactory`); the bodies are
+  proved by the table spike.
 - Whether `RowsUseCase::rows`'s table, built from `Programs::emit` rather than the SDK's second heading check, matches
   the 45 frozen answers byte for byte: not run (lint sheet section 11).
 - Line counts exclude `benches/` and `tests/`; the plan's 3,344 for the tip differs from my 3,319 by method (not
@@ -833,10 +917,10 @@ CROSSED: per request
 
 Parts of the composition that come from the other crates' listings:
 
-- The composition (sheet 5r) as the SDK composes its own, plus `ryo_python::linked` (the command line links its
-  languages), `WorkersToStartUseCaseImpl::new(machine)` with `.workers_to_start(asked)`, and lint's `refusal` as
-  `Arc::new(CliRefusal(validate))` over its `ValidateUseCaseImpl` (`answered` does no after-call wording of
-  `Unrunnable`). IMPORTS names `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks;
+- The composition (sheet 5r) as the SDK composes its rows edge, plus the nine languages' `linked(kit)` (the command
+  line links its languages), `WorkersToStartUseCaseImpl::new(machine, kit)` with `.workers_to_start(asked)`, and lint's
+  `refusal` as `Arc::new(CliRefusal { validate })` over its `ValidateUseCaseImpl` (`answered` does no after-call
+  wording). IMPORTS names `tree`. moves.tsv: scenarios.rs and the replay rule are left behind to benchmarks;
   governing.rs (35-81) and manifests.rs (6-11, 33-55, 108-141) carry the inline-query tests and `workspace()`; main.rs
   keeps `mod governing;`/`mod manifests;`; base.rs drops `mod rules` and `parameter`; the workspace members list the
   three linter-bench packages. tests.tsv: the 18 scenario rows go, the three inline-query tests are carried.
@@ -852,11 +936,11 @@ No point here (one line per place: per cell, per row, per element or per token; 
 
 - one cell rendered: none: per-cell
 
-Swappable parts injected through `new`: the adapter the binary's `main` picks (`ryo`: `InstrumentsOff`; `ryo-profile`:
-`InstrumentsOnAdapter` or one tool's adapter, whose lines are the only timing output); the render picked from
-`--format`; the global allocator. There is no `profile` build and no `--timings`.
+Swappable parts injected through `new`: the adapter `run<I>` is handed (`ryo`: `InstrumentsOff`; the tools package's
+`ryo-profile`: a `ryo_profile` adapter, whose lines are the only timing output); the render picked from `--format`; the
+global allocator. There is no `profile` build and no `--timings`.
 
 The bench (O4, settlement 7): `benches/performance.rs` is the crate's `performance` bench (moves.tsv row), one bench per
 command, run by the Asymptote template; the never-run `commands` bench stays deleted (cli spec 0.13.0, "owner, option
-1"). No cargo feature but `fixtures`: no `metered` feature (settlement 6), no `profile` feature; the second binary
-`ryo-profile` holds the real tools.
+1"). No cargo feature but `fixtures`: no `metered` feature (settlement 6), no `profile` feature; the real tools are
+`ryo_profile`'s, reached by the tools package's `ryo-profile`.

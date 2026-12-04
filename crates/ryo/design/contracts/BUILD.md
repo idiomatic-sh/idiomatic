@@ -97,7 +97,7 @@ The build passes when every row holds.
 | Same answers | findings identical to build 139 on all 12 workloads | `$P/short-check.sh` | gate-outcome.md |
 | Parity | Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015: unchanged | `$S/three-scores.py` | benchmarks/spec.md |
 | Every bar cell (CPU on one worker, wall on ten, peak, start-up, warm, one edit, store) | `median(new) <= median(build 139) x (1 + NF)`, both in the same quiet window, three passes each | `$G/window-nine.sh`, `$G/gate-compare.py` | gate-outcome.md "The rule", "Noise floors measured" |
-| Instructions | no more than +0.2% per crate and in total against build 139 (G1) | `$S/price.py`, `$S/price-root-split.py` | gate-nocopy.md |
+| Instructions | no more than +0.2% per crate and in total against build 139 (G1) | `$S/price-line-run.py` (Callgrind), `$S/price-root-split.py` | gate-nocopy.md |
 | Allocator calls | no more than +0.5% (G3) | `$S/price-malloc-calls.py` | gate-nocopy.md |
 | No profiling in default builds | 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` (G5); `ryo` links no `ryo_profile` (G6) | `nm` over each binary | gate-nocopy.md |
 | Every crate | its brief's BUILDER and INTEGRATOR halves pass; its checklist A to N all PASS | each crate's brief.md | REVIEW-CHECKLIST.md |

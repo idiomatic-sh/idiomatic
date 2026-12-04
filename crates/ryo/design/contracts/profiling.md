@@ -116,7 +116,7 @@ pub fn on(file: TraceFile) -> impl RunClocksPort;
 | The product: the SDK's `Linter::new`, the `ryo` binary, the `tm`, `vec`, `vec_ts`, `vec_rust` images | `InstrumentsOff::new()` |
 | `ryo-profile` (the profiler package `idiomatic-sh-ryo-profiler` in `tools/profiler`, outside the `ryo` package) | `factory::on(trace_file)`, or the one adapter `--tool <name>` names |
 | `ryo-profile-alloc` (the same package; its global allocator is `dhat::Alloc`) | `factory::allocations()`, or `factory::heap_snapshot()` with `--tool heap` |
-| An SDK user who wants measurement | depends on `ryo_profile` and passes an adapter to `Linter::instrumented(languages, pool, cache, instruments, report)` |
+| An SDK user who wants measurement | depends on `ryo_profile` and passes an adapter to `Linter::instrumented(languages, pool, cache, instruments, report)`; the fifth argument, the session report (`report::check_session_line()` for the images, `report::node_counters_event()` for the harness), stays (owner decision D6: "6. we want maxium instrumentation so we can default make great decisions") |
 | The `*_metered` images | a `ryo_profile` adapter in their `main`, through `Linter::instrumented` |
 
 ### 5.4 Key types

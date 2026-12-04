@@ -465,7 +465,8 @@ pub enum QueryPlurality {
     /// Several queries.
     Several,
 }
-/// How much memory `rows` may use.
+/// How much memory `rows` may use; `#[non_exhaustive]`, `Clone, Copy, Debug, PartialEq, Eq` as build 139's
+/// (sdk domain/capacity/types.rs:32-34), so an edge hands one budget to both memory ports.
 pub enum MemoryBudget {
     /// This many bytes.
     Bytes(NonZeroU64),

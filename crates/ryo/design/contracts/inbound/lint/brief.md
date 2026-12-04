@@ -39,7 +39,7 @@ Paths used below:
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface: 213 public lines above NO LONGER PUBLIC (143 USE CASES, 38 PORTS, 32 FACTORIES) |
 | moves.tsv | every file or range to move, from where, and how it changes (277 rows) |
-| tests.tsv | every test that must pass (227 rows) |
+| tests.tsv | every test that must pass (228 rows) |
 | sheet.md | the evidence: 5b the nine steps of `lint` and `rows`, 5d types, 5j injection, 5t Files, 5df path globs, 7 perf gains, 9 checks, and the closing sections (reconcile, fixes, profiling), which override older lines above them |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
@@ -78,7 +78,7 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator (real tree) | bead .21; bead .26 |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py ryo_lint` | prints nothing (213 public lines: 143 USE CASES, 38 PORTS, 32 FACTORIES) | Builder | bead .21 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 174 in-crate tests by name (177 rows less the bench row and the 2 dropped screens contract rows), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
+| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-lint --features fixtures`, the SDK's 8 lint test files | 175 in-crate tests by name (178 rows less the bench row and the 2 dropped screens contract rows), 42 SDK tests, 0 ignored | Builder (stub-free ones), Integrator (all) | bead .21; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator, per line | bead .21; bead .26 |
 | Findings identical to build 139 | `short-check.sh` 12 workloads; `landing-gate.sh` step 1 | every workload equal to its reference | Integrator | bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo_lint against build 139's mapped functions (sdk lint session + executor ranges, crate map from moves.tsv) | +0.2% or less on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | bead .26 |
@@ -162,6 +162,7 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
    │   │           ├── use_case.rs                              # RowsUseCaseImpl, RowsPorts
    │   │           ├── types.rs                                 # the table types
    │   │           ├── errors.rs                                # RunError, QueryPlurality (ledger L54)
+   │   │           ├── errors_test.rs                           # from_lint over build 139's six rows
    │   │           └── use_case_test.rs                         # rows checks memory before reading
    │   ├── domain.rs                                            # mod admit; mod route; mod decode;
    │   ├── domain                                               # the run's steps
@@ -357,10 +358,10 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
    Swappable parts it takes instead: path selection (`PathGlobsPort`), the kept run, the session report, the load, the
    scan, receive and cross-file use cases, the refusal call, the scheduler (and the owner-thread session through it).
 
-5. WRITE THE TESTS (tests.tsv, 227 rows)
+5. WRITE THE TESTS (tests.tsv, 228 rows)
 
-   All rows: restated 130, carried 14, new 81, dropped 2 = 227. In this crate: 177 rows (restated 123, carried 13, new
-   39, dropped 2), of which one is the bench row and 2 are the dropped screens contract rows, so 174 tests by name.
+   All rows: restated 131, carried 14, new 81, dropped 2 = 228. In this crate: 178 rows (restated 124, carried 13, new
+   39, dropped 2), of which one is the bench row and 2 are the dropped screens contract rows, so 175 tests by name.
    Elsewhere: 42 in edges/sdk's tests (new), 6 in project's budget guard (restated), 1 in corpus (restated), 1 in the
    command line (the 45 frozen `query run` answers, carried).
 
@@ -375,7 +376,7 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
    | rules | use_case_test/rules/test.rs (19) | violation_is_reported_with_path_and_span ... edge_columns::succeeds, errored_rule::succeeds |
    | runs | use_case_test/runs/test.rs (16) | unread_files_are_reported ... fails_when_language_port_fails |
    | open (folded) | use_case_test/open/test.rs (4) | opens_a_session_over_a_root, opening_preserves_declared_project_authority, a_budget_the_machine_cannot_give_is_refused, fails_when_language_port_fails |
-   | rows | rows/use_case_test.rs (4) | rows_of_the_rules_own_columns_are_written_up_to_the_limit, fails_when_memory_port_fails, fails_when_memory_cannot_be_read, rows_reads_memory_before_the_first_scan |
+   | rows | rows/use_case_test.rs (4), rows/errors_test.rs (1) | rows_of_the_rules_own_columns_are_written_up_to_the_limit, fails_when_memory_port_fails, fails_when_memory_cannot_be_read, rows_reads_memory_before_the_first_scan; succeeds (`RunError::from_lint`, ledger L54) |
    | the contract every LintUseCase runs | lint/fixtures/contract.rs (1) | check |
    | private helpers | lint/service_test.rs (1), lint/service.rs (1), cases_test.rs (1) | a_later_request_on_the_same_overlay_that_lists_a_project_file_gives_it_the_environment, delivery_skips_only_confirmed_empty_answers_within_the_range, succeeds |
    | memory port (carried) | memory adapter_test.rs (7), memory fixtures/fake_test.rs (6) | the_machine_says_what_a_run_may_use..., succeeds, refuses ...; a_fake_with_memory_to_spare_reports_it ... fails |
@@ -671,7 +672,7 @@ git grep -nE 'completed_calls|ryo_executor|ryo_core|ryo_values|bench-hooks|stati
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-lint --features fixtures` | passes the 174 tests of tests.tsv whose destination is in this crate and whose fate is not dropped (177 rows less the bench row and the 2 dropped screens contract rows), by name, 0 ignored |
+| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-lint --features fixtures` | passes the 175 tests of tests.tsv whose destination is in this crate and whose fate is not dropped (178 rows less the bench row and the 2 dropped screens contract rows), by name, 0 ignored |
 | I2 | the SDK's 42 end-to-end lint tests pass | see I2 below | passes the 42 (with the edges/sdk build) |
 | I3 | the crate depends on exactly its listed crates | `cargo tree -p idiomatic-sh-ryo-lint -e normal --depth 1 --prefix none` | lists exactly the 16 Ryo crates of "Before you start", globset, sysinfo, thiserror, tracing |
 | I4 | Tastemaker passes on the crate | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/inbound/idiomatic-sh-ryo-lint |
