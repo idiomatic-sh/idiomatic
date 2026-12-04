@@ -40,6 +40,7 @@ checkout of HEAD. IMAGES = the images build/ports/images.sh builds from HEAD. TA
 | fit.rs | the compile probes: the moved code's calls through `ryo_language` alone, compiled into all nine stubs |
 | outbound/language/api.txt | the words a language writes |
 | ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| ../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 5; they are part of this build, not later. |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 

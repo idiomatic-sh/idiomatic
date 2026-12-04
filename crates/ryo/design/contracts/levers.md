@@ -58,26 +58,26 @@ measured" rows); the beads of section 0.
 
 ### 5.1 Use cases (what the crate offers)
 
-The call-level seam for L7 is on execute's listing (application/execute/api.txt:62-64). At build 139 `share` holds the
-`ScanInputs` and binds nothing; `open` binds, merges and prepares screens per worker, exactly as M8, M12 and M14 do.
-Perf row 13 later fills `Shared` with the bound programs, the screens and the frozen words, inside execute:
+The call-level seam for L7 is on execute's listing (application/execute/api.txt:51-53). In this build `share` fills
+`Shared` with the frozen prepared set (the bound programs, the screens and the frozen words), once per call, and `open`
+reads it ([upgrades.md](upgrades.md) section 4, which supersedes M8 and M14 for the parts it names):
 
 ```rust
-/// Opens the scan's workers (application/execute); the call-level seam lets perf row 13's frozen prepared set land
-/// inside execute later.
+/// Opens the scan's workers (application/execute); the call-level seam where perf row 13's frozen prepared set is
+/// made once per call (upgrades.md section 4).
 pub trait ryo_execute::inbound::use_cases::scan::interface::ScanWorkers {
-    /// What one call's workers all read; at build 139 it holds the `ScanInputs` and nothing else.
+    /// What one call's workers all read: the frozen prepared set (`ryo_execute::FrozenScan`, upgrades.md section 4).
     type Shared<'p>: Sync;
-    /// Called once per call by lint before it spreads the jobs; binds nothing at build 139.
+    /// Called once per call by lint before it spreads the jobs; binds each language and prepares its screens once.
     fn share<'p>(&self, inputs: ryo_execute::ScanInputs<'p>) -> Self::Shared<'p>;
-    /// Makes one worker's scratch; the worker binds, merges and prepares its screens here, as build 139 does.
+    /// Makes one worker's scratch over the shared set; the worker seeds its dictionary from the frozen one.
     fn open<'s, 'p>(&self, shared: &'s Self::Shared<'p>, share: ryo_table::WorkerShare) -> ryo_execute::ScanScratch<'s, Self::Store>;
 }
 ```
 
 Lint's use case calls `share` once per call before `LintEnv::Spread`, and each job calls `open(&shared, share)`; no lint
-line changes. The shape has no `Option` and no bare primitive, and copies nothing: `Shared` borrows what `ScanInputs`
-borrows. Its cost is one method and one associated type, crossed once per call.
+line changes. The shape has no `Option` and no bare primitive. Its cost is one method and one associated type, crossed
+once per call; execute's listing names the frozen set (upgrades.md section 4.3).
 
 ### 5.2 Ports (what the crate needs or implements)
 
@@ -149,10 +149,13 @@ Feature: Verdict of a lever
 
 ## 8. Performance
 
-**46 levers: 38 ONE-CRATE, 2 SPLITS, 4 CROSSES-CONTRACT, 2 SPLIT FIRST.**
+**46 levers: 38 ONE-CRATE, 2 SPLITS, 5 CROSSES-CONTRACT, 1 SPLIT FIRST.** The levers marked "in this build" are
+built in their crates from the start ([upgrades.md](upgrades.md), the section named); the rest are perf work after the
+build.
 
 | Crossing lever | Why |
 |---|---|
+| L7, the frozen prepared set shared by every worker | Execute's `Shared` names a listed type; `BoundPrograms` is `Sync`; `PreparedProgram` holds the shared records (upgrades.md section 4.3) |
 | L24, languages interning straight into the run's dictionary | Crosses by nature; the one-crate half is L25. |
 | L28, a new relation so a rule stops re-deriving a fact the language holds | Additive; the designed extension point. |
 | L30, a new general RyoQL operation | Adds lines to operators only. |
@@ -166,15 +169,15 @@ room) are not crossing levers under the drafts: they cross only through calls al
 
 | # | lever | source | what it changes | crates whose code it touches | api.txt line that must change | verdict |
 |---|---|---|---|---|---|---|
-| L1 | one admission, lint half | M48; ryo-fmx3.1.13.19 (empty epoch 19 ms) | lint stops re-shaping each request per round and stops counting an empty epoch; one `load` per call | lint | none: `LintUseCase::lint(&self, Vec<ryo_lint::LintRequest>) -> ryo_lint::LintRound` (inbound/lint/api.txt:46) hides the rounds | ONE-CRATE |
-| L2 | one admission, programs half | M48; .13.19 (per-rule typing 103 ms) | `load` types each merged node once, not each rule in a throwaway run (`Admission::prepare`) | programs | none: `Load::load(&self, LoadRequest<'_>) -> LoadedRules` (domain/programs/api.txt:45) | ONE-CRATE |
-| L3 | producers parsed once (RUF100) | M11; .13.19 (64 ms) | an observing rule's producers are read from the load's own parsed rules, not re-pushed as text | programs | none: `ObservationProducer { pub rule: ryo_operators::RuleOrdinal, .. }` (domain/plan/api.txt:55) already names them by ordinal | ONE-CRATE |
-| L4 | one lowering per load | M9; perf rows 1, 8, 20 | `Lower::logical` called once at load over every rule, not per worker at bind; equal steps across catalogs become one node | programs (where `logical` is called); plan (`SharedSteps`, private) | none: `Lower::logical<T>(&self, &ryo_plan::Plan, &[ryo_operators::RuleOrdinal], ..)` (domain/plan/api.txt:47) | ONE-CRATE |
+| L1 | one admission, lint half; **in this build: upgrades.md section 3** | M48; ryo-fmx3.1.13.19 (empty epoch 19 ms) | lint stops re-shaping each request per round and stops counting an empty epoch; one `load` per call | lint | none: `LintUseCase::lint(&self, Vec<ryo_lint::LintRequest>) -> ryo_lint::LintRound` (inbound/lint/api.txt:46) hides the rounds | ONE-CRATE |
+| L2 | one admission, programs half; **in this build: upgrades.md section 3** | M48; .13.19 (per-rule typing 103 ms) | `load` types each merged node once, not each rule in a throwaway run (`Admission::prepare`) | programs | none: `Load::load(&self, LoadRequest<'_>) -> LoadedRules` (domain/programs/api.txt:45) | ONE-CRATE |
+| L3 | producers parsed once (RUF100); **in this build: upgrades.md section 2** | M11; .13.19 (64 ms) | an observing rule's producers are read from the load's own parsed rules, not re-pushed as text | programs | none: `ObservationProducer { pub rule: ryo_operators::RuleOrdinal, .. }` (domain/plan/api.txt:55) already names them by ordinal | ONE-CRATE |
+| L4 | one lowering per load; **in this build: upgrades.md section 2** (the merge once per call; the per-rule split stays, section 2.6) | M9; perf rows 1, 8, 20 | `Lower::logical` called once at load over every rule, not per worker at bind; equal steps across catalogs become one node | programs (where `logical` is called); plan (`SharedSteps`, private) | none: `Lower::logical<T>(&self, &ryo_plan::Plan, &[ryo_operators::RuleOrdinal], ..)` (domain/plan/api.txt:47) | ONE-CRATE |
 | L5 | faster lowering | .13.19 (412 rules 95-98 ms) | lowering's own passes | plan | none | ONE-CRATE |
 | L6 | faster parse at start-up | ryoql sheet 8 (no parse bench yet) | the winnow adapter | ryoql | none | ONE-CRATE |
-| L7 | frozen prepared set shared by every worker | row 13 parked 89d13a19e; M8, M12, M14; ryo-wmbk | bind, merge and screens made once per call and read by every worker; worker dictionary a layer | execute, programs, screen, operators (`PreparedProgram` without `Rc` caches), symbols | none further: the call-level seam `ScanWorkers::share` / `Shared` / `open(&shared, share)` is listed (application/execute/api.txt:62-64; section 5.1) | SPLITS |
+| L7 | frozen prepared set shared by every worker; **in this build: upgrades.md section 4** | row 13 parked 89d13a19e; M8, M12, M14; ryo-wmbk | bind, merge and screens made once per call and read by every worker; the worker's dictionary seeded from the frozen one (a copy, as measured; the layer is L8) | execute, programs, screen, operators (`PreparedProgram` holds the shared records) | yes: application/execute/api.txt:174 (`Shared<'p> = ryo_execute::FrozenScan<'p>`, and that struct listed), domain/programs/api.txt:113 (`BoundPrograms` Send + Sync), domain/operators/api.txt:38 and :103 (the shared records); the lines are in upgrades.md section 4.3 | CROSSES-CONTRACT |
 | L8 | worker dictionary as a layer, not a copy | M12; symbols api.txt:121 note | `Dictionary::seeded` copies the base; `FrozenDictionary::layer` does not | symbols (or execute, by calling `layer`) | none: both `Dictionary::seeded(&FrozenDictionary)` (domain/symbols/api.txt:59) and `FrozenDictionary::layer(&self)` (:53) are listed | ONE-CRATE |
-| L9 | language facts asked once per call | M10 | `LinkedLanguage` built once per call, not per worker at `open` | execute | none: `ScanLanguage { .., pub linked: &'p ryo_programs::load::types::LinkedLanguage, .. }` (application/execute/api.txt:63) | ONE-CRATE |
+| L9 | language facts asked once per call; **in this build: upgrades.md section 4** (implied by binding once per call) | M10 | `LinkedLanguage` built once per call, not per worker at `open` | execute | none: `ScanLanguage { .., pub linked: &'p ryo_programs::load::types::LinkedLanguage, .. }` (application/execute/api.txt:63) | ONE-CRATE |
 | L10 | cross-file rules run as their inputs become ready | .16.6 (owner: "you could use rayon for that") | project orders its jobs by readiness and spreads them in waves | project | none for waves (`SchedulerPort::run`, outbound/scheduler/api.txt:49). A dynamic spawn would need a new scheduler method, added only if waves fail | ONE-CRATE |
 | L11 | cross-file spreading threshold | M37 (≥128 works, >1 group) | the cohort rule | project | none | ONE-CRATE |
 | L12 | select kernel | 10.4 (select 64.8% of operator CPU) | select's `prepare` and kernel | operators | none | ONE-CRATE |
@@ -187,14 +190,14 @@ room) are not crossing levers under the drafts: they cross only through calls al
 | L19 | fill order and granularity | row 12 (not measured); the reverted two-step fill | the per-file cache behind `PlanInputs` and `ScreenFile` | execute | none | ONE-CRATE |
 | L20 | one screen call per file, fills on demand | M15 | execute makes `ScreenFile::facts` fill on first use; screen merges its two passes | execute, screen | none: `ScreenFile::facts(&self, ryo_relations::Relation) -> ryo_screen::Facts<Self::Reader<'_>>` (application/screen/api.txt:84); `ScreenPass` (:65) stays | SPLITS |
 | L21 | screen reads filled relations in place | M16 | no copy into a screen table; node cells stripped of their file number on read | execute (its `ScreenFile` impl) | none: `ScreenFile::Reader<'r>: TableRead + Copy` is listed | ONE-CRATE |
-| L22 | screening: more pairs decided, cost order, caches | 10.4 (most gain); rows 11, 19, 28, 29, 35, 49 | the witness algebra and the screens' own caches | screen | none | ONE-CRATE |
+| L22 | screening: more pairs decided, cost order, caches; **the per-file filter is in this build: upgrades.md section 1** | 10.4 (most gain); rows 11, 19, 28, 29, 35, 49 | the witness algebra and the screens' own caches | screen | none | ONE-CRATE |
 | L23 | step-level early stops | rows 38, 41; operators sheet 7a | `Gate` and `empty_when` | operators | none | ONE-CRATE |
 | L24 | languages intern straight into the run's dictionary | M13; symbols' rejected decision 3 (M13) | the dictionary lent to `fill` becomes the run's; the store's word map becomes identity | the nine languages, execute, store | yes, in words: language/api.txt:7 states "every `&mut ryo_symbols::Dictionary` a language is handed is the file's own words". The signatures (`FactSource::fill`, :120) keep their types | CROSSES-CONTRACT |
 | L25 | cheaper word translation in the store | row 39 (Django 16.29 -> 13.93) | the store's word cache behind `write_filled` | store | none: `Tables::write_filled(&mut self, &Self::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> Self::Writer` (domain/table/api.txt:71) | ONE-CRATE |
 | L26 | parse and walk per language | 10.4 (11-22%); rows 33, 44 | the walker and tree writer | languages/<one language> (domain/tree for the layout) | none | ONE-CRATE |
 | L27 | fill per language | 10.4 (13%); rows 24, 31 | each `Fillers::<relation>` | languages/<one language> | none | ONE-CRATE |
 | L28 | a new relation, so a rule stops re-deriving a language fact | 10.4 cause 2; rows 31, 44, 56 | a catalog item, each language's fill, the rule text | relations, language (generated method), each language, the pack | yes, additive: a new `ryo_relations::catalog::collections::relations::<module>::item::<Relation>` (domain/relations/api.txt:158) and a generated `Fillers::<relation>` (outbound/language/api.txt:56) | CROSSES-CONTRACT |
-| L29 | I001 and the rule-pack slowdown | row 3; ryo-fmx3.1.16.13; gate-outcome.md (pack caveat); ryo-wmbk | (a) rewrite the rule text; (b) a keyed join in place of the comment-by-import cross join; (c) the regex scan's cost | (a) the pack only; (b) plan; (c) operators | none | ONE-CRATE |
+| L29 | I001 and the rule-pack slowdown; **route (a), the rule text, is in this build: upgrades.md section 7** | row 3; ryo-fmx3.1.16.13; gate-outcome.md (pack caveat); ryo-wmbk | (a) rewrite the rule text; (b) a keyed join in place of the comment-by-import cross join; (c) the regex scan's cost | (a) the pack only; (b) plan; (c) operators | none | ONE-CRATE |
 | L30 | a new general RyoQL operation | .16.13's fallback ("a RyoQL operation .. general") | a new operator word with its kernel and screening meaning | operators; plan (lowering, private); ryoql only for a new argument shape (private) | yes, additive: a new variant of `pub enum ryo_operators::operator_catalog::types::OperatorCall` (domain/operators/api.txt:144) and its arguments struct | CROSSES-CONTRACT |
 | L31 | answers as store tables | M1; draft execute decision 5 | `AnswerRows` laid out as a table | store | none: `Tables::Answers: ryo_table::TableRead + Send + Sync + 'static` (domain/table/api.txt:77) is opaque | ONE-CRATE |
 | L32 | answer words without the lock | M2 | `Words` behind `Arc<RwLock>` inside `AnswerRows` | store | none | ONE-CRATE |
@@ -209,7 +212,7 @@ room) are not crossing levers under the drafts: they cross only through calls al
 | L41 | one Python file in many versions read once | .16.9 | the project environment keyed by content, not by version | inbound/lint (its private `FileProject` implementation over corpus's memo) | none | ONE-CRATE |
 | L42 | session without a thread-local or the owner thread | M19 | a lock in place of `on_owner` | lint | none: `SchedulerPort::on_owner` (outbound/scheduler/api.txt:50) stays listed, unused | ONE-CRATE |
 | L43 | decoding answers | 10.4 (2-3%) | lint's decode of `AnswerRows` (M44) | lint | none | ONE-CRATE |
-| L44 | the three-driver join loss, its CPU and peak half | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB; no split on record); ryo-wmbk | unknown until split | candidates: execute (the per-file driver, `check_session.rs`, 145 commits), lint, programs | unknown | SPLIT FIRST |
+| L44 | the three-driver join loss, its CPU half; **in this build: upgrades.md sections 1, 2, 3, 5 and 6** | gate-outcome.md (Django 5.77 -> 7.80 s, peak 272 -> 433 MiB); split on fastapi at one worker by `build/join-split/REPORT.md` (driver +6.097 billion Ir, pack +2.279 billion) | the per-file screen filter, one plan and one lowering, one admission, the file-existence lookups, the index builds | screen; plan, programs, execute, operators; lint; languages, corpus; table, operators | see each section of upgrades.md | SPLITS |
 | L45 | `query run`, one large query | .16.12 (2.18 -> 2.66 CPU-s, 87 -> 115 MB) | unknown: in read, parse or evaluation of the function relation | candidates: execute, operators, languages/rust | unknown | SPLIT FIRST |
 | L46 | release any of the five between calls (six with the screens' requirement cache) | owner D4 part (3); mechanisms.md M19; perf rows 7 and 23 (peak memory), row 10 (hashing) | whether the lint session keeps answered pairs, populations, admissions, interned host tables, the selection memo and glob filters, and each `Programs`' `ScreenRequirements` between calls, and the per-file content key and record made under `off()` on the one path: decided by a measurement on Ryo's own cells after the move, not on Tastemaker's needs | lint | none | ONE-CRATE |
 
@@ -227,8 +230,9 @@ Notes are given only where the table needs a reason.
 - **L4.** The programs sheet places the per-worker merge in `bind/service.rs`. Moving the one `logical` call into
   `load` is a programs change. Plan's hash-consing (`SharedSteps`) is private to plan. The plan sheet's decision 3
   guard still holds: the cut stays per rule (`PlannedRule.cut`).
-- **L7 (row 13).** Measured as a whole only: ten workers on fastapi took 3.619 against 1.380 CPU-s, and prep 1.637
-  against 0.351 s. That was the prototype against the tip, not build 139 (symbols/sheet.md:448, :574-575).
+- **L7 (row 13).** In this build (upgrades.md section 4). Its own figure is the tip's `prep=` counter on fastapi, 1.637
+  CPU-s at ten workers against 0.351 at one: about 1.29 CPU-s of re-binding (`build/join-split/GAINS-SCOPE.md`, gain
+  1b). The 3.619 against 1.380 CPU-s headline mixes it with the one-worker driver gap and the pack.
   - Each part except one is already private:
     - programs: a second `Bind` (programs sheet);
     - operators: `PreparedProgram` caches made `Sync` at prepare, in place of `Rc` and lazy (M8);
@@ -237,7 +241,7 @@ Notes are given only where the table needs a reason.
   - What it needs is a place that lives for one call and that every worker reads. `open` takes `ScanInputs` by value,
     per worker, and lint builds them. So the bound set must either ride in `ScanInputs`, which changes execute's listing
     and lint's composition, or come from a call-level step that execute owns.
-  - The `share` seam (section 5.1) is that place: move-only today, with execute owning the once-per-call step later.
+  - The `share` seam (section 5.1) is that place: execute owns the once-per-call step (upgrades.md section 4).
   - Word identity, the condition that makes it correct: what bind and `prepare_screens` intern must be the same
     `TextId` in every worker. With the seam, execute binds into one call-level `Dictionary` seeded from
     `Programs::symbols()`, freezes it (`Dictionary::freeze`), and each worker takes `FrozenDictionary::layer()`. All
@@ -278,9 +282,10 @@ Notes are given only where the table needs a reason.
   says it plainly: "a perf change lands in the store .. without touching this listing, which is the point of the crate".
 - **L39.** See section 11. It means keeping carried rows between runs: the 48.9 MB of fastapi's 53 MB whole-session
   store (project decision 3). The owner decided against that store (M26 KEEP: findings only, bead ryo-fmx3.1.11.14).
-- **L44.** The command to split it (`price-line-run.py <rev> <images> cg fastapi dagster`,
-  then `price-root-split.py`). Run it with `PRICE_BY_CRATE=1` on the rebuilt tree, which attributes instructions per new
-  crate. Once split, each part gets its own row here. Nothing on the listings is known to block any candidate.
+- **L44.** Split on fastapi at one worker (`build/join-split/REPORT.md`): the pair screen +1.00 billion Ir, one plan
+  lowered, cut and merged +1.03 billion, the per-file environment lookups +0.90 billion, evaluation machinery +0.62
+  billion, unattributed library code +0.63 billion, and zero-file start-up +2.234 billion. Its parts are upgrades.md
+  sections 1, 2, 3, 5 and 6. The peak half is not split (REPORT section 8) and stays a lever.
 
 ### 8.3 Not levers, and why
 
@@ -321,7 +326,7 @@ Measuring tools that already exist:
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | L7: a call-level seam on execute's listing | `ScanWorkers::Shared`, `share`, `open(&shared, share)` listed; move-only today; test `share_binds_nothing` (execute tests.tsv, seams group) holds now and after row 13 lands | Settled | the owner's "move, don't redesign" and PATTERN.md rule 3; lets row 13 land inside execute |
+| 1 | L7: a call-level seam on execute's listing | `ScanWorkers::Shared`, `share`, `open(&shared, share)` listed; `share` builds the frozen prepared set once per call (upgrades.md section 4); test `share_binds_nothing` (execute tests.tsv, seams group) inverts | Settled | owner: "i thought we were aligning on moving the speed upgrades in right off the bat"; PATTERN.md rule 3 |
 | 2 | L24: interning straight into the run's dictionary | no change now; if ever done, only the comment contract at outbound/language/api.txt:7 changes, signatures keep their types | Made | the work is split by design (the fill is the language's, the dictionary symbols', the translation the store's); the store's `write_filled` already confines row 39's gain to one crate (L25) |
 | 3 | L28: a new relation | no change now; additive by design (one catalog item at domain/relations/api.txt:158, a generated `Fillers::<relation>` at outbound/language/api.txt:56, each language's fill, the rule text) | Made | one crate would need a second catalog, which one-definition-per-concept forbids |
 | 4 | L30: a new RyoQL operation | no change now; additive in operators only (section 5.4); plan's matches over `OperatorCall` keep a fallback arm (plan decision 6(a)), so a new variant forces no plan edit beyond lowering | Made | plan's lowering and ryoql's operation shapes are private |
@@ -331,7 +336,7 @@ Measuring tools that already exist:
 | Item | Owner | Why it is open |
 |---|---|---|
 | L39 against the one-edit bar | owner | see below |
-| L44, the join loss (CPU and peak half) | PM | not split: run `price-line-run.py <rev> <images> cg fastapi dagster`, then `price-root-split.py` with `PRICE_BY_CRATE=1` on the rebuilt tree; each part then gets its own row |
+| L44, the join loss (peak half) | PM | the CPU half is split and in this build (upgrades.md sections 1, 2, 3, 5, 6); the peak half (Django 272 -> 433 MiB) is not split (`build/join-split/REPORT.md` section 8) |
 | L45, `query run` on one large query | PM | not split by crate |
 | L10, a dynamic spawn in the scheduler | project, scheduler | added only if measured waves leave wall time on the table |
 

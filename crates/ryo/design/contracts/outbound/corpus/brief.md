@@ -36,6 +36,7 @@ images.sh folder. TAG = the PRICE_COMPARE_TAG the integrator gave price-line-run
 | tests.tsv | every test that must pass (34 rows) |
 | sheet.md | the evidence: 5b the port, 5d how it is built, 5f no Option, 5e what stops being public, 5t files, 6 proof, 7 perf, 8 benchmarks, 9 checks, the cache's layering fix (the port, not a use case), Profiling |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| ../../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 5; they are part of this build, not later. |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 

@@ -15,15 +15,17 @@ one thing behind a contract, with every dependency handed in. It has three goals
 
 | Goal | Held by |
 |---|---|
-| Keep the performance wins | the bar-table and instruction rows of section 2 |
+| Keep the performance wins, and take the fastest measured way for each crate from the start | the bar-table, instruction and upgrade rows of section 2; [upgrades.md](upgrades.md) |
 | Keep the benchmarks | section 3, "The benchmarks that prove the code" |
 | Make later performance work quick: profile one crate, swap one part | the contracts, the injected `Instruments`, [levers.md](levers.md) |
 
 **How a difference from build 139 is judged.** Build 139 is where the code sits and the reference for answers and
 speed. Reproducing it line for line is not a goal: the new structure is the design improvement. A difference from
 build 139 is a defect when it changes an answer, costs performance, or is a mechanism that no decision in the crate's
-`spec.md` section 10 records ([mechanisms.md](mechanisms.md) holds the fate of each). A contract that the moved code
-cannot do its work through is a defect in the contract; section 6 says how it is corrected.
+`spec.md` section 10 records ([mechanisms.md](mechanisms.md) holds the fate of each) and no section of
+[upgrades.md](upgrades.md) names. Each crate is built once, with the speed upgrades `upgrades.md` gives it in from the
+start; for the mechanisms it names, that page wins over the crate's other pages. A contract that the moved code cannot
+do its work through is a defect in the contract; section 6 says how it is corrected.
 
 **Paths.** Commands on this page and in every crate brief use these variables:
 
@@ -84,7 +86,8 @@ cannot do its work through is a defect in the contract; section 6 says how it is
 | `<folder>/<crate>/spec.md` section 9 | What the crate is handed through `new`, its measuring points, and build 139's flags and special cases in its code (17 in all), each replaced by an adapter |
 | [tm-entries.md](tm-entries.md) | The Tastemaker rules that reach Ryo, the drafts' violations of them (all fixed), every crate's entries and the workspace lines |
 | [gate-outcome.md](gate-outcome.md), [gate-nocopy.md](gate-nocopy.md) | What "no worse than build 139" means, cell by cell, with measured noise floors; the measurements still open (gate-outcome.md section 8.9: the table contract's speed, S1) |
-| [levers.md](levers.md) | Perf work after the build: 45 levers, 37 of them inside one crate |
+| [upgrades.md](upgrades.md) | The seven measured speed upgrades, each in the crates that carry it: the faster code, the rows and listing lines, the target and what is not settled |
+| [levers.md](levers.md) | The perf levers: those `upgrades.md` covers are in this build; the rest are perf work after the build |
 | [scope-build.md](scope-build.md), [scope-review-build.json](scope-review-build.json) | This build's scope and its passed review |
 | [builds/](builds/) | One launch brief per bead, with the lines the launch guard needs |
 
@@ -102,6 +105,7 @@ The build passes when every row holds.
 | No profiling in default builds | 0 real-tool symbols in `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` (G5); `ryo` links no `ryo_profile` (G6) | `nm` over each binary | gate-nocopy.md |
 | Every crate | its brief's BUILDER and INTEGRATOR halves pass; its checklist A to N all PASS | each crate's brief.md | REVIEW-CHECKLIST.md |
 | Tastemaker | its test suite passes on build 139's Ryo throughout | the Tastemaker workspace tests (step 4) | this page |
+| Speed upgrades | each upgrade in `upgrades.md` has landed with its measured effect on its target line and cells, or the page records the measured reason it could not; the Tastemaker check's 7.3% instruction gain over the pre-join control is kept | `$S/price-line-run.py`, `$S/price-root-split.py`, `$G/gate-compare.py` | upgrades.md sections 1-8 |
 
 Build 139's figures, for orientation only (the gate always re-measures build 139 beside the new tree, one worker on CPU
 4,
@@ -159,8 +163,9 @@ ten workers on CPUs 0-9; the full table, with hono, vite, ripgrep, clap and the 
    unpacked after `copy_locks` so build 139's lock wins.
 3. BUILD EVERY CRATE (beads .3 to .25 and .28; 24 builders, five at a time)
 
-   1. A builder has its crate's `brief.md`, `moves.tsv`, `tests.tsv` and `api.txt`, and nothing else; `sheet.md`
-      explains them.
+   1. A builder has its crate's `brief.md`, `moves.tsv`, `tests.tsv` and `api.txt`, and the sections of
+      [upgrades.md](upgrades.md) its brief names, and nothing else; `sheet.md` explains them. The upgrades are built in
+      the crate from its first step, as part of its work order: there is no separate step for them after integration.
    2. It works in worktree `/workspaces/ryo-build/<crate>`, on branch `claude/ryo-tree-<crate>` cut from
       `claude/ryo-tree`
       after steps 1 and 2.
@@ -429,7 +434,9 @@ cargo public-api -p <pkg> -sss > /tmp/<lib>.api && python3 $C/checks/listing-dif
 
 ### Gate checks (step 5)
 
-Every row of section 2 holds, each with the command named there.
+Every row of section 2 holds, each with the command named there. The build is not done until each upgrade in
+[upgrades.md](upgrades.md) has landed with its measured effect, or that page records the measured reason it could not
+(its section 8).
 
 ## 6. If the work order is wrong
 
@@ -445,7 +452,7 @@ Every row of section 2 holds, each with the command named there.
 
 | Rule |
 |---|
-| invent a mechanism: the code that exists moves behind the contract; a mechanism build 139 does not have needs a decision in the crate's `spec.md` section 10; faster mechanisms are perf work after the build ([levers.md](levers.md)) |
+| invent a mechanism: the code that exists moves behind the contract; a mechanism build 139 does not have needs a decision in the crate's `spec.md` section 10 or a section of [upgrades.md](upgrades.md); the faster mechanisms that page names are built in from the start, and the other levers are perf work after the build ([levers.md](levers.md)) |
 | add anything that is not on the sheet; remove no contract |
 | use `Option` in a public signature or a bare primitive; silence a lint or check (`#[allow]`, `#[expect]`, a list of excused items, a baseline, `--cap-lints`): fix the code |
 | read a clock, an environment variable or a cargo feature to change behaviour; behaviour is the adapter passed through `new` |

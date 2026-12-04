@@ -22,6 +22,6 @@
   "frontMatter": "^(?:---[\\s\\S]*?\\n---[^\\S\\n]*|(?:PROCEED|RESHAPE|DEFER|DROP)\\b[^\\n]*\\nBEADS:[^\\n]*)(?:\\r?\\n|$)",
   "globs": ["templates/*.md", "*/*/spec.md", "*/*/brief.md", "*/*/sheet.md", "languages/sheet.md", "benchmarks/sheet.md", "languages/*.md", "benchmarks/brief.md", "benchmarks/spec.md",
             "BUILD.md", "START.md", "PATTERN.md", "REVIEW-CHECKLIST.md", "profiling.md", "gate-outcome.md",
-            "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "scope-build.md"],
+            "gate-nocopy.md", "levers.md", "mechanisms.md", "tm-entries.md", "scope-build.md", "upgrades.md"],
   "ignores": ["inbound/describe/**"]
 }

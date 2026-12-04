@@ -44,6 +44,7 @@ f4ae3bd802:crates/ryo/crates/execution.
 | sheet.md | the evidence: 5a the call, 5b what a caller hands in, 5c what a load answers, 5d the prepared set, 5h domain pattern, 5t Files, 5r the design (M8 to M11 as the listing has them), 7 perf gains, 8 benchmarks, 9 checks, 10 decisions, Profiling |
 | C/mechanisms.md | M8, M9, M10, M11, M48 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2, 3 and 4; they are part of this build, not later. |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 

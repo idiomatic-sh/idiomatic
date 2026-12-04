@@ -84,6 +84,7 @@ Number 19 (`inbound/describe`) was dropped and stays unused.
 |---|---|
 | [DECISIONS.md](DECISIONS.md) | Every decision on one page, with its state |
 | [BUILD.md](BUILD.md) | How the whole build runs: stubs, order, integration, gate |
+| [upgrades.md](upgrades.md) | The seven measured speed upgrades each named crate is built with, their targets and what is not settled |
 | [PATTERN.md](PATTERN.md) | The one pattern every crate follows, including the injection rule |
 | [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md) | Every pass/fail check a crate is reviewed against |
 | [templates/spec.md](templates/spec.md), [templates/brief.md](templates/brief.md) | The two templates every crate's pages follow |

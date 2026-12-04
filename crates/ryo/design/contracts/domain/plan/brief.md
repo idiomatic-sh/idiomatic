@@ -44,6 +44,7 @@ crates/ryo/crates/values/src/domain, X = crates/ryo/crates/executor/src (all at 
 | spec.md section 7 | the typed refusals `judge` makes: the 33-row table, the order, the answers that change |
 | C/mechanisms.md | M9, M11, M48 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2 and 3; they are part of this build, not later. |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 

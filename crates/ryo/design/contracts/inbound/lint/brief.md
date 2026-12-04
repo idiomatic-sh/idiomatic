@@ -42,6 +42,7 @@ Paths used below:
 | tests.tsv | every test that must pass (228 rows) |
 | sheet.md | the evidence: 5b the nine steps of `lint` and `rows`, 5d types, 5j injection, 5t Files, 5df path globs, 7 perf gains, 9 checks, and the closing sections (reconcile, fixes, profiling), which override older lines above them |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| ../../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 3 and 5; they are part of this build, not later. |
 
 - Read: `api.txt` (the interface you must produce, 213 public lines above NO LONGER PUBLIC), `sheet.md` sections 5b (the
   nine steps of `lint` and `rows`), 5d (types), 5j (injection), 5t (Files), 5df (path globs), 7 (perf gains), 9

@@ -24,6 +24,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/screen/tests.tsv | every test that must pass (34 rows) |
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 1 and 4; they are part of this build, not later. |
 | C/mechanisms.md | M14, M15, M16, the mechanisms this build moves unchanged |
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file

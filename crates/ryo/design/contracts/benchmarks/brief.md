@@ -47,6 +47,7 @@ build 139's images measured against a second copy of themselves, which sets each
 | tests.tsv | every test that must pass (441 rows) |
 | gate-outcome.md, gate-nocopy.md | the bar table, its floors, and the G1-G6 gate lines |
 | ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| ../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 7; they are part of this build, not later. |
 
 PRECONDITION (decision 5; not a DONE WHEN line): the gate repair batch has landed (build/ports/stage2/gate-repair.md:
 sheet defect rows G1 to G7, G12, G13 and G16, each with its planted failure under build/ports/gate-plants/; build 139

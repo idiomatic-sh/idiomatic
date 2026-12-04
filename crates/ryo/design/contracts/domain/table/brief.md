@@ -40,6 +40,7 @@ What you build: The table contract: the logical words every crate uses to read a
 | tests.tsv | every test that must pass |
 | sheet.md | the evidence: build 139 and main quotes, the Files list (section 5t) |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| ../../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 6; they are part of this build, not later. |
 
 - Your dependencies are the generated stubs (BUILD.md section 3 step 3). This crate imports no Ryo crate; its one
   outside crate is rustc-hash =2.1.3 (`ReservedWords`' and `ColumnIndex`'s maps, build 139's `FxHashMap`).

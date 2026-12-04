@@ -25,6 +25,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/execute/tests.tsv | every test that must pass (185 rows) |
 | C/application/execute/sheet.md | the evidence: sections 5b-5e (the calls, what `open` and `scan` take and hand up, the ports and failures), 5j (injection), 5r (no method hands out the store), 5t (files), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), and the reconcile, row 13 seam and profiling sections at the end |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2 and 4; they are part of this build, not later. |
 | C/mechanisms.md | M1, M8, M12, M14, M15, M16, M18: the mechanisms this build moves unchanged |
 
 What the crate does: execute owns one file's scan: a request's prepared programs run over one source file, and that

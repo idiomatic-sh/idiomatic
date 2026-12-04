@@ -42,6 +42,7 @@ command line's `resources::run`) compose them and hand `InstrumentsOff` in the p
 | C/domain/operators/tests.tsv | every test that must pass (259 rows) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
+| C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2, 4 and 6; they are part of this build, not later. |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3). Ryo crates imported: `idiomatic-sh-ryo-table`,
 `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-symbols`, `idiomatic-sh-ryo-measure`. Outside crates (build 139's workspace
