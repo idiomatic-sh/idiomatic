@@ -1,23 +1,73 @@
-// Compile probes of domain/programs: its listed interface used the way the moved code uses it.
-use ryo_operators::{HostedNumber, OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber};
-use ryo_plan::{GivenBase, Lower, Plan, WorkerRule};
+// Downstream compile probes of the domain/programs contract.
+use ryo_operators::{OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber};
+use ryo_plan::{BindingNumber, BindingSlice, Lower, Plan, StepNodes, WorkerRule};
+use ryo_programs::bind::service::BindEnv;
+use ryo_programs::load::service::LoadEnv;
 use ryo_programs::{
-    Admission, BoundPrograms, HostFiles, HostSlicing, InputSource, InventoryNeed, LayoutUse, Programs, RuleRefusal,
+    Bind, BindRequest, BindService, BoundPrograms, Load, LoadRequest, LoadService, Programs, RuleRefusal,
 };
-use ryo_relations::{Terms, TermsService};
-use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes};
+use ryo_symbols::{Dictionary, FrozenDictionary, Intern, TextBytes, TextId};
+use std::marker::PhantomData;
 
-/// Finding 1 and ledger L24 (proof): the cross-file run reads a rule's own load-time plan and the host relations it
-/// names from `Programs` alone (mirrors `let plan = &self.schedule.programs[rule].as_ref().unwrap().plan;`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:782).
-fn r(p: &Programs, o: RuleOrdinal) -> usize {
-    p.plan(o).demands().len() + p.hosted(o).len()
+/// Findings 6,12,16 / M1.49: external composition can name both factory environments (check_session.rs:951–991).
+struct Composition<P, L, K, T, I>(PhantomData<(P, L, K, T, I)>);
+
+impl<P, L, K, T, I> LoadEnv for Composition<P, L, K, T, I>
+where
+    P: ryo_ryoql::Parse,
+    L: Lower,
+    K: Prepare + Send + Sync,
+    T: ryo_relations::Terms + Send + Sync,
+    I: ryo_measure::Instruments,
+{
+    type Parse = P;
+    type Lower = L;
+    type Prepare = K;
+    type Terms = T;
+    type Instruments = I;
 }
 
-/// Ledger L24: load prepares each rule's own plan alone, with no base given (build 139 aliases nothing at load),
-/// lending its own load dictionary to `Prepare::prepare` inside `Lower::logical`, then freezes that dictionary into the
-/// seed every worker copies (mirrors
-/// `let executor_plan = super::finish::from_typed(plan.clone());` @2a207464c:crates/ryo/crates/executor/src/lower.rs:244).
+impl<P, L, K, T, I> BindEnv for Composition<P, L, K, T, I>
+where
+    P: Send + Sync,
+    L: Lower,
+    K: Prepare + Send + Sync,
+    T: Send + Sync,
+    I: ryo_measure::Instruments,
+{
+    type Lower = L;
+    type Prepare = K;
+    type Instruments = I;
+}
+
+/// Findings 1,6,12,16,19: call both real public factories with their supplied dependencies and actual bindings.
+/// Bind the load result into the dictionary seeded from it (check_session.rs:885–891,951–991).
+fn compose<P, L, K, T, I>(
+    parser: P,
+    lower: L,
+    prepare: K,
+    terms: T,
+    kit: I,
+    load: LoadRequest<'_>,
+    bind: BindRequest<'_>,
+) -> BoundPrograms
+where
+    P: ryo_ryoql::Parse,
+    L: Lower + Clone,
+    K: Prepare + Clone + Send + Sync,
+    T: ryo_relations::Terms + Send + Sync,
+    I: ryo_measure::Instruments,
+{
+    let loader =
+        LoadService::<Composition<P, L, K, T, I>>::new(parser, lower.clone(), prepare.clone(), terms, kit.clone());
+    let binder = BindService::<Composition<P, L, K, T, I>>::new(lower, prepare, kit);
+    let programs = loader.load(load).programs;
+    let mut dictionary = Dictionary::seeded(programs.symbols());
+    binder.bind(&programs, bind, &mut dictionary)
+}
+
+/// Findings 3,15 / L24,M1.38: prepare each own graph with the load dictionary and inspect both failure forms
+/// before freezing the seed, as the closed runner needs a valid own plan (lower.rs:244; replay/batch.rs:782).
 fn load_plans<L: Lower, P: Prepare>(
     lower: &L,
     prepare: &P,
@@ -28,114 +78,225 @@ fn load_plans<L: Lower, P: Prepare>(
     let plans = rules
         .iter()
         .map(|rule| {
-            let alone = [WorkerRule { rule: *rule, given: Vec::new() }];
-            lower.logical(plan, &alone, |logical, _nodes| prepare.prepare(logical, &mut words))
+            let binding = BindingNumber(ryo_table::Count::from(0usize));
+            let single = WorkerRule {
+                binding,
+                rule: *rule,
+                slice: BindingSlice::Ordinary,
+                given: Vec::new(),
+            };
+            let own = lower.logical(plan, &[single], |logical, _| prepare.prepare(logical, &mut words))?;
+            if let Some(failure) = own.refused().first() {
+                return Err(failure.fault.clone());
+            }
+            Ok(own)
         })
         .collect();
     (plans, words.freeze())
 }
 
-/// Ledger L63 and L60: load seeds the frozen words with relations' declared terms through the stateless unit service,
-/// named where called (mirrors `for (raw, text) in ryo_relations::domain::terms::service::declared_terms() {`
-/// @2a207464c:crates/ryo/crates/executor/src/reader.rs:44).
-fn seed_terms(words: &mut Dictionary) -> usize {
-    TermsService::default()
-        .declared_terms()
-        .map(|term| words.intern(TextBytes(term.text.0.as_bytes())))
-        .count()
-}
-
-/// Finding 7 and PM ruling R1: `Bind::bind` gives each rule its host and layout bases (one alias each, build 139's
-/// `ReaderPlan::add`) and lends the worker's dictionary on to `Prepare::prepare` within its own call, through
-/// `Lower::logical`'s continuation, keeping nothing (mirrors `let mut b = bind(&mut registry, program, parser,
-/// &mut run, tables,` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:979).
+/// Findings 1,7,19 / M1.38,M1.46,R1: move StepNodes out of the logical callback with the prepared graph, then
+/// map an actual binding's local step after that callback returns (shared.rs:43–53, check_session.rs:979–990).
 fn bind_chain<L: Lower, P: Prepare>(
     lower: &L,
     prepare: &P,
     plan: &Plan,
-    rules: Vec<(RuleOrdinal, Vec<GivenBase>)>,
+    request: BindRequest<'_>,
     words: &mut impl Intern,
-) -> Result<PreparedProgram, OperatorFault> {
-    let bound: Vec<WorkerRule> = rules.into_iter().map(|(rule, given)| WorkerRule { rule, given }).collect();
-    lower.logical(plan, &bound, |logical, _nodes| prepare.prepare(logical, words))
+    binding: BindingNumber,
+    step: StepNumber,
+) -> Result<(StepNodes, PreparedProgram, PlanNodeId), OperatorFault> {
+    let (owned, graph) = lower.logical(plan, request.bindings, |logical, slots| {
+        (slots, prepare.prepare(logical, words))
+    });
+    let mapped = owned.node(binding, step);
+    Ok((owned, graph?, mapped))
 }
 
-/// Finding 5 and ledger L27 (proof): a refusal prints build 139's sentence, clones out of `Programs` into a worker's
-/// `BoundPrograms`, and is an error that crosses threads (mirrors `Self::UnknownRelation { name } => write!(f, "no
-/// reader declares file relation {name}"),` @2a207464c:crates/ryo/crates/executor/src/check_session/refusal.rs:43).
-fn s(e: &RuleRefusal) -> String {
-    fn error<E: std::error::Error + Clone + Send + Sync + 'static>(e: &E) -> E {
-        e.clone()
-    }
-    error(e).to_string()
-}
-
-/// Finding 8 and ledger L63: lint's admission reads the flags `load` computed, by rule, to choose closed or per-file
-/// work and to refuse (mirrors `if class.sliced_host {` @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:274).
-fn admission_work(p: &Programs, o: RuleOrdinal) -> usize {
-    let Admission { file_cells, sliced_host, file_inventory, layout } = *p.admission(o);
-    let keyed = match file_cells {
-        HostFiles::Keyed => 8,
-        HostFiles::Unkeyed => 0,
-    };
-    let settled = match sliced_host {
-        HostSlicing::Sliced => 1,
-        HostSlicing::Unsliced => 0,
-    };
-    let inventory = match file_inventory {
-        InventoryNeed::Needed => 2,
-        InventoryNeed::Unneeded => 0,
-    };
-    let sliced = match layout {
-        LayoutUse::Proved => 4,
-        LayoutUse::Unproved => 0,
-    };
-    settled + inventory + sliced + keyed
-}
-
-/// Ledger L72 (proof): lint's inventory fallback reads `file_cells` (mirrors `(!class.file_cells && (!req.files.is_empty()
-/// || !class.file_inventory)).then(|| {` @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:319).
-fn a(x: &Admission) -> HostFiles {
-    x.file_cells
-}
-
-/// Finding 3 and ledger L63: the worker reads where each input comes from; a host relation is filled by its number and
-/// a project-scope relation by its name, with no host table or layout handed to `bind` (mirrors
-/// `let tables = host(binding, &mut run)?;` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:957).
-fn input_numbers(bound: &BoundPrograms, inputs: &[ryo_operators::RelationInput]) -> Vec<HostedNumber> {
-    inputs
+/// Findings 1,7,14,25: use the successful bindings of a load ordinal to read the merged results (shared.rs:43–63).
+fn bound_results(bound: &BoundPrograms, rule: RuleOrdinal, step: StepNumber) -> Vec<PlanNodeId> {
+    bound
+        .bindings(rule)
         .iter()
-        .filter_map(|input| match bound.input(*input) {
-            InputSource::Hosted(number) => Some(number),
-            InputSource::Filled(_) | InputSource::Named(_) | InputSource::Project(_) | InputSource::Absent => None,
+        .map(|&binding| {
+            let _ = (bound.emit(binding), bound.crossings(binding), bound.reads(binding));
+            bound.node(binding, step)
         })
         .collect()
 }
 
-/// Ledger L47: the screen maps a cut step of a rule's own plan to the worker's merged node (mirrors
-/// `let (plan, supplied) = merged.finish();` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:989).
-fn step_node(bound: &BoundPrograms, rule: RuleOrdinal, step: StepNumber) -> PlanNodeId {
-    bound.node(rule, step)
+/// M1.45: use each actual table alias as a supplied address (shared.rs:21), independently of declaration number.
+fn supplied(request: BindRequest<'_>) -> Option<Vec<ryo_operators::PlanInput<'_>>> {
+    request
+        .bindings
+        .iter()
+        .flat_map(|binding| &binding.given)
+        .map(|base| {
+            let address = ryo_operators::InputNumber::from(usize::try_from(u32::from(base.alias)).ok()?);
+            Some(ryo_operators::PlanInput::Supplied(address))
+        })
+        .collect()
 }
 
-/// `Programs` is shared by every worker and the cross-file run (its listing's compile-time assertion; mirrors
-/// `pub struct Program {` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:56).
+/// Findings 4,12,13 / M1.48: seed regular terms through the injected service and retain a distinct NULL handle
+/// (reader.rs:31–36,45; check_session.rs:886–891).
+fn seed_terms(words: &mut Dictionary, terms: &impl ryo_relations::Terms) -> (TextId, TextId) {
+    let empty = words.intern(TextBytes::from(&b""[..]));
+    let absent = words.reserve(TextBytes::from(&b""[..]));
+    for term in terms.declared_terms() {
+        let text: &str = term.text.into();
+        words.intern(TextBytes::from(text.as_bytes()));
+    }
+    (empty, absent)
+}
+
+/// M1.48, M2.52: use the load sentinel and give each selected reason a distinct identity (reader.rs:29–48).
+fn execution_words(p: &Programs, reasons: &[ryo_relations::UnknownName], kind: TextBytes<'_>) {
+    let mut words = Dictionary::seeded(p.symbols());
+    let absent = p.absent_word();
+    assert_ne!(absent, words.intern(TextBytes::from(&b""[..])));
+    for reason in reasons {
+        let spelling: &str = reason.text.into();
+        let display = format!("unknown: {spelling}");
+        let bytes = TextBytes::from(display.as_bytes());
+        let reserved = words.reserve(bytes);
+        assert_ne!(reserved, absent);
+        assert_ne!(reserved, words.intern(bytes));
+    }
+    let ordinary = words.intern(kind);
+    assert_eq!(ordinary, words.intern(kind));
+}
+
+/// Findings 3,4 / M1.47–48,M2.94: borrow the active coverage and read the published sentinel (batch.rs:183,211).
+fn coverage(p: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> (&ryo_programs::RuleCoverage, TextId) {
+    (p.coverage(rule, slice), p.absent_word())
+}
+
+/// L24, M1.39: lend the own plan and emit and read host declarations and frontier shape (batch.rs:252–259,782).
+fn closed_reads<'a>(
+    p: &'a Programs,
+    rule: RuleOrdinal,
+    crossing: &'a ryo_plan::Crossing,
+) -> (
+    &'a PreparedProgram,
+    &'a ryo_plan::PlanEmit,
+    &'a [ryo_operators::HostedNumber],
+    &'a ryo_table::Shape,
+) {
+    (p.plan(rule), p.emit(rule), p.hosted(rule), &crossing.shape)
+}
+
+/// L63,L72: read all four copyable admission flags and request a default empty prepared plan (batch.rs:205–213).
+fn flags(p: &Programs, rule: RuleOrdinal) -> (ryo_programs::Admission, PreparedProgram) {
+    let ryo_programs::Admission {
+        file_cells,
+        sliced_host,
+        file_inventory,
+        layout,
+    } = *p.admission(rule);
+    (
+        ryo_programs::Admission {
+            file_cells,
+            sliced_host,
+            file_inventory,
+            layout,
+        },
+        PreparedProgram::default(),
+    )
+}
+
+/// Finding 19 / L27: a retained refusal supports Clone, Display and cross-thread Error (refusal.rs:43).
+fn refusal_text(e: &RuleRefusal) -> String {
+    fn owned<E: std::error::Error + Send + Sync + Clone + 'static>(e: &E) -> E {
+        e.clone()
+    }
+    owned(e).to_string()
+}
+
+/// M1.40: preserve the lowerer's admission fault as Operator (batch.rs:174).
+fn refusal(error: ryo_plan::PlanError) -> RuleRefusal {
+    match error {
+        ryo_plan::PlanError::Admission(fault) => RuleRefusal::Operator(fault),
+        other => RuleRefusal::Plan(other),
+    }
+}
+
+/// Finding 8 / M1.74: a supplied kernel preparer can power owner preparation (89d13a19ee worker_schemas.rs:136–158).
+fn preparer<K: ryo_operators::KernelPrepare, I: ryo_measure::Instruments>(kernels: K, kit: I) -> impl Prepare {
+    ryo_operators::prepare::service::PrepareService::new(kernels, kit)
+}
+
+/// M1.41: compose the supplied lower with both relation dependencies (lower.rs:141).
+fn lower_service<E: ryo_plan::lower::service::LowerEnv>(
+    compare: E::Compare,
+    catalog: E::Catalog,
+    description: E::Description,
+    terms: E::Terms,
+    operators: E::Operators,
+    passes: E::Passes,
+    partition: E::Partition,
+    kit: E::Instruments,
+) -> impl Lower {
+    ryo_plan::LowerService::<E>::new(compare, catalog, description, terms, operators, passes, partition, kit)
+}
+
+/// M1.53–54: a test parser can supply owned results and format a located syntax refusal (lower.rs:27).
+fn parse_products(
+    fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram>,
+    program: ryo_ryoql::WrittenProgram,
+    error: ryo_ryoql::SyntaxError,
+) -> (ryo_ryoql::ParsedModules, ryo_ryoql::SharedProgram, String) {
+    (fragments.into(), program.into(), error.to_string())
+}
+
+/// M1.54: check the standalone query conversion used to preserve a parse origin (lower.rs:27).
+fn query(text: &str) -> Result<ryo_ryoql::RyoQlQuery, ryo_ryoql::QueryBundleError> {
+    ryo_ryoql::RyoQlQuery::try_from(ryo_ryoql::QueryView::from(text))
+}
+
+/// Finding 23 / M1.3,5: compile the fixture check with a named point (batch.rs:223–236).
+fn reports(kit: &ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments) {
+    const fn load_point() -> ryo_measure::PointName {
+        ryo_measure::PointName::literal(b"programs.load")
+    }
+    ryo_measure::reports_every_point(
+        &kit.events(),
+        &[load_point(), ryo_programs::load::types::ProgramsPoint::Bind.into()],
+    );
+}
+
+/// M1.6–8: use the named scalar conversions at the bound-key and merged-node reads (check_session.rs:665–667).
+fn numbers(raw: u32) -> (ryo_table::Half, ryo_programs::BoundKey, PlanNodeId) {
+    let key = ryo_programs::BoundKey {
+        column: raw.into(),
+        word: raw.into(),
+    };
+    (ryo_table::Half::from(raw), key, PlanNodeId::from(raw))
+}
+
+/// Finding 19, upgrade 4: both immutable plans may cross worker threads (89d13a19ee finisher/worker.rs:96–158).
 fn shared() {
-    fn assert_shared<T: Send + Sync + Clone>() {}
-    assert_shared::<Programs>();
+    fn share<T: Send + Sync>() {}
+    fn clone_handle<T: Clone>() {}
+    share::<Programs>();
+    share::<BoundPrograms>();
+    clone_handle::<Programs>();
 }
 
-/// Finding 6, ledger L63 and L72 (proof): when the merged program faults, bind holds a prepared program of no node, made
-/// by operators' `Default`, and every rule of the binding answers the fault (mirrors `let mut exec = Exec::new(&plan);`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990).
-fn failed_prepare(fault: OperatorFault, rules: &[RuleOrdinal]) -> (PreparedProgram, Vec<(RuleOrdinal, RuleRefusal)>) {
-    let refused = rules.iter().map(|rule| (*rule, RuleRefusal::Operator(fault.clone()))).collect();
-    (PreparedProgram::default(), refused)
-}
-
-/// Ledger L76 (b) (proof): `Bind::bind` hands plan the worker's rules as `WorkerRule`s, each with its given bases (one
-/// alias per distinct host table and per layout part; mirrors `let alias = self.hosts.entry(Rc::clone(table)).or_insert_with(|| {`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/shared.rs:20).
-fn w(r: &[WorkerRule]) -> usize {
-    r.iter().map(|rule| rule.given.len()).sum::<usize>() + r.len()
+/// Findings 1,2,19 / L63: an ordinary input can be classified separately from the supplied address path
+/// (check_session.rs:616–643). The result borrows no reader data.
+fn ordinary_inputs(
+    bound: &BoundPrograms,
+    inputs: &[ryo_operators::RelationInput],
+) -> Vec<ryo_operators::HostedNumber> {
+    inputs
+        .iter()
+        .filter_map(|input| match bound.input(*input) {
+            ryo_programs::InputSource::Hosted(number) => Some(number),
+            ryo_programs::InputSource::Filled(_)
+            | ryo_programs::InputSource::Project(_)
+            | ryo_programs::InputSource::Named(_)
+            | ryo_programs::InputSource::Absent => None,
+        })
+        .collect()
 }

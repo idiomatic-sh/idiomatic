@@ -6,10 +6,8 @@ line of `api.txt` has its shape. spec.md states what the crate is; this sheet is
 STATUS: drafted; not agreed by the owner. Bead ryo-fmx3.1.13.23.4.105. Domain pattern: four public concepts and one
 private, `tree_read/` (interface `TreeRead`, implemented by the value `FileTree` in its `service.rs`), `tree_text/`
 (`TreeText`, `TreeRead`'s supertrait), `tree_write/` (interface `TreeWrite`, implemented by the value `FileTreeWriter`),
-`locate/` (`Locate`, section 5x) and the crate-private `numbering/`; every file named by its primitive, with no
-signature and no caller changed (section 5g). The owner made the split ("just make the split now"): every line of this
-listing was on another sheet's listing and moved here unchanged in signature (prefix only), except the five lines
-section 5f names.
+`locate/` (`Locate`, section 5x) and the crate-private `numbering/`; every file named by its primitive, with the
+public signatures listed in api.txt (section 5g).
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
@@ -65,7 +63,8 @@ and one tree-index test, `fn parent_probe_includes_each_attached_root_and_concre
 - The tree's layout moved from `Elements` (main) to `NodeTable` (`3097109506`); the child ids are placed by parent in
   one pass (`fd83be7ee0`, perf row 33).
 - The executor grew start and end probes over the raw columns (`FileVersion.by_start`, `by_end`; row 22).
-- Lost that should not have been: main's allocation test (no `tests/allocation.rs` at the tip); restated in section 6.
+- Lost that should not have been: main's allocation test (no `tests/allocation.rs` at the tip); owned by
+  outbound/language with its positive and negative controls.
 
 ## 5. The drafted public interface
 
@@ -73,7 +72,7 @@ The listing is `domain/tree/api.txt` beside this sheet: USE CASES (the four trai
 reads, `TreeWrite` 12 writes, `Locate` 2 calls; `FileTree` and `FileTreeWriter` with their impls and 5 inherent calls;
 the data types of `tree_read/types.rs`, `KindsPresent` with its 2 reads, 4 constants; `locate/`'s words; the root
 re-exports), PORTS 0,
-FACTORIES 4 (`LocateService<I>`). This part explains every line that is changed or new.
+FACTORIES 4 (`LocateService<I>`). The test-only RecordingWriter exposes calls() under fixtures.
 
 ### 5a. Reading: `TreeRead` and `TreeText`
 
@@ -99,7 +98,7 @@ pub fn children_of(table: &NodeTable, id: Position) -> &[Position] {  @2a207464c
 pub fn ids_of_kind(table: &NodeTable, kind: KindBits) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1125
 /// Every element filling one field; becomes `TreeRead::ids_of_field`.
 pub fn ids_of_field(table: &NodeTable, field: FieldCode) -> &[Position] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1155
-/// How many nodes the tree holds; becomes `TreeRead::node_count`.
+/// How many nodes the file segment holds; becomes `TreeRead::node_count`.
 pub fn node_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1306
 /// How many elements the tree holds; becomes `TreeRead::element_count`, the one read main also had.
 pub fn element_count(table: &NodeTable) -> Count {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1327
@@ -138,7 +137,7 @@ Five reads are new. `diagnostics` is what `syntax_error_rows` read from the tree
     pub by_start: RefCell<Option<Index>>,  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:20
 /// The end probe; becomes the `OnceLock<ColumnIndex>` that `TreeRead::ending_at` reads.
     pub by_end: RefCell<Option<Index>>,  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:21
-/// The roots attached after their host closed; becomes `TreeRead::attached_roots -> &[AttachedRoot]`.
+/// Nonzero self-parented positions with fields, in position order; becomes `TreeRead::attached_roots -> &[AttachedRoot]`.
     pub fn extra_roots(&self) -> &Vec<(u16, u32)> {  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:71
 /// The parent probe, children plus attached roots; becomes `TreeRead::child_rows`.
     pub fn child_rows(&self, parent: u64) -> impl Iterator<Item = u32> + '_ {  @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:80
@@ -156,7 +155,14 @@ pub fn starts(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/langu
 pub fn ends(table: &NodeTable) -> &[u32] {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1265
 ```
 
-Each lazy is held in a `std::sync::OnceLock` (build 139's `RefCell` and `OnceCell` in their `Sync` form), built on the
+The file and each embedded segment number opening nodes first and pending tokens next. Keep each embedded root,
+first-token boundary and exclusive end; node_count counts file-segment nodes only.
+
+Discard provisional start/end and child/root indexes after every classifier callback, before restoring fields,
+and on each writer mutation. Recycle ColumnIndex buffers. Finished reads initialize each requested index once.
+
+Each finished-tree lazy is held in a `std::sync::OnceLock` (build 139's `RefCell` and `OnceCell` in their `Sync`
+form), built on the
 first ask, once per file; the probes' buffers come from and go back to an `IndexSpare` the tree keeps in a
 `std::sync::Mutex` (locked once per build; build 139 kept them in the thread-locals `IX_SCRATCH`/`IX_KEPT`), and
 `writer` takes every lazy back for the next file. `ColumnIndex::get` answers the table's `MatchedRows` of `RowNumber`,
@@ -182,7 +188,7 @@ pub fn enter_implied_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, fi
 pub fn enter_unlocated_node(builder: &mut NodeTableBuilder<'_>, kind: KindBits, field: FieldCode) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:353
 /// Closes the open node; becomes `TreeWrite::leave_node`.
 pub fn leave_node(builder: &mut NodeTableBuilder<'_>, end: Offset) {  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:381
-/// Writes a token whose text is its bytes; becomes `TreeWrite::token`.
+/// Writes a token, keeping its embedded logical bytes when available; becomes `TreeWrite::token`.
 pub fn token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:496
 /// Writes a token with its decoded text; becomes `TreeWrite::decoded_token`, the source of `TokenText::Decoded`.
 pub fn decoded_token(  @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:523
@@ -224,7 +230,7 @@ walk/contract.rs:80, on the `FileTreeWriter` that `WalkUseCase::walk` hands it) 
 language's walk numbered.rs:151, :256 and its parse fixtures). `FileTree` is Send + Sync: plain columns reused across
 files, no `Rc` or `Cell`; the language's `Fillers::File<'f>: Send` (a view holding `&FileTree`) and project's
 `FileProject: Sync` need it (languages A2, project V2). A worker keeps one `FileTree` (in execute's `ScanScratch`) and
-reuses it for every file; its columns are cleared, never reallocated.
+reuses it for every file; reset clears columns and keeps capacity; larger buckets or texts may grow.
 
 ### 5d. The words
 
@@ -270,7 +276,7 @@ a span cell a `ByteSpan`) that relations, operators and lint name too; this crat
 Owner: "optional is moronic". The two tree reads that answered `Option` (quoted in 5a) name their two cases:
 
 - `decoded_of(&self, Position) -> TokenText<'_>`, `enum TokenText<'a> { Decoded(NameText<'a>), AsWritten }`. `Decoded`
-  is the text the parser's library gave the token (written by `decoded_token`, e.g. an escaped string); `AsWritten`
+  prefers explicit text from decoded_token, then an available embedded logical range, including WholeHost. AsWritten
   means the token's text is its source bytes at `span_of`. Most callers already read the missing case that way:
   `node_table::decoded_of(file.table, *token).unwrap_or_else(|| written(file, *token))` (python
   `literal_expression/composition.rs:56`, `raw_format/composition.rs:40`, `shape_facts/service.rs:246` at 2a207464c).
@@ -280,7 +286,10 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
 
 ### 5f. The five lines that are not a prefix change
 
-- **No bool.** `is_token(table, id) -> bool` (quoted in 5a; 21 files call it) is `form_of(&self, Position) ->
+A property write without an open node succeeds without a record. A successful second write replaces the key. A
+returned formatting error truncates the bytes to the checkpoint and preserves the previous record.
+
+- **No bool.** `is_token(table, id) -> bool` (quoted in 5a) is `form_of(&self, Position) ->
   ElementForm`, `enum ElementForm { Node, Token }` (the tip's doc: "Whether the element `id` is a token (written text of
   the source) and not a node").
 - **No bare integer.** `kind_codes` answers `&[KindBits]` (build 139: `&[u16]`): the private kind column is a
@@ -316,18 +325,19 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
   `DiagnosticMetadata`, `EmbeddedText` and `EmbeddedRoot` too, but every word has one home and the reads define most of
   them; `tree_write` imports them from `tree_read`. `KindSet` (the configuration of `structured_writer`) sits there as
   the domain pattern places it.
-- **No `errors.rs`**: reads never fail and writes take what the parser gives.
+- **No `errors.rs`**: reads return named answers; node_property_fmt propagates a returned format error.
 - **The root re-exports every listed item flat** (the tree's names and `locate/`'s; PATTERN.md section 2, `domain-root`
   template), so callers keep `ryo_tree::TreeRead`, `ryo_tree::FileTree`, `ryo_tree::KindBits`: the domain pattern
   section 0 has no tree row and no caller line changes.
-- **Test support** (not public API): `tree_write/fixtures.rs`, a recording `TreeWrite` (a dozen lines) that pushes each
-  call into a list, so a walk's test asserts the calls, not the columns. Reads need no fixture: the real `FileTree`
-  written by a few `TreeWrite` calls is pure and cheap.
+- **Test support** (fixtures feature only). `tree_write/fixtures.rs`, the flat RecordingWriter pushes each
+  call into a list for the generic traversal test to inspect through calls(). A complete walk takes FileTreeWriter.
+  Reader tests use a FileTree populated through its writer.
 - **Why this shape** (the five interface tests, PATTERN.md section 5). `TreeRead`: callers are operators' kernels
   through `PlanInputs::Tree`, execute, the screen and the languages' fillers; crossed per set for slice answers, per
   element only by reads static dispatch inlines; fixture the real tree; second backend a tree read in place from a warm
   run's kept bytes; no `Option` (`TokenText`, `PropertyText`), no bare primitive. `TreeWrite`: callers the nine walks,
-  one pass a file; crossed per element, statically (a walk is generic over its writer); fixture the recorder; second
+  one pass a file; crossed per element, statically (the traversal helper is generic over its writer); fixture the
+  RecordingWriter; second
   backend a writer keeping only the kinds present, for a screen; only newtypes cross.
 - **Files split by concept, no ignore** (owner: "No, no exception"): each trait method's doc comment and example sits
   on its declaration in `interface.rs` (the tip's 413 + 240 doc lines leave the two service files), and the writer's
@@ -337,7 +347,8 @@ Owner: "optional is moronic". The two tree reads that answered `Option` (quoted 
   (`interface.rs` + `service.rs` per concept, values at `{value}/value.rs`, `service-shape` 0.2.0, `kind-suffix` 0.2.0,
   `interface-shape` 0.2.0), `no-hex-folders`, `root-declares`, `domain-dependencies`, `io-at-boundary`,
   `no-default-trait-methods`, and the workspace rule `static-domain-interfaces` (no `dyn TreeRead`/`dyn TreeWrite`
-  anywhere; both have generic methods, so `dyn` would not compile either). `contracts = []`: no other crate implements
+  anywhere; TreeRead has opaque iterator returns; TreeWrite is object-safe but hot callers dispatch statically).
+  `contracts = []`: no other crate implements
   `TreeRead` or `TreeWrite` in production.
 
 ### 5x. Locating a place: `Locate`
@@ -349,7 +360,7 @@ the bytes each file's visit read (project decision 8). Both need the same byte-t
 ```rust
 /// Core's finding coordinates over line starts; becomes `LocateService`, the one locate code execute and project share.
 pub struct FindingCoordinates(LineStarts);  @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/lint/coordinates.rs:11
-/// Fills a file's line starts up to an offset; stays private inside `LocateService`, filled on a file's first `place_of`.
+/// Fills a file's line starts up to an offset; stays private inside `LocateService`, filled on a file's first in-range `place_of`.
 pub(crate) fn fill_line_starts(source: SourceView<'_>, upto: Offset, starts: &mut LineStarts) {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:24
 /// Places an offset as a line and a character column; becomes `Locate::place_of`, its missing case `Place::Missing`.
 pub(crate) fn place_in(source: SourceView<'_>, starts: &LineStarts, offset: Offset) -> Point {  @2a207464c:crates/ryo/crates/core/src/domain/finish/service.rs:38
@@ -357,12 +368,14 @@ pub(crate) fn place_in(source: SourceView<'_>, starts: &LineStarts, offset: Offs
 
 It reads only bytes and an offset, so its home is the lowest crate both callers import: this one (the tree's spans are
 the offsets it places). One concept, `locate/`: `Locate::place_of(&mut self, PlaceBytes, Offset) -> Place` fills the
-line starts on a file's first call and places by binary search and a character count, as today; `next_file` clears them
+line starts on a file's first in-range call and places by binary search and a character count, as today; `next_file`
+clears them
 and keeps the allocation. `Option<(u32, u32)>` becomes `Place::{At { line, column }, Missing}` (no Option): the
 finding's place lint defined (`ryo_lint::Place`, `Line`, `LineColumn`), which lives here so the concept has one
 definition; lint and the SDK re-export it under the same names (lint imports `tree`). Core's `FileLine`, `ColumnNumber`,
 `Point` are those three; `LineStarts` stays private. `LocateService<I>` is listed under FACTORIES, the one
-implementation of `Locate`, made by `new(I)` (the kit): `Locate` is crossed per file, so the service takes the kit and
+implementation of `Locate`, made by `new(I)` (the kit): `Locate` places each finding row and resets per file, so the
+service takes the kit and
 enters `tree.locate.next_file` and `tree.locate.line_starts` (`TreePoint`, `locate/types.rs`). Execute
 (`ScanEnv::Locate`) and project's cross-file run are each handed one, composed by the edges with their kit,
 `LocateService::new(kit.clone())` (dataflow.md D14); the service derives `Clone` (its kit is `Clone`), because
@@ -390,7 +403,7 @@ beside each directory holding only `mod` lines:
 ```text
 crates/domain/idiomatic-sh-ryo-tree/src/
 ├── lib.rs                        # mod tree_read; mod tree_text; mod tree_write; mod numbering; mod locate; #[cfg(test)] mod cases;
-# │                                 the 48 flat `pub use` lines (the tree's 41, locate's 7)
+# │                                 48 production re-exports and RecordingWriter under fixtures
 ├── cases.rs                      # the case harness (cfg(test)): Case, CaseName, Expect, Word, run, as the ten rows use them
 ├── tree_read.rs                  # mod lines for the tree_read directory
 ├── tree_read/                    # the `tree_read` concept or value
@@ -427,7 +440,7 @@ crates/domain/idiomatic-sh-ryo-tree/src/
 ├── locate.rs                     # mod lines for the locate directory
 ├── locate/                       # the `locate` concept or value
 │   ├── interface.rs              # pub trait Locate { place_of, next_file }
-│   ├── service.rs                # LocateService<I> (the kit; line starts, filled on the first place of a file); impl Locate; its points
+│   ├── service.rs                # LocateService<I> (the kit; line starts, filled on the first in-range place of a file); impl Locate; its points
 │   ├── service_test.rs           # the tip's finding_columns_count_characters_and_accept_an_eof_span
 │   └── types.rs                  # Place, Line, LineColumn (moved from lint), PlaceBytes, TreePoint
 ├── tree_write.rs                 # mod lines for the tree_write directory
@@ -442,7 +455,8 @@ crates/domain/idiomatic-sh-ryo-tree/src/
         └── value_test.rs         # finished_answers_the_tree_it_wrote
 ```
 
-No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (nothing fails); no
+No `inbound/`, `outbound/`, `application/` or `domain/` folder (`no-hex-folders`); no `errors.rs` (node_property_fmt
+uses std::fmt::Error); no
 file-length ignore (owner: "No, no exception"): the files are split by concept. Every file is under 400 lines, counted
 from the tip's ranges: tree_read/interface.rs about 370, tree_read/service.rs about 160, tree_text/ about 120 and 180,
 tree_write/interface.rs about 260, tree_write/service.rs about 340, numbering/service.rs about 170. Each trait method's
@@ -451,8 +465,8 @@ files); the writer's numbering helpers (node_table/service.rs:112-276) are the c
 relations' `form/`.
 Outside src: the crate's tests folder holds two allocation binaries, ordinary test targets with the default harness,
 each with `dhat::Alloc` as `#[global_allocator]` (main's counter) and one `#[test]` under a testing
-`dhat::Profiler`, so one profiler runs a process: `tests/allocations.rs` holds main's, reported as
-`allocation::language::reading_allocates_as_the_parser_library_does`, and `tests/crossings.rs` holds
+`dhat::Profiler`, so one profiler runs a process: `tests/allocations.rs` holds the writer growth comparison
+`writer_growth_on_reused_columns`, and `tests/crossings.rs` holds
 `tree_reads_cross_no_owned_cell`; `tests/points.rs` holds `tree_enters_every_point`. The crate's divan bench is
 `benches/performance.rs` (moves.tsv).
 
@@ -462,7 +476,7 @@ each with `dhat::Alloc` as `#[global_allocator]` (main's counter) and one `#[tes
 `Implied`, `Embedded { host: Position }`, `Expansion { call_site: Position, expansion: ExpansionId }`.
 
 **Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections: USE CASES
-(`TreeRead`, `TreeText`, `TreeWrite`, `Locate` with every type they reach, and the tree values the languages build:
+(`TreeRead`, `TreeText`, `TreeWrite`, `Locate` with every type they reach, and the tree values the walks build:
 `FileTree`, `FileTreeWriter`, `KindSet`), PORTS 0, FACTORIES 4 (`LocateService<I>`). `FileTree::default`, `writer` and
 `structured_writer`, `FileTreeWriter::finished`, `kind_codes`, `ordinal_of` (a `TreeRead` read) and
 `classify_written_fields` are public, each having callers outside the crate (5c). `ElementSets` is public, as at build
@@ -472,10 +486,10 @@ each with `dhat::Alloc` as `#[global_allocator]` (main's counter) and one `#[tes
 
 | Proof | Source | Fate |
 |---|---|---|
-| the tree's 10 case rows | `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91` and siblings | **carried** into this crate's `service_test.rs`, over `FileTree`/`FileTreeWriter` |
+| the tree's 10 case rows | `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91` and siblings | **carried** into this crate's `service_test.rs`, over FileTree/FileTreeWriter. The high-kind case reads membership and enumeration; six storage words are checked inside kinds_present |
 | the tree-index test | `@2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:132` | **restated** here over `child_rows`: the parent probe is an index of the tree; **new** beside it, `start_and_end_probes_answer_each_element_at_its_offset` over `starting_at`/`ending_at` |
-| reading allocates as the parser library does | `@f4ae3bd802:crates/ryo/crates/language/tests/allocation.rs:16` | **restated** against `FileTree`/`FileTreeWriter` in `tests/allocations.rs`, its own test binary with `dhat::Alloc` as main's: writing and reading a second file into the same `FileTree` allocates per file, never per element (the count at 4N less than twice the count at N; decision 9) |
-| a read hands out no owned column | none | **new**: `tree_reads_cross_no_owned_cell` in `tests/crossings.rs`, a pre-order read through `TreeRead` at N and 4N elements makes 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
+| writer allocation growth | new | Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 and at 4N less than twice the N count. |
+| a read hands out no owned column | none | **new**: `tree_reads_cross_no_owned_cell` in `tests/crossings.rs`, the seven ordinary reads in tests.tsv and warmed probe reads at N and 4N make 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
 | an unlocated node keeps `NO_SPAN` | none (service.rs:352-361 has no example) | **new**: `an_unlocated_node_spans_no_span` |
 | the doc examples of the public calls | `node_table/service.rs` at the tip (35 of its 37 public functions have one; `structured` and `enter_unlocated_node` have none) | **restated** as the methods' doc examples; a new one for each call that had none and each new read; the examples of the five calls private here go |
 | `FileTree`, `FileTreeWriter` are Send + Sync | none | **MISSING**: a compile-time assertion (a `const` fn bound, no new crate) |
@@ -483,12 +497,16 @@ each with `dhat::Alloc` as `#[global_allocator]` (main's counter) and one `#[tes
 | `form_of` answers as `is_token` did | the `is_token` doc example (service.rs, above line 1513) | **restated**: two nodes then one token of the same kind answer `Node`, `Node`, `Token` |
 | every point entered | none | **new**: `tree_enters_every_point`, `LocateService::new(RecordingInstruments)` over two fixture files |
 
+Screen reads the existing kinds_present bitmap before pair checks (upgrades.md §1). Fastapi one-worker
+pair-screen target 1,455,145,815 Ir and 350,349 File::pass calls; Python one-worker CPU and ten-worker wall
+improve beyond noise, with identical findings and replay receipts.
+
 ## 7. Perf gains it carries
 
 | Row | State, crates (tsv) | Measured (tsv) | What it needs of this listing | Where the draft keeps it |
 |---|---|---|---|---|
 | 33 | live; languages/python, domain/tree | first half django 1.826 -> 0.703, dagster 3.878 -> 1.560 | "the tree writer takes nodes in one pass (child ids by parent)" | `TreeWrite` (`enter_node`, `token`, `leave_node`), the tip's calls unchanged, implemented by `FileTreeWriter` |
-| 22 (tree half) | live; store, operators, symbols, execute | set-ups 557,238 -> 24,973 (-5.645 CPU-s): the figure is row 22's whole change; the tree half has no figure of its own | "columns and indexes set up once per file version" | the start, end and parent probes live inside `FileTree`, built on the first ask once per file and read by every program (`starting_at`, `ending_at`, `child_rows`, `attached_roots`; decision 11); the line probe stays with execute. The index is table's `ColumnIndex` |
+| 22 (tree half) | live; store, operators, symbols, execute | set-ups 557,238 -> 24,973 (-5.645 CPU-s): the figure is row 22's whole change; the tree half has no figure of its own | "columns and indexes set up once per file version" | the start, end and parent probes live inside `FileTree`, built on the first ask once per file and shared across interested programs (`starting_at`, `ending_at`, `child_rows`, `attached_roots`; decision 11); the line probe stays with execute. The index is table's `ColumnIndex` |
 
 **Past changes that would have landed inside this crate alone.** `3097109506` (the tree's layout, `Elements` to
 `NodeTable`) and the tree half of `fd83be7ee0` (row 33); the walker half of `fd83be7ee0` is python's. A change to the
@@ -505,26 +523,27 @@ tree's indexes does not reopen the table contract variant C measured, which is w
 ## 9. Checks
 
 IMPORTS: table, measure
-CROSSED: per cell; `Locate` per file (`next_file`, the line-start fill)
+CROSSED: per cell; `Locate` per finding row with per-file initialization (`next_file`, the line-start fill)
 
 Outside crates: memchr (`locate/`'s line starts, as core's today); dev: idiomatic-sh-ryo-measure with features
 ["fixtures"] (`RecordingInstruments` for `tree_enters_every_point`), dhat =0.3.3 (the allocation tests, build 139's
 counter; one `#[test]` a binary, so one profiler a process), divan =0.1.21 (the bench). The work order's `cargo tree`
-line expects table, measure and memchr. Domain imports only domain; tree is second in the domain order, after table, so
+line expects table, measure and memchr. Domain imports only domain; tree is third in the domain order, after table, so
 it may import table (and measure, first in the order); relations, operators, the screen, execute and the language import
 it. `check-graph.py` confirms the IMPORTS line. Crossing: the `TreeRead` reads per node (per cell), `TreeWrite` per
 element parsed, `writer`/`finished` once per file, `FileTree::default` once per worker, `Locate::next_file` once per
 file; always static (callers generic over `impl TreeRead`/`impl TreeWrite` or naming `FileTree`), never `dyn`.
 
 - Layout words in signatures: none. `kind_codes` is the one raw column, typed `&[KindBits]`, inherent; its callers are
-  the language's walk (numbered.rs:151, :256) and its parse fixtures. `field_codes`, `parent_ids`, `starts`, `ends` are
+  the numbered walk, parse fixtures and file_version.rs:32. `field_codes`, `parent_ids`, `starts`, `ends` are
   private.
-- No `Option`, no bare `bool`/`str`/`String`/integer in a signature or field (section 5f). `DiagnosticCode(pub &'static
-  str)` and the `pub u16`/`pub u32` newtypes are the named types themselves.
+- No `Option`, no bare `bool`/`str`/`String`/integer in a signature or field (section 5f). Scalar payloads are
+  private. Use the conversions and const constructors in api.txt.
 - One definition each: `check-types.py` finds every type of this listing defined here only.
 
 **Measuring** (spec.md section 9; PATTERN.md section 9). `LocateService<I>::new(I)` takes the kit: `Locate` is
-crossed per file (`next_file`, and the line-start fill on a file's first `place_of`), so the edges inject it (execute's
+crossed per finding row, with per-file initialization (`next_file`, and the line-start fill on a file's first
+in-range `place_of`), so the edges inject it (execute's
 `ScanEnv::Locate`, project's cross-file run) and it places its own points, `tree.locate.next_file` and
 `tree.locate.line_starts` (`TreePoint`). `FileTree` and `FileTreeWriter` take no kit: every `TreeRead` and `TreeWrite`
 call is per element. The calls made once per file or per worker (`default`, `writer`, `finished`,
@@ -550,7 +569,7 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
 
 ## 10. Decisions for the owner
 
-1. **The split.** Made by the owner ("just make the split now"): the tree is its own crate, `domain/tree`, second in the
+1. **The split.** Made by the owner ("just make the split now"): the tree is its own crate, `domain/tree`, third in the
    domain order (table decision 5, system review O1). Example: the table listing carried two concepts, the table
    (`Tables`, `TableRead`, `TableWrite`, `TableFill`) and the tree (`TreeRead`, `TreeWrite`); nothing in one named the
    other but the cell words `Position`, `Offset`, `Count`. What we get: a change to the tree's indexes never reopens the
@@ -579,10 +598,9 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
 8. **Where `Locate` lives.** Accepted (inbound/lint decision 5: `FindingCoordinates` to domain/tree): here, the lowest
    crate execute and project both import. The crate owns the tree and the place (line, column) of an offset its spans
    name; `Locate` reads only bytes and an offset.
-9. **What a reused tree promises about allocation.** Made (a reading of the code): the columns are cleared, not
-   reallocated; a file allocates per file, never per element. Example: build 139's `builder` makes fresh `open`,
-   `written`, `opened`, `pending`, `implied` vectors and a fresh `LogicalText` per file (service.rs:78-92), so a second
-   file allocates its scratch; the test asserts main's law (the count at 4N less than twice the count at N).
+9. **Writer allocation growth.** Made (reading of service.rs:55-92,207). Columns keep capacity on reset and grow
+   when required. Test the workload in tests.tsv against build 139 at N and 4N. Parse allocation controls belong
+   to outbound/language.
 10. **How `Locate` is held per file.** Made (a reading of check_session.rs:1432 and batch.rs:849): `next_file` clears
     the line starts and keeps the room, its answers equal a fresh value per file. Execute keeps one per worker and calls
     `next_file` per file; project keeps one clone per file id across a batch (`E::Locate: Locate + Clone`, ledger L14).
@@ -590,7 +608,9 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
     each probe is table's `ColumnIndex` (ledger L34) held in a `std::sync::OnceLock` built on the first
     `starting_at`/`ending_at` (build 139's `RefCell<Option<Index>>`, its `Sync` form); its buffers are kept in the
     FileTree's `IndexSpare` (in a `std::sync::Mutex`, locked once per build) and taken back by `writer`; no
-    thread-local. `child_rows` and `attached_roots` keep their lists in `OnceLock`s the same way. mechanisms.md M50
+    thread-local. Only finished reads retain these indexes; discard provisional caches at every callback exit and
+    mutation.
+    `child_rows` and `attached_roots` keep their lists in `OnceLock`s the same way. mechanisms.md M50
     (RELOCATE), checked by G3.
 12. **What `starting_at`/`ending_at` answer.** Made (structure): `impl Iterator<Item = Position> + '_`, as `child_rows`.
     Example: `ColumnIndex::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the
@@ -605,6 +625,8 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
   `take_semantics`, `kind_vocabulary`), deleted with it; their tree reads have `TreeRead` counterparts by meaning
   (`kind_of`, `parent_of`, `field_of`, `span_of`, `children_of`, `diagnostics`, `acceptance_of`), and the notes and
   vocabulary are the language's. mechanisms.md M43 moves the tip's layout, so the listing is rightly the tip's.
-- The 21 files calling `is_token` and the 7 calling `kind_codes` were counted (`git grep -lw` at 2a207464c), not read;
-  each becomes `form_of(..) == ElementForm::Token` / a `KindBits` column at the build. No caller line changes for the
-  tree's names; `ordinal_of` keeps its name as a `TreeRead` method (a caller holding `FileTree` imports `TreeRead`).
+- Adapt kind_codes in finish/file_version.rs:32, walk/numbered.rs:151,256 and parse fixtures
+frozen.rs:191,198,209, routes.rs:114,201 and walked.rs:48,52,119,123. Adapt tree is_token in walked.rs:52,
+numbered.rs:310, HTML adapter_test.rs:95 and Markdown projection.rs:18,74 and walk_test.rs:82. Keep the executor
+kind_codes(run) map and language-local Leaf helpers.
+- The screen filter effect outside Python is unmeasured. Hold TypeScript and Rust to build 139 (§1.6).

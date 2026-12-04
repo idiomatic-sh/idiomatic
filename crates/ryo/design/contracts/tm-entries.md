@@ -754,7 +754,7 @@ decision 4).
 #### 9d. Rules the reviewers drafted, placed (workspace lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
 
 ```toml
-{ alias = "lint-path-never-checks", rule = "idiomatic.ryo/no-path-to", include = ["crates/inbound/idiomatic-sh-ryo-lint/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-programs/src/**/*.rs", "crates/application/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], params = { forbidden = ["ryo_ryoql::*Check", "ryo_ryoql::*CheckService", "ryo_ryoql::*check", "ryo_ryoql::*check_parsed"] }, description = "The lint path reads RyoQL through `Parse` only, so the front checks (`Check`, about 62.5% of a one-file run when fused, perf row 48) never run per lint call (perf row 1). Planted fault: a `use ryo_ryoql::Check;` in programs' `load/service.rs` is refused; the same line in validate's use case passes." },
+{ alias = "lint-path-never-checks", rule = "idiomatic.ryo/no-path-to", include = ["crates/inbound/idiomatic-sh-ryo-lint/src/**/*.rs", "crates/domain/idiomatic-sh-ryo-programs/src/**/*.rs", "crates/application/**/src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], params = { forbidden = ["ryo_ryoql::*Check", "ryo_ryoql::*CheckService", "ryo_ryoql::*check", "ryo_ryoql::*check_parsed"] }, description = "Ordinary lint admission parses and lowers. Lint and programs have no direct Check dependency. An eligible lowering refusal uses the injected RefusalPort to obtain its diagnostic. Planted fault: a `use ryo_ryoql::Check;` in programs' `load/service.rs` is refused; the same line in validate's use case passes." },
 { alias = "one-place-spreads-jobs", rule = "idiomatic.arch/client-at-adapter", include = ["crates/{domain,application,outbound,inbound,edges}/**/src/**/*.rs"], exclude = ["**/fixtures/**", "**/*_test.rs"], params = { libraries = ["rayon::*"] }, description = "Only an adapter names rayon: jobs are spread through ryo_scheduler's port (the scheduler's two rayon adapters; no engine crate spreads jobs itself)." },
 { alias = "the-sdk-picks-nothing-below", rule = "idiomatic.ryo/the-sdk-picks-nothing-below@0.1.0", include = ["crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs"], exclude = ["**/*_test.rs"], description = "The edge keeps no process-global state and picks no allocator: a finding for each `static` item, each `thread_local!` call, each path naming `OnceLock`, `LazyLock` or `OnceCell`, and each `#[global_allocator]`; the caller's choices (the cache, the pool) reach the composition only as `Linter::new`'s arguments (promise 5). Scenarios: a `static LINKED: OnceLock<..>` in `lint/entry.rs` is refused; the same in a `*_test.rs` passes; a `const` passes." },
 ```
@@ -778,7 +778,8 @@ which every default composition passes (the product, every gate image, `Linter::
 is one adapter of the same trait in `ryo_profile` (`InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`,
 `InstrumentsCountsAdapter`, `InstrumentsTraceAdapter`, `InstrumentsInstructionsAdapter`, `InstrumentsSamplesAdapter`,
 `InstrumentsHeapSnapshotAdapter`, `InstrumentsHardwareAdapter`, `InstrumentsRunCountersAdapter`, and
-`InstrumentsOnAdapter` for every tool, built by `factory::on()`): what is measured is decided by the adapter an edge
+`InstrumentsOnAdapter` for clock, counts, trace, hardware and run counters, built by `factory::on(trace_file)`):
+what is measured is decided by the adapter an edge
 passes to `new`. No cargo feature and no runtime tool list anywhere; the command line package ships one binary, `ryo`
 (passes `InstrumentsOff`, compiles no ryo_profile code), and the profiler package in the repository's tools
 (`tools/profiler`) ships `ryo-profile` (passes `factory::on(..)` or the one adapter `--tool <name>` names) and
@@ -795,34 +796,33 @@ Owner: "B"; "the way that we inject tools, we should have a data structure which
 that. That way we are necessarily including all of our tools in every single instance of it."; "Yes and then this needs
 to
 be enforced for Tastemaker". Edits in place: section 1's `domain-libraries` gains `ryo_measure` and `internal-packages`
-gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. The five rules
+gains `idiomatic-sh-ryo-measure`; 6a's `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`. The four rules
 below hold profiling.
 
 #### 10a. domain/measure (crate number 24)
 
 ```toml
 { alias = "crate-measure", spec = "idiomatic.arch/crate", include = ["crates/domain/idiomatic-sh-ryo-measure"], params = { package = "idiomatic-sh-ryo-measure", library = "ryo_measure", binary = "absent", distribution = "absent" }, description = "The `measure` crate (domain): the one trait `Instruments` every measuring service takes through `new`, and its zero-sized Off `InstrumentsOff`; the test double and contract cases under `fixtures`." },
-{ alias = "domain-measure", spec = "idiomatic.arch/domain", include = ["crates/domain/idiomatic-sh-ryo-measure"], params = { contracts = [], item-trait = [], domain-packages = { variable = "domain-packages" }, internal-packages = { variable = "internal-packages" } }, description = "The `measure` crate inside: one concept, `instruments/`: the trait in `interface.rs`, the Off in `service.rs`, the newtypes in `types.rs`, and under `fixtures/` the recorder and `tool_contract.rs`." },
+{ alias = "domain-measure", spec = "idiomatic.arch/domain", include = ["crates/domain/idiomatic-sh-ryo-measure"], params = { contracts = [], item-trait = [], domain-packages = { variable = "domain-packages" }, internal-packages = { variable = "internal-packages" } }, description = "The `measure` crate inside: one concept, `instruments/`: the trait in `interface.rs`, InstrumentsService aliased as InstrumentsOff in `service.rs`, opaque values re-exported through `types.rs`, and under `fixtures/` the recorder and `tool_contract.rs`." },
 { rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [] }, description = "measure depends on no Ryo crate." },
 ```
 
-#### 10b. Five workspace rules (lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
+#### 10b. Four workspace rules (lines of `crates/ryo/tastemaker.toml`, beside `static-domain-interfaces`)
 
 ```toml
 { alias = "service-takes-instruments", rule = "idiomatic.ryo/service-takes-instruments@0.1.0", include = ["crates/{domain,application,outbound,inbound}/*/src/**/*.rs", "crates/languages/*/src/**/*.rs"], exclude = ["crates/domain/idiomatic-sh-ryo-measure/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], params = { kit-trait = "ryo_measure::Instruments", crossed-from = "CROSSED" }, description = "Every public constructor of a service, adapter or use-case implementation whose interface is CROSSED per file, step, worker or request (read from the CROSSED lines; `Stores::new`, the adapters' factories and every `<Name>UseCaseImpl::new` included) takes a parameter bounded by `ryo_measure::Instruments`, generic: never `dyn Instruments`, never built inside the crate; a unit service crossed per element takes none, by this scope." },
 { alias = "instruments-composed-at-edge", rule = "idiomatic.ryo/instruments-composed-at-edge@0.1.0", include = ["crates/**/src/**/*.rs", "crates/**/Cargo.toml", "benchmarks/**/Cargo.toml"], exclude = ["crates/outbound/idiomatic-sh-ryo-profile/**", "tools/**", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**", "**/benches/**"], params = { real-tools = ["ryo_profile::*", "idiomatic-sh-ryo-profile", "profile_tools::*", "idiomatic-sh-profile-tools", "InstrumentsRunCountersAdapter", "InstrumentsOnAdapter"], off-suffix = "Off", product-tools = [], opt-in = { packages = ["tools/profiler/Cargo.toml"], images = ["crates/ryo/benchmarks/lint_images/Cargo.toml#metered"] } }, description = "No product or gate composition holds a real tool: every composition outside the opt-in passes `InstrumentsOff`, and `product-tools` is empty (RunCounters included). A real tool type (`ryo_profile` adapters) and the dependency on idiomatic-sh-ryo-profile appear only in the crate itself, in the profiler package idiomatic-sh-ryo-profiler (`tools/profiler`, the repository's tools: its binaries `ryo-profile` and `ryo-profile-alloc`, outside the `ryo` package) and in the lint images' `metered` feature; the SDK, the command line package and every engine crate never name it." },  #   //
-{ alias = "measure-is-pure", rule = "idiomatic.arch/internal-package-allowlist", include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = [], external-packages = [] }, description = "domain/measure depends on no crate: it holds the one trait, its Off and its test double; no allocator." }  #,
-{ alias = "every-tool-has-off", rule = "idiomatic.ryo/every-tool-has-off@0.1.0", include = ["crates/domain/idiomatic-sh-ryo-measure/src/**/*.rs"], exclude = ["**/*_test.rs"], params = { kit-trait = "Instruments", kit-value = "Kit", off-suffix = "Off" }, description = "Every tool trait in ryo_measure has a zero-sized `<Tool>Off` implementing it and a slot (an associated type of `Instruments`, a parameter of `Kit`)." },   //
+{ alias = "measure-is-pure", rule = "idiomatic.ryo/no-normal-dependencies@0.1.0", include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"], params = {}, description = "Report each normal dependency at its declaration, including renamed, workspace-inherited and target-specific declarations." },
 { alias = "no-local-timing", rule = "idiomatic.arch/client-at-adapter", include = ["crates/{domain,application,inbound}/**/src/**/*.rs", "crates/outbound/idiomatic-sh-ryo-{language,store,cache,corpus,scheduler}/src/**/*.rs", "crates/languages/**/src/**/*.rs", "crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs", "crates/edges/idiomatic-sh-ryo/src/**/*.rs"], params = { libraries = ["std::time::Instant", "std::time::SystemTime", "cpu_time::*", "tracing::span", "tracing::info_span", "crabgrind::*", "perf_event::*"] }, description = "The rule's scope is the engine crates: every domain, application and inbound crate, the nine languages, the outbound crates language, store, cache, corpus and scheduler, the SDK edge and the command line edge (both binaries, `ryo` and `ryo-profile`); their tests and fixtures are inside it like any source (owner: \"No, no exception\"). One crate is outside it, and nothing else: `idiomatic-sh-ryo-profile`, the one crate whose purpose is to read clocks (every real measuring tool, which only an edge that opts in links). The command line has no `--timings` view: timing a run is the `ryo-profile` binary passing a `ryo_profile` adapter, whose lines it prints. No crate in scope calls a clock, an allocator counter, a tracing span or a profiler itself; it measures only through the injected `ryo_measure::Instruments`." },  #  #: the command line edge `idiomatic-sh-ryo` is back inside the `include` (its `--timings`, `TimingsView` and every `Instant` and `tracing` span read in it are gone, F10); only `idiomatic-sh-ryo-profile` stays outside; was outside, with "and the command line edge `idiomatic-sh-ryo`, whose `--timings` view (F10) is the user's own timing output, read from `std::time::Instant` and `tracing` spans" in the description
 ```
 
-`service-takes-instruments`, `instruments-composed-at-edge` and `every-tool-has-off` are new rules (RyoQL facts over the
+`service-takes-instruments` and `instruments-composed-at-edge` are rules (RyoQL facts over the
 Rust
 provider, as `no-cell-copies` in 6b); their texts go to `tm-assets/tastemaker/rules/<name>/0.1.0/` with a planted
 scenario each
-when the assets are made. `measure-is-pure` and `no-local-timing` reuse existing rules (`internal-package-allowlist`,
-here with
-an `external-packages` list, which that rule needs as a new parameter; `client-at-adapter`). O8, decided
+when the assets are made. The no-normal-dependencies rule selects every normal dependency declaration, including
+renamed, workspace-inherited and target-specific normal dependencies. Attach the finding to the declaration.
+Dev dependencies are available to tests. The no-local-timing rule uses client-at-adapter. O8, decided
 by the coordinator: build 139's printed clocks (M18 `ScanClocks`, M33 `spread`'s `child_cpu`, the `CHECK_SESSION live`
 phase
 keys) read the kit's ninth slot, `RunCounters`; its real adapter `InstrumentsRunCountersAdapter` is the scheduler's
@@ -992,7 +992,7 @@ Bare primitives in the paths the rules allow are not findings, but the owner's r
 
 | Crate | Items | Allowed by |
 |---|---|---|
-| domain/ryoql | `QueryBundleError::DuplicateSourceId`; `CatalogError::Unavailable`; `CheckError::{Catalog, Invalid, ObservationInputs, Syntax, Type, UnknownRelation}`; `SyntaxError::{Located, Unreadable}` | `errors.rs` |
+| domain/ryoql | `QueryBundleError::DuplicateSourceId`; `CheckError::{Invalid, Located, ObservationInputs, Syntax, Type, UnknownRelation}`; `SyntaxError::{Located, Unreadable}` | `errors.rs` |
 | edges/cli | `resources::run`; `edge::Edge`; `outcome::Outcome::code`; `output::dry_run::DryRunSwitch::dry_run`; `timings::install_with_events` | `cli/src/**` (after re-point) |
 | edges/cli | `cases::selects` | fixtures and tests |
 | inbound/lint | `LintError::{Execution, HostRowWidth, Io, MemoryBudgetExceeded, ObservationBindings, ObservationExecution, SourceLanguage, TooLarge, Unrunnable}`; `MemoryError::{MoreThanAvailable, Unreadable}` | `errors.rs` |

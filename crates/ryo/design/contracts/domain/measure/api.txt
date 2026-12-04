@@ -4,10 +4,11 @@
 # line, grouped by role. src/lib.rs re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::InstrumentsOff`, ..).
 # The crate holds only the trait `Instruments` (`enter`, `leave`, `outcome`; `'static`, so a caller may erase what it
 # builds over an adapter), its four newtypes (`PointName`, `RowsIn`, `RowsOut`, `OutcomeName`), `Unmeasured` (the Off
-# start), `InstrumentsOff` (zero-sized, every method an empty `#[inline]` fn: the default every composition passes), and
+# start), `InstrumentsOff` (zero-sized, inline enter returns Unmeasured, leave/outcome return unit: the default every composition passes), and
 # under `fixtures` the test double `RecordingInstruments` and the contract cases. It imports nothing (Tastemaker
 # `measure-is-pure`) and holds no allocator: allocation tests count with `dhat` as build 139. Every real tool is an adapter
 # of `Instruments` in `ryo_profile` (outbound/profile): what is measured is the adapter an edge passes to `new`.
+# Each enter has exactly one leave on its originating thread, innermost first, including refusals and early returns.
 # Concepts: instruments/ (interface.rs, service.rs, types.rs; fixtures/ under the feature "fixtures":
 # recording_instruments/, tool_contract.rs).
 
@@ -18,26 +19,38 @@ pub type ryo_measure::instruments::interface::Instruments::Start
 pub fn ryo_measure::instruments::interface::Instruments::enter(&self, ryo_measure::instruments::types::PointName) -> Self::Start
 pub fn ryo_measure::instruments::interface::Instruments::leave(&self, Self::Start, ryo_measure::instruments::types::RowsIn, ryo_measure::instruments::types::RowsOut)
 pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_measure::instruments::types::PointName, ryo_measure::instruments::types::OutcomeName)
-pub struct ryo_measure::instruments::types::PointName(pub &'static str)
+pub struct ryo_measure::instruments::types::PointName
+impl core::convert::From<&'static str> for ryo_measure::instruments::types::PointName
+impl core::convert::From<ryo_measure::instruments::types::PointName> for &'static str
+pub const fn ryo_measure::instruments::types::PointName::literal<const N: usize>(&'static [u8; N]) -> Self
 impl core::clone::Clone for ryo_measure::instruments::types::PointName
 impl core::marker::Copy for ryo_measure::instruments::types::PointName
 impl core::fmt::Debug for ryo_measure::instruments::types::PointName
 impl core::cmp::PartialEq for ryo_measure::instruments::types::PointName
 impl core::cmp::Eq for ryo_measure::instruments::types::PointName
 impl core::hash::Hash for ryo_measure::instruments::types::PointName
-pub struct ryo_measure::instruments::types::RowsIn(pub u64)
+pub struct ryo_measure::instruments::types::RowsIn
+impl core::convert::From<u64> for ryo_measure::instruments::types::RowsIn
+impl core::convert::From<ryo_measure::instruments::types::RowsIn> for u64
+pub const fn ryo_measure::instruments::types::RowsIn::from_le_bytes([u8; 8]) -> Self
 impl core::clone::Clone for ryo_measure::instruments::types::RowsIn
 impl core::marker::Copy for ryo_measure::instruments::types::RowsIn
 impl core::fmt::Debug for ryo_measure::instruments::types::RowsIn
 impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsIn
 impl core::cmp::Eq for ryo_measure::instruments::types::RowsIn
-pub struct ryo_measure::instruments::types::RowsOut(pub u64)
+pub struct ryo_measure::instruments::types::RowsOut
+impl core::convert::From<u64> for ryo_measure::instruments::types::RowsOut
+impl core::convert::From<ryo_measure::instruments::types::RowsOut> for u64
+pub const fn ryo_measure::instruments::types::RowsOut::from_le_bytes([u8; 8]) -> Self
 impl core::clone::Clone for ryo_measure::instruments::types::RowsOut
 impl core::marker::Copy for ryo_measure::instruments::types::RowsOut
 impl core::fmt::Debug for ryo_measure::instruments::types::RowsOut
 impl core::cmp::PartialEq for ryo_measure::instruments::types::RowsOut
 impl core::cmp::Eq for ryo_measure::instruments::types::RowsOut
-pub struct ryo_measure::instruments::types::OutcomeName(pub &'static str)
+pub struct ryo_measure::instruments::types::OutcomeName
+impl core::convert::From<&'static str> for ryo_measure::instruments::types::OutcomeName
+impl core::convert::From<ryo_measure::instruments::types::OutcomeName> for &'static str
+pub const fn ryo_measure::instruments::types::OutcomeName::literal<const N: usize>(&'static [u8; N]) -> Self
 impl core::clone::Clone for ryo_measure::instruments::types::OutcomeName
 impl core::marker::Copy for ryo_measure::instruments::types::OutcomeName
 impl core::fmt::Debug for ryo_measure::instruments::types::OutcomeName
@@ -50,11 +63,16 @@ impl core::fmt::Debug for ryo_measure::instruments::types::Unmeasured
 impl core::cmp::PartialEq for ryo_measure::instruments::types::Unmeasured
 impl core::cmp::Eq for ryo_measure::instruments::types::Unmeasured
 
+# PORTS
+# None.
+
 # FACTORIES (not a contract)
-pub struct ryo_measure::instruments::service::InstrumentsOff  [derives: Clone, Copy, Debug, Default]
-pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self
-impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsOff
-pub type ryo_measure::instruments::service::InstrumentsOff::Start = ryo_measure::instruments::types::Unmeasured
+pub struct ryo_measure::instruments::service::InstrumentsService  [derives: Clone, Copy, Debug, Default]
+pub const fn ryo_measure::instruments::service::InstrumentsService::new() -> Self
+impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsService
+pub type ryo_measure::instruments::service::InstrumentsService::Start = ryo_measure::instruments::types::Unmeasured
+pub use ryo_measure::instruments::service::InstrumentsService as InstrumentsOff
+pub use ryo_measure::instruments::service::InstrumentsOff = ryo_measure::instruments::service::InstrumentsService
 # fixtures (feature "fixtures", test-only-features; never in a release image)
 pub struct ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments { .. }
 pub fn ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments::new() -> Self
@@ -78,9 +96,15 @@ impl core::marker::Copy for ryo_measure::instruments::fixtures::recording_instru
 impl core::fmt::Debug for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
 impl core::cmp::PartialEq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
 impl core::cmp::Eq for ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvent
-pub struct ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount(pub u64)  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub struct ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount  [derives: Clone, Copy, Debug, PartialEq, Eq]
+impl core::convert::From<u64> for ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount
+impl core::convert::From<ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount> for u64  [FILE src/instruments/fixtures/recording_instruments/enter_count/value.rs]
+pub const fn ryo_measure::instruments::fixtures::recording_instruments::types::EnterCount::from_le_bytes([u8; 8]) -> Self
 pub fn ryo_measure::instruments::fixtures::tool_contract::reports_every_point(&ryo_measure::instruments::fixtures::recording_instruments::types::RecordedEvents, &[ryo_measure::instruments::types::PointName])
 pub fn ryo_measure::instruments::fixtures::tool_contract::tool_contract<K: ryo_measure::instruments::interface::Instruments>(K)
+
+pub use ryo_measure::instruments::fixtures::tool_contract::reports_every_point
+pub use ryo_measure::instruments::fixtures::tool_contract::tool_contract
 
 # NO LONGER PUBLIC
 # the per-tool kit design, not public (the crate is one trait and one Off):

@@ -58,36 +58,37 @@ The one port every measurable service takes, and its tool adapters:
 ```rust
 // ryo_measure (domain/measure)
 /// The measuring seam every measurable service takes through `new`, so tools are injected, never compiled in.
-pub trait Instruments: Clone + Send + Sync {
+pub trait Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static {
     /// What `enter` hands to `leave`; `Unmeasured` (zero-sized) for `InstrumentsOff`, so an off point costs nothing.
     type Start;                                            // Unmeasured for InstrumentsOff
     /// Starts a measured point and returns its start, so every tool sees the same span.
     fn enter(&self, point: PointName) -> Self::Start;
+    /// Close each span once on its originating thread, innermost first, including refusals and early returns.
     /// Ends the point begun by `enter`, with the rows it consumed and made, so rates per row can be reported.
     fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
     /// Counts one named answer at a point (found, missing, refused), so answers that matter show in the counts.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
 }
-/// A stable dotted point name, `<crate>.<concept>.<phase>`, so readings compare across runs.
-pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+/// A stable dotted point name, with two or more components; the enum lives in types.rs and point constants in constants.rs.
+pub struct PointName(&'static str);
 /// Rows a point consumed; a named count, never a bare integer.
-pub struct RowsIn(pub u64);
+pub struct RowsIn(u64);
 /// Rows a point made; a named count, never a bare integer.
-pub struct RowsOut(pub u64);
-/// A counted answer's name, a constant of the crate's `types.rs`, never a literal at a call site.
-pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
+pub struct RowsOut(u64);
+/// A counted answer's name, a constant of the concept's `constants.rs`, never a literal at a call site.
+pub struct OutcomeName(&'static str);
 // InstrumentsOff: every tool off; compiles away.
 
 // ryo_profile (outbound/profile): one adapter per tool, built by a factory
-/// A real measuring tool: an `Instruments` that can also print its METER rows.
+/// A real measuring tool: an `Instruments` adapter supplying METER rows to the edge.
 pub trait InstrumentsPort: ryo_measure::Instruments {
     /// The tool's METER rows in point order, for the edge to print.
     fn lines(&self) -> MeterLines;
 }
 /// Builds the clock adapter (thread CPU and wall per point); the other single-tool factories follow the same shape.
 pub fn clock() -> impl InstrumentsPort;          // also allocations, counts, trace, instructions,
-/// Builds `InstrumentsOnAdapter`, every tool at once, for a full measuring run.
-pub fn on() -> impl InstrumentsPort;             // samples, heap_snapshot, hardware, run_counters
+/// Combines clock, counts, trace, hardware and run counters for the profiler.
+pub fn on(file: TraceFile) -> impl RunClocksPort;
 ```
 
 ### 5.3 Factories (how an edge builds it)
@@ -119,14 +120,14 @@ pub struct ScanUseCaseImpl<E: ScanEnv> { /* .. */ }
 ### 5.4 Key types
 
 ```rust
-/// A stable dotted point name, `<crate>.<concept>.<phase>`, so readings compare across runs.
-pub struct PointName(pub &'static str);    // "<crate>.<concept>.<phase>", e.g. "operators.kernel.select"
+/// A stable dotted point name, with two or more components; the enum lives in types.rs and point constants in constants.rs.
+pub struct PointName(&'static str);
 /// Rows a point consumed; a named count, never a bare integer.
-pub struct RowsIn(pub u64);
+pub struct RowsIn(u64);
 /// Rows a point made; a named count, never a bare integer.
-pub struct RowsOut(pub u64);
-/// A counted answer's name, a constant of the crate's `types.rs`, never a literal at a call site.
-pub struct OutcomeName(pub &'static str);  // "refused", "found", "missing"
+pub struct RowsOut(u64);
+/// A counted answer's name, a constant of the concept's `constants.rs`, never a literal at a call site.
+pub struct OutcomeName(&'static str);
 ```
 
 ## 6. Requirements
@@ -405,7 +406,7 @@ The trait and the adapters are shown in section 5.
 | `InstrumentsHeapSnapshotAdapter` | `heap_snapshot()` |
 | `InstrumentsHardwareAdapter` | `hardware()` |
 | `InstrumentsRunCountersAdapter` (build 139's printed run clocks) | `run_counters()` |
-| `InstrumentsOnAdapter` (every tool at once) | `on()` |
+| `InstrumentsOnAdapter` (clock, counts, trace, hardware, run counters) | `on(trace_file)` |
 
 | Id | Requirement | Verified by |
 |---|---|---|
@@ -551,7 +552,7 @@ Feature: measurement is chosen at the edge
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| `<crate>.<concept>.<phase>` | Each public method, phase, stage, kernel or function worth seeing | yes |
+| `<crate>.<point>` (two or more components) | Each public method, phase, stage, kernel or function worth seeing | yes |
 
 Places with deliberately no point: every per-cell, per-row, per-element and per-token loop (6.9, REQ-PAT-21).
 

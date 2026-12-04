@@ -51,7 +51,10 @@ it. A folder with no `fit.rs` compiles as before. A probe is checked by the same
 --all-targets`.
 UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct ryo_measure::instruments::types::Unmeasured;`
 as `cargo public-api` prints a unit struct) is written as a unit struct, so any crate makes its value; a struct line
-with no body stays opaque (a private marker field)."""
+with no body stays opaque (a private marker field).
+OPAQUE 4 Dec: constant initializers use the listed byte and literal constructors, which build their own private markers.
+FIXTURES 4 Dec: an impl outside fixtures naming a fixture source is gated with its source.
+RELATIONS 4 Dec: transcribe strum counts, iterators and the listed AsRef target."""
 import os, re, sys, shutil, collections
 from sheet_lines import line_value
 
@@ -65,7 +68,7 @@ FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "d
            "outbound/profile"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov; outbound/profile added OPT-IN 29 Nov
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
-EXTERNAL = {"rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
+EXTERNAL = {"strum": '{ version = "=0.27.2", features = ["derive"] }', "rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
             "thiserror": '"=2.0.20"', "clap": '{ version = "=4.6.6", features = ["color", "derive", "wrap_help"] }',
             "tracing": '"=0.1.44"', "globset": '"=0.4.18"', "ignore": '"=0.4.33"', "regex": '"=1.13.1"',
             "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
@@ -84,7 +87,10 @@ STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -
                "Display": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
                "Drop": ["fn drop(&mut self)"], "Copy": [], "Eq": [], "Error": [], "Send": [], "Sync": [],
                "PartialEq": ["fn eq(&self, _other: &Self) -> bool"], "Hash": ["fn hash<H: core::hash::Hasher>(&self, _state: &mut H)"],
-               "AsRef": ["fn as_ref(&self) -> &str"],
+               "AsRef": ["fn as_ref(&self) -> &{target}"], "EnumCount": [],
+               "IntoEnumIterator": ["fn iter() -> Self::Iterator"],
+               "ExactSizeIterator": ["fn len(&self) -> usize"],
+               "DoubleEndedIterator": ["fn next_back(&mut self) -> Option<Self::Item>"],
                "Iterator": ["fn next(&mut self) -> Option<Self::Item>"],
                # PICKS 29 Nov (dataflow D3, D4): the order a `BTreeMap` key needs, as impl lines
                "PartialOrd": ["fn partial_cmp(&self, _other: &Self) -> core::option::Option<core::cmp::Ordering>"],
@@ -721,7 +727,12 @@ def emit_inherent(c, d):
     for name, ty, pr in d.inh_consts:
         lines.append(f"    {vis(pr)}const {name}: {ty} = {synth(c, ty)};")
     for m in d.inherent:
-        lines.append(f"    {sig(m)} {body_for(c, m.ret, d.mod)}")
+        body = body_for(c, m.ret, d.mod)
+        if m.const and m.ret == "Self" and m.name in ("literal", "from_le_bytes"):
+            marker = "core::marker::PhantomData" if d.gen else "()"
+            validate = 'assert!(core::str::from_utf8(_a0).is_ok()); ' if m.name == "literal" else ""
+            body = f"{{ {validate}Self {{ _private: {marker} }} }}"
+        lines.append(f"    {sig(m)} {body}")
     lines.append("}")
     return "\n".join(lines)
 
@@ -739,7 +750,11 @@ def emit_impl(c, im):
     if tname in STD_METHODS or tname in ("From", "TryFrom"):
         for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
         for s in STD_METHODS.get(tname, []):
+            if tname == "AsRef":
+                s = s.format(target=im.trait.split("<", 1)[1][:-1])
             if re.search(r"\bfn (\w+)", s).group(1) not in listed: lines.append(f"    {s} {{ todo!() }}")
+        if im.trait == "strum::EnumCount":
+            lines.append(f"    const COUNT: usize = {len(im.self_def.variants)};")
         if tname == "From" and "from" not in listed:
             arg = re.search(r"From<(.*)>$", im.trait).group(1)
             lines.append(f"    fn from(_a0: {arg}) -> Self {{ todo!() }}")
@@ -821,6 +836,14 @@ def synth(c, ty, depth=0):
     oc, d = owner
     if isinstance(d, tuple): oc, d = d
     if d.kind == "struct":
+        for ctor in d.inherent:
+            if not ctor.const or ctor.ret != "Self": continue
+            if ctor.name == "literal": return f'{base}::literal(b"")'
+            if ctor.name == "from_le_bytes":
+                for im in oc.impls:
+                    raw = re.fullmatch(r"(?:core::convert::)?From<([iu](?:8|16|32|64|128|size))>", im.trait)
+                    if im.self_def is d and raw:
+                        return f"{base}::from_le_bytes(0_{raw[1]}.to_le_bytes())"
         if d.body.startswith("("):
             inner = split_top(d.body[1:-1])
             if all(x.startswith("pub ") for x in inner):
@@ -904,7 +927,13 @@ def build(crates):
         for im in c.impls:
             if im.self_def is not None: im.mod = im.self_def.mod
             if (c.listing, im.line) in FILEMARK: im.mod = FILEMARK[(c.listing, im.line)]
-            c.modcode[tuple(im.mod)].append(rewrite(c, emit_impl(c, im)))
+            code = emit_impl(c, im)
+            if "fixtures" not in im.mod:
+                source = re.fullmatch(r"(?:core::convert::)?From<(" + c.lib + r"::[\w:]+)>", im.trait)
+                source_def = resolve_owner(c, source[1]) if source else None
+                if source_def and "fixtures" in source_def.mod:
+                    code = '#[cfg(feature = "fixtures")]\n' + code
+            c.modcode[tuple(im.mod)].append(rewrite(c, code))
         for mod, item in c.free:
             if isinstance(item, Method):
                 c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body_for(c, item.ret, mod)}"))

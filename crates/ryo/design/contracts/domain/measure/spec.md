@@ -9,25 +9,30 @@
 
 ## 1. Purpose
 
-`domain/measure` (package `idiomatic-sh-ryo-measure`, library `ryo_measure`) owns the contract of measuring at points: one
-trait, `Instruments` (`enter`, `leave`, `outcome`), its four newtypes, and one Off, `InstrumentsOff`, which is zero-sized,
-does nothing and compiles away. Every service in every other crate that does measurable work takes `I: Instruments` through
+`domain/measure` (package `idiomatic-sh-ryo-measure`, library `ryo_measure`) owns the contract of measuring at points:
+one
+trait, `Instruments` (`enter`, `leave`, `outcome`), its four newtypes, and one Off, `InstrumentsOff`, which is
+zero-sized,
+does nothing and compiles away. Every service in every other crate that does measurable work takes `I: Instruments`
+through
 its `new` and calls it at its own named points. Each real tool is another adapter of the same trait in `ryo_profile`
-(outbound/profile), passed in by an edge that opts in; the product and every gate image pass `InstrumentsOff`, so they pay
+(outbound/profile), passed in by an edge that opts in; the product and every plain gate image pass `InstrumentsOff`,
+so they pay
 for no tool. Behind the test-only `fixtures` feature it also holds the test double `RecordingInstruments` and the
 contract checks, inside the `instruments` concept. It holds no allocator: allocation counts are `dhat`'s, as at build
-139, in each crate's allocation test. It is its own crate at the bottom of the domain layer because every crate imports
-it and it imports nothing, not even an outside crate. The stubs carry the `fixtures` feature
+139, in each crate's allocation test. It has no normal dependencies.
+Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no
+normal dependency on measure. The stubs carry the `fixtures` feature
 (checks/stub-workspace.py:39-41); a dev-dependency on idiomatic-sh-ryo-measure always names `features = ["fixtures"]`.
 
 ## 2. Scope
 
 | In | Out |
 |---|---|
-| the trait `Instruments` and its newtypes `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` | the real tools: clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters, and every tool at once (adapters in `ryo_profile`, outbound/profile) |
+| the trait `Instruments` and its newtypes `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` | the real tools: clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters, and the five-tool combination (adapters in `ryo_profile`, outbound/profile) |
 | `InstrumentsOff`, the one Off and the default of every composition | where the points are: each crate's own `<Crate>Point` type and its sheet |
 | under `fixtures`: `RecordingInstruments`, `reports_every_point`, `tool_contract` | which adapter an image composes (the edges: `Linter::new`, `Linter::instrumented`, the `ryo` and `ryo-profile` binaries, the gate and `*_metered` images) |
-| its own bench (`benches/performance.rs`) | the METER rows a real tool prints (`ryo_profile::meter::types`) |
+| its own bench (`benches/performance.rs`) | the METER rows an edge prints (`ryo_profile::outbound::instruments::types`) |
 | | allocation counts: `dhat::Alloc` as each allocation test's `#[global_allocator]` (build 139's counter) |
 | | anything measured out of process (the benchmarks' collector, by crate) |
 
@@ -36,13 +41,13 @@ it and it imports nothing, not even an outside crate. The stubs carry the `fixtu
 | Term | Meaning |
 |---|---|
 | point | a named place in a crate's code where a service calls `enter` and later `leave`: a public method, or a phase, stage, kernel or function inside one. |
-| `PointName` | the stable dotted name of a point, `<crate>.<point>`, dotted, first segment the crate (for example `operators.run`, `operators.kernel.antijoin.probe`); never a language or rule name. |
-| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); the only place `PointName(` is written. |
+| `PointName` | the stable dotted name of a point, `<crate>.<point>`, dotted, first segment the crate (for example `operators.run`, `operators.kernel.antijoin.probe`); the emitting library supplies its prefix, including language libraries; shared language-contract points use language.*. |
+| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); constants.rs holds the static names constructed by `PointName::literal`. |
 | adapter | one implementation of `Instruments`. `InstrumentsOff` is the Off; the real tools are `ryo_profile`'s adapters. |
-| Off | an adapter whose methods are empty `#[inline]` functions and whose `Start` is zero-sized, so it vanishes after monomorphisation. |
+| Off | an adapter whose inline enter returns Unmeasured and whose inline leave/outcome return unit and whose `Start` is zero-sized, so it vanishes after monomorphisation. |
 | outcome | a counted answer at a point (for example `refused`, `found`, `missing`), passed as `OutcomeName`. |
 | metered images | the `*_metered` gate images, the family that composes real tools; the bar images compose `InstrumentsOff`. |
-| METER row | one line a real adapter prints: `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..`. |
+| METER row | one line the edge prints from the adapter: `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..`. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | G1, G3, G4, G5 | gate rows (gate-nocopy.md): instructions per crate (+0.2% or less), allocator calls (+0.5% or less), no test-only code and no real tool in a release image. |
 
@@ -69,7 +74,7 @@ pub trait Instruments: Clone + Send + Sync + 'static {
     /// pass to `leave`. Never fails.
     fn enter(&self, point: PointName) -> Self::Start;
     /// Stops measuring the point `start` came from and records the rows it read and made (zero when it makes none).
-    /// Never fails.
+    /// Pair each enter with exactly one leave on its originating thread, innermost first, including refusals and early returns.
     fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
     /// Counts one answer at a point (a refusal, a found or missing record), so reports show how often each happened.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
@@ -78,22 +83,33 @@ pub trait Instruments: Clone + Send + Sync + 'static {
 
 ### 5.2 Ports (what the crate needs or implements)
 
-None. `Instruments` is the one contract; `ryo_profile`'s ten adapters (`InstrumentsClockAdapter` to
-`InstrumentsRunCountersAdapter`, and `InstrumentsOnAdapter` for every tool at once) implement it.
+The public factories in `ryo_profile::outbound::instruments::factory` build the real tools. In `tools/profiler`,
+`ryo-profile` can pass `factory::on(trace_file)` for clock, counts, trace, hardware and run counters. Instructions
+and samples use their individual factories with external observers. Hardware reads the PMU or reports unsupported.
+The sibling binary `ryo-profile-alloc` selects `factory::allocations()` or `factory::heap_snapshot()`.
+The edge prints the rows returned by `lines()` and the separate clock record returned by `clocks()` on a run-clock
+adapter. The live session report belongs to lint. Each row identifies the emitting library; sdk maps to ryo. See
+outbound/profile/spec.md section 10 for the package and tools.
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
 // ryo_measure::instruments::service
-/// The one Off: zero-sized, every method an empty `#[inline]` fn, so it vanishes after monomorphisation. The default
-/// every composition passes (the product, every gate image, `Linter::new`, the `ryo` binary). Derives Clone, Copy,
+/// The one Off: zero-sized, inline enter returns Unmeasured and inline leave/outcome return unit, so it vanishes after monomorphisation. The default
+/// every composition passes (the product, every plain gate image, `Linter::new`, the `ryo` binary). Derives Clone, Copy,
 /// Debug, Default.
-pub struct InstrumentsOff;
-impl InstrumentsOff {
+pub struct InstrumentsService;
+/// Product name for the zero-work service, also re-exported at the root.
+pub use InstrumentsService as InstrumentsOff;
+impl InstrumentsService {
     /// Builds the Off; `const`, so a static can hold it. Takes nothing, never fails.
-    pub const fn new() -> Self;
+    pub const fn new() -> Self { Self }
 }
-impl Instruments for InstrumentsOff { type Start = Unmeasured; /* every method an empty #[inline] fn */ }
+impl Instruments for InstrumentsService {
+    /// Carries no runtime state across a span.
+    type Start = Unmeasured;
+    // Inline enter returns Unmeasured; leave and outcome have empty bodies.
+}
 
 // ryo_measure::instruments::fixtures::recording_instruments::service (feature "fixtures", test-only)
 /// The test double: an `Instruments` that records every enter, leave (with rows) and outcome in call order behind a
@@ -125,13 +141,13 @@ pub fn tool_contract<K: Instruments>(instruments: K);
 // ryo_measure::instruments::types; each derives Clone, Copy, Debug, PartialEq, Eq (PointName also Hash)
 /// The stable dotted name of a point, `<crate>.<point>` (first segment the crate); a `&'static str` so a point costs
 /// no allocation.
-pub struct PointName(pub &'static str);
-/// Rows a point consumed; `RowsIn(0)` where it reads none, a count, never a missing value.
-pub struct RowsIn(pub u64);
-/// Rows a point made; `RowsOut(0)` where it makes none.
-pub struct RowsOut(pub u64);
+pub struct PointName(&'static str);
+/// Rows a point consumed; `RowsIn::from(0)` where it reads none, a count, never a missing value.
+pub struct RowsIn(u64);
+/// Rows a point made; `RowsOut::from(0)` where it makes none.
+pub struct RowsOut(u64);
 /// A counted answer at a point ("refused", "found", "missing").
-pub struct OutcomeName(pub &'static str);
+pub struct OutcomeName(&'static str);
 /// The Off's zero-sized start, so `enter`/`leave` on the Off carry nothing.
 pub struct Unmeasured;
 
@@ -148,19 +164,26 @@ pub enum RecordedEvent {
     Answered(PointName, OutcomeName),
 }
 /// How many times a point was entered. Derives Clone, Copy, Debug, PartialEq, Eq.
-pub struct EnterCount(pub u64);
+pub struct EnterCount(u64);
 ```
 
 `src/lib.rs` re-exports every listed item flat (`ryo_measure::Instruments`, `ryo_measure::InstrumentsOff`, ..). A crate
-names its `OutcomeName` values as `pub(crate) const` items of the concept's `constants.rs`, beside its `<Crate>Point`, and
+names its `OutcomeName` values as `pub(crate) const` items of the concept's `constants.rs`, with its point constants.
+The enum lives in types.rs. Each caller
 counts each with `outcome(point, OUTCOME)`; no call site writes the literal.
+
+Each opaque scalar lives in its own value directory. Both From conversions preserve the value.
+Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
+Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
+The two names validate UTF-8 in const literal; integer values offer const from_le_bytes([u8; 8]).
+The two Off cases run through the succeeds runner and shared CASES support.
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-MEASURE-1 | Every measuring service MUST take `I: Instruments` through `new`; the default MUST be `InstrumentsOff`; a real tool MUST be another adapter of the same trait, passed by an edge. | `checks/profiling.py static`; Tastemaker `service-takes-instruments`, `instruments-composed-at-edge` |
-| REQ-MEASURE-2 | With `InstrumentsOff`, the product and gate images MUST run build 139's code: no tool symbol, and instructions within +0.2% of build 139 per crate. | tests `instruments_off_is_zero_sized`, `instruments_off_passes_the_tool_contract`; brief.md I11 (Callgrind: `off_probe`'s instructions equal `bare_probe`'s); gate G1, G5 |
+| REQ-MEASURE-2 | With `InstrumentsOff`, the product and gate images MUST run build 139's code: no tool symbol, and instructions within +0.2% on TOTAL and each non-std crate reaching 1% of build 139 TOTAL. | tests `succeeds [zero_sized]`, `succeeds [tool_contract]`; brief.md I11 (Callgrind: `off_probe`'s instructions equal `bare_probe`'s); gate G1, G5 |
 | REQ-MEASURE-3 | Every point MUST be typed: a crate names its points in its own `<Crate>Point`; no call site writes a string. | `checks/profiling.py static` (N50: the `<Crate>Point` enum and its `From`); review of each crate's call sites |
 | REQ-MEASURE-4 | No point MUST sit inside a per-cell, per-row, per-element or per-token loop; each crate's sheet names such a loop in one line. | review of each crate's PROFILE item (POINTS and NOT MEASURED AT A POINT); gate G1 |
 | REQ-MEASURE-5 | per point: runs (every enter), CPU and self CPU, rows in and rows out; the ledger's per-program split, its cached-read exclusion and its same-node nesting rule are not kept (the ledger is dropped, decision 6) | `recording_instruments_records_in_order` (`RecordedEvent::Left` carries both row counts); `ryo_profile`'s tests |
@@ -191,7 +214,7 @@ Feature: the recorder
   Scenario: enters are counted per point
     Given a RecordingInstruments where a point was entered 3 times
     When enters(point) is called
-    Then the answer is EnterCount(3)
+    Then the answer is EnterCount::from(3)
 
   Scenario: a point never entered fails the check
     Given recorded events that never enter a listed point
@@ -204,9 +227,11 @@ Feature: the recorder
     Then it panics
 
   Scenario: interleaved workers pass the check
-    Given two threads that each enter and leave two points, their events interleaved, each point balanced
+    Given two interleaved workers each opening outer then inner with distinct row counts
+    And each closes inner then outer on its own thread, including a refused inner call
     When reports_every_point runs over both points
     Then it does not panic
+    And the profile adapter tests attribute each distinct input and output count to its own point
 
 Feature: purity
 
@@ -216,14 +241,18 @@ Feature: purity
     Then measure-is-pure reports a finding
 ```
 
+The recorder checks aggregate balance. Real adapters verify outer (17 in, 11 out) and inner (5 in, 3 out)
+with a second worker interleaved, including an inner refusal. Check per-point totals and worker-local pops.
+
 ## 8. Performance
 
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| none of its own; it must cost nothing: `InstrumentsOff` compiles away | `src/instruments/service.rs` | `InstrumentsOff` and `Unmeasured` zero-sized, methods `#[inline]` and empty; callers generic over `I: Instruments`, never `dyn` |
+| none of its own; it must cost nothing: `InstrumentsOff` compiles away | `src/instruments/service.rs` | `InstrumentsOff` and `Unmeasured` zero-sized, inline enter returns Unmeasured and inline leave/outcome return unit; callers generic over `I: Instruments`, never `dyn` |
 
 The Off compiles away only for the arguments a point already holds: `enter(<Crate>Point::X.into())` and
-`leave(start, RowsIn(n), RowsOut(m))` evaluate their arguments with `InstrumentsOff` too. A point passes counts the code
+`leave(start, RowsIn::from(n), RowsOut::from(m))` evaluate their arguments with `InstrumentsOff` too. A point passes
+counts the code
 already holds; it never calls to compute a count only for `leave` (a count behind a non-inlined or `dyn` call stays in
 the product).
 
@@ -233,17 +262,17 @@ the product).
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
-| G1 instructions in every crate, `InstrumentsOff` composed | measured beside the new tree on fastapi, dagster, hono, ripgrep, root | +0.2% or less per crate of at least 1% of the total, and on the program total |
+| G1 instructions in every crate, `InstrumentsOff` composed | measured beside the new tree on fastapi, dagster, hono, ripgrep, root | +0.2% or less per non-std crate of at least 1% of the total, and on the program total |
 | G3 allocator calls | the same five workloads | +0.5% or less |
-| G4, G5 symbols in `tm`, `vec`, `vec_ts`, `vec_rust`, `ryo` | none | 0 symbols matching `profile_tools`, `ryo_profile`, `InstrumentsRunCountersAdapter`, `RecordingInstruments` |
-| bar-table cells, every gate image composing `InstrumentsOff` | re-measured in the same window | `median(new) <= median(build 139) x (1 + NF)` |
+| G4, G5 symbols in `tm`, `vec`, `vec_ts`, `vec_rust`, `ryo` | none | successful extraction and zero matches of both complete patterns on their respective binaries (gate-nocopy.md §§8.4–8.5) |
+| bar-table cells, every plain gate image composing `InstrumentsOff` | re-measured in the same window | `median(new) <= median(build 139) x (1 + NF)` |
 | `benches/performance.rs` | `bare_probe` | `off_probe`'s instructions equal `bare_probe`'s under Callgrind |
 
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `InstrumentsOff::new` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every gate image's `main`, every crate's bench and tests |
+| `InstrumentsOff::new` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, every crate's bench and tests |
 | `RecordingInstruments::new` (fixtures) | nothing | tests only: every crate's `<crate>_enters_every_point` |
 
 | Never builds or reaches for itself | Handed in instead |
@@ -270,11 +299,11 @@ own). It is measured by its own bench and out of process by crate like every oth
 |---|---|---|---|---|
 | 1 | How the tools reach a crate: a wrapper at the edge (design A) or ports in every service's `new` (design B)? | B: the tools are injected through every measuring service's `new`, Off in the product | Accepted | each crate sees inside itself (a kernel, a stage) and the Off compiles away; owner: "B" |
 | 2 | One kit holding every tool, or one port per tool? | One injected thing; decision 8 makes it one adapter of one trait | Accepted | owner: "we should have a data structure which holds all of our tools and we inject that" |
-| 3 | Its own crate at the bottom of the domain layer, imported by every crate, importing none, holding only the contract and the Off? | Yes; the real tools are in `ryo_profile` (outbound/profile) | Made | every crate needs the contract and none of the tools |
+| 3 | Who imports measure? | Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no normal dependency on measure. | Made | The import graph places real tools in outbound/profile. |
 | 4 | Where allocation counts come from? | `dhat`, as build 139: each allocation test's binary declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks`; this crate holds no allocator | Made | the code's way: 2a207464c:crates/ryo/Cargo.toml:80-81 (`unsafe_code = "forbid"`) and core/src/outbound/scheduler/fixtures/fake.rs:53-55 (`dhat` is build 139's counter) |
 | 5 | A separate family of metered images, the bar images untouched? | Yes: `*_metered` images compose real tools; the bar images stay byte for byte `InstrumentsOff` | Made | the bar is measured with no tool in it |
 | 6 | Drop the dormant step ledger instead of moving it? | Yes: runs, CPU and self CPU, rows in and rows out per point come back as the clock's and the counts' METER rows; the ledger's per-program split, cached-read exclusion and same-node nesting rule are not kept | Made | its `configure` is called nowhere, so it never runs (mechanisms.md M46) |
-| 7 | How build 139's printed run counters (the `CHECK_SESSION` phase clocks) survive? | `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter` reads thread CPU at the owners' points and prints the clock keys with build 139's names; it is Off in the product and every gate image | Accepted | owner: "we noop them when we dont want to measure"; no engine crate reads a clock |
+| 7 | How build 139's printed run counters (the `CHECK_SESSION` phase clocks) survive? | The edge prints the separate `CHECK_SESSION clocks` record from `clocks()`: prep, read_parse, first, second, project, assembly, admission, bound_proofs and the additional worker_cpu. Build 139 used worker_cpu in admission without printing it. Lint owns the independent live report. | Accepted | owner: "we noop them when we dont want to measure"; no engine crate reads a clock |
 | 8 | Nine tool contracts in one kit, or one trait with one Off? | One trait, `Instruments`, with one Off, `InstrumentsOff` | Accepted | owner: "yes you've amde it too comoplex simplify it" |
 | 9 | Pick the tools by a cargo feature and a runtime list, or by the adapter passed in? | The adapter an edge passes to `new` | Accepted | owner: "the "feature flags" should be different adapters passed in" |
 | 10 | Where the `'static` bound every erasing caller needs is written? | On the trait: `Instruments: Clone + Send + Sync + 'static`; no caller writes `I: 'static` | Made | one bound instead of one per factory line; every adapter owns its state (fit.rs `linked`, `erase`) |
@@ -286,6 +315,6 @@ own). It is measured by its own bench and out of process by crate like every oth
 | Item | Owner | Why it is open |
 |---|---|---|
 | The cost of each real tool at a point | outbound/profile | no timed runs here; a thread CPU read is a system call, so a per-kernel point costs more than a per-file one; it changes only the metered images |
-| That `InstrumentsOff` vanishes in every crate's hot path after monomorphisation | the gate (bead .27) | proved by G1 and G5 at the gate, not here |
+| That `InstrumentsOff` vanishes in every crate's hot path after monomorphisation | the gate (bead .27) | G1 bounds measured workloads and G5 checks symbols; only isolated I11 requires exact instruction equality |
 | Where each crate's points go | each crate's spec and each crate's spec.md section 9 | not this crate's |
-| `Instructions`, `Samples`, `Hardware` adapters at a point | outbound/profile | they need a profiler running the process (Callgrind, perf) and record nothing outside one; their per-crate figures come out of process first |
+| External observers | outbound/profile | Instructions need Callgrind and samples need perf control. Hardware uses its own PMU access or reports unsupported. |

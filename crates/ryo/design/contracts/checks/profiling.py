@@ -280,8 +280,12 @@ def check_static(folder, files, out):
         # SIMPLER 29 Nov (owner: "simplify it"): one trait, one Off; `every-tool-has-off` retired (was: each tool trait has its Off and slot)
         if not any(x.startswith("pub trait ryo_measure::instruments::interface::Instruments:") for _, x in items):
             say("one-off", "measure lists no `Instruments` trait")
-        if not any(x.startswith("pub struct ryo_measure::instruments::service::InstrumentsOff") for _, x in items):
-            say("one-off", "measure lists no `InstrumentsOff`")
+        service = "ryo_measure::instruments::service::InstrumentsService"
+        declarations = {line for _, line in items}
+        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff",
+                         f"pub use ryo_measure::instruments::service::InstrumentsOff = {service}"):
+            if required not in declarations:
+                say("one-off", f"measure lacks `{required}`")
         for _, l in items:
             m = re.match(r"^pub trait ryo_measure::(\w+)::interface::(\w+)\b", l)
             if m and m.group(2) != "Instruments":

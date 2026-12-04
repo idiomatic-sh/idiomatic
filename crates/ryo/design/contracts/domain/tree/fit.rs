@@ -4,19 +4,20 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 
 use ryo_measure::InstrumentsOff;
 use ryo_table::{
-    ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, NameText, Offset, Position, RowCount, RowNumber, NO_SPAN,
+    ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, NO_SPAN, NameText, Offset, Position, RowCount, RowNumber,
 };
 use ryo_tree::{
-    AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticMetadata, ElementForm, ElementSets, EmbeddedSpan, ExpansionId,
-    Extent, FieldCode, FieldSet, Implied, KindBits, KindSet, KindsPresent, Locate, LocateService, Place, PlaceBytes,
-    Presence, PropertyId, PropertyText, Rootedness, SyntaxAcceptance, TokenText, TreeRead, TreeText,
+    AttachedRoot, ChildOrdinal, Diagnostic, DiagnosticMetadata, ElementForm, ElementSets, EmbeddedSpan,
+    ExpansionId, Extent, FieldCode, Implied, KindBits, KindSet, KindsPresent, Locate, LocateService, Place,
+    PlaceBytes, Presence, PropertyId, PropertyText, Rootedness, SyntaxAcceptance, TokenText, TreeRead, TreeText,
+    TreeWrite,
 };
 
 /// Finding 7: the one private index of a position, in place of build 139's `usize::from(Position)` (orphan rule, no
 /// `as`); mirrors `fn from(position: Position) -> Self {`
-/// @2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:35.
+/// @2a207464c:crates/ryo/crates/relations/src/domain/relations/types.rs:36.
 fn index(at: Position) -> usize {
-    usize::try_from(at.0).unwrap_or(usize::MAX)
+    usize::try_from(u32::from(at)).unwrap_or(usize::MAX)
 }
 
 /// The FileTree's private columns and its per-file lazies as the move writes them (findings 2, 3, 6; L10, L34): plain
@@ -40,9 +41,11 @@ struct MovedTree {
     implied: Vec<Position>,
     texts: Vec<u8>,
     decoded: HashMap<Position, (usize, usize)>,
+    properties: Vec<((Position, PropertyId), (usize, usize))>,
+    diagnostic_text: Vec<u8>,
     diagnostics: Vec<(Offset, Offset, (usize, usize), DiagnosticMetadata)>,
     acceptance: SyntaxAcceptance,
-    embedded: Vec<EmbeddedSpan>,
+    embedded: Vec<(EmbeddedSpan, Position)>,
     by_start: OnceLock<ColumnIndex>,
     by_end: OnceLock<ColumnIndex>,
     attached: OnceLock<Vec<(Position, Position)>>,
@@ -60,35 +63,37 @@ impl MovedTree {
 
     /// Finding 2, L10, L34: a probe built on its first ask from `&self`, its buffers lent by the FileTree's spare;
     /// mirrors `Index::build(src.len(), |p| u64::from(src[p]))`
-    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1063.
+    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1064.
     fn probe(&self, column: &[Offset]) -> ColumnIndex {
         let mut spare = self.spare.lock().unwrap_or_else(PoisonError::into_inner);
         let key = |row: RowNumber| {
-            IndexKey(column.get(usize::try_from(row.0).unwrap_or(usize::MAX)).map_or(u64::MAX, |at| u64::from(at.0)))
+            IndexKey::from(
+                column
+                    .get(usize::try_from(u32::from(row)).unwrap_or(usize::MAX))
+                    .map_or(u64::MAX, |at| u64::from(u32::from(*at))),
+            )
         };
-        ColumnIndex::build(RowCount(column.len()), key, &mut spare)
+        ColumnIndex::build(RowCount::from(column.len()), key, &mut spare)
     }
 
     /// Finding 2, L10: `writer` takes the probes and the lazies back for the next file and hands the probes' buffers to
     /// the spare, in place of build 139's Drop into the thread-local; mirrors `impl Drop for Index {`
-    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3820.
-    fn next_file(&mut self) {
+    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3816.
+    fn invalidate_indexes(&mut self) {
         let spare = self.spare.get_mut().unwrap_or_else(PoisonError::into_inner);
         for probe in [self.by_start.take(), self.by_end.take()].into_iter().flatten() {
             probe.give_back(spare);
         }
         self.attached.take();
         self.roots.take();
-        self.kind.clear();
-        self.parent.clear();
     }
 
     /// The tree's own text of a record, as `text_of`; mirrors `fn text_of<'t>(table: &'t NodeTable, record:
     /// &DecodedProperty) -> NameText<'t> {`
-    /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1331.
+    /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1332.
     fn text(&self, (from, to): (usize, usize)) -> NameText<'_> {
         let bytes = self.texts.get(from..to).unwrap_or_default();
-        NameText(std::str::from_utf8(bytes).unwrap_or_default())
+        NameText::from(std::str::from_utf8(bytes).unwrap_or_default())
     }
 }
 
@@ -97,33 +102,48 @@ impl TreeText for MovedTree {
         self.acceptance
     }
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
-        self.decoded.get(&at).map_or(TokenText::AsWritten, |range| TokenText::Decoded(self.text(*range)))
+        self.decoded
+            .get(&at)
+            .map_or(TokenText::AsWritten, |range| TokenText::Decoded(self.text(*range)))
     }
     /// L9: the diagnostics read over the private buffers, `message` a `NameText` borrowed from the tree; mirrors
     /// `pub(crate) fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {`
     /// @2a207464c:crates/ryo/crates/language/src/domain/diagnostics/service.rs:49.
     fn diagnostics(&self) -> impl Iterator<Item = Diagnostic<'_>> + '_ {
-        self.diagnostics.iter().map(|(start, end, message, metadata)| Diagnostic {
-            start: *start,
-            end: *end,
-            message: self.text(*message),
-            metadata: *metadata,
-        })
+        self.diagnostics
+            .iter()
+            .map(|(start, end, message, metadata)| Diagnostic {
+                start: *start,
+                end: *end,
+                message: NameText::from(
+                    std::str::from_utf8(self.diagnostic_text.get(message.0..message.1).unwrap_or_default())
+                        .unwrap_or_default(),
+                ),
+                metadata: *metadata,
+            })
     }
     fn embedded_segments(&self) -> impl Iterator<Item = EmbeddedSpan> + '_ {
-        self.embedded.iter().copied()
+        self.embedded.iter().map(|(span, _)| *span)
     }
-    fn property_of(&self, _at: Position, _property: PropertyId) -> PropertyText<'_> {
-        PropertyText::Unrecorded
+    fn property_of(&self, at: Position, property: PropertyId) -> PropertyText<'_> {
+        self.properties
+            .binary_search_by_key(&(at, property), |record| record.0)
+            .map_or(PropertyText::Unrecorded, |i| {
+                PropertyText::Recorded(self.text(self.properties[i].1))
+            })
     }
     fn syntax_error_count(&self) -> Count {
-        Count(self.diagnostics.len())
+        Count::from(self.diagnostics.len())
     }
 }
 
 impl TreeRead for MovedTree {
     fn children_of(&self, at: Position) -> &[Position] {
-        let (from, to) = self.child_range.get(index(at)).copied().unwrap_or((Position(0), Position(0)));
+        let (from, to) = self
+            .child_range
+            .get(index(at))
+            .copied()
+            .unwrap_or((Position::from(0), Position::from(0)));
         self.children.get(index(from)..index(to)).unwrap_or_default()
     }
     /// Finding 3, L10: the parent probe through the listed read, its attached list built on the first ask from `&self`;
@@ -132,7 +152,7 @@ impl TreeRead for MovedTree {
     fn child_rows(&self, parent: Position) -> impl Iterator<Item = Position> + '_ {
         let attached = self.attached.get_or_init(|| {
             let mut roots: Vec<(Position, Position)> =
-                self.embedded.iter().map(|span| (span.host, span.root)).collect();
+                self.embedded.iter().map(|(span, _)| (span.host, span.root)).collect();
             roots.sort_unstable();
             roots
         });
@@ -141,11 +161,16 @@ impl TreeRead for MovedTree {
             .iter()
             .copied()
             .chain(
-                attached.get(from..).unwrap_or_default().iter().take_while(move |(host, _)| *host == parent).map(|(_, root)| *root),
+                attached
+                    .get(from..)
+                    .unwrap_or_default()
+                    .iter()
+                    .take_while(move |(host, _)| *host == parent)
+                    .map(|(_, root)| *root),
             )
             .filter(move |child| *child != parent && self.parent.get(index(*child)) == Some(&parent))
     }
-    /// L10: the roots attached after their host closed, with the field each fills; mirrors `pub fn extra_roots(&self)
+    /// L10: the nonzero self-parented positions, with the field each fills; mirrors `pub fn extra_roots(&self)
     /// -> &Vec<(u16, u32)> {` @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:71.
     fn attached_roots(&self) -> &[AttachedRoot] {
         self.roots.get_or_init(|| {
@@ -162,19 +187,23 @@ impl TreeRead for MovedTree {
         })
     }
     fn element_count(&self) -> Count {
-        Count(self.kind.len())
+        Count::from(self.kind.len())
     }
     fn field_of(&self, at: Position) -> FieldCode {
         self.field.get(index(at)).copied().unwrap_or_default()
     }
     fn ids_of_field(&self, field: FieldCode) -> &[Position] {
-        self.by_field.get(usize::from(field.0)).map_or(&[], Vec::as_slice)
+        self.by_field
+            .get(usize::from(u16::from(field)))
+            .map_or(&[], Vec::as_slice)
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
-        self.by_kind.get(usize::from(kind.0)).map_or(&[], Vec::as_slice)
+        self.by_kind
+            .get(usize::from(u16::from(kind)))
+            .map_or(&[], Vec::as_slice)
     }
     fn kind_of(&self, at: Position) -> KindBits {
-        self.kind.get(index(at)).copied().unwrap_or(KindBits(0))
+        self.kind.get(index(at)).copied().unwrap_or(KindBits::from(0))
     }
     fn node_count(&self) -> Count {
         self.nodes
@@ -184,40 +213,70 @@ impl TreeRead for MovedTree {
     }
     fn span_of(&self, at: Position) -> ByteSpan {
         match (self.start.get(index(at)), self.end.get(index(at))) {
-            (Some(start), Some(end)) => ByteSpan { start: *start, end: *end },
-            _ => NO_SPAN,
+            (Some(start), Some(end)) => ByteSpan {
+                start: *start,
+                end: *end,
+            },
+            _ => ByteSpan {
+                start: Offset::from(0),
+                end: Offset::from(0),
+            },
         }
     }
     fn subtree_end_of(&self, at: Position) -> Position {
-        self.subtree_end.get(index(at)).copied().unwrap_or(at)
+        self.subtree_end
+            .get(index(at))
+            .copied()
+            .unwrap_or_else(|| Position::from(u32::from(at).saturating_add(1)))
     }
     /// Finding 2, L10: the end probe read through the listed `impl Iterator`, a borrow of the `OnceLock`'s index mapped
     /// from the table's rows to positions with no copy; mirrors `if let Some(rows) = idx.get(&v) {`
-    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1065.
+    /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1066.
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_end.get_or_init(|| self.probe(&self.end));
-        probe.get(IndexKey(u64::from(at.0))).0.iter().map(|row| Position(row.0))
+        probe
+            .get(IndexKey::from(u64::from(u32::from(at))))
+            .0
+            .iter()
+            .map(|row| Position::from(u32::from(*row)))
     }
     fn form_of(&self, at: Position) -> ElementForm {
-        if index(at) < self.nodes.0 { ElementForm::Node } else { ElementForm::Token }
+        let token = if at < self.own_end() {
+            index(at) >= usize::from(self.nodes)
+        } else {
+            let after = self.embedded.partition_point(|(segment, _)| segment.root <= at);
+            after.checked_sub(1).is_some_and(|i| at >= self.embedded[i].1)
+        };
+        if token { ElementForm::Token } else { ElementForm::Node }
     }
     fn implied_of(&self, at: Position) -> Implied {
-        if self.implied.binary_search(&at).is_ok() { Implied::Yes } else { Implied::No }
+        if self.implied.binary_search(&at).is_ok() {
+            Implied::Yes
+        } else {
+            Implied::No
+        }
     }
     fn kinds_present(&self) -> &KindsPresent {
         &self.present
     }
     fn own_end(&self) -> Position {
-        self.embedded.first().map_or(Position(u32::try_from(self.kind.len()).unwrap_or(u32::MAX)), |span| span.root)
+        self.embedded.first().map_or(
+            Position::from(u32::try_from(self.kind.len()).unwrap_or(u32::MAX)),
+            |(span, _)| span.root,
+        )
     }
     /// Finding 2, L10: the start probe, as `ending_at`; mirrors `let cell = if col == 5 { &self.by_start } else {
     /// &self.by_end };` @2a207464c:crates/ryo/crates/executor/src/finish.rs:1060.
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_start.get_or_init(|| self.probe(&self.start));
-        probe.get(IndexKey(u64::from(at.0))).0.iter().map(|row| Position(row.0))
+        probe
+            .get(IndexKey::from(u64::from(u32::from(at))))
+            .0
+            .iter()
+            .map(|row| Position::from(u32::from(*row)))
     }
     fn ordinal_of(&self, at: Position) -> ChildOrdinal {
-        self.ordinal.get(index(at)).copied().unwrap_or(ChildOrdinal(0))
+        self.ordinal.get(index(at)).copied().unwrap_or(ChildOrdinal::from(0))
     }
 }
 
@@ -228,6 +287,7 @@ fn moved_tree_is_send_and_sync() {
     fn shared<T: Send + Sync>() {}
     shared::<MovedTree>();
     shared::<ryo_tree::FileTree>();
+    shared::<ryo_tree::FileTreeWriter<'static>>();
 }
 
 /// Finding 2: a native Location read and a Child read through `PlanInputs::Tree: TreeRead`, the rows extended into the
@@ -239,10 +299,15 @@ fn native_reads<T: TreeRead>(tree: &T, at: Offset, parent: Position, limit: Posi
     out.extend(tree.child_rows(parent).filter(|child| *child < limit));
 }
 
-/// L10 proof; mirrors `for &(f, id) in file.extra_roots() {`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/cold_bucket.rs:202.
-fn c<T: TreeRead>(t: &T, p: Position) -> usize {
-    t.child_rows(p).count() + t.attached_roots().len()
+/// L10 proof; mirrors `.chain(f.extra_roots().iter().copied())`
+/// @2a207464c:crates/ryo/crates/executor/src/finish/cold_bucket.rs:202.
+fn c<T: TreeRead>(t: &T, p: Position, code: FieldCode, limit: Position) -> usize {
+    let ids = t.ids_of_field(code);
+    t.child_rows(p).count()
+        + t.attached_roots()
+            .iter()
+            .filter(|r| r.field == code && r.root < limit && ids.binary_search(&r.root).is_ok())
+            .count()
 }
 
 /// Finding 4, L11 proof: the screen's kind walk through `kinds_present`; mirrors `kinds_present(tree).0.iter()`
@@ -260,26 +325,50 @@ fn has(present: &KindsPresent, kind: KindBits) -> bool {
 /// Finding 8: `ElementSets` public with typed fields, written and updated as the structured writer does; mirrors
 /// `columns.sets.push(super::types::ElementSets {`
 /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:136.
-fn element_sets(parent_kind: KindBits, kind: KindBits, field: FieldCode) -> ElementSets {
-    let mut sets = ElementSets {
-        child_kinds: KindSet([0; 4]),
-        child_fields: FieldSet([0; 2]),
-        parent_kind,
-        root: Rootedness::Child,
+fn element_sets(
+    sets: &mut Vec<ElementSets>,
+    kinds: &[KindBits],
+    id: Position,
+    parent: Position,
+    kind: KindBits,
+    field: FieldCode,
+) {
+    let root = id == parent;
+    let parent_kind = if root {
+        kind
+    } else {
+        kinds.get(index(parent)).copied().unwrap_or_default()
     };
-    if let Some(word) = sets.child_kinds.0.get_mut(usize::from(kind.0) / 64) {
-        *word |= 1 << (kind.0 % 64);
+    sets.push(ElementSets {
+        parent_kind,
+        root: if root { Rootedness::Root } else { Rootedness::Child },
+        ..Default::default()
+    });
+    if !root && let Some(parent_set) = sets.get_mut(index(parent)) {
+        let code = u16::from(kind);
+        if let Some(word) = parent_set.child_kinds.0.get_mut(usize::from(code) / 64) {
+            *word |= 1 << (code % 64);
+        }
+        let code = u16::from(field);
+        if let Some(word) = parent_set.child_fields.0.get_mut(usize::from(code) / 64) {
+            *word |= 1 << (code % 64);
+        }
     }
-    if let Some(word) = sets.child_fields.0.get_mut(usize::from(field.0) / 64) {
-        *word |= 1 << (field.0 % 64);
-    }
-    sets
 }
 
 /// Finding 7, L12: the `Default` the moved engine derives and `enter_unlocated_node`'s absent span; mirrors `use
 /// ryo_relations::domain::relations::constants::NO_SPAN;`
 /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:354.
-fn defaults() -> (PropertyId, SyntaxAcceptance, KindsPresent, FieldCode, Extent, ExpansionId, KindSet, ByteSpan) {
+fn defaults() -> (
+    PropertyId,
+    SyntaxAcceptance,
+    KindsPresent,
+    FieldCode,
+    Extent,
+    ExpansionId,
+    KindSet,
+    ByteSpan,
+) {
     (
         PropertyId::default(),
         SyntaxAcceptance::default(),
@@ -299,7 +388,7 @@ const S: ByteSpan = ryo_table::NO_SPAN;
 /// L34 proof (consumed); mirrors `pub fn get(&self, k: &u64) -> Option<&[u32]> {`
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3901.
 fn g(i: &ColumnIndex) -> usize {
-    i.get(IndexKey(0)).0.len()
+    i.get(IndexKey::from(0)).0.len()
 }
 
 /// Finding 11, L14 proof (consumed): one `Locate` per file id kept across a batch, cloned from the injected one;
@@ -319,16 +408,153 @@ fn place_rows(rows: &[(usize, Offset)], bytes: &HashMap<usize, Vec<u8>>) -> usiz
     for (file, at) in rows {
         let Some(file_bytes) = bytes.get(file) else { continue };
         let locate = kept.entry(*file).or_insert_with(|| k(&injected));
-        if let Place::At { .. } = locate.place_of(PlaceBytes(file_bytes), *at) {
+        if let Place::At { .. } = locate.place_of(PlaceBytes::from(file_bytes.as_slice()), *at) {
             placed += 1;
         }
     }
     let mut worker = injected.clone();
     for file_bytes in bytes.values() {
         worker.next_file();
-        if let Place::At { .. } = worker.place_of(PlaceBytes(file_bytes), Offset(0)) {
+        if let Place::At { .. } = worker.place_of(PlaceBytes::from(file_bytes.as_slice()), Offset::from(0)) {
             placed += 1;
         }
     }
     placed
+}
+
+/// Check the helper at static dispatch and the complete concrete walk, as go walk/contract.rs:80-83.
+fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
+    fn traversal<W: ryo_tree::TreeWrite>(writer: &mut W) {
+        writer.enter_node(KindBits::from(0), FieldCode::from(0), Offset::from(0));
+        writer.token(KindBits::from(1), FieldCode::from(0), Offset::from(0), Offset::from(1));
+        writer.leave_node(Offset::from(1));
+    }
+    let mut recorder = ryo_tree::RecordingWriter::default();
+    traversal(&mut recorder);
+    assert_eq!(
+        recorder.calls(),
+        ["enter_node", "token", "leave_node"].map(NameText::from)
+    );
+    let mut writer = tree.writer(Count::from(2));
+    traversal(&mut writer);
+    writer.classify_written_fields(|partial, id| {
+        let _hits = partial.starting_at(Offset::from(0)).count();
+        let _roots = partial.attached_roots().len();
+        partial.field_of(id)
+    });
+    writer.embed(
+        Position::from(0),
+        ryo_tree::EmbeddedText {
+            text: NameText::from("x"),
+            mapping: ryo_tree::EmbeddedMapping::WholeHost,
+        },
+    );
+    traversal(&mut writer);
+    let read = writer.finished();
+    assert_eq!(read.node_count(), Count::from(1));
+    for (id, form) in [
+        ElementForm::Node,
+        ElementForm::Token,
+        ElementForm::Node,
+        ElementForm::Token,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert_eq!(read.form_of(Position::from(u32::try_from(id).unwrap())), form);
+    }
+    assert!(matches!(read.decoded_of(Position::from(3)), TokenText::Decoded(t) if <&str>::from(t) == "x"));
+    assert!(read.starting_at(Offset::from(0)).any(|id| id == Position::from(3)));
+}
+
+/// M1.3 and finding 13: a refused placement precedes the line-start fill (coordinates.rs:17-22).
+fn points() {
+    use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
+    use ryo_tree::TreePoint;
+    let kit = RecordingInstruments::new();
+    let mut locate = LocateService::new(kit.clone());
+    let bytes = PlaceBytes::from(&b"x"[..]);
+    locate.next_file();
+    assert!(matches!(locate.place_of(bytes, Offset::from(2)), Place::Missing));
+    assert_eq!(u64::from(kit.enters(TreePoint::LineStarts.into())), 0);
+    let _eof = locate.place_of(bytes, Offset::from(1));
+    ryo_measure::reports_every_point(
+        &kit.events(),
+        &[TreePoint::NextFile.into(), TreePoint::LineStarts.into()],
+    );
+}
+
+/// M1.5 and M2.113: static fixture values may be constructed in a const context.
+const fn fixture_points() -> (ryo_measure::PointName, ryo_tree::Line, ryo_tree::LineColumn) {
+    (
+        ryo_measure::PointName::literal(b"tree.locate.line_starts"),
+        ryo_tree::Line::from_le_bytes(1u32.to_le_bytes()),
+        ryo_tree::LineColumn::from_le_bytes(2u32.to_le_bytes()),
+    )
+}
+
+/// M1.6: the location's halves preserve their raw offset through the public conversions.
+fn half(raw: u32) -> u32 {
+    u32::from(ryo_table::Half::from(raw))
+}
+
+/// Finding 6: explicit and logical bytes enter the same private pending range (service.rs:556-566,594).
+fn pending_text(
+    texts: &mut Vec<u8>,
+    explicit: Option<ByteSpan>,
+    logical: Option<&str>,
+    span: ByteSpan,
+) -> Option<ByteSpan> {
+    explicit.or_else(|| {
+        let bytes = logical?
+            .as_bytes()
+            .get(usize::try_from(u32::from(span.start)).ok()?..usize::try_from(u32::from(span.end)).ok()?)?;
+        let start = Offset::from(u32::try_from(texts.len()).unwrap_or(u32::MAX));
+        texts.extend_from_slice(bytes);
+        Some(ByteSpan {
+            start,
+            end: Offset::from(u32::try_from(texts.len()).unwrap_or(u32::MAX)),
+        })
+    })
+}
+
+/// Findings 5 and 17: inspect missing IDs and repeated writes through the concrete writer (service.rs:660-680,999,1076).
+fn properties_and_missing(tree: &mut ryo_tree::FileTree) -> std::fmt::Result {
+    let mut w = tree.writer(Count::from(1));
+    let key = PropertyId::default();
+    w.node_property_fmt(key, format_args!("ignored"))?;
+    w.enter_implied_node(KindBits::from(0), FieldCode::default());
+    w.node_property(key, NameText::from("first"));
+    w.node_property_fmt(key, format_args!("second"))?;
+    let finished = w.finished();
+    assert!(
+        matches!(finished.property_of(Position::from(0), key), PropertyText::Recorded(t)
+        if <&str>::from(t) == "second")
+    );
+    assert_eq!(
+        finished.span_of(Position::from(10)),
+        ByteSpan {
+            start: Offset::from(0),
+            end: Offset::from(0)
+        }
+    );
+    assert_eq!(finished.subtree_end_of(Position::from(10)), Position::from(11));
+    Ok(())
+}
+
+/// Findings 4 and 20: public presence checks and resetting an indexed file, node_table/service.rs:55-77,216-237.
+fn reopen_tree(tree: &mut ryo_tree::FileTree) {
+    for kind in [329u16, 3] {
+        let mut writer = tree.writer(Count::from(4));
+        writer.enter_node(KindBits::from(kind), FieldCode::default(), Offset::from(0));
+        writer.leave_node(Offset::from(1));
+        let read = writer.finished();
+        assert!(read.kinds_present().kinds().eq([KindBits::from(kind)]));
+        assert_eq!(
+            read.kinds_present().presence_of(KindBits::from(329)) == Presence::Present,
+            kind == 329
+        );
+        assert!(read.starting_at(Offset::from(0)).eq([Position::from(0)]));
+        assert!(read.ending_at(Offset::from(1)).eq([Position::from(0)]));
+    }
 }

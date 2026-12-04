@@ -49,8 +49,8 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (item 9) (against stubs) |
-| S2 | Public interface equals api.txt | prints nothing (39 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols` | Builder (item 9) (against stubs) |
-| S3 | Every tests.tsv test passes | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | the 18 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the full run (stubs; at join) |
+| S2 | Public interface equals api.txt | 48 listing lines match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s root_contract | Builder (item 9) (against stubs) |
+| S3 | Every tests.tsv test passes | all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | the 21 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the full run (stubs; at join) |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 2, "Same answers") | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
 | S6 | Instructions in ryo_symbols (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, item 9) (at join, gate) |
@@ -58,7 +58,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 | S8 | Allocator calls (G3) | no more than build 139 +0.5% per workload (gate-nocopy.md:15, :94) | Callgrind calls into the allocator, same five workloads | Integrator (`price-malloc-calls.py`), gate (gate) |
 | S9 | Bar cells: one-worker CPU, ten-worker wall, peak heap at one and ten workers on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the table below | gate-window.py, three passes per arm in one quiet window | gate (bead .27) (gate) |
 | S10 | Per-step landing gate | n/a | none: the crate has no per-step point | - |
-| S11 | Expected improvements | held at build 139 beyond NF | none of its own in this build: row 13 (the frozen prepared set shared by every worker: ten-worker wall targets 0.276 / 0.842 / 1.090 / 1.668 s on fastapi / Django / pandas / dagster, fastapi prep 1.637 -> 0.351 CPU-s) is a later perf iteration (mechanisms.md M8, M12; gate-outcome.md:469); the ten-worker wall cells hold the bar and nothing is OWED here | gate (gate) |
+| S11 | Shared prepared set (§4) | fastapi bindings 412 at six shards, six/one Ir within G1, prep 0.351 CPU-s; equal requirement programs at one and ten workers | ten-worker wall, CPU and heap beyond NF on measured workloads; TypeScript and Rust hold build 139 | gate |
 
 A miss on any performance row is a perf bead on this crate.
 
@@ -103,6 +103,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    ├── README.md                     # the sheet's Owns sentence
    ├── LICENSE                       # copied from 2a207464c:crates/ryo/crates/language/LICENSE
    ├── benches/performance.rs        # divan, harness = false (item 7)
+   ├── tests/public_api.rs           # root_contract compiles downstream calls against the built library
    ├── tests/allocations.rs          # dhat::Alloc as #[global_allocator]; one test alone in its process
    └── src/                     # the crate's code
        ├── lib.rs                    # mod lookup; mod intern; the flat pub use of the nine root names
@@ -111,6 +112,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
        │   ├── interface.rs          # pub trait Lookup { count, find, text }
        │   ├── service.rs            # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
        │   ├── service_test.rs       # the Lookup cases, run against both values
+       │   ├── {text_id,text_count,text_bytes}.rs  # declare each value module
+       │   ├── {text_id,text_count,text_bytes}/value.rs  # private scalar storage and conversions
        │   ├── types.rs              # TextId, TextBytes, TextCount, TextLookup, BodyMatch
        │   ├── frozen_dictionary.rs  # pub mod value; #[cfg(test)] mod value_test;
        │   └── frozen_dictionary/ # the `frozen_dictionary` concept's files
@@ -118,7 +121,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
        │       └── value_test.rs     # same: Shared for clones, Separate for equal freezes; Send + Sync assertion
        ├── intern.rs                 # pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
        └── intern/              # the `intern` concept's files
-           ├── interface.rs          # pub trait Intern: Lookup { intern, reserve }
+           ├── interface.rs          # pub trait Intern: Lookup { intern, reserve, intern_all }
            ├── service.rs            # impl Intern for Dictionary
            ├── service_test.rs       # one text one id; reserve never found by intern; low ids equal across layers
            ├── dictionary.rs         # pub mod value; #[cfg(test)] mod value_test;
@@ -132,9 +135,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
       (`hashbrown::HashTable`,
    the byte buffer) is private to the two `value.rs` files.
 
-2. MOVE THE CODE (moves.tsv, 37 rows)
-   Counts by kind: 1 path-only + 6 signature + 25 rewritten (15 of them new files with no source) plus 2 from-branch
-   plus 3 left-behind = 37.
+2. MOVE THE CODE (moves.tsv, 46 rows)
+   Counts by kind: 1 copied, 6 signature, 33 rewritten, 3 from-branch and 3 left-behind = 46.
 
    `lookup/` (reading)
 
@@ -143,12 +145,12 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | 2a207464c:language/src/domain/facts/types.rs:176-202 | lookup/frozen_dictionary/value.rs | rewritten | `BaseWords(Arc<BaseSet>)` renamed `FrozenDictionary` (Send + Sync, Clone shares, Default empty); the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept |
    | 2a207464c:language/src/domain/facts/types.rs:234-252 | lookup/frozen_dictionary/value.rs | rewritten | the body becomes row 18's `Texts` + `HashTable<u32>` (decision 6); `BaseSet.fixed`, `WordsEngine`, `WordSet`, `InternedText` and `added` are not kept |
    | 2a207464c:language/src/domain/facts/service.rs:119-138 | lookup/frozen_dictionary/value.rs | signature | `file_words(&BaseWords)` becomes `FrozenDictionary::layer(&self) -> Dictionary` |
-   | 2a207464c:language/src/domain/facts/service.rs:179-199 | lookup/frozen_dictionary/value.rs | signature | `base_changed(words, &mut Option<BaseWords>) -> bool` becomes `FrozenDictionary::same(&self, &FrozenDictionary) -> BodyMatch`, public (the translating caller asks once per lent column, M13); the caller keeps the previous base |
+   | 2a207464c:language/src/domain/facts/service.rs:179-199 | lookup/frozen_dictionary/value.rs | signature | `base_changed(words, &mut Option<BaseWords>) -> bool` becomes `FrozenDictionary::same(&self, &FrozenDictionary) -> BodyMatch`, public (the translating caller asks once per qualifying slot bind, M13); the caller keeps the previous base |
    | 2a207464c:language/src/domain/facts/service.rs:201-223 | lookup/service.rs | signature | `words_end` becomes `Lookup::count(&self) -> TextCount` |
    | 2a207464c:language/src/domain/facts/service.rs:225-258 | lookup/service.rs | signature | `text(words, CellWord) -> NameText` becomes `Lookup::text(&self, TextId) -> TextBytes`; `text` of an id at or above `count()` answers the empty text (facts/service.rs:225-226, :256) |
-   | 2a207464c:executor/src/finish.rs:379-381 | lookup/service.rs | rewritten | `Run::text`: the same `Lookup::text`; an id at or above `count()` answers the empty text (decision 7) |
+   | 2a207464c:executor/src/finish.rs:379-381 | lookup/service.rs | rewritten | Indexed run callers assert id < count; capture checks and refuses (decision 7) |
    | b4210de05c:engine/benches/vec/finish.rs:457-464 | lookup/service.rs | from-branch | `word_hash` and `lookup_word` become `Lookup::find(&self, TextBytes) -> TextLookup { Found(TextId), Missing }` |
-   | (new) | lookup/types.rs | rewritten | `TextId(pub u32)`, `TextBytes<'a>(pub &'a [u8])`, `TextCount(pub u32)`, `TextLookup { Found(TextId), Missing }`, `BodyMatch { Shared, Separate }` |
+   | (new) | lookup/types.rs | rewritten | `TextId`, `TextBytes<'a>`, `TextCount`, `TextLookup { Found(TextId), Missing }`, `BodyMatch { Shared, Separate }` |
    | (new) | lookup/interface.rs | rewritten | `pub trait Lookup { count, find, text }`, not sealed, no default bodies |
    | (new) | lookup.rs, lookup/frozen_dictionary.rs | rewritten (2 rows) | module files: `mod` lines only |
    | (new) | lookup/service_test.rs | rewritten | the Lookup cases, run against both values |
@@ -164,11 +166,12 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | 2a207464c:language/src/domain/facts/service.rs:140-157 | intern/dictionary/value.rs | signature | `clear_words` becomes `Dictionary::clear(&mut self)` |
    | 2a207464c:language/src/domain/facts/service.rs:159-177 | intern/dictionary/value.rs | rewritten | `base_count` becomes `Dictionary::base(&self) -> &FrozenDictionary`, public (the translating caller reads `base().count()`, M13) |
    | 2a207464c:language/src/domain/facts/service.rs:260-280 | intern/service.rs | signature | `intern(words, NameText) -> CellWord` becomes `Intern::intern(&mut self, TextBytes) -> TextId` |
-   | 2a207464c:executor/src/finish.rs:360-369 | intern/service.rs | rewritten | `Run::sym`: one FxBuildHasher hash; one probe in a seeded dictionary (M12); two (base, own) only in a file's layer, as `facts::intern` |
+   | 2a207464c:executor/src/finish.rs:360-369 | intern/service.rs | rewritten | Hash incoming bytes once; probe membership, reuse hash for insertion on miss, rehash resident ids on growth. |
    | 2a207464c:executor/src/reader.rs:33-41 | intern/service.rs | rewritten | the hand pushes of the absent word and each unresolved name, outside the hash index, become `Intern::reserve` (text reads back, `intern` never finds it) |
    | 2a207464c:executor/src/finish/population.rs:12-35 | intern/dictionary/value.rs | rewritten | `SharedWords`, `share_words`, `install` become `Dictionary::share(&self) -> FrozenDictionary` (every word in order, each marked interned or reserved, `self` kept) and `Dictionary::seeded(&FrozenDictionary) -> Dictionary` (a copy under the same numbers, reserved kept reserved, base empty); their callers (closed_workers.rs:249, :267) are cross_file's |
-   | b4210de05c:engine/benches/vec/finish.rs:365-400 | intern/dictionary/value.rs | from-branch | `Texts`: one byte buffer plus offsets and a `HashTable<u32>`: the private layout of both values (parked, no branch) |
-   | (new) | intern/interface.rs | rewritten | `pub trait Intern: Lookup { intern, reserve }` |
+   | b4210de05c:engine/benches/vec/finish.rs:365-400,411-412 | intern/dictionary/value.rs | from-branch | `Texts`: one byte buffer plus offsets and a `HashTable<u32>`: the private layout of both values (parked, no branch) |
+   | b4210de05c:engine/benches/vec/finish.rs:466-475 | intern/service.rs | from-branch | Insert with saved incoming hash. |
+   | (new) | intern/interface.rs | rewritten | Intern offers intern, reserve and ordered fallible intern_all. |
    | (new) | intern.rs, intern/dictionary.rs | rewritten (2 rows) | module files: `mod` lines only |
    | (new; restates 2a207464c:language/src/domain/facts/service_test.rs) | intern/service_test.rs | rewritten | the six rows not about fixed words, restated against `Dictionary`/`FrozenDictionary`; the four fixed-word rows stay in outbound/language |
    | (new) | intern/dictionary/value_test.rs | rewritten | clear voids own ids; freeze keeps reserved words reserved; Send assertion |
@@ -180,8 +183,11 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | (new) | src/lib.rs | rewritten | `mod lookup; mod intern;` and the flat `pub use` of api.txt's nine root names |
    | (new) | Cargo.toml | rewritten | as item 1 |
    | (new) | README.md | rewritten | the sheet's Owns sentence |
-   | 2a207464c:crates/ryo/crates/language/LICENSE | LICENSE | path-only | a copy (outbound/language owns the source row) |
+   | 2a207464c:crates/ryo/crates/language/LICENSE | LICENSE | copied | link to ../../../../../LICENSE (outbound/language owns the source row) |
    | (new) | tests/allocations.rs | rewritten | the allocation binary: `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;`, read by `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()`, one test alone in its process: `intern_allocations_independent_of_n` |
+   | (new) | benches/performance.rs | rewritten | Twelve scalar and value operations plus the streamed case, N and 4N. |
+   | (new) | tests/public_api.rs | rewritten | Register root_contract as a test. Exercise every root name and all trait bounds listed in tests.tsv against the real crate, with distinct ordinary and reserved examples. |
+   | (new) | src/lookup/{text_id,text_count,text_bytes}.rs and each value.rs | rewritten (6 rows) | Declare each value with private storage, standard conversions and integer const constructors. |
 
    LEFT BEHIND (3 rows; none of it is written here)
 
@@ -194,16 +200,16 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    Also not here: the translation `packet.rs:107-120` (its caller's, M13) and `reader.rs` `public_words`/`symbol`
       (execute).
 
-3. MATCH THE PUBLIC INTERFACE (api.txt, 39 lines)
-   All 39 are USE CASES; PORTS 0; FACTORIES 0; NO LONGER PUBLIC: none (nothing in the crate is `pub(crate)` from the
+3. MATCH THE PUBLIC INTERFACE (api.txt, 48 lines)
+   All 48 are USE CASES; PORTS 0; FACTORIES 0; NO LONGER PUBLIC: none (nothing in the crate is `pub(crate)` from the
       listing).
 
    | Group | Items |
    |---|---|
-   | Concept traits (2 traits, 5 methods) | `Lookup { count, find, text }`, `Intern: Lookup { intern, reserve }` |
-   | Values (2 structs, 7 methods) | `FrozenDictionary::{layer, same}`; `Dictionary::{base, clear, freeze, seeded, share}` |
-   | Impls (5) | `Clone`, `Default` for `FrozenDictionary`; `Intern for Dictionary`; `Lookup for FrozenDictionary`; `Lookup for Dictionary` |
-   | Types (5 types, 4 variants) | `TextId(pub u32)`, `TextBytes<'a>(pub &'a [u8])`, `TextCount(pub u32)`, `TextLookup::{Found(TextId), Missing}`, `BodyMatch::{Shared, Separate}` |
+   | Concept traits (2 traits, 6 methods) | `Lookup { count, find, text }`, `Intern: Lookup { intern, reserve, intern_all }` |
+   | Values (two dictionaries and two integer constructors, 9 methods) | `FrozenDictionary::{layer, same}`; `Dictionary::{base, clear, freeze, seeded, share}` |
+   | Impls (11) | six scalar conversions; `Clone`, `Default` for `FrozenDictionary`; `Intern for Dictionary`; `Lookup for FrozenDictionary`; `Lookup for Dictionary` |
+   | Types (5 types, 4 variants) | `TextId`, `TextBytes<'a>`, `TextCount`, `TextLookup::{Found(TextId), Missing}`, `BodyMatch::{Shared, Separate}` |
    | Root re-exports (9) | `Dictionary`, `Intern`, `FrozenDictionary`, `Lookup`, `BodyMatch`, `TextBytes`, `TextCount`, `TextId`, `TextLookup` |
 
    Behaviour the listing does not show:
@@ -211,26 +217,33 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    - `seeded(words)` builds an own dictionary holding every word of `words` in order under the same number, each
      reserved
      word reserved (the tip's `install`); its base is the empty `FrozenDictionary`.
-   - `share(&self)` copies every word of `self` in order, each marked interned or reserved, into a new
-     `FrozenDictionary`
-     (the tip's `share_words`) and leaves `self` as it was.
+   - `share(&self)` retains immutable spellings and ordinary membership; subsequent mutation detaches shared backing.
+     Compare nonempty spelling addresses across share and price peak heap while closed workers run.
+   - Intern empty then checked fixed names in order, freeze, and open independent fact and named layers per reader.
+     Clear both at language.walk.clear. Fixed places resolve to the ordinary intern ids after clear.
+
    - `FrozenDictionary` is Send + Sync and its Clone shares, never copies; `Dictionary` is Send. A compile-time
      assertion
      holds both (tests.tsv).
-   - Running out of u32 numbers panics, documented under `# Panics`; `text` of an id at or above `count()` answers the
-     empty text, as build 139's file words (facts/service.rs:225-226, :256).
+   - At combined count u32::MAX an ordinary hit succeeds. Refuse a new slot before any mutation.
+     File reads beyond count yield empty. A reserved-only spelling reads back even when ordinary find returns Missing.
+
    Decisions this build follows:
    - DECISIONS.md 3.2 (mechanisms.md M12): each worker's dictionary is seeded (`Dictionary::seeded`), no frozen base
      under it.
-   - DECISIONS.md 3.3 (M13): two dictionaries as build 139; the caller translates a lent column. Pick 6 (DECISIONS.md):
-     the
-     store translates a lent Symbol column (`Tables::filled` with execute's `WordMap`); execute builds the map
-        from
-     `Dictionary::base` and `FrozenDictionary::same`.
+   - After a fill, first bind of a nonempty symbol column in a slot takes one relation snapshot. Refresh base ids on
+     identity change, extend only the file's own suffix, and clear that prefix between files. Keep reserved mappings.
+     Earlier slots retain their snapshots; empty and nonsymbol fills intern nothing. Translate a column on first read.
+
    - DECISIONS.md 3.4: no `mint`.
    - DECISIONS.md 3.5 (M2): the answers' words are build 139's `answer::Words`, now `ryo_execute::AnswerWords`
      (application/execute; execute decision 20); no answer dictionary here.
-   - DECISIONS.md 3.7: `text` of an id at or above `count()` answers the empty text; no caller guards.
+   - Decision 7: capture skips NULL and exact absent, checks symbol width and bounds, refuses unbound capture text,
+     skips invalid UTF-8 and accepts valid empty. Formerly indexed run reads assert in range. For capture, keep the
+     subject in an immutable shared snapshot during slot insertion (T1); price detachment and peak heap at G1/G3.
+   - Independent computed words enter intern_all once per step. Emit each id directly; preserve the assigned prefix
+     on the first error. T2's render adapter lends separate provider, file and run state once per step; the scalar
+     language render and output remain ordered. Count one adapter crossing and check allocations for N and 4N rows.
    - DECISIONS.md 3.6 and pick 8: both values keep the parked one-buffer layout (the `b4210de05c` `Texts`).
    Must NOT be public: the layout (`BaseSet`, `WordsEngine`, `WordSet`, `InternedText`, the byte buffer, the hash
       table);
@@ -242,7 +255,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
    | none (FACTORIES: none) | - | - |
-   | `FrozenDictionary::default()`, `FrozenDictionary::layer(&self)`, `Dictionary::seeded(&FrozenDictionary)`, `Dictionary::share(&self)`, `Dictionary::freeze(self)` (value calls, not services) | the words they copy, layer or freeze; no collaborator, no `I: Instruments` | execute (`seeded` at open, `freeze`, `clear`), outbound/language (`layer`, `freeze`, `clear`), cross_file (`share`, `seeded`), programs' load (`freeze`) |
+   | `FrozenDictionary::default()`, `FrozenDictionary::layer(&self)`, `Dictionary::seeded(&FrozenDictionary)`, `Dictionary::share(&self)`, `Dictionary::freeze(self)` (value calls, not services) | the words they copy, layer or freeze; no collaborator, no `I: Instruments` | execute (freeze call-level words before spread; seeded at open), outbound/language (`layer`, `freeze`, `clear`), cross_file (`share`, `seeded`), programs' load (`freeze`) |
 
    Callers take `&impl Lookup` / `&mut impl Intern` as generic parameters or name the two concrete values; never `dyn`.
    b) This crate never builds or reaches for: a store, a scheduler, a clock, a timer, another crate's service, a global
@@ -259,8 +272,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
       listing (`seeded` and `layer`), so the caller picks one (levers.md L8: one crate, no line changes).
    d) Measuring: no point in this crate; the callers place the points. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 18 rows)
-   Counts: 0 carried, 6 restated, 12 new = 18. (One new row, `reserved_empty_text_differs_from_interned_empty_text`,
+5. WRITE THE TESTS (tests.tsv, 21 rows)
+   Counts: 0 carried, 6 restated, 15 new = 21. (One new row, `reserved_empty_text_differs_from_interned_empty_text`,
    proves the reserved absent word of executor `reader.rs:33-36`; application/screen restates build 139's screen
    test under its own name.) The four fixed-word rows of the language's `facts/service_test.rs` stay in
    outbound/language with `fixed`.
@@ -275,16 +288,17 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | Identity, not content | `same_is_shared_for_clones_and_separate_for_equal_freezes` (lookup/frozen_dictionary/value_test.rs) |
    | Past the count, find is pure | `text_at_or_above_count_is_the_empty_text`, `find_never_adds` (lookup/service_test.rs) |
    | Thread safety and private layout | `frozen_is_send_and_sync_dictionary_is_send` (value_test.rs, compile-time), `the_layout_cannot_be_reached` (compile_fail doctest in lookup/frozen_dictionary/value.rs) |
-   | Allocations independent of N | `intern_allocations_independent_of_n` (tests/allocations.rs, alone in its process under `dhat::Alloc`: after one warm-up file of 4N new words, a cleared layer interning N or 4N new words makes 0 allocator calls; `find`, `text`, `count` make 0) |
+   | Append boundary, stream errors, downstream interface | capacity_checked_before_append, stream_keeps_prefix_on_error, root_contract (tests.tsv) |
+   | Allocations independent of N | `intern_allocations_independent_of_n` (tests/allocations.rs, alone in its process under `dhat::Alloc`: prebuild 4N distinct variable-width words, warm entry and byte capacities, clear, then replay the same N or 4N prefix, which makes 0 allocator calls; `find`, `text`, `count` make 0) |
 
 6. PROFILE
-   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` are crossed per token (`intern`,
+   TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` perform unmetered token work (`intern`,
       `find`,
          `text`, `count`): no point. The value calls that do real work once per worker, file or phase (`seeded`,
             `share`,
          `freeze`, `clear`, `layer`) are made by services that hold the kit, and a point at that call site measures that
             span:
-         `execute.open.seeded`, `language.open.layer`, `execute.scan.clear`, `language.walk.clear`, `cross_file.share`,
+         `execute.open.seeded`, `language.open.layer`, `language.walk.clear`, `cross_file.share`,
          `programs.load`, `language.vocabulary.freeze` (application/execute/spec.md section 9, 11-project.md,
             12-language.md).
          A kit in `Dictionary` would put a type parameter on the one value every language, operators' `prepare`,
@@ -304,7 +318,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
          callers take `&impl Lookup` / `&mut impl Intern` and both shapes are on the listing (`seeded` and `layer`)
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the public values (`FrozenDictionary::default`,
-         `Dictionary::seeded`, `FrozenDictionary::layer`): one bench per method of `Intern` (`intern`, `reserve`) and
+         `Dictionary::seeded`, `FrozenDictionary::layer`): one bench per method of `Intern` (`intern`, `reserve`,
+         `intern_all`) and
             `Lookup`
          (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`),
             over N
@@ -319,17 +334,14 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    |---|---|---|
    | 21 (live): a literal glob's answer reused per interned text; 57.226 -> 36.237 CPU-s | `TextId` dense from zero, one text one id within the worker's seeded dictionary, never cleared: what operators' answer pages index (`id / 512`) | `TextId`, `Intern::intern`, `Dictionary::seeded` |
    | 22 (live): symbol tests bound once per distinct text; set-ups 557,238 -> 24,973, regex calls 325.3 M -> 8.7 M | the same property of `TextId` | `TextId`, `Lookup::find` |
-   | 39 (live): text cells to symbol ids through a word cache; django 16.29 -> 13.93 CPU-s, native_get 229.2 M -> 12.5 M calls | build 139's translation kept (M13): the caller translates a lent Symbol column through the word cache, reading `base().count()` and asking `same` once per column | `Dictionary::base`, `FrozenDictionary::same`, `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
-   | 13 (parked, room only): the frozen prepared set shared by every worker | not used by workers in this build (M8, M12); room kept: `FrozenDictionary` Send + Sync, Clone shares, `layer` without a copy | `FrozenDictionary`, `layer`, `find` |
+   | 39 (live): text cells to symbol ids through a word cache; django 16.29 -> 13.93 CPU-s, native_get 229.2 M -> 12.5 M calls | build 139's translation kept (M13): the caller translates a lent Symbol column through the word cache, reading `base().count()` and asking `same` once per qualifying slot bind | `Dictionary::base`, `FrozenDictionary::same`, `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
+   | 13 (upgrades.md §4) | execute freezes the call dictionary after binding selected languages, before spread; open copies frozen ids and ordinary membership into each worker | Dictionary::freeze, Dictionary::seeded |
 
    Lookup cost to hold: a lookup hashes once (FxBuildHasher, as `Run::sym`) and probes one table in a seeded dictionary,
       two
    in a file's layer (as `facts::intern`).
-   Mechanisms it must not change (mechanisms.md): M2 (the answers' words are execute's `AnswerWords`), M8 (rules bound per
-      worker),
-   M12 (each worker's dictionary seeded with the declared words), M13 (a language keeps its per-file words; the store
-   translates on lend).
-   How each perf criterion is measured:
+   M2 keeps execute's AnswerWords beside each Rows answer. §4 shares preparation per call and language;
+   M12 retains the private worker copy. M13 retains independent language words and first-read column translation.
 
    | Criterion | Command and workload | Who |
    |---|---|---|
@@ -374,9 +386,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | A4 | everything to implement a port is public | n/a: no port | - |
    | A5 | everything else private, with a reason | NO LONGER PUBLIC is none: listing-diff prints nothing and no listed item is `pub(crate)` | Builder |
    | A6 | one factory per adapter, only edges call factories | n/a: no factory | - |
-   | A7 | built public API equals api.txt line for line | item 9 BUILDER `cargo public-api` + `listing-diff.py` prints nothing | Builder |
+   | A7 | built public API equals api.txt line for line | B2 listing diff and downstream root_contract pass | Builder |
    | B1 | no public `Option` | listing-diff clean (api.txt passes check-plain.py); `TextLookup` in place of `Option` | Builder |
-   | B2 | no bare primitives in public signatures | listing-diff clean; only the newtypes' `pub u32` / `pub &[u8]` fields | Builder |
+   | B2 | no bare primitives in public signatures | listing-diff clean; private scalar fields with standard conversions | Builder |
    | B3 | one definition per concept | listing-diff clean (check-types.py passes for api.txt) | Builder |
    | B4 | every enum lists its variants, every struct its fields | listing-diff clean | Builder |
    | B5 | no layout word in a signature | `cargo public-api` output holds no `Vec`, map, `Rc`, `Arc`, offset or `ids` | Builder |
@@ -396,17 +408,17 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | E2 | `crate-symbols` and its spec entry exist at the new path | tm-entries.md:99-100 | Builder (read) |
    | E3 | any rule hard-coding an old path has its new version | no rule of this crate hard-codes an old path (item 7) | Builder (read) |
    | E4 | new rules relied on are drafted | `static-domain-interfaces`, `no-cell-copies` drafted in tm-entries.md (no fixtures feature here) | Builder (read) |
-   | F1 | every live gain names a listing item that keeps it | item 6 table: rows 21, 22, 39 live, 13 room | Builder |
+   | F1 | every live gain names a listing item that keeps it | item 6 table: rows 13, 21, 22, 39 | Builder |
    | F2 | hot data stays in the store; no per-cell crossing or `dyn` | `FrozenDictionary` Clone shares; concrete values inline; nothing owned crosses | Builder |
-   | F3 | allocation and crossing tests where the crate touches hot data | `intern_allocations_independent_of_n` (tests.tsv last row) | Builder writes, Integrator runs |
+   | F3 | allocation and crossing tests where the crate touches hot data | `intern_allocations_independent_of_n` (tests.tsv allocation row) | Builder writes, Integrator runs |
    | F4 | PERF names the gate cells, the bar-cell rule, G1 +0.2%, every improvement | Success table and bar-cell table above | Builder (read) |
    | G1 | every benchmark reaching this crate still builds and measures the same | item 7: the Python fillers bench calls `Dictionary::clear` | Integrator |
    | G2 | stderr keys and tracing events the gate reads still produced | n/a: OWNS none; the crate produces no stderr key or event | - |
    | H1 | "Owns" is one thing | sheet.md:17 "The text dictionary: one dense number per distinct text, read both ways." | Builder (read) |
    | H2 | each perf lever changeable inside this crate alone | the layout is private to the two value.rs files (sheet.md section 7, Aim 3) | Builder |
    | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/symbols` prints nothing | Builder |
-   | I2 | moves.tsv covers every file; sources real | every one of the 37 rows done as item 2; `git mv` used for path-only rows | Builder |
-   | I3 | tests.tsv carries every old test or says why | item 5: 18 rows present (item 9 MISSING loop) | Builder |
+   | I2 | moves.tsv covers every file; sources real | every one of the 46 rows done as item 2; copy LICENSE; outbound/language owns its source | Builder |
+   | I3 | tests.tsv carries every old test or says why | item 5: 21 rows present (item 9 MISSING loop) | Builder |
    | I4 | every DONE WHEN command runs as written with its expected result | item 9: `$SHEETS`, `$E`, `$TAG` defined at the top | Builder |
    | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
    | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
@@ -459,7 +471,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
    | N33 | rows in and out per point | n/a: makes no rows at a point | - |
    | N34 | outcomes per point | n/a: no point | - |
    | N35 | growth: N and 4N, three measures, Asymptote lock | BENCH line; `cargo bench ... --sample-count 3` prints the three per bench | Builder writes, Integrator runs |
-   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (12) | Builder |
+   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (13 including intern_all) | Builder |
    | N37 | per-rule compile and case times | n/a: compiles no rules | - |
    | N38 | binary size by crate (P39) | `profiling.py outputs` | Integrator |
    | N39 | compile time by crate (P40) | `profiling.py outputs` | Integrator |
@@ -493,7 +505,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). A replay
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
-| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B2 | the public interface equals api.txt | see B2 below | listing diff empty and real-crate root_contract passes |
 | B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-symbols --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
 | B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-symbols --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
@@ -506,9 +518,24 @@ RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all
 # B2: the public interface equals api.txt.
 cargo public-api -p idiomatic-sh-ryo-symbols -sss > /tmp/ryo_symbols.api \
   && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
-# B5: every tests.tsv test name is in the crate.
-tail -n +3 $C/domain/symbols/tests.tsv | cut -f3 | while read n; \
-  do grep -rqF "$n" crates/ryo/crates/domain/idiomatic-sh-ryo-symbols || echo "MISSING $n"; done
+cargo test -p idiomatic-sh-ryo-symbols --test public_api root_contract -- --exact
+# B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
+bash -eu -s -- "$C" <<'SYMBOL_CASES'
+C=$1
+pkg=idiomatic-sh-ryo-symbols
+cargo test -p "$pkg" --tests -- --list > /tmp/ryo_symbols.tests
+cargo test -p "$pkg" --doc -- --list > /tmp/ryo_symbols.docs
+while IFS=$'\t' read -r rev source name dest fate proof; do
+  if [ "$name" = the_layout_cannot_be_reached ]; then
+    line=$(awk '/the_layout_cannot_be_reached/{seen=1;next} seen && /```compile_fail/{print NR;exit}' "$dest")
+    test -n "$line"
+    grep -F "lookup/frozen_dictionary/value.rs -" /tmp/ryo_symbols.docs | grep -F "(line $line)" >/dev/null
+  else
+    grep -Eq "(^|::)${name}: test$" /tmp/ryo_symbols.tests
+  fi
+done < <(tail -n +3 "$C/domain/symbols/tests.tsv")
+SYMBOL_CASES
+
 ```
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
@@ -520,7 +547,7 @@ tail -n +3 $C/domain/symbols/tests.tsv | cut -f3 | while read n; \
 | I3 | the crate depends on exactly the listed crates | `cargo tree -p idiomatic-sh-ryo-symbols -e normal --depth 1` | lists hashbrown and rustc-hash only |
 | I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-symbols |
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
-| I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | prints a CRATE ryo_symbols line within +0.2% for each project and no BREACH line |
+| I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | prints a CRATE ryo_symbols line within +0.2% when baseline share is at least 1%, otherwise below floor; TOTAL within +0.2% on every project |
 | I7 | allocator calls within +0.5% of build 139 (gate G3) | see I7 below | prints MALLOC delta no more than +0.5% on each and no BREACH line |
 | I8 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
 | I9 | the crate appears in every per-crate measure | see I9 below | exits 0 and writes /tmp/ryo_symbols-profile/by-crate.json |
@@ -528,7 +555,7 @@ tail -n +3 $C/domain/symbols/tests.tsv | cut -f3 | while read n; \
 
 ```bash
 # I5: no old name or forbidden word remains in the crate tree.
-git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- crates/ryo
+git grep -n -E '\b(BaseWords|FileWords|SharedWords)\b' -- ':(glob)crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/src/**/*.rs'
 # I6: instructions within +0.2% of build 139 (gate G1).
 for p in fastapi dagster hono ripgrep root; \
   do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py $TAG || echo "BREACH $p"; done

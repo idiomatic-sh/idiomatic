@@ -1,0 +1,79 @@
+module	item	promise	fields (field:variant:type in declaration order)
+function	Function	baseline	id:Id:NodeId name:Name:Symbol file:File:FileId span:Span:Span
+annotates	Annotates	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId annotation:Annotation:Symbol file:File:FileId span:Span:Span
+assigns	Assigns	baseline	occurrence:Occurrence:NodeId binding:Binding:NodeId value:Value:NodeId owner:Owner:NodeId file:File:FileId span:Span:Span
+comment	Comment	baseline	id:Id:NodeId text:Text:Symbol file:File:FileId span:Span:Span doc:Doc:Flag
+directive	Directive	baseline	file:File:FileId span:Span:Span kind:Kind:Symbol text:Text:Symbol
+decorates	Decorates	baseline	occurrence:Occurrence:NodeId declaration:Declaration:NodeId ordinal:Ordinal:Integer target:Target:Symbol arguments:Arguments:Symbol file:File:FileId span:Span:Span
+defines	Defines	baseline	id:Id:NodeId kind:Kind:DeclarationKind refinement:Refinement:Symbol name:Name:Symbol owner:Owner:NodeId file:File:FileId span:Span:Span
+visibility	Visibility	baseline	occurrence:Occurrence:NodeId declaration:Declaration:NodeId text:Text:Symbol file:File:FileId span:Span:Span
+inherits	Inherits	baseline	occurrence:Occurrence:NodeId declaration:Declaration:NodeId target:Target:Symbol file:File:FileId span:Span:Span
+parameter	Parameter	baseline	id:Id:NodeId kind:Kind:ParameterKind refinement:Refinement:Symbol name:Name:Symbol ordinal:Ordinal:Integer owner:Owner:NodeId file:File:FileId span:Span:Span
+reference	Reference	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId target:Target:Symbol file:File:FileId span:Span:Span
+scope	Scope	baseline	parent:Parent:NodeId child:Child:NodeId file:File:FileId span:Span:Span
+static_call	StaticCall	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId target:Target:Symbol file:File:FileId span:Span:Span
+call_argument	CallArgument	baseline	call:Call:NodeId position:Position:Integer expression:Expression:NodeId passes:Passes:Symbol file:File:FileId span:Span:Span
+resolves	Resolves	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId name:Name:Symbol definition:Definition:NodeId file:File:FileId span:Span:Span
+binding_event	BindingEvent	optional	occurrence:Occurrence:NodeId name:Name:Symbol scope:Scope:NodeId phase:Phase:NodeId kind:Kind:Symbol ordinal:Ordinal:Integer file:File:FileId span:Span:Span lexical:Lexical:NodeId
+binding_read	BindingRead	optional	reference:Reference:NodeId name:Name:Symbol scope:Scope:NodeId phase:Phase:NodeId context:Context:Symbol state:State:Symbol since_major:SinceMajor:Integer since_minor:SinceMinor:Integer file:File:FileId span:Span:Span
+binding_use	BindingUse	optional	reference:Reference:NodeId binding:Binding:NodeId scope:Scope:NodeId phase:Phase:NodeId context:Context:Symbol certainty:Certainty:Symbol file:File:FileId span:Span:Span
+binding_resolution	BindingResolution	optional	reference:Reference:NodeId event:Event:NodeId kind:Kind:Symbol scope:Scope:NodeId lexical:Lexical:NodeId depth:Depth:Integer ordinal:Ordinal:Integer context:Context:Symbol file:File:FileId span:Span:Span
+lookup_scope	LookupScope	optional	reference:Reference:NodeId name:Name:Symbol scope:Scope:NodeId depth:Depth:Integer context:Context:Symbol file:File:FileId span:Span:Span
+binding_shadow	BindingShadow	optional	binding:Binding:NodeId previous:Previous:NodeId scope:Scope:NodeId previous_scope:PreviousScope:NodeId phase:Phase:NodeId relationship:Relationship:Symbol file:File:FileId
+implicit_symbol	ImplicitSymbol	optional	name:Name:Symbol kind:Kind:Symbol scope:Scope:NodeId since_major:SinceMajor:Integer since_minor:SinceMinor:Integer file:File:FileId
+qualified_name	QualifiedName	optional	id:Id:NodeId path:Path:Symbol provenance:Provenance:Symbol since_major:SinceMajor:Integer since_minor:SinceMinor:Integer file:File:FileId span:Span:Span
+identifier	Identifier	optional	id:Id:NodeId name:Name:Symbol file:File:FileId span:Span:Span
+expression_shape	ExpressionShape	optional	id:Id:NodeId shape:Shape:NodeId file:File:FileId span:Span:Span
+literal_properties	LiteralProperties	optional	id:Id:NodeId kind:Kind:Symbol zero:Zero:Flag empty:Empty:Flag boolean:Boolean:Flag file:File:FileId span:Span:Span
+function_terminal	FunctionTerminal	optional	id:Id:NodeId outcome:Outcome:Symbol file:File:FileId span:Span:Span
+expression_type	ExpressionType	optional	id:Id:NodeId resolution:Resolution:Symbol type_:Type:Symbol file:File:FileId span:Span:Span
+interpolated_string_literal	InterpolatedStringLiteral	optional	id:Id:NodeId owner:Owner:NodeId value:Value:Symbol file:File:FileId span:Span:Span
+language_target	LanguageTarget	optional	file:File:FileId major:Major:Integer minor:Minor:Integer
+compiler_feature	CompilerFeature	optional	file:File:FileId feature:Feature:Symbol enabled:Enabled:Flag
+annotation_evaluation	AnnotationEvaluation	optional	id:Id:NodeId root:Root:NodeId evaluation:Evaluation:Symbol mode:Mode:Symbol file:File:FileId
+constant_key	ConstantKey	optional	id:Id:NodeId key:Key:NodeId file:File:FileId span:Span:Span
+format_parse	FormatParse	optional	id:Id:NodeId dialect:Dialect:Symbol representation:Representation:Symbol outcome:Outcome:Symbol error_category:ErrorCategory:Symbol error_character:ErrorCharacter:Symbol error_index:ErrorIndex:Integer positional_consumption:PositionalConsumption:Integer mapping_present:MappingPresent:Flag dynamic_width:DynamicWidth:Flag dynamic_precision:DynamicPrecision:Flag file:File:FileId span:Span:Span
+format_field	FormatField	optional	id:Id:NodeId ordinal:Ordinal:Integer argument_kind:ArgumentKind:Symbol mapping_key:MappingKey:Symbol conversion:Conversion:Symbol width_mode:WidthMode:Symbol precision_mode:PrecisionMode:Symbol file:File:FileId span:Span:Span
+brace_format_parse	BraceFormatParse	optional	id:Id:NodeId representation:Representation:Symbol outcome:Outcome:Symbol error_category:ErrorCategory:Symbol automatic_count:AutomaticCount:Integer indexed_count:IndexedCount:Integer keyword_count:KeywordCount:Integer nested_field_count:NestedFieldCount:Integer file:File:FileId span:Span:Span
+brace_format_field	BraceFormatField	optional	id:Id:NodeId ordinal:Ordinal:Integer context:Context:Symbol parent_ordinal:ParentOrdinal:Integer selector_kind:SelectorKind:Symbol selector_index:SelectorIndex:Integer index_overflow:IndexOverflow:Flag selector_name:SelectorName:Symbol file:File:FileId span:Span:Span
+raw_format_segment	RawFormatSegment	optional	id:Id:NodeId segment:Segment:NodeId segment_ordinal:SegmentOrdinal:Integer dialect:Dialect:Symbol outcome:Outcome:Symbol error_category:ErrorCategory:Symbol error_character:ErrorCharacter:Symbol error_index:ErrorIndex:Integer positional_consumption:PositionalConsumption:Integer mapping_present:MappingPresent:Flag dynamic_width:DynamicWidth:Flag dynamic_precision:DynamicPrecision:Flag file:File:FileId span:Span:Span
+raw_format_field	RawFormatField	optional	id:Id:NodeId segment:Segment:NodeId segment_ordinal:SegmentOrdinal:Integer ordinal:Ordinal:Integer segment_field_ordinal:SegmentFieldOrdinal:Integer argument_kind:ArgumentKind:Symbol mapping_key:MappingKey:Symbol conversion:Conversion:Symbol width_mode:WidthMode:Symbol precision_mode:PrecisionMode:Symbol file:File:FileId span:Span:Span flags:Flags:Symbol
+literal_expression_parse	LiteralExpressionParse	optional	id:Id:NodeId dialect:Dialect:Symbol outcome:Outcome:Symbol file:File:FileId span:Span:Span
+static_import	StaticImport	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId binding:Binding:Symbol target:Target:Symbol file:File:FileId span:Span:Span
+standard_library_import	StandardLibraryImport	optional	occurrence:Occurrence:NodeId target:Target:Symbol file:File:FileId
+string_literal	StringLiteral	baseline	occurrence:Occurrence:NodeId owner:Owner:NodeId value:Value:Symbol file:File:FileId span:Span:Span import:Import:Flag
+bytes_literal	BytesLiteral	optional	occurrence:Occurrence:NodeId owner:Owner:NodeId hex_value:HexValue:Symbol file:File:FileId span:Span:Span
+format_specification	FormatSpecification	optional	id:Id:NodeId ordinal:Ordinal:Integer parent_ordinal:ParentOrdinal:Integer origin:Origin:NodeId source_kind:SourceKind:Symbol value:Value:Symbol outcome:Outcome:Symbol invalid_type:InvalidType:Symbol selector:Selector:Symbol conversion:Conversion:Symbol file:File:FileId span:Span:Span
+syntax_child	SyntaxChild	baseline	parent:Parent:NodeId child:Child:NodeId ordinal:Ordinal:Integer field:Field:Symbol file:File:FileId
+syntax_error	SyntaxError	baseline	id:Id:NodeId message:Message:Symbol phase:Phase:Symbol impact:Impact:Symbol code:Code:Symbol file:File:FileId span:Span:Span
+syntax_tree	SyntaxTree	baseline	id:Id:NodeId kind:Kind:Symbol text:Text:Symbol file:File:FileId span:Span:Span
+semantic_syntax	SemanticSyntax	baseline	id:Id:NodeId kind:Kind:Symbol text:Text:Symbol file:File:FileId span:Span:Span
+semantic_child	SemanticChild	baseline	parent:Parent:NodeId child:Child:NodeId ordinal:Ordinal:Integer field:Field:Symbol file:File:FileId
+embedded_expression	EmbeddedExpression	optional	root:Root:NodeId host:Host:NodeId context:Context:Symbol mapping:Mapping:Symbol file:File:FileId span:Span:Span
+source_location	SourceLocation	baseline	id:Id:NodeId file:File:FileId span:Span:Span start_line:StartLine:Integer end_line:EndLine:Integer start_byte:StartByte:Integer end_byte:EndByte:Integer start_column:StartColumn:Integer end_column:EndColumn:Integer
+mapping	Mapping	baseline	id:Id:NodeId kind:Kind:MappingKind ordinal:Ordinal:Integer owner:Owner:NodeId file:File:FileId
+entry	Entry	baseline	decoded:Decoded:Symbol key:Key:Symbol kind:Kind:ValueKind occurrence:Occurrence:NodeId ordinal:Ordinal:Integer owner:Owner:NodeId file:File:FileId span:Span:Span text:Text:Symbol boolean:Boolean:Flag integer:Integer:Integer float:Float:Symbol datetime:Datetime:Symbol radix:Radix:Integer
+sequence_element	SequenceElement	baseline	decoded:Decoded:Symbol kind:Kind:ValueKind occurrence:Occurrence:NodeId ordinal:Ordinal:Integer owner:Owner:NodeId file:File:FileId span:Span:Span text:Text:Symbol boolean:Boolean:Flag integer:Integer:Integer float:Float:Symbol datetime:Datetime:Symbol radix:Radix:Integer
+prose	Prose	baseline	id:Id:NodeId owner:Owner:NodeId text:Text:Symbol file:File:FileId span:Span:Span
+numeric_literal	NumericLiteral	optional	id:Id:NodeId kind:Kind:Symbol value:Value:Symbol exact_digits:ExactDigits:Flag file:File:FileId span:Span:Span
+token_link	TokenLink	optional	source:Source:NodeId target:Target:NodeId link_kind:LinkKind:Symbol file:File:FileId span:Span:Span
+pattern_parse	PatternParse	optional	carrier:Carrier:NodeId flags:Flags:Symbol outcome:Outcome:Symbol error:Error:Symbol file:File:FileId span:Span:Span
+pattern_syntax	PatternSyntax	optional	id:Id:NodeId carrier:Carrier:NodeId kind:Kind:Symbol text:Text:Symbol value:Value:Integer file:File:FileId span:Span:Span
+pattern_child	PatternChild	optional	parent:Parent:NodeId child:Child:NodeId ordinal:Ordinal:Integer field:Field:Symbol file:File:FileId
+flow_edge	FlowEdge	optional	source:Source:Integer target:Target:Integer edge_kind:EdgeKind:Symbol ordinal:Ordinal:Integer file:File:FileId
+flow_block	FlowBlock	optional	block:Block:Integer reachable:Reachable:Flag live:Live:Flag implicit_return:ImplicitReturn:Flag file:File:FileId
+flow_member	FlowMember	optional	node:Node:NodeId block:Block:Integer file:File:FileId
+flow_step	FlowStep	optional	block:Block:Integer ordinal:Ordinal:Integer step_kind:StepKind:Symbol node:Node:NodeId file:File:FileId
+attribute_path	AttributePath	optional	id:Id:NodeId name:Name:Symbol file:File:FileId span:Span:Span
+package_dependency	PackageDependency	baseline	source:Source:FileId target:Target:FileId binding:Binding:Symbol package:Package:Symbol kind:Kind:DependencyKind condition:Condition:Symbol optional:Optional:Optionality origin:Origin:DependencyOrigin requirement:Requirement:Symbol exact:Exact:Flag branch:Branch:Symbol tag:Tag:Symbol revision:Revision:Symbol interpreter:Interpreter:Symbol catalog:Catalog:Symbol replacement:Replacement:Symbol
+workspace_member	WorkspaceMember	baseline	workspace:Workspace:FileId package:Package:FileId
+source_dependency	SourceDependency	baseline	source:Source:FileId target:Target:FileId span:Span:Span written:Written:Symbol
+analyzed_source	AnalyzedSource	baseline	path:Path:FileId
+file_package	FilePackage	baseline	path:Path:FileId package:Package:FileId
+module_identity	ModuleIdentity	optional	file:File:FileId path:Path:Symbol module_name:ModuleName:Symbol package_name:PackageName:Symbol package_root_name:PackageRootName:Symbol
+project_namespace_membership	ProjectNamespaceMembership	optional	file:File:FileId root:Root:Symbol path:Path:Symbol membership:Membership:Symbol kind:Kind:Symbol
+manifest_diagnostic	ManifestDiagnostic	baseline	file:File:FileId span:Span:Span location_kind:LocationKind:Symbol phase:Phase:Symbol schema:Metadata:Symbol code:Code:Symbol message:Message:Symbol
+filesystem_file	FilesystemFile	baseline	path:Path:FileId
+filesystem_line_count	FilesystemLineCount	baseline	path:Path:FileId lines:Lines:Integer
+filesystem_executable	FilesystemExecutable	baseline	path:Path:FileId executable:Executable:Flag
+filesystem_read_failure	FilesystemReadFailure	baseline	path:Path:FileId detail:Detail:Symbol span:Span:Span

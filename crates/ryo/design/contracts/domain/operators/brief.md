@@ -13,14 +13,13 @@ and `F/` = `X/finish/` at 2a207464c; `main:` = f4ae3bd802 and `ops/` = `crates/r
 
 The crate says what every query operator means (its name, arguments, output columns and the code that computes it),
 turns a rule's program into a prepared plan once, and runs that plan's steps on one file when asked. Six concepts:
-`prepare/` (`Prepare`, called by programs' bind once per worker and language, at the worker's first file of that
-language: the node graph, shapes, summaries, demands; each node is bound at its first ask), `run/` (`Run<S>`, called
+`prepare/` (programs prepares each rule at load and each merged language plan on the call owner), `run/` (called
 by execute once per emitted node per file, with its handles `PlanInputs<S>` and `Resources`), `operator_catalog/`
-(`OperatorCatalog`: words and shapes, read by ryoql and plan), `compare/` (`Compare`: functions and patterns bound
-once per worker, at a node's first ask), `kernels/` (`Kernels<S>` with its handle `KernelPrepare`: the 34 kernels, one
+(`OperatorCatalog`: words and shapes, read by ryoql and plan), `compare/` (`Compare`: shared literal patterns and
+worker-local search state), `kernels/` (`Kernels<S>` with its handle `KernelPrepare`: the 34 kernels, one
 per operator, replacing build 139's text switch `Exec::step`) and `stops/` (`Stops<S>`: build 139's file-decided early
 stop). One list of operators (34 items), one of functions (14 items); main's four plan-time rewrites are not built
-(decision 17). `PrepareService::new(I)`, `KernelsService::new(C, I)` and `RunService::new(K, T, I)` are handed the
+(decision 17). `PrepareService::new(K, I)`, `KernelsService::new(C, I)` and `RunService::new(K, T, I)` are handed the
 comparisons, the kernels and the stops, and the `I: Instruments` kit; the edges (`Linter::new`, `query::run`, the
 command line's `resources::run`) compose them and hand `InstrumentsOff` in the product.
 
@@ -37,9 +36,9 @@ command line's `resources::run`) compose them and hand `InstrumentsOff` in the p
 | File | What it gives you |
 |---|---|
 | C/domain/operators/spec.md | what the crate is: contract, requirements, behaviour |
-| C/domain/operators/api.txt | the exact public interface your built crate must equal: 408 public lines (329 USE CASES, 48 PORTS, 31 FACTORIES), then NO LONGER PUBLIC with its reasons |
-| C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (876 rows) |
-| C/domain/operators/tests.tsv | every test that must pass (259 rows) |
+| C/domain/operators/api.txt | the exact public interface your built crate must equal: 486 public lines (374 USE CASES, 81 PORTS, 31 FACTORIES), then NO LONGER PUBLIC with its reasons |
+| C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (879 rows) |
+| C/domain/operators/tests.tsv | every test that must pass (265 rows) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2, 4 and 6; they are part of this build, not later. |
@@ -48,7 +47,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3). Ryo crate
 `idiomatic-sh-ryo-tree`, `idiomatic-sh-ryo-symbols`, `idiomatic-sh-ryo-measure`. Outside crates (build 139's workspace
 pins): `regex` =1.13.1, `heck` =0.5.0, `hashbrown` =0.17.1, `rustc-hash` =2.1.3, `num-bigint` =0.4.8, `unicode-width`
 =0.2.2, `thiserror` =2.0.20. Not `regex-automata` directly, not `globset`. Dev only: `divan` =0.1.21, the table and
-measure stubs, the crate itself with `fixtures`.
+measure fixtures in stub and integration builds, dhat =0.3.3 and this crate with `fixtures`.
 
 ## 2. Success criteria
 
@@ -57,7 +56,7 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (section 5); against stubs |
-| S2 | Public interface equals api.txt | prints nothing (408 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_operators` | Builder (section 5); against stubs |
+| S2 | Public interface equals api.txt | prints nothing (486 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_operators` | Builder (section 5); against stubs |
 | S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 8 compile_fail doctests fail to compile; against stubs a stub `todo!()` failure is listed STUB-GAP | the 246 rows of tests.tsv, `cargo test --features fixtures` | Builder; Integrator for the full run; stubs; at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row; before done; at join |
 | S5 | Findings identical to build 139 | equal: Ruff 412/413 on three benches and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged; cases 12,770/13,167 | the five price-line workloads; the 12 workloads of `short-check.sh` | Integrator (section 5), gate; at join, gate |
@@ -67,9 +66,9 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 | S9 | No test-only code or real tool in a release image (G4, G5) | 0 symbols matching `Crossings`, `CountingStore`, `CountingAllocator`, `profile_tools`, `RecordingInstruments` (gate-nocopy.md:16-17) | `nm --defined-only` over `tm`, `vec`, `vec_ts`, `vec_rust` | Integrator (section 5); gate |
 | S10 | Peak (G2) and every bar cell: one-worker CPU, ten-worker wall, peak heap at one and ten workers, warm rerun, one edit, on the eight benches and the Tastemaker replay | `median(new) <= median(b139) x (1 + NF)` per cell (gate-outcome.md:40-41); values and floors in the tables below | gate-window.py / window-nine.sh, three passes per arm in one quiet window | Integrator (section 5 window line), gate; gate |
 | S11 | Per-step landing gates | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff | each per-step point of step 6 (`operators.kernel.<word>`, `operators.run`, `operators.stop`, `operators.fill`, `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render`) | Integrator; gate |
-| S12 | Expected improvement: variant C's table reads | -0.068% fastapi, -0.294% dagster Ir (domain/table/spec.md section 8; gate-outcome.md:605); inside the window's noise, so shown in G1 only | G1 on fastapi and dagster | Integrator; gate |
+| S12 | Variant C table reads | S1 pending; compare equivalent G1 arms on fastapi and dagster, including repeated left keys with different payloads | gate-outcome.md section 8.9 | Integrator |
 | S13 | Expected improvement: no column copies at the antijoin's keyed read | 119,471 `owned_column_into` calls and 2,007,200 copied cells on dagster go (gate-outcome.md:606); not timed | dagster total CPU and G3 allocator calls | Integrator; gate |
-| S14 | Expected improvement: the frozen prepared set shared by every worker (row 13) | NOT delivered by this build (M8: `PreparedProgram` per worker as build 139): the cells hold build 139 beyond NF; the targets 0.276 / 0.842 / 1.090 / 1.668 s (fastapi / Django / pandas / dagster), fastapi ten-worker prep 1.637 -> 0.351 CPU-s, ten-worker CPU 3.619 -> 1.380 and 838 -> 387 MiB are OWED to the later perf iteration (gate-outcome.md:601) | ten-worker wall on the eight benches | gate; gate |
+| S14 | Shared prepared set, upgrades.md sections 2, 4 and 6 | Price the targets in spec section 8 and retain the Tastemaker check’s 7.3% gain | gate-outcome.md section 8.4 | Integrator |
 
 Bar cells this crate answers for (gate-outcome.md table :171-226 for build 139, "Noise floors measured" :279-345 for NF;
 build 139 is re-measured in the gate's window, these figures are for orientation):
@@ -107,14 +106,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    Cargo.toml (moves.tsv:3; main's Cargo.toml row moves.tsv:23 is superseded by it):
    - `[package]` name `idiomatic-sh-ryo-operators`, `autobenches = false`; `[lib]` name `ryo_operators`; an empty
      `[workspace]` table while you build against the stubs, build 139's lock beside it, resolved offline.
-   - `[dependencies]`: the four Ryo crates (paths into the stub workspace) and the seven outside crates above, exactly.
-     Main's `dhat` and its `cucumber`, `tokio`, `libtest-mimic`, `cargo_metadata` dev-dependencies are not carried.
-   - `[dev-dependencies]`: `idiomatic-sh-ryo-operators = { path = ".", features = ["fixtures"] }`;
-     `idiomatic-sh-ryo-table` with `features = ["fixtures"]` (the `Crossings` counters, `CountingStore`);
-     `idiomatic-sh-ryo-measure` with `features = ["fixtures"]` (`RecordingInstruments`; `CountingAllocator` is in its
-        crate
-     proper); `divan = "=0.1.21"`. Stubs have no `fixtures` feature: leave it off the table and measure stubs while you
-     build (BUILD.md section 3 step 3); bead .26 sets it when the crate joins.
+   - `[dependencies]`: the four Ryo crates (paths into the stub workspace) and the listed outside crates above, exactly.
+   - Dev dependencies in stub and integration builds: this crate, table and measure with `features = ["fixtures"]`,
+     `divan = "=0.1.21"` and `dhat = "=0.3.3"`. Run one case in the isolated allocation binary with dhat::Alloc installed.
    - `[features]`: `fixtures = []` only (test store, run fixtures, contract cases; off by default, dev-only for
       callers).
      No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
@@ -139,10 +133,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
        ├── lib.rs                    # mod lines of the six concepts; flat pub use of every listed item
        ├── cases.rs                  # the CaseName case-table runner, #[cfg(test)] pub mod cases
        ├── prepare.rs                # mod lines of the prepare concept
-       ├── prepare/                  # the first call: a logical program to a prepared plan, once per worker and language
+       ├── prepare/                  # logical graph and recipes shared on the owner
        │   ├── interface.rs          # `Prepare`
-       │   ├── service.rs            # `PrepareService<I>`, impl Prepare (each item's shape, needs, gate, summary; binds
-       │   │                         # nothing: a node's bound record is the driver's, at its first ask)
+       │   ├── service.rs            # PrepareService<K, I> shares the configured kernel set with run
        │   ├── service_test.rs, service_test/{catalog,flows,growth}/test.rs   # prepare tests; each group declared by
        │   │                         # service_test/<group>.rs
        │   ├── types.rs              # PlanInput, StepScope, TreeForm, ... Gate, StepSummary, SubjectScope, InputSet, NodeTotal
@@ -179,7 +172,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
        │                             # `KernelRun`, `Swapped<K, X>` and their tests
        ├── stops.rs, stops/{interface.rs, service.rs, service_test.rs, types.rs}   # `Stops<S>`, `StopsService<I>`, `StopAnswer`
        ├── compare.rs                # mod lines of the compare concept
-       └── compare/                  # functions and patterns bound once per worker, at a node's first ask
+       └── compare/                  # grouped globs, literal patterns and worker search state
            ├── interface.rs, service.rs, types.rs   # `Compare`, `CompareService<I>`, Comparator, PlanExpression, ...
            ├── service_test.rs, service_test/{comparators,matching,numbers}/test.rs   # comparison tests by topic
            ├── shared_expression.rs, shared_expression/{value.rs, value_test.rs}   # `SharedExpression` and its tests
@@ -197,9 +190,9 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    kebab lower concat starts_with ends_with.
    No `inbound/`, `outbound/`, `application/`, `domain/` folder; no acceptance.rs or .feature under src/.
 
-2. MOVE THE CODE (moves.tsv, 876 rows)
-   Counts by kind: 401 rewritten + 180 restored-main + 15 signature + 6 path-only + 2 dropped + 272 left-behind = 876
-   (38 rows have no source: new files). By concept: operator items 303, operator_catalog 27, prepare 36,
+2. MOVE THE CODE (moves.tsv, 879 rows)
+   Counts by kind: 404 rewritten + 180 restored-main + 15 signature + 6 path-only + 2 dropped + 272 left-behind = 879
+   (40 rows have no source: new files). By concept: operator items 303, operator_catalog 27, prepare 38,
    run 133, compare 51, functions 20, kernels 12, stops 5, crate root, module files, benches and tests 17, left behind
       272.
 
@@ -251,12 +244,12 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    |---|---|---|---|
    | main:ops/inbound/use_cases/plan.rs | prepare.rs | rewritten | mod lines |
    | main:ops/inbound/use_cases/plan/interface.rs | interface.rs | signature | `Prepare::prepare(&self, &LogicalProgram, &mut impl Intern) -> Result<PreparedProgram, OperatorFault>` |
-   | main plan use_case.rs; X/finish.rs (Exec state) | service.rs | rewritten (2) | `PrepareService<I>`; Extent/Native become `TreeInput` |
+   | main plan use_case.rs; X/finish.rs (Exec state) | service.rs | rewritten (2) | `PrepareService<K, I>`; Extent/Native become `TreeInput` |
    | main:ops/domain/physical_plan/service.rs | prepare/service.rs and run/service.rs | rewritten | split between the two calls |
    | main physical_plan/types.rs | prepare/types.rs, run/types.rs, run/interface.rs | rewritten | split by concept |
    | X/finish.rs; main bound_observation_place, frontier_place, rule_ordinal values | types.rs | rewritten (4) | ids and places as prepare types |
    | values plan_parts/types.rs :36-39, :148-151, :298-301, :313-335 | types.rs | signature (4) | the plan parts |
-   | main logical_program/value.rs, value_test.rs | logical_program/ | restored-main (2) | `LogicalProgram: new, node, input, emit, hold, nodes` |
+   | main logical_program/value.rs, value_test.rs | logical_program/ | restored-main (2) | `LogicalProgram: new, node, input, emit, subject, hold, nodes` |
    | main physical_plan/value.rs; F/frame.rs:24-70; F/subject_scope.rs | prepared_program/value.rs | rewritten (3) | `PreparedProgram`: `gate`, `shape`, `summary`, `subject_scope`; the frame and `empty_when` are made at first ask and kept in `FileBuffers` (decision 12) |
    | X/finish.rs | run/service.rs and prepared_program/value.rs | rewritten | the per-node data read by both |
    | main physical_plan/value_test.rs | prepared_program/value_test.rs | rewritten | |
@@ -269,10 +262,10 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | main:ops/inbound/use_cases/run.rs | run.rs | rewritten | mod lines |
-   | main run/interface.rs; X/finish.rs | interface.rs | signature, rewritten | `Run<S>::run(plan, node, buffers, inputs, resources)`; `PlanInputs<S>` (`facts`, `fill(.., &mut FileBuffers<S>)`, `frontier`, `hosted`, `observation`, `tree`, `phase`), `Resources` (`path`, `render`, `source`, `symbols`) |
+   | main run/interface.rs; X/finish.rs | interface.rs | signature, rewritten | `Run<S>::run(plan, node, buffers, inputs, resources)`; `PlanInputs<S>` (`facts`, `fill(.., &mut FileBuffers<S>, &mut Dictionary)`, `frontier`, `hosted`, `observation`, `tree`, `phase`), `Resources` (`path`, `capture_path`, `absent_word`, `renderer`, `source`, `symbols`), `RenderRows::render` |
    | X/finish.rs:1685-2046 (build 139's driver) and three more ranges; main run use_case.rs, kernels/service.rs, run/{minted, pipeline, pipeline/sources}/service.rs | service.rs | rewritten (12) | `RunService<K, T, I>`: `run` evaluates as `Exec::eval` (M7: `make_`'s order; a kernel pulls a producer when it reads it through `KernelRun`; the keyed antijoin probes by its keys; F/keyed.rs is the driver's keyed read); F/known.rs and F/emptyprop.rs reach it through `Stops` |
    | X/finish.rs (two ranges); main fact_rows, held_rows values; (new) | types.rs | rewritten (5) | `NodeRows`, `FactRows`, `HeldRows`, `RunCounts`, `StepCount`, the render types, `OperatorsPoint` (the `KernelRun` that was here is public in kernels/) |
-   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | file_buffers/value.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `Shape::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
+   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | file_buffers/value.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `table`, `protect`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `Shape::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
    | main file_buffers, keyed_rows, node_counters, row_set, shared_index, stream_scratch, ... value_test.rs (9); table_scratch service_test (4) | file_buffers/value_test.rs | rewritten (9), restored-main (4) | the counters' rows keep counts only; stream scratch becomes build 139's row-number pool |
    | F/inline_key.rs | groups/value.rs | rewritten | the grouping index with no cell copies (sheet 5x); plus `groups.rs` and `value_test.rs` new |
    | main run fixtures.rs and fixtures/{allocating, cases, counting, demands, edges, graph_workloads, held, kernel_programs, relational, stream_programs, streams, texts, trees, unshared}.rs; physical_plan fixtures.rs (as plans.rs), fixtures/ordered.rs | fixtures.rs, fixtures/ | restored-main (17) | generic over `S: Tables` (fixtures feature) |
@@ -346,34 +339,62 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | X/finish.rs:1-35 (`sw!` switches), :36-41 (`step_clock`, `VEC_STEP_TIME`), :293-296, :297-298/:355-356/:382-385, :409-489/:498-519, :805-1058/:1069-1117, :1153-1159, :2433-2437, :2491-2544 (old antijoin, `VEC_OLD_ANTIJOIN`), :3757 (row distinct), :4279-4283 | 11 | one path; the store, table, tree, plan, programs and symbols take the rest |
    | F/select_kernel.rs:444-446 (`VEC_OLD_SELECT`), F/frame.rs:1-23 (text `Op`), F/plan_load.rs:96-213 (`visit_slots`), :214-274 (`PNode` op/args), :275-558 (`parameters`), F/plan_args.rs, F/empty_why.rs (`VEC_EMPTY_WHY`) | 7 | text dispatch and switches go; typed arguments replace them |
 
-3. MATCH THE INTERFACE (api.txt, 408 lines)
+3. MATCH THE INTERFACE (api.txt, 486 lines)
 
    | Section | Lines | What |
    |---|---|---|
-   | USE CASES | 329 | traits `Prepare`, `Run<S>`, `OperatorCatalog` (with `inputs` and `StepInputs`), `Compare`, `KernelPrepare`, `Kernels<S>`, `Stops<S>`; `LogicalProgram`, `PreparedProgram` (its reads), `FileBuffers<S>`, `BoundComparison`, `SharedRows`, `SharedItems`, `SharedExpression`; `OperatorCall` and every argument struct with the tip's fields; the screening summary and expression types; `OperatorsPoint` and its `From` for `PointName`; `RegexReason` |
-   | PORTS | 48 | `PlanInputs<S>` (with `Tree: TreeRead`, `kind_words`, `field_words`), `Resources`, and the types an implementer builds (`FactRows`, `HeldRows`, `RunPhase`, `AdmittedSubjects`, `Demand`, `ColumnSet`, the render types, the input numbers and places) |
-   | FACTORIES | 31 | `PrepareService<I>`, `RunService<K, T, I>`, `OperatorCatalogService<I>`, `CompareService<I>`, `KernelsService<C, I>` (with `with`), `Swapped<K, X>` (with `with`), `StopsService<I>`, their trait impls and their `Clone` impls |
+   | USE CASES | 374 | traits `Prepare`, `Run<S>`, `OperatorCatalog` (with `inputs` and `StepInputs`), `Compare`, `KernelPrepare`, `Kernels<S>`, `Stops<S>`; `LogicalProgram`, `PreparedProgram` (its reads), `FileBuffers<S>`, `BoundComparison`, `SharedRows`, `SharedItems`, `SharedExpression`; `OperatorCall` and every argument struct with the tip's fields; the screening summary and expression types; `OperatorsPoint` and its `From` for `PointName`; `RegexReason` |
+   | PORTS | 85 | `PlanInputs<S>` (with `Tree: TreeRead`, `kind_words`, `field_words`), `Resources`, and the types an implementer builds (`FactRows`, `HeldRows`, `RunPhase`, `AdmittedSubjects`, `Demand`, `ColumnSet`, `CapturePath`, `RenderRows`, the render types, the input numbers and places) |
+   | FACTORIES | 31 | `PrepareService<K, I>`, `RunService<K, T, I>`, `OperatorCatalogService<I>`, `CompareService<I>`, `KernelsService<C, I>` (with `with`), `Swapped<K, X>` (with `with`), `StopsService<I>`, their trait impls and their `Clone` impls |
 
    Behaviour the listing does not show (the trial's findings, applied to api.txt, moves.tsv, tests.tsv and the sheet):
    - Derives are written once per type as `[derives: ..]` tags; derive them, do not write the impls by hand
       (listing-diff
      skips derive-generated impls; the services' `Clone` lines are derived).
+   - Define opaque scalar values in their concept’s value directories and re-export from the listed types path.
+     Implement reciprocal From conversions, integer byte-array constructors and the checked UTF-8 literal constructor.
    - `OperatorName` has 35 variants (one per `OperatorCall` variant, `Base` included, plus `Join`).
    - `KernelRun` is public in kernels/kernel_run/value.rs; run/types.rs holds `OperatorsPoint`.
    - `FunctionsItem { const NAME: Function; const KIND: FunctionKind (MakesText | Tests); fn apply }` (sheet 5c);
      `OperatorsItem`'s shape is sheet 5c's: `prepare(arguments, inputs: &[&Shape], compare: &C, symbols)`, called by
-     the driver at the node's first ask (decision 18), `compare` the comparisons `KernelsService` was built with.
+     the owner for a shareable recipe or the driver at first ask, `compare` the comparisons `KernelsService` was built with.
    - `OperatorFault::InvalidPattern` carries `RegexReason`, the `regex` crate's reason (build 139 already prints it).
-   - `PlanInputs::fill` takes `&mut FileBuffers<S>`; implementers write through the buffers' `prepare` and `write`;
-     `FileBuffers::store` is `pub(crate)`.
-   - Each node's bound record (`PreparedStep`) is made by the driver (`RunService`) at the node's first ask through
-     `KernelPrepare::prepare`, with the input shapes from `PreparedProgram::shape` and the dictionary from
-     `Resources::symbols`, and kept in the worker's `FileBuffers`; `PrepareService` binds nothing (decision 18).
-   - In `RunPhase::AfterLastFile` the driver makes no node a view, marks every node constant and keeps a select's
-     file-equality tests; `FileBuffers::request_ended` clears the constant memo (decision 19).
-   - File's native reads (X/finish.rs:805-1058, 1069-1117) go into run/file_buffers/value.rs over `PlanInputs::tree()`
-     and `PlanInputs::kind_words`/`field_words` (decision 21).
-   - capture: a subject's text read through `Lookup::text` and then interned is copied into one scratch `Vec<u8>` kept
+   - Prepare each rule in the load dictionary. Prepare the merged graph once per call and language on the owner.
+     After binding, seed each worker dictionary from the frozen call-level dictionary.
+     Share
+     shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns.
+   - KernelPrepare resolves column ordinals, static literals and pattern recipes from the call, shapes and dictionary.
+     The driver completes views, producer keys, pushed kind codes, live field tests, filters and join eligibility.
+   - Workers clone literal patterns at first use. Regex selects and context-dependent records bind at first ask across
+     files. Discard failed speculative recipes. Admission schema faults retain step and sources even with zero files.
+   - Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request
+     populations. On rule fault call ended() then request_ended(); discard file memo, known and indexes; retain visit
+     counters, records and answer pages.
+   - Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on
+     text_kinds (missing means Omitted). TokenLinks uses provider enumeration in link order through facts/fill.
+   - Fixed field words compile to a code bitmap; File retains wanted words and consults each file’s current code table.
+   - Match buffers.table(node): Absent, Empty or Materialized(table). Publish or pack &table with the same mutable
+     buffers; clone only the handle.
+   - Plan supplies emit(rule,node,column) and subject(frontier,crossing.subject); merge backwards, using AllRows for
+     conflicting or non-File subjects.
+   - Screen borrows SharedItems::items, SharedExpression::expression and SharedRows::arguments for projection, tested
+     choices and empty literal rows.
+   - Borrow the sole run dictionary from resources.symbols() for first fill. Propagate the original FillMessage on
+     demand; retain stop-leaf absence fallback.
+   - Resolve slot columns and enumerate all UTF-8 splits in order, matching intervening text literally and respecting
+     separators. Keep the checked subject at a stable address during interning.
+     Read snapshot.text(id) from Dictionary::share() while interning into the live dictionary.
+   - Hold the owned CapturePath across slot interning. For a symbol, check its width, absent identity and count,
+     then read held.text(id) from run.share() while the live run interns the slots.
+   - Acquire Resources::renderer once before the loop. Call RenderRows::render in row order.
+     Borrow context; preserve earlier assignments
+     and stop on first error.
+   - Require keyed_ok: one consumer, unprotected, nonconstant, nonview, unmemoized; a select needs a mapped output, one
+     or two distinct nonclosure sources, kernel coverage and no counted flag.
+   - The frame gate skips group-count’s input only for a nondistinct count with a present counted producer and active
+     semi optimization.
+   - SetArguments and WorklistArguments retain written_inputs: first position, last value for duplicates; graph slots
+     are sorted separately.
      by the bound record and reused per subject (no allocation per subject; gate G3).
    Must NOT be public: the 34 operator items and the 14 function items (`OperatorsItem`,
       `FunctionsItem`,
@@ -388,7 +409,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    - DECISIONS.md 5.4 (sheet decision 4): derived folded into closure, cycles, ordered_dfs, ordered_match with its three
      promises as tests (the 103 derived rows).
    - DECISIONS.md 5.7 and 5.17: `RewritesItem` at prepare/collections/rewrites/ when built; not built in this build.
-   - Sheet decisions 3 (`Prepare`/`PreparedProgram` names), 5 (no relations import; `NodeColumn` in domain/tree) and 6
+   - Sheet decisions 3 (`Prepare`/`PreparedProgram` names), 5 (physical column ordinals, no catalog import) and 6
      (roots replaced by `PlanInput::Tree`) are made. The seven new argument structs' fields are on api.txt: build them
         as
      listed (main's `Operation` fields in the tip's convention; `Order` with `OrderComparison`, `OrderKind`,
@@ -402,10 +423,10 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `PrepareService::new(I)` | `I: Instruments` (it binds nothing, decision 20) | the edges (`Linter::new`, `query::run`, `resources::run`); programs and execute hold `Prepare` |
+   | `PrepareService::new(K, I)` | K: KernelPrepare, I: Instruments | the edges (`Linter::new`, `query::run`, `resources::run`); programs Load and Bind hold Prepare |
    | `RunService::new(K, T, I)` | `K` the kernel set (`Kernels<S>` for the run), `T` the stops (`Stops<S>`), `I: Instruments` | the edges; execute holds `Run<S>` |
    | `OperatorCatalogService::new(I)` | `I: Instruments` | the edges; ryoql and plan hold `OperatorCatalog` |
-   | `CompareService::new(I)` | `I: Instruments` | the edges; ryoql and plan hold `Compare`; handed to `KernelsService::new` |
+   | `CompareService::new(I)` | `I: Instruments` | the edges; screen caches grouped globs per linter; plan holds `Compare`; handed to `KernelsService::new` |
    | `KernelsService::new(C, I)` | `C: Compare + Clone + Send + Sync` (the comparisons each item binds with), `I: Instruments` (the standard 34 kernels) | the edges; handed to `RunService` |
    | `KernelsService::with(OperatorName, X)`, `Swapped::with(OperatorName, Y)` | the operator and the kernel set that answers it | a test or an edge that swaps one kernel |
    | `StopsService::new(I)` | `I: Instruments` | the edges; handed to `RunService::new` |
@@ -431,8 +452,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    d) Measuring: twelve points (below), each `OperatorsPoint` in run/types.rs with its stable name; no point inside a
       per-cell, per-row, per-element or per-token loop. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 259 rows)
-   Counts: 54 carried + 166 restated + 38 new + 1 dropped = 259. Tests whose source is left behind are not carried;
+5. WRITE THE TESTS (tests.tsv, 265 rows)
+   Counts: 54 carried + 166 restated + 44 new + 1 dropped = 265. Tests whose source is left behind are not carried;
       moves.tsv
    gives each file's reason. Test groups follow the one rule `<x>_test/<group>/test.rs`.
 
@@ -472,7 +493,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
       (`Band`) (per step); `operators.kernel.closure.adjacency` (`Adjacency`) (per step); `operators.render` (`Render`)
       (per step)
    WHERE EACH SITS: `operators.prepare` around one `prepare` call (in: logical nodes; out: prepared nodes);
-      `operators.prepare.<word>` in the run driver around `KernelPrepare::prepare` at a node's first ask;
+      `operators.prepare.<word>` around each owner recipe or worker first-ask preparation;
          `operators.compare.bind.<function>`
       in `CompareService::bind`; `operators.catalog.shape` in `OperatorCatalogService::shape`; `operators.run` around a
       node asked of `run` (out: the node's rows; the input gate is counted inside it); `operators.stop` around one
@@ -520,8 +541,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
          fastapi and dagster, with InstrumentsOff.
       `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster,
          with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, measure (the injected kit); dev: measure with ["fixtures"] (RecordingInstruments,
-      CountingAllocator); every one as package idiomatic-sh-ryo-<name>
+   MAY IMPORT: table, tree, symbols, measure; dev: table and measure fixtures, dhat in the allocation-test binary.
    DONE WHEN: (run by the integrator once benchmarks (.25) has joined; section 5's I13, I14, I15)
       cargo bench -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3
          exits 0 and prints the three growth measures for each bench
@@ -542,25 +562,25 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
    | Perf gain it carries (perf row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 16 (live): scalar test pushed into the scan | select item | `SelectArguments` keeps a condition per source; `prepare` binds it |
-   | 21 (live): literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | compare/bound_comparison; the answer pages in `FileBuffers`, kept by `ended()` | `Prepare::prepare(.., &mut impl Intern)`, `TextId` |
+   | 21 (live): literal glob compiled once, answer reused per interned subject (57.226 -> 36.237) | compare/bound_comparison; the answer pages in `FileBuffers`, kept by `ended()` | owner compiles the literal glob, worker clones at first use and retains answer pages |
    | 22 (live): columns and indexes set up once per file version; symbol tests bound once | `FileBuffers` per-file indexes, reset by `ended()` | `PlanInputs::facts -> FactRows<S::Table>`, `tree()` |
-   | 30 (live): equijoin bound once per worker, at the node's first ask; joins read base views | select item | `KernelPrepare::prepare` at first ask; `PlanInputs` readers in place |
-   | 32 (live): filters compiled once per worker, at the node's first ask; row-id lists borrow the provider's index | select item (cold_* code) | `KernelPrepare::prepare` at first ask; the table's `TableRead::rows_of` |
-   | 36 (live): keyed path deleted, every step made whole once per file | `run/service.rs`, `FileBuffers` until `ended()` | `Run::run`; `fill` once per relation per file |
-   | 41 (live): known-empty before the step bracket; flat per-node data | `Gate` in `PreparedProgram`; `StopsService` | `PreparedProgram::gate`, `empty_when`, `Stops<S>` |
+   | 30 (live): equijoin bound once per worker, at the node's first ask; joins read base views | select item | driver completion at first ask; `PlanInputs` readers in place |
+   | 32 (live): filters compiled once per worker, at the node's first ask; row-id lists borrow the provider's index | select item (cold_* code) | driver completion at first ask; the table's `TableRead::rows_of` |
+   | 36: conditional keyed pull | `run/service.rs`, `FileBuffers` until `ended()` | `Run::run`; `fill` once per relation per file |
+   | 41 (live): known-empty before the step bracket; flat per-node data | private frame gate and StopsService | frame.rs:56–66; screen reads PreparedProgram::gate |
    | 42 (live): union and antijoin kernels; no system call per step | union, antijoin items; scratch in `FileBuffers`; the kit at `operators.kernel.<word>`, `InstrumentsOff` in product | `KernelPrepare::prepare`, `Kernels::kernel` |
-   | 43 (live): two select kernels | select item | `PreparedStep` per node, made at its first ask |
+   | 43 (live): two select kernels | select item | owner recipe where shareable; complete the live record at first ask |
    | 23 (live): subject scope | `PreparedProgram::subject_scope` | `subject_scope`, `AdmittedSubjects` |
    | 12, 20, 25, 37, 38 (live, shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `FileBuffers::seed`, `LogicalProgram`, `NodeRows::Empty` |
-   | 13 (parked, room only): frozen prepared set | `PreparedProgram: Send + Sync` (`prepared_program_is_send_sync`) | `PreparedProgram` |
+   | 13 (shared preparation): frozen prepared set | `PreparedProgram: Send + Sync` (`prepared_program_is_send_sync`) | `PreparedProgram` |
    | 47 (lost, room only): release after last reader | released at `ended()` as the tip | `FileBuffers::ended` |
    | 34 (lost) | nothing to carry | - |
 
    Mechanisms it must not change (mechanisms.md): M6 is REMOVED (no `column_into`: the keyed antijoin reads its probe
       keys
-   through the store's `Copy` cursor and dedups through `distinct`); M7 (`run` evaluates as `Exec::eval`: producers
+   through Tables::each_key into reusable distinct-key scratch); M7 (`run` evaluates as `Exec::eval`: producers
       pulled
-   inside a kernel, keyed probes); M8 (`PreparedProgram` made per worker); M17 (`FileBuffers::seed`). M46's step ledger
+   inside a kernel, keyed probes); M8 (per-call shared preparation); M17 (`FileBuffers::seed`). M46's step ledger
       is
    dropped (profiling.md O2): the kit's points replace it.
    How each perf criterion is measured:
@@ -610,7 +630,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|
-| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/operators/api.txt` shows :32, :619, :695, :798 | Builder |
+| A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/operators/api.txt` shows the four section boundaries in order | Builder |
 | A2 | one trait per concept, named for its directory | `Prepare`, `Run`, `OperatorCatalog`, `Compare`, `Kernels` (with its handle `KernelPrepare`), `Stops` in their interface.rs | Builder |
 | A3 | each port declared by its user | `PlanInputs<S>`, `Resources` declared here because `Run` uses them | Builder (read) |
 | A4 | everything to implement a port is public | listing-diff clean; run/fixtures/contract.rs implements both ports | Builder |
@@ -633,7 +653,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals step 1's tree; kernels/ and stops/ present, no profile/ | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | six concepts each interface.rs + service.rs; `grep -rn 'std::fs' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | 34 item directories; Integrator's `tm check` | Integrator |
-| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `[dependencies]`: table, tree, symbols, measure and the seven outside crates; sheet IMPORTS: table, tree, symbols, measure | Builder; Integrator `cargo tree` |
+| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `[dependencies]`: table, tree, symbols, measure and the listed outside crates; sheet IMPORTS: table, tree, symbols, measure | Builder; Integrator `cargo tree` |
 | E1 | no open row in tm-entries.md section 5.15 | V4, V18, V29, V34, V35, V62, V80 FIXED | Builder (read) |
 | E2 | `crate-operators` and its spec entry exist at the new path | tm-entries.md:116-117 | Builder (read) |
 | E3 | any rule hard-coding an old path has its new version | `operator-meaning-once` (line 69) and `item-fixtures` (line 62) re-pointed | Builder (read) |
@@ -645,10 +665,10 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55).
 | G1 | every benchmark reaching this crate still builds and measures the same | `kernels`, `graphs` restored (`cargo bench --no-run`); lint images unchanged | Builder; Integrator |
 | G2 | stderr keys and tracing events the gate reads still produced | `RunCounts` kept (execute prints the node counters); STEP-COSTS reads `operators.kernel.<word>` rows | Integrator |
 | H1 | "Owns" is one thing | sheet.md:16-23 "what an operator call means" | Builder (read) |
-| H2 | each perf lever changeable inside this crate alone | L12-L15, L17, L23 one-crate (levers.md); L7 parked (row 13) | Builder (read) |
+| H2 | each perf lever changeable inside this crate alone | L12-L15, L17, L23 one-crate (levers.md); L7 delivered (row 13) | Builder (read) |
 | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/operators` prints nothing | Builder |
-| I2 | moves.tsv covers every file; sources real | every one of the 876 rows done as step 2 | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port's adapters | step 5: 259 rows; `plan_inputs_contract`, `resources_contract` | Builder |
+| I2 | moves.tsv covers every file; sources real | every one of the 879 rows done as step 2 | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port's adapters | step 5: 265 rows; `plan_inputs_contract`, `resources_contract` | Builder |
 | I4 | every DONE WHEN command runs as written with its expected result | section 5: values and absolute paths, no `REV` or `OUTDIR` | Builder |
 | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` | Builder |
 | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
@@ -738,7 +758,7 @@ images (gate-nocopy.md). `IMG` is `/workspaces/idiomatic-target/operators-landin
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-operators --all-targets --all-features --offline` | exits 0 with no warning |
-| B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B2 | normalized item inventory agrees; B1, fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-operators --features fixtures --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
 | B4 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-operators --all-targets --features fixtures -- -D warnings` | passes |
 | B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |
@@ -747,7 +767,7 @@ images (gate-nocopy.md). `IMG` is `/workspaces/idiomatic-target/operators-landin
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
-cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && \
+cargo public-api -p idiomatic-sh-ryo-operators --features fixtures -sss > /tmp/ryo_operators.api && \
   python3 $C/checks/listing-diff.py ryo_operators /tmp/ryo_operators.api
 ```
 
@@ -755,7 +775,7 @@ cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && 
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row whose destination is in the crate passes against the real crates | `cargo test -p idiomatic-sh-ryo-operators --features fixtures` | passes: every row by name (259 rows: 54 carried, 166 restated, 38 new, 1 dropped; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile |
+| I1 | every tests.tsv row whose destination is in the crate passes against the real crates | see I1 below | reconcile cargo test -- --list with each destination and case table in tests.tsv; fail on a missing case before running every row by name (265 rows: 54 carried, 166 restated, 44 new, 1 dropped; the end-to-end row runs at the gate); none ignored; the 8 compile_fail doctests fail to compile |
 | I2 | allocations do not grow with the cell count N | `cargo test -p idiomatic-sh-ryo-operators --test allocation --features fixtures` | passes |
 | I3 | the bench builds against the listing | `cargo bench -p idiomatic-sh-ryo-operators --bench performance --no-run` | exits 0 |
 | I4 | the crate imports exactly what its sheet says | `cargo tree -p idiomatic-sh-ryo-operators --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints exactly measure, operators, symbols, table, tree |
@@ -772,6 +792,18 @@ cargo public-api -p idiomatic-sh-ryo-operators -sss > /tmp/ryo_operators.api && 
 | I15 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_operators-profile --crate ryo_operators` | prints nothing |
 
 ```bash
+# I1: count every ledger row and require every individually named new test before running the suite.
+cargo test -p idiomatic-sh-ryo-operators --features fixtures -- --list > /tmp/ryo-operators-tests || exit 1
+python3 - "$C/domain/operators/tests.tsv" /tmp/ryo-operators-tests <<'INVENTORY' || exit 1
+import collections, pathlib, sys
+rows = [line.split("\t") for line in pathlib.Path(sys.argv[1]).read_text().splitlines()[2:]]
+assert collections.Counter(row[4] for row in rows) == dict(carried=54, restated=166, new=44, dropped=1)
+listed = {line[:-6].split("::")[-1] for line in pathlib.Path(sys.argv[2]).read_text().splitlines()
+          if line.endswith(": test")}
+required = {name for _, _, name, _, kind, _ in rows if kind == "new" and name.isidentifier()}
+assert not required - listed, sorted(required - listed)
+INVENTORY
+cargo test -p idiomatic-sh-ryo-operators --features fixtures || exit 1
 # I5: no VEC_* switch, sw! macro, text slot walk, parameter text pass or text dispatch fallback anywhere.
 git grep -n -E \
   'VEC_OLD_|sw!\(|visit_slots|fn parameters\(|"operator \{other\} not in the step set"|unimplemented functions' -- crates/ryo
@@ -795,10 +827,18 @@ for i in tm vec vec_ts vec_rust; do
     | grep -cE 'Crossings|CountingStore|CountingAllocator|profile_tools|RecordingInstruments'
 done
 # I12: the bar table: build 139 and the new images in one quiet window, then the comparison.
-bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash $G/window-nine.sh gate-operators \
-  "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/operators-landing-images@$(git rev-parse HEAD)" \
-  cold && \
-  python3 $G/window-table.py gate-operators-new
+bash -e <<'WINDOW'
+E=/workspaces/ryo-poc-evidence/next
+G="$E/build/tm-int/scripts"
+source "$E/build/ports/gate-paths.sh"
+R=$REFERENCE_IMAGES@$REFERENCE_REVISION
+W="bash $E/build/ports/wait-timing-window.sh gate && flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock"
+W="$W taskset -c $PRICE_CPUS"
+NEW_IMAGES=/workspaces/idiomatic-target/operators-landing-images
+NEW_REVISION=$(git rev-parse HEAD)
+bash -c "$W python3 -IB $G/gate-window.py gate-operators b139=$R new=$NEW_IMAGES@$NEW_REVISION" || exit 1
+python3 -IB "$G/gate-compare.py" gate-operators # exit 1 fails; exit 2 requires a fresh window
+WINDOW
 ```
 
 ## 6. If the work order is wrong

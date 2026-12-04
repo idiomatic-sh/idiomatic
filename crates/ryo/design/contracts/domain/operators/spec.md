@@ -9,24 +9,22 @@
 
 ## 1. Purpose
 
-operators says what every query operator means: its name, its typed arguments, its output columns, what it needs of its
-inputs, and the kernel that computes it, together with the expressions and functions a `where` or `extend` holds. Its
-contract is two calls: `Prepare::prepare` turns a rule's logical program into a prepared plan once per worker and
-language, and `Run::run` makes one node of that plan for one file. It is its own crate so that one list of operators (34
-items) and one list of functions (14 items) replace the five text switches of build 139, and so that every kernel can be
-measured and swapped in one place. Saying what it owns takes "and" (the operators, the expression and function language
-of a `where`, and the worker's store buffers that `FileBuffers` holds); the three stay one crate because each is read
-only by the run of one node: a function is called only inside a kernel, and a buffer is filled only by `run` and its
-inputs. The build does not split them.
+Operators owns operator evaluation. FileBuffers holds evaluation-local scratch and delegates store operations;
+execute publishes answers and project assembles populations.
+Prepare each rule in the load dictionary. Prepare the merged graph once per call and language on the owner.
+After binding, seed each worker dictionary from the frozen call-level dictionary.
+Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns.
+Workers clone literal patterns at first use. Regex selects and context-dependent records bind at first ask across
+files.
 
 ## 2. Scope
 
 | In | Out |
 |---|---|
-| `Prepare`: build the `PreparedProgram` (node graph, shapes, summaries, demands, subject scopes); each node's bound record is made by the driver at its first ask (decision 18) | lowering a rule to a logical program: plan's |
+| Prepare the graph and reusable recipes; finish worker-dependent records at first ask. | lowering a rule to a logical program: plan's |
 | `Run<S>`: make a node for one file, pulling the producers it reads; the file-decided early stop | which rules run on a file (screen's) and the per-file loop (execute's) |
 | `OperatorCatalog`: operator names, written words, output shapes (reads that execute nothing) | parsing RyoQL: ryoql's (it reads words through `OperatorCatalog`) |
-| `Compare`: bind a function and a literal once per worker into a `BoundComparison` | path globs over files: outbound/corpus |
+| `Compare`: bind each function or pattern at the scope of its consumer | path globs over files: outbound/corpus |
 | the 34 operator items and 14 function items, crate-private | the store and its tables: outbound/store, through `ryo_table::Tables` |
 | the injected kernel set (`Kernels<S>`, `KernelPrepare`) and stops (`Stops<S>`) | a step ledger or any timing of its own: the measuring kit's points |
 | `PlanInputs<S>` and `Resources`, the handles execute and project implement | the relation catalog: no import of relations |
@@ -39,8 +37,8 @@ inputs. The build does not split them.
 | operator | one step kind of a plan (select, antijoin, closure, ...); `OperatorCall` holds it with typed arguments |
 | node | one step of a plan, numbered `PlanNodeId` |
 | logical program | `LogicalProgram`: the nodes plan writes, with inputs, emits and holds |
-| prepared program | `PreparedProgram`: the node graph, each node's call, shape, gate, summary and subject scope, and the demands, made by `prepare`; each node's bound record and the records build 139 makes at first ask are the driver's (decisions 12, 18) |
-| bound record | `PreparedStep`: one node's bound tests, compiled patterns, interned literals, filters and join keys, made by the driver at the node's first ask through `KernelPrepare::prepare` and kept in the worker's `FileBuffers` (decision 18) |
+| prepared program | PreparedProgram owns graph, calls, shapes, gates, summaries, scopes, demands and shared recipes. |
+| bound record | KernelPrepare resolves column ordinals, static literals and pattern recipes from the call, shapes and dictionary. The driver completes views, producer keys, pushed kind codes, live field tests, filters and join eligibility. |
 | kernel | the code that makes one operator's output table from its inputs |
 | file buffers | `FileBuffers<S>`: one worker's store, the bound records and first-ask records of one `PreparedProgram`, and the per-node tables for the file being run |
 | store | the worker's memory pool for tables, `S: ryo_table::Tables`, opened from an injected `StoreFactory` |
@@ -54,27 +52,23 @@ inputs. The build does not split them.
 | point | a named place where the crate enters and leaves the measuring adapter (`operators.<name>`) |
 | per step | a point entered once per node or kernel run per file; each has a landing gate |
 | build 139 | the frozen perf baseline, commit 2a207464c |
-| M7, M8, M17 | build 139 mechanisms kept (mechanisms.md): `run` evaluates as `Exec::eval`; `PreparedProgram` made per worker and language, at the worker's first file of that language; `FileBuffers::seed` |
+| M7, M8, M17 | Demand-driven evaluation, shared preparation and seeded results (upgrades.md sections 2 and 4). |
 
 ## 4. Context
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree, symbols, measure | regex =1.13.1, heck =0.5.0, hashbrown =0.17.1, rustc-hash =2.1.3, num-bigint =0.4.8, unicode-width =0.2.2, thiserror =2.0.20 | programs' `Bind` (`Prepare`; execute calls it through `Bind::bind` at the worker's first file of each language), execute (`Run`, `FileBuffers`, `PlanInputs`), project (`FileBuffers`, `PlanInputs`; it runs the cross-file program through `Run::run`), plan (`OperatorCatalog`, `Compare`, the call and expression types), ryoql (`OperatorCatalog`), screen (`PreparedProgram` reads), edges/sdk and edges/cli (factories) | node per file (`run`); worker and language (`prepare`); worker and node (a bound record) |
+| table, tree, symbols, measure | regex =1.13.1, heck =0.5.0, hashbrown =0.17.1, rustc-hash =2.1.3, num-bigint =0.4.8, unicode-width =0.2.2, thiserror =2.0.20 | programs Load and Bind; execute and project Run; ryoql and plan catalog; plan, kernels and screen Compare | per rule at load, per call and language at bind, per demanded step at run; screen caches grouped globs per linter |
 
 ## 5. Contract
 
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-/// The first call: turns a rule set's logical program into a prepared plan: the node graph, shapes, summaries,
-/// demands and subject scopes. It binds no test: each node's bound record is made at its first ask (decision 18).
-/// Lives in prepare/interface.rs; programs' bind holds it.
+/// Builds the logical graph, metadata and shareable recipes for an immutable prepared program.
 pub trait Prepare: Sync {
-    /// Prepares `program`, interning the summaries' test literals into `words` (the worker's dictionary, lent by
-    /// `Bind::bind` down to this call; neither keeps it). Returns the `PreparedProgram`, or `OperatorFault` when the
-    /// program cannot be prepared at all; a shape fault of one rule's node is listed in `PreparedProgram::refused`
-    /// instead. Called once per worker and language, at the worker's first file of that language (M8).
+    /// Programs lends its load dictionary per rule, or the call dictionary for the owner’s merged language plan.
+    /// The caller retains the resulting plan for the load or the call respectively. Record rule shape faults by rule.
     fn prepare(&self, program: &LogicalProgram<'_>, words: &mut impl Intern) -> Result<PreparedProgram, OperatorFault>;
 }
 
@@ -87,6 +81,9 @@ pub trait Run<S: Tables>: Sync {
     /// `OperatorFault` when a kernel cannot run. Called by execute once per emitted node per file and by project in
     /// the cross-file run; a kernel's own pulls go through its `KernelRun`, not through `run`.
     fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault>;
+    /// Exclude incomplete right-side file partitions before selecting the nearest as-of row.
+    fn as_of_excluding(&self, plan: &PreparedProgram, node: PlanNodeId, files: &[CellWord], buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources)
+        -> Result<(), OperatorFault>;
 }
 
 /// Reads about the operators that execute nothing: names, written words, output shapes. Lives in
@@ -108,22 +105,20 @@ pub trait OperatorCatalog {
 }
 
 /// Binds a function to its written literal once, so a pattern is compiled once and tested against every word.
-/// Lives in compare/interface.rs; plan's kind check and `KernelsService` hold it.
+/// Plan, kernels and screen use comparisons; screen injects Compare + Send + Sync into its preparation service.
 pub trait Compare {
     /// Binds `function` (one of the eight tests) to `literal`. Returns the bound comparison, or `OperatorFault`
     /// (`InvalidPattern` for a pattern that does not compile, `WrongTest` for a text maker). Called by plan once per
-    /// distinct comparison per load, and by a kernel item once per worker in a node's bound record at its first ask.
+    /// distinct comparison per load, or for shared recipes and worker-dependent tests at their binding scopes.
     fn bind(&self, function: Function, literal: TextBytes<'_>) -> Result<BoundComparison, OperatorFault>;
+    /// Compiles the disjunction for one gated match; screen caches each distinct list per linter.
+    fn bind_globs(&self, patterns: &[LiteralText]) -> Result<BoundComparison, OperatorFault>;
 }
 
 /// The prepare half of the 34 kernels, one item per operator; injected into `RunService` so one kernel can be swapped
 /// in the crate's tests. Lives in kernels/interface.rs.
 pub trait KernelPrepare: Clone + Send + Sync {
-    /// Makes one node's bound record from its call and its inputs' shapes (column positions, bound tests, compiled
-    /// patterns, interned literals), binding through the comparisons the kernel set was built with and interning
-    /// into `words` (the worker's dictionary, from `Resources::symbols`). Returns the node's `PreparedStep`, or
-    /// `OperatorFault`, which is the node's answer in the file that asked. Called by the driver at the node's first
-    /// ask, once per worker and node (decision 18); what the plan graph decides is made then too (below).
+    /// Resolves ordinals, static literals and a pattern recipe from these inputs. The driver completes live filters.
     fn prepare(&self, call: &OperatorCall, inputs: &[&Shape], words: &mut impl Intern)
         -> Result<PreparedStep, OperatorFault>;
 }
@@ -166,14 +161,13 @@ moved as it is. For one node it works in this order (`res_body`, `make_`, finish
 `RunCounts.nodes_made` counts the nodes made for the first time in the worker during the file; `step_runs` counts
 every counted run.
 
-**The cross-file phase (decision 19).** In `RunPhase::AfterLastFile` the driver makes no node a view, marks every node
-constant and keeps file-equality tests in a select (build 139's `closed_inputs`, session.rs:44-56, finish.rs:1316-1319,
-:1606-1607), with first-ask records of its own (a `FileBuffers` opened for the cross-file run). `request_ended` clears
-the constant memo per request, as build 139's `release_request` (batch.rs:857, closed_workers.rs:304); project calls it
-after each request of a job. After `run` answers `OperatorFault` for a rule's node in a file, execute calls
-`request_ended` and moves to the next rule, as build 139 drops the file's frame and releases the request
-(`frame = None; exec.release_request()`, check_session.rs:1579, :1596); the bound records, made marks and answer
-pages stay.
+Closed evaluation disables views, marks nodes constant and retains file-equality tests.
+Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request
+populations.
+Project calls request_ended() after each request. On rule fault call ended() then request_ended(); discard file
+memo, known and indexes; retain visit counters, records and answer pages.
+Execute restricts uncertainty by actual input/file evidence; private restricted frames cannot leak into the next
+request.
 
 The gate input is one input of the node (frame.rs:56-66), in the frame made at the first ask (decision 12); the
 screen's `Gate` (`PreparedProgram::gate`) is a different thing and `run` does not read it:
@@ -184,7 +178,7 @@ screen's `Gate` (`PreparedProgram::gate`) is a different thing and `run` does no
 | antijoin, intersection, difference, ordered-match, as-of | `left` |
 | cycles, closure, follow | `edges` |
 | base, select, rows, worklist | none |
-| group-count over a counted select | none (it reads the select's band rows) |
+| nondistinct group-count with active semi path and present counted first input | none (it reads the select's band rows) |
 | every other operator | `from` |
 
 A kernel pulls through its `KernelRun`, whose calls are crate-private (`pub(crate)`) and are build 139's `Exec` calls.
@@ -202,21 +196,23 @@ antijoin_kernel.rs:47-55, :127-133), all crate-private on the same driver:
 | `known_empty` | `known_empty` known.rs:66-97 | whether a producer is known empty, without making it | `operators.stop` | nothing | the injected `Stops<S>` |
 | `fill` | `load_fact` :2438-2467 | a relation filled the first time it is read | `operators.fill` | nothing | `PlanInputs::fill` |
 
-**Records made at first ask (decisions 12 and 18).** Each node's bound record (`PreparedStep`: bound tests, compiled
-patterns, interned literals, filters, join keys) is made by the driver at the node's FIRST ASK, once per worker,
-through `KernelPrepare::prepare` with the shapes `PreparedProgram::shape` gives and the dictionary
-`Resources::symbols` lends, and kept in the worker's `FileBuffers` across files, as build 139's `Exec::sel`,
-`ksel_prep` and the union and antijoin `prep` keep it (finish.rs:1279-1310, :1586-1627; select_kernel.rs:341-436;
-antijoin_kernel.rs:40-66). A node no file of the worker reaches is never bound. What the plan graph decides is made
-at the same moment, as build 139 makes it, and kept where build 139 keeps it for the visit (`Exec`,
-finish.rs:1220-1250; `Plan`'s `OnceLock`s, :491-505): the frame and consumers, each node's view form (`views`), the
-graph-dependent part of the select, union and antijoin preps (the union leaves, the antijoin view key), the keyed form
-(`keyed_forms`), the constant marks, the need records (`needs`, `flat`), the kind word-to-codes set (`kind_codes`,
-finish.rs:3507-3515, from `PlanInputs::kind_words`) and the shared empty answers (`empties`). The emitted set is made
-when the buffers first see the program (build 139's `Exec::new`, finish.rs:1300). A fault in making a record (a
-pattern that does not compile among them) is the node's answer in each file that reaches the node, as in build 139.
-`replace`, `source-matches` and `capture` compile their pattern inside the kernel, after `from` is made
-(finish.rs:2286-2289, :2304-2320, :3316-3319).
+Prepare each rule in the load dictionary. Prepare the merged graph once per call and language on the owner.
+After binding, seed each worker dictionary from the frozen call-level dictionary.
+Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns.
+KernelPrepare resolves column ordinals, static literals and pattern recipes from the call, shapes and dictionary.
+The driver completes views, producer keys, pushed kind codes, live field tests, filters and join eligibility.
+Workers clone literal patterns at first use. Regex selects and context-dependent records bind at first ask across
+files.
+Discard failed speculative recipes. Admission schema faults retain step and sources even with zero files.
+At admission append `in step {node} over {srcs:?}` to the pattern reason before returning the fault.
+At worker-only first ask report the node fault where reached. Preserve admission step/source context
+separately.
+Resolve slot columns and enumerate all UTF-8 splits in order, matching intervening text literally and respecting
+separators.
+Require keyed_ok: one consumer, unprotected, nonconstant, nonview, unmemoized; a select needs a mapped output, one
+or two distinct nonclosure sources, kernel coverage and no counted flag.
+For populations consult can_probe; also apply keyed_size as in keyed.rs. Otherwise make the right whole.
+A constant-key lookup still tests secondary conditions on later rows.
 
 **Who can write a kernel (decision 13).** `PreparedStep` and `KernelRun` have no public constructor, reader or
 writer, and a kernel's pulls are crate-private, so only this crate's items are kernels. `KernelsService::with` swaps
@@ -234,13 +230,15 @@ pub trait PlanInputs<S: Tables> {
     /// Fills `relation` for this file with what `demand` says is needed (the relation's entry of
     /// `PreparedProgram::demands`), writing through `buffers` (never the store itself). Called once per relation per
     /// file, the first time a kernel, a view or a stop leaf reads it (the tip's `load_fact`).
-    fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>);
+    fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>, words: &mut Dictionary) -> Result<(), OperatorFault>;
     /// The handle of a relation `fill` already filled in this file. Called once per input per kernel run.
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table>;
     /// The rows carried at a frontier place (what crosses between files).
     fn frontier(&self, place: FrontierPlace) -> HeldRows<S::Table>;
     /// A host relation's rows for this request.
     fn hosted(&self, number: HostedNumber) -> HeldRows<S::Table>;
+    /// Reads the supplied table at its resolved binding address.
+    fn supplied(&self, address: InputNumber) -> HeldRows<S::Table>;
     /// An observed rule's rows bound to an observation place.
     fn observation(&self, place: BoundObservationPlace) -> HeldRows<S::Table>;
     /// The file's tree.
@@ -250,9 +248,12 @@ pub trait PlanInputs<S: Tables> {
     /// The bound language's kind words, indexed by the tree's kind code (build 139's `run.kind_sym`); `&[]` in the
     /// cross-file run.
     fn kind_words(&self) -> &[CellWord];
-    /// The bound language's field words, indexed by the tree's field code (build 139's `run.field_sym`); `&[]` in the
-    /// cross-file run.
-    fn field_words(&self) -> &[CellWord];
+    /// Fixed words permit a cached bitmap; File words change between visits.
+    fn field_words(&self) -> FieldWords<'_>;
+    /// Resolves the provider override and effective extent at the current file.
+    fn native_extent(&self, relation: RelationInput) -> NativeExtent;
+    /// Classifies text-bearing kinds; a missing entry omits text.
+    fn text_kinds(&self) -> &[TextCarriage];
 }
 
 /// What a kernel borrows besides rows: the file's bytes, the worker's dictionary, paths and rendering.
@@ -260,26 +261,60 @@ pub trait PlanInputs<S: Tables> {
 pub trait Resources {
     /// The text of a path word, for path tests.
     fn path(&self, word: CellWord) -> TextBytes<'_>;
-    /// Renders the requested nodes through the language, or `OperatorFault` when it refuses; the render-syntax
-    /// kernel asks one request per row, as build 139 does (decision 15). An `Unsupported(RenderReason)` outcome is
-    /// the node's `OperatorFault::UnsupportedRender { context, reason }`, printed as build 139's
-    /// "unresolved render in {context}: {reason}" (packet.rs:484).
-    fn render(&mut self, requests: RenderRequests<'_>) -> Result<RenderOutcomes, OperatorFault>;
+    /// Checks file membership so capture distinguishes a missing file from a present empty path.
+    fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault>;
+    /// Identifies the reserved absent symbol, independent of its spelling.
+    fn absent_word(&self) -> TextId;
+    /// Lends the adapter for the duration of one render step.
+    type Render<'a>: RenderRows where Self: 'a;
+    /// Acquires the adapter before the kernel enters its row loop.
+    fn renderer(&mut self) -> Self::Render<'_>;
     /// The open file's bytes.
     fn source(&self) -> OpenFileBytes<'_>;
     /// The worker's dictionary, lent per kernel run, for words a kernel makes and for a node's bound record at its
     /// first ask.
     fn symbols(&mut self) -> &mut Dictionary;
 }
+
+/// Renders successive rows using the provider and dictionaries held for the step.
+pub trait RenderRows {
+    /// Answers a single node in the borrowed context, preserving the provider's refusal.
+    fn render(&mut self, request: RenderRequest<'_>) -> Result<RenderOutcome, OperatorFault>;
+}
 ```
+
+Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on
+text_kinds (missing means Omitted). TokenLinks uses provider enumeration in link order through facts/fill.
+Fixed field words compile to a code bitmap; File retains wanted words and consults each file’s current code table.
+Borrow the sole run dictionary from resources.symbols() for first fill. Propagate the original FillMessage on
+demand; a failed stop leaf continues without proving emptiness (emptyprop.rs:237–247).
+Plan supplies emit(rule,node,column) and subject(frontier,crossing.subject); merge backwards, using AllRows for
+conflicting or non-File subjects.
+Screen borrows SharedItems::items, SharedExpression::expression and SharedRows::arguments for projection, tested
+choices and empty literal rows.
+Acquire Resources::renderer once before the loop. Call RenderRows::render in row order.
+Borrow context; preserve earlier assignments
+and stop on first error. RenderRefused preserves the full provider message, unknown context and missing renderer.
+Unsupported preserves the numeric reason; NotApplicable skips just its row.
+
+Capture skips NULL, the reserved absent identity and invalid UTF-8. A present empty subject still enters the walk.
+Hold the owned CapturePath from capture_path and borrow its bytes across slot interning.
+Check file membership separately from the total path lookup. An invalid file faults with `unbound capture file`;
+overflow or a missing symbol faults with `unbound capture text`. Hold the checked symbol through Dictionary::share(),
+read the snapshot and intern slots into the live dictionary. Price detachment in G1 and heap.
+
+Reader overrides select Filled first. TokenLinks needs the provider’s token order. Own stops at own_end; Whole reads
+all elements. Only Carries uses decoded text or the source spelling; Omitted returns the interned empty word.
+Location ordinals address id, file, span, start-line, end-line, start-byte, end-byte, start-column, end-column.
+Token ordinals address source, target, link-kind, file, span. Preserve segment-aware reads and attached children.
+Only a requested valid location or attachment probe constructs its index. A later probe reuses it.
 
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-impl<I: Instruments> PrepareService<I> {
-    /// Builds the prepare with `instruments`, the measuring kit (`InstrumentsOff` in default builds); it binds
-    /// nothing, so it holds no kernel set and no comparisons (decision 20). Called once by the edge.
-    pub fn new(instruments: I) -> Self;
+impl<K: KernelPrepare, I: Instruments> PrepareService<K, I> {
+    /// Shares the configured kernel set with run, including operator swaps; measures owner preparation.
+    pub fn new(kernels: K, instruments: I) -> Self;
 }
 impl<K: KernelPrepare, T: Send + Sync, I: Instruments> RunService<K, T, I> {
     /// Builds the run from `kernels` (`Kernels<S>` for the run and `KernelPrepare` for each node's bound record at its
@@ -323,16 +358,16 @@ impl<'p> LogicalProgram<'p> {
     /// relation) before a node reads it; without it `prepare` cannot compute shapes.
     pub fn input(&mut self, input: PlanInput<'p>, shape: Shape);
     /// Marks `node` as the emit of `rule`.
-    pub fn emit(&mut self, rule: RuleOrdinal, node: PlanNodeId);
+    pub fn emit(&mut self, rule: RuleOrdinal, node: PlanNodeId, column: ColumnNumber);
+    /// Installs the frontier restriction before preparation merges emitted subjects.
+    pub fn subject(&mut self, node: PlanNodeId, scope: SubjectScope);
     /// Keeps `node` made across the file (a node another phase reads).
     pub fn hold(&mut self, node: PlanNodeId);
     /// The nodes, in order.
     pub fn nodes(&self) -> &[LogicalNode<'p>];
 }
 
-/// The plan `prepare` makes (node graph, shapes, summaries, demands, subject scopes), then read by screen, execute and
-/// programs; `Send + Sync`. Each node's bound record and the records build 139 makes at a node's first ask live in the
-/// worker's buffers (decisions 12, 18).
+/// The immutable graph, metadata and shareable recipes read by screen, execute and programs.
 pub struct PreparedProgram;
 impl PreparedProgram {
     /// A node's typed call, so the screen derives its tests from the plan's steps.
@@ -371,6 +406,14 @@ impl<S: Tables> FileBuffers<S> {
     pub fn open(stores: &impl StoreFactory<Store = S>, share: WorkerShare) -> Self;
     /// A node's rows: `Materialized`, `Empty` or `Absent`; the reader is made once per call and held for a loop.
     pub fn rows(&self, node: PlanNodeId) -> NodeRows<'_, S>;
+    /// Clones the handle alone so publication or packing can borrow the buffers mutably.
+    pub fn table(&self, node: PlanNodeId) -> NodeTable<S::Table>;
+    /// Protects carried inner nodes before their dependent union or keyed forms are reused.
+    pub fn protect(&mut self, carried: &[PlanNodeId]);
+    /// Delegates cache eligibility to the store that owns the population.
+    pub fn cells(&self, table: &S::Table) -> Count;
+    /// Delegates comparison of home file, schema, ordered pieces and row values.
+    pub fn same_rows(&self, left: &S::Table, right: &S::Table) -> PopulationEquality;
     /// The open file's run and made counts, read by execute before `ended()`.
     pub fn counts(&self) -> RunCounts;
     /// Seeds a node's result from a reuse memo, so the node is not made again (M17).
@@ -452,6 +495,16 @@ pub enum PlanExpression {
     // And, Or, Not and the rest, as listed in api.txt.
 }
 
+/// The owned output lets publication use the same mutable buffers immediately after run.
+pub enum NodeTable<T> {
+    /// No evaluation reached this node.
+    Absent,
+    /// The node completed without materializing a table.
+    Empty,
+    /// A cheap handle to the original output; the store retains its backing.
+    Materialized(T),
+}
+
 /// A node's rows as the buffers hold them.
 pub enum NodeRows<'b, S: Tables + 'b> {
     /// The node made a table; this is the store's reader of it.
@@ -470,7 +523,7 @@ pub enum SubjectScope {
     AdmittedBy(ColumnNumber),
 }
 
-/// Why an operator call cannot be prepared or run; 22 cases, none naming another crate's fault.
+/// Why an operator call cannot be prepared or run; 25 cases, none naming another crate's fault.
 pub enum OperatorFault {
     /// A parameter or literal the call needs was not bound.
     Unbound,
@@ -489,8 +542,8 @@ pub enum OperatorFault {
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-OPERATORS-1 | Each node's bound record (bound tests, compiled patterns, interned literals, filters, join keys) MUST be made by the driver at the node's FIRST ASK, once per worker, and kept in the worker's `FileBuffers` across files, as build 139's `Exec::sel`/`ksel_prep`/`prep` keep it; `Prepare::prepare` MUST make only the node graph, shapes, summaries, demands and subject scopes, once per worker and language, at the worker's first file of that language; a bad pattern MUST fault in the files that reach the node, as today; the prepared plan MUST NOT change while files run. | tests `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `prepared_program_is_send_sync` |
-| REQ-OPERATORS-2 | `run` MUST make only what is read, as build 139's `Exec::eval`: a kernel pulls each producer it reads when it reads it, a producer no kernel reads stays `Absent`, the keyed antijoin probes its right side by the left's distinct keys without making it whole, and a node `Stops` empties MUST answer before any producer is made and make no table; in the cross-file phase it MUST make no node a view and mark every node constant (build 139's `closed_inputs`), `FileBuffers::request_ended` MUST clear the constant memo, and the tree's kind and field codes MUST be read as words through `PlanInputs::kind_words`/`field_words`. | tests `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `one_path`, `proceeding_stops_keep_findings`, `cross_file_phase_makes_no_view_and_marks_constants`, `request_ended_clears_the_constant_memo`, `kind_and_field_words_come_from_plan_inputs` |
+| REQ-OPERATORS-1 | Preparation MUST share the section 4 records once per call and language. Remaining records MUST bind once per worker at first ask and persist across files. | tests `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `prepared_program_is_send_sync` |
+| REQ-OPERATORS-2 | `run` MUST make only what is read, as build 139's `Exec::eval`: a kernel pulls each producer it reads when it reads it, a producer no kernel reads stays `Absent`, an eligible keyed antijoin probes its right side by the left's distinct keys without making it whole, and a node `Stops` empties MUST answer before any producer is made and make no table; in the cross-file phase it MUST make no node a view and mark every node constant (build 139's `closed_inputs`), `FileBuffers::request_ended` MUST clear the constant memo, and the tree's kind and field codes MUST be read as words through `PlanInputs::kind_words`/`field_words`. | tests `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `one_path`, `proceeding_stops_keep_findings`, `cross_file_phase_makes_no_view_and_marks_constants`, `request_ended_clears_the_constant_memo`, `kind_and_field_words_come_from_plan_inputs` |
 | REQ-OPERATORS-3 | Each relation MUST be filled at most once per file, the first time a kernel, a view or a stop leaf reads it, with the plan's demand for it, written into the worker's store through the buffers. | tests `fill_once_per_relation_per_file`, `stops_no_rows_leaf`, `stops_leaf_order` |
 | REQ-OPERATORS-4 | Each operator MUST have one definition (name, arguments, columns, screening summary, code) in one item directory (`operator_catalog/collections/operators/<name>/`); no operator MUST ever be chosen by matching text. | tests `every_name_round_trips`, `shape_from_inputs_only`, `text_maker_refused_as_a_test`; Tastemaker `operator-meaning-once` |
 | REQ-OPERATORS-5 | Tables MUST be made in the store `FileBuffers::open` makes, on the worker's thread, from the injected factory; the store ends with the buffers; nothing MUST be read or kept outside the call. | tests `file_buffers_keep_their_tables_on_the_worker`, `allocations_independent_of_cell_count` |
@@ -498,20 +551,19 @@ pub enum OperatorFault {
 ## 7. Behaviour
 
 ```gherkin
-Feature: prepare a program once per worker and language; bind a node at its first ask
+Feature: owner preparation and worker binding
+  Scenario: two workers use a shared literal pattern
+    Given one merged language plan with a valid literal pattern
+    When two workers reach its regex select
+    Then each clones the compiled pattern and completes the select once across its files
 
-  Scenario: literals and patterns are bound once per worker, at the node's first ask
-    Given a logical program with a glob test on one column, prepared with the worker's dictionary
-    When run asks the node in the worker's first file that reaches it
-    Then the glob is compiled once into the node's bound record in the worker's buffers
-    And running the node on many more files compiles nothing again
-
-  Scenario: a bad pattern faults in the files that reach the node
-    Given a select whose regex does not compile
-    When prepare is called
-    Then it answers the prepared program
-    And run answers OperatorFault::InvalidPattern for that node in each file that reaches it
-    And a file whose run never asks the node answers as build 139
+  Scenario: distinguish admission and first-ask faults
+    Given a malformed literal select regex needed by admission schema
+    When no file is admitted
+    Then the rule is refused with its step and sources
+    Given a failed speculative recipe outside that schema path
+    When a worker first asks for its node
+    Then that rule faults in the reaching file
 
   Scenario: a text maker is refused as a test
     Given Compare::bind asked to bind the text maker pascal as a test
@@ -544,7 +596,7 @@ Feature: run a node for one file
     And a producer the kernel does not read stays NodeRows::Absent
 
   Scenario: the keyed antijoin probes its right side
-    Given an antijoin whose right side is a select with one consumer
+    Given an antijoin whose right side is an eligible select with one consumer and a mapped key
     When run is asked for the antijoin
     Then the right side is read by the left's distinct keys and is not made whole
     And the rows equal those of the run with the right side made whole
@@ -557,7 +609,7 @@ Feature: run a node for one file
 
   Scenario: after a fault the next rule runs
     Given a rule whose node faults in a file
-    When execute calls request_ended and asks the next rule's node
+    When execute calls ended then request_ended and asks the next rule's node
     Then the next rule's rows equal build 139's and the faulted node's bound record is kept
 
   Scenario: a relation is filled once
@@ -615,28 +667,31 @@ Feature: measuring points
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | perf row 16: scalar test pushed into the scan | select item | `SelectArguments` keeps a condition per source; bound at the node's first ask |
-| row 21: literal glob compiled once per worker, answer reused per interned subject (57.226 to 36.237) | compare/bound_comparison in the node's bound record; the answer pages in `FileBuffers`, kept by `ended()` | `KernelPrepare::prepare(.., &mut impl Intern)` at first ask, `TextId` |
+| row 21: literal glob compiled once on the owner, answer reused per interned subject (57.226 to 36.237) | compare/bound_comparison in the node's bound record; the answer pages in `FileBuffers`, kept by `ended()` | Owner compiles the literal pattern; a worker clones it at first use and caches answers per TextId. |
 | row 22: columns and indexes set up once per file version; symbol tests bound once | `FileBuffers` per-file indexes, reset by `ended()` | `PlanInputs::facts -> FactRows<S::Table>`, `tree()` |
-| row 30: equijoin bound once per worker, at the node's first ask; joins read base views | select item | `KernelPrepare::prepare` at first ask; `PlanInputs` readers in place |
-| row 32: filters compiled once per worker, at the node's first ask; row-id lists borrow the provider's index | select item | `KernelPrepare::prepare` at first ask; the table's `TableRead::rows_of` (a borrow) |
+| row 30: equijoin bound once per worker, at the node's first ask; joins read base views | select item | driver completion at first ask; `PlanInputs` readers in place |
+| row 32: filters compiled once per worker, at the node's first ask; row-id lists borrow the provider's index | select item | driver completion at first ask; the table's `TableRead::rows_of` (a borrow) |
 | row 36: every step made whole once per file, except a step its one consumer reads by key (keyed.rs:3-10) | `run/service.rs` and `KernelRun`, `FileBuffers` until `ended()` | `Run::run`; `fill` once per relation per file |
 | row 41: known-empty before the step bracket; flat per-node data | the frame and need records, made at first ask and kept in `FileBuffers`; `StopsService` | the frame's gate input, `empty_when`, `Stops<S>` |
 | row 42: union and antijoin kernels; no system call per step | union, antijoin items; scratch in `FileBuffers` | `KernelPrepare::prepare`, `Kernels::kernel` |
-| row 43: two select kernels | select item | `PreparedStep` per node, made at its first ask |
+| row 43: two select kernels | select item | owner recipe where shareable; complete the live record at first ask |
 | row 23: subject scope | `PreparedProgram::subject_scope` | `subject_scope`, `AdmittedSubjects` |
 | row 3 (shared with languages and language): general relation forms in place of language-only ones | the fill's demand | `Demand`, `PlanInputs::fill` |
 | row 35 (shared with screen and plan): step summaries decide pairs | `PreparedProgram::call`, `summary`; `OperatorCatalog::inputs` | `call`, `inputs`, `StepSummary` |
 | rows 12, 20, 25, 37, 38 (shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `FileBuffers::seed`, `LogicalProgram`, `NodeRows::Empty` |
-| row 13 (parked, a later perf iteration): frozen prepared set shared by every worker | `PreparedProgram: Send + Sync` | `PreparedProgram` |
+| row 13: frozen prepared set shared by every worker | `PreparedProgram: Send + Sync` | `PreparedProgram` |
+| Upgrade 2: one lowering and merged graph | prepare once per rule at load and per call/language | Python startup and one-worker CPU; fastapi 544,088,380 Ir, zero-file expansion 272,001 calls |
+| Upgrade 4: share prepared records | matcher-free recipes, static tests and literal patterns | fastapi six shards 412 bindings, six vs one within G1; ten-worker prep 0.351 CPU-s; eight benches wall, CPU and heap |
+| Upgrade 6: retain ColumnIndex::from_keys | reuse worker postings; direct reads build nothing | fastapi one-worker CPU; count calls and price against 548,984,111 Ir / 109,162 calls, target about 391 M Ir |
 | row 47 (room only): release after last reader | released at `ended()` as build 139 does | `FileBuffers::ended` |
 
 | Mechanism it must not change | Why |
 |---|---|
 | M7: `run` evaluates as `Exec::eval`: producers pulled inside a kernel when read, keyed probes, `make_`'s order of stop and gate | build 139's evaluation order and its measured cost (sheet 7a) |
-| M8: `PreparedProgram` made per worker and language, at the worker's first file of that language; each node's bound record at its first ask (owner D1) | as build 139 binds per visit of a reader that has files and makes a node's records at its first ask; one shared plan is a later perf iteration |
+| M8: shared graph and recipes on the owner; remaining records at worker first ask | upgrades.md sections 2 and 4, decision 18 |
 | M17: `FileBuffers::seed` | constant nodes kept for the file |
-| M6 is removed: no `column_into` | the keyed antijoin reads its probe keys through the store's `Copy` cursor and dedups through `distinct`; no cell is copied out |
-| M25 (KEEP): variant C readers, cursors, prepared shapes and `distinct` on the hot path | measured -0.068% fastapi, -0.294% dagster instructions, findings equal |
+| M6 is removed: no `column_into` | Tables::each_key traverses sorted distinct left key values; the caller retains its key scratch across probes. |
+| M25 (KEEP): variant C readers, cursors, prepared shapes and `distinct` on the hot path | S1 is pending. Pair equivalent G1 arms before claiming a measured result. |
 | M39 (RELOCATE): each operator's screening meaning | operators' `Gate` and `StepSummary` carry the operator's part; the screen keeps its witness algebra |
 
 | Gate cell it answers for | Build 139 | Pass rule |
@@ -652,20 +707,17 @@ Feature: measuring points
 | findings | the twelve workloads; the reference linters' parity: cases 12,770 of 13,167, 2,644 of 2,687, 1,015 of 1,015 | unchanged |
 | test-only symbols in the release images | 0 | 0 `Crossings`, `CountingStore`, `CountingAllocator`, `profile_tools`, `RecordingInstruments` symbols |
 
-Expected improvements: variant C's table reads (-0.068% fastapi, -0.294% dagster instructions, inside the window's
-noise, so shown in G1 only); no column copies at the antijoin's keyed read (119,471 `owned_column_into` calls and
-2,007,200 copied cells on dagster go). The frozen prepared set (row 13) is not delivered by this build (M8): the
-ten-worker targets 0.276 / 0.842 / 1.090 / 1.668 s (fastapi / Django / pandas / dagster) are owed to the later perf
-iteration.
+S1 prices cursor-based antijoin with repeated left keys and differing non-key columns in paired G1 arms.
+The shared prepared set contributes to the ten-worker targets in upgrades.md section 4.
 
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `PrepareService::new` | `I: Instruments` (it binds nothing: decision 20) | edges (`Linter::new`, `query::run`, the command line's `resources::run`); programs' `Bind` holds `Prepare` (execute calls it through `Bind`) |
+| `PrepareService::new` | K: KernelPrepare, I: Instruments | edges hand the configured set to prepare and run; Load and Bind hold Prepare |
 | `RunService::new` | `K` (`Kernels<S>` for the run, `KernelPrepare` for each first-ask bound record), `T` (`Stops<S>`), `I: Instruments` | the edges; execute holds `Run<S>`; project runs the cross-file program through `Run::run` |
 | `OperatorCatalogService::new` | `I: Instruments` | the edges; ryoql and plan hold `OperatorCatalog` |
-| `CompareService::new` | `I: Instruments` | the edges; plan holds `Compare`; handed to `KernelsService::new` |
+| `CompareService::new` | `I: Instruments` | edges hand comparisons to plan, kernels and screen; screen caches bind_globs by list per linter |
 | `KernelsService::new` | `C: Compare + Clone + Send + Sync` (the comparisons), `I: Instruments` | the edges; handed to `RunService::new` |
 | `KernelsService::with`, `Swapped::with` | the operator and the kernel set that answers it, a set this crate makes | the crate's tests (decision 13) |
 | `StopsService::new` | `I: Instruments` | the edges; handed to `RunService::new` |
@@ -694,7 +746,7 @@ The only cargo feature is the test-only `fixtures` (listed in `test-only-feature
 | Measuring point | Where | Rows in / out |
 |---|---|---|
 | `operators.prepare` (`Prepare`) | around one `prepare` call | yes: logical nodes in, prepared nodes out |
-| `operators.prepare.<word>` (`PrepareStep`) | the run driver (`RunService`), around `KernelPrepare::prepare` at a node's first ask | no |
+| `operators.prepare.<word>` (`PrepareStep`) | around recipe preparation on the owner or at worker first ask | no |
 | `operators.compare.bind.<function>` (`Bind`) | `CompareService::bind` | no |
 | `operators.catalog.shape` (`Shape`) | `OperatorCatalogService::shape` | no |
 | `operators.run` (`Run`), per step | around a node asked of `run`, and around each node a kernel makes, answers or probes through `KernelRun` (build 139's ledger entered `res`, `eval`, `probe`) | yes: the node's rows out (a probe's rows) |
@@ -721,7 +773,7 @@ process, by crate.
 | 2 | are the two calls the whole contract | yes: shape, gate and screening are reads of `PreparedProgram`, with `OperatorCatalog` and one compare call beside them | Accepted | the other reads execute nothing |
 | 3 | two "plans" (main's `PlanUseCase::plan` beside the `plan` crate) | renamed `Prepare::prepare` and `PreparedProgram` on every listing | Made | one name per concept |
 | 4 | the `derived` crate (ordering and views for three operators) | folded into closure, cycles, ordered_dfs and ordered_match, its three promises carried as tests; the fault gets two typed cases | Accepted | it served only those operators; the fault names no other crate |
-| 5 | operators importing `relations` | no import: the tree's `NodeColumn` is in domain/tree, so a tree input names its columns with no catalog import | Made | operators sits below relations |
+| 5 | operators importing `relations` | Plan resolves physical column ordinals into TreeInput with its native form and fallback relation. | Made | operators sits below relations |
 | 6 | main's `PlanInputs::roots` and `Candidates` | replaced by the tree input (`PlanInput::Tree` read through `TreeRead`) | Made | one way to read the tree |
 | 7 | where `RewritesItem` (main's plan-time rewrites) lives | `prepare/collections/rewrites/`, the concept that runs them, when they are built (not in this build: decision 17) | Accepted | the domain design places a collection with the concept that runs it |
 | 8 | a step's inputs and its output share one store | the inputs hand over handles and the run makes its readers; `fill` takes the buffers that hold the store | Accepted | nothing aliases the store |
@@ -731,14 +783,15 @@ process, by crate.
 | 12 | when the graph-dependent records are made (frame, consumers, view, keyed and union forms, antijoin view key, need records, empty answers) | at the node's first ask, by the driver, kept in the worker's `FileBuffers` across files, as build 139's `Exec` and `Plan` keep them (finish.rs:491-505, :1220-1250); the emitted set when the buffers first see the program (finish.rs:1300); a fault is met in the file that reaches the node | Made | build 139's first-ask preparation moved as it is (mechanisms.md M8, REVERT); `RunService` is shared (`Run<S>: Sync`, `run(&self, ..)`), so the worker's state is its buffers |
 | 13 | who can write a kernel, and who answers a keyed read | only this crate's items: `PreparedStep` and `KernelRun` stay opaque, `with` swaps in the crate's tests; a keyed read runs the standard item, as build 139's `keyed` calls the select, antijoin and union forms directly; a step another operator prepared answers `WrongOperation` | Made | the kernels' pulls are crate-private; no public surface for them in this build |
 | 14 | the meaning of the 14 functions | build 139's arms of `call` (finish.rs:4180-4278; `numeric_gte` and `float_text_gte` compare as f64); main's family items give the shape, and a main case row on which build 139 answers otherwise is restated to build 139's answer | Made | answers equal build 139's on every workload by construction; main's exact integer ordering is a later change |
-| 15 | how the render-syntax kernel calls `Resources::render` | once per row with one request, as build 139 calls `Provider::render` (finish.rs:2359); the call keeps main's list shape | Made | a batch per set is a mechanism build 139 does not have |
-| 16 | how plan reads a call's input steps (S7) | `OperatorCatalog::inputs(&OperatorCall) -> StepInputs`, build 139's `finish_plans::inputs` moved: written order, a step read twice named twice | Made | one definition, read by plan and by prepare; build 139 has no renumbering of a call's steps here |
+| 15 | how the render-syntax kernel uses `Resources::renderer` and `RenderRows::render` | Acquire Resources::renderer once before the loop. Call RenderRows::render in row order. Borrow context; preserve earlier assignments and stop on first error. | Made | a batch per set is a mechanism build 139 does not have |
+| 16 | how plan reads a call's input steps (S7) | SetArguments and WorklistArguments retain written_inputs: first position, last value for duplicates; graph slots are sorted separately. | Made | one definition, read by plan and by prepare; build 139 has no renumbering of a call's steps here |
 | 17 | main's four plan-time rewrites (existence_probe, keyed_select, ordered_existence, tree_probe) | not built in this build; their files stay on main | Made | build 139 rewrites nothing at prepare (its equivalents are plan's existence marks and the run-time keyed read); main's rewrites read the left-behind `Lowering` |
-| 18 | when each node's bound record (bound tests, compiled patterns, interned literals, filters, join keys) is made | by the driver at the node's FIRST ASK, once per worker, and kept in the worker's `FileBuffers` across files, as build 139's `Exec::sel`/`ksel_prep`/`prep` keep it (finish.rs:1279-1310, :1586-1627); `Prepare::prepare` makes only the node graph, shapes, summaries, demands and subject scopes, once per worker and language at the worker's first file of that language (M8; execute decision 2); a bad pattern faults in the files that reach the node, as today | Made | the code's way (owner D1: "1. im not folowing"; an unagreed mechanism goes back to the code) |
-| 19 | the cross-file phase and the end of a request | in `RunPhase::AfterLastFile` the driver makes no node a view, marks every node constant and keeps a select's file-equality tests, with first-ask records in a `FileBuffers` opened for the cross-file run; `FileBuffers::request_ended` clears the constant memo per request and after a rule's fault in a file | Made | a reading of the code: build 139's `closed_inputs` (session.rs:44-56, finish.rs:1316-1319, :1606-1607) and `release_request` (batch.rs:857, closed_workers.rs:304, check_session.rs:1579, :1596) |
-| 20 | who holds the comparisons once binding is at first ask | `KernelsService::new(C, I)` holds `C` and each item's prepare binds through it; `KernelPrepare::prepare` takes no comparison; `PrepareService::new(I)` holds no kernel set and no comparisons; `RunService::new(K, T, I)` is unchanged | Made | structure: the driver that binds at first ask (decision 18) reaches the comparisons through the kernel set it holds, handed in through `new` |
-| 21 | how the driver turns the tree's kind and field codes into words | `PlanInputs::kind_words` and `field_words`, each indexed by the tree's code; the reverse word-to-codes set made by the driver at first ask; File's native reads (finish.rs:805-1058, 1069-1117) move into `run/file_buffers/value.rs` over `PlanInputs::tree()` | Made | a reading of the code: build 139's `run.kind_sym`/`run.field_sym` and `kind_codes` (check_session.rs:891, finish.rs:924, :3507-3515) |
-| 22 | the type of a render refusal's reason | `RenderOutcome::Unsupported(RenderReason)` and `OperatorFault::UnsupportedRender { context: RenderContext, reason: RenderReason }`, printed `unresolved render in {context}: {reason}`; `RenderReason(pub u8)` is this crate's type, which the language fills from relations' `UnknownReason(u8)` | Made | structure: build 139's text and code kept (packet.rs:484; language semantics/types.rs:88; ledger L81); operators imports no relations (decision 5), so the ledger's `ryo_relations::UnknownReason` cannot be named here |
+| 18 | when each node's bound record (bound tests, compiled patterns, interned literals, filters, join keys) is made | Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns. Workers clone literal patterns at first use. Regex selects and context-dependent records bind at first ask across files. Discard failed speculative recipes. Admission schema faults retain step and sources even with zero files. | Made | D1, the code’s way for worker records; owner D7 for shared records, “we want the best of all” |
+| 19 | the cross-file phase and the end of a request | Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request populations. On rule fault call ended() then request_ended(); discard file memo, known and indexes; retain visit counters, records and answer pages. | Made | a reading of the code: build 139's `closed_inputs` (session.rs:44-56, finish.rs:1316-1319, :1606-1607) and `release_request` (batch.rs:857, closed_workers.rs:304, check_session.rs:1579, :1596) |
+| 20 | who holds the comparisons once binding is at first ask | PrepareService::new(K,I) and RunService::new(K,T,I) use the same configured kernels holding Compare. | Made | structure: the driver that binds at first ask (decision 18) reaches the comparisons through the kernel set it holds, handed in through `new` |
+| 21 | how the driver turns the tree's kind and field codes into words | Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on text_kinds (missing means Omitted). TokenLinks uses provider enumeration in link order through facts/fill. Fixed field words compile to a code bitmap; File retains wanted words and consults each file’s current code table. | Made | a reading of the code: build 139's `run.kind_sym`/`run.field_sym` and `kind_codes` (check_session.rs:891, finish.rs:924, :3507-3515) |
+| 22 | the type of a render refusal's reason | `RenderOutcome::Unsupported(RenderReason)` and `OperatorFault::UnsupportedRender { context: RenderContext, reason: RenderReason }`, printed `unresolved render in {context}: {reason}`; `opaque RenderReason` is this crate's type, which the language fills from relations' `UnknownReason(u8)` | Made | structure: build 139's text and code kept (packet.rs:484; language semantics/types.rs:88; ledger L81); operators imports no relations (decision 5), so the ledger's `ryo_relations::UnknownReason` cannot be named here |
+| 23 | preparation shared across workers | Prepare each rule in the load dictionary. Prepare the merged graph once per call and language on the owner. After binding, seed each worker dictionary from the frozen call-level dictionary. Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns. | Accepted | owner D7: "because we had many forks of perf gians we want the best of all" |
 
 ## 11. Open items and not checked
 
@@ -746,7 +799,9 @@ process, by crate.
 |---|---|---|
 | 8 operators still have no test on either side | builder (tests.tsv new case tables) | to be written by the builder from build 139's kernels (one tests.tsv row names them) |
 | whether a per-step enter and leave on `InstrumentsOff` is free inside the kernels | integrator | the landing-gate lines measure it |
-| whether `prepare` over a whole load's logical program stays within the start-up bar | integrator | the gate's start-up and ten-worker cells measure it; `PreparedProgram` makes only the graph, shapes and summaries per worker and language (M8), and binding is at first ask as build 139 (decision 18) |
+| Upgrade 2 | integrator | Keep per-rule split; record residual SharedSteps::append. Cross-catalog sharing has no implementation. |
+| Upgrade 4 | integrator | Ten-worker TS/Rust held to reference; cross-file frozen set unverified. Layered words and shared constants outside measured set. |
+| Upgrade 6 | integrator | Split remaining index build cost after sections 1 and 2 before changing code. |
 | lines naming a `ryo_table` type | domain/table spike | unproven until the table spike (gate-outcome.md section 8.9, S1) records a pass |
 | the driver's recursion through `KernelRun` | builder | only the stubs compile it: no build has proved that `KernelRun` lends `&mut FileBuffers<S>` to a pull and gets it back while a kernel holds a reader of another table (the table listing makes a reader borrow only its table) |
 | rows in at `operators.kernel.<word>` | builder | if counting rows in does not compile away under `InstrumentsOff`, it moves to `operators.run` |

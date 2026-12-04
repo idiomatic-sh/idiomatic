@@ -947,16 +947,16 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/query_language/src/domain/observation_inputs/service_test.rs	test	succeeds	1	domain/ryoql/tests.tsv:7	carried
 2a207464c	crates/ryo/crates/query_language/src/domain/observation_inputs/service_test.rs	test	refuses	1	domain/ryoql/tests.tsv:7	carried
 2a207464c	crates/ryo/crates/query_language/src/domain/observation_inputs/service_test.rs	table	CASES	9	domain/ryoql/tests.tsv:7	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/axes/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:3	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/axes/service_test.rs	table	CASES	1	domain/plan/tests.tsv:3	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/counts/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:4	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/counts/service_test.rs	table	CASES	1	domain/plan/tests.tsv:4	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/joins/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:6	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/joins/service_test.rs	table	CASES	4	domain/plan/tests.tsv:6	carried
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/axes/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:3	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/axes/service_test.rs	table	CASES	1	domain/plan/tests.tsv:3	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/counts/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:4	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/counts/service_test.rs	table	CASES	1	domain/plan/tests.tsv:4	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/joins/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:6	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/joins/service_test.rs	table	CASES	4	domain/plan/tests.tsv:6	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/operators/vocabulary_test.rs	test	every_operation_the_plan_that_runs_lowers_is_known_to_the_checks_by_name	1	domain/plan/tests.tsv:7	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/operators/vocabulary_test.rs	test	the_operations_the_checks_know_and_the_plan_that_runs_has_are_the_same_by_name	1	domain/plan/tests.tsv:7	restated
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/semijoins/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:5	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/semijoins/service_test.rs	table	CASES	1	domain/plan/tests.tsv:5	carried
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/semijoins/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:5	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/plan_lowering/semijoins/service_test.rs	table	CASES	1	domain/plan/tests.tsv:5	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/planning/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:19	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/planning/service_test.rs	table	CASES	1	domain/plan/tests.tsv:19	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/refusing/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:20	restated
@@ -984,8 +984,8 @@ rev	path	kind	test	rows	sheet	fate
 2a207464c	crates/ryo/crates/query_language/src/domain/spanning/service_test.rs	table	CASES	5	domain/plan/tests.tsv:28	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/substituting/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:29	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/substituting/service_test.rs	table	CASES	6	domain/plan/tests.tsv:29	restated
-2a207464c	crates/ryo/crates/query_language/src/domain/syntax/service_test.rs	test	succeeds	1	domain/ryoql/tests.tsv:11	carried
-2a207464c	crates/ryo/crates/query_language/src/domain/syntax/service_test.rs	table	CASES	5	domain/ryoql/tests.tsv:11	carried
+2a207464c	crates/ryo/crates/query_language/src/domain/syntax/service_test.rs	test	succeeds	1	domain/ryoql/tests.tsv:11	restated
+2a207464c	crates/ryo/crates/query_language/src/domain/syntax/service_test.rs	table	CASES	5	domain/ryoql/tests.tsv:11	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/traversing/service_test.rs	test	succeeds	1	domain/plan/tests.tsv:30	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/traversing/service_test.rs	table	CASES	2	domain/plan/tests.tsv:30	restated
 2a207464c	crates/ryo/crates/query_language/src/domain/validation/service_test.rs	test	succeeds	1	domain/ryoql/tests.tsv:10	carried
@@ -2457,7 +2457,6 @@ f4ae3bd802	crates/ryo/crates/values/src/domain/rows/service_test.rs	table	CASES	
 f4ae3bd802	crates/ryo/crates/operators/tests/allocation.rs	test	main	1	domain/table/tests.tsv:9	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	test	succeeds	1	domain/table/tests.tsv:10	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	table	CASES	2	domain/table/tests.tsv:10	restated
-f4ae3bd802	crates/ryo/crates/language/tests/allocation.rs	test	main	1	domain/tree/tests.tsv:15	restated
 f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service_test.rs	test	succeeds	1	domain/relations/tests.tsv:11	restated
 f4ae3bd802	crates/ryo/crates/relations/src/domain/relations/service_test.rs	table	CASES	9	domain/relations/tests.tsv:11	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/aggregate/service_test.rs	test	succeeds	1	domain/operators/tests.tsv:4	carried
@@ -2850,6 +2849,7 @@ f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feat
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/acceptance.feature	scenario	a frontier row emitted by a file reaches the project pass	1	application/project/tests.tsv:75	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/use_case_test.rs	test	succeeds	1	application/project/tests.tsv:73	restated
 f0219b3b3	crates/ryo/crates/engine/src/inbound/use_cases/project/use_case_test.rs	table	CASES	1	application/project/tests.tsv:73	restated
+f4ae3bd802	crates/ryo/crates/language/tests/allocation.rs	test	main	1	-	MISSING
 f4ae3bd802	crates/ryo/crates/operators/src/domain/kept_room/service_test.rs	test	succeeds	1	outbound/store/tests.tsv:17	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/kept_room/service_test.rs	table	CASES	4	outbound/store/tests.tsv:17	restated
 f4ae3bd802	crates/ryo/crates/operators/src/domain/kept_room/types/kept_pool/value_test.rs	test	keeps_tables	1	outbound/store/tests.tsv:18	restated

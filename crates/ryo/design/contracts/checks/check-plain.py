@@ -2,13 +2,12 @@
 """check-plain.py [CONTRACTS_DIR]: prints one line per bare primitive (str, String, the integers, the floats, bool, char,
 a tuple, &[u8]) and every `Option<..>` in any public signature or field of any api.txt: owner, 28 Nov, "no public
 contracts have plain types" and "optional is moronic" (the Option check added 28 Nov, bead ryo-fmx3.1.13.23.4.114).
-Skipped: the `# NO LONGER PUBLIC` section (to the end of the file), comment lines, the tag after two spaces and `[`, and a
-newtype definition `pub struct X(pub T)` (one field), which is where a primitive is given its name. The unit type `()` is
-not a tuple. Prints nothing and exits 0 when every listing is clean."""
+Checks the public part of each listing, excluding comments and trailing annotations. Opaque scalar conversions and
+their const constructors follow M1.5–10, M1.80–81 and M2.113. Public tuple fields are checked too.
+The unit type `()` is not a tuple. Exits 0 when every listing is clean."""
 import os, re, sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIM = re.compile(r"(?<![A-Za-z0-9_:])(str|String|bool|char|u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64)(?![A-Za-z0-9_]|::)")
-NEWTYPE = re.compile(r"^pub struct [A-Za-z0-9_:]+(<[^()]*>)?\(pub [^,()]+(\([^()]*\))?[^,()]*\)(\s+where .*)?$")
 ITEM = re.compile(r"^(pub(\([a-z ]+\))? |impl)")
 OPTION = re.compile(r"(?<![A-Za-z0-9_])(?:(?:core|std)::option::)?Option\s*<")
 
@@ -65,20 +64,105 @@ def tuples(body):
         i += 1
     return found
 
+PATH = r"(?:\w+::)*[A-Z]\w*"
+INTEGER = r"(?:u8|u16|u32|u64|usize|i64)"
+RAW = rf"(?:{INTEGER}|String|bool|&'\w+ (?:str|\[u8\]))"
+FROM = re.compile(r"impl(?:<'\w+>)? (?:core::convert::|std::convert::)?From<(.+)> for (.+)")
+FUNCTION = re.compile(r"pub (?:const |unsafe )*fn ([\w:]+)")
+TERM = r"ryo_relations::terms::types::(?:DeclarationKind|DependencyKind|DependencyOrigin|MappingKind|ParameterKind|ValueKind)"
+
+
+def conversion_types(items):
+    """Index the two halves of each opaque wrapper conversion, including its borrow lifetime."""
+    opaque = {m[1] for _, line in items if (m := re.fullmatch(rf"pub struct ({PATH}(?:<'\w+>)?)", line))}
+    headers = {m.groups() for _, line in items if (m := FROM.fullmatch(line))}
+    return {(wrapper, raw) for wrapper, raw in headers if wrapper in opaque and re.fullmatch(RAW, raw)
+            and (raw, wrapper) in headers}
+
+
+def split_arguments(text):
+    """Split a listing's parameters or fields outside nested Rust delimiters."""
+    depth = start = 0
+    for i, ch in enumerate(text):
+        if ch in "([{<": depth += 1
+        elif ch in ")]}>" and text[i-1:i] != "-": depth -= 1
+        elif ch == "," and not depth:
+            yield text[start:i].strip()
+            start = i + 1
+    if text[start:].strip(): yield text[start:].strip()
+
+
+def numeric_width(raw):
+    if raw.endswith("size"): return rf"(?:core::mem::)?size_of::<{raw}>\(\)"
+    return str(int(raw[1:]) // 8)
+
+
+def checked_text(body, conversions):
+    """Remove only the type positions sanctioned by the ledger before scanning the remaining types."""
+    impl = FROM.fullmatch(body)
+    if impl:
+        source, target = impl.groups()
+        if (source, target) in conversions or (target, source) in conversions: return ""
+        if target == "&'static str" and re.fullmatch(rf"(?:&'\w+ )?{TERM}", source): return ""
+    as_ref = re.fullmatch(rf"impl (?:core::convert::|std::convert::)?AsRef<str> for ({PATH})", body)
+    if as_ref and (as_ref[1], "String") in conversions: return ""
+
+    fn = FUNCTION.match(body)
+    if fn:
+        # A generic bound can itself contain parentheses, e.g. FnMut(T).
+        i = fn.end()
+        if body[i:i+1] == "<":
+            depth = 1
+            i += 1
+            while i < len(body) and depth:
+                if body[i] == "<": depth += 1
+                if body[i] == ">" and body[i-1] != "-": depth -= 1
+                i += 1
+        if body[i:i+1] != "(": return body
+        end = skip_parens(body, i)
+        generics, params, result = body[fn.end():i], body[i+1:end-1], body[end:].strip()
+        owner, _, method = fn[1].rpartition("::")
+        if body.startswith("pub const fn ") and result == "-> Self":
+            for wrapper, raw in conversions:
+                if wrapper.split("<")[0] != owner: continue
+                if method == "from_le_bytes" and not generics and re.fullmatch(INTEGER, raw):
+                    if re.fullmatch(rf"\[u8;\s*{numeric_width(raw)}\]", params): return ""
+                lifetime = re.fullmatch(r"&('\w+) str", raw)
+                if method == "literal" and lifetime and generics == "<const N: usize>":
+                    if re.fullmatch(rf"&{lifetime[1]} \[u8;\s*N\]", params): return ""
+        # T1 / M1.75: the constructor accepts the shared allocation itself.
+        if body == "pub fn ryo_operators::run::types::CapturePath::new(std::sync::Arc<[u8]>) -> Self":
+            return ""
+        if fn[1] == "ryo_symbols::intern::interface::Intern::intern_all":
+            result = re.sub(r"(\bwhere B: )AsRef<\[u8\]>(?=$|,)", r"\1AsRef", result)
+        types = [re.sub(r"^(?:mut )?\w+\s*:(?!:)\s*", "", p) for p in split_arguments(params)]
+        return " ".join([generics, *types, result])
+
+    fields = re.fullmatch(r"(pub (?:struct|enum) [^{]+)\{(.*)\}(.*)", body)
+    if fields:
+        types = [re.sub(r"^(?:pub )?\w+\s*:(?!:)\s*", "", f) for f in split_arguments(fields[2])]
+        return " ".join([fields[1], *types, fields[3]])
+
+    # A single public field may own a collection or fixed array. Keep checking
+    # its declaration and where clause, and check Option and tuples on the original.
+    field = re.fullmatch(rf"(pub struct {PATH}(?:<[^()]*>)?)\(pub (.+)\)(\s+where .*)?", body)
+    if field and re.fullmatch(r"(?:[\w:]+<[^(),]+>|\[\w+;\s*\d+\])", field[2]):
+        return field[1] + (field[3] or "")
+    return body
+
+
 def check(path, rel):
-    out = []
-    for n, raw in enumerate(open(path, errors="replace"), 1):
-        if raw.startswith("# NO LONGER PUBLIC"): break
-        if raw.lstrip().startswith("#") or not raw.strip(): continue
-        body = strip(raw)
-        if not ITEM.match(body) and not re.match(r"^pub ", body): continue
-        if re.match(r"^pub (use|mod) ", body): continue
-        if NEWTYPE.match(body):
-            if OPTION.search(body): out.append(f"{rel}:{n}: Option: {body[:160]}")
-            continue
-        if re.match(r"^impl\b.*\bfor\b", body) and re.search(r"core::fmt::(Display|Debug)|Clone|Copy|Default|Drop|Eq\b|Hash\b|Ord\b|Send\b|Sync\b", body.split(" for ")[0]):
-            continue
-        plain = re.sub(r"\b(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", body)
+    out, items = [], []
+    with open(path, errors="replace") as listing:
+        for n, raw in enumerate(listing, 1):
+            if raw.startswith("# NO LONGER PUBLIC"): break
+            body = strip(raw)
+            if ITEM.match(body) and not re.match(r"^pub (use|mod) ", body):
+                items.append((n, body))
+    conversions = conversion_types(items)
+    for n, body in items:
+        plain = checked_text(body, conversions)
+        plain = re.sub(r"(?<![\w:])(?:::)?(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", plain)
         hits = [m.group(1) for m in PRIM.finditer(plain)]
         hits += tuples(body)
         hits += ["Option"] * bool(OPTION.search(body))

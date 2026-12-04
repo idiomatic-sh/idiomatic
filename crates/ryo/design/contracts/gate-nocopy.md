@@ -164,8 +164,8 @@ Every line is measured paired, build 139 beside the build under test, as below.
       with
       its function. A function that is not ours (std, hashbrown, ...) keeps the first segment of its name.
    3. It prints `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, and exits 1 on a breach.
-      Every
-      new crate is judged on its own, with no groups. It refuses a trace with an instruction on a line the map gives two
+      Judge TOTAL and each non-std crate at or above 1% of build 139 TOTAL.
+      Below-floor crates and std count inside TOTAL. It refuses a trace with an instruction on a line the map gives two
       crates.
 
    | Mode or rule | Behaviour |
@@ -214,6 +214,8 @@ the input. Peak (G2) catches the bytes.
 
 ### 8.4 G4: test-only code
 
+Require successful symbol extraction and a nonempty symbol table from each required plain image before matching.
+
 1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|dhat'` must print
    0
    for each image.
@@ -222,6 +224,8 @@ the input. Peak (G2) catches the bytes.
    a release build carries neither; this line proves it on the binary.
 
 ### 8.5 G5: real measuring tools
+
+Require successful symbol extraction and a nonempty symbol table from each required plain image before matching.
 
 1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE
    'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'`

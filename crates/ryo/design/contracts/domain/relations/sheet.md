@@ -137,7 +137,7 @@ words that today live here only because this crate depends on nothing (decision 
 
   ```text
   macro_rules! each_relation {  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:11
-          /// Says how a relation's rows come about: read from the tree or filled by a language.
+          /// Identifies native tree access or filled table access; provenance distinguishes the producer.
           pub fn fact_form(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:208
           /// Says how many rows a filled relation has per element, file or pair.
           pub fn relation_size(  @2a207464c:crates/ryo/crates/relations/src/domain/catalog/service.rs:253
@@ -238,11 +238,9 @@ to 236.
 
 ## 5. The drafted public interface
 
-The listing is `domain/relations/api.txt` beside this sheet: **165 hand items** (157 hand surface plus 4 interfaces and
-4 unit services), 16 impl lines, 107 root re-exports, and one generated family (per relation a unit type, a row struct,
-a
-column enum and a declaration macro) listed as four family lines with the module names in a comment, plus one re-export
-family line for the item modules. Build 139's 43 free functions are 43 methods of the four interfaces (trait members,
+The listing has 542 public lines before expansion. The family expands once per admitted declaration.
+The membership conversion, row fields, column variants, declaration macro and module re-export follow each item.
+Build 139's 43 free functions are 43 methods of the four interfaces (trait members,
 not
 items; section 5g). Against 686 public items on main and 717 at the tip. Everything below explains a line that is
 changed, a line kept for build 139's speed, or a removal.
@@ -260,9 +258,10 @@ trait's shape survives; ten names in and around it change owner. (The first draf
 1. **By type**: `RelationsItem`, sealed, one implementation per relation, used generically by the language crate
    (fillers, readers, collectors). Kept with every const, the five tip declarations included.
 2. **By value**: 30 free functions over `Relation` and `Column` (`all`, `name`, `columns`, `kind`, `scope_of`,
-   `fact_form`, `key_columns`, ...). A plan, the describe use cases and RyoQL use these; each is a `match` over a closed
-   enum, fixed at compile time. They are the methods of `Catalog` and `Description` (section 5g),
-   still a `match` each, on a unit service a caller holds as a type parameter.
+   `fact_form`, `key_columns`, ...). A plan, the describe use cases and RyoQL use these; numeric lookups match
+   closed enums and text searches scan borrowed names in order. They are the methods of `Catalog` and `Description`
+   (section 5g),
+   statically dispatched on a unit service a caller holds as a type parameter.
 3. **As tokens**: `each_relation!` and the 78 per-relation macros, which the language contract expands to generate a
    method, a fill arm and a fixture row per relation (for example `language/src/domain/fillers/types.rs:324`); they and
    `relation_names!` are `#[macro_export]`, `#[doc(hidden)]`, because a caller's crate expands them by path.
@@ -432,9 +431,16 @@ To the language listing: `Bytes`, `kinds!`, `NameNote`. Held here: the tree word
 is named in api.txt's `# NO LONGER PUBLIC`.
 
 **How it is built.** Nothing: static data and compile-time code. No constructor, no port, no `dyn`.
-Each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`) is built by
-`Default` or
-by name; still no state and no constructor argument (section 5g).
+The edge constructs the four unit services and hands each using service its dependencies through new.
+
+Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
+The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+text constants use literal. Runtime callers use From in each direction.
+Opaque integer and text values use reciprocal From conversions. Const integer constructors preserve all bits.
+Text literal constructors validate UTF-8 during const evaluation. Private const helpers work on raw representations
+inside the defining module. Table and tree values use their listed conversions. The six term sets keep their
+declaration order, EnumCount, static text conversions and IntoEnumIterator. Their private tag decoders return a miss
+past the last variant. Term::number and Term::text preserve the declared ordinal and spelling.
 
 ### 5f. No `Option` (owner)
 
@@ -518,9 +524,9 @@ renamed.
   (`Cells`).
 - **Unit services** `CatalogService`, `DescriptionService`, `TermsService`, `CellsService`: `Clone + Copy + Default`, no
   field.
-  Each method is the same `match`, shift or static slice as the free function; a caller is generic (`R: Catalog`) or
-  names
-  the service, so the per-cell calls (`symbol_meaning`, `is_term`, `to_bits`; adv B5) stay static and `#[inline]`
+  Catalog lookups scan static names in order. Callers hold generic dependencies supplied through new by the edge.
+  The catalog, description, terms and cells services may have zero-sized production implementations.
+  This keeps the per-cell calls (`symbol_meaning`, `is_term`, `to_bits`; adv B5) static and `#[inline]`
   (PATTERN.md
   section 5, test 2; no `dyn`, `static-domain-interfaces`).
 - **`const fn`.** Five were `const fn` (`capability_relation`, `number_of`, `provenance_of`, `owner_of`,
@@ -542,9 +548,9 @@ renamed.
   name in `cells/`; `Missing`, `ReportText`, `RowKind`, `UNLOCATED` in `row_writer/`. `src/lib.rs` re-exports each flat,
   so
   every caller's `ryo_relations::Name` path is unchanged.
-- **The collection.** `RelationsItem` and its hidden seal `Sealed` (decision 10) are
+- **The collection.** The opaque CatalogMembership and the RelationsItem bound live in
   `catalog/collections/relations/interface.rs`; each relation is an item
-  directory `catalog/collections/relations/<module>/` with `item.rs` (the unit type, `impl Sealed`, `impl
+  directory `catalog/collections/relations/<module>/` with `item.rs` (the unit type, `membership conversion`, `impl
   RelationsItem`, the row
   struct,
   column enum and declaration macro `relation_row!` generates), `item_test.rs`, and `constants.rs` (the three private
@@ -610,6 +616,7 @@ primitive; each directory's module file `<dir>.rs` beside it holds `mod` lines o
 crates/domain/idiomatic-sh-ryo-relations/src/
 ├── lib.rs                        # concept `mod` lines (`mod form;` crate-private); flat `pub use`; 78 item re-exports
 ├── catalog.rs                    # mod lines of catalog/
+├── catalog/<value>/value.rs  # folder, name_ref: private representation and conversions
 ├── catalog/                      # what a query and a plan read of each relation
 │   ├── interface.rs              # Catalog (19 methods)
 │   ├── service.rs                # CatalogService; form methods via FormService; the list macros (about 340 lines)
@@ -619,7 +626,7 @@ crates/domain/idiomatic-sh-ryo-relations/src/
 │   ├── collections.rs            # pub mod relations;
 │   ├── collections/relations.rs  # one `mod` per item (78)
 │   └── collections/relations/    # the collection: one sealed item per relation
-│       ├── interface.rs          # RelationsItem and its hidden seal Sealed
+│       ├── interface.rs          # RelationsItem and CatalogMembership
 │       ├── analyzed_source.rs    # .. 78 item module files
 │       └── analyzed_source/{item.rs, item_test.rs, constants.rs}   # .. 78 item directories; constants: name, column_name
 ├── form.rs                       # crate-private: `pub(crate) mod interface; pub(crate) mod service;`
@@ -627,10 +634,13 @@ crates/domain/idiomatic-sh-ryo-relations/src/
 ├── description.rs                # mod lines of description/
 ├── description/{interface.rs, service.rs, service_test.rs, types.rs}   # Description (9 methods), the shared names
 ├── terms.rs                      # mod lines of terms/
+├── terms/<value>/value.rs  # reason_name, unknown_reason, symbol: private representation and conversions
 ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Terms, the word sets, NO_SYMBOL
 ├── cells.rs                      # mod lines of cells/
+├── cells/<value>/value.rs  # file_id, integer, node_id, place_number, text_hash, worker_number: private representation and conversions
 ├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Cells, the typed cells, the constants
 ├── row_writer.rs                 # mod lines; #[cfg(feature = "fixtures")] pub mod fixtures;
+├── row_writer/<value>/value.rs  # report_text, row_kind: private representation and conversions
 └── row_writer/{interface.rs, types.rs, constants.rs, fixtures.rs, fixtures/contract.rs}   # RowWriter, Rows, Written
 ```
 
@@ -638,7 +648,7 @@ What each file holds beyond the comment:
 
 - `catalog/service.rs`: `CatalogService`, `impl Catalog` (`fact_form`, `scope_of`, `key_columns`, `is_key`,
   `effective_extent`, `covers_own_tree_for`, `tree_reading` answered by form's `FormService`); `each_relation!`,
-  `baseline_relations!`, `kept_relations!`, `optional_relations!`, `relation_names!`; the catalog half of the tip's
+  `kept_relations!`, `optional_relations!`, `relation_names!`; the catalog half of the tip's
   `catalog_lookups!`; the private const form of `number_of`.
 - `catalog/types.rs`: `Relation`, `Column`, `Class`, `ColumnKeyness`, `ColumnLookup`, `FactForm`, `FilledKey`,
   `KindColumn`, `NodeExtent`, `OptionalCapability`, `Provenance`, `RelationDeclaring`, `RelationLookup`,
@@ -666,9 +676,10 @@ in the crate-private concept `form/`, and the shared names in `description/types
 follows application/screen sheet 5x: a crate-private concept (PATTERN.md section 2), so no public line changes; a
 caller still holds `R: Catalog`. Sizes are the summed source ranges plus the new glue. The two one-language relations
 (`indent_region`, `mention`) are left behind for their languages; `Holds` and each item's `summary()` are not built.
-No `errors.rs` (every lookup is total), no value directory (no type guards an invariant), no `item-trait` (the items
+No `errors.rs` (every lookup is total), named opaque scalar values, no `item-trait` (the items
 implement this crate's own `RelationsItem`). The seal's compile-fail test (section 6) sits in `tests/ui/` of this
-crate. Beside it, `tests/allocations.rs` (`dhat::Alloc` as its global allocator, build 139's counter, one test alone in
+crate. Its trybuild integration driver is `tests/compile_fail.rs`. Beside it, `tests/allocations.rs` (`dhat::Alloc`
+as its global allocator, build 139's counter, one test alone in
 its process: `columns_answer_a_static_slice`; moves.tsv's last row) and `benches/performance.rs` (brief item 7).
 
 ### 5w. Enum variants listed
@@ -682,10 +693,11 @@ line: one unit variant per column, the row's field in UpperCamel, in the row's o
 instantiates it for its sample relations.
 
 **Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections. Public
-lines: 439 (372 USE CASES, 43 PORTS, 24 FACTORIES). 32 lines are listed private, each with its reason.
+lines: 542 (470 USE CASES, 48 PORTS, 24 FACTORIES). 31 lines are listed private, each with its reason.
 USE CASES: the four interfaces (`Catalog`, `Description`, `Terms`, `Cells`), the 80-relation family (each relation's
 item, row and column, which `Column` names and the languages fill), and `each_relation!`, which a language expands.
-PORTS: `RelationsItem` with its hidden `Sealed`, `Term` with its six sets, `RowWriter` and `Rows`, the contracts the
+PORTS: `RelationsItem` with its opaque `CatalogMembership`, `Term` with its six sets, `RowWriter` and `Rows`, the
+contracts the
 items and the languages implement, with all they name. FACTORIES: the four unit services. Public as moved callers name
 them (ledger L19, L20): `relation_names!`, the 78 `<relation>!`, `CONTEXT`, `NUMBER`, `PARENT`, `SOURCE`,
 `SYNTAX_ERRORS`, `UNPARSED`, `DIAGNOSTIC_BASE`, and `CROSS_FILE`, `CROSS_PLACE` (outbound/language's moved symbol table
@@ -710,9 +722,9 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   that read `mention` keep their answers and are measured at gate-outcome.md section 8.4.
 - **`Catalog::tree_reading(relation) -> TreeReading` (new)**: `Nodes`, `Edges`, `Places`, `TokenLinks`, `Filled`,
   declared by the catalog in one `match` (`form/service.rs`). screen and plan decide which relations the engine reads
-  from the tree itself through it (plan when `Lower::logical` builds each `TreeInput`; operators reads the answer there
-  and never imports this crate), never by matching a relation's name (the tip's string matches in pair_summary.rs,
-  exact.rs, first.rs, finish.rs, kind_check/service.rs).
+  Plan retains the relation address for fallback. A supplied table wins for all four native schemas.
+  TokenLinks requires token order. Each eligible schema retains its own columns. Operators binds this per file
+  without importing the catalog. Filled uses table access; provenance distinguishes engine, manifest and tree facts.
 - Column docs say each column once in logical words (rows 40, 292); the doc examples and the value-kind doc name no
   language
   (rows 58, 75); `summary()` texts go with describe, so the interpreted-language wording in them is not carried (rows
@@ -750,7 +762,7 @@ tagged ``. Build 139's mechanisms are moved, not redesigned.
 | the capability round trip row | `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/service_test.rs:115` | **restored from main** |
 | terms 8 rows, answers 1 row | `R/domain/{terms,answers}/service_test.rs` | carried |
 | kinds 4 rows | `R/domain/kinds/service_test.rs` | leave with `kinds!` (decision 5) |
-| the seal, compile-fail | `@2a207464c:crates/ryo/crates/language/tests/ui/fail_relation_defined_by_a_language.rs:9` | carried; it should move here, beside the trait it proves (it names only this crate) |
+| the seal, compile-fail | `@2a207464c:crates/ryo/crates/language/tests/ui/fail_relation_defined_by_a_language.rs:9` | trybuild driver runs a conforming local impl and checks the missing membership conversion alone |
 | about 34 doctests | the crate | carried; those naming moved types are restated |
 | growth harness (size and keys held per language) | `language/src/domain/fillers/fixtures/growth.rs` | stays with the language contract; it is the proof of `SIZE`/`KEYS` |
 | `is_key` agrees with what items declare | — | **MISSING**: one row asserting the drafted `is_key` equals the 13-column list it replaces less `mention`'s (12), and one asserting a `KEYS`-only column (scope `Child`, token_link `Source`) is `Plain` (checked by reading at the tip: equal) |
@@ -767,7 +779,7 @@ and 4, 24, 45 added) plus 39, which the first draft paired with 44. For each, th
 
 | Row | State, crates (tsv) | Measured (tsv) | What here it depends on |
 |---|---|---|---|
-| 3 | live (a regression, open as ryo-fmx3.1.16.13); languages/python | fastapi +12%, dagster +16 to +27%; I001 alone 0.22 -> 0.455 s | the general relations themselves (`annotation-evaluation` added baee62831b, 11-26) and each relation's columns (`columns`, `Column`): the tsv's fix is "the language fills only the columns the rule reads (passed down at load)", which needs the plan to name columns of the catalog (operators' `Demand::Columns`, over `Column`). Nothing here blocks it |
+| 3 | upgrades.md §7, benchmarks | I001 fastapi 1,354 M to 413 M finishing Ir, 0.455 to 0.22 s | rewrite query text over general relations; 587 byte-equal findings, fastapi/dagster CPU beyond noise |
 | 4 | live; project, language | without it: sources 6,205 -> 26,183, parses 8,660 -> 25,762, +70 MiB, +25% CPU | `RowScope::Project` / `scope_of`: which relations need the project; the per-language statement (`uses_project`) is the language contract's |
 | 7 | live; project, plan | dagster 26.127 -> 22.124 CPU-s and 1,245.4 -> 477.0 MiB; fastapi 3.371 -> 2.768 | `SCOPE` / `scope_of` ("which the partition of a step that reads it follows", interface.rs:34): the plan's cut reads it when rules load |
 | 12 | live; language, execute | not measured | `FactForm`: a `NodeTable` relation is never filled, a `Filled` one is filled at first read (executor `check_session.rs:1216`) |
@@ -793,9 +805,7 @@ each survives the draft:
   generic (`&mut impl Rows<Row>`), which removes the `dyn` call per row the tip pays (rows 5, 44).
 - by text: `relation_named` inside `visit` (section 9). Not this crate's call site; the operators and execute listings
   already hand a `Relation` (`OperatorCall::Base(RelationInput)`, `&[Relation]`).
-Row 3's room: `Rows::write` takes a whole typed row, so a fill computes every field even when the demand names one
-column. The fix row 3 needs stays possible because the filler is handed the `Demand` (language listing) and may leave an
-undemanded field at its default, and the writer may drop an undemanded column; the language sheet must say so.
+Upgrade §7 attributes 21 M of 941 M additional instructions to fills. The benchmark owns the evaluation rewrite.
 
 Room it must keep for gains not yet had: rows-trace causes 4 and 6 (a plan that sees `keys` and `size` can swap a
 derived table for a keyed fill and pass columns and keys down to the language). That is why `SIZE`, `KEYS` and
@@ -807,9 +817,7 @@ derived table for a keyed fill and pass columns and keys down to the language). 
 (`declared_terms`) are declarations here; under the draft they land here and their readers change only where they
 use the new fact. **Would still cross:** a new relation (rows 31 and 44: `binding-resolution` 57df0568c7 and
 `lookup-scope` 7f03f3068b) is a catalog line plus each
-language's fill, by design; row 3's fix crosses operators (`Demand`), the plan and python; rows 3 and 45 of the
-review's aim-3 list (languages, relations, operators' `Demand`) cross because the demand that names a catalog column
-is the plan's.
+language's fill. The benchmark query rewrite uses the existing catalog.
 
 ## 8. Benchmarks that cover it
 
@@ -821,8 +829,8 @@ Nothing benchmarks the catalog itself (its lookups are `match` arms). What reach
 | the growth harness (a contract test, not a bench) | `fact_form`, `key_columns`, `relation_size`, `all`, `columns` | unchanged |
 | the lint images, the Tastemaker check, `benchmark` crate | no `ryo_relations` name at either revision (the `benchmark` crate names none) | untouched |
 
-The bars this crate answers for: none directly. It must not add a run-time cost: every lookup stays a compile-time
-`match`, and the engine must stop looking relations up by text per file (section 9).
+Name resolution borrows names in order, up to 78 relations or the columns of one relation. Hits and misses allocate
+nothing. The scalar per-cell operations stay generic and inline.
 
 ## 9. Checks
 
@@ -849,7 +857,8 @@ CROSSED: per row
   file: `let rel = relations::service::relation_named(NameRef(name))?;`
   `@2a207464c:crates/ryo/crates/executor/src/check_session.rs:1465` (inside `visit`, which starts at :864), and
   `match relation_named(NameRef(rel)) {`  `@2a207464c:crates/ryo/crates/executor/src/finish.rs:597`;
-  `relation_named` is a scan of all 80 names (`pub fn relation_named(text: NameRef<'_>) -> Option<Relation> {`
+  `relation_named` is a scan of up to 78 admitted names (80 at the tip) (`pub fn relation_named(text: NameRef<'_>)
+  -> Option<Relation> {`
   `@2a207464c:crates/ryo/crates/relations/src/domain/relations/service.rs:191`). It names relations as text:
   `"syntax-tree" | "semantic-syntax" => Some(Native::Tree(extent_of(run, rel))),`
   `@2a207464c:crates/ryo/crates/executor/src/finish.rs:606`, and copies a relation's columns:
@@ -917,18 +926,16 @@ Example: the language crate is generic over `R: RelationsItem`; the plan, descri
 and friends by value; the language contract expands `each_relation!` and the per-relation macros; the executor calls
 `relation_named` by text inside `visit`.
 Why: the three static ways cost nothing at run time; the fourth (by text, at run time) is the one that does, and it is
-outside this crate. Two ports (`LanguagePort::relations`, `CatalogPort::relations`) exist only to return `all()`.
+outside this crate. At build 139, two wrapper ports returned `all()`. RyoQL reads the injected Catalog directly.
 What we get: the catalog stays a domain crate with no use case and no port (a trait with one implementation would be
 an abstraction with one user).
 **My pick:** yes, keep the three ways; write them as the contract (5a); the engine resolves `Relation` values at
 each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run (mechanisms.md M8);
 resolving
 once at load is a later perf iteration. **Withdrawn after the contract review (section B, "Language port"):** the first
-draft recommended that describe and
-ryoql call `ryo_relations::all()` directly and drop the two wrapper ports. A contract is not dropped for having one
-caller: the language port (`LanguagePort::relations`, `supports`) is kept with its tested failure path, as the describe
-sheet keeps it and the language listing carries it; `CatalogPort` is the ryoql sheet's to keep (: removed;
-`CheckService<S, C: Catalog>`).
+RyoQL receives Catalog through its constructor. The same catalog serves by-value lookups, generic items and
+generated macros.
+
    Accepted (owner: accept all picks for now): the three ways callers use today are kept, written as the contract; the
    engine resolves `Relation` values at each worker's binding (mechanisms.md M8).
 
@@ -984,25 +991,22 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
    (packet.rs:127). Why: the per-item macro already builds `Column` values in a const (`KEYS`). What we get: the same
    columns in the same order, no allocation; three callers add `.copied()`.
    Made (PM ruling R4): kept, classed structure (a return type; no answer and no cost changes).
-10. **Where the seal lives.** Example: build 139 seals `RelationsItem` with `pub(crate) mod sealed { pub trait Sealed {}
-    }` under `#[expect(clippy::inline_modules)]` and `#[expect(unnameable_types)]` (interface.rs:8-19); the build
-    forbids silencing either lint. Why: a public trait reachable but not nameable trips `unnameable_types`, and an inline
-    module trips `inline_modules`. What we get: `#[doc(hidden)] pub trait Sealed {}` in the collection's
-    `interface.rs` beside `RelationsItem`; each item's `item.rs` implements it; build 139's compile-fail test still
-    fails to compile (a crate that implements `RelationsItem` alone).
-    Made: structure (where the seal is written); no answer and no cost changes.
+10. **Closed membership.** Each admitted item supplies one From<[Item; 0]> for the opaque CatalogMembership.
+    Foreign conversion and array types prevent downstream implementations. The trybuild integration case
+    implements every associated item and checks only the missing bound. Made, structure.
+
 11. **Numbers without `as`.** Example: `Count(relation as usize)` under `#[expect(clippy::as_conversions)]`
     (service.rs:242-249) and `#![allow(clippy::as_conversions)]` over terms/service.rs (`self as u8`, `reason.0 as u32`,
     `i as u32`). Why: `as_conversions` is deny and nothing may silence it. What we get: `number_of` one generated
     `match` of positions (a recursive `@count` rule in the `each_relation!` callback); `Term::number` one `match` that
-    `term!` generates from the set's variants in order; `unknown_symbol` widens with `u32::from_le_bytes([reason.0, 0,
+    `term!` generates from the set's variants in order; `unknown_symbol` widens with `u32::from_le_bytes([raw_reason, 0,
     0, 0])`, still `const`; `declared_terms` numbers by `(first..).zip(words)`. The same numbers.
     Made: a reading of the code.
 12. **`Deref` of `Folder` and `NameRef`.** Example: build 139's `impl Deref for Folder { type Target = str; .. }` and
     the same for `NameRef` (labels/types.rs:15-63). Why: `Target = str` and `fn deref(&self) -> &str` put a bare `str`
-    in a public signature. What we get: a caller reads the text as `.0`; `Display` of both and `Folder`'s
+    in a public signature. What we get: a caller reads the text through From; `Display` of both and `Folder`'s
     `AsRef<Path>` are carried.
-    Made: structure (the same text, read through the field).
+    Made: structure (the same text, read through From).
 
 ## 11. Not checked
 
@@ -1039,7 +1043,7 @@ cross-file name stays here with the typed cells (decision 2, made). Nothing is h
 - **Cross-sheet, from this revision:** needs inbound/lint, inbound/describe, edges/sdk: `ryo_language::LanguageName`
   -> `ryo_relations::LanguageName` (one definition, here, because plan names it; plan already writes it so). Checked
   after this revision: programs already writes `ryo_relations::KindVocabulary` and execute `ryo_language::Bytes`.
-  Needs ledger.tsv: `Sealed` (the seal of `RelationsItem`) is this sheet's,
+  Needs ledger.tsv: `CatalogMembership` (the seal of `RelationsItem`) is this sheet's,
   fate carried (review section D), not symbols'.
 - `check-types.py`'s "named but defined nowhere" pass counts `pub const|fn|macro` lines and passes over this listing.
 - Values' `HostedColumn.kind: CellKind` held only File, Symbol or Number: its one non-test constructor maps the SDK's
@@ -1068,7 +1072,7 @@ holds.
 ## Profiling (spec.md section 9; PATTERN.md section 9)
 
 Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** The catalog is pure data and compile-time code:
-every method answers one element of the closed catalog (a relation, a column, a cell kind, a term, a cell) with one
+Ordered name scans and word-list calls run inside the caller’s measurement. Scalar calls use a
 `match` arm, a shift or a static slice, so the call is a few instructions that inline into the caller (B rule 4: no
 point on a per-element, per-row or per-cell call). The two calls that walk a list (`declared_terms`, `words_of`) run
 once per run or per word block, inside a caller that holds the kit, and a point at that call site measures exactly that
