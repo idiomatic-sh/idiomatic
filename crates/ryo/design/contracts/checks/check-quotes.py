@@ -19,18 +19,27 @@ for dirpath, _, files in os.walk(ROOT):
         if name not in ("sheet.md", "api.txt"): continue
         f = os.path.join(dirpath, name)
         for n, raw in enumerate(open(f, errors="replace"), 1):
-            m = QUOTE.match(raw.rstrip("\n"))
-            if not m: continue
-            text = norm(re.sub(r"^\s*([-*>]|\d+\.)\s+", "", m["text"]))
-            src = lines(m["rev"], m["path"]); checked += 1
-            rel = os.path.relpath(f, ROOT)
-            if src is None:
-                print(f"{rel}:{n}: no such file {m['rev']}:{m['path']}"); fails += 1; continue
-            i = int(m["line"]) - 1
-            if i >= len(src):
-                print(f"{rel}:{n}: line {m['line']} past end of {m['path']}"); fails += 1; continue
-            code = norm(src[i])
-            if not (text in code or code in text or (len(code) > 8 and text.startswith(code[: max(8, len(code) // 2)]))):
-                print(f"{rel}:{n}: quote does not match {m['rev']}:{m['path']}:{m['line']}\n    quoted: {text[:140]}\n    code:   {code[:140]}"); fails += 1
+            # Each Markdown code span is independent, including spans inside table cells.
+            spans = re.findall(r"`([^`]*?\s{2,}@[0-9a-f]{7,}:[^`]*)`", raw)
+            candidates = spans + [re.sub(r"`[^`]*?`", "", raw)] if spans else [raw]
+            for citation in candidates:
+                m = QUOTE.match(citation.rstrip())
+                if not m:
+                    if re.search(r"\S\s{2,}@[0-9a-f]{7,}:", citation):
+                        print(f"{os.path.relpath(f, ROOT)}:{n}: malformed source citation")
+                        fails += 1
+                    continue
+                text = norm(re.sub(r"^\s*([-*>]|\d+\.)\s+", "", m["text"]))
+                src = lines(m["rev"], m["path"]); checked += 1
+                rel = os.path.relpath(f, ROOT)
+                if src is None:
+                    print(f"{rel}:{n}: no such file {m['rev']}:{m['path']}"); fails += 1; continue
+                i = int(m["line"]) - 1
+                if not 0 <= i < len(src):
+                    print(f"{rel}:{n}: line {m['line']} past end of {m['path']}"); fails += 1; continue
+                code = norm(src[i])
+                excerpt = re.fullmatch(r"…(.+)…", text)
+                if not code or not (text == code or excerpt and excerpt[1].strip() in code):
+                    print(f"{rel}:{n}: quote does not match {m['rev']}:{m['path']}:{m['line']}\n    quoted: {text[:140]}\n    code:   {code[:140]}"); fails += 1
 print(f"check-quotes: {checked} quotes checked, {fails} failures", file=sys.stderr)
 sys.exit(1 if fails else 0)

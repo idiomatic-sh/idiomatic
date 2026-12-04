@@ -4,7 +4,9 @@ use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ryo_language::LanguagePort;
+use ryo_lint::inbound::use_cases::lint::use_case::LintEnv;
 use ryo_lint::inbound::use_cases::rows::interface::RowsUseCase;
+use ryo_lint::inbound::use_cases::rows::use_case::{RowsPorts, RowsUseCaseImpl};
 use ryo_measure::instruments::interface::Instruments;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
@@ -21,7 +23,7 @@ type CliRun<I> = ryo_operators::run::service::RunService<
 >;
 /// The store factory: one `Stores`, cloned to the scan and the population, moved into the cross-file use case.
 type CliStores<I> =
-    ryo_store::Stores<ryo_store::domain::column_pool::service::ColumnPoolService, I>;
+    ryo_store::Stores<ryo_store::domain::column_pool::service::ColumnPoolService<I>, I>;
 /// The screen use case the screening pass holds.
 type CliScreen<I> = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<
     ryo_screen::domain::clauses::service::ClausesService<I>,
@@ -87,18 +89,39 @@ impl<I: Instruments> ryo_programs::load::service::LoadEnv for CliLoad<I> {
 /// The bind's marker: the worker's lowering and prepare (owner D1).
 struct CliBind<I>(PhantomData<fn() -> I>);
 impl<I: Instruments> ryo_programs::bind::service::BindEnv for CliBind<I> {
+    type Catalog = ryo_relations::CatalogService;
     type Lower = ryo_plan::lower::service::LowerService<CliLower<I>>;
     type Prepare = ryo_operators::prepare::service::PrepareService<CliKernels<I>, I>;
     type Instruments = I;
 }
-/// The scan's marker: execute's seven collaborators.
+/// The per-file screening pass receives its concrete screen and the command kit.
+struct PassEnv<I>(PhantomData<fn() -> I>);
+impl<I: Instruments> ryo_execute::domain::screening_pass::service::ScreeningPassEnv for PassEnv<I> {
+    type Screen = CliScreen<I>;
+    type Instruments = I;
+}
+
+/// Population resolves each selected layout using the catalog and descriptions supplied by the CLI.
+struct PopEnv<I>(PhantomData<fn() -> I>);
+impl<I: Instruments>
+    ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv
+    for PopEnv<I>
+{
+    type Stores = CliStores<I>;
+    type Catalog = ryo_relations::CatalogService;
+    type Description = ryo_relations::DescriptionService;
+    type Instruments = I;
+}
+
+/// The CLI supplies the registered whole-file openers alongside the scan services.
 struct CliScan<I>(PhantomData<fn() -> I>);
 impl<I: Instruments> ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for CliScan<I> {
+    type Openers = Entries<Self>;
     type Catalog = ryo_relations::CatalogService;
     type Terms = ryo_relations::TermsService;
     type Stores = CliStores<I>;
     type ScreeningPass =
-        ryo_execute::domain::screening_pass::service::ScreeningPassService<CliScreen<I>, I>;
+        ryo_execute::domain::screening_pass::service::ScreeningPassService<PassEnv<I>>;
     type Run = CliRun<I>;
     type Bind = ryo_programs::bind::service::BindService<CliBind<I>>;
     type PrepareScreens = CliPrepareScreens<I>;
@@ -126,6 +149,7 @@ where
     D: ryo_corpus::outbound::corpus::interface::CorpusPort + 'static,
     G: ryo_corpus::outbound::corpus::interface::CorpusPort + 'static,
 {
+    type Compiled = ryo_lint::PathGlobs;
     type DiskCorpus = D;
     type GivenCorpus = G;
     type Scan = ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<CliScan<I>>;
@@ -154,10 +178,10 @@ fn lower<I: Instruments>(kit: &I) -> ryo_plan::lower::service::LowerService<CliL
 
 /// Finding 1 and ledger L29: `query validate`'s use case, the front checks holding the operator catalog (mirrors
 /// `service: ValidateUseCaseImpl::new(` @2a207464c:crates/ryo/cli/src/resources/query/validate/composition.rs:33).
-fn validate<I: Instruments>(
-    port: Arc<dyn LanguagePort>,
+fn validate<I: Instruments, L: LanguagePort + 'static>(
+    port: Arc<L>,
     kit: &I,
-) -> ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<I> {
+) -> impl ValidateUseCase + use<I, L> {
     let check = ryo_ryoql::check::service::CheckService::<CliCheck<I>>::new(
         ryo_ryoql::syntax::service::SyntaxService::new(kit.clone()),
         ryo_relations::catalog::service::CatalogService::default(),
@@ -166,8 +190,8 @@ fn validate<I: Instruments>(
     );
     ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(
         ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts {
-            check: Arc::new(ryo_validate::outbound::check::factory::ryoql(check)),
-            judge: Arc::new(ryo_validate::outbound::judge::factory::plan(lower(kit))),
+            check: ryo_validate::outbound::check::factory::ryoql(check, kit.clone()),
+            judge: ryo_validate::outbound::judge::factory::plan(lower(kit), kit.clone()),
             language: port,
             instruments: kit.clone(),
         },
@@ -221,19 +245,23 @@ impl<V: ValidateUseCase> ryo_lint::RefusalPort for CliRefusal<V> {
                 };
                 ryo_lint::Refusal::Spanned(diagnostic.into())
             }
-            Err(ryo_validate::ValidateError::UnknownKind { reason, origin }) => {
+            Err(ryo_validate::ValidateError::UnknownKind {
+                reason,
+                origin,
+                span,
+            }) => {
                 let error = match origin {
                     ryo_ryoql::Attribution::Located(origin) if attributed(&origin) => {
                         ryo_ryoql::CheckError::Located {
                             error: Box::new(ryo_ryoql::CheckError::Invalid {
-                                span: origin.span,
+                                span,
                                 message: reason,
                             }),
                             origin,
                         }
                     }
                     _ => ryo_ryoql::CheckError::Invalid {
-                        span: whole,
+                        span,
                         message: reason,
                     },
                 };
@@ -273,38 +301,43 @@ impl<I: Instruments> ryo_lint::QueryHeadingsPort for Headings<I> {
                 observations: Vec::new(),
                 hosted: Vec::new(),
             })
-            .map_err(|error| ryo_lint::Message(error.to_string().into()))?;
+            .map_err(|error| {
+                ryo_lint::Message::from(ryo_ryoql::RefusedQuery::from(error).to_string())
+            })?;
         let judged = self
             .lower
             .judge(&checked, &ryo_relations::KindVocabularies(Vec::new()))
-            .map_err(|error| ryo_lint::Message(error.to_string().into()))?;
+            .map_err(|error| ryo_lint::Message::from(error.to_string()))?;
         Ok(judged
             .headings
             .into_iter()
-            .map(|name| ryo_lint::Heading(name.0))
+            .map(|name| ryo_lint::Heading::from(String::from(name)))
             .collect())
     }
 }
 
 /// Findings 1, 2 and 4, ledger L24, L39, L45, L47, L51, L55, L66: `query run`'s composition, every service handed the
-/// kit through `new`; one scheduler held four times (the caller's, `LintPorts.scheduler`, lint's spread, the cross-file
-/// spread); one `Stores` cloned to the scan and the population and moved into the cross-file use case; lint's one
+/// kit through `new`; the injected scheduler forwarded to the lint ports and spread constructors; one `Stores` cloned to the scan and the population and moved into the cross-file use case; lint's one
 /// keep-nothing adapter (owner D4); the rows edge's per-rule budget `budget` (mirrors
 /// `Arc::new(scheduler::factory::rayon(started)),` @f4ae3bd802:crates/ryo/cli/src/resources/query/run/composition.rs:84).
-fn query_run<I: Instruments>(
-    languages: ryo_language::Languages,
+fn rows_ports<I: Instruments>(
+    registered: Registered<I>,
     scheduler: Arc<dyn ryo_scheduler::SchedulerPort>,
     workers: ryo_scheduler::WorkerCount,
     skipped: ryo_corpus::SkippedDirectories,
     memory: ryo_lint::MemoryBudget,
     kit: I,
-) -> Box<dyn RowsUseCase> {
+) -> RowsPorts<impl LintEnv> {
+    let Registered { languages, openers } = registered;
     let scope_languages: Arc<[_]> = languages
         .0
         .iter()
         .map(|c| ryo_lint::ScopeLanguage {
             name: c.name().clone(),
             build: c.build().clone(),
+            configuration: ryo_lint::ScopeConfiguration::from(
+                <&str>::from(c.walk().configuration_identity()).to_owned(),
+            ),
         })
         .collect();
     let named = languages
@@ -312,12 +345,12 @@ fn query_run<I: Instruments>(
         .iter()
         .flat_map(|c| c.walk().named_declarations())
         .map(|r| ryo_ryoql::NamedRelationSchema {
-            name: ryo_relations::RelationName(<&str>::from(r.name).into()),
+            name: ryo_relations::RelationName::from(<&str>::from(r.name).to_owned()),
             columns: r
                 .columns
                 .iter()
                 .map(|c| ryo_table::ShapeColumn {
-                    name: ryo_table::ColumnName(<&str>::from(c.name).into()),
+                    name: ryo_table::ColumnName::from(<&str>::from(c.name).to_owned()),
                     kind: c.kind,
                 })
                 .collect(),
@@ -333,22 +366,30 @@ fn query_run<I: Instruments>(
             kit.clone(),
         ),
     });
-    let port: Arc<dyn LanguagePort> = Arc::new(ryo_language::outbound::language::factory::linked(
+    let port = Arc::new(ryo_language::outbound::language::factory::linked(
         languages,
+        kit.clone(),
+    ));
+    let instruments = kit.clone();
+    let disk_kit = kit.clone();
+    let disk_skipped = skipped.clone();
+    let memory_port = Arc::new(ryo_lint::outbound::memory::factory::sysinfo(
+        memory,
         kit.clone(),
     ));
     let lint = Box::new(move |bytes| {
         let kit = kit.clone();
         let budget = ryo_lint::outbound::budget::factory::resident_memory(
-            ryo_lint::outbound::memory::factory::sysinfo(memory),
+            ryo_lint::outbound::memory::factory::sysinfo(memory, kit.clone()),
             bytes,
+            kit.clone(),
         );
         let kernels = CliKernels::new(
             ryo_operators::compare::service::CompareService::new(kit.clone()),
             kit.clone(),
         );
         let stores = CliStores::new(
-            ryo_store::domain::column_pool::service::ColumnPoolService::new(),
+            ryo_store::domain::column_pool::service::ColumnPoolService::new(kit.clone()),
             kit.clone(),
         );
         let syntax = ryo_ryoql::syntax::service::SyntaxService::<CliSyntax<I>>::new(kit.clone());
@@ -362,14 +403,12 @@ fn query_run<I: Instruments>(
         let bind = ryo_programs::bind::service::BindService::<CliBind<I>>::new(
             lower(&kit),
             ryo_operators::prepare::service::PrepareService::new(kernels.clone(), kit.clone()),
+            ryo_relations::CatalogService::default(),
             kit.clone(),
         );
         let run = || {
             CliRun::new(
-                CliKernels::new(
-                    ryo_operators::compare::service::CompareService::new(kit.clone()),
-                    kit.clone(),
-                ),
+                kernels.clone(),
                 ryo_operators::stops::service::StopsService::new(kit.clone()),
                 kit.clone(),
             )
@@ -381,7 +420,7 @@ fn query_run<I: Instruments>(
         );
         let scan =
             ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::<CliScan<I>>::new(
-                ryo_execute::domain::screening_pass::service::ScreeningPassService::new(
+                ryo_execute::domain::screening_pass::service::ScreeningPassService::<PassEnv<I>>::new(
                     screen,
                     kit.clone(),
                 ),
@@ -398,18 +437,21 @@ fn query_run<I: Instruments>(
                 ryo_tree::locate::service::LocateService::new(kit.clone()),
                 ryo_relations::CatalogService::default(),
                 ryo_relations::TermsService::default(),
+                openers.clone(),
                 kit.clone(),
             );
-        let population = ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(
-        Arc::clone(&port),
+        let population = ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::<PopEnv<I>>::new(
+        port.clone(),
         stores.clone(),
+        ryo_relations::CatalogService::default(),
+        ryo_relations::DescriptionService::default(),
         kit.clone(),
     );
         let cross_file =
             ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl::<
                 CliCrossFile<I, _>,
             >::new(
-                Arc::clone(&port),
+                port.clone(),
                 stores,
                 run(),
                 ryo_tree::locate::service::LocateService::new(kit.clone()),
@@ -426,8 +468,11 @@ fn query_run<I: Instruments>(
         let skipped = skipped.clone();
         ryo_lint::inbound::use_cases::lint::use_case::LintPorts::<CliLint<I, _, _, _>> {
             scope_languages: Arc::clone(&scope_languages),
-            languages: Arc::clone(&port),
-            load: Arc::new(ryo_lint::outbound::load::factory::programs(load)),
+            languages: port.clone(),
+            load: Arc::new(ryo_lint::outbound::load::factory::programs(
+                load,
+                kit.clone(),
+            )),
             population: Arc::new(population),
             scan,
             receive: ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl::new(
@@ -445,11 +490,15 @@ fn query_run<I: Instruments>(
             given_corpus: Box::new(move |given, inventory| {
                 ryo_corpus::outbound::corpus::factory::memory(given, inventory, given_kit.clone())
             }),
-            globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset()),
-            kept_run: Arc::new(ryo_lint::outbound::kept_run::factory::off()),
-            session_report: Arc::new(ryo_lint::outbound::session_report::factory::off()),
+            globs: Arc::new(ryo_lint::outbound::path_globs::factory::globset(
+                kit.clone(),
+            )),
+            kept_run: Arc::new(ryo_lint::outbound::kept_run::factory::off(kit.clone())),
+            session_report: Arc::new(ryo_lint::outbound::session_report::factory::off(
+                kit.clone(),
+            )),
             refusal: Arc::new(CliRefusal {
-                validate: validate(Arc::clone(&port), &kit),
+                validate: validate(port.clone(), &kit),
             }),
             spread: ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(
                 Arc::clone(&scheduler),
@@ -461,34 +510,253 @@ fn query_run<I: Instruments>(
             instruments: kit,
         }
     });
-    Box::new(
-        ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(
-            ryo_lint::inbound::use_cases::rows::use_case::RowsPorts {
-                lint,
-                headings,
-                memory: Arc::new(ryo_lint::outbound::memory::factory::sysinfo(memory)),
-            },
-        ),
-    )
+    RowsPorts {
+        lint,
+        headings,
+        memory: memory_port,
+        instruments,
+        disk: Box::new(move |root| {
+            ryo_corpus::outbound::corpus::factory::ignore(
+                root.clone(),
+                Vec::new(),
+                disk_skipped.clone(),
+                disk_kit.clone(),
+            )
+        }),
+    }
 }
 
-/// Ledger L53 (consumer): the one language list built once, each language handed the kit, a bad fixed-name set
-/// answered as an error (mirrors `pub(crate) fn linked() -> impl LanguagePort {`
-/// @2a207464c:crates/ryo/cli/src/languages.rs:25).
-fn connections<I: Instruments>(
+/// A CLI-local scheduler exposes pool ownership without starting worker threads.
+#[derive(Debug)]
+struct LocalScheduler;
+
+impl ryo_scheduler::SchedulerPort for LocalScheduler {
+    fn run(
+        &self,
+        workers: &mut [Box<dyn FnMut(ryo_scheduler::JobNumber) + Send + '_>],
+        count: ryo_scheduler::JobCount,
+    ) -> Result<(), ryo_scheduler::SchedulerError> {
+        let Some(worker) = workers.first_mut() else {
+            return Err(ryo_scheduler::SchedulerError::NoWorkers);
+        };
+        for index in 0..u32::from(count) {
+            worker(ryo_scheduler::JobNumber::from(index));
+        }
+        Ok(())
+    }
+
+    fn on_owner(&self, work: &mut (dyn FnMut() + Send)) -> Result<(), ryo_scheduler::SchedulerError> {
+        work();
+        Ok(())
+    }
+}
+
+/// Exercise the production ports builder before the scheduler is hidden (CLI run/composition.rs:84).
+fn scheduler_owners(
+    registered: Registered<PointCounter>,
+    workers: ryo_scheduler::WorkerCount,
+    skipped: ryo_corpus::SkippedDirectories,
+    bytes: ryo_lint::MemoryBytes,
+    kit: PointCounter,
+) {
+    let scheduler: Arc<dyn ryo_scheduler::SchedulerPort> = Arc::new(LocalScheduler);
+    let ports = rows_ports(
+        registered,
+        scheduler.clone(),
+        workers,
+        skipped,
+        ryo_lint::MemoryBudget::Machine,
+        kit,
+    );
+    let lint = (ports.lint)(bytes);
+    assert!(Arc::ptr_eq(&lint.scheduler, &scheduler));
+}
+
+/// A registrar receives each concrete supplier before the whole-file worker is erased (U1).
+fn registered<I: Instruments, R: ryo_language::LanguageRegistration>(
     kit: &I,
-) -> Result<ryo_language::Languages, ryo_language::FixedNamesError> {
-    Ok(ryo_language::Languages(vec![
-        ryo_css::linked(kit.clone())?,
-        ryo_go::linked(kit.clone())?,
-        ryo_html::linked(kit.clone())?,
-        ryo_json::linked(kit.clone())?,
-        ryo_markdown::linked(kit.clone())?,
-        ryo_python::linked(kit.clone())?,
-        ryo_rust::linked(kit.clone())?,
-        ryo_toml::linked(kit.clone())?,
-        ryo_typescript::linked(kit.clone())?,
-    ]))
+    registrar: &mut R,
+) -> Result<Vec<R::Registered>, ryo_language::FixedNamesError> {
+    Ok(vec![
+        ryo_css::register(kit.clone(), registrar)?,
+        ryo_go::register(kit.clone(), registrar)?,
+        ryo_html::register(kit.clone(), registrar)?,
+        ryo_json::register(kit.clone(), registrar)?,
+        ryo_markdown::register(kit.clone(), registrar)?,
+        ryo_python::register(kit.clone(), registrar)?,
+        ryo_rust::register(kit.clone(), registrar)?,
+        ryo_toml::register(kit.clone(), registrar)?,
+        ryo_typescript::register(kit.clone(), registrar)?,
+    ])
+}
+
+/// Metadata and worker registration share the single checked walk from each language factory.
+struct SharedWalk<W>(Arc<W>);
+
+impl<W: ryo_language::WalkEngine> ryo_language::WalkEngine for SharedWalk<W> {
+    fn capabilities(&self) -> Vec<ryo_relations::OptionalCapability> {
+        self.0.capabilities()
+    }
+    fn configuration_identity(&self) -> ryo_language::ParseConfigurationIdentity<'_> {
+        self.0.configuration_identity()
+    }
+    fn coverage(&self, relation: ryo_relations::Relation) -> ryo_language::Coverage {
+        self.0.coverage(relation)
+    }
+    fn includes_expansions(&self, relation: ryo_relations::Relation) -> ryo_relations::Expansions {
+        self.0.includes_expansions(relation)
+    }
+    fn kind_count(&self) -> ryo_table::Count {
+        self.0.kind_count()
+    }
+    fn named_declarations(&self) -> &'static [ryo_language::FileRelation] {
+        self.0.named_declarations()
+    }
+    fn open(&self) -> Box<dyn ryo_language::NumberedReader + '_> {
+        self.0.open()
+    }
+    fn projections(&self) -> &'static [ryo_relations::Relation] {
+        self.0.projections()
+    }
+    fn recognizes(
+        &self, path: ryo_language::SourcePath<'_>, naming: ryo_language::LanguageNaming,
+    ) -> ryo_language::Recognition {
+        self.0.recognizes(path, naming)
+    }
+    fn skips(&self) -> &'static [ryo_language::SkippedDirectory] {
+        self.0.skips()
+    }
+    fn source_words(&self) -> ryo_language::SourceWords {
+        self.0.source_words()
+    }
+    fn spells(&self, kind: ryo_tree::KindBits) -> ryo_language::TextCarriage {
+        self.0.spells(kind)
+    }
+    fn unknown_reasons(&self) -> &'static [ryo_relations::UnknownName] {
+        self.0.unknown_reasons()
+    }
+    fn uses_project(&self) -> ryo_language::ProjectUse {
+        self.0.uses_project()
+    }
+    fn vocabulary(&self) -> ryo_language::WalkVocabulary {
+        self.0.vocabulary()
+    }
+}
+
+use ryo_execute::ScanResult;
+use ryo_language::LanguageNumber;
+use ryo_table::StoreFactory;
+use ryo_execute::inbound::use_cases::scan::use_case::{ScanEnv, ScanUseCaseImpl};
+use ryo_execute::{WholeFileOpeners, WholeFileWorker, WorkerFile};
+
+/// Retain one typed reader and the injected execution service across this job's files (check_session.rs:989).
+struct RegisteredWorker<'s, E, R> {
+    /// Supplies the run, pass, locator and instruments used by this visit.
+    service: &'s ScanUseCaseImpl<E>,
+    /// Keeps the provider's concrete reader state between files.
+    reader: R,
+}
+
+impl<E: ScanEnv, R: ryo_language::TypedReader> WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate>
+    for RegisteredWorker<'_, E, R> {
+    fn scan(&mut self, file: WorkerFile<'_, '_, <E::Stores as StoreFactory>::Store, E::Locate>) -> ScanResult {
+        file.visit_with(self.service, &mut self.reader)
+    }
+}
+
+/// One registered provider opens its reader before whole-file dispatch erases the worker type.
+trait Entry<E: ScanEnv>: Send + Sync {
+    /// Open one worker for the selected ordinal and retain its typed reader between files.
+    fn open<'s>(&'s self, service: &'s ScanUseCaseImpl<E>)
+        -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's>;
+}
+
+impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::Instruments>
+    Entry<E> for ryo_language::NumberedWalk<W, I> {
+    fn open<'s>(&'s self, service: &'s ScanUseCaseImpl<E>)
+        -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {
+        Box::new(RegisteredWorker { service, reader: self.open_typed() })
+    }
+}
+
+/// The scan retains a shared vector ordered by the registration ordinal.
+struct Entries<E: ScanEnv>(Arc<[Arc<dyn Entry<E>>]>);
+
+impl<E: ScanEnv> WholeFileOpeners<E> for Entries<E> {
+    fn open<'s>(&'s self, language: LanguageNumber, service: &'s ScanUseCaseImpl<E>)
+        -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {
+        self.0[u32::from(language) as usize].open(service)
+    }
+}
+
+
+impl<E: ScanEnv> Clone for Entries<E> {
+    fn clone(&self) -> Self { Self(Arc::clone(&self.0)) }
+}
+
+/// Production registration keeps the checked provider alive in both halves of the pair.
+struct CliRegistration<I>(PhantomData<fn() -> I>);
+
+impl<I: Instruments> ryo_language::LanguageRegistration for CliRegistration<I> {
+    type Registered = (ryo_language::LanguageConnection, Arc<dyn Entry<CliScan<I>>>);
+
+    fn register<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
+        K: Instruments, P: ryo_language::ProjectEngine + 'static>(
+        &mut self, name: ryo_relations::LanguageName, build: ryo_language::LanguageBuild,
+        walk: ryo_language::NumberedWalk<W, K>, project: P,
+    ) -> Self::Registered {
+        let walk = Arc::new(walk);
+        let metadata = ryo_language::LanguageConnection::new(name, build, SharedWalk(walk.clone()), project);
+        (metadata, walk)
+    }
+}
+
+/// The same ordinal identifies a language to the lint port and its worker to execute.
+struct Registered<I: Instruments> {
+    /// Supplies names, capabilities, vocabulary and metadata to the language port.
+    languages: ryo_language::Languages,
+    /// Opens the typed provider for an active language at worker creation.
+    openers: Entries<CliScan<I>>,
+}
+
+/// Construct the registry from the same ordered pairs as the metadata port.
+fn run_languages<I: Instruments>(kit: &I) -> Result<Registered<I>, ryo_language::FixedNamesError> {
+    let pairs = registered(kit, &mut CliRegistration::<I>(PhantomData))?;
+    let (metadata, workers): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+    Ok(Registered { languages: ryo_language::Languages(metadata), openers: Entries(workers.into()) })
+}
+
+/// Record the CLI's selection without opening a language reader.
+#[derive(Default)]
+struct RecordingEntry(std::sync::atomic::AtomicUsize);
+
+/// The entry supplies this local worker so selection requires no file or scan result.
+struct UnusedWorker;
+
+impl<S: ryo_table::Tables, L: ryo_tree::Locate> WholeFileWorker<S, L> for UnusedWorker {
+    fn scan(&mut self, _: WorkerFile<'_, '_, S, L>) -> ScanResult {
+        unreachable!("selecting an entry does not submit a file")
+    }
+}
+
+impl<E: ScanEnv> Entry<E> for RecordingEntry {
+    fn open<'s>(&'s self, _: &'s ScanUseCaseImpl<E>)
+        -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Box::new(UnusedWorker)
+    }
+}
+
+/// CLI dispatch opens only the entry at the requested ordinal (check_session.rs:989).
+fn selected_entry(service: &ScanUseCaseImpl<CliScan<PointCounter>>) {
+    use std::sync::atomic::Ordering::Relaxed;
+    let first = Arc::new(RecordingEntry::default());
+    let second = Arc::new(RecordingEntry::default());
+    let entries: Vec<Arc<dyn Entry<CliScan<PointCounter>>>> = vec![first.clone(), second.clone()];
+    let entries = Entries(entries.into());
+    let _worker = entries.open(LanguageNumber::from(1_u32), service);
+    assert_eq!(first.0.load(Relaxed), 0);
+    assert_eq!(second.0.load(Relaxed), 1);
 }
 
 /// Only the two private edge fields read by the worker composition (resources.rs:68-82).
@@ -505,19 +773,15 @@ enum CommandRequest {
     /// A full standalone check.
     Validate(ryo_validate::ValidateRequest),
 }
-/// Borrow the single connection set for edge creation, then move it and I into the selected leaf (resources.rs).
+/// Build each selected provider once and preserve both halves of its registration at scan dispatch (resources.rs).
 fn dispatch<I: Instruments>(
-    request: CommandRequest,
-    machine: ryo_scheduler::WorkerCount,
-    kit: I,
+    request: CommandRequest, machine: ryo_scheduler::WorkerCount, kit: I,
 ) -> Result<(), String> {
-    let languages = connections(&kit).map_err(|e| fixed(&e))?;
-    let edge = edge_at(&languages, machine);
+    let registered = run_languages(&kit).map_err(|e| fixed(&e))?;
+    let edge = edge_at(&registered.languages, machine);
     match request {
-        CommandRequest::Run(request, bytes) => {
-            run_query(&edge, languages, request, bytes, kit).map(drop)
-        }
-        CommandRequest::Validate(request) => validate_query(&edge, languages, request, kit),
+        CommandRequest::Run(request, bytes) => run_query(&edge, registered, request, bytes, kit).map(drop),
+        CommandRequest::Validate(request) => validate_query(&edge, registered.languages, request, kit),
     }
 }
 /// Preserve the actual language-key order while forming the owned corpus value (resources.rs:60).
@@ -529,7 +793,7 @@ fn edge_at(
         languages
             .skipped()
             .into_keys()
-            .map(|key| <&'static str>::from(key).into())
+            .map(|key| ryo_language::FilePath::from(<&'static str>::from(key).to_owned()))
             .collect(),
     );
     CommandEdge { machine, skipped }
@@ -553,7 +817,7 @@ fn validate_query<I: Instruments>(
 /// Type witness for both byte-budget cases and the one scheduler passed to rows (query/run/command.rs:41-55).
 fn run_query<I: Instruments>(
     edge: &CommandEdge,
-    languages: ryo_language::Languages,
+    registered: Registered<I>,
     request: ryo_lint::RunRequest,
     bytes: u64,
     kit: I,
@@ -571,28 +835,34 @@ fn run_query<I: Instruments>(
         ryo_lint::MemoryBudget::Machine,
         ryo_lint::MemoryBudget::Bytes,
     );
-    let rows = query_run(
-        languages,
+    let ports = rows_ports(
+        registered,
         scheduler,
         workers,
         edge.skipped.clone(),
         memory,
         kit,
     );
-    rows_result(rows.as_ref(), request).map_err(|error| error.to_string())
+    rows_result(&RowsUseCaseImpl::new(ports), request).map_err(|error| error.to_string())
 }
 
-/// Ledger L48 (proof) and finding 6: the entry the tools package's `ryo-profile` calls with supplied arguments and the off kit (mirrors `ryo_cli::resources::run(here, machine)` @2a207464c:crates/ryo/cli/src/main.rs:41).
+/// Standalone command-tree contract at build 139 tests/command_tree.rs:70 exercises the library's public tree.
+fn command_tree_contract() {
+    ryo_cli::resources::command().debug_assert();
+}
+
+/// Ledger L48 (proof) and finding 6: the entry the tools package's `ryo-profile` calls with supplied arguments and a CLI-local measuring kit (mirrors `ryo_cli::resources::run(here, machine)` @2a207464c:crates/ryo/cli/src/main.rs:41).
 fn entry(
     here: ryo_language::RootPath,
     machine: ryo_scheduler::WorkerCount,
     args: Vec<std::ffi::OsString>,
+    kit: PointCounter,
 ) {
     let _ = ryo_cli::resources::run(
         here,
         machine,
         ryo_cli::resources::CommandLine(args),
-        ryo_measure::InstrumentsOff::new(),
+        kit,
     );
 }
 
@@ -711,14 +981,6 @@ fn worker_rules(
     error: &ryo_ryoql::CheckError,
 ) -> (usize, ryo_ryoql::CheckError) {
     (rules.len(), error.clone())
-}
-
-/// A kept-call handle exposes scope lookup to a one-call consumer (SDK query/run/entry.rs:69).
-fn kept(
-    port: &dyn ryo_lint::KeptRunPort,
-    inputs: &ryo_lint::ScopeInputs,
-) -> Result<ryo_lint::KeptLookup, ryo_cache::CacheError> {
-    Ok(port.lookup()?.scope(inputs))
 }
 
 /// What the private `Encoded` is: an answer's text and its JSON, object safe (mirror of the listed
@@ -956,18 +1218,52 @@ fn fault<E: std::error::Error>(error: &E) -> String {
 }
 
 /// Exercise the CLI-facing error types and debug view without imposing collaborator bounds (output.rs:209).
-fn reports<I: Instruments>(
-    ports: &ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<I>,
+fn reports<C, J, L, I>(
+    ports: &ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts<C, J, L, I>,
     lint: &ryo_lint::LintError,
     validate: &ryo_validate::ValidateError,
 ) -> String {
     format!("{ports:?} {} {}", fault(lint), validate)
 }
 
-/// The product and fixture both name the measuring adapter through measure's contract (main.rs:41).
-fn measured(point: ryo_measure::PointName, events: &ryo_measure::RecordedEvents) {
-    let _: ryo_measure::Unmeasured = ryo_measure::InstrumentsOff::new().enter(point);
-    ryo_measure::instruments::fixtures::tool_contract::reports_every_point(events, &[point]);
+/// Test-owned kit counts entries at the selected production point across worker clones.
+#[derive(Clone)]
+struct PointCounter {
+    /// The point whose invocation count the composition test checks.
+    point: ryo_measure::PointName,
+    /// All worker clones contribute to the same observation.
+    count: Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl Instruments for PointCounter {
+    type Start = ();
+    fn enter(&self, point: ryo_measure::PointName) {
+        if point == self.point {
+            self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
+    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+}
+
+/// Verify the command forwards a rows request once and preserves the refusal supplied by its dependency.
+fn local_rows_refusal(request: ryo_lint::RunRequest, error: ryo_lint::RunError) {
+    /// The CLI observes exactly one call to its rows seam.
+    struct RefusingRows {
+        /// Count calls to detect retries after failure.
+        calls: std::sync::atomic::AtomicUsize,
+        /// Return a known error to verify the CLI preserves it.
+        error: ryo_lint::RunError,
+    }
+    impl RowsUseCase for RefusingRows {
+        fn rows(&self, _: ryo_lint::RunRequest) -> Result<ryo_lint::RunReport, ryo_lint::RunError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Err(self.error.clone())
+        }
+    }
+    let rows = RefusingRows { calls: 0.into(), error: error.clone() };
+    assert!(matches!(rows_result(&rows, request), Err(actual) if actual == error));
+    assert_eq!(rows.calls.load(std::sync::atomic::Ordering::Relaxed), 1);
 }
 
 /// Exercise the actual terminal stream sequence and return both spawn and wait errors (output/pager.rs:49-73).
@@ -1003,9 +1299,16 @@ fn summary(
     (summary.relations, summary.operators)
 }
 
-/// A linked-language fixture may use checked static text and read the expected cell (M2.113).
-fn expected_name() -> ryo_language::contract::ExpectedCell {
-    const NAME: ryo_language::contract::ExpectedText =
-        ryo_language::contract::name(ryo_language::contract::ExpectedName::literal(b"name"));
-    NAME.cell()
+/// Exercise the two disk and glob inputs independently before the rows service takes ownership.
+fn rows_disk<E: LintEnv>(ports: &RowsPorts<E>, root: &ryo_language::RootPath) -> E::DiskCorpus {
+    (ports.disk)(root)
+}
+
+/// The CLI can compile independent filter lists through its chosen glob adapter (SDK session/entry.rs:303).
+fn filters<G: ryo_lint::PathGlobsPort>(
+    globs: &G,
+    first: &[ryo_lint::Glob],
+    other: &[ryo_lint::Glob],
+) -> Result<(G::Compiled, G::Compiled), ryo_lint::PathGlobsError> {
+    Ok((globs.compile(first)?, globs.compile(other)?))
 }

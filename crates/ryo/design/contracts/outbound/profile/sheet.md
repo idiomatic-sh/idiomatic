@@ -23,18 +23,17 @@ mains use it.
 
 The design:
 
-- The crate is one outbound port, placed as nu-hex 0.4.0 places every outbound crate (the scheduler is the model;
+- The crate is one outbound port, placed as nu-hex 0.4.1 places every outbound crate (the scheduler is the model;
   tm-entries.md 10d). The port `instruments` (`src/outbound/instruments/`): `interface.rs` `InstrumentsPort:
   ryo_measure::Instruments` with `lines() -> MeterLines` and `finish()`, and `RunClocksPort: InstrumentsPort` with one
   method, `clocks() -> ClocksLine`; `types.rs` `MeterLines`, `MeterLine` (moved from ryo_measure), `ClocksLine`,
-  `TraceFile`, `PerfControl`; `factory.rs`, one function per adapter, named for its directory;
+  `TraceFile`, `PerfControl`, `InstructionControl`; `factory.rs`, one function per adapter, named for its directory;
   `adapters/<dir>/adapter.rs` for each of the nine real tools: `clock/InstrumentsClockAdapter`,
   `allocations/InstrumentsAllocationsAdapter`, `counts/InstrumentsCountsAdapter`, `trace/InstrumentsTraceAdapter`,
   `instructions/InstrumentsInstructionsAdapter`, `samples/InstrumentsSamplesAdapter`,
   `heap_snapshot/InstrumentsHeapSnapshotAdapter`, `hardware/InstrumentsHardwareAdapter`,
   `run_counters/InstrumentsRunCountersAdapter`, and the tenth, `on/InstrumentsOnAdapter`, each `pub(crate)`, built by
-  its factory and held by the edge as `impl InstrumentsPort` (`impl RunClocksPort` for the run counters and `on`);
-  `fixtures/` under `fixtures` (`contract.rs`, `fake.rs` `InstrumentsFake`, `fake_test.rs`).
+  its factory and held by the edge as `impl InstrumentsPort` (`impl RunClocksPort` for the run counters and `on`).
 - Each tool's measuring code is written once, in the port's crate-private module `tools`
   (`src/outbound/instruments/tools/<tool>/service.rs`: a `pub(crate) struct <Tool>Readings`, the tool's state, and
   `pub(crate) fn enter`, `leave` and `lines`, `outcome` for counts and run counters,
@@ -88,17 +87,14 @@ their own package in the repository's tools, so the `ryo` package compiles none 
 - PORTS: `InstrumentsPort` (supertrait `ryo_measure::Instruments`, `lines` and `finish`), `RunClocksPort` (supertrait
   `InstrumentsPort`, one method `clocks`), `MeterLines`, `MeterLine` and `ClocksLine` (the port's types.rs; derive
   `Clone`, `Debug`, `PartialEq`, `Eq`: plain-port-types).
-- FACTORIES: `TraceFile` and `PerfControl` (a trace path and an opaque shared FIFO session); ten factories, `clock()`, `allocations()`,
-  `counts()`, `trace(TraceFile)`, `instructions()`, `samples(PerfControl)`, `heap_snapshot()`, `hardware()` each
+- FACTORIES: `TraceFile` and the shared controls `PerfControl` and `InstructionControl`; ten factories, `clock()`,
+`allocations()`,
+  `counts()`, `trace(TraceFile)`, `instructions(InstructionControl)`, `samples(PerfControl)`, `heap_snapshot()`,
+  `hardware()` each
   `-> impl InstrumentsPort`, `run_counters()` and `on(TraceFile)` each `-> impl RunClocksPort` (factory-name; the
-  adapters stay `pub(crate)`, as the scheduler's, so no adapter impl is a public line); the port's fake
-  `InstrumentsFake { .. }` under `fixtures` (derives `Clone`, `Debug`, `Default`; one private `Arc<Mutex<..>>`; its
-  three impls: `Instruments`, `InstrumentsPort`, and `RunClocksPort` with every key `0.000000`, so it stands in for
-  any adapter).
-- The private contract `fixtures::contract::{CASES, check}` (`#[cfg(test)]`, as the scheduler's) runs measure's
-  `tool_contract` and parses `lines()` as METER rows with the tool's name and keys (spec.md section 5.2's table); each
-  `adapter_test.rs` and `fake_test.rs` calls `check`. The two dhat adapters are tested in `tests/allocations.rs` and
-  `tests/heap_snapshot.rs`, each a process whose global allocator is `dhat::Alloc` (dhat runs one profiler per process).
+  adapters stay `pub(crate)`, as the scheduler's, so no adapter impl is a public line).
+  Each adapter test drives the implementation directly. Both clock producers check nine ordered fields.
+  The two dhat adapters run in dedicated allocator integration tests.
 - Every `Start` is `Unmeasured`: an adapter keeps its per-point state per thread inside itself (a per-thread stack
   pushed at `enter`, popped at `leave`), so the start value carries nothing and no adapter type leaks into the engine
   crates' signatures. fit.rs proves a run-counters adapter of this shape in safe Rust (`Clone + Send + Sync + 'static`,
@@ -111,7 +107,10 @@ their own package in the repository's tools, so the `ryo` package compiles none 
   cross-file run and jobs, lint's load, registration (ledger L86) and decode, the scheduler's jobs) and answers the
   clock line (spec.md section 9).
 One run-counters kit per live session, cloned by workers. Charge `lint.lint.versions` even for an early continue;
-`lint.lint.decode` includes the completed-report clone. Only terminal `lint.lint.register` with outcome charged feeds
+Commit fill read_parse only at check_session.rs:1278 and evaluation only at :1611. Discard unposted deltas on fill
+refusal (:1228) and layout return (:1420). Stage off-owner chunk CPU per enclosing delivery until entry.rs:755 after
+successful joins. Post assembly only at :818. Receipt and part errors (:739,744) discard pending deltas. Every leave
+still records METER. Only terminal `lint.lint.register` with outcome charged feeds
 project. Classify each callback by its own caller via scheduler.off_owner_job; charge off-owner spread.job and
 decode_chunk only in that callback. Signed admission subtracts six phases from worker_cpu.
 On `lint.lint` outcome `epoch_complete`, publish this session’s cumulative bound_proofs by replacement.
@@ -120,56 +119,74 @@ readings. Each emitting library supplies its own prefix; only the shared contrac
 
 ### 5t. Tastemaker (tm-entries.md section 10)
 
-**Files (nu-hex 0.4.0, tm-entries.md 10d; PATTERN.md section 2, nu-hex 0.4.0's port and adapter parts).**
+**Files (nu-hex 0.4.1, tm-entries.md 10d; PATTERN.md section 2, nu-hex 0.4.1's port and adapter parts).**
 
 ```text
 crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/src/
 ├── lib.rs                  # `pub mod outbound;` only, no re-export
 ├── outbound.rs             # `pub mod instruments;` only
-└── outbound/               # the outbound layer (nu-hex 0.4.0)
-    ├── instruments.rs      # module file: interface, types, factory public; tools, adapters crate-private; fixtures gated
+└── outbound/               # the outbound layer (nu-hex 0.4.1)
+    ├── instruments.rs      # mod lines only
     └── instruments/        # the one port: real measuring tools behind the one trait
         ├── interface.rs    # InstrumentsPort (METER rows) and RunClocksPort (the clock line)
-        ├── types.rs        # MeterLines, MeterLine, ClocksLine, TraceFile, PerfControl
+        ├── types.rs        # MeterLines, MeterLine, ClocksLine, TraceFile, PerfControl, InstructionControl
         ├── factory.rs      # clock() .. run_counters(), on(TraceFile): one builder per adapter, called only by edges
-        ├── tools.rs        # pub(crate) mod lines only, one per tool, clock to run_counters
+        ├── tools.rs        # mod lines only
         ├── tools/          # each tool's measuring code once; the only files that name an outside crate
+        │   ├── allocations.rs # mod lines only
+        │   ├── counts.rs # mod lines only
+        │   ├── trace.rs # mod lines only
+        │   ├── instructions.rs # mod lines only
+        │   ├── samples.rs # mod lines only
+        │   ├── heap_snapshot.rs # mod lines only
+        │   ├── hardware.rs # mod lines only
+        │   ├── run_counters.rs # mod lines only
         │   ├── clock.rs    # `pub(crate) mod service;` (and so for each of the nine tools)
         │   └── clock/      # one folder per tool: clock, allocations, counts, trace, instructions, samples, heap_snapshot, hardware, run_counters
         │       └── service.rs # <Tool>Readings (its state) and enter, leave, lines (counts adds outcome, run counters clocks)
         ├── adapters.rs     # pub(crate) mod lines only, one per tool and on
-        ├── adapters/       # one thin adapter per tool and `on`, each built by its factory
-        │   ├── clock.rs    # `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` (allocations.rs, heap_snapshot.rs: adapter only)
-        │   ├── clock/      # InstrumentsClockAdapter: thread CPU and wall, latency histogram
-        │   │   ├── adapter.rs # the adapter: one field, its tool's readings; each method one call into tools
-        │   │   └── adapter_test.rs # runs the port's contract over the adapter
-        │   ├── allocations/ # InstrumentsAllocationsAdapter: dhat's blocks and bytes (adapter.rs; tests/allocations.rs)
-        │   ├── counts/     # InstrumentsCountsAdapter: calls, rows in and out, outcomes (adapter.rs, adapter_test.rs)
-        │   ├── trace/      # InstrumentsTraceAdapter: build 139's Chrome trace (adapter.rs, adapter_test.rs)
-        │   ├── instructions/ # InstrumentsInstructionsAdapter: Callgrind on by depth (adapter.rs, adapter_test.rs)
-        │   ├── samples/    # InstrumentsSamplesAdapter: perf enable and disable by depth (adapter.rs, adapter_test.rs)
-        │   ├── heap_snapshot/ # InstrumentsHeapSnapshotAdapter: dhat's live and peak bytes (adapter.rs; tests/heap_snapshot.rs)
-        │   ├── hardware/   # InstrumentsHardwareAdapter: PMU counters or `unsupported` (adapter.rs, adapter_test.rs)
-        │   ├── run_counters/ # InstrumentsRunCountersAdapter: build 139's clock keys (adapter.rs, adapter_test.rs)
-        │   └── on/         # InstrumentsOnAdapter: the five in-process tools at once (adapter.rs, adapter_test.rs)
-        ├── fixtures.rs     # module file: `pub mod fake; #[cfg(test)] pub(crate) mod contract; #[cfg(test)] mod fake_test;`
-        └── fixtures/       # test support behind `fixtures`
-            ├── contract.rs # CASES, check: measure's tool_contract, then lines() parsed as METER rows
-            ├── fake.rs     # InstrumentsFake: one METER row per entered point with accumulated calls, for other crates' tests
-            └── fake_test.rs # runs the contract over the fake
+        └── adapters/       # one thin adapter per tool and `on`, each built by its factory
+            ├── allocations.rs # mod lines only
+            ├── counts.rs # mod lines only
+            ├── trace.rs # mod lines only
+            ├── instructions.rs # mod lines only
+            ├── samples.rs # mod lines only
+            ├── heap_snapshot.rs # mod lines only
+            ├── hardware.rs # mod lines only
+            ├── run_counters.rs # mod lines only
+            ├── on.rs # mod lines only
+            ├── clock.rs    # `pub(crate) mod adapter; #[cfg(test)] mod adapter_test;` (allocations.rs, heap_snapshot.rs: adapter only)
+            ├── clock/      # InstrumentsClockAdapter: thread CPU and wall, latency histogram
+            │   ├── adapter.rs # the adapter: one field, its tool's readings; each method one call into tools
+            │   └── adapter_test.rs # checks nested and threaded events on the adapter
+            ├── allocations/ # InstrumentsAllocationsAdapter: dhat's blocks and bytes (adapter.rs; tests/allocations.rs)
+            ├── counts/     # InstrumentsCountsAdapter: calls, rows in and out, outcomes (adapter.rs, adapter_test.rs)
+            ├── trace/      # InstrumentsTraceAdapter: build 139's Chrome trace (adapter.rs, adapter_test.rs)
+            ├── instructions/ # InstrumentsInstructionsAdapter: Callgrind on by depth (adapter.rs, adapter_test.rs)
+            ├── samples/    # InstrumentsSamplesAdapter: perf enable and disable by depth (adapter.rs, adapter_test.rs)
+            ├── heap_snapshot/ # InstrumentsHeapSnapshotAdapter: dhat's live and peak bytes (adapter.rs; tests/heap_snapshot.rs)
+            ├── hardware/   # InstrumentsHardwareAdapter: PMU counters or `unsupported` (adapter.rs, adapter_test.rs)
+            ├── run_counters/ # InstrumentsRunCountersAdapter: build 139's clock keys (adapter.rs, adapter_test.rs)
+            └── on/         # InstrumentsOnAdapter: the five in-process tools at once (adapter.rs, adapter_test.rs)
 ```
 
-Beside `src/`: `Cargo.toml` (measure and the tool clients, libc, crabgrind and perf-event2 for Linux only; one feature,
-`fixtures = []`, test support only), `benches/performance.rs` (each adapter's enter and leave cost at N and 4N points,
+The library integration target `tests/port.rs` verifies that worker clones share the run-counters output.
+Measure is the only Ryo dependency across normal and dev builds. The library has no Cargo features.
+
+The heap tool includes `tools/heap_snapshot/service_test.rs` for its private peak-delta calculation.
+
+Beside `src/`: `Cargo.toml` (measure and the tool clients, libc, crabgrind and perf-event2 for Linux only; no Cargo
+features), `benches/performance.rs` (each adapter's enter and leave cost at N and 4N points,
 except the two dhat tools in benches/allocator.rs), `tests/allocations.rs` and `tests/heap_snapshot.rs`
 (the two dhat adapters, each in a process
 whose global allocator is `dhat::Alloc`).
 
 The profiler package `idiomatic-sh-ryo-profiler`, `tools/profiler/` (a member of `tools/Cargo.toml`; two `[[bin]]`, no
 library, no feature, `publish = false`): `tools/profiler/src/main.rs` (`ryo-profile`: jemalloc; `--tool` picks the
-adapter; `run`, then `lines()`, applicable `clocks()` and `finish()`), `tools/profiler/src/bin/ryo_profile_alloc/composition.rs`
+adapter; `run`, then `lines()`, applicable `clocks()` and `finish()`),
+`tools/profiler/src/bin/ryo_profile_alloc/composition.rs`
 (`ryo-profile-alloc`: `dhat::Alloc`; allocations or heap), and its end-to-end test `tests/profile.rs` (the two binaries
-over a pinned README fixture).
+over local inputs matching the README example).
 
 **Entries.** `crate-profile`, `nu-hex-profile` (tm-entries.md 10d), `internal-package-allowlist` (allowed-packages =
 ["idiomatic-sh-ryo-measure"]).
@@ -183,12 +200,12 @@ and the store; the entry's `include` globs name the engine crates and so leave t
 
 ## 6. Proof it brings
 
-Each adapter and the fake pass the port's contract `fixtures::contract::check` (measure's `tool_contract`: enter and
+Each adapter test drives its own implementation (enter and
 leave balanced over nested and threaded points; and `lines()` parse as METER rows with the tool's name and keys); the
-dhat adapters pass it in dedicated processes. Independent samples adapters share one FIFO session; overlapping
+dhat adapters run in dedicated processes. Independent samples adapters share one FIFO session; overlapping
 Callgrind workers each collect instructions. Trace writers finalize separate files on reused workers.
 `InstrumentsOnAdapter` writes its five tools' rows in tool order and the clock line; the profiler package's binaries
-print the rows and the line after a run (tests.tsv, 17 rows).
+print the rows and the line after a run (tests.tsv, 18 rows).
 
 ## 7. Perf gains it carries
 
@@ -241,7 +258,10 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
    want maxium instrumentation so we can default make great decisions" (D6); PM ruling R2 (no `unsafe`:
    2a207464c:crates/ryo/Cargo.toml:80-81).
 6. One run-counters kit per live session, cloned by workers. Charge `lint.lint.versions` even for an early continue;
-   `lint.lint.decode` includes the completed-report clone. Only terminal `lint.lint.register` with outcome charged feeds
+   Commit fill read_parse only at check_session.rs:1278 and evaluation only at :1611. Discard unposted deltas on fill
+   refusal (:1228) and layout return (:1420). Stage off-owner chunk CPU per enclosing delivery until entry.rs:755
+   after successful joins. Post assembly only at :818. Receipt and part errors (:739,744) discard pending deltas.
+   Every leave still records METER. Only terminal `lint.lint.register` with outcome charged feeds
    project. Classify each callback by its own caller via scheduler.off_owner_job; charge off-owner spread.job and
    decode_chunk only in that callback. Signed admission subtracts six phases from worker_cpu.
    The `epoch_complete` outcome on `lint.lint` replaces published `bound_proofs` with this session’s cumulative total.
@@ -253,9 +273,11 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
    allocator) are passed alone by the run that sets up their observer or allocator. Made: every tool still runs, in the
    run that can read it (D6).
 9. With --collect-atstart=no, toggle Callgrind on the executing thread at its outermost enter and final leave. Keep
-   depths by ThreadId across clones; outside Valgrind requests do nothing. Off Linux report collect=unsupported. The
-   collector constructs one PerfControl::new(path) per controlled FIFO and hands clones to independently constructed
-   samples adapters. Hold the shared mutex across both depth transition and command. On Linux open write-only with
+   depths by ThreadId across every adapter sharing the child’s InstructionControl; outside Valgrind requests do
+   nothing. Off Linux report collect=unsupported. The collector creates a distinct FIFO and observer per child and
+   passes only its path. The child constructs one PerfControl::new(path), clones it into its samples adapters and
+   joins workers before finish. Hold the shared mutex across both depth transition and command. On Linux open
+   write-only with
    O_NONBLOCK; write enable\n at 0→1 and disable\n at 1→0 in a single write. Absent reader, full pipe, disconnect,
    short write or other failure marks the session control=unsupported and releases the lock without retry. Off Linux
    report unsupported. Settled under M2.84.
@@ -265,14 +287,12 @@ CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition o
     once even with surviving clones. TraceReadings derives Clone and implements Debug manually without formatting the
     writer. Settled under M2.85.
 11. What a METER row holds per tool: **spec.md section 5.2's table** (the tool name, `heap` for the heap snapshot; its
-    keys; `<crate>` the emitting library’s static prefix, `ryo` for `sdk`). Made: checks/profiling.py:317-319,
-    :364-373.
+    keys; `<crate>` the emitting library’s static prefix, `ryo` for `sdk`). Made: checks/profiling.py:391-397 (KEYS
+    and TWIN_TOOLS).
 
 ## 11. Not checked
 
-- `tm check` against the TM gaps tm-entries.md 10d lists for this layout (the port spec places no `tools/`; nu-hex's
-  `library-only` condition does not read a root of `pub mod outbound;` alone; `io-at-boundary` excludes `**/adapters/**`
-  only, and `tools/samples/service.rs` opens perf's control FIFO); open for the tm-steward.
+- Run I4 on nu-hex 0.4.1 and port 0.3.5 for the outbound root, tool placement and FIFO I/O roles.
 - Each tool's cost at a point: measured by the bench at the build, no timed run yet.
 - crabgrind's build needs Valgrind's headers, or its client requests panic at run time (crabgrind 0.6.0
   build.rs:405-420); only the profiler package's build host needs them, as installing idiomatic-sh-ryo never builds

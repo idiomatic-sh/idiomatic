@@ -1,0 +1,62 @@
+description = "A provider's named fill handles the relation it declares and refuses an unknown name."
+why = "The declaration and the named fill must select the same language-owned relation."
+params = { lang = { type = "identifier", description = "The language that owns the walk implementation." } }
+query = '''
+param lang: string;
+let names = select id, file, span from "defines" where name = "named";
+let nodes = select id, file from "syntax-tree" where text = "";
+let body = axis(from=names, relation="syntax-child", direction=descendant, domain=nodes);
+let refs = select l.id as id, r.target as target from body as l join "reference" as r on l.related = r.occurrence;
+let owned = select id from refs where ($lang = "python" and glob_any(target, "{INDENT_REGION,**::INDENT_REGION}")) or ($lang = "rust" and glob_any(target, "{MENTION,**::MENTION}"));
+let owners = select * from names where $lang = "python" or $lang = "rust";
+let missing = antijoin(left=owners, right=owned, left-on=["id"], right-on=["id"]);
+let refusal = select id from refs where glob_any(target, "{WalkError::Unsupported,**::WalkError::Unsupported}");
+let silent = antijoin(left=names, right=refusal, left-on=["id"], right-on=["id"]);
+let findings = union(left=missing, right=silent);
+emit findings subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "Dispatch the declared relation in the provider's named fill and refuse unsupported names."
+help = "Use the relation declared by named_declarations and return WalkError::Unsupported for unknown names."
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "rust-holds"
+scenario = "rust named fill dispatch."
+given.params = { lang = "rust" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { if name == MENTION.name { return fill(name); } Err(WalkError::Unsupported) }'
+
+[[scenarios]]
+id = "rust-refused"
+scenario = "rust named fill dispatch."
+given.params = { lang = "rust" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { Err(WalkError::Unsupported) }'
+then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "python-holds"
+scenario = "python named fill dispatch."
+given.params = { lang = "python" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { if name == INDENT_REGION.name { return fill(name); } Err(WalkError::Unsupported) }'
+
+[[scenarios]]
+id = "python-refused"
+scenario = "python named fill dispatch."
+given.params = { lang = "python" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { Err(WalkError::Unsupported) }'
+then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]
+
+[[scenarios]]
+id = "html-holds"
+scenario = "html named fill dispatch."
+given.params = { lang = "html" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { Err(WalkError::Unsupported) }'
+
+[[scenarios]]
+id = "html-refused"
+scenario = "html named fill dispatch."
+given.params = { lang = "html" }
+given.files."src/inbound/use_cases/walk/service.rs" = 'fn named(name: Name) -> Result<FileRows, WalkError> { Ok(FileRows::Complete) }'
+then.findings = [{ path = "src/inbound/use_cases/walk/service.rs", line = 1 }]

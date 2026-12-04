@@ -1,17 +1,15 @@
-// Compile probes of outbound/scheduler: its listed interface used the way the moved code uses it.
+//! Compile probes of outbound/scheduler: its listed interface used the way the moved code uses it.
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
-use ryo_measure::{Instruments, InstrumentsOff, OutcomeName, PointName, RowsIn, RowsOut};
+use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
 use ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase;
 use ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
 use ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase;
 use ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl;
 use ryo_scheduler::outbound::scheduler::factory::{rayon, rayon_over, sequential};
-use ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake;
 use ryo_scheduler::{
-    JobCount, JobNumber, SchedulerError, SchedulerFailure, SchedulerPoint, SchedulerPort, Spread, WorkerCount,
+    JobCount, JobNumber, SchedulerError, SchedulerFailure, SchedulerPort, Spread, WorkerCount,
     WorkersAsked,
 };
 
@@ -33,8 +31,8 @@ impl<'a, I: Instruments> Extent<'a, I> {
     /// Pool refused the call.
     const UNAVAILABLE: OutcomeName = OutcomeName::literal(b"unavailable");
     /// Enter on this thread and close with the specified rows.
-    fn enter(kit: &'a I, point: SchedulerPoint, input: u64, output: u64) -> Self {
-        Self { kit, token: Some(kit.enter(point.into())), rows: (input.into(), output.into()) }
+    fn enter(kit: &'a I, point: PointName, input: u64, output: u64) -> Self {
+        Self { kit, token: Some(kit.enter(point)), rows: (input.into(), output.into()) }
     }
 }
 
@@ -46,64 +44,47 @@ impl<I: Instruments> Drop for Extent<'_, I> {
     }
 }
 
-/// Ledger L51 (proof): the spread use case is generic over the kit it keeps (mirrors
-/// `pub fn run<I, T, F>(scheduler: &dyn SchedulerPort, workers: usize, jobs: Vec<I>, work: F) -> (Vec<T>, f64)`
-/// @d2502dca4:crates/ryo/crates/executor/src/check_session/jobs.rs:11).
+/// K4 L51: compose the measured ordered spread at the edge (d2502dca4 jobs.rs:11).
 fn spread_use_case<I: Instruments>(p: Arc<dyn SchedulerPort>, w: WorkerCount, i: I) -> SpreadUseCaseImpl<I> {
     SpreadUseCaseImpl::new(p, w, i)
 }
 
-/// Finding 1 and ledger L51: both use cases keep `I` and are held through their trait bound, as lint holds
-/// `LintEnv::Spread` (mirrors `ryo_values::domain::runs::service::workers_to_start(`
-/// @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/composition.rs:43).
+/// K4 L39/L51: reuse the Copy width for both constructors, resolve sizing and enter the pool before sharing one port with lint (2a207464c composition.rs:43).
 fn edge_composes(machine: WorkerCount, asked: WorkersAsked) -> Result<Spread<usize>, SchedulerError> {
-    let kit = RecordingInstruments::new();
-    let sizing: WorkersToStartUseCaseImpl<RecordingInstruments> = WorkersToStartUseCaseImpl::new(machine, kit.clone());
+    let kit = LocalLog::default();
+    let sizing: WorkersToStartUseCaseImpl<LocalLog> = WorkersToStartUseCaseImpl::new(machine, kit.clone());
     let workers = sizing.workers_to_start(asked);
     let scheduler: Arc<dyn SchedulerPort> = Arc::new(rayon(workers, kit.clone()));
-    scheduler.on_owner(&mut || {})?;
+    let mut entered = false;
+    scheduler.on_owner(&mut || entered = true)?;
+    assert!(entered);
     let spread = spread_use_case(Arc::clone(&scheduler), workers, kit.clone());
-    let answers = held_by_lint(&spread)?;
+    let answers = held_by_lint(&spread);
     points_test(&kit);
     Ok(answers)
 }
 
-/// Finding 1: a caller holds the use case generically, never as `dyn` (mirrors
-/// `let (results, children) = jobs::run(scheduler, count, shards.iter().map(Vec::as_slice).collect(), |shard| {`
-/// @d2502dca4:crates/ryo/crates/executor/src/check_session/worker.rs:197).
-fn held_by_lint<S: SpreadUseCase>(spread: &S) -> Result<Spread<usize>, SchedulerError> {
-    let shards: Vec<&str> = vec!["a.py", "b.py"];
+/// K4: spread borrowed shards through the generic use case (d2502dca4 check_session/worker.rs:197).
+fn held_by_lint<S: SpreadUseCase>(spread: &S) -> Spread<usize> {
+    let shards = vec!["one", "second"];
     spread.spread(shards, str::len)
 }
 
-/// Ledger L39 (proof): WorkerCount is Copy
-/// (mirrors `let workers = self.workers.map_or(1, std::num::NonZeroUsize::get);` @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:763).
-fn same_count(c: WorkerCount) -> WorkerCount {
-    let kept = c;
-    let _again = c;
-    kept
+/// K4 L67/L3: read the six measured extents from one history (2a207464c values/src/profile.rs:113).
+fn points_test(kit: &LocalLog) {
+    let log = kit.0.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut counts = std::collections::HashMap::new();
+    for &(point, thread, entering) in log.iter() {
+        let (enters, leaves) = counts.entry((point, thread)).or_insert((0_u64, 0_u64));
+        if entering { *enters += 1; } else { *leaves += 1; }
+    }
+    for point in [SPREAD, RUN, JOB, OFF_OWNER, ON_OWNER, SIZING] {
+        assert!(counts.keys().any(|&(seen, _)| seen == point));
+    }
+    assert!(counts.values().all(|(enters, leaves)| enters == leaves));
 }
 
-/// Ledger L67 and L3: the points test reads the recorded events through measure's one concept (also available at the crate root), one name per `SchedulerPoint` (mirrors `pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {`
-/// @2a207464c:crates/ryo/crates/values/src/profile.rs:113).
-fn points_test(kit: &RecordingInstruments) {
-    let points = [
-        PointName::from(SchedulerPoint::Spread),
-        PointName::from(SchedulerPoint::Run),
-        PointName::from(SchedulerPoint::Job),
-        PointName::from(SchedulerPoint::OffOwnerJob),
-        PointName::from(SchedulerPoint::OnOwner),
-        PointName::from(SchedulerPoint::WorkersToStart),
-    ];
-    ryo_measure::reports_every_point(&kit.events(), &points);
-    ryo_measure::instruments::fixtures::tool_contract::reports_every_point(&kit.events(), &points);
-}
-
-/// Findings 2 and 3 (check 2, real Rust): `spread`'s body moved from d2502dca4's `jobs::run`, written to the workspace
-/// lints (no `as`, no `expect`, no indexing), entering only `scheduler.spread` (each adapter enters `scheduler.job`):
-/// the boxed closures borrow `work: Sync`, `Mutex<Option<J>>` and `Mutex<Option<T>>`, so they are `Send` (mirrors
-/// `let mut pool: Vec<Box<dyn FnMut(JobNumber) + Send + '_>> = (0..workers.clamp(1, count.max(1)))`
-/// @d2502dca4:crates/ryo/crates/executor/src/check_session/jobs.rs:21).
+/// K4: lend borrowing workers, dispatch once and collect moved values in admission order (d2502dca4 jobs.rs:17-46).
 struct MovedSpread<I: Instruments> {
     /// The edge's one scheduler.
     scheduler: Arc<dyn SchedulerPort>,
@@ -118,8 +99,8 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
         &self,
         jobs: Vec<J>,
         work: impl Fn(J) -> T + Sync,
-    ) -> Result<Spread<T>, SchedulerError> {
-        let _span = Extent::enter(&self.instruments, SchedulerPoint::Spread, 0, 0);
+    ) -> Spread<T> {
+        let _span = Extent::enter(&self.instruments, SPREAD, 0, 0);
         let count = jobs.len();
         let total = u32::try_from(count).ok();
         assert!(total.is_some(), "at most u32::MAX jobs in one set");
@@ -141,14 +122,14 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
             .collect();
         let ran = self.scheduler.run(&mut pool, JobCount::from(total.unwrap_or(u32::MAX)));
         drop(pool);
-        let point = PointName::from(SchedulerPoint::Spread);
-        if let Err(error) = ran {
-            let outcome = match &error {
+        let point = SPREAD;
+        if let Err(error) = &ran {
+            let outcome = match error {
                 SchedulerError::NoWorkers => Extent::<I>::NO_WORKERS,
                 SchedulerError::Unavailable { .. } => Extent::<I>::UNAVAILABLE,
             };
             self.instruments.outcome(point, outcome);
-            return Err(error);
+            assert!(ran.is_ok(), "the scheduler runs the jobs: {error:?}");
         }
         let mut values = Vec::with_capacity(count);
         for slot in slots {
@@ -157,13 +138,11 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
             values.extend(value);
         }
         self.instruments.outcome(point, Extent::<I>::RAN);
-        Ok(Spread { values })
+        Spread { values }
     }
 }
 
-/// Note 13 and check 2: an adapter of the port over a pool the caller owns, holding `I` with a hand-written `Debug`
-/// (`Instruments` has no `Debug` bound), with build 139's `on_owner` and main's `run` written to the workspace lints
-/// (mirrors `job.lock().expect("session owner")();` @2a207464c:crates/ryo/crates/core/src/outbound/scheduler/adapters/rayon/adapter.rs:61).
+/// K4: dispatch on the supplied pool with kit-independent Debug (2a207464c rayon/adapter.rs:50-65).
 struct PoolAdapter<I: Instruments> {
     /// The pool the caller owns.
     pool: Arc<rayon::ThreadPool>,
@@ -179,14 +158,15 @@ impl<I: Instruments> std::fmt::Debug for PoolAdapter<I> {
 
 impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
     fn run(&self, workers: &mut [Box<dyn FnMut(JobNumber) + Send + '_>], count: JobCount) -> Result<(), SchedulerError> {
-        let point = PointName::from(SchedulerPoint::Run);
+        let point = RUN;
         let count = u32::from(count);
         let supplied = u64::try_from(workers.len()).unwrap_or(u64::MAX);
-        let _span = Extent::enter(&self.instruments, SchedulerPoint::Run, u64::from(count), supplied);
+        let _span = Extent::enter(&self.instruments, RUN, u64::from(count), supplied);
         if workers.is_empty() {
             self.instruments.outcome(point, Extent::<I>::NO_WORKERS);
             return Err(SchedulerError::NoWorkers);
         }
+        let ordinary = u32::try_from(workers.len()).ok().and_then(|w| count.checked_add(w)).is_some();
         let next = AtomicU32::new(0);
         let caller = std::thread::current().id();
         self.pool.scope(|scope| {
@@ -195,10 +175,21 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
                 let kit = &self.instruments;
                 scope.spawn(move |_| {
                     let off_owner = std::thread::current().id() != caller;
-                    while let Ok(job) = claim(next, count) {
-                        let _job = Extent::enter(kit, SchedulerPoint::Job, 0, 0);
-                        let _off = off_owner.then(|| Extent::enter(kit, SchedulerPoint::OffOwnerJob, 0, 0));
+                    let mut dispatch = |job| {
+                        let _job = Extent::enter(kit, JOB, 0, 0);
+                        let _off = off_owner.then(|| Extent::enter(kit, OFF_OWNER, 0, 0));
                         worker(JobNumber::from(job));
+                    };
+                    if ordinary {
+                        loop {
+                            let job = next.fetch_add(1, Ordering::Relaxed);
+                            if job >= count { break; }
+                            dispatch(job);
+                        }
+                    } else {
+                        while let Ok(job) = claim(next, count) {
+                            dispatch(job);
+                        }
                     }
                 });
             }
@@ -208,8 +199,8 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
     }
 
     fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError> {
-        let point = PointName::from(SchedulerPoint::OnOwner);
-        let _span = Extent::enter(&self.instruments, SchedulerPoint::OnOwner, 0, 0);
+        let point = ON_OWNER;
+        let _span = Extent::enter(&self.instruments, ON_OWNER, 0, 0);
         if self.pool.current_thread_index() == Some(0) {
             job();
         } else if self.pool.current_num_threads() == 1 {
@@ -227,12 +218,12 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
     }
 }
 
-/// Finding 1: exhaustion is terminal for every claimant (main rayon/adapter.rs:66).
+/// K4 #10: bounded claim at the representational limit (f4ae3bd802 rayon/adapter.rs:66).
 fn claim(next: &AtomicU32, count: u32) -> Result<u32, u32> {
     next.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |at| (at < count).then(|| at + 1))
 }
 
-/// Two claimants at the final valid ID can never receive the same job.
+/// K4 #10: two claimants drain the last representable job once (f4ae3bd802 rayon/adapter.rs:66).
 #[test]
 fn exhaustion() {
     let next = AtomicU32::new(u32::MAX - 1);
@@ -247,9 +238,7 @@ fn exhaustion() {
     assert_eq!(claim(&next, u32::MAX), Err(u32::MAX));
 }
 
-/// Note 8: the contract helper takes `&(impl SchedulerPort + ?Sized)`, so the shared-scheduler row runs over
-/// `&*Arc<dyn SchedulerPort>` (mirrors `pub fn check(adapter: &impl SchedulerPort, workers: usize) {`
-/// @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/fixtures/contract.rs:38).
+/// K4: exercise an erased port by dereference, counting each submitted ID (f4ae3bd802 fixtures/contract.rs:38).
 fn check(adapter: &(impl SchedulerPort + ?Sized), workers: usize) -> Result<(), SchedulerError> {
     let hits: [AtomicU32; 8] = Default::default();
     let mut started: Vec<_> = (0..workers).map(|_| -> Box<dyn FnMut(JobNumber) + Send + '_> {
@@ -263,49 +252,49 @@ fn check(adapter: &(impl SchedulerPort + ?Sized), workers: usize) -> Result<(), 
     Ok(())
 }
 
-/// Note 8 and check 2: every adapter factory, the caller's pool and the moved spread over one shared scheduler
-/// (mirrors `Ok(WorkerPool::from(std::sync::Arc::new(`
-/// @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:82).
+/// K4 P2.30: dispatch on the supplied pool and retain ordered results (2a207464c local/adapter.rs:82).
 fn compose_every_adapter(pool: Arc<rayon::ThreadPool>) -> Result<(), SchedulerError> {
-    let shared: Arc<dyn SchedulerPort> = Arc::new(rayon_over(Arc::clone(&pool), InstrumentsOff::new()));
+    let shared: Arc<dyn SchedulerPort> = Arc::new(rayon_over(Arc::clone(&pool), LocalOff));
     check(&*shared, 2)?;
-    check(&sequential(InstrumentsOff::new()), 1)?;
-    let local = PoolAdapter { pool, instruments: InstrumentsOff::new() };
+    check(&sequential(LocalOff), 1)?;
+    let local = PoolAdapter { pool, instruments: LocalOff };
     check(&local, 2)?;
-    let moved = MovedSpread { scheduler: shared, workers: same_count(WorkerCount::from(2_u32)), instruments: InstrumentsOff::new() };
-    let _answers = moved.spread(vec![1_u8, 2, 3], u32::from)?;
-    let _failure = SchedulerFailure(Box::from("the pool could not be built"));
+    let moved = MovedSpread { scheduler: shared, workers: WorkerCount::from(2_u32), instruments: LocalOff };
+    assert_eq!(moved.spread(vec![1_u8, 2, 3], u32::from).values, vec![1, 2, 3]);
+    let failure = SchedulerFailure::from(String::from("the pool could not be built"));
+    assert_eq!(failure.to_string(), String::from(failure));
     Ok(())
 }
 
-/// Note 12: the counting fake records heap blocks per job as `HeapBlocks`, not as a job count (mirrors
-/// `pub blocks: Mutex<Vec<u64>>,` @f4ae3bd802:crates/ryo/crates/core/src/outbound/scheduler/fixtures/fake.rs:41).
-fn blocks_of(fake: &CountingSchedulerFake) -> u64 {
-    fake.blocks.lock().unwrap_or_else(PoisonError::into_inner).iter().copied().map(u64::from).sum()
-}
-
-/// Keeps every probe reachable from one place.
-pub fn probes(pool: Arc<rayon::ThreadPool>) -> Result<u64, SchedulerError> {
-    let _answers = edge_composes(WorkerCount::from(8_u32), WorkersAsked::from(0_usize))?;
-    assert_eq!(u32::from(WorkerCount::from(4_u32)), 4);
+/// K4 #2: real integration-test driver for the callers and adapters (d2502dca4 jobs.rs:17-46).
+pub fn probes(pool: Arc<rayon::ThreadPool>) -> Result<(), SchedulerError> {
+    assert_eq!(edge_composes(8_u32.into(), 0_usize.into())?.values, vec![3, 6]);
     caller_affinity(Arc::clone(&pool))?;
-    refusal_and_reuse()?;
+    refusal_and_reuse();
     counts();
+    let kit = LocalOff;
+    let port = Arc::new(sequential(kit));
+    check(&*port, 1)?;
+    let width = WorkerCount::from(2_u32);
+    let spread = SpreadUseCaseImpl::new(port, width, kit);
+    let sizing = WorkersToStartUseCaseImpl::new(width, kit);
+    let values = spread.spread(vec![1_u8], u32::from);
+    assert!(debug_surface(values, spread, sizing).contains("values"));
+    drop_on_caller(&PoolAdapter { pool: Arc::clone(&pool), instruments: kit })?;
     compose_every_adapter(pool)?;
-    Ok(blocks_of(&CountingSchedulerFake::default()))
+    Ok(())
 }
 
-/// Finding 20: callers can format the returned values and both public services with a Debug kit.
+/// K4 #2: format both composed services and the ordered answer (d2502dca4 jobs.rs:44-46).
 fn debug_surface<I: Instruments + std::fmt::Debug, T: std::fmt::Debug>(
     answers: Spread<T>, spread: SpreadUseCaseImpl<I>, sizing: WorkersToStartUseCaseImpl<I>,
 ) -> String {
     format!("{answers:?} {spread:?} {sizing:?}")
 }
 
-/// Findings 2 and 16: two independent callers reach worker zero of the supplied pool, or their own inline thread.
-/// The pooled test names the pool whose identity matters (2a207464c rayon/adapter.rs:53).
+/// K4 #13: two callers reach their own inline thread or worker zero of this exact pool (2a207464c rayon/adapter.rs:53).
 fn caller_affinity(pool: Arc<rayon::ThreadPool>) -> Result<(), SchedulerError> {
-    let kit = InstrumentsOff::new();
+    let kit = LocalOff;
     let pooled = rayon_over(Arc::clone(&pool), kit);
     let inline = sequential(kit);
     std::thread::scope(|scope| {
@@ -329,61 +318,115 @@ fn caller_affinity(pool: Arc<rayon::ThreadPool>) -> Result<(), SchedulerError> {
 
 /// Findings 4, 9 and 10: the public port exposes exact refusal variants, while successful inline spread is reusable
 /// after catching a callback panic (d2502dca4 jobs.rs:34-35, main fixtures/fake.rs:23).
-fn refusal_and_reuse() -> Result<(), SchedulerError> {
-    use ryo_scheduler::outbound::scheduler::fixtures::fake::{FailingSchedulerFake, SchedulerFake};
+fn refusal_and_reuse() {
     let zero = JobCount::from(0_u32);
-    assert_eq!(SchedulerFake.run(&mut [], zero), Err(SchedulerError::NoWorkers));
-    let refused = FailingSchedulerFake.run(&mut [], zero);
-    let failed = MovedSpread {
-        scheduler: Arc::new(FailingSchedulerFake), workers: WorkerCount::from(1_u32), instruments: InstrumentsOff::new(),
-    };
-    assert_eq!(failed.spread(vec![1_u8], u32::from).err(), refused.err());
+    assert_eq!(sequential(LocalOff).run(&mut [], zero), Err(SchedulerError::NoWorkers));
+    let unavailable = SchedulerError::Unavailable { reason: String::from("pool refused").into() };
+    for error in [SchedulerError::NoWorkers, unavailable] {
+        let port = Refusal(error.clone());
+        assert_eq!(port.run(&mut [], zero), Err(error.clone()));
+        let expected = format!("the scheduler runs the jobs: {error:?}");
+        let spread = SpreadUseCaseImpl::new(Arc::new(port), 1_u32.into(), LocalOff);
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| spread.spread(vec![1_u8], u32::from)));
+        assert_eq!(caught.err().and_then(|p| p.downcast::<String>().ok()).as_deref(), Some(&expected));
+    }
     let spread = MovedSpread {
-        scheduler: Arc::new(sequential(InstrumentsOff::new())),
+        scheduler: Arc::new(sequential(LocalOff)),
         workers: WorkerCount::from(1_u32),
-        instruments: InstrumentsOff::new(),
+        instruments: LocalOff,
     };
     let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         spread.spread(vec![0_u8], |job| assert_ne!(job, 0))
     }));
     assert!(caught.is_err());
-    assert_eq!(spread.spread(vec![1_u8, 2], u32::from)?.values, vec![1, 2]);
-    Ok(())
+    assert_eq!(spread.spread(vec![1_u8, 2], u32::from).values, vec![1, 2]);
 }
 
-/// Finding 3: sibling adapter and fixture modules can use the shared success check over an erased port.
-/// This models main rayon/adapter_test.rs:6 with crate-only visibility.
-#[cfg(test)]
-mod fixtures {
-    /// Only sibling tests inside this crate can use the shared cases.
-    pub(crate) mod contract {
-        /// Run actual coverage checks without exposing the private case data.
-        pub(crate) fn check(port: &(impl super::super::SchedulerPort + ?Sized)) -> Result<(), super::super::SchedulerError> {
-            super::super::check(port, 2)
-        }
+/// Local refusal lets spread exercise its error path without exposing a test adapter.
+#[derive(Debug)]
+struct Refusal(SchedulerError);
+impl SchedulerPort for Refusal {
+    fn run(&self, _: &mut [Box<dyn FnMut(JobNumber) + Send + '_>], _: JobCount) -> Result<(), SchedulerError> {
+        Err(self.0.clone())
+    }
+    fn on_owner(&self, _: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError> {
+        self.run(&mut [], 0_u32.into())
     }
 }
 
-/// Calls the helper by the same sibling path as the adapter test.
-#[cfg(test)]
-fn sibling_fixture(port: &dyn SchedulerPort) -> Result<(), SchedulerError> {
-    fixtures::contract::check(port)
+/// Test-local zero-cost kit for unmetered contracts and benchmarks.
+#[derive(Clone, Copy, Debug)]
+struct LocalOff;
+impl Instruments for LocalOff {
+    type Start = ();
+    fn enter(&self, _: PointName) {}
+    fn leave(&self, _: (), _: RowsIn, _: RowsOut) {}
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-/// M1.5: type-check a static point spelling and raw conversions against the opaque measurement types.
-struct Literals<const N: usize>;
-
-impl<const N: usize> Literals<N> {
-    /// Stable name emitted for invocation-relative worker CPU.
-    const OFF_OWNER: PointName = PointName::literal(b"scheduler.off_owner_job");
+/// Record the point and thread on both sides of each measured extent.
+#[derive(Clone, Debug, Default)]
+struct LocalLog(Arc<Mutex<Vec<(PointName, std::thread::ThreadId, bool)>>>);
+impl Instruments for LocalLog {
+    type Start = (PointName, std::thread::ThreadId);
+    fn enter(&self, point: PointName) -> Self::Start {
+        let thread = std::thread::current().id();
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((point, thread, true));
+        (point, thread)
+    }
+    fn leave(&self, (point, thread): Self::Start, _: RowsIn, _: RowsOut) {
+        assert_eq!(thread, std::thread::current().id());
+        self.0.lock().unwrap_or_else(PoisonError::into_inner).push((point, thread, false));
+    }
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
-/// M2.99: exercise every private-count conversion used by callers.
+/// Stable name observed by the probe.
+const SPREAD: PointName = PointName::literal(b"scheduler.spread");
+/// Stable name observed by the probe.
+const JOB: PointName = PointName::literal(b"scheduler.job");
+/// Stable name observed by the probe.
+const RUN: PointName = PointName::literal(b"scheduler.run");
+/// Stable name observed by the probe.
+const SIZING: PointName = PointName::literal(b"scheduler.workers_to_start");
+/// Stable name observed by the probe.
+const ON_OWNER: PointName = PointName::literal(b"scheduler.on_owner");
+/// K4 M1.5: static name of the off-caller CPU point (2a207464c jobs.rs:13).
+const OFF_OWNER: PointName = PointName::literal(b"scheduler.off_owner_job");
+
+/// K4 M2.99: round-trip job and worker counts (2a207464c scheduler/types.rs:4-14).
 fn counts() {
-    use ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks;
     assert_eq!(usize::from(WorkersAsked::from(3_usize)), 3);
     assert_eq!(u32::from(WorkerCount::from(4_u32)), 4);
     assert_eq!(u32::from(JobCount::from(u32::MAX)), u32::MAX);
     assert_eq!(u32::from(JobNumber::from(0_u32)), 0);
-    assert_eq!(u64::from(HeapBlocks::from(7_u64)), 7);
+}
+
+/// K4 #2: exercise public wiring and actual callbacks in the real test crate (d2502dca4 jobs.rs:21-36).
+#[test]
+fn scheduler_contract() -> Result<(), Box<dyn std::error::Error>> {
+    let pool = rayon::ThreadPoolBuilder::new().num_threads(2).build()?;
+    probes(Arc::new(pool))?;
+    Ok(())
+}
+
+/// K4 #12: the owner can drop the closure capture after join (d2502dca4 jobs.rs:36).
+fn drop_on_caller(port: &impl SchedulerPort) -> Result<(), SchedulerError> {
+    /// Observe the destruction of the closure capture.
+    struct Witness<'a>(&'a Mutex<Vec<std::thread::ThreadId>>);
+    impl Drop for Witness<'_> {
+        fn drop(&mut self) {
+            self.0.lock().unwrap_or_else(PoisonError::into_inner).push(std::thread::current().id());
+        }
+    }
+    let drops = Mutex::new(Vec::new());
+    let witness = Witness(&drops);
+    let mut workers: Vec<Box<dyn FnMut(JobNumber) + Send + '_>> = vec![Box::new(move |_| {
+        std::hint::black_box(&witness);
+    })];
+    port.run(&mut workers, 1_u32.into())?;
+    assert!(drops.lock().unwrap_or_else(PoisonError::into_inner).is_empty());
+    drop(workers);
+    assert_eq!(*drops.lock().unwrap_or_else(PoisonError::into_inner), vec![std::thread::current().id()]);
+    Ok(())
 }

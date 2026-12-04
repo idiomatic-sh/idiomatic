@@ -297,7 +297,7 @@ text gets a reserved word). (4) Kernels intern computed texts directly, per row,
 
 ## 5. The drafted public interface
 
-The 48 public listing lines cover 2 traits, 6 trait methods, 7 types, 9 inherent functions, 11 implementations,
+The 47 public listing lines cover 2 traits, 6 trait methods, 7 types, 8 inherent functions, 11 implementations,
 4 enum variants and 9 root re-exports.
 
 A layer shares its frozen base by identity. The mutable fact and named additions belong to one reader.
@@ -358,8 +358,9 @@ pub trait Intern: Lookup {
 **How it is built: two dictionaries, as build 139 keeps them** (mechanisms.md M2, M12, M13). The crate's two values
 serve the two dictionaries build 139 keeps, never one instance for both:
 
-- **A worker's run dictionary.** Execute seeds a call dictionary from Programs::symbols(), binds the selected
-  languages and freezes the result before spread. Each worker copies its slots and ordinary membership with seeded
+- **A worker's run dictionary.** For each target and compatible load, including unclaimed, seed from Programs::symbols(),
+  bind and prepare screens with that same interner, then freeze before spread. Each worker copies its slots and
+  ordinary membership with seeded
   (upgrades.md §4; 89d13a19ee finisher/worker.rs:102-103). Build 139 similarly declares its initial words
   (`check_session/project.rs:291-298`). Its base is the empty frozen dictionary, so `intern` probes one table, as
   `Run::sym` does (`finish.rs:360-369`). It is never cleared. For the cross-file ("closed") workers the coordinator
@@ -368,8 +369,13 @@ serve the two dictionaries build 139 keeps, never one instance for both:
   are read back with `count`/`text` and re-interned by the coordinator in path order (`frontier.rs:498-529`,
   cross_file's). Each Rows answer carries execute's AnswerWords for decoding.
 - **A file's words** (the tip's `FileWords` over `BaseWords`): outbound/language’s
-  NumberedWalk::new interns empty, then checked fixed names in order, then freezes. Each worker opens fact and named
+  NumberedWalk::new interns empty, then checked names in order, then ordinary base names, then freezes. Each worker
+  opens fact and named
   layers over this same base and clears both per file. Fact fills borrow fact words; named requests borrow named words.
+The checked language vocabulary retains its fixed-name count excluding empty. Append ordinary base names
+after the fixed names before freezing. Connection::fixed receives that reader's FixedNames, checks the handle
+against its fixed count with the source debug assertion and message, then returns place + 1. In the mixed base,
+handle 2 fails even though print and eval are present.
   A fixed handle resolves to place + 1, the same id ordinary intern returns even after clear:
 
 ```rust
@@ -385,7 +391,12 @@ fn place_word(place: FixedWord) -> CellWord {  @2a207464c:crates/ryo/crates/lang
 - **Translation (row 39).** After fill, the first nonempty symbol column bind in a relation slot snapshots the map.
   Execute refreshes the base on identity change, then extends the file-local own ids from base plus cached length.
   Clear the own prefix on file change, keep earlier slot snapshots, and preserve reserved mappings. Empty and nonsymbol
-  fills intern nothing. Store translates and retains each column on first read through the slot snapshot.
+  fills intern nothing.
+Store owns sparse reads and column installation. Symbols supplies the lookup and interning operations.
+Translate every in-range file ID by spelling into this worker's run, using text on the checked u32 ID.
+Resolve a raw slot cell through its captured prefix first, then the separate reserved map for representable IDs,
+then the absent run ID. On coordinator transfer, consult the seeded source identity map before spelling and memoize
+ordinary misses per source world.
 
 - **Answers**: the answers' words (build 139's `answer::Words`, now `ryo_execute::AnswerWords`) are
   application/execute's (M2; execute decision 20), filled through `Lookup::text`; the store's `AnswerRows` holds cells
@@ -395,8 +406,9 @@ fn place_word(place: FixedWord) -> CellWord {  @2a207464c:crates/ryo/crates/lang
   Each closed worker independently copies its seed. Compare share addresses and peak heap at worker startup.
 
 `base` is the frozen dictionary a layer reads below its count (`base().count()` is the language's `base_count`); `same`
-says two frozen dictionaries are one body (the tip's `base_changed` by `Arc::ptr_eq`, packet.rs:108), so ids below the
-count need no translation. `clear` voids every id at or above `base().count()` and gives those numbers to other texts;
+says two frozen dictionaries are one body (the tip's `base_changed` by `Arc::ptr_eq`, packet.rs:108), so this worker can
+reuse its cached base-to-run translation. `clear` voids every id at or above `base().count()` and gives those numbers
+to other texts;
 no cache by TextId may sit on a cleared layer. Membership checks the base and own indices of a file layer, or the
 single index of a seeded run. Reuse one incoming hash on insert; table growth can rehash residents. Only consuming
 freeze may flatten base and additions. Layer always retains the original body and starts with empty additions.
@@ -415,10 +427,15 @@ answer pages index `id / 512`):
 
 A Rows answer decodes through its own AnswerWords. File reads at or above count yield empty. Capture checks u64
 width, skips the exact absent id, then checks count before reading. Invalid width or range refuses unbound capture
-text. Skip NULL and invalid UTF-8; valid empty succeeds. Preserve a stable subject snapshot while interning captures
-(T1); measure its cost at G1. Indexed run reads assert in range. Refuse append before mutation at combined count
-u32::MAX, while an ordinary hit succeeds. TextId, TextCount and TextBytes have private fields and standard From
-conversions in both directions. The integer wrappers also provide const from_le_bytes.
+text. Skip NULL and invalid UTF-8; valid empty succeeds.
+After width, absent, bounds and UTF-8 checks, retain only the active subject's bytes in reusable worker scratch.
+Borrow that slice while interning captures in original split and row order. On an insertion miss with a small subject
+in a large dictionary, assert copied subject bytes equal its length regardless of resident dictionary size.
+File and run words use TextId (u32). On an ordinary hit return the existing ID before checking capacity.
+For a new slot, check the combined base-plus-own length before changing bytes, offsets or membership.
+Old length u32::MAX succeeds. At 2^32, ordinary insertion panics via expect("word ID") and reserve via
+expect("word id"). TextCount is u64 so it can express the exclusive end 2^32.
+Indexed run reads assert in range. TextCount exposes its const little-endian constructor. TextId exposes its From conversions.
 
 **What leaves** (all listed by item in api.txt `# NO LONGER PUBLIC`): `lower_symbols`/`lower_symbol` to operators;
 `kind_sym`, `field_sym`, `link_sym`, `links`, `base_word_sym`, `public_word_ids`, `empty`, `absent_word`,
@@ -439,7 +456,7 @@ sheet section 11).
 | main | 0 run-dictionary items; 5 that serve a cell's text (`Resources::{texts, intern, mint}`, `Texts`, `symbol_text`) | leave or go |
 | tip, executor | 25 | 9 map onto the draft, 16 leave for other crates |
 | tip, language `facts` | 11 | `base_count` -> `base().count()`, `base_changed` -> `same`, `file_words` -> `layer`, `clear_words` -> `clear`, `base_words` -> `freeze`, `text`/`intern`/`words_end` -> the traits; `fixed` stays in language |
-| contract | 24 (+11 impl lines, 4 variants, 9 re-exports) | api.txt |
+| contract | 23 (+11 impl lines, 4 variants, 9 re-exports) | api.txt |
 
 ### 5d. Domain pattern
 
@@ -457,11 +474,16 @@ of api.txt has its concept path; no signature changes shape.
 | `TextId`, `TextBytes`, `TextCount`, `TextLookup`, `BodyMatch` at the root | `lookup/types.rs` | the published language of the read concept; `Intern` uses them through its supertrait's concept, so one definition each |
 | every definition at `ryo_symbols::<Name>` | `src/lib.rs` re-exports the nine names flat (`pub use` lines in api.txt) | the root holds only `mod` and `pub use` lines (`root-declares`); callers keep writing `ryo_symbols::TextId`; project, screen, lint, languages, operators and outbound/language (`pub use ryo_symbols::{Intern, Lookup}`) write the two trait names |
 
-A fixture uses FrozenDictionary::default().layer(); an external backend implements both open traits.
+The private LocalWords test implementation exercises both open traits.
 Callers statically select Lookup: operators borrow Resources’ concrete Dictionary, fillers borrow mutable file words,
 and screen reads via ScreenFile. Independent computed words cross Intern once per stream. Each returned id goes to
-the existing output in order; stop on first error. T2's step-scoped adapter lends disjoint provider, file and run
-state to ordered scalar render and emission. Test one crossing per step and zero per-row buffer allocations.
+the existing output in order; stop on first error.
+Enter RenderRows::render once per step with an ordered request iterator and fallible sink. Inside that call,
+the concrete provider renders each reached row, translates Rendered by file spelling into the worker run and emits
+before the next poll. Skips issue no request. NotApplicable emits no row. Provider or sink failure stops at the
+first error with prior assignments and output intact. The joined render path has one call per step and zero per-row
+output-buffer allocations with warmed caller output at N and 4N. Symbols tests intern_all directly with local inputs
+and a local recording sink, checking duplicate IDs, emission order and the assigned prefix on failure.
 
 ### 5t. Tastemaker
 
@@ -474,7 +496,8 @@ The scalar values keep their fields private and expose conversions through stand
   `root-declares`, `io-at-boundary`, `orphan-rust-files`, `no-default-trait-methods`, `no-runtime-fixtures`,
   `hollow-artifacts`; the workspace rule `static-domain-interfaces`; `crate-symbols`. Callers write
   `ryo_symbols::Lookup` and `ryo_symbols::Intern`.
-- Rows V22, V28, V39, V40, V53, V54, V83 of tm-entries.md section 5.15: resolved by the domain pattern (the domain pattern
+- Rows V22, V28, V39, V40, V53, V54, V83 of tm-entries.md section 5.15: resolved by the domain pattern (the domain
+pattern
   section 9): `Lookup` and `Intern` are concept interfaces (no `*UseCase`, several methods allowed), the values
   implement them in their concepts' `service.rs`, and the values keep their methods in `value.rs`.
 
@@ -484,13 +507,16 @@ The scalar values keep their fields private and expose conversions through stand
 ```text
 crates/domain/idiomatic-sh-ryo-symbols/src/
 ├── lib.rs                       # mod lookup; mod intern; the flat pub use of the listing's nine names
-├── lookup.rs                    # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; #[cfg(test)] mod service_test;
+├── lookup.rs                    # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; mod text_id; mod text_count; mod text_bytes; #[cfg(test)] mod service_test;
 ├── lookup/                       # the `lookup` concept or value
 │   ├── interface.rs             # pub trait Lookup { count, find, text }
 │   ├── service.rs               # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
 │   ├── service_test.rs          # the Lookup cases of section 6, run against both values
-│   ├── {text_id,text_count,text_bytes}.rs        # declare the value modules
+│   ├── text_id.rs  # pub mod value; #[cfg(test)] mod value_test;
+│   ├── text_count.rs  # pub mod value; #[cfg(test)] mod value_test;
+│   ├── text_bytes.rs  # pub mod value; #[cfg(test)] mod value_test;
 │   ├── {text_id,text_count,text_bytes}/value.rs  # private fields and conversions
+│   ├── {text_id,text_count,text_bytes}/value_test.rs  # round trips and borrowed identity
 │   ├── types.rs                 # TextId, TextBytes, TextCount, TextLookup, BodyMatch
 │   ├── frozen_dictionary.rs     # pub mod value; #[cfg(test)] mod value_test;
 │   └── frozen_dictionary/        # the `frozen_dictionary` concept or value
@@ -507,16 +533,29 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
         └── value_test.rs        # clear voids own ids; freeze keeps reserved words reserved; seeded copies share's words and reserved marks; Send assertion
 ```
 
-No `constants.rs` (no literal: the width is `u32` in the newtypes), no `errors.rs` (no failure: api.txt "failures"), no
-`fixtures.rs` (a caller's fixture is the real value, `FrozenDictionary::default().layer()` and a few interns: pure and
-cheap, PATTERN.md test 3). The layout (`hashbrown::HashTable`, the byte buffer) is private to the two `value.rs` files.
+The hash table and byte buffer are private to the two `value.rs` files.
 Outside src: tests/public_api.rs checks root aliases and traits against the built crate. Also build
 `tests/allocations.rs` (the allocation binary, `dhat::Alloc` as its global allocator (build 139's counter),
-one test alone in its process: `intern_allocations_independent_of_n`; moves.tsv allocation row) and `benches/performance.rs`
+one test alone in its process: `intern_allocations_independent_of_n`; moves.tsv allocation row) and
+`benches/performance.rs`
 (brief item 6).
 
-**Surface.** Owner: "the ONLY contracts that we should see are the use cases". The listing has 48 public lines, 0
-private: USE CASES 48, PORTS 0, FACTORIES 0. `Lookup` and `Intern` with their types; the values that implement them,
+**Self-contained tests (H3).** Symbols imports no Ryo crate, normally or for development. The private LocalWords
+test backend implements Lookup and Intern here. Symbols has no Cargo features and exports no test code.
+Its tests build their own inputs and exercise Dictionary and FrozenDictionary directly.
+
+**Visibility audit (H4).** External listings, fit probes and composition do not explicitly call Dictionary::base,
+FrozenDictionary::same or Dictionary::share on a dictionary. At build 139, executor/src/reader_run/packet.rs:107–112
+needs the base count and identity for translation reuse. BodyMatch and its Shared and Separate variants carry that
+decision. Executor/src/check_session/replay/closed_workers.rs:249,267 shares and installs coordinator words.
+TextLookup::Missing is implicit in the screen probe's Found/else match and represents the spelling fallback at
+executor/src/check_session/pairs.rs:249–252. Keep those public. The eight importers' moved sources have no text-ID
+byte constructor caller. Population's byte decoder at executor/src/finish/population.rs:76–78 reads numeric cells.
+TextId::from_le_bytes is crate-private. Execute's count-boundary probe names TextCount::from_le_bytes.
+
+**Surface.** Owner: "the ONLY contracts that we should see are the use cases". The listing has 47 public lines and
+one crate-private constructor. USE CASES 47, PORTS 0, FACTORIES 0. `Lookup` and `Intern` with their types; the
+values that implement them,
 with the calls other crates make: `FrozenDictionary::layer` (outbound/language, fact and named layers per reader),
 `Dictionary::clear` (a
 language, per file), `Dictionary::freeze` (programs’ load, language vocabulary and execute’s call-level seed),
@@ -547,7 +586,7 @@ Every row of `perf-gains.tsv` whose crate column names `domain/symbols`: 13, 21,
 
 | Row | State, crates (tsv) | Measured (tsv) | What the tsv says the interface must keep | What in the draft keeps it |
 |---|---|---|---|---|
-| 13 | upgrades.md §4 | fastapi six-shard bindings 2,472 to 412, six/one Ir within G1, ten-worker prep 1.637 to 0.351 CPU-s | call-level prepared set frozen before spread | seeded copies literal ids; ten-worker CPU, wall and heap better than build 139 beyond NF on measured workloads |
+| 13 | upgrades.md §4 | fastapi six-shard bindings 2,472 to 412, six/one Ir within its shard-specific NF, ten-worker prep 1.637 to 0.351 CPU-s | call-level prepared set frozen before spread | seeded copies literal ids; ten-worker CPU, wall and heap better than build 139 beyond NF on measured workloads |
 | 21 | live; operators, symbols, screen | 57.226 -> 36.237 CPU-s; 133,606,432 prepared glob calls in the control | "its answer reused per interned text (symbol id)" | `TextId` dense from zero, one text one id within the worker's dictionary, which is never cleared: what the answer pages index (`id / 512`, `symbol_predicate.rs:43`). The pages hold a `RefCell`, so they stay per worker. The binding and the cache are operators'; the screen's typed test is screen's |
 | 22 | live; store, operators, symbols | set-ups 557,238 -> 24,973 (paired -5.645 CPU-s); regex calls 325.3 M -> 8.7 M (paired -2.338 CPU-s) | "symbol tests bound once per distinct text" | the same property of `TextId`, same condition; the column and index half is the store's (`matching`), the bound test operators' |
 | 39 | live; language, symbols | django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls | "a text cell becomes a symbol id through the run's one dictionary" | build 139's translation (decision 3, M13): `Dictionary::base` (`base().count()`), `FrozenDictionary::same` with `BodyMatch` (translate the base once per base), `Lookup::count`/`text` and the run dictionary's `Intern::intern`, all public; the word cache is its caller's |
@@ -571,8 +610,7 @@ rows 21 and 22 (the binding is operators', the screen's test screen's, the index
           languages::facts::clear_words(&mut words);  @2a207464c:crates/ryo/languages/python/benchmarks/provider/performance/fillers/bench.rs:61
   ```
 
-  (and `walk_words` from `ryo_python::fixtures::walking`); after the build it calls `Dictionary::clear`, measuring the
-  same thing.
+  The provider bench calls `Dictionary::clear` on its own local dictionary.
 - `benches/performance.rs` (divan): one bench per method of `Intern` and `Lookup` and per value call (`layer`, `same`,
   `base`, `clear`, `freeze`, `seeded`, `share`) at N and 4N words.
 
@@ -599,7 +637,8 @@ CROSSED: per step for computed words; statically inlined reads per cell
   static and inlines.
 
 **Measuring** (spec.md section 9; PATTERN.md section 9). The crate takes no `I: Instruments`. `Intern` and
-`Lookup` perform per-token work (`intern`, `find`, `text`, `count`): no point. The value calls that do real work once per
+`Lookup` perform per-token work (`intern`, `find`, `text`, `count`): no point. The value calls that do real work once
+per
 worker, file or phase (`seeded`, `share`, `freeze`, `clear`, `layer`) are made by services that hold the kit (execute,
 project, outbound/language, lint), and a point at that call site measures exactly that span. Holding a kit in
 `Dictionary` would put a type parameter on the one value every language, operators' `prepare`, programs' `bind` and the
@@ -627,7 +666,8 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
    `FrozenWords`), but `ryo_relations::...::Words(pub Vec<u64>)` is already used by the languages' relation items;
    (c) `dictionary` words: `TextId`, `Dictionary`, `FrozenDictionary`; the executor already says "dictionary" for this
    74 times, and its one `Dictionary` type (`X/finish/cold_text.rs:68`) goes with the rewrite. Two concepts under one
-   word is the confusion the plan already hit. Made (owner: "make it now"): (c) for the types (`TextId`, `TextBytes`,
+   word is the confusion the plan already hit. Made (owner: "make it now"): (c) for the types (`TextId`,
+   `TextBytes`,
    `TextCount`, `Dictionary`, `FrozenDictionary`, the traits `Lookup` and `Intern`); the crate keeps the name `symbols`.
 2. **How workers share it.** Examples: (A) the parked snapshot, copied into every worker (`finisher/worker.rs:102-103`
    at `b4210de05c`); (B) a frozen base read by all plus a layer per worker, as the tip's `BaseWords`/`FileWords` do
@@ -641,9 +681,10 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
 3. **One dictionary for the languages and the run, or two.** Example: `packet.rs:108-116` translates each file's
    `FileWords` codes into run numbers through `Run::sym`, and `base_word_sym` caches the base. Made, as build 139 does
    it (mechanisms.md M13): two dictionaries. A language keeps each file's words in a `Dictionary` layered over its
-   frozen base, and a lent Symbol column is translated into the run's numbers once per column through the word cache
+   frozen base, and a lent Symbol column is translated into the run's numbers on demand through the word cache
    (`packet.rs:376-392`; `fact_view.rs`; perf row 39); the store applies the map (`Tables::filled` with execute's
-   `WordMap` snapshot per qualifying slot, translated on first read). One dictionary is a later perf iteration;
+   `WordMap` snapshot per qualifying slot, translated sparsely until the shared read threshold installs the column).
+   One dictionary is a later perf iteration;
    never one instance with two numberings.
 4. **Is `mint` still needed?** Example: on main every implementation answers `mint` as `intern`
    (`file_pass/service.rs:306`, `project_pass/.../inputs/service.rs:77`; the fixture records which was called but makes
@@ -671,10 +712,14 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
 7. **`text` of an id at or above `count()`.** Example: the tip's file words answer the empty text for a code no table
    holds (`facts/service.rs:225-226`, `NameText(found.map_or_else(Default::default, ..))` at :257), and the screen's
    regex tests (`pair_checks.rs:159-166`) and typescript's reading (`reading.rs:107`, `:124`) read any Symbol cell
-   through it with no guard. Run::text indexes at finish.rs:380. Made (reading of code): indexed run callers assert
-   id < count; capture checks width and count and returns its original refusal. See section 5 for reserved ids.
+   through it with no guard. Run::text indexes at finish.rs:380. Settled (U6): indexed run callers assert
+   id < count; U6 checks new file and run IDs fit u32; counts are u64. Capture checks width and
+   count and returns its original refusal. See section 5 for reserved ids.
 8. **Prepared seed.** Accepted (mechanism), owner D7: "i thought we were aligning on moving the speed upgrades in
    right off the bat". Freeze call-level words after binding; each worker seeds its private copy (upgrades.md §4).
+
+9. **Test dependencies.** Accepted, D8: "crates should be self contained". Symbols exports no test code.
+   LocalWords and all dictionary test cases stay inside its test binaries.
 
 ## 11. Not checked
 
@@ -694,7 +739,8 @@ Swappable parts: the dictionary's layout (a per-file arena, a frozen base with a
 - Perf rows 13, 21, 22, 39 are quoted from the plan and `perf-history.md`; no measurement was taken here.
 - Lines without tests for the concept were not counted (its code is scattered inside `finish.rs`, 4,388 lines).
 - No `tm check` was run on a skeleton of the draft.
-- Application/execute, project and screen, domain/operators and programs write `TextId`, `TextBytes`, `Dictionary`,
+- Application/execute, project and screen, domain/operators and programs write `TextId`, `TextBytes`,
+`Dictionary`,
   `FrozenDictionary`, `Lookup`; operators does not name `ryo_symbols::FixedWords`; lint names `Lookup`.
 
 - B133's engine `TextRowDriver::intern` (`engine/src/domain/stages/types.rs:310` at `f0219b3b3`) interns into

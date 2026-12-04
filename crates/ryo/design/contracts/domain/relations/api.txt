@@ -5,7 +5,7 @@
 # Four concepts behind interfaces and one contract, each a directory: `catalog/` (interface `Catalog`, its collection
 # `collections/relations/` with `RelationsItem` and the relation items), `description/` (`Description`), `terms/` (`Terms`,
 # handle `Term`), `cells/` (`Cells`), and the contract `row_writer/` (`RowWriter`, handle `Rows`; outbound/language
-# implements it, so no service). Build 139's 43 free functions are the methods of the four interfaces, same names and
+# implements it, so no service). The public lookups are methods of the four interfaces, same names and
 # argument order with `&self` first, on the unit services `CatalogService`, `DescriptionService`, `TermsService`,
 # `CellsService` (Clone + Copy + Default): a caller holds `R: Catalog` supplied by the edge, static dispatch, so a
 # per-cell call (`symbol_meaning`, `is_term`, `to_bits`) still inlines. Each definition line names its concept directory
@@ -14,6 +14,8 @@
 # Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
 # The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
 # text constants use literal. Runtime callers use From in each direction.
+# Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
+# PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
 # No layout word appears in any signature: `FactColumn`, `ColumnsView`, `Vec<u64>` and `Bits` are absent on purpose
 # (sheet section 9; sheet decision 1).
 # Types named from other sheets (never redefined here): ryo_table::{CellKind, CellWord, Count, Offset, Position,
@@ -46,7 +48,6 @@ pub fn ryo_relations::catalog::interface::Catalog::host_cell_kind(&self, ryo_rel
 pub fn ryo_relations::catalog::interface::Catalog::is_key(&self, ryo_relations::Column) -> ryo_relations::ColumnKeyness
 pub fn ryo_relations::catalog::interface::Catalog::key_columns(&self, ryo_relations::Relation) -> &'static [ryo_relations::Column]
 pub fn ryo_relations::catalog::interface::Catalog::kind(&self, ryo_relations::Column) -> ryo_table::CellKind
-pub fn ryo_relations::catalog::interface::Catalog::kind_column(&self, ryo_relations::Relation) -> ryo_relations::KindColumn
 pub fn ryo_relations::catalog::interface::Catalog::kinds(&self, ryo_relations::Relation) -> &'static [ryo_table::CellKind]
 pub fn ryo_relations::catalog::interface::Catalog::name(&self, ryo_relations::Relation) -> ryo_relations::NameRef<'static>
 pub fn ryo_relations::catalog::interface::Catalog::number_of(&self, ryo_relations::Relation) -> ryo_table::Count
@@ -98,22 +99,15 @@ pub enum ryo_relations::catalog::types::FilledKey  [derives: Clone, Copy, Debug,
 pub enum ryo_relations::catalog::types::FilledKey::Many(ryo_relations::Column)
 pub enum ryo_relations::catalog::types::FilledKey::Unique(ryo_relations::Column)
 pub enum ryo_relations::catalog::types::FilledKey::Whole
-pub enum ryo_relations::catalog::types::KindColumn
-pub enum ryo_relations::catalog::types::KindColumn::Kinded(ryo_relations::Column)
-pub enum ryo_relations::catalog::types::KindColumn::Unkinded
 pub enum ryo_relations::catalog::types::NodeExtent  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_relations::catalog::types::NodeExtent::Embedded
 pub enum ryo_relations::catalog::types::NodeExtent::Own
-pub enum ryo_relations::catalog::types::TreeReading
+pub enum ryo_relations::catalog::types::TreeReading  [derives: Clone, Copy, PartialEq, Eq]
 pub enum ryo_relations::catalog::types::TreeReading::Nodes
 pub enum ryo_relations::catalog::types::TreeReading::Edges
 pub enum ryo_relations::catalog::types::TreeReading::Places
 pub enum ryo_relations::catalog::types::TreeReading::TokenLinks
 pub enum ryo_relations::catalog::types::TreeReading::Filled
-impl core::clone::Clone for ryo_relations::catalog::types::TreeReading
-impl core::marker::Copy for ryo_relations::catalog::types::TreeReading
-impl core::cmp::PartialEq for ryo_relations::catalog::types::TreeReading
-impl core::cmp::Eq for ryo_relations::catalog::types::TreeReading
 pub enum ryo_relations::catalog::types::OptionalCapability  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_relations::catalog::types::OptionalCapability::<Variant>
 pub enum ryo_relations::catalog::types::Provenance  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
@@ -122,9 +116,6 @@ pub enum ryo_relations::catalog::types::Provenance::Manifests
 pub enum ryo_relations::catalog::types::Provenance::Trees
 pub enum ryo_relations::catalog::types::Relation  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub enum ryo_relations::catalog::types::Relation::<Variant>
-pub enum ryo_relations::catalog::types::RelationDeclaring  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub enum ryo_relations::catalog::types::RelationDeclaring::Declares
-pub enum ryo_relations::catalog::types::RelationDeclaring::Silent
 pub enum ryo_relations::catalog::types::RelationLookup
 pub enum ryo_relations::catalog::types::RelationLookup::Found(ryo_relations::Relation)
 pub enum ryo_relations::catalog::types::RelationLookup::NotARelation
@@ -150,7 +141,6 @@ pub enum ryo_relations::catalog::types::TreeCoverage::NotOwnTree
 pub struct ryo_relations::catalog::types::Folder  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 impl core::convert::From<&'static str> for ryo_relations::catalog::types::Folder
 impl core::convert::From<ryo_relations::catalog::types::Folder> for &'static str
-pub const fn ryo_relations::catalog::types::Folder::literal<const N: usize>(&'static [u8; N]) -> Self
 impl core::fmt::Display for ryo_relations::catalog::types::Folder
 impl core::convert::AsRef<std::path::Path> for ryo_relations::catalog::types::Folder
 
@@ -183,11 +173,8 @@ pub enum ryo_relations::catalog::collections::relations::<module>::item::<Relati
 pub use ryo_relations::catalog::collections::relations::<module>::item as <module>
 #[macro_export] #[doc(hidden)] macro ryo_relations::<relation>!
 pub trait ryo_relations::description::interface::Description
-pub fn ryo_relations::description::interface::Description::capability_relation(&self, ryo_relations::OptionalCapability) -> ryo_relations::Relation
 pub fn ryo_relations::description::interface::Description::class_of(&self, ryo_relations::Relation) -> ryo_relations::Class
 pub fn ryo_relations::description::interface::Description::folder_of(&self, ryo_relations::Relation) -> ryo_relations::Folder
-pub fn ryo_relations::description::interface::Description::is_declaring(&self, ryo_relations::Relation) -> ryo_relations::RelationDeclaring
-pub fn ryo_relations::description::interface::Description::kind_name(&self, ryo_table::CellKind) -> ryo_relations::NameRef<'static>
 pub fn ryo_relations::description::interface::Description::needs_notes(&self, ryo_relations::Relation) -> ryo_relations::RelationNotes
 pub fn ryo_relations::description::interface::Description::promise_of(&self, ryo_relations::Relation) -> ryo_relations::RelationPromise
 pub fn ryo_relations::description::interface::Description::provenance_of(&self, ryo_relations::Relation) -> ryo_relations::Provenance
@@ -196,18 +183,39 @@ pub enum ryo_relations::description::types::HostKind  [derives: Clone, Copy, Deb
 pub enum ryo_relations::description::types::HostKind::File
 pub enum ryo_relations::description::types::HostKind::Number
 pub enum ryo_relations::description::types::HostKind::Text
-pub struct ryo_relations::description::types::FieldWord(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_relations::description::types::FixedName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_relations::description::types::HostColumnName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_relations::description::types::HostRelationName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::FieldWord  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::FieldWord
+impl core::convert::From<ryo_relations::description::types::FieldWord> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::FieldWord
+pub struct ryo_relations::description::types::FixedName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::FixedName
+impl core::convert::From<ryo_relations::description::types::FixedName> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::FixedName
+pub struct ryo_relations::description::types::HostColumnName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::HostColumnName
+impl core::convert::From<ryo_relations::description::types::HostColumnName> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::HostColumnName
+pub struct ryo_relations::description::types::HostRelationName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::HostRelationName
+impl core::convert::From<ryo_relations::description::types::HostRelationName> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::HostRelationName
 impl core::fmt::Display for ryo_relations::description::types::HostRelationName
 pub struct ryo_relations::description::types::HostedColumn { pub name: ryo_relations::HostColumnName, pub kind: ryo_relations::HostKind }  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_relations::description::types::HostedRelation { pub name: ryo_relations::HostRelationName, pub columns: Vec<ryo_relations::HostedColumn> }  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_relations::description::types::KindVocabularies(pub Vec<ryo_relations::KindVocabulary>)  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_relations::description::types::KindVocabulary { pub language: ryo_relations::LanguageName, pub kinds: Vec<ryo_relations::KindWord>, pub fields: Vec<ryo_relations::FieldWord>, pub fixed: Vec<ryo_relations::FixedName> }  [derives: Clone, Debug, PartialEq, Eq]
-pub struct ryo_relations::description::types::KindWord(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_relations::description::types::LanguageName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
-pub struct ryo_relations::description::types::RelationName(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_relations::description::types::KindWord  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::KindWord
+impl core::convert::From<ryo_relations::description::types::KindWord> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::KindWord
+pub struct ryo_relations::description::types::LanguageName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::LanguageName
+impl core::convert::From<ryo_relations::description::types::LanguageName> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::LanguageName
+pub struct ryo_relations::description::types::RelationName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_relations::description::types::RelationName
+impl core::convert::From<ryo_relations::description::types::RelationName> for String
+impl core::convert::AsRef<str> for ryo_relations::description::types::RelationName
 pub trait ryo_relations::terms::interface::Terms
 pub fn ryo_relations::terms::interface::Terms::declared_terms(&self) -> impl Iterator<Item = ryo_relations::DeclaredTerm>
 pub fn ryo_relations::terms::interface::Terms::is_term(&self, ryo_relations::Symbol) -> ryo_relations::Wordness
@@ -423,7 +431,6 @@ impl core::fmt::Display for ryo_relations::cells::types::Integer
 pub struct ryo_relations::cells::types::NodeId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u64> for ryo_relations::cells::types::NodeId
 impl core::convert::From<ryo_relations::cells::types::NodeId> for u64
-pub const fn ryo_relations::cells::types::NodeId::from_le_bytes([u8; 8]) -> Self
 pub const ryo_relations::cells::constants::NO_FILE: ryo_relations::FileId
 pub enum ryo_relations::cells::types::Origin  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_relations::cells::types::Origin::Source
@@ -440,19 +447,15 @@ pub struct ryo_relations::cells::types::NamePlace { pub origin: ryo_relations::O
 pub struct ryo_relations::cells::types::PlaceNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_relations::cells::types::PlaceNumber
 impl core::convert::From<ryo_relations::cells::types::PlaceNumber> for u32
-pub const fn ryo_relations::cells::types::PlaceNumber::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_relations::cells::types::TextHash  [derives: Clone, Copy, Default, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u64> for ryo_relations::cells::types::TextHash
 impl core::convert::From<ryo_relations::cells::types::TextHash> for u64
-pub const fn ryo_relations::cells::types::TextHash::from_le_bytes([u8; 8]) -> Self
 pub struct ryo_relations::cells::types::WorkerNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_relations::cells::types::WorkerNumber
 impl core::convert::From<ryo_relations::cells::types::WorkerNumber> for u32
-pub const fn ryo_relations::cells::types::WorkerNumber::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_relations::row_writer::types::ReportText<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl<'a> core::convert::From<&'a str> for ryo_relations::row_writer::types::ReportText<'a>
 impl<'a> core::convert::From<ryo_relations::row_writer::types::ReportText<'a>> for &'a str
-pub const fn ryo_relations::row_writer::types::ReportText::literal<const N: usize>(&'a [u8; N]) -> Self
 pub const ryo_relations::row_writer::constants::UNLOCATED: ryo_relations::ReportText<'static>
 pub use ryo_relations::catalog::constants::CONTEXT
 pub use ryo_relations::catalog::constants::NUMBER
@@ -469,14 +472,12 @@ pub use ryo_relations::catalog::types::Expansions
 pub use ryo_relations::catalog::types::FactForm
 pub use ryo_relations::catalog::types::FilledKey
 pub use ryo_relations::catalog::types::Folder
-pub use ryo_relations::catalog::types::KindColumn
 pub use ryo_relations::catalog::types::NameRef
 pub use ryo_relations::catalog::types::NodeExtent
 pub use ryo_relations::catalog::types::TreeReading
 pub use ryo_relations::catalog::types::OptionalCapability
 pub use ryo_relations::catalog::types::Provenance
 pub use ryo_relations::catalog::types::Relation
-pub use ryo_relations::catalog::types::RelationDeclaring
 pub use ryo_relations::catalog::types::RelationLookup
 pub use ryo_relations::catalog::types::RelationNotes
 pub use ryo_relations::catalog::types::RelationPromise
@@ -573,10 +574,6 @@ impl ryo_relations::terms::interface::Term for ryo_relations::terms::types::Depe
 impl ryo_relations::terms::interface::Term for ryo_relations::terms::types::MappingKind
 impl ryo_relations::terms::interface::Term for ryo_relations::terms::types::ParameterKind
 impl ryo_relations::terms::interface::Term for ryo_relations::terms::types::ValueKind
-# No service (a contract: PATTERN.md section 3). Behind the `fixtures` feature, not counted as surface: `row_writer::fixtures` (`Written`, a
-# writer over ryo_table's fixture `CountingStore`: each row written through the relation's store writer, `TableWrite::row`, and read back
-# through `Written::read`, the store's reader, `TableRead`; no list of rows or cells) and `row_writer::fixtures::contract` (the cases every
-# writer runs). This crate's `fixtures` feature forwards `idiomatic-sh-ryo-table/fixtures`.
 pub trait ryo_relations::row_writer::interface::RowWriter: Rows<Row> for every row type of the catalog
 impl<Writer> ryo_relations::RowWriter for Writer where Writer: Rows<Row> for every row type of the catalog
 pub trait ryo_relations::row_writer::interface::Rows<Row>
@@ -591,7 +588,7 @@ impl core::convert::From<&'static str> for ryo_relations::row_writer::types::Row
 impl core::convert::From<ryo_relations::row_writer::types::RowKind> for &'static str
 pub const fn ryo_relations::row_writer::types::RowKind::literal<const N: usize>(&'static [u8; N]) -> Self
 # None. Every lookup is total over `Relation`, `Column` and `Symbol`. Each answer that could be empty is a named enum
-# (owner: no Option): `RelationLookup`, `ColumnLookup`, `KindColumn`, `RelationPromise`, `SymbolMeaning`, and the
+# (owner: no Option): `RelationLookup`, `ColumnLookup`, `RelationPromise`, `SymbolMeaning`, and the
 # extent and size ride in `FactForm`. Nothing here reads or writes outside the process. No concept has an `errors.rs`.
 # Each concept's unit service (`CatalogService`, `DescriptionService`, `TermsService`, `CellsService`), built by
 # `Default` or by name: no state, no port, no constructor arguments. A caller is generic over `R: Catalog` (and the others) or
@@ -605,26 +602,14 @@ pub use ryo_relations::row_writer::types::RowKind
 pub use ryo_relations::terms::interface::Term
 
 # FACTORIES (not a contract)
-pub struct ryo_relations::catalog::service::CatalogService
+pub struct ryo_relations::catalog::service::CatalogService  [derives: Clone, Copy, Default]
 impl ryo_relations::Catalog for ryo_relations::CatalogService
-impl core::clone::Clone for ryo_relations::CatalogService
-impl core::marker::Copy for ryo_relations::CatalogService
-impl core::default::Default for ryo_relations::CatalogService
-pub struct ryo_relations::description::service::DescriptionService
+pub struct ryo_relations::description::service::DescriptionService  [derives: Clone, Copy, Default]
 impl ryo_relations::Description for ryo_relations::DescriptionService
-impl core::clone::Clone for ryo_relations::DescriptionService
-impl core::marker::Copy for ryo_relations::DescriptionService
-impl core::default::Default for ryo_relations::DescriptionService
-pub struct ryo_relations::terms::service::TermsService
+pub struct ryo_relations::terms::service::TermsService  [derives: Clone, Copy, Default]
 impl ryo_relations::Terms for ryo_relations::TermsService
-impl core::clone::Clone for ryo_relations::TermsService
-impl core::marker::Copy for ryo_relations::TermsService
-impl core::default::Default for ryo_relations::TermsService
-pub struct ryo_relations::cells::service::CellsService
+pub struct ryo_relations::cells::service::CellsService  [derives: Clone, Copy, Default]
 impl ryo_relations::Cells for ryo_relations::CellsService
-impl core::clone::Clone for ryo_relations::CellsService
-impl core::marker::Copy for ryo_relations::CellsService
-impl core::default::Default for ryo_relations::CellsService
 pub use ryo_relations::catalog::service::CatalogService
 pub use ryo_relations::cells::service::CellsService
 pub use ryo_relations::description::service::DescriptionService
@@ -635,6 +620,22 @@ pub use ryo_relations::terms::service::TermsService
 #   `ryo_relations::RelationsItem` (the 78 catalog item types; relation_row! generates one impl in each item module).
 
 # NO LONGER PUBLIC
+pub const fn ryo_relations::row_writer::types::ReportText::literal<const N: usize>(&'a [u8; N]) -> Self  -- SURFACE private: needed by constants inside relations only
+pub const fn ryo_relations::cells::types::WorkerNumber::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: needed by constants inside relations only
+pub const fn ryo_relations::cells::types::TextHash::from_le_bytes([u8; 8]) -> Self  -- omitted: runtime callers use From; no external constant requires this constructor
+pub const fn ryo_relations::cells::types::PlaceNumber::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: needed by constants inside relations only
+pub const fn ryo_relations::cells::types::NodeId::from_le_bytes([u8; 8]) -> Self  -- omitted: runtime callers use From; no external constant requires this constructor
+pub const fn ryo_relations::catalog::types::Folder::literal<const N: usize>(&'static [u8; N]) -> Self  -- omitted: runtime callers use From; no external constant requires this constructor
+pub enum ryo_relations::catalog::types::KindColumn  -- SURFACE private: no moved external caller
+pub enum ryo_relations::catalog::types::KindColumn::Kinded(ryo_relations::Column)  -- SURFACE private: no moved external caller
+pub enum ryo_relations::catalog::types::KindColumn::Unkinded  -- SURFACE private: no moved external caller
+pub enum ryo_relations::catalog::types::RelationDeclaring  -- SURFACE private: no moved external caller
+pub enum ryo_relations::catalog::types::RelationDeclaring::Declares  -- SURFACE private: no moved external caller
+pub enum ryo_relations::catalog::types::RelationDeclaring::Silent  -- SURFACE private: no moved external caller
+pub fn ryo_relations::catalog::service::CatalogService::kind_column(&self, ryo_relations::Relation) -> ryo_relations::catalog::types::KindColumn  -- SURFACE private: no moved external caller
+pub const fn ryo_relations::description::service::DescriptionService::capability_relation(ryo_relations::OptionalCapability) -> ryo_relations::Relation  -- SURFACE private: no moved external caller
+pub fn ryo_relations::description::service::DescriptionService::is_declaring(&self, ryo_relations::Relation) -> ryo_relations::catalog::types::RelationDeclaring  -- SURFACE private: no moved external caller
+pub fn ryo_relations::description::service::DescriptionService::kind_name(&self, ryo_table::CellKind) -> ryo_relations::NameRef<'static>  -- SURFACE private: no moved external caller
 # Not built: the describe capability (owner: "crate? delete both."), these lines with it:
 pub struct ryo_relations::catalog::types::Holds(pub &'static str)  -- dropped: "crate? delete both."
 pub fn ryo_relations::description::interface::Description::summary(&self, ryo_relations::Relation) -> ryo_relations::Holds  -- dropped: "crate? delete both."
@@ -700,7 +701,7 @@ pub struct ryo_relations::domain::relations::types::Bytes(pub Vec<u8>)  -- "the 
 pub struct ryo_relations::domain::relations::types::Words(pub Vec<u64>)  -- "values written as numbers so they can leave a file": no caller at the tip; its live concept is the store's packed form, private there (store sheet 5)
 pub struct ryo_relations::domain::relations::types::NameNote(pub u32)  -- a number a reader noted about a name: MOVED to `ryo_language::NameNote` (defined on the language listing)
 # Test support keeps cases.rs (Word, Selection, Expect, CaseName, Case, run);
-# the row_writer fixture and its contract replace the three wrappers for Catalog and Cells methods.
+# the test harness is crate-private. All test support is private.
 # 5. Copies of the shared names that fold into the one definition above (review B1):
 pub struct ryo_values::domain::descriptions::types::{LanguageName, RelationName, KindWord, FieldWord, FixedName, KindVocabulary, KindVocabularies}  -- `ryo_relations::*` (values goes)
 pub struct ryo_values::domain::hosted::types::{HostedRelation, HostedName, HostedColumn, ColumnLabel, HostName, HostColumn, HostColumnName} / enum HostKind / fn hosted::service::kind_of  -- `HostedRelation`, `HostRelationName`, `HostedColumn`, `HostColumnName`, `HostKind`, `host_cell_kind`; values' `HostRelation` (with rows), `HostRow`, `HostIdentity` are lint's
@@ -713,7 +714,7 @@ pub fn ryo_relations::relation_size  -- `fact_form` answers it: `Filled { size, 
 pub fn ryo_relations::optional_capability  -- `promise_of` -> `RelationPromise`
 pub fn ryo_relations::term_text  -- `symbol_meaning` -> `SymbolMeaning::Word`
 pub fn ryo_relations::unknown_reason  -- `symbol_meaning` -> `SymbolMeaning::Unknown`
-# 7. No free function stays public; each of the 43 is a method of its concept's interface, same name and
+# 7. Public lookups become methods in the same
 # argument order with `&self` first (the domain pattern). Five were `const fn`; their const forms are private in service.rs.
 pub fn ryo_relations::all  -- `ryo_relations::Catalog::all` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::relation_named  -- `ryo_relations::Catalog::relation_named` on `CatalogService` (`src/catalog/interface.rs`)
@@ -725,7 +726,7 @@ pub fn ryo_relations::kinds  -- `ryo_relations::Catalog::kinds` on `CatalogServi
 pub fn ryo_relations::kind  -- `ryo_relations::Catalog::kind` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::key_columns  -- `ryo_relations::Catalog::key_columns` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::is_key  -- `ryo_relations::Catalog::is_key` on `CatalogService` (`src/catalog/interface.rs`)
-pub fn ryo_relations::kind_column  -- `ryo_relations::Catalog::kind_column` on `CatalogService` (`src/catalog/interface.rs`)
+pub fn ryo_relations::kind_column  -- private inherent helper; no moved caller outside relations
 pub fn ryo_relations::relation_of  -- `ryo_relations::Catalog::relation_of` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::fact_form  -- `ryo_relations::Catalog::fact_form` on `CatalogService` (`src/catalog/interface.rs`)
 pub fn ryo_relations::scope_of  -- `ryo_relations::Catalog::scope_of` on `CatalogService` (`src/catalog/interface.rs`)
@@ -738,11 +739,11 @@ pub fn ryo_relations::folder_of  -- `ryo_relations::Description::folder_of` on `
 pub fn ryo_relations::class_of  -- `ryo_relations::Description::class_of` on `DescriptionService` (`src/description/interface.rs`)
 pub fn ryo_relations::provenance_of  -- `ryo_relations::Description::provenance_of` on `DescriptionService` (`src/description/interface.rs`)
 pub fn ryo_relations::promise_of  -- `ryo_relations::Description::promise_of` on `DescriptionService` (`src/description/interface.rs`)
-pub fn ryo_relations::capability_relation  -- `ryo_relations::Description::capability_relation` on `DescriptionService` (`src/description/interface.rs`)
+pub fn ryo_relations::capability_relation  -- private inherent helper; no moved caller outside relations
 pub fn ryo_relations::needs_notes  -- `ryo_relations::Description::needs_notes` on `DescriptionService` (`src/description/interface.rs`)
-pub fn ryo_relations::is_declaring  -- `ryo_relations::Description::is_declaring` on `DescriptionService` (`src/description/interface.rs`)
+pub fn ryo_relations::is_declaring  -- private inherent helper; no moved caller outside relations
 pub fn ryo_relations::vocabulary_of  -- `ryo_relations::Description::vocabulary_of` on `DescriptionService` (`src/description/interface.rs`)
-pub fn ryo_relations::kind_name  -- `ryo_relations::Description::kind_name` on `DescriptionService` (`src/description/interface.rs`)
+pub fn ryo_relations::kind_name  -- private inherent helper; no moved caller outside relations
 pub fn ryo_relations::term_symbol  -- `ryo_relations::Terms::term_symbol` on `TermsService` (`src/terms/interface.rs`)
 pub fn ryo_relations::symbol_meaning  -- `ryo_relations::Terms::symbol_meaning` on `TermsService` (`src/terms/interface.rs`)
 pub fn ryo_relations::is_term  -- `ryo_relations::Terms::is_term` on `TermsService` (`src/terms/interface.rs`)

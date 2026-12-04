@@ -3,23 +3,104 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use ryo_language::contract::{Collect, ManifestDir, WalkAllocations};
 use ryo_language::domain::connection::interface::Connection as _;
 use ryo_language::inbound::use_cases::project::interface::ProjectUseCase;
 use ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
 use ryo_language::{
     ByteSlice, Bytes, ConnectionService, FactAnswer, FieldRequest, FileFacts, FileProject, FileVisit, FillExtent,
-    Fillers, FixedNamesError, KeyedFillItem, LanguageBuild, LanguageConnection, LanguageNaming, LanguagePoint,
+    Fillers, FixedNamesError, KeyedFillItem, LanguageBuild, LanguageConnection, LanguageNaming,
     LinkedProject, NoteRequest, NumberedWalk, ObservedEntries, ObservedEntryState, ProjectEntries, ProjectError,
     ProjectRequest, ProjectSearchScope, RelationNeeds, Resolved, SkippedDirectory, SourcePath, Symbols, WalkError,
     WalkRequest,
 };
-use ryo_measure::{Instruments, InstrumentsOff, PointName, RecordingInstruments};
+use ryo_measure::{Instruments, PointName};
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::{FileId, Relation, Rows};
 use ryo_symbols::Dictionary;
 use ryo_table::{CellWord, ColumnNumber, TableFill};
 use ryo_tree::{FileTree, FileTreeWriter};
+
+/// Test-local TableFill accepts a column by ownership and lends it back in place.
+#[derive(Default)]
+struct LocalColumns {
+    /// Deposited columns retain their original allocations.
+    columns: Vec<Vec<CellWord>>,
+    /// Count the calls made to obtain writable columns.
+    takes: usize,
+}
+
+impl TableFill for LocalColumns {
+    fn take(&mut self) -> Vec<CellWord> {
+        self.takes += 1;
+        Vec::new()
+    }
+
+    fn column(&mut self, values: Vec<CellWord>) {
+        self.columns.push(values);
+    }
+}
+
+/// Tracks project row writes and file-scoped refusals for a single visit.
+#[derive(Default)]
+struct LocalRows {
+    /// Count successful row emissions without allocating a second cell representation.
+    writes: usize,
+    /// Preserve partial reasons in emission order with their scope.
+    reasons: Vec<(Option<FileId>, String, ryo_relations::Missing)>,
+}
+
+impl<R> Rows<R> for LocalRows {
+    fn write(&mut self, _: R) { self.writes += 1; }
+    fn partial(&mut self, cause: ryo_relations::ReportText<'_>, missing: ryo_relations::Missing) {
+        self.reasons.push((None, <&str>::from(cause).to_owned(), missing));
+    }
+    fn partial_at(&mut self, file: FileId, cause: ryo_relations::ReportText<'_>, missing: ryo_relations::Missing) {
+        self.reasons.push((Some(file), <&str>::from(cause).to_owned(), missing));
+    }
+}
+
+/// Clones record both ends of measured extents against the same point names.
+#[derive(Clone, Default)]
+struct PointLog(Arc<Mutex<Vec<PointEvent>>>);
+
+/// Preserve each event so tests can check balanced extents and exact outcomes.
+enum PointEvent {
+    /// A caller entered this point.
+    Enter(PointName),
+    /// A caller left this point with its row counts.
+    Leave(PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    /// The operation reported this named outcome.
+    Outcome(PointName, ryo_measure::OutcomeName),
+}
+
+impl Instruments for PointLog {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Enter(point));
+        point
+    }
+    fn leave(&self, point: PointName, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Leave(point, input, output));
+    }
+    fn outcome(&self, point: PointName, outcome: ryo_measure::OutcomeName) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Outcome(point, outcome));
+    }
+}
+
+impl PointLog {
+    fn counts(&self, name: &str) -> (usize, usize) {
+        let events = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut counts = (0, 0);
+        for event in events.iter() {
+            match event {
+                PointEvent::Enter(point) if <&str>::from(*point) == name => counts.0 += 1,
+                PointEvent::Leave(point, _, _) if <&str>::from(*point) == name => counts.1 += 1,
+                _ => {}
+            }
+        }
+        counts
+    }
+}
 
 /// The fixture language's per-file state: the finished tree it read, the file's bytes and the model its fills build on
 /// first need, borrowed from the walk's scratch (mirrors `let mut file = TomlFile { syntax: Syntax { table, .. },
@@ -41,23 +122,10 @@ fn empty_words() -> Dictionary {
     base.layer()
 }
 
-/// Ledger L52 (proof, the listing's own line).
-fn d() -> ryo_language::FrozenDictionary {
-    ryo_language::FrozenDictionary::default()
-}
-
 /// Finding 2 and ledger L52: a whole-relation demand is written through `ryo_language::ColumnSet` (mirrors
 /// `Wanted::Whole` @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:210).
 fn whole(columns: &[ColumnNumber]) -> Demand {
     Demand::Columns(ryo_language::ColumnSet(columns.into()))
-}
-
-/// Ledger L81 (operators' request R-OP-5): a text the language cannot prove is answered with relations'
-/// `UnknownReason` handed over by its number through `ryo_language` alone, so operators prints build 139's refusal
-/// (mirrors `l::RenderOutcome::Unsupported(reason) => Err(format!("unresolved render in {context}: {}", reason.0)),`
-/// @2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:484).
-fn unprovable(reason: ryo_relations::UnknownReason) -> ryo_operators::RenderOutcome {
-    ryo_operators::RenderOutcome::Unsupported(ryo_language::RenderReason::from(u8::from(reason)))
 }
 
 /// Finding 20, syntax_error/item.rs:36 and facts/service.rs:317-341. The filled diagnostic relation
@@ -78,7 +146,7 @@ fn lend_walk<W, I>(
     writer: &mut FileTreeWriter<'_>,
     model: &mut Vec<u32>,
     instruments: &I,
-    visit: &mut dyn FileVisit,
+    visit: &mut impl FileVisit,
 ) where
     W: WalkUseCase + for<'f> Fillers<File<'f> = ProbeFile<'f>>,
     I: Instruments,
@@ -90,6 +158,9 @@ fn lend_walk<W, I>(
         source: bytes,
         model,
     };
+    assert!(std::ptr::eq(state.tree, tree));
+    assert_eq!(state.source, bytes);
+    state.model.clear();
     let mut facts = ConnectionService::default().file_source::<W, I>(&mut state, instruments);
     visit.visit(FileFacts {
         tree,
@@ -121,17 +192,18 @@ fn manifest_only<P: ProjectUseCase>(
     request: &ProjectRequest,
     bytes: &Bytes,
     observed: &ObservedEntries,
-    collector: &mut Collect,
 ) -> Result<Resolved, ProjectError> {
+    let mut writer = LocalRows::default();
     let mut symbols = Symbols::default();
     let mut entries = ProjectEntries(Vec::new());
     let file = FileId::from(0);
     project.file_entries(request, file, bytes, &mut entries);
     assert!(entries.0.is_empty());
-    let answer = project.file_rows(request, file, bytes, observed, &mut symbols, collector);
+    let answer = project.file_rows(request, file, bytes, observed, &mut symbols, &mut writer);
     assert!(matches!(answer, Err(ProjectError::Unsupported)));
-    collector.clear();
-    ryo_language::contract::project_rows(project, request, &mut symbols, collector)
+    assert_eq!(writer.writes, 0);
+    assert!(writer.reasons.is_empty());
+    answer
 }
 
 /// Ledger L53 (consumer form) and decision 13: a language's `linked` takes the kit, propagates the fixed-name refusal
@@ -145,8 +217,8 @@ fn linked<W: WalkUseCase, P: ProjectUseCase + 'static, I: Instruments>(
     let walk = NumberedWalk::new(walk, instruments.clone())?;
     let project = LinkedProject::new(project, instruments);
     Ok(LanguageConnection::new(
-        ryo_relations::LanguageName("probe".into()),
-        LanguageBuild("0.0.0".into()),
+        ryo_relations::LanguageName::from("probe".to_owned()),
+        LanguageBuild::from("0.0.0".to_owned()),
         walk,
         project,
     ))
@@ -178,15 +250,22 @@ impl FileProject for LintProject {
         let observed = self.observed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         observed.get(path).copied().unwrap_or(ObservedEntryState::Unknown)
     }
+    fn entries(&self, paths: &[ryo_language::FilePath]) -> ObservedEntries {
+        let observed = self.observed.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        ObservedEntries::new(paths.iter().map(|path| ryo_language::EntryObservation {
+            path: path.clone(),
+            state: observed.get(Path::new(path.as_ref())).copied().unwrap_or(ObservedEntryState::Unknown),
+        }).collect())
+    }
     fn search_scope(&self) -> &ProjectSearchScope {
         &self.scope
     }
 }
 
-/// A test's visit that fills one relation through the lent `FactSource` into the kit's `Collect`.
+/// A test's visit that fills one relation through the lent `FactSource` into a local sink.
 struct FillOnVisit {
-    /// The kit's sink, made over ryo_table's fixture store handed in (finding 16).
-    collect: Collect,
+    /// Columns retained by this visit for borrowed readback.
+    collect: LocalColumns,
     /// The file's own words, a layer over an empty base.
     words: Dictionary,
     /// What each fill answered.
@@ -194,12 +273,12 @@ struct FillOnVisit {
 }
 
 impl FileVisit for FillOnVisit {
-    fn visit(&mut self, file: FileFacts<'_>) {
+    fn visit<F: ryo_language::FactSource>(&mut self, file: FileFacts<'_, F>) {
         let answer = file.facts.fill(
             Relation::SyntaxError,
             &Demand::Exists,
             &mut self.words,
-            self.collect.fill(Relation::SyntaxError),
+            &mut self.collect,
         );
         self.answers.push(match answer {
             FactAnswer::Answered(extent) => format!("{extent:?}"),
@@ -209,11 +288,10 @@ impl FileVisit for FillOnVisit {
     }
 }
 
-/// Finding 16: the kit's `Collect` is handed its store (mirrors `let (mut table, mut symbols, mut out) =
-/// (Elements::default(), Symbols::default(), Collect::default());` @f4ae3bd802:crates/ryo/crates/language/src/inbound/use_cases/parse/fixtures/samples.rs:35).
+/// Collect one visit in this crate's local column sink.
 fn fill_on_visit() -> FillOnVisit {
     FillOnVisit {
-        collect: Collect::new(ryo_language::CountingStore::new()),
+        collect: LocalColumns::default(),
         words: empty_words(),
         answers: Vec::new(),
     }
@@ -258,98 +336,50 @@ fn execute_visit(
     Ok(answers)
 }
 
-/// Finding 3 and ledger L59: a test's recording adapter reaches the projection point through the kit's projecting
-/// entry (mirrors `routes_frozen(linked, manifest_dir, language)` @2a207464c:crates/ryo/crates/sdk/src/resources/languages/contract.rs:172).
-fn projection_is_entered(connection: &LanguageConnection, collector: &mut Collect) -> bool {
-    let recording = RecordingInstruments::new();
-    ryo_language::contract::routes_frozen(connection, ManifestDir::literal(b"."), connection.name(), &recording, collector);
-    let projected = connection.walk().projections();
-    !projected.is_empty()
-        && projected
-            .iter()
-            .all(|relation| u64::from(recording.enters(PointName::from(LanguagePoint::Projection(*relation)))) > 0)
-}
-
-/// Finding 5 and ledger L59: the integration targets link the crate's fixture language through its public fixture
-/// factory and count its walk's allocations (mirrors `ryo::languages::contract::allocations_of_linked(&linked, ..)`
-/// @f4ae3bd802:crates/ryo/languages/python/tests/allocation.rs:9).
-fn fixture_allocations(
-    library: &mut impl FnMut(&ryo_language::SourceFile) -> Result<(), WalkError>,
-    collector: &mut Collect,
-) -> Result<(), FixedNamesError> {
-    let connection = ryo_language::inbound::use_cases::walk::fixtures::linked(InstrumentsOff::new())?;
-    let WalkAllocations(samples) =
-        ryo_language::contract::allocations_of_linked(&connection, ManifestDir::literal(b"."), library, collector);
-    for sample in samples {
-        assert!(sample.walked <= sample.parser);
-    }
-    Ok(())
-}
-
 /// Ledger L67 (proof, the call form the listing gives): the points test checks every point through measure's concept
-/// path and this crate's re-export (mirrors the tool contract's `reports_every_point`
+/// path using its own point log (mirrors the point contract
 /// @2a207464c:crates/ryo/crates/values/src/profile.rs:113).
-fn every_point_reported(recording: &RecordingInstruments, walk: &dyn ryo_language::WalkEngine, fills: &[Relation]) {
-    let mut points = vec![
-        LanguagePoint::Vocabulary,
-        LanguagePoint::Open,
-        LanguagePoint::Walk,
-        LanguagePoint::WalkSyntax,
-        LanguagePoint::WalkTree,
-        LanguagePoint::WalkModel,
-        LanguagePoint::WalkRecognize,
-        LanguagePoint::Consume,
-        LanguagePoint::TokenWords,
-        LanguagePoint::Notes,
-        LanguagePoint::Named,
-        LanguagePoint::Project,
-        LanguagePoint::ProjectEntries,
-        LanguagePoint::ProjectResolve,
-        LanguagePoint::ProjectFileRows,
-        LanguagePoint::ProjectFileEntries,
-        LanguagePoint::ProjectContext,
-        LanguagePoint::ProjectManifest,
-        LanguagePoint::ProjectSpread,
-        LanguagePoint::OpenLayer,
-        LanguagePoint::WalkClear,
-        LanguagePoint::VocabularyFreeze,
-        LanguagePoint::WalkWriter,
-        LanguagePoint::WalkFinished,
-    ];
-    points.extend(walk.projections().iter().copied().map(LanguagePoint::Projection));
-    points.extend(fills.iter().copied().map(LanguagePoint::Fill));
-    let points: Vec<_> = points.into_iter().map(PointName::from).collect();
-    ryo_measure::reports_every_point(&recording.events(), &points);
-    ryo_language::reports_every_point(&recording.events(), &points);
+fn every_point_reported(recording: &PointLog, walk: &dyn ryo_language::WalkEngine, fills: &[Relation], names: &[(Relation, &str)]) {
+    let mut points = [
+        "language.vocabulary",
+        "language.open",
+        "language.walk",
+        "language.walk.syntax",
+        "language.walk.tree",
+        "language.walk.model",
+        "language.walk.recognize",
+        "language.consume",
+        "language.token_words",
+        "language.notes",
+        "language.named",
+        "language.project",
+        "language.project_entries",
+        "language.project.resolve",
+        "language.project.file_rows",
+        "language.project.file_entries",
+        "language.project.context",
+        "language.project.manifest",
+        "language.project.spread",
+        "language.open.layer",
+        "language.walk.clear",
+        "language.vocabulary.freeze",
+        "language.walk.writer",
+        "language.walk.finished",
+    ].map(String::from).to_vec();
+    points.extend(walk.projections().iter().map(|r| relation_point("projection", *r, names)));
+    points.extend(fills.iter().map(|r| relation_point("fill", *r, names)));
+    for point in points {
+        let (entered, left) = recording.counts(&point);
+        assert!(entered > 0);
+        assert_eq!(entered, left);
+    }
 }
 
-/// Ledger L12 (proof): the no-span sentinel sits beside `ByteSpan` (mirrors `pub const NO_SPAN: Span`
-/// @2a207464c:crates/ryo/crates/relations/src/domain/relations/constants.rs:181).
-const S: ryo_table::ByteSpan = ryo_table::NO_SPAN;
-
-/// Ledger L74 (proof): the moved symbol table reads the cross-file name's place (mirrors `CROSS_PLACE`
-/// @2a207464c:crates/ryo/crates/language/src/domain/symbols/service.rs:94).
-fn cross() -> u32 {
-    let _ = ryo_relations::CROSS_FILE;
-    ryo_relations::CROSS_PLACE.into()
-}
-
-/// A callback for the catalog's family macro (ledger L19).
-macro_rules! count_relations {
-    ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )+) => {
-        $( $( const _: fn() = || {
-            let _: ryo_relations::CatalogMembership = ([] as [ryo_relations::$module::$item; 0]).into();
-        }; )* )+
-    };
-}
-
-ryo_relations::each_relation!(count_relations);
-count_relations! { syntax { SyntaxChild syntax_child SyntaxChildRow SyntaxChildColumn ; } }
-
-/// Ledger L11 (languages' request R-LANGS-1): a language's table laws compare `presence_of(..)` with `Presence::Present`
-/// through `ryo_language` alone (mirrors python's table laws, 2a207464c:crates/ryo/languages/python/src/fixtures/table_laws.rs:144).
-fn present(answer: ryo_language::Presence) -> bool {
-    answer == ryo_language::Presence::Present
+/// Construct the observable name from the catalog spelling used by the projection or fill.
+fn relation_point(operation: &str, relation: Relation, names: &[(Relation, &str)]) -> String {
+    let name = names.iter().find(|(key, _)| *key == relation).map(|(_, name)| name);
+    assert!(name.is_some(), "fixture must name every exercised relation");
+    format!("language.{operation}.{}", name.copied().unwrap_or_default())
 }
 
 /// Finding 1, sdk/domain/language/types.rs:187. Both authors occupy the ordered directory entry.
@@ -363,76 +393,6 @@ fn shared_directory(first: &LanguageConnection, second: &LanguageConnection) {
     assert_eq!(links.skipped().get(&key), skipped.get(&key));
 }
 
-/// Findings 3 and 15, packet.rs:477-484 and finish.rs:2359-2362. Only a successful id is translated.
-fn render_row(
-    source: &mut dyn ryo_language::FactSource,
-    request: RenderRequest<'_>,
-    file: &mut Dictionary,
-    run: &mut Dictionary,
-) -> Result<RenderOutcome, WalkError> {
-    use ryo_symbols::{Intern, Lookup};
-    let outcome: RenderOutcome = source.render(request, file)?;
-    Ok(match outcome {
-        RenderOutcome::Rendered(word) => RenderOutcome::Rendered(run.intern(file.text(word))),
-        other => other,
-    })
-}
-
-/// Finding 4, sdk/resources/languages/contract.rs:193-194. Record then verify the same corpus.
-fn corpus_round_trip(
-    link: &LanguageConnection,
-    roots: ryo_language::contract::CorpusRoots,
-    name: ryo_language::contract::CorpusName,
-    reason: ryo_language::contract::RecordReason,
-    collector: &mut Collect,
-) {
-    use ryo_language::contract::{record_routes_corpus, routes_corpus_frozen};
-    let kit = RecordingInstruments::new();
-    ryo_language::contract::record_routes(link, ManifestDir::literal(b"."), link.name(), reason.clone(), &kit, collector);
-    record_routes_corpus(
-        link,
-        ManifestDir::literal(b"."),
-        link.name(),
-        roots.clone(),
-        name.clone(),
-        reason,
-        &kit,
-        collector,
-    );
-    routes_corpus_frozen(link, ManifestDir::literal(b"."), link.name(), roots, name, &kit, collector);
-}
-
-/// Finding 6, fixtures/expected.rs:191 and wanted.rs:31-76. Fixture authors use these calls in constant tables.
-/// A generic associated constant checks the calls without executing a signature-only stub body.
-trait ConstFixture {
-    /// The named cell of a constant expected row.
-    const NAME: ryo_language::contract::ExpectedText =
-        ryo_language::contract::name(ryo_language::contract::ExpectedName::literal(b"name"));
-    /// One expected row states its node and flag using the kit's constant vocabulary.
-    const ROW: &'static [ryo_language::contract::Want] = &[
-        ryo_language::contract::want_node(ryo_language::contract::node(
-            ryo_language::contract::NodePlace::from_le_bytes(0_u32.to_le_bytes()),
-        )),
-        ryo_language::contract::want_flag(ryo_language::contract::ExpectedFlag::TRUE),
-    ];
-}
-
-/// Findings 8 and 10, project/fixtures/contract.rs:44 and parse/fixtures/judging.rs:101.
-/// Forward the supplied collector, then order expected rows and compare the full reading.
-fn judge_project<P: ProjectUseCase>(
-    project: &P,
-    collector: &mut Collect,
-    actual: ryo_language::contract::Reading,
-    expected: &ryo_language::contract::Reading,
-    rows: &[ryo_language::contract::ExpectedCells],
-) {
-    ryo_language::contract::project(project, collector);
-    let mut sorted = rows.to_vec();
-    sorted.sort();
-    assert!(sorted.windows(2).all(|pair| pair[0] <= pair[1]));
-    assert_eq!(&actual, expected);
-}
-
 /// Finding 17, project_context/service.rs:7-29. Keep input order when forwarding and sort only the lookup batch.
 fn ordered_receipt(inventory: Arc<ryo_language::GivenProjectInventory>, context: &impl ryo_language::ProjectContext) {
     let owned: ryo_language::GivenProjectInventory = inventory.as_ref().clone();
@@ -442,59 +402,11 @@ fn ordered_receipt(inventory: Arc<ryo_language::GivenProjectInventory>, context:
     assert!(receipt.windows(2).all(|pair| pair[0].path <= pair[1].path));
 }
 
-/// M2.90 and M3.1, python/fixtures/configuration.rs:60-76. Inherited fixtures run the supplied link.
-fn inherited_fixture(link: &LanguageConnection, fixtures: &ryo_language::contract::Fixtures, collect: &mut Collect) {
-    use ryo_language::contract::{ConfiguredFixture, conformance_with};
-    conformance_with(
-        link,
-        ManifestDir::literal(b"."),
-        fixtures,
-        &|_| Ok(ConfiguredFixture::Inherit),
-        &InstrumentsOff::new(),
-        collect,
-    );
-}
-
-/// M1.2, M1.5, M1.6 and M1.19. The walk uses its caller's kit, named coordinates and tree sets.
-fn walk_inputs(raw: u32) -> (ryo_table::Half, ryo_tree::ElementSets) {
-    const WALK: PointName = PointName::literal(b"language.walk");
-    let _: ryo_measure::Unmeasured = ryo_language::InstrumentsOff::new().enter(WALK);
-    (raw.into(), ryo_tree::ElementSets::default())
-}
-
-/// M1.25, sdk language vocabulary collection. Cloned vocabulary is independently transferable.
-fn copy_vocabularies(vocabularies: &ryo_relations::KindVocabularies) -> ryo_relations::KindVocabularies {
-    vocabularies.clone()
-}
-
-/// Finding 15, finish.rs:2359-2362. Different existing assignments require re-interning by spelling.
-fn separate_render_numbers() {
-    use ryo_symbols::{Intern, Lookup, TextBytes};
-    let mut file = empty_words();
-    let mut run = empty_words();
-    let spelling = TextBytes::from(b"result".as_slice());
-    let other = TextBytes::from(b"other".as_slice());
-    let file_id = file.intern(spelling);
-    let occupied = run.intern(other);
-    assert_eq!(occupied, file_id);
-    let run_id = run.intern(file.text(file_id));
-    assert_ne!(run_id, file_id);
-    assert_eq!(run.text(run_id), spelling);
-}
-
 /// M3.4 and M2.106. Hand borrowed source bytes to a walk and preserve the supplied authority on project input.
 fn request_inputs<'a>(mut walk: WalkRequest<'a>, bytes: ByteSlice<'a>, request: &ryo_language::ProjectToRead<'_>) {
     walk.source = bytes;
     let _: &[u8] = walk.source.into();
     let _inventory = (request.repository, request.search_scope, request.given_inventory);
-}
-
-/// M1.7 and M1.8: typed file words and render reasons use the owners' reciprocal conversions.
-fn check_numbers(raw: u32, reason: u8) {
-    let word = ryo_symbols::TextId::from(raw);
-    assert_eq!(u32::from(word), raw);
-    let code = ryo_language::RenderReason::from(reason);
-    assert_eq!(u8::from(code), reason);
 }
 
 /// W4, check_session/project.rs:232-233. A project caller owns the sink and consumes successful file output.
@@ -528,21 +440,181 @@ fn project_writer(rows: &mut ryo_language::ProjectFileRows, row: ryo_relations::
 }
 
 /// W6, core/outbound/language/types.rs:156. Replay can borrow the reply's consulted inventory in place.
-fn consulted(answer: &ryo_language::ProjectAnswer) -> &[ryo_language::FilePath] {
+fn consulted(answer: &ryo_language::ProjectAnswer) -> &[ryo_language::ProjectDependency] {
     &answer.consulted
 }
 
-/// Build 139 fixtures/expected.rs:281-309. Supply typed relation and manifest expectations to conformance.
-fn expected_rows_in_conformance(
-    link: &LanguageConnection,
-    fixtures: &mut ryo_language::contract::Fixtures,
-    row: ryo_language::contract::SyntaxChildExpectedRow,
-    manifest: ryo_language::contract::ManifestExpected,
-    collect: &mut Collect,
-) {
-    use ryo_language::contract::{conformance, expected_rows};
-    let rows = std::slice::from_ref(&row);
-    fixtures.relations.push(expected_rows(rows));
-    fixtures.manifests.push(manifest.rows(rows));
-    conformance(link, ManifestDir::literal(b"."), fixtures, &InstrumentsOff::new(), collect);
+/// Facts/service.rs:114 checks the fixed vocabulary independently of the ordinary names in the base.
+fn fixed(vocabulary: &ryo_language::WalkVocabulary, word: ryo_language::FixedWord) -> ryo_symbols::TextId {
+    ConnectionService::default().fixed(&vocabulary.fixed, word)
+}
+
+/// Check_session.rs:1336-1350 validates the batch before accepting either result.
+fn batched_file(
+    file: ryo_language::NumberedFile<'_>, request: WalkRequest<'_>, project: &dyn FileProject,
+    schemas: [&ryo_language::FileRelation; 2], symbols: &mut Symbols,
+    sinks: &mut [&mut dyn TableFill; 2], ordinary: &mut dyn TableFill,
+) -> Result<Vec<Result<ryo_language::FileRows, WalkError>>, &'static str> {
+    file.facts.fill(Relation::SyntaxError, &Demand::Exists, file.fact_words, ordinary);
+    let named = ryo_language::NamedRequest {
+        tree: file.tree, relations: &schemas, request, project, words: file.named_words, symbols,
+    };
+    let answers = file.facts.named(named, sinks);
+    if answers.len() != schemas.len() {
+        return Err("provider returned the wrong number of named tables");
+    }
+    Ok(answers)
+}
+
+/// Constants appear in the provider's static configuration table (configuration.rs:60-76).
+trait ConfigurationFixture {
+    /// Const construction permits linking each parser setting into the registered identity.
+    const ID: ryo_language::ParseConfigurationIdentity<'static> =
+        ryo_language::ParseConfigurationIdentity::literal(b"configured");
+}
+
+/// Screen preparation preserves candidate order in a single lexical classification.
+fn classified(test: &dyn ryo_language::IdentifierTest, candidates: &[ryo_language::NameText<'_>]) {
+    let mut forms = vec![ryo_language::WordForm::NotIdentifier; candidates.len()];
+    test.classify(candidates, &mut forms);
+    assert!(forms.contains(&ryo_language::WordForm::Identifier));
+}
+
+/// Project resolution observes the requested paths once and keeps its original byte evidence.
+fn observed(project: &dyn FileProject, paths: &[ryo_language::FilePath], resolved: Resolved) {
+    let receipt = project.entries(paths);
+    let context = ryo_language::ProjectContextService::default();
+    use ryo_language::ProjectContext;
+    assert!(context.entries(&receipt).iter().map(|entry| &entry.path).eq(paths));
+    assert_eq!(receipt.as_slice(), context.entries(&receipt));
+    let dependencies: Vec<ryo_language::ProjectDependency> = resolved.consulted;
+    assert!(dependencies.iter().all(|dep| paths.contains(&dep.path)));
+}
+
+/// Local consumer calls the lent language provider on each requested node in order.
+struct RenderVisit<'a> {
+    /// Nodes reached by this file visit.
+    nodes: &'a [ryo_table::Position],
+    /// Context supplied to the provider with each node.
+    context: &'a ryo_operators::RenderContext,
+    /// Preserve the provider's replies in request order.
+    replies: Vec<RenderOutcome>,
+    /// Preserve the first walk refusal.
+    result: Result<(), WalkError>,
+}
+
+impl ryo_language::NumberedConsumer for RenderVisit<'_> {
+    fn consume<F: ryo_language::FactSource>(&mut self, file: ryo_language::NumberedFile<'_, F>, _: &mut Symbols) {
+        self.result = self.nodes.iter().try_for_each(|&node| {
+            let request = RenderRequest { node, context: self.context };
+            self.replies.push(file.facts.render(request, file.fact_words)?);
+            Ok(())
+        });
+    }
+}
+
+/// A linked entry opens its concrete provider once per worker (walk/numbered.rs:61-73).
+trait ProbeEntry {
+    /// Keep the typed reader and both dictionary layers across successive file requests.
+    fn open(&self) -> Box<dyn ProbeWorker + '_>;
+}
+
+/// A worker dispatches once before a file is lent, leaving the render step monomorphized.
+trait ProbeWorker {
+    /// Run the given consumer inside this file's visit while the tree and provider state live.
+    fn scan(&mut self, request: WalkRequest<'_>, project: &dyn FileProject,
+            tree: &mut FileTree, symbols: &mut Symbols, consumer: &mut RenderVisit<'_>) -> Result<(), WalkError>;
+}
+
+impl<W: WalkUseCase, I: Instruments> ProbeEntry for NumberedWalk<W, I> {
+    fn open(&self) -> Box<dyn ProbeWorker + '_> {
+        Box::new(self.open_typed())
+    }
+}
+
+impl<R: ryo_language::TypedReader> ProbeWorker for R {
+    fn scan(&mut self, request: WalkRequest<'_>, project: &dyn FileProject,
+            tree: &mut FileTree, symbols: &mut Symbols, consumer: &mut RenderVisit<'_>) -> Result<(), WalkError> {
+        self.visit(request, RelationNeeds(&[]), &[], project, tree, symbols, consumer)
+    }
+}
+
+/// Edge registration holds an erased whole-file entry whose worker knows the concrete provider.
+struct ProbeRegistration;
+
+impl ryo_language::LanguageRegistration for ProbeRegistration {
+    type Registered = Box<dyn ProbeEntry>;
+
+    fn register<W: WalkUseCase, I: Instruments, P: ryo_language::ProjectEngine + 'static>(
+        &mut self, _: ryo_relations::LanguageName, _: LanguageBuild, walk: NumberedWalk<W, I>, _: P,
+    ) -> Self::Registered {
+        Box::new(walk)
+    }
+}
+
+/// The linked entry runs two files on one worker, lending its concrete source to the local render consumer.
+fn composed_file<W: WalkUseCase, I: Instruments, P: ryo_language::ProjectEngine + 'static>(
+    walk: NumberedWalk<W, I>, project_engine: P, requests: [WalkRequest<'_>; 2], project: &dyn FileProject,
+    tree: &mut FileTree, symbols: &mut Symbols, consumer: &mut RenderVisit<'_>,
+) -> Result<(), WalkError> {
+    use ryo_language::LanguageRegistration;
+    let entry = ProbeRegistration.register(
+        ryo_relations::LanguageName::from("fixture".to_owned()), LanguageBuild::from("fixture".to_owned()),
+        walk, project_engine,
+    );
+    let mut worker = entry.open();
+    for request in requests {
+        worker.scan(request, project, tree, symbols, consumer)?;
+        assert!(consumer.result.is_ok());
+    }
+    Ok(())
+}
+
+/// Numbered supplier, check_session.rs:1336. Two surviving schemas and fact fills share one worker across files.
+fn interleaved_files(
+    reader: &mut dyn ryo_language::NumberedReader, project: &dyn FileProject,
+    schemas: [&ryo_language::FileRelation; 2], tree: &mut FileTree, symbols: &mut Symbols,
+) -> Result<(), WalkError> {
+    let mut first = LocalColumns::default();
+    let mut second = LocalColumns::default();
+    let mut ordinary = LocalColumns::default();
+    for (id, path) in [(0, "first"), (1, "second")] {
+        let request = || WalkRequest {
+            path: path.into(), file: FileId::from(id), source: b"x".as_slice().into(),
+            naming: LanguageNaming::Detected, notes: NoteRequest::Unwanted, fields: FieldRequest::Unwanted,
+        };
+        first.columns.clear();
+        second.columns.clear();
+        ordinary.columns.clear();
+        reader.visit(request(), RelationNeeds(&[Relation::SyntaxError]), &schemas, project, tree, symbols,
+            &mut |file, symbols| {
+                let mut sinks: [&mut dyn TableFill; 2] = [&mut first, &mut second];
+                let answers = batched_file(file, request(), project, schemas, symbols, &mut sinks,
+                                           &mut ordinary);
+                assert!(matches!(answers.as_deref(), Ok([Ok(ryo_language::FileRows::Complete),
+                                                         Ok(ryo_language::FileRows::Partial(_))])));
+            })?;
+    }
+    Ok(())
+}
+
+/// Preserve original project receipt bytes and lend the note buffer without reallocating its contents.
+fn original_evidence(digest: [u8; 16], notes: Vec<u8>) {
+    let fingerprint = ryo_language::DependencyFingerprint::from(u128::from_le_bytes(digest));
+    assert_eq!(u128::from(fingerprint).to_le_bytes(), digest);
+    let ptr = notes.as_ptr();
+    let bytes = Bytes::from(notes);
+    let view = <&[u8]>::from(bytes.as_slice());
+    assert_eq!(view.as_ptr(), ptr);
+    let returned = Vec::from(bytes);
+    assert_eq!(returned.as_ptr(), ptr);
+}
+
+/// The linked adapter preserves the registry order when it hands back the connections.
+fn linked_adapter_order(registry: ryo_language::Languages) {
+    use ryo_language::LanguagePort;
+    let names: Vec<_> = registry.0.iter().map(|link| link.name().clone()).collect();
+    let port = ryo_language::outbound::language::factory::linked(registry, PointLog::default());
+    let actual: Vec<_> = port.connections().iter().map(|link| link.name().clone()).collect();
+    assert_eq!(actual, names);
 }

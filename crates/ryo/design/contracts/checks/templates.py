@@ -4,8 +4,7 @@ templates/spec.md and templates/brief.md (bead ryo-fmx3.1.13.23.4.171.2; owner: 
 deviation and nothing when clean (exit 1 on a deviation, 0 when clean).
 
 For every crate folder (decisions.py's FOLDERS, less the dropped inbound/describe):
-- no spec.md yet (the rewrite is in progress): one line `<crate>: pending (no spec.md)`, so it stays visible; it fails
-  only under `--strict`;
+- no spec.md yet (the rewrite is in progress): one diagnostic and a failing status;
 - spec.md: its headings (outside fenced code and HTML comments) are exactly the template's, in order: the title
   (`<crate>` in the template matches any name), `## 0.` to `## 11.` and `### 5.1` to `### 5.4`;
 - brief.md: its headings are exactly the template's, in order; the lines above its first `## ` carry the header labels
@@ -24,11 +23,7 @@ import done_when
 
 ARGS = [a for a in sys.argv[1:] if not a.startswith("--")]
 ROOT = ARGS[0] if ARGS else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
-           "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
-           "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
-           "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages", "benchmarks",
-           "domain/measure"]  # decisions.py's list, less the dropped inbound/describe
+from contract_folders import ACTIVE as FOLDERS
 LABELS = ["BEAD", "WORKTREE", "BRANCH", "PR BASE", "CRATE"]
 ITEMS = ["6. PROFILE", "9. DONE WHEN:", "10. DO NOT:"]
 CHECKS_HEADING = re.compile(r"^`### (Builder|Integrator) checks\b.*` is missing$")
@@ -160,10 +155,25 @@ def main():
     if "--plant" in sys.argv:
         return plant(spec_form, brief_form)
     out, failed = [], False
+    from pathlib import Path
+    start = read(os.path.join(ROOT, "START.md")) or ""
+    indexed = re.findall(r"<td><code>([\w/-]+)</code></td>", start)
+    if indexed != list(FOLDERS):
+        out.append("START.md: contract folders differ from the active decision inventory")
+        failed = True
+    present = {str(path.parent.relative_to(ROOT)) for name in ("sheet.md", "spec.md")
+               for path in Path(ROOT).rglob(name)} - {"templates", "inbound/describe"}
+    if present != set(FOLDERS):
+        out.append(f"active sheets/specs differ from inventory: {sorted(present ^ set(FOLDERS))}")
+        failed = True
+    for folder in FOLDERS:
+        if not Path(ROOT, folder, "sheet.md").is_file():
+            out.append(f"{folder}: no sheet.md")
+            failed = True
     for crate in FOLDERS:
         d = os.path.join(ROOT, crate)
         failed |= check(crate, spec_form, brief_form, read(os.path.join(d, "spec.md")), read(os.path.join(d, "brief.md")),
-                        out, "--strict" in sys.argv)
+                        out, True)
     for line in out:
         print(line)
     return 1 if failed else 0

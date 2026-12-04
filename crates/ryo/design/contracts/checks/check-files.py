@@ -33,10 +33,11 @@ A file under a crate's `src/` passes when its name is one of:
 Out of D2's scope (not printed): manifests and packaging files (Cargo.toml, Cargo.lock, package.json, pyproject.toml,
 tastemaker.toml, benchmark.toml, README.md, LICENSE), files outside a crate's `src/` (tests/, benches/, benchmarks/ data,
 workspace configuration, docs, Tastemaker assets; a sheet's `benches/..`, `tests/..` or `benchmarks/..` path is one), whole-directory
-globs (`dir/**`: they show `dir/` exists, nothing more), dropped rows (`-`) and the dropped crate inbound/describe (owner, 29 Nov:
+globs outside src/, dropped rows (`-`) and the dropped crate inbound/describe (owner, 29 Nov:
 "crate? delete both."; its folder is kept as the record).
 A sheet with no section 5t "Files" list is printed once (the reviewer has nothing to check D2 against)."""
-import glob, os, re, sys
+import glob, os, re, sys, subprocess
+from functools import cache
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIMITIVES = {"interface.rs", "service.rs", "types.rs", "value.rs", "constants.rs", "errors.rs", "item.rs", "fixtures.rs"}
@@ -119,7 +120,7 @@ def judge(rel, dirs, ns, mod_note):
         if name in ("test.rs", "fixtures.rs"):
             return None
         if name.endswith(".rs") and has_dir(rel, dirs) and not name.endswith("_test.rs"):
-            return None   # a group's module file, its directory beside it
+            return None if mod_note and mod_note_ok(mod_note) else "test group module needs mod-only evidence"
         return "a test group's file: the one rule is `<x>_test/<group>/test.rs` (fixtures `fixtures.rs`), declared by the module file `<x>_test/<group>.rs`"
     if name in PRIMITIVES or name.endswith("_test.rs"):
         return None
@@ -134,7 +135,9 @@ def judge(rel, dirs, ns, mod_note):
     if ns == "edges" and len(parts) in (2, 3) and parts[0] == "resources" and name.endswith(".rs"):
         return None   # the cli spec's `resource` and `command-module`, the sdk spec's `resource`
     if name.endswith(".rs") and (name.startswith("<") or has_dir(rel, dirs)):
-        if mod_note is not None and not mod_note_ok(mod_note):
+        if mod_note is None:
+            return "module file needs a mod-only declaration beside its sheet entry"
+        if not mod_note_ok(mod_note):
             return f"module file holds more than mod lines per the sheet ({mod_note.strip()[:80]})"
         return None
     if name.endswith(".rs") or name.endswith(".feature"):
@@ -158,12 +161,50 @@ def mod_note_ok(note):
     """The sheet's words beside a module file: none, a tag, words naming mod lines or module files, or backticked
     `mod` statements only (a `pub use`, a type or a function is more than mod lines)."""
     note = re.sub(r"\[(changed|new|main|perf|133)\b[^\]]*\]", "", note)
+    note = re.sub(r"\s*\((?:[\w/-]+\.(?:md|tsv)|fixtures behind)[^)]*\)\s*$", "", note.strip())
+    raw_parts = [part.strip() for part in note.split(";") if part.strip()]
+    if raw_parts and all(MOD_LINE.fullmatch(part) for part in raw_parts):
+        return True
     code = re.findall(r"`([^`]*)`", note)
     if code:
         parts = [p.strip() for c in code for p in c.split(";")]
-        return all(not p or MOD_LINE.match(p) for p in parts)
-    words = re.sub(r"\[[^\]]*\]|\([^()]*\)", "", note).strip()
-    return not words or bool(re.search(r"\bmod\b|module file", words))
+        return all(not p or MOD_LINE.fullmatch(p) for p in parts)
+    words = re.sub(r"\[[^\]]*\]", "", note).strip(" .:").lower()
+    words = re.sub(r"\bpub\(crate\)", "pub", words)
+    if re.fullmatch(r"(?:pub )?mod lines(?: only)?(?: of [\w/ .-]+|, one per [\w .-]+)?", words):
+        return True
+    return bool(re.fullmatch(r"(?:module file[,;:]?\s*)?(?:(?:only )?(?:pub )?mod (?:lines|declarations)(?: only)?"
+                             r"|mod[- ]only(?: module file)?)", words))
+
+
+@cache
+def revision_paths(revision):
+    args = ["git", "-C", "/workspaces/idiomatic-public-benchmark", "ls-tree", "-r", "--name-only", revision]
+    return subprocess.check_output(args, text=True).splitlines()
+
+
+def destinations(rev, source, dest):
+    if "*" not in dest or not re.search(r"(?:^|/)src/", dest):
+        return [dest]
+    result = []
+    wildcards = re.compile(r"\*\*|\*")
+    for pattern in expand(source):
+        pieces = wildcards.split(pattern)
+        stars = wildcards.findall(pattern)
+        if len(stars) != len(wildcards.findall(dest)):
+            raise ValueError(f"ambiguous destination wildcard mapping {source} -> {dest}")
+        expr = re.escape(pieces[0])
+        for star, literal in zip(stars, pieces[1:]):
+            expr += ("(.*)" if star == "**" else "([^/]*)") + re.escape(literal)
+        regex = re.compile(expr)
+        for path in revision_paths(rev):
+            match = regex.fullmatch(path)
+            if match:
+                groups = iter(match.groups())
+                result.append(wildcards.sub(lambda _: next(groups), dest))
+    if not result:
+        raise ValueError(f"unmatched move {rev}:{source} -> {dest}")
+    return result
 
 
 def moves_entries(path):
@@ -179,7 +220,7 @@ def moves_entries(path):
             if not cell or cell == "-" or "dropped" in cells:
                 continue   # a tests.tsv row the owner dropped names no file to write
             for p in split_dest(cell):
-                out.append((n, p))  # a glob (`dir/**`) shows its directory; it is not judged itself
+                out.extend((n, dst) for dst in destinations(cells[0], cells[1], p))
     return out
 
 
@@ -308,15 +349,17 @@ def main():
                 holders.add("/".join(parts[:k - 1]))
         if note == "EACH-WITH" and rel.endswith(".rs"):
             names.add(os.path.basename(rel)[:-3])
+    notes = {(crate, rel): note for _, crate, rel, _, note in rows if note}
+    sheet_notes = {(where.split("/sheet.md:")[0], rel): note for where, _, rel, _, note in rows if note}
     seen = set()
     for where, crate, rel, ns, note in rows:
         name = os.path.basename(rel)
-        if name in MANIFESTS or "*" in rel:
+        if name in MANIFESTS:
             continue
         full, names, holders = model[crate]
         if not crate.startswith("sheet:"):
             names = set()  # a moves path is exact: its directory must be at the same place
-        why = judge(rel, (full, names, holders), ns, None if note == "EACH-WITH" else note)
+        why = judge(rel, (full, names, holders), ns, note or notes.get((crate, rel)) or sheet_notes.get((where.rsplit("/", 1)[0], rel)))
         if why and (where, rel) not in seen:
             seen.add((where, rel))
             shown = "src/" + rel if crate.startswith("sheet:") else crate + "src/" + rel

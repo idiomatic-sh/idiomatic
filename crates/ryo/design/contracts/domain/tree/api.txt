@@ -29,7 +29,6 @@
 # concept's `service.rs`. Signatures name the root names (`ryo_tree::KindBits`): `src/lib.rs` re-exports every listed item
 # flat (the last group), so no caller renames anything. `TreeWrite`'s words (`DiagnosticMetadata`, `EmbeddedText`,
 # `EmbeddedRoot`) live in `tree_read/types.rs` beside the rest of the tree's words; `tree_write` imports them.
-# Under fixtures the flat RecordingWriter records method names in order for generic traversal tests.
 # Complete walks take FileTreeWriter for classification and finished(). Each writer takes the language kind count.
 # Each segment numbers its nodes before its tokens. node_count covers the file segment only.
 # Index reads during classification are provisional. Clear them on every mutation and after each callback.
@@ -99,9 +98,7 @@ pub fn ryo_tree::tree_write::interface::TreeWrite::set_syntax_acceptance(&mut se
 # names it or reads it through `TreeRead`; in domain, a language reaches it without importing outbound/store, which
 # leaves the language -> store edge and the store -> relations edge with nothing to carry. Opening and closing a tree are
 # the inherent `writer`/`structured_writer` and `finished`: no port line opens a tree (store decision 4 (c) settled).
-pub struct ryo_tree::tree_read::file_tree::value::FileTree
-impl core::default::Default for ryo_tree::FileTree
-pub fn ryo_tree::tree_read::file_tree::value::FileTree::default() -> ryo_tree::FileTree
+pub struct ryo_tree::tree_read::file_tree::value::FileTree  [derives: Default]
 pub fn ryo_tree::tree_read::file_tree::value::FileTree::structured_writer(&mut self, ryo_table::Count, &[ryo_tree::KindSet]) -> ryo_tree::FileTreeWriter<'_>
 pub fn ryo_tree::tree_read::file_tree::value::FileTree::writer(&mut self, ryo_table::Count) -> ryo_tree::FileTreeWriter<'_>
 pub fn ryo_tree::tree_read::file_tree::value::FileTree::kind_codes(&self) -> &[ryo_tree::KindBits]
@@ -148,15 +145,13 @@ pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::embed(&mut
 pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::enter_unlocated_node(&mut self, ryo_tree::KindBits, ryo_tree::FieldCode)
 pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::node_property_fmt(&mut self, ryo_tree::PropertyId, std::fmt::Arguments<'_>) -> std::fmt::Result
 pub fn ryo_tree::tree_write::file_tree_writer::value::FileTreeWriter::set_syntax_acceptance(&mut self, ryo_tree::SyntaxAcceptance)
-# fixtures only: calls() lends one static method name per invocation.
-pub struct ryo_tree::tree_write::fixtures::RecordingWriter  [derives: Default]
-impl ryo_tree::tree_write::interface::TreeWrite for ryo_tree::tree_write::fixtures::RecordingWriter
-pub fn ryo_tree::tree_write::fixtures::RecordingWriter::calls(&self) -> &[ryo_table::NameText<'static>]
-pub use ryo_tree::tree_write::fixtures::RecordingWriter
 pub struct ryo_tree::tree_read::types::AttachedRoot { pub field: ryo_tree::FieldCode, pub root: ryo_table::Position }  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_tree::tree_read::types::ElementSets { pub child_kinds: ryo_tree::KindSet, pub child_fields: ryo_tree::FieldSet, pub parent_kind: ryo_tree::KindBits, pub root: ryo_tree::Rootedness }  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
-pub struct ryo_tree::tree_read::types::FieldSet(pub [u64; 2])  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
-pub struct ryo_tree::tree_read::types::KindSet(pub [u64; 4])  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+pub struct ryo_tree::tree_read::types::MaskWord  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+impl core::convert::From<u64> for ryo_tree::tree_read::types::MaskWord
+impl core::convert::From<ryo_tree::tree_read::types::MaskWord> for u64
+pub struct ryo_tree::tree_read::types::FieldSet(pub [ryo_tree::MaskWord; 2])  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+pub struct ryo_tree::tree_read::types::KindSet(pub [ryo_tree::MaskWord; 4])  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
 pub struct ryo_tree::tree_read::types::ChildOrdinal  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_tree::tree_read::types::ChildOrdinal
 impl core::convert::From<ryo_tree::tree_read::types::ChildOrdinal> for u32
@@ -189,11 +184,9 @@ pub struct ryo_tree::tree_read::types::Expanded { pub element: ryo_table::Positi
 pub struct ryo_tree::tree_read::types::ExpansionId  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_tree::tree_read::types::ExpansionId
 impl core::convert::From<ryo_tree::tree_read::types::ExpansionId> for u32
-pub const fn ryo_tree::tree_read::types::ExpansionId::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_tree::tree_read::types::Extent  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_tree::tree_read::types::Extent
 impl core::convert::From<ryo_tree::tree_read::types::Extent> for u32
-pub const fn ryo_tree::tree_read::types::Extent::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_tree::tree_read::types::FieldCode  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u16> for ryo_tree::tree_read::types::FieldCode
 impl core::convert::From<ryo_tree::tree_read::types::FieldCode> for u16
@@ -201,7 +194,6 @@ pub const fn ryo_tree::tree_read::types::FieldCode::from_le_bytes([u8; 2]) -> Se
 pub struct ryo_tree::tree_read::types::Flags  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u16> for ryo_tree::tree_read::types::Flags
 impl core::convert::From<ryo_tree::tree_read::types::Flags> for u16
-pub const fn ryo_tree::tree_read::types::Flags::from_le_bytes([u8; 2]) -> Self
 pub enum ryo_tree::tree_read::types::Implied  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_tree::tree_read::types::Implied::No
 pub enum ryo_tree::tree_read::types::Implied::Yes
@@ -212,6 +204,9 @@ pub const fn ryo_tree::tree_read::types::KindBits::from_le_bytes([u8; 2]) -> Sel
 pub struct ryo_tree::tree_read::kinds_present::value::KindsPresent  [derives: Clone, Debug, Default, PartialEq, Eq]
 pub fn ryo_tree::tree_read::kinds_present::value::KindsPresent::kinds(&self) -> impl Iterator<Item = ryo_tree::KindBits> + '_
 pub fn ryo_tree::tree_read::kinds_present::value::KindsPresent::presence_of(&self, ryo_tree::KindBits) -> ryo_tree::Presence
+pub fn ryo_tree::tree_read::kinds_present::value::KindsPresent::intersects(&self, &Self) -> ryo_tree::Presence
+impl core::iter::FromIterator<ryo_tree::KindBits> for ryo_tree::tree_read::kinds_present::value::KindsPresent
+pub fn ryo_tree::tree_read::kinds_present::value::KindsPresent::from_iter<T: IntoIterator<Item = ryo_tree::KindBits>>(T) -> Self
 pub struct ryo_tree::tree_read::types::PropertyId  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u16> for ryo_tree::tree_read::types::PropertyId
 impl core::convert::From<ryo_tree::tree_read::types::PropertyId> for u16
@@ -266,6 +261,7 @@ pub use ryo_tree::tree_read::constants::IMPLIED
 pub use ryo_tree::tree_read::types::Implied
 pub use ryo_tree::tree_read::constants::KIND_LIMIT
 pub use ryo_tree::tree_read::types::KindBits
+pub use ryo_tree::tree_read::types::MaskWord
 pub use ryo_tree::tree_read::types::KindSet
 pub use ryo_tree::tree_read::kinds_present::value::KindsPresent
 pub use ryo_tree::tree_read::constants::NO_FIELD
@@ -303,11 +299,6 @@ pub const fn ryo_tree::locate::types::LineColumn::from_le_bytes([u8; 4]) -> Self
 pub struct ryo_tree::locate::types::PlaceBytes<'a>  [derives: Clone, Copy, Debug]
 impl<'a> core::convert::From<&'a [u8]> for ryo_tree::locate::types::PlaceBytes<'a>
 impl<'a> core::convert::From<ryo_tree::locate::types::PlaceBytes<'a>> for &'a [u8]
-pub enum ryo_tree::locate::types::TreePoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
-pub ryo_tree::locate::types::TreePoint::NextFile
-pub ryo_tree::locate::types::TreePoint::LineStarts
-impl core::convert::From<ryo_tree::locate::types::TreePoint> for ryo_measure::instruments::types::PointName
-pub use ryo_tree::locate::types::TreePoint
 pub use ryo_tree::locate::types::Line
 pub use ryo_tree::locate::types::LineColumn
 pub use ryo_tree::locate::types::Place
@@ -328,13 +319,21 @@ pub use ryo_tree::locate::service::LocateService
 # `FileTree::default()` once per worker; `writer(Count)` (or `structured_writer`) once per file; `finished` once per file.
 
 # NO LONGER PUBLIC
+pub const fn ryo_tree::tree_read::types::ExpansionId::from_le_bytes([u8; 4]) -> Self  -- runtime callers use From; no consumer constructs this value in a const expression
+pub const fn ryo_tree::tree_read::types::Extent::from_le_bytes([u8; 4]) -> Self  -- runtime callers use From; no consumer constructs this value in a const expression
+pub const fn ryo_tree::tree_read::types::Flags::from_le_bytes([u8; 2]) -> Self  -- SURFACE private: tree builds its own TOKEN and IMPLIED constants
+pub enum ryo_tree::locate::types::TreePoint  -- SURFACE private: LocateService owns both point names
+pub enum ryo_tree::locate::types::TreePoint::NextFile  -- SURFACE private: LocateService owns both point names
+pub enum ryo_tree::locate::types::TreePoint::LineStarts  -- SURFACE private: LocateService owns both point names
+impl core::convert::From<ryo_tree::locate::types::TreePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: LocateService owns both point names
+pub use ryo_tree::locate::types::TreePoint  -- SURFACE private: LocateService owns both point names
 impl core::default::Default for ryo_tree::locate::service::LocateService  -- not built: `LocateService::new(I)` takes the kit through `new` in its place
 # Items of build 139 that are not public here, and what each becomes:
 # On the perf tip (2a207464c), the language's `node_table` module has 54 public items (types.rs, service.rs, constants.rs);
 # their fates:
 pub struct ryo_language::domain::node_table::types::NodeTable / NodeTableBuilder  -- become `FileTree` / `FileTreeWriter`
 pub fn ryo_language::domain::node_table::service::* (42 functions)  -- 32 become `TreeRead` (20) and `TreeWrite` (12) methods, `is_token` as `form_of`; 5 stay inherent on `FileTree`/`FileTreeWriter` (`builder` as `writer`, `structured` as `structured_writer`, `finished`, `kind_codes`, `classify_written_fields`); 5 become private: `field_codes`, `parent_ids`, `starts`, `ends` hand out raw columns (`starts`/`ends` per element are `span_of`; `starting_at`/`ending_at` are the probes of finish.rs:1059-1068, offset to elements, their inverse), `classify_fields` has no caller outside the module
-pub struct ryo_language::domain::node_table::types::PresenceWord(pub u64)  -- private field type of `KindsPresent`; read through `KindsPresent::kinds` and `presence_of`
+pub struct ryo_language::domain::node_table::types::PresenceWord(pub u64)  -- private field type of `KindsPresent`; read through kinds, presence_of and wordwise intersects
 pub fn ryo_language::domain::diagnostics::service::{clear, record, listed, count}  -- private helpers of `tree_text/service.rs`, called by the writer and the diagnostics reads (moves.tsv); `record` takes `ryo_table::NameText`
 pub const ryo_language::domain::diagnostics::constants::UNSPECIFIED_CODE  -- `pub(crate)` in `tree_read/constants.rs`, the code `diagnose` records
 pub struct ryo_language::domain::diagnostics::types::Diagnostics / ryo_language::domain::elements::types::{DecodedProperty, OpenNode}  -- private layout of `FileTree`

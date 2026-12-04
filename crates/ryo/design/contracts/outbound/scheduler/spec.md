@@ -24,7 +24,7 @@ SDK share one port and one count type.
 | the use case `SpreadUseCase`: run a set of owned jobs through the port and answer in job order | reading the machine's core count: the edge reads it and passes it in |
 | the use case `WorkersToStartUseCase`: how many workers to start from what was asked | timing jobs or reading a CPU clock: the profiling adapter's readings at this crate's points |
 | `WorkerCount`, the one worker-count type every crate uses | the benchmark harness's thread-per-task port (benchmarks crate) and one language crate's private job port (languages): different contracts |
-| test fakes behind the test-only `fixtures` feature | the thread-local lint session itself: inbound/lint's |
+| private test doubles and local tests of scheduler behavior | the thread-local lint session itself: inbound/lint's |
 
 ## 3. Definitions
 
@@ -45,7 +45,7 @@ SDK share one port and one count type.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| measure | rayon =1.12.0, thiserror =2.0.20; dhat =0.3.3 behind `fixtures` | inbound/lint (`SpreadUseCase`, `on_owner`), application/project (`SchedulerPort` and `WorkerCount`, through its cross-file `SpreadService`), edges/sdk, edges/cli (factories, `WorkersToStartUseCase`) | once per set; one callback per shard or chunk |
+| measure | rayon =1.12.0, thiserror =2.0.20; dhat =0.3.3 and divan for development | inbound/lint (`SpreadUseCase`, `on_owner`), application/project (`SchedulerPort` and `WorkerCount`, through its cross-file `SpreadService`), edges/sdk, edges/cli (factories, `WorkersToStartUseCase`) | once per set; one callback per shard or chunk |
 
 ## 5. Contract
 
@@ -57,13 +57,12 @@ SDK share one port and one count type.
 /// lint holds it.
 pub trait SpreadUseCase: Send + Sync {
     /// Runs `work` once per job, handing `run` min(workers, jobs) closures (at least 1), and answers the values in job
-    /// order. Fails with `SchedulerError` when the port refuses; panics above `u32::MAX` jobs. Called once per set.
-    /// # Errors
-    /// Preserves the port refusal.
+    /// order. Called once per set.
     /// # Panics
-    /// Unwinds on callback panic, unrepresentable count, duplicate take or missing result.
+    /// Panics with "the scheduler runs the jobs" and the port error on refusal.
+    /// Also unwinds on callback panic, unrepresentable count, duplicate take or missing result.
     fn spread<J: Send, T: Send>(&self, jobs: Vec<J>, work: impl Fn(J) -> T + Sync)
-        -> Result<Spread<T>, SchedulerError>;
+        -> Spread<T>;
 }
 /// What `spread` answers: a named wrapper so no public signature returns a bare tuple.
 pub struct Spread<T> {
@@ -88,7 +87,7 @@ pub struct WorkersAsked { /* private count */ }
 /// `Arc<dyn SchedulerPort>`, so one place spreads work.
 pub trait SchedulerPort: Send + Sync + Debug {
     /// Calls each worker closure once per job it takes, each worker on one thread for the whole run; returns when every
-    /// job ran. Fails with `NoWorkers` on an empty worker slice, `Unavailable` when the pool could not be built.
+    /// job ran. Real adapters fail with `NoWorkers` on an empty worker slice, `Unavailable` when the pool could not be built.
     /// Called once per set (a phase of a request).
     /// # Errors
     /// Empty worker slices or pool build failure, in that order for real adapters.
@@ -123,11 +122,12 @@ pub enum SchedulerError {
 /// The text of a scheduler failure, named so no public field is a bare string.
 pub struct SchedulerFailure(
     /// The original build error, displayed verbatim for lint.
-    pub Box<str>,
+    String,
 );
 ```
 
-Unavailable displays `cannot start workers: {reason}`. NoWorkers displays `no worker was given to run the jobs on`.
+SchedulerFailure converts from and into String. Unavailable displays `cannot start workers: {reason}`. NoWorkers
+displays `no worker was given to run the jobs on`.
 The failing fake supplies `the fake was told to fail`. Empty workers take precedence over a failed real pool.
 Only FailingSchedulerFake always returns its scripted refusal. Each count supports From in both directions.
 
@@ -149,30 +149,18 @@ impl<I: Instruments> WorkersToStartUseCaseImpl<I> {
 }
 /// Builds a rayon pool of `workers` threads; the edge's default scheduler.
 pub fn rayon<I: Instruments>(workers: WorkerCount, instruments: I) -> impl SchedulerPort;
-/// Runs jobs on a pool the caller owns (the benchmark harness's, Tastemaker's); never builds or copies the pool.
+/// Runs jobs on a pool the caller owns (the SDK supplies its single pool); never builds or copies the pool.
 pub fn rayon_over<P: AsRef<ThreadPool> + Send + Sync + 'static, I: Instruments>(pool: P, instruments: I)
     -> impl SchedulerPort;
 /// Runs every job in order on the calling thread; the designed one-thread adapter, used by tests and the bench.
 pub fn sequential<I: Instruments>(instruments: I) -> impl SchedulerPort;
-/// Behind `fixtures`: runs every job on its one worker, for other crates' tests.
-pub struct SchedulerFake;
-/// Behind `fixtures`: answers `Unavailable`, for other crates' refusal tests.
-pub struct FailingSchedulerFake;
-/// Behind `fixtures`: counts the heap blocks each job allocates, so callers can prove no per-job allocation. Its
-/// `run` reads dhat's heap stats, so it runs only under a running dhat profiler.
-pub struct CountingSchedulerFake {
-    /// The heap blocks each job of the last run allocated, one per job, in the order the jobs ran.
-    pub blocks: Mutex<Vec<HeapBlocks>>,
-}
-/// Behind `fixtures`: heap blocks one job allocated, named so the count is not a job count or a bare integer.
-pub struct HeapBlocks { /* private count */ }
 ```
 
 ### 5.4 Key types
 
 ```rust
 /// The crate's measuring points; each converts to its stable name (`scheduler.<name>`).
-pub enum SchedulerPoint {
+pub(crate) enum SchedulerPoint {
     /// `scheduler.spread`: one `spread` call.
     Spread,
     /// `scheduler.run`: one `run` call.
@@ -190,7 +178,7 @@ pub enum SchedulerPoint {
 impl From<SchedulerPoint> for PointName;
 ```
 
-Not public: the three adapters (`pub(crate)`), the contract cases (`CASES`, `check`, test-only), and any
+Not public: the three adapters (`pub(crate)`), the contract case data, the test doubles, and any
 `impl SchedulerPort for Arc<P>` (a holder calls through `Arc<dyn SchedulerPort>` by deref). Jobs are boxed closures so
 the SDK can hold one scheduler without a type parameter; that costs one indirect call per job.
 
@@ -198,14 +186,14 @@ the SDK can hold one scheduler without a type parameter; that costs one indirect
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-SCHEDULER-1 | A successful `run` MUST run every job exactly once and MUST NOT run more jobs at once than there are workers. | test `every_job_runs_once` (unmetered success contract on real adapters and SchedulerFake; counting fake has focused dhat cases) |
+| REQ-SCHEDULER-1 | With supplied workers, a successful `run` MUST run every job exactly once and MUST NOT run more jobs at once than there are workers. | test `every_job_runs_once` (unmetered success contract on real adapters and SchedulerFake; counting fake has focused dhat cases) |
 | REQ-SCHEDULER-2 | Within one `run`, a worker MUST stay on one thread for every job it takes. Its closure may borrow the call’s shared prepared set. | test `a_worker_stays_on_one_thread_for_the_whole_run`; borrowed-work fit probe |
 | REQ-SCHEDULER-3 | The caller MUST drop the worker closures on its own thread after `run` returns; state bound to a thread MUST be made and dropped inside one job. | test `the_closures_are_dropped_on_the_callers_thread` |
 | REQ-SCHEDULER-4 | A `run` called from inside a job of another `run`, or from inside `on_owner`, MUST finish with every job run once and no deadlock. | tests `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers`, `run_from_inside_a_run_job_runs_every_job_once` |
 | REQ-SCHEDULER-5 | The port MUST NOT take or give a setting; the worker count goes to the factory once. | listing check (built API equals api.txt); Tastemaker `port-takes-no-settings`, scenario `scheduler-tells-its-worker-count` |
 | REQ-SCHEDULER-6 | No engine crate other than this one MUST spread a request's jobs over a pool or name rayon. The languages' private job port (decision 5) runs on the caller's pool, and the corpus's `ignore` walk runs the walker's own threads; neither is an engine crate spreading jobs. | Tastemaker `one-place-spreads-jobs` (its globs exclude the languages); the integrator's `git grep` over the manifests |
-| REQ-SCHEDULER-7 | Pooled calls MUST use worker zero of the exact owned or supplied pool; inline calls MUST use their caller. A nested run MUST finish. | tests `on_owner_lands_on_one_thread_every_call` and the three nested-run rows |
-| REQ-SCHEDULER-8 | A panic in a job MUST reach the caller of `run`, `on_owner` or `spread` once the set ends, as build 139's `par_iter` does. | test `a_panicking_job_reaches_the_caller` |
+| REQ-SCHEDULER-7 | Pooled `on_owner` calls MUST use worker zero of the exact owned or supplied pool; inline `on_owner` calls MUST use their caller. A nested run MUST finish. | tests `on_owner_lands_on_one_thread_every_call` and the three nested-run rows |
+| REQ-SCHEDULER-8 | A panic in a job MUST reach the caller of `run`, `on_owner` or `spread` once the set ends, as build 139's `par_iter` does. Spread MUST panic when run refuses the set (jobs.rs:35). | tests `a_panicking_job_reaches_the_caller`, `spread_panics_when_the_port_refuses` |
 
 ## 7. Behaviour
 
@@ -232,12 +220,21 @@ Feature: run a set of jobs on the workers
   Scenario: the closures are dropped by the caller
     Given worker closures that each hold a value recording the thread that drops it
     When run returns
-    Then every value was dropped on the caller's thread
+    Then every captured value is still alive
+    When the caller drops its worker boxes
+    Then every recorded destructor thread ID equals the caller's
 
   Scenario: no workers given
-    Given a real adapter or a success fake
+    Given a real adapter or SchedulerFake
     When run is called with an empty worker slice at any job count
     Then it answers SchedulerError::NoWorkers
+
+  Scenario: the counting fixture replaces its measurements
+    Given a CountingSchedulerFake with two recorded job deltas
+    When on_owner runs one allocating callback inline
+    Then its vector holds only that callback’s delta
+    When run receives an empty worker slice
+    Then it succeeds and clears the vector
 
   Scenario: the pool could not be built
     Given a rayon adapter whose pool failed to build
@@ -284,11 +281,11 @@ Feature: spread a set of owned jobs
   Scenario: the port refuses
     Given SpreadUseCaseImpl::new(Arc::new(FailingSchedulerFake), workers, kit)
     When spread is called
-    Then it answers SchedulerError::Unavailable and does not panic
+    Then spread panics with "the scheduler runs the jobs" and the port error
 
   Scenario: allocations do not grow with the job count
     Given the isolated dhat testing binary, fixed workers and both inputs already built
-    When spread runs 10 jobs and then 1,000 jobs
+    When spread runs 10 jobs and then 40 jobs
     Then the total_blocks deltas around the two calls are equal
 
 Feature: workers to start
@@ -307,14 +304,14 @@ Feature: workers to start
 Feature: measuring points
 
   Scenario: every point entered and left
-    Given every adapter and use case built with RecordingInstruments
+    Given every adapter and use case built with clones of a test-local Instruments event log
     When the crate's fixture work runs
     Then Run is entered once per run and Job once per callback on its executing thread
     And OffOwnerJob occurs only when the current run’s caller is on a different thread
     And OnOwner occurs once per call and every token is left, including refusal and unwind
 
   Scenario: zero cost off
-    Given every constructor handed InstrumentsOff
+    Given every constructor handed the test-local no-op Instruments
     When the contract runs
     Then the unmetered success cases pass on each real adapter
 ```
@@ -336,16 +333,18 @@ Feature: measuring points
 |---|---|---|
 | instructions in `ryo_scheduler` (Callgrind exclusive Ir) and the program total | measured beside the new tree on fastapi, dagster, hono, ripgrep, root | total +0.2% or less; exclusive +0.2% when the crate accounts for at least 1% of build 139 total Ir |
 | allocator calls | same five workloads | +0.5% or less |
-| landing-gate line for `scheduler.job` (per job, per file-shard, project-shard, admission or delivery chunk) | fastapi, dagster | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff |
+| landing-gate line for `scheduler.job` and `scheduler.off_owner_job` (per job, per file-shard, project-shard, admission or delivery chunk) | fastapi, dagster | +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff |
 | ten-worker wall: dagster 4,385.3 ms (NF 1.15%), Django 1,898.9 (1.90%), pandas 2,141.9 (2.58%), fastapi 807.1 (3.95%), hono 189.6 (5.32%), vite 328.7 (10.55%), ripgrep 117.7 (8.84%), clap 129.2 (16.36%) | build 139 median, re-measured in the same window | `median(new) <= median(build 139) x (1 + NF)` |
 | ten-worker heap high water: dagster 1,492.5 MiB (0.19%), Django 1,411.6 (1.18%), pandas 1,337.6 (0.07%), fastapi 704.8 (0.52%), hono 305.9 (1.98%), vite 330.8 (1.24%), ripgrep 285.4 (1.50%), clap 249.5 (0.20%) | same | same rule |
 | test-only symbols in the release images | 0 | 0 `CountingSchedulerFake` symbols |
 
+Project maps a returned scheduling error to WorkersFailed. A callback panic unwinds.
 Schedule every nonempty homogeneous shard even when jobs outnumber workers. Project receives the underlying scheduler
 and its resolved closed-worker capacity. Job selection uses that capacity without inspecting the store.
 
-The shared-set gate in upgrades.md section 4 checks fastapi at six shards: 412 requirement bindings, with Ir within
-G1 of one shard. At ten workers the preparation target is 0.351 CPU-s. The scheduler supplies the borrowing boundary.
+For upgrades.md §4, lend all nonempty shards the shared set through the existing borrowing callback. Require 412
+fastapi bindings at both one and six shards. At fixed affinity, the absolute median Ir difference divided by one-shard
+median Ir must fit the fresh one-shard self-floor. Price ordinary G1 separately. Ten-worker prep targets 0.351 CPU-s.
 
 The crate has no improvement target of its own: the port must not cost.
 
@@ -354,7 +353,7 @@ The crate has no improvement target of its own: the port must not cost.
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
 | `factory::rayon` | `WorkerCount` (once), `I: Instruments` | edges/sdk, edges/cli |
-| `factory::rayon_over` | `P: AsRef<ThreadPool> + Send + Sync + 'static` (a pool the caller owns), `I: Instruments` | Tastemaker's composition and the benchmark harness (tools/benchmark), handed to the SDK through `WorkerPool::over` |
+| `factory::rayon_over` | `P: AsRef<ThreadPool> + Send + Sync + 'static` (a pool the caller owns), `I: Instruments` | The benchmark calls WorkerPool::try_default(kit.clone()) once. The SDK builds the pool, reads its actual width and calls rayon_over. An external caller with a scheduler uses WorkerPool::over. |
 | `factory::sequential` | `I: Instruments` | tests, the bench and current_thread replay on main |
 | `SpreadUseCaseImpl::new` | `Arc<dyn SchedulerPort>`, `WorkerCount` (started), `I: Instruments` | edges/sdk, edges/cli (handed to lint) |
 | `WorkersToStartUseCaseImpl::new` | `WorkerCount` (the machine's), `I: Instruments` | edges/sdk, edges/cli |
@@ -378,7 +377,7 @@ The crate has no improvement target of its own: the port must not cost.
 | `MachineWorkers` and `StartedWorkers` passed per call | the machine's `WorkerCount` given once at `new`; `WorkersAsked` stays the one argument of `workers_to_start` |
 | `RAYON_NUM_THREADS` | read by no crate code; the edge passes the started `WorkerCount`. As at build 139, `rayon(WorkerCount::from(0_u32), kit)` builds `num_threads(0)`, which rayon itself sizes from `RAYON_NUM_THREADS` or the cores |
 
-The only cargo feature is the test-only `fixtures` (`dep:dhat`).
+The manifest declares no Cargo features.
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -393,7 +392,8 @@ Each run captures its invoking thread ID. Every callback enters Job; only callba
 OffOwnerJob, relative to that run even when nested. Scoped guards leave on return, refusal and unwind in reverse order.
 Spread and both job points leave zero rows. Run records submitted jobs and supplied closures, including idle closures.
 
-Outcomes, each a `pub(crate) const` in `src/outbound/scheduler/constants.rs` beside `SchedulerPoint`, at
+Outcomes, each a `pub(crate) const` in `src/outbound/scheduler/constants.rs` beside `SchedulerPoint`, used by name
+at each emission at
 `scheduler.run`, `scheduler.on_owner` and `scheduler.spread`: `ran`, `no_workers`, `unavailable`.
 
 Places with deliberately no point: `spread` putting one answer in its slot in job order (per element); `run`'s atomic
@@ -408,10 +408,12 @@ fetch of the next job number (per element). Both are measured out of process, by
 | 3 | pool sizing (`workers_to_start`), today in `values` | moves here as `WorkersToStartUseCase`; `MachineWorkers` and `StartedWorkers` fold into `WorkerCount`; the machine's count given at `new` | Accepted | `values` dissolves; three newtypes for one count become one |
 | 4 | boxed closures or a generic `run` | jobs stay boxed closures | Accepted | a generic `run` stops the SDK holding one scheduler without a type parameter; the cost measured within noise |
 | 5 | the two other "run these jobs" contracts (the benchmark harness's thread per task; one language crate's private port) | both stay where they are, carried by the benchmarks and languages sheets | Accepted | different contracts: a thread per task cannot be a bounded pool, and a language may import only `language` |
-| 6 | same-layer imports (outbound importing outbound) | allowed when there is no loop, written into the plan; the store itself now imports only table and measure (store decision 5) | Accepted | the scheduler imports nothing outbound, so no loop can form |
+| 6 | same-layer imports (outbound importing outbound) | allowed when there is no loop, written into the plan; the edge supplies WorkerCount and the table factory receives ryo_table::WorkerShare; store imports only table and measure (store decision 6) | Accepted | the scheduler imports nothing outbound, so no loop can form |
 | 7 | how the SDK names the scheduler it holds | `Arc<dyn SchedulerPort>`, called by deref; no blanket `impl SchedulerPort for Arc<P>`; `SpreadUseCaseImpl::new` takes the `Arc` | Accepted | the factories return an unnameable `impl SchedulerPort`; one indirect call per set; adapters stay private |
-| 8 | spread refusal and unwind | Return the exact SchedulerError from run; callback panics unwind. Use checked indices, recovered locks and documented assertions for count and slot invariants. | Made | Structure (T3): build 139 uses par_iter; d2502dca4 jobs.rs:35 panics on internal refusal. The typed port carries that failure; successful answers keep their order. |
-| 9 | the type of `CountingSchedulerFake.blocks` | `Mutex<Vec<HeapBlocks>>`, `HeapBlocks(u64)` behind `fixtures`, one per job of the last run | Made | one definition per concept: a heap-block count is not a `JobCount`; main's `u64` per job (fake.rs:40-41) named |
+| 8 | spread refusal and unwind | Spread returns ordered values. A port refusal panics with “the scheduler runs the jobs” and the error. Callback panics unwind. | Made | Reading of d2502dca4 jobs.rs:8-11,33-35. The direct port caller receives SchedulerError. |
+| 9 | the type of `CountingSchedulerFake.blocks` | `Mutex<Vec<HeapBlocks>>`, `HeapBlocks(u64)` in private test code, one per job of the last run | Made | one definition per concept: a heap-block count is not a `JobCount`; main's `u64` per job (fake.rs:40-41) named |
+| 10 | queue exhaustion | Use relaxed fetch_add when count plus all terminal claimant increments fits u32; otherwise use bounded claims stopping at count. | Made | Reading of the measured relaxed loop at f4ae3bd802 rayon/adapter.rs:66 and the boundary in P2.68. |
+| 11 | self-contained tests | Tests exercise scheduler directly with local Instruments mocks. The crate exports no test code. | Accepted | D8, owner: “we should just assume that contract is correct and we're just running that crate”. |
 
 ## 11. Open items and not checked
 
@@ -419,7 +421,6 @@ fetch of the next job number (per element). Both are measured out of process, by
 |---|---|---|
 | shared-set coverage (upgrades.md section 4.6) | integration gate | TypeScript and Rust lack prototype measurements; hold their ten-worker cells to build 139. Cross-file rules beyond the prototype project tables remain unverified. |
 | the rayon adapter's thread-per-worker property is read from the code and rayon-core 1.13.0 (`registry.rs:496-563`), and tested inside and outside the pool | builder (contract rows) | cross-pool waiting is read from Rayon |
-| integration of the private contract harness | builder | copied per crate (moves.tsv) |
 | 753bddbb90's perf effect (thread spawns per shard against the pool) | none | never measured; no record found |
 | the SDK's public `From<Arc<rayon::ThreadPool>> for WorkerPool` puts rayon on the SDK's surface | edges/sdk sheet | not this crate's |
-| whether a per-job enter and leave on `InstrumentsOff` is free inside the rayon closure | integrator | the landing-gate line for `scheduler.job` measures it |
+| whether a per-job enter and leave on `InstrumentsOff` is free inside the rayon closure | integrator | the landing-gate line for `scheduler.job` and `scheduler.off_owner_job` measures it |

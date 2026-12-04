@@ -2,7 +2,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use ryo_measure::InstrumentsOff;
 use ryo_operators::{
     BoundObservationPlace, CapturePath, CompareService, Demand, FactRows, FileBuffers, FrontierPlace, HeldRows, HostedNumber,
     KernelPrepare, KernelsService, OpenFileBytes, OperatorFault, ParameterName, PlanInputs, PlanNodeId,
@@ -10,8 +9,8 @@ use ryo_operators::{
     RunService, StopsService, WithheldInput,
 };
 use ryo_symbols::{Dictionary, Intern, Lookup, TextBytes, TextId};
-use ryo_table::{CellWord, ColumnIndex, ColumnNumber, IndexKey, Position, Shape, TableRead, TableWrite, Tables};
-use ryo_tree::{FileTree, KindBits, TreeRead};
+use ryo_table::{CellWord, ColumnNumber, Position, Shape, StoredRead, TableRead, TableWrite, Tables};
+use ryo_tree::{KindBits, TreeRead};
 
 /// Finding 24 and L22: the driver obtains a context-dependent node recipe at first ask, once per
 /// worker for a context-dependent recipe, through the kernel set it holds, with the input shapes the plan gives and the worker's dictionary from
@@ -23,13 +22,14 @@ fn bound_at_first_ask<K: KernelPrepare, R: Resources>(
     plan: &PreparedProgram,
     node: PlanNodeId,
     resources: &mut R,
+    kind_words: &[CellWord],
+    input_shapes: &[&Shape],
     kept: &mut HashMap<PlanNodeId, PreparedStep>,
 ) -> Result<(), OperatorFault> {
     if kept.contains_key(&node) {
         return Ok(());
     }
-    let inputs: Vec<&Shape> = plan.inputs(node).iter().map(|producer| plan.shape(*producer)).collect();
-    let step = kernels.prepare(plan.call(node), &inputs, resources.symbols())?;
+    let step = kernels.prepare(plan, node, input_shapes, kind_words, resources.symbols())?;
     kept.insert(node, step);
     Ok(())
 }
@@ -39,8 +39,8 @@ fn bound_at_first_ask<K: KernelPrepare, R: Resources>(
 /// `let mut exec = Exec::new(&plan);` @2a207464c:crates/ryo/crates/executor/src/check_session.rs:990, whose `sel`
 /// binds through the worker's `Run`, finish.rs:386-408).
 fn composed_run<S: Tables>() -> impl Run<S> + Send {
-    let kernels = KernelsService::new(CompareService::new(InstrumentsOff::new()), InstrumentsOff::new());
-    RunService::new(kernels.clone(), StopsService::new(InstrumentsOff::new()), InstrumentsOff::new())
+    let kernels = KernelsService::new(CompareService::new(LocalOff), LocalOff);
+    RunService::new(kernels.clone(), StopsService::new(LocalOff), LocalOff)
 }
 
 /// Review finding 2 and ledger L23: the driver turns the tree's kind codes into words through `PlanInputs` and makes
@@ -96,68 +96,54 @@ fn population_share<S: Tables>(
     buffers.population(&prepared, packed)
 }
 
-/// Ledger L5 (consumed): a select's index read borrows the table's own rows for a key (mirrors
-/// `pub fn get(&self, k: &u64) -> Option<&[u32]> {` @2a207464c:crates/ryo/crates/executor/src/finish.rs:3901).
-fn first<R: TableRead>(r: &R, c: ColumnNumber, k: CellWord) -> usize {
-    r.rows_of(c, k).0.len()
+/// Private word slots for tests that receive the lookup and intern traits.
+#[derive(Default)]
+struct LocalWords {
+    /// Ordinary and reserved spellings in lookup order.
+    slots: Vec<Vec<u8>>,
+    /// Only ordinary insertions participate in find.
+    ordinary: HashMap<Vec<u8>, TextId>,
 }
 
-/// Ledger L8/M1.11: extend and replace append the input's columns, then move each computed column in (mirrors
-/// `out.push_const_col(x, from.n);` @2a207464c:crates/ryo/crates/executor/src/finish.rs:2083).
-fn computed_column<W: TableWrite>(w: &mut W, source: &impl TableRead, c: Vec<CellWord>) {
-    let _: ryo_table::Count = source.width();
-    w.append(source);
-    w.column(c)
-}
-
-/// Ledger L10 (consumed): the native Child read walks children and the attached embedded roots (mirrors
-/// `out.extend(self.child_rows(v).filter(|c| *c < lim));` @2a207464c:crates/ryo/crates/executor/src/finish.rs:1056).
-fn children<T: TreeRead>(t: &T, p: Position) -> usize {
-    t.child_rows(p).count() + t.attached_roots().len()
-}
-
-/// Ledger L68 (consumed, amends L10): the native Location reads take the elements starting and ending at an offset from
-/// the tree's probes, as iterators (mirrors
-/// `out.extend_from_slice(rows);` @2a207464c:crates/ryo/crates/executor/src/finish.rs:1067, over the probe built at
-/// :1064): the iterator form replaces the slice.
-fn at_offset<T: TreeRead>(t: &T, at: ryo_table::Offset, out: &mut Vec<Position>) {
-    out.extend(t.starting_at(at));
-    out.extend(t.ending_at(at));
-}
-
-/// Finding 10, capture.rs:185–191. Keep symbol bytes stable while assigning slots in the live dictionary.
-fn subject_text(run: &mut Dictionary, raw: CellWord, null: CellWord, absent: TextId,
-    output: &mut Vec<TextId>) -> Result<(), OperatorFault> {
-    if raw == null { return Ok(()); }
-    let number = u32::try_from(u64::from(raw)).map_err(|_| OperatorFault::UnboundCaptureText)?;
-    let id = TextId::from(number);
-    if id == absent { return Ok(()); }
-    if number >= u32::from(run.count()) { return Err(OperatorFault::UnboundCaptureText); }
-    let held = run.share();
-    let bytes: &[u8] = held.text(id).into();
-    if let Ok(subject) = std::str::from_utf8(bytes) {
-        // One split of two adjacent slots, including empty slots, at every UTF-8 boundary.
-        for at in subject.char_indices().map(|(at, _)| at).chain(std::iter::once(subject.len())) {
-            let (left, right) = subject.split_at(at);
-            run.intern_all([Ok(left.as_bytes()), Ok(right.as_bytes())], |id| output.push(id))?;
+impl Lookup for LocalWords {
+    fn count(&self) -> ryo_symbols::TextCount { (self.slots.len() as u64).into() }
+    fn find(&self, bytes: TextBytes<'_>) -> ryo_symbols::TextLookup {
+        match self.ordinary.get(<&[u8]>::from(bytes)) {
+            Some(&id) => ryo_symbols::TextLookup::Found(id),
+            None => ryo_symbols::TextLookup::Missing,
         }
     }
-    Ok(())
+    fn text(&self, id: TextId) -> TextBytes<'_> {
+        self.slots[u32::from(id) as usize].as_slice().into()
+    }
+}
+
+impl Intern for LocalWords {
+    fn reserve(&mut self, bytes: TextBytes<'_>) -> TextId {
+        let id = TextId::from(u32::try_from(self.slots.len()).expect("word id"));
+        self.slots.push(<&[u8]>::from(bytes).to_vec());
+        id
+    }
+    fn intern(&mut self, bytes: TextBytes<'_>) -> TextId {
+        if let ryo_symbols::TextLookup::Found(id) = self.find(bytes) { return id; }
+        let id = self.reserve(bytes);
+        self.ordinary.insert(<&[u8]>::from(bytes).to_vec(), id);
+        id
+    }
+    fn intern_all<B: AsRef<[u8]>, E>(&mut self, input: impl IntoIterator<Item = Result<B, E>>,
+        mut emit: impl FnMut(TextId)) -> Result<(), E> {
+        for word in input { emit(self.intern(word?.as_ref().into())); }
+        Ok(())
+    }
 }
 
 /// Ledger L26 (owned): plan keys a rule's parameters in a `BTreeMap` by `ParameterName` (mirrors
 /// `parameters: BTreeMap::new(),` @2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:85).
 fn ordered_parameters() -> usize {
     let mut parameters = BTreeMap::new();
-    let name = ParameterName("limit".into());
+    let name = ParameterName::from(String::from("limit"));
     parameters.insert(name.clone(), 7_usize);
     parameters[&name]
-}
-
-/// Ledger L34 (consumed): the per-file index over a made input is the table's `ColumnIndex` (mirrors
-/// `fn index_of(t: &Table, cols: &[usize]) -> Index {` @2a207464c:crates/ryo/crates/executor/src/finish.rs:3928).
-fn indexed(i: &ColumnIndex) -> usize {
-    i.get(IndexKey::from(0)).0.len()
 }
 
 /// Findings 9,23, M1.32: `PlanInputs<S>` is implemented by application/execute and application/project: an implementer with a shared word
@@ -166,7 +152,7 @@ fn indexed(i: &ColumnIndex) -> usize {
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:2438).
 struct FileInputs<S: Tables> {
     /// The file's tree, read in place.
-    tree: FileTree,
+    tree: LocalTree,
     /// The declared single-word fact shape.
     shape: Shape,
     /// The binding’s supplied tables, independent of host declarations.
@@ -179,21 +165,27 @@ struct FileInputs<S: Tables> {
     kinds: Arc<Vec<CellWord>>,
     /// The bound language's field words.
     fields: Vec<CellWord>,
+    /// Pending provider refusals allow the stop caller and the ordinary retry to see different results.
+    refusals: std::collections::VecDeque<OperatorFault>,
+    /// Count provider attempts to prove successful slots are reused.
+    attempts: usize,
     /// The open file's File cell.
     file: CellWord,
 }
 
 impl<S: Tables> PlanInputs<S> for FileInputs<S> {
-    type Tree = FileTree;
+    type Tree = LocalTree;
     fn facts(&self, relation: RelationInput) -> FactRows<S::Table> {
         self.facts.get(&relation).map_or_else(
-            || FactRows::Refused(OperatorFault::Fill(ryo_operators::FillMessage("missing fact".into()))),
+            || FactRows::Refused(OperatorFault::Fill(ryo_operators::FillMessage::from(String::from("missing fact")))),
             |table| FactRows::Lent(table.clone()),
         )
     }
     fn fill(&mut self, relation: RelationInput, _demand: &Demand, buffers: &mut FileBuffers<S>,
         words: &mut Dictionary) -> Result<(), OperatorFault> {
         if !self.facts.contains_key(&relation) {
+            self.attempts += 1;
+            if let Some(error) = self.refusals.pop_front() { return Err(error); }
             let word = words.intern(TextBytes::from(&b"filled"[..]));
             let shape = buffers.prepare(&self.shape);
             let mut writer = buffers.write(&shape, ryo_table::RowCount::from(1));
@@ -243,7 +235,7 @@ struct FileResources {
     /// The open file's bytes.
     source: Vec<u8>,
     /// The project's paths, by File cell.
-    paths: Arc<Vec<Arc<[u8]>>>,
+    paths: Arc<Vec<Arc<std::path::Path>>>,
     /// The worker's dictionary layer.
     words: Dictionary,
     /// Identity reserved by this load.
@@ -253,7 +245,7 @@ struct FileResources {
 impl Resources for FileResources {
     fn path(&self, word: CellWord) -> TextBytes<'_> {
         let at = usize::try_from(u64::from(word)).unwrap_or(usize::MAX);
-        TextBytes::from(self.paths.get(at).map_or(&[][..], |path| &path[..]))
+        TextBytes::from(self.paths.get(at).map_or(&[][..], |path| path.as_os_str().as_encoded_bytes()))
     }
     fn capture_path(&self, file: CellWord) -> Result<CapturePath, OperatorFault> {
         let index = usize::try_from(u64::from(file)).map_err(|_| OperatorFault::UnboundCaptureFile)?;
@@ -272,14 +264,19 @@ impl Resources for FileResources {
 
 /// The file adapter keeps the same provider bytes and mutable run words throughout one render step.
 impl RenderRows for &mut FileResources {
-    fn render(&mut self, request: RenderRequest<'_>) -> Result<RenderOutcome, OperatorFault> {
-        match request.context.0.as_ref() {
-            "skip" => Ok(RenderOutcome::NotApplicable),
-            "source" => Ok(RenderOutcome::Rendered(self.words.intern(self.source.as_slice().into()))),
-            other => Err(OperatorFault::RenderRefused {
-                refusal: ryo_operators::RenderRefusal(format!("unknown render context {other}").into()),
-            }),
+    fn render<'a>(&mut self, requests: impl Iterator<Item = RenderRequest<'a>>,
+        mut emit: impl FnMut(RenderOutcome) -> Result<(), OperatorFault>) -> Result<(), OperatorFault> {
+        for request in requests {
+            let outcome = match request.context.as_ref() {
+                "skip" => RenderOutcome::NotApplicable,
+                "source" => RenderOutcome::Rendered(self.words.intern(self.source.as_slice().into())),
+                other => return Err(OperatorFault::RenderRefused {
+                    refusal: ryo_operators::RenderRefusal::from(format!("unknown render context {other}")),
+                }),
+            };
+            emit(outcome)?;
         }
+        Ok(())
     }
 }
 
@@ -305,7 +302,7 @@ fn unsupported_render(outcome: &ryo_operators::RenderOutcome, context: &ryo_oper
         ryo_operators::RenderOutcome::Unsupported(reason) => {
             let fault = OperatorFault::UnsupportedRender { context: context.clone(), reason: *reason };
             let message = fault.to_string();
-            assert_eq!(message, format!("unresolved render in {}: {}", context.0, u8::from(*reason)));
+            assert_eq!(message, format!("unresolved render in {}: {}", context.as_ref(), u8::from(*reason)));
             message
         }
         ryo_operators::RenderOutcome::NotApplicable | ryo_operators::RenderOutcome::Rendered(_) => String::new(),
@@ -323,7 +320,6 @@ fn outputs<S: Tables, N: ryo_table::CarryNumbers>(
         publish(&table, buffers);
         let _packed = buffers.pack(&table, file, columns, numbers)?;
         let _: ryo_table::Count = buffers.cells(&table);
-        assert_eq!(buffers.same_rows(&table, &table), ryo_table::PopulationEquality::Same);
         buffers.seed(node, table);
     }
     Ok(())
@@ -378,51 +374,39 @@ fn fill_word<S: Tables>(inputs: &mut FileInputs<S>, resources: &mut impl Resourc
     }
 }
 
-/// M1.12,57,58, antijoin_kernel.rs:130. Collect just the distinct keys before releasing the store borrow.
-fn probe_keys<S: Tables>(store: &S, left: &S::Table, key: ColumnNumber, scratch: &mut Vec<CellWord>) {
-    scratch.clear();
-    store.each_key(left, key, |word| scratch.push(word));
-    assert_eq!(store.same_rows(left, left), ryo_table::PopulationEquality::Same);
-}
-
-/// M1.12. The distinct-key store can compare its InlineKey to a borrowed slice.
-fn distinct_key(key: &ryo_table::InlineKey, scratch: &[CellWord]) -> bool {
-    let cells: &[CellWord] = std::borrow::Borrow::borrow(key);
-    cells == scratch
-}
-
-/// M1.12, finish.rs:2003–2040. Compare a candidate with the saved first row through key-column cursors.
-fn same_group(table: &impl TableRead, columns: &[ColumnNumber], first: ryo_table::RowNumber,
-    candidate: ryo_table::RowNumber) -> bool {
-    use ryo_table::ColumnRead;
-    columns.iter().all(|&column| {
-        let cursor = table.column(column);
-        cursor.at(first) == cursor.at(candidate)
-    })
+/// P1.6, antijoin_kernel.rs:130-133. One detached traversal enters the recursive right probe.
+fn probe_keys<S: Tables>(store: &mut S, left: &ryo_operators::NodeTable<S::Table>, key: ColumnNumber, right_key: ColumnNumber,
+    open_right_view: impl FnOnce(&mut S) -> Result<S::Table, OperatorFault>) -> Result<usize, OperatorFault> {
+    // The keyed branch recurses once after detaching the keys. The supplied right input is an indexed base view.
+    fn probe<S: Tables>(store: &mut S, keys: S::DistinctKeys, column: ColumnNumber,
+        open_view: impl FnOnce(&mut S) -> Result<S::Table, OperatorFault>) -> Result<usize, OperatorFault> {
+        let view = open_view(store)?;
+        let reader = store.read(&view);
+        let mut hits = 0;
+        for word in keys {
+            hits += reader.rows_of(column, word).0.len();
+        }
+        Ok(hits)
+    }
+    let ryo_operators::NodeTable::Materialized(left) = left else { return Ok(0) };
+    let keys = store.each_key(left, key);
+    probe(store, keys, right_key, open_right_view)
 }
 
 /// M1.60,63, finish.rs:277. A missing name retains both the requested name and the ordered input shape.
 fn missing_column() {
     use ryo_table::{CellKind, ColumnName, ShapeColumn};
-    let shape = Shape::from(vec![ShapeColumn { name: ColumnName("b".into()), kind: CellKind::Symbol }]);
-    let error = shape.column_number("a".into()).unwrap_err();
-    let text = error.to_string();
-    let ryo_table::TableError::NoSuchColumn { name, shape } = error else {
-        panic!("expected missing column");
-    };
-    let op = OperatorFault::NoColumnNamed { name, shape };
-    assert_eq!(op.to_string(), text);
+    let shape = Shape::from(vec![ShapeColumn { name: ColumnName::from(String::from("b")), kind: CellKind::Symbol }]);
+    let op = OperatorFault::NoColumnNamed { name: ColumnName::from(String::from("a")), shape };
     assert_eq!(op.to_string(), r#"no column a in ["b"]"#);
 }
 
 /// Findings 4,24, M1.74, worker_schemas.rs:136. A configured kernel set prepares the shared graph.
-fn shared_recipe<K: KernelPrepare>(kernels: K, program: &ryo_operators::LogicalProgram<'_>, mut words: Dictionary)
-    -> Result<(PreparedProgram, Dictionary), OperatorFault> {
+fn shared_recipe<K: KernelPrepare>(kernels: K, program: &ryo_operators::LogicalProgram<'_>, kind_words: &[CellWord], words: &mut LocalWords)
+    -> Result<PreparedProgram, OperatorFault> {
     use ryo_operators::Prepare;
-    let service = ryo_operators::PrepareService::new(kernels.clone(), InstrumentsOff::new());
-    let prepared = service.prepare(program, &mut words)?;
-    let frozen = words.freeze();
-    Ok((prepared, Dictionary::seeded(&frozen)))
+    let service = ryo_operators::PrepareService::new(kernels.clone(), LocalOff);
+    service.prepare(program, kind_words, words)
 }
 
 /// Finding 25, pair_summary/regexes.rs:83. A shareable comparison service tests one compiled disjunction.
@@ -431,18 +415,57 @@ fn grouped<C: ryo_operators::Compare + Send + Sync>(compare: &C, patterns: &[ryo
     Ok(compare.bind_globs(patterns)?.holds(text))
 }
 
-/// M1.79, finish.rs:2362. Preserve incremental assignment order when computed spellings can fault.
-fn computed_words<E>(words: &mut Dictionary, input: impl Iterator<Item = Result<Vec<u8>, E>>, out: &mut Vec<TextId>)
-    -> Result<(), E> {
-    words.intern_all(input, |id| out.push(id))
+/// Unit and benchmark kit for the unmeasured path.
+#[derive(Clone, Copy)]
+struct LocalOff;
+
+impl ryo_measure::Instruments for LocalOff {
+    type Start = ();
+    fn enter(&self, _: ryo_measure::PointName) {}
+    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
+    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
 }
 
-/// M1.3 and M1.5, finish.rs:1978. A recording kit verifies the measured run point using its canonical name.
-fn points(kit: &ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments) {
-    const fn point() -> ryo_measure::PointName {
-        ryo_measure::PointName::literal(b"operators.run")
+/// The local instrument records complete spans so a test can check point names and row counts.
+#[derive(Clone, Default)]
+struct LocalInstruments(Arc<Mutex<Vec<PointEvent>>>);
+
+/// A measured call can enter, leave with row counts, or report an outcome.
+#[derive(Debug, PartialEq, Eq)]
+enum PointEvent {
+    /// Marks the opening of a span.
+    Enter(ryo_measure::PointName),
+    /// Retains the opening point and both row counts.
+    Leave(ryo_measure::PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    /// Retains the point that made the decision and its answer.
+    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+}
+
+impl ryo_measure::Instruments for LocalInstruments {
+    type Start = ryo_measure::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        self.0.lock().unwrap().push(PointEvent::Enter(point));
+        point
     }
-    ryo_measure::reports_every_point(&kit.events(), &[point()]);
+    fn leave(&self, point: Self::Start, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
+        self.0.lock().unwrap().push(PointEvent::Leave(point, input, output));
+    }
+    fn outcome(&self, point: Self::Start, outcome: ryo_measure::OutcomeName) {
+        self.0.lock().unwrap().push(PointEvent::Outcome(point, outcome));
+    }
+}
+
+/// M1.3 and M1.5, finish.rs:1978. Drive a run with local instruments and verify its enclosing span.
+fn points<S: Tables>(plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>,
+    inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault> {
+    let kit = LocalInstruments::default();
+    let kernels = KernelsService::new(CompareService::new(kit.clone()), kit.clone());
+    RunService::new(kernels, StopsService::new(kit.clone()), kit.clone()).run(plan, node, buffers, inputs, resources)?;
+    let events = kit.0.lock().unwrap();
+    let point = ryo_measure::PointName::literal(b"operators.run");
+    assert_eq!(events.first(), Some(&PointEvent::Enter(point)));
+    assert!(matches!(events.last(), Some(PointEvent::Leave(name, _, _)) if *name == point));
+    Ok(())
 }
 
 /// Findings 2,17, finish.rs:863–898 and cold_test.rs:16. Resolve a live field and classify text separately.
@@ -498,16 +521,16 @@ fn base_word(catalog: &impl ryo_operators::OperatorCatalog) {
 fn render_rows(resources: &mut impl Resources, nodes: &[Position], context: &ryo_operators::RenderContext,
     output: &mut Vec<TextId>) -> Result<(), OperatorFault> {
     let mut renderer = resources.renderer();
-    for &node in nodes {
-        match renderer.render(RenderRequest { node, context })? {
+    renderer.render(nodes.iter().map(|&node| RenderRequest { node, context }), |outcome| {
+        match outcome {
             RenderOutcome::Rendered(word) => output.push(word),
-            RenderOutcome::NotApplicable => continue,
+            RenderOutcome::NotApplicable => (),
             RenderOutcome::Unsupported(reason) => return Err(OperatorFault::UnsupportedRender {
                 context: context.clone(), reason,
             }),
         }
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// Finding 10, capture.rs:185. An owned path keeps the subject readable while slots enter the live dictionary.
@@ -520,7 +543,7 @@ fn checked_path(resources: &mut impl Resources, file: CellWord, output: &mut Vec
     Ok(())
 }
 
-/// M1.28. A reader table can index the shared policy by its language contract's ordering and hashing.
+/// M1.28, finish.rs:3507-3515. A reader table can index the shared policy by its language contract's ordering and hashing.
 fn policy_index(policy: ryo_operators::TextCarriage) {
     let mut ordered = BTreeMap::new();
     let mut hashed = HashMap::new();
@@ -530,8 +553,217 @@ fn policy_index(policy: ryo_operators::TextCarriage) {
 }
 
 /// M2.94, finish/session.rs:309–395. Exclude incomplete right partitions before ordinary ordered evaluation.
-fn exclude<S: Tables>(run: &impl Run<S>, plan: &PreparedProgram, emit: PlanNodeId, files: &[CellWord],
+fn exclude<S: Tables>(run: &impl Run<S>, plan: &PreparedProgram, emit: PlanNodeId, files: &[CellWord], expected: CellWord,
     buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources)
     -> Result<(), OperatorFault> {
-    run.as_of_excluding(plan, emit, files, buffers, inputs, resources)
+    run.as_of_excluding(plan, emit, files, buffers, inputs, resources)?;
+    match buffers.table(emit) {
+        ryo_operators::NodeTable::Materialized(table) => {
+            let reader = buffers.read(&table);
+            assert_eq!(usize::from(reader.rows()), 1);
+            assert_eq!(reader.cell(ryo_table::RowNumber::from(0), ColumnNumber::from(0)), expected);
+        }
+        _ => panic!("the admitted partition contributes one result"),
+    }
+    Ok(())
+}
+
+/// P1.15, emptyprop.rs:239-247. One no-row leaf with the relation chosen by the prepared record.
+struct NoRowsLeaf {
+    /// Address of the provider slot checked before materialization.
+    relation: RelationInput,
+}
+
+impl<S: Tables> ryo_operators::Stops<S> for NoRowsLeaf {
+    fn stopped<P: PlanInputs<S>, R: Resources>(&self, _: &PreparedProgram, _: PlanNodeId,
+        buffers: &mut FileBuffers<S>, inputs: &mut P, resources: &mut R) -> ryo_operators::StopAnswer {
+        use ryo_operators::StopAnswer;
+        if let FactRows::Refused(_) = inputs.facts(self.relation) {
+            if inputs.fill(self.relation, &Demand::Exists, buffers, resources.symbols()).is_err() {
+                return StopAnswer::Proceed;
+            }
+        }
+        match inputs.facts(self.relation) {
+            FactRows::Lent(table) if usize::from(buffers.read(&table).rows()) == 0 => StopAnswer::Empty,
+            _ => StopAnswer::Proceed,
+        }
+    }
+}
+
+/// P1.37, literals/types.rs:55. Type-check the actual Arc payloads used as graph keys.
+fn payloads(rows: Arc<ryo_operators::RowsArguments>, items: Arc<[ryo_operators::SelectItem]>) {
+    fn key<T: Clone + std::fmt::Debug + Eq + std::hash::Hash>(value: T) {
+        assert_eq!(value.clone(), value);
+    }
+    /// Real shared row backing from finish_plans/arguments/literals/types.rs:55.
+    #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+    struct Rows(Arc<ryo_operators::RowsArguments>);
+    /// Shared projection entries from the source select recipe, read in order by the screen.
+    #[derive(Clone, Debug, Eq, PartialEq, Hash)]
+    struct Items(Arc<[ryo_operators::SelectItem]>);
+    let listed = ryo_operators::SharedRows::from((*rows).clone());
+    assert_eq!(listed.arguments(), rows.as_ref());
+    let selected = ryo_operators::SharedItems::from(items.to_vec());
+    assert_eq!(selected.items(), items.as_ref());
+    key(Rows(rows));
+    key(Items(items));
+}
+
+/// P1.2, packet.rs:90-137. Structural validation precedes extent reads and once-only symbol installation.
+fn validated<S: Tables>(buffers: &mut FileBuffers<S>, filler: S::Filler, make: impl FnOnce() -> ryo_table::WordMap)
+    -> Result<S::Table, ryo_table::TableError> {
+    let slot = buffers.filled(filler)?;
+    let raw = buffers.raw(&slot);
+    if usize::from(raw.rows()) != 0 { buffers.bind_words(&slot, make); }
+    Ok(buffers.bound(&slot))
+}
+
+/// P1.72, finish.rs:2256-2265. Reserve source-width columns even when the output has a computed tail.
+fn extend_writer<S: Tables>(buffers: &mut FileBuffers<S>, shape: &S::Prepared, source: &impl TableRead) -> S::Writer {
+    buffers.write_prefix(shape, source.rows(), source.width())
+}
+
+/// P1.16, finish.rs:2379,2403. Distinct evaluation failures reach the original diagnostics.
+fn kernel_faults() {
+    assert_eq!(OperatorFault::SourceNotText.to_string(), "a source that is no text");
+    assert_eq!(OperatorFault::LiteralRowWidth.to_string(), "literal row width");
+}
+
+/// P1.60, finish.rs:2401. A caller-selected literal fixture publishes its actual rows at node zero.
+fn fixture_literal(rows: ryo_operators::RowsArguments, rule: ryo_operators::RuleOrdinal, words: &mut LocalWords)
+    -> Result<(), OperatorFault> {
+    use ryo_operators::{LogicalNode, LogicalProgram, OperatorCall, PlanInputList, Prepare, PrepareService, StepScope};
+    let count = rows.rows.len();
+    let call = OperatorCall::Rows(rows.into());
+    let mut program = LogicalProgram::new();
+    let node = program.node(LogicalNode { call: &call, inputs: PlanInputList(&[]), scope: StepScope::PerFile });
+    program.emit(rule, node, ColumnNumber::from(0));
+    let kit = LocalOff;
+    let kernels = KernelsService::new(CompareService::new(kit.clone()), kit.clone());
+    let graph = PrepareService::new(kernels, kit).prepare(&program, &[], words)?;
+    match graph.call(PlanNodeId::from(0)) {
+        ryo_operators::OperatorCall::Rows(args) => assert_eq!(args.arguments().rows.len(), count),
+        _ => panic!("literal fixture must publish rows"),
+    }
+    Ok(())
+}
+
+/// A local root and its children supply the tree associated with the operators PlanInputs port.
+#[derive(Default)]
+struct LocalTree {
+    /// Node positions in insertion order; all nodes have the same fixture kind and field.
+    positions: Vec<Position>,
+}
+
+impl ryo_tree::TreeText for LocalTree {
+    fn acceptance_of(&self) -> ryo_tree::SyntaxAcceptance {
+        ryo_tree::SyntaxAcceptance::Undetermined
+    }
+    fn decoded_of(&self, _p: ryo_table::Position) -> ryo_tree::TokenText<'_> {
+        ryo_tree::TokenText::AsWritten
+    }
+    fn diagnostics(&self) -> impl Iterator<Item = ryo_tree::Diagnostic<'_>> + '_ {
+        std::iter::empty()
+    }
+    fn embedded_segments(&self) -> impl Iterator<Item = ryo_tree::EmbeddedSpan> + '_ {
+        std::iter::empty()
+    }
+    fn property_of(&self, _p: ryo_table::Position, _id: ryo_tree::PropertyId) -> ryo_tree::PropertyText<'_> {
+        ryo_tree::PropertyText::Unrecorded
+    }
+    fn syntax_error_count(&self) -> ryo_table::Count {
+        ryo_table::Count::from(0)
+    }
+}
+
+impl ryo_tree::TreeRead for LocalTree {
+    fn children_of(&self, p: ryo_table::Position) -> &[ryo_table::Position] {
+        if p == Position::from(0) { self.positions.get(1..).unwrap_or_default() } else { &[] }
+    }
+    fn child_rows(&self, p: ryo_table::Position) -> impl Iterator<Item = ryo_table::Position> + '_ {
+        self.children_of(p).iter().copied()
+    }
+    fn attached_roots(&self) -> &[ryo_tree::AttachedRoot] {
+        &[]
+    }
+    fn element_count(&self) -> ryo_table::Count {
+        self.node_count()
+    }
+    fn field_of(&self, p: ryo_table::Position) -> ryo_tree::FieldCode {
+        assert!(self.positions.contains(&p));
+        ryo_tree::FieldCode::from(0)
+    }
+    fn ids_of_field(&self, f: ryo_tree::FieldCode) -> &[ryo_table::Position] {
+        if f == ryo_tree::FieldCode::from(0) { &self.positions } else { &[] }
+    }
+    fn ids_of_kind(&self, k: ryo_tree::KindBits) -> &[ryo_table::Position] {
+        if k == KindBits::from(0) { &self.positions } else { &[] }
+    }
+    fn kind_of(&self, p: ryo_table::Position) -> ryo_tree::KindBits {
+        assert!(self.positions.contains(&p));
+        KindBits::from(0)
+    }
+    fn node_count(&self) -> ryo_table::Count {
+        ryo_table::Count::from(self.positions.len())
+    }
+    fn parent_of(&self, p: ryo_table::Position) -> ryo_table::Position {
+        assert!(self.positions.contains(&p));
+        Position::from(0)
+    }
+    fn span_of(&self, _p: ryo_table::Position) -> ryo_table::ByteSpan {
+        ryo_table::ByteSpan { start: ryo_table::Offset::from(0), end: ryo_table::Offset::from(0) }
+    }
+    fn subtree_end_of(&self, p: ryo_table::Position) -> ryo_table::Position {
+        if p == Position::from(0) { self.own_end() } else { Position::from(u32::from(p) + 1) }
+    }
+    fn ending_at(&self, offset: ryo_table::Offset) -> impl Iterator<Item = ryo_table::Position> + '_ {
+        self.positions.iter().copied().filter(move |_| offset == ryo_table::Offset::from(0))
+    }
+    fn form_of(&self, _p: ryo_table::Position) -> ryo_tree::ElementForm {
+        ryo_tree::ElementForm::Node
+    }
+    fn implied_of(&self, _p: ryo_table::Position) -> ryo_tree::Implied {
+        ryo_tree::Implied::No
+    }
+    fn kinds_present(&self) -> &ryo_tree::KindsPresent {
+        panic!("unexpected kinds_present in the traversal probe")
+    }
+    fn own_end(&self) -> ryo_table::Position {
+        Position::from(u32::try_from(self.positions.len()).unwrap())
+    }
+    fn starting_at(&self, offset: ryo_table::Offset) -> impl Iterator<Item = ryo_table::Position> + '_ {
+        self.ending_at(offset)
+    }
+    fn ordinal_of(&self, p: ryo_table::Position) -> ryo_tree::ChildOrdinal {
+        let i = self.children_of(Position::from(0)).iter().position(|&child| child == p).unwrap();
+        ryo_tree::ChildOrdinal::from(u32::try_from(i).unwrap())
+    }
+}
+
+/// P1.15, emptyprop.rs:239 and finish.rs:2438. The kernel retries a refused stop fill; later asks reuse the slot.
+fn retry_leaf<S: Tables>(plan: &PreparedProgram, node: PlanNodeId, relation: RelationInput, inputs: &mut FileInputs<S>,
+    buffers: &mut FileBuffers<S>, resources: &mut impl Resources) -> Result<(), OperatorFault> {
+    use ryo_operators::{StopAnswer, Stops};
+    inputs.facts.remove(&relation);
+    inputs.refusals.clear();
+    inputs.refusals.push_back(OperatorFault::Interrupted);
+    let attempts = inputs.attempts;
+    let leaf = NoRowsLeaf { relation };
+    assert_eq!(leaf.stopped(plan, node, buffers, inputs, resources), StopAnswer::Proceed);
+    assert!(!inputs.facts.contains_key(&relation));
+    fill_word(inputs, resources, relation, &Demand::Exists, buffers)?;
+    assert_eq!(leaf.stopped(plan, node, buffers, inputs, resources), StopAnswer::Proceed);
+    assert_eq!(inputs.attempts, attempts + 2);
+    Ok(())
+}
+
+/// P1.36, worker_schemas.rs:155 and select_kernel.rs:394-418. Resolve a native source by canonical fact and slot.
+fn native_columns(plan: &PreparedProgram, node: PlanNodeId, catalog: ryo_relations::Relation,
+    slot: ryo_table::Count) -> &[ColumnNumber] {
+    for source in plan.sources(node) {
+        if let ryo_operators::BoundSource::Tree { relation, slot: actual, columns, .. } = source {
+            if *relation == catalog && *actual == slot { return columns; }
+        }
+    }
+    &[]
 }

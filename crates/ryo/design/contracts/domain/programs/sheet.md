@@ -107,7 +107,7 @@ each a pub item of `ryo_executor` (whose `lib.rs` makes every module `pub`).
    lower the batch once with plan's `lowered`, then cut it again into one renumbered `FinishPlan` per query:
 
 ```text
-/// Lowers a catalog's queries together, two or more with no observation (row 8, M9); load forms packs the same way.
+/// Lowers a catalog's independent queries together; the compatible load also includes its observers (§2).
 pub fn query_batch(  @2a207464c:crates/ryo/crates/executor/src/lower.rs:120
 let mut plan = lowered(&programs, PlanningStage::Expanded);  @2a207464c:crates/ryo/crates/executor/src/lower.rs:141
 let mut shared = SharedSteps::default();  @2a207464c:crates/ryo/crates/executor/src/lower.rs:194
@@ -270,10 +270,13 @@ Lint sends one envelope of missing admissions in first-occurrence order. Domain 
 per invocation. Its rules and referenced host declarations identify the group. Reuse admissions only for matching
 rules and referenced schemas. Lint retains Programs, admissions and the associated screen requirements across calls.
 Parse each catalog and rule text once. Group two or more independent rules of a catalog even when it has observers.
+Merge LinkedLanguage.declares by name, checking shape compatibility, and lend the resulting
+ryo_plan::DeclaredShape values to LowerRequest.declared. Retain each original ordinal through parse and regrouping.
 Keep each observer's context separate and refer to producer outputs by original ordinal within the same lowering.
 Lint diagnoses missing producer names before ordinal translation. Pass the full pack slice as LowerRequest.packs in one
 Lower::lower call. Lowering may accept a rule with a typed fault. Only explain an existing refusal with full validation.
-Preserve the origin of a SyntaxError. Map PlanError::Admission(f) to RuleRefusal::Operator(f).
+Preserve the origin of a SyntaxError. Keep the full PlanError::Admission in RuleRefusal::Plan, including origin, span,
+step and fault.
 Prepare the split graph of each accepted rule in the load dictionary. Use an ordinary WorkerRule with no given bases
 and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refuse that rule at load, including a
 project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
@@ -289,6 +292,10 @@ BindRequest carries the actual WorkerRules selected by execute.
 
 ### 5c. What a load answers
 
+Use planned.scopes[step] for ordinary host locality and reverse coverage, including ProjectOnly with no slice.
+For an eligible layout use FileSlice.steps. Put the original ordinal in PackRule.ordinal.
+Pass each consumer’s tables, parameters and observations in its own PackRule.context.
+Use Plan.indices to find successful rules after grouping. Keep parse/module refusals in original request order.
 Check referenced host declarations before row binding. Use the file steps typed by lowering, without building
 an evaluator for each rule. file_cells is Keyed iff a referenced host has a File column. sliced_host is Sliced iff
 at least one such host is numbered and no occurrence of a File-bearing host base is nonlocal. A mix of local and
@@ -311,16 +318,23 @@ Supplier index and provider-local table number distinguish actual host tables wi
 uses PlanInput::Supplied(address).
 BoundPrograms::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
 overrides before testing named declarations or project availability. An unlaid project base in the closed half succeeds.
-For reached ordinary inputs, use the actual language's supply. Preserve each refused binding's reason. Return
-base-derived
-tree needs only. Call prepare_screens(programs, requirements, bound, admitted, target, symbols). For each admitted
+Consult the injected Catalog::scope_of, fact_form and tree_reading for ordinary bases, including Unclaimed.
+Refuse a reached unlaid project base. Apply the selected language supply to ordinary file inputs.
+Record RenderSyntax or FitsRendered at assembly and include TreeNeed::Render even without a native base or clause.
+Call prepare_screens(programs, requirements, bound, admitted, target, symbols). For each admitted
 ordinal it visits bound.bindings(ordinal) in call order, excluding refused bindings. Execute unions clause-derived
-Fields/Words with the binding's base-derived needs before projection. Crossing origin and input position are static;
+Fields/Words with the binding's base and render needs before projection. Crossing origin and input position are static;
 screen evaluates demand for the file.
-Intern crossing keys into the lent owner dictionary. Merge accepted bindings by alias substitution and ordinal remap,
+Screen reads BoundPrograms::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
+Intern each crossing directly with words.intern(key.text.bytes()). Merge accepted bindings by alias substitution
+and ordinal remap,
 without a fresh semantic check. In Lower::logical's callback, prepare the merged graph and move its StepNodes into
 the owned result. BoundPrograms keys emit, node, reads and crossings by BindingNumber. Execute freezes the dictionary
 and shares BoundPrograms by reference. Each worker seeds a private dictionary and evaluates only its job's bindings.
+Retain the attempted BindingNumbers in logical input order. Dense emit and demand ordinal i maps to attempt i.
+On Ok, map each RuleFault.rule to its binding before publishing successful reads, emits, crossings and bindings.
+At load the single dense ordinal zero maps to the original rule. At bind pass request.kind_words unchanged
+to prepare; execute interns these in kind-code order after reserving unknowns. Unclaimed and load-only use &[].
 A synthetic merged Prepare Err returns an empty graph and faults only attempted successful bindings. Prior load or
 binding failures retain their reasons. Look up reads before using the binding's emit or crossing.
 
@@ -344,11 +358,44 @@ main's
 | main | 49 (+4 in `QueryLanguagePort`) | none carried as it is; 2 calls become 1 |
 | tip | 42 (my boundary, listed in 3 and in api.txt) | all stop being public |
 | B133 | `LoadUseCase` and 9 types used here (source in sections 2 and 3) | trait and `LoadedRules`, `RefusedRule`, `Programs` carried, changed |
-| domain/programs | 64 items plus 34 variants, 10 impls and 33 re-exports | 141 listing lines |
+| domain/programs | 71 items plus 34 variants, 10 impls and 36 re-exports | 151 listing lines |
+
+### Surface audit
+
+The six importing sheets are screen, execute, project, lint, sdk and cli. The audit includes their moves sources at
+2a207464c, every other listing and fit probe, and checks/dataflow_paths.py. The following names need a signature,
+a moved caller or the crate's downstream performance target even when outside probes omit their spelling.
+
+| Public item or variant | Consumer |
+|---|---|
+| ProgramBase | Programs::bases returns each matching occurrence. batch.rs:253 reads its name. |
+| BoundCrossing, BoundKey | BoundPrograms::crossings returns keys. check_session.rs:667–674 binds their columns and words. |
+| InputSource | BoundPrograms::input classifies one input. check_session.rs:619–645 consumes that classification. |
+| HostSlicing, InventoryNeed, LayoutUse | Admission fields read by batch.rs:274, 286 and 319. |
+| Unkeyed, Proved, Unproved | batch.rs:286 and 319 distinguish both layout and file-key states. |
+| Fields | RuleReads.tree preserves the field demand read at check_session.rs:1039. |
+| ProjectFacts | check_session.rs:643 refuses the project-only relation with its name. |
+| RefusedRule | LoadedRules.refused carries the original ordinal and reason to lint (batch.rs:249). |
+| ProgramsPoint and its six variants | N50 and the downstream points test name the typed points. |
+
+The value constructors let each implementer assemble its own results.
 
 ### 5h. Domain pattern
 
 Each concept publishes interface, service and types. The sealed result lives in its value directory.
+
+Private service tests exercise LoadService and BindService directly with local mocks.
+Load's mixed case retains the accepted rule's own plan and returns the bad rule's ordinal and refusal.
+Bind's mixed case checks the successful binding's emit and reads, and reads the failure at the refused binding.
+Load implementers call Programs::new with the frozen dictionary, its reserved absent ID, the owned lowered
+catalogs and LoadEntry records keyed by original ordinal. The accepted AdmittedRule owns its graph, bases,
+hosts, flags and coverage for each eligible slice. Read cut and emit from its catalog plan by ordinal.
+Retain refused ordinals and reasons. LoadedRules.refused lists them in request order.
+Bind implementers call BoundPrograms::new with the merged graph, StepNodes, inputs indexed by relation input
+and BindEntry records in attempt order. Index each entry by actual binding number. Publish successful
+bindings by original ordinal in that order. BoundRule carries its effective cut, emit, reads and crossings.
+Both constructors move their inputs. Tests and probes use local mocks for imported traits.
+Use the seven Ryo production dependencies from IMPORTS. The only dev addition is divan.
 
 ### 5s. System review
 
@@ -368,24 +415,24 @@ crates/domain/idiomatic-sh-ryo-programs/src/
 │   ├── service.rs                # pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Prepare, Terms, Instruments }; new; impl Load for it
 │   ├── service_test.rs           # the restated and missing load rows of section 6, the restated scenarios among them
 │   ├── types.rs                  # LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
-│   │                             DeclaredRelation, LoadedRules, RefusedRule, RuleRefusal, ProgramBase, Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse
+│   │                             LoadedRules, RefusedRule, RuleRefusal, ProgramBase, Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse
 │   ├── programs.rs               # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
 │   └── programs/                 # the load's value, read by every worker
 │       ├── value.rs              # pub struct Programs (private fields): bases, cut, emit, symbols; Clone (shares), Debug;
-│       │                         pub(crate) construction for load
+│       │                         public new takes the dictionary seed, absent word, catalog plans and rule entries
 │       └── value_test.rs         # Send + Sync assertion; Clone shares; nothing changes after load
 ├── bind.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;`
 └── bind/                         # concept bind: once per compatible load and language, all selected bindings prepared
     ├── interface.rs              # pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
-    ├── service.rs                # pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Instruments }; new; impl Bind for it; the
+    ├── service.rs                # pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Catalog, Instruments }; new; impl Bind for it; the
     │                             private binding of one rule and the reader-plan merge (the tip's bind, ReaderPlan)
     ├── service_test.rs           # the binding rows of section 6
     ├── types.rs                  # BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
     │                             BoundCrossing, BoundKey
     ├── bound_programs.rs         # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
     └── bound_programs/           # the shared bound rules for one language
-        ├── value.rs              # pub struct BoundPrograms (private fields): plan, emit, reads, input, crossings; Debug;
-        │                         pub(crate) construction for bind
+        ├── value.rs              # pub struct BoundPrograms (private fields): plan, effective cut, emit, reads, input, crossings; Debug;
+        │                         public new takes the merged graph, step map, inputs and binding entries
         └── value_test.rs         # two binds of one Programs give equal reads; nothing in Programs changes
 ```
 
@@ -415,23 +462,23 @@ evaluation. Bind only accepted, successfully resolved inputs. The production mer
 rechecking semantics (shared.rs:43–53); synthetic merged errors attach only to attempted successes.
 
 Both services accept test implementations of each collaborator. Test their decisions through the external factory
-paths with a recording kit, then run the real lower and prepare through the same entry points.
+paths with a local recording kit, lowerer and preparer through the same entry points.
 
 ## 6. Proof it brings
 
 | Proof | Source | Fate |
 |---|---|---|
-| Compile-rule cases | main compile_rules/use_case_test.rs | Load builds zero worker matchers, parses a module once and retains kind refusal. Lint diagnoses the missing producer id. |
+| Compile-rule cases | main compile_rules/use_case_test.rs | Load prepares each accepted rule, parses a module once and retains kind refusal. Lint diagnoses the missing producer id. |
 | rule_compilation rows (10) | main `execution/src/application/rule_compilation/service_test.rs:40-174` | the 8 about `CompiledPlans` (bounded FIFO, eviction, lock) go with it (decision 1); `a_blank_rule_never_reaches_the_compiler` and `blank_rule_is_refused_before_any_compile` **restated** (`RuleText::Missing` -> `Unread`, no parse) |
 | Main scenarios | compile_rules and prepare acceptance features | Distinct rules and empty load here; repeated ids and missing named producers in lint. |
-| B133 load feature, 12 scenarios | `engine/src/inbound/use_cases/load/acceptance.feature` at f0219b3b3 | **restated**: "accepts the rules it can lower and names each one it refuses", "a sub-plan two rules share is lowered once", "two rules whose plans differ only in a bound value do not share a definition", "a step of 65,536 columns is refused, naming what was counted"; not carried: the pack (2), statistics (2), the fixed-name vocabulary (language's) |
+| B133 load feature, 12 scenarios | `engine/src/inbound/use_cases/load/acceptance.feature` at f0219b3b3 | **restated**: "accepts the rules it can lower and names each one it refuses", one lowering request for both rules, distinct parameters forwarded, and the width refusal retained at its ordinal; not carried: the pack (2), statistics (2), the fixed-name vocabulary (language's) |
 | tip `kinds_test.rs`, 5 tests | `X/check_session/kinds_test.rs:28-57` | **carried**, driven through `load` instead of `query_batch` |
 | main `tests/boundary_contract/compiled_rules`, 3 tests | main `execution/tests/...` | `independent_compilation_preserves_unused_steps_and_original_frontier_order` contradicts one merged plan (unused steps are not kept); the other two **restated**; not read in full Checked: read: the test asserts the compiled plan equals the authored one, unused steps and frontier order kept (`@f4ae3bd802:crates/ryo/crates/execution/tests/boundary_contract/compiled_rules/test.rs:265` onward). Build 139, whose per-query split mechanisms.md M9 keeps, keeps only the steps reached from the emit (`reached` from `emit.step`, `@2a207464c:crates/ryo/crates/executor/src/lower.rs:186` to :196), so unused steps go there too; execute/tests.tsv:21 restates it without them. |
 | `Programs: Send + Sync`, `Clone` shares | none | **MISSING**: a compile-time assertion |
 | Producer reuse | upgrades.md section 2 | One parse per text in the load; observe outputs by ordinal. |
 | binding a load twice gives the same `reads` for every rule and language; nothing in `Programs` changes after `load` | none | **MISSING** (it is what makes sharing safe) |
 | a `compile_fail` doctest that `Programs` cannot be built outside load | precedent: B133 `programs/types.rs:14`, main `preparation/types.rs:64` | **MISSING** at the tip; restated |
-| Individual failures | tests.tsv | Single-plan Err and Ok-with-refused on project-only rules are retained before binding; typed-faulting successful lowers run. |
+| Individual failures | tests.tsv | Single-plan Err and Ok-with-refused on project-only rules are retained before binding; typed-faulting successful lowers remain admitted. |
 | `crossings` of one worker answer the key columns and words a fixture rule set of two cut rules states in the test (the tip's per-visit filters, `check_session.rs:665-667`); nothing interned after `freeze` | none | **MISSING**: `crossings_equal_tip` (tests.tsv) |
 | Binding input checks | check_session.rs:616–643 | Skip closed-only and overridden inputs. Assert exact missing named/project messages on the reached file steps. |
 
@@ -442,7 +489,7 @@ From `perf-gains.tsv`, every row whose crate column names programs:
 | Row | Gain (measured) | State | What in the contract keeps it |
 |---|---|---|---|
 | 1 | whole pack lowered in one call; partition indexes closed readers once (start-up 341.3 -> 317.9 ms) | live | `load` takes every pack of the call and calls plan's `lower` once; the cut is computed once inside it and read through `cut(rule)`, never per source or per file |
-| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one `Lower::lower` per load over the packs build 139's `prepare_many` forms: a catalog's two or more rules with no observation lowered together, every other rule alone (`check_session.rs:317, 327`, M9); each rule then has its own plan |
+| 8 | pack lowered once per request (lowering and parsing 888 -> 586 M instructions) | live | one `Lower::lower` per load over the packs build 139's `prepare_many` forms: a catalog's independent and observing rules lowered together with consumer-local contexts (`check_session.rs:317, 327`, M9); each rule then has its own plan |
 | 13 | fastapi preparation at ten workers 1.637 CPU-s versus 0.351 at one | in build | Shared graph before spread; private worker records on first ask. |
 | 25 | executor bound from the typed plan, no JSON plan (start-up django 166.1 -> 77.6 ms) | live | load and bind call plan's `logical` and operators' `prepare` on the lowered plan in process; no text, JSON or encoded plan between lowering and run; no `LoadSource::Pack` |
 | 32 | filters compiled once and kept, not per file (cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s on another base: not one chain) | live | operators' node record: The owner prepares static file tests and literal patterns. Each worker binds regex selects on first ask and reuses them across files (upgrades.md §4). |
@@ -453,9 +500,10 @@ From `perf-gains.tsv`, every row whose crate column names programs:
 
 | Upgrade | Gate on the built engine (upgrades.md sections 2–4; gate-outcome.md section 8.4) |
 |---|---|
-| 2 | Improve Python start-up and one-worker CPU beyond noise. Target fastapi lowering/admission 544,088,380 Ir; record remaining SharedSteps::append calls against zero and expansion::lets against 272,001. |
-| 3 | Target zero-file fastapi 700,471,502 Ir and zero empty-epoch time. Record remaining typing time against 103 ms. Hold TypeScript and Rust start-up. |
-| 4 | Target fastapi 412 requirement bindings at six shards, six-vs-one Ir within G1 and ten-worker preparation 0.351 CPU-s. Equal requirement_programs at one and ten workers. Gate wall, CPU and heap on eight workloads; improve the measured Python cells beyond NF, hold TypeScript and Rust. |
+| 2 | Fastapi one-worker lowering/admission 1,470,823,231 → 544,088,380 Ir; SharedSteps::append 282,041 → 0; zero-file expansion::lets 594,731 → 272,001. Record residual split cost. Python startup and CPU1 beat NF. |
+| 3 | Fastapi zero-file 2,934,340,297 → 700,471,502 Ir on matched pack; remove RUF100 observer re-lowering (64 ms) and empty epoch (19 ms). Compare c63 startup_wall at fastapi 71.9 ms and dagster 74.1 ms; record residual typing against 103 ms separately. Hold TypeScript and Rust startup. |
+| 4 | Fastapi ten-worker owner preparation 1.637 → 0.351 CPU-s, 412 requirement_bindings at each worker count. Equal requirement_programs at one and ten on all eight workloads. Six-vs-one median Ir difference within matched shard-specific self NF, ordinary G1 independently. |
+| 4 whole fork | Pool-py pre-join driver, c63 pack: wall10 fastapi 0.276, Django 0.842, pandas 1.090, dagster 1.668 s. Wall10, CPU10, heap10 beat NF on these four; hold TypeScript/Rust. Attribute only shared preparation to §4. Keep the Tastemaker 7.3% join gain. Record any missed target as OWED. |
 
 ## 8. Benchmarks that cover it
 
@@ -514,15 +562,17 @@ imports run strictly down the sheet’s IMPORTS line.
 10. **Dictionary loan.** Bind passes the owner dictionary to Prepare in the logical callback. No borrower retains or
     transfers the loan. Structure; PATTERN.md REQ-PAT-9 and R1.
 
-11. **Refusal precedence.** Keep parse, lowering, admission, own-plan and binding failures on their inputs. Synthetic
-    merged Err faults only attempted successes. Reading of check_session.rs:983–990; production merge substitutes
+11. **Refusal precedence.** Keep parse, lowering, admission, own-plan and binding failures on their inputs. Map partial
+    faults by dense attempted-binding order; global faults reach all attempts. Reading of check_session.rs:983–990;
+    production merge substitutes
     aliases and remaps validated ordinals.
 
 12. **Cross-file plan.** Prepare each rule’s split plan at load. Err or Ok-with-refused prevents both file and closed
     execution of that rule. Reading of lower.rs:244 and batch.rs:782–783; M1.50.
 
-13. **Admission and coverage.** Load computes flags and both eligible coverage descriptions from plan shapes, the cut
-    and referenced host declarations. Structure; batch.rs:149–213 and completeness.rs:16–62.
+13. **Admission and coverage.** Load computes flags and both eligible coverage descriptions from plan shapes, ordinary
+step scopes,
+    eligible slice steps and referenced host declarations. Structure; batch.rs:149–213 and completeness.rs:16–62.
 
 14. **Word identities.** Intern ordinary empty, links and terms from Terms; reserve only absent and publish absent_word.
     Execute reserves language unknowns and interns kind words. Reading of reader.rs:29–48 and check_session.rs:885–893.
@@ -530,6 +580,9 @@ imports run strictly down the sheet’s IMPORTS line.
 15. **Preparation and first ask.** Share section 4 records on the owner. Remaining records are private to a worker,
     bound on first ask and kept across files. D1: "1. im not folowing". The code’s way for private records; D7 accepts
     the section 4 shared subset.
+
+16. **Test isolation.** Accepted (D8). “Every single crate needs to be self-contained.”
+    Test each service directly with local mocks. Export no test code or Cargo feature.
 
 ## 11. Not checked
 
@@ -542,7 +595,8 @@ imports run strictly down the sheet’s IMPORTS line.
 
 ## Reconciled with other crates
 
-The edges compose LoadService::new(parse, lower, prepare, terms, kit) and BindService::new(lower, prepare, kit).
+The edges compose LoadService::new(parse, lower, prepare, terms, kit) and BindService::new(lower, prepare, catalog,
+kit).
 Screen reads both sets. Project runs Programs::plan(rule) and borrows the rule’s selected coverage.
 
 ## Profiling (spec.md section 9; PATTERN.md section 9)
@@ -563,5 +617,5 @@ No point here (one line per place: per cell, per row, per element or per token; 
   replaces it, because no point is per rule text in this crate
 - A literal alternative interned while binding: none: per-token
 
-Swappable parts injected through `new`: Parse, Lower, Prepare and Terms, swappable at load; The lowering and
-the prepare, swappable at bind.
+Swappable parts injected through `new`: Parse, Lower, Prepare and Terms, swappable at load; Lower, Prepare and Catalog
+at bind.

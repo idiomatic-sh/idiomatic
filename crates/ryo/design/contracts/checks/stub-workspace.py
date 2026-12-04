@@ -16,11 +16,11 @@ Notation only (not contract defects, normalised here): rustdoc's canonical paths
 `core::ops::function::Fn`, `std::sync::mutex::Mutex`, `rayon_core::thread_pool::ThreadPool`); parameter names (the
 listings give types only); the impl generics a listing leaves implicit (`impl Debug for X<A, B>` -> `impl<A, B>`); the
 collection templates (`<module>`, `<Relation>`, `<relation>`, `<Variant>`, `<Column>`, `<manifest relation>`), instantiated with
-the sample relations SAMPLES; a name of another crate reached through a dependency's root re-export (`ryo_tree::FileTree`
+the pinned active catalog; a name of another crate reached through a dependency's root re-export (`ryo_tree::FileTree`
 written in a language crate, which imports only `ryo_language`, becomes `ryo_language::FileTree`).
 SURFACE 28 Nov (bead ryo-fmx3.1.13.23.4.115): a line under `# NO LONGER PUBLIC` that carries `  -- SURFACE private:` is an item that
 is still in the crate but no longer public; it is written `pub(crate)` (its inherent method `pub(crate) fn`, its macro
-unexported), with `#[allow(dead_code)]` because a stub body never calls it, and re-exported at most `pub(crate)`. So the check
+unexported), and re-exported at most `pub(crate)`. So the check
 proves that no other crate reaches a private item (E0603) and that no public signature names one (E0446,
 `private_interfaces` and `private_bounds` under -D warnings).
 PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166): domain/measure is a listing like the others; its `unsafe impl` line (a
@@ -34,20 +34,26 @@ TM 29 Nov (bead ryo-fmx3.1.13.23.4.138): an impl line's `[FILE src/x/y.rs]` tag 
 schemas.rs), and a `macro` line's path writes the `macro_rules!` in that module (`#[macro_export]` still exports it at the root).
 The SDK stub's test target also holds COMPOSITION: the SDK's wiring (sheet 5a) as types, each bound it needs asserted.
 Re-run (the shell guard wants every package named with -p, not --workspace):
-STUB_LOCK=<crates/ryo/Cargo.lock at 2a207464c> python3 checks/stub-workspace.py, then in OUT:
-RUSTFLAGS='-D warnings' cargo check -p <each of the 32 packages: 31 crates and the probe> --all-targets --all-features --offline
-FIXTURES 3 Dec (S5): a crate whose listing has items under a `fixtures` module gets `[features] fixtures = []`, its
-`pub mod fixtures;` lines carry `#[cfg(feature = "fixtures")]`, and a dependent turns the feature on only where its own
-generated code names `<lib>::fixtures` (the SDK's composition, the probe); `--all-features` compiles every fixture.
---target-dir /workspaces/idiomatic-check-target/ryo-contract-stubs
+From the contracts root in a POSIX shell:
+    set -eu
+    work=$(mktemp -d /workspaces/idiomatic-check-target/contracts.XXXXXX)
+    git -C /workspaces/idiomatic-public-benchmark show 2a207464c:crates/ryo/Cargo.lock > "$work/Cargo.lock"
+    STUB_LOCK="$work/Cargo.lock" python3 checks/stub-workspace.py . "$work/out"
+    cd "$work/out"
+    for manifest in idiomatic-sh-*/Cargo.toml; do
+        package=$(basename "$(dirname "$manifest")")
+        RUSTFLAGS='-D warnings' cargo check -p "$package" --all-targets --all-features --offline --target-dir "$work-target"
+    done
+Expected: 32 packages checked, exit 0, zero errors and warnings.
+Test modules are private and compiled with cfg(test). No crate declares a test-only Cargo feature.
+Tests and probes exercise their own crate with local inputs and mocks.
 PROBES (bead ryo-fmx3.1.13.23.4.175.2): a crate folder's `fit.rs` (write_fit) is that crate's compile probes: plain
 Rust that uses the listed interface the way the moved code must. It is written as the stub package's integration test
 `tests/fit.rs`, so it sees the crate only through its public interface and may name only the crate, its `IMPORTS:`
 crates, `std` and the stub's external crates (anything else is not a dependency, so the compiler refuses it). The
-generator's header allows the dead code of never-called probes; a probe file holding its own `#[allow]` or `#[expect]`
+generator checks both inputs and outputs for suppressions. A probe file holding `#[allow]` or `#[expect]`
 is refused here. The languages folder's one `fit.rs` goes into each of the nine language stubs, its crate named through
-the alias `lang` (`extern crate ryo_css as lang;`). A dependency's `fixtures` feature is turned on when the probe names
-it. A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
+the alias `lang` (`extern crate ryo_css as lang;`). A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
 --all-targets`.
 UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct ryo_measure::instruments::types::Unmeasured;`
 as `cargo public-api` prints a unit struct) is written as a unit struct, so any crate makes its value; a struct line
@@ -60,6 +66,10 @@ RECEIVERS 4 Dec (M3.46): a typed self parameter keeps its receiver position.
 WITNESSES 4 Dec: closures witness FnMut and concrete layer types omit opaque capture bounds (M3.28).
 PROBES 4 Dec: the Python, TypeScript and Rust fit targets invoke their own fixture macros."""
 import os, re, sys, shutil, collections
+import tempfile
+import tomllib
+from pathlib import Path
+import relation_schemas as schemas
 from sheet_lines import line_value
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -77,9 +87,7 @@ EXTERNAL = {"strum": '{ version = "=0.27.2", features = ["derive"] }', "rayon": 
             "tracing": '"=0.1.44"', "globset": '"=0.4.18"', "ignore": '"=0.4.33"', "regex": '"=1.13.1"',
             "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
             "sysinfo": '{ version = "=0.39.6", default-features = false, features = ["system"] }'}
-# (module, Item, item) of the relation collection's sample members; `package` is a manifest relation
-SAMPLES = [("syntax_child", "SyntaxChild"), ("syntax_error", "SyntaxError"), ("package", "Package")]
-FILLED_SAMPLE, MANIFEST_SAMPLE = SAMPLES[0], SAMPLES[2]
+RELATIONS = [(module, entry[0]) for module, entry in schemas.declarations().items()]
 NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), (r"\balloc::string::String\b", "String"),
             (r"\balloc::sync::Arc\b", "std::sync::Arc"), (r"\bcore::result::Result\b", "Result"),
             (r"\bcore::option::Option\b", "Option"), (r"\bcore::ops::function::", "core::ops::"),
@@ -218,11 +226,20 @@ def is_priv(c, n): return (c.listing, n) in PRIV
 def read_listing(path):
     out = []
     gone = False
+    point_enums = set()
     for n, raw in enumerate(open(path, errors="replace"), 1):
         if raw.startswith("# NO LONGER PUBLIC"): gone = True; continue
         if gone:
-            if "  -- SURFACE private:" in raw and not raw.startswith("#"):
-                out.append((n, raw.split("  -- SURFACE private:")[0].rstrip())); PRIV.add((path, n))
+            if raw.startswith("#"):
+                continue
+            entry, _, note = raw.rstrip().partition("  -- ")
+            declaration = re.fullmatch(r"pub enum ([\w:]+Point)", entry)
+            if declaration and note.startswith("SURFACE private"):
+                point_enums.add(declaration[1])
+            point_variant = any(entry.startswith("pub enum " + parent + "::") for parent in point_enums)
+            if note.startswith("SURFACE private") or (point_variant and note.startswith('"')):
+                out.append((n, entry))
+                PRIV.add((path, n))
             continue
         line = raw.rstrip("\n")
         if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
@@ -291,10 +308,23 @@ def load():
                 indent_owner = None
                 for n, b in lines:
                     if b.startswith("    ") and indent_owner == lib: mine.append((n, b)); continue
-                    m = re.search(r"\b(ryo_[a-z]+)::", b)
                     owner = None
                     mm = re.match(r"^(?:#\[[^\]]*\]\s*)*(?:pub(?: const)? (?:fn|struct|enum|mod|const|trait|type|use) |impl\S* )(ryo_[a-z_]+)::", b)  # HANDOFF 29 Nov: a `[derives:]` line starts `#[derive(..)]`
                     if mm: owner = mm.group(1)
+                    if b.startswith("impl"):
+                        # A foreign trait/target can still belong to the provider whose local type is its input.
+                        body = b[4:].lstrip()
+                        if body.startswith("<"):
+                            body = body[balanced(body, 0):].strip()
+                        sep = find_top(body, "for")
+                        target = body[sep + 3:].strip() if sep >= 0 else body
+                        target_lib = target.partition("::")[0]
+                        if target_lib.removeprefix("ryo_") in LANGUAGES:
+                            owner = target_lib
+                        else:
+                            providers = {name for name in re.findall(r"\bryo_(\w+)::", body) if name in LANGUAGES}
+                            if len(providers) == 1:
+                                owner = "ryo_" + providers.pop()
                     indent_owner = owner
                     if owner == lib: mine.append((n, b))
                 c = Crate(folder, "idiomatic-sh-ryo-" + lang, lib, sheet, mine)
@@ -325,29 +355,35 @@ def load():
 
 # ------------------------------------------------------------------ templates
 def expand_templates(c, n, b):
-    """the collection's template lines, one per sample member (notation, see the docstring)"""
+    """the collection's template lines, one per declared member (notation, see the docstring)"""
     if "<manifest relation>" in b:
-        mod, item = MANIFEST_SAMPLE
-        b = b.replace("<manifest relation>", mod).replace("ManifestReader<Item,", f"ManifestReader<ryo_relations::{mod}::{item},")
-        return [(n, b)]
+        return [(n, b.replace("<manifest relation>", mod).replace("ManifestReader<Item,",
+                    f"ManifestReader<ryo_relations::{mod}::{item},"))
+                for mod, item in RELATIONS if schemas.declarations()[mod][1] == "manifest"]
     if re.search(r"\(the \d+-relation family\)", b) and b.startswith("pub use "):
         out = []
-        for mod, item in SAMPLES:
+        for mod, item in RELATIONS:
             for suffix in ("", "Row", "Column"): out.append((n, f"pub use ryo_relations::{mod}::{item}{suffix}"))
         return out
     if "Rows<Row> for every row type of the catalog" in b:
-        rows = " + ".join(f"Rows<ryo_relations::{mod}::{item}Row>" for mod, item in SAMPLES)
+        rows = " + ".join(f"Rows<ryo_relations::{mod}::{item}Row>" for mod, item in RELATIONS)
         return [(n, b.replace("Rows<Row> for every row type of the catalog", rows))]
     if "Fillers::<relation>" in b:
-        mod, item = FILLED_SAMPLE
-        return [(n, b.replace("<relation>", mod).replace("Rows<Row>", f"Rows<ryo_relations::{mod}::{item}Row>"))]
+        return [(n, b.replace("<relation>", mod).replace("Rows<Row>", f"Rows<ryo_relations::{mod}::{item}Row>"))
+                for mod, item in RELATIONS if "form Filled" in schemas.item_macro(mod)]
     if not re.search(r"<module>|<Relation>|<relation>|<Variant>|<Column>", b): return [(n, b)]
     out = []
-    for mod, item in SAMPLES:
+    for mod, item in RELATIONS:
+        if "OptionalCapability::<Variant>" in b and schemas.declarations()[mod][2] != "optional":
+            continue
         x = b.replace("<module>", mod).replace("<Relation>", item).replace("<relation>", mod).replace("<Variant>", item)
-        x = x.replace("{ one pub field per column }", "{ pub parent: ryo_relations::NodeId, pub child: ryo_relations::NodeId }")
+        fields = []
+        for field, _, ty in schemas.columns(mod):
+            path = "ryo_table::ByteSpan" if ty == "Span" else "ryo_relations::" + ty
+            fields.append(f"pub {field}: {path}")
+        x = x.replace("{ one pub field per column }", "{ " + ", ".join(fields) + " }")
         if "<Column>" in x:   # the column enum's one variant per column (ENUMS 28 Nov): the sample row's two columns
-            out += [(n, x.replace("<Column>", col)) for col in ("Parent", "Child")]
+            out += [(n, x.replace("<Column>", col)) for _, col, _ in schemas.columns(mod)]
             continue
         out.append((n, x))
     return out
@@ -621,8 +657,7 @@ def params_code(params):
         else: out.append(f"_a{k}: {p}"); k += 1
     return ", ".join(out)
 
-ALLOW = "#[allow(dead_code)] "   # a private item a todo!() body never calls (SURFACE 28 Nov)
-def vis(private): return (ALLOW + "pub(crate) ") if private else "pub "
+def vis(private): return "pub(crate) " if private else "pub "
 
 def sig(m, pub=True):
     w = f" where {m.where}" if m.where else ""
@@ -701,7 +736,9 @@ def is_copy(c, d):
 
 def emit_struct(c, d):
     w = f" where {d.where}" if d.where else ""
-    a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
+    a = ((d.attrs + " ") if d.attrs else "")
+    if d.path == "ryo_language::ParseConfigurationIdentity" and not d.body and d.gen == "<'a>":
+        return f"{a}pub struct {d.name}{d.gen} {{ _text: &'a str, _private: {phantom(d.gen)} }}"
     if d.body.startswith("{"):
         inner = d.body[1:-1].strip()
         if inner == "..": return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
@@ -721,7 +758,7 @@ def emit_struct(c, d):
 
 def emit_enum(c, d):
     w = f" where {d.where}" if d.where else ""
-    a = ((d.attrs + " ") if d.attrs else "") + (ALLOW if d.private else "")
+    a = ((d.attrs + " ") if d.attrs else "")
     vs = []
     dflt = bool(re.search(r"#\[derive\([^)]*\bDefault\b", d.attrs))   # RECHECK-SHARED 29 Nov: a derived `Default` marks the first unit variant `#[default]`
     for v, p in d.variants:
@@ -730,19 +767,74 @@ def emit_enum(c, d):
         vs.append(f"    {mark}{v}{(' ' if p.startswith('{') else '') + p if p else ''},")
     return f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{\n" + "\n".join(vs) + "\n}" if vs else f"{a}{'pub(crate) ' if d.private else 'pub '}enum {d.name}{d.gen}{w} {{}}"
 
+def private_shape(c, d):
+    """Type-check construction and field access together in a module-local closure."""
+    if not d.private or d.kind not in ("enum", "struct"):
+        return ""
+    params = split_top(d.gen[1:-1]) if d.gen else []
+    if any(not re.fullmatch(r"'?\w+", param) for param in params):
+        return ""
+    args = ["'static" if param.startswith("'") else "()" for param in params]
+    owner = ("crate::" if c.flat and "fixtures" not in d.mod else "") + d.name
+    concrete = owner + ("<" + ", ".join(args) + ">" if args else "")
+    shapes = d.variants if d.kind == "enum" else [(None, d.body)]
+    result = []
+    for variant, payload in shapes:
+        path = owner + ("::" + variant if variant else "")
+        if payload.startswith("("):
+            types = [t.removeprefix("pub ").strip() for t in split_top(payload[1:-1])]
+            names = [f"v{i}" for i in range(len(types))]
+            pattern = path + "(" + ", ".join(names) + ")"
+        elif payload.startswith("{") and payload.strip() != "{ .. }":
+            fields = [x.removeprefix("pub ").partition(":") for x in split_top(payload[1:-1])]
+            if any(not colon for _, colon, _ in fields):
+                continue
+            names = [name.strip() for name, _, _ in fields]
+            types = [ty.strip() for _, _, ty in fields]
+            pattern = path + " { " + ", ".join(names) + " }"
+        elif variant or payload == ";":
+            names, types, pattern = [], [], path
+        elif d.kind == "struct" and not d.fields and not params:
+            result.append(f"const _: {owner} = {owner} {{ _private: () }};")
+            continue
+        else:
+            continue
+        inputs = ", ".join(types)
+        for param, arg in zip(params, args):
+            inputs = re.sub(r"(?<!\w)" + re.escape(param) + r"\b", arg, inputs)
+        value = pattern
+        read = " ".join("let _ = " + name + ";" for name in names)
+        result.append(f"const _: fn({inputs}) = |{', '.join(names)}| {{ let checked: {concrete} = {value}; match checked {{ "
+                      f"{pattern} => {{ {read} }}" + (", _ => {}" if variant and len(shapes) > 1 else "") + " } };")
+    return "\n".join(result)
+
+
 def emit_inherent(c, d):
     if not d.inherent and not d.inh_consts: return ""
     lines = [f"impl{gen_decl(d.gen)} {d.name}{gen_args(d.gen)} {{"]
     for name, ty, pr in d.inh_consts:
         lines.append(f"    {vis(pr)}const {name}: {ty} = {synth(c, ty)};")
+    private = [m.name for m in d.inherent if getattr(m, "private", False) and not m.gen]
     for m in d.inherent:
         body = body_for(c, m.ret, d.mod)
         if m.const and m.ret == "Self" and m.name in ("literal", "from_le_bytes"):
             marker = "core::marker::PhantomData" if d.gen else "()"
             validate = 'assert!(core::str::from_utf8(_a0).is_ok()); ' if m.name == "literal" else ""
             body = f"{{ {validate}Self {{ _private: {marker} }} }}"
+        if (m.const and m.name == "literal" and d.path == "ryo_language::ParseConfigurationIdentity"
+                and m.ret == d.path + "<'static>"):
+            body = ("{ let text = match core::str::from_utf8(_a0) { Ok(s) => s, "
+                    'Err(_) => panic!("invalid UTF-8 literal") }; '
+                    + d.name + " { _text: text, _private: core::marker::PhantomData } }")
+        if private and not getattr(m, "private", False):
+            uses = " ".join("let _ = Self::" + name + ";" for name in private)
+            body = "{ " + uses + " " + body[1:]
+            private = []
         lines.append(f"    {sig(m)} {body}")
     lines.append("}")
+    if private and not d.gen:
+        for name in private:
+            lines.append(f"const _: fn() = || {{ let _ = {d.name}::{name}; }};")
     return "\n".join(lines)
 
 def impl_method_code(c, im, m, mod):
@@ -766,7 +858,13 @@ def emit_impl(c, im):
             lines.append(f"    const COUNT: usize = {len(im.self_def.variants)};")
         if tname == "From" and "from" not in listed:
             arg = re.search(r"From<(.*)>$", im.trait).group(1)
-            lines.append(f"    fn from(_a0: {arg}) -> Self {{ todo!() }}")
+            value = "todo!()"
+            identity = "ryo_language::ParseConfigurationIdentity<'a>"
+            if (arg, im.self_ty) == ("&'a str", identity):
+                value = "Self { _text: _a0, _private: core::marker::PhantomData }"
+            elif (arg, im.self_ty) == (identity, "&'a str"):
+                value = "_a0._text"
+            lines.append(f"    fn from(_a0: {arg}) -> Self {{ {value} }}")
         if tname == "TryFrom" and "try_from" not in listed:
             arg = re.search(r"TryFrom<(.*)>$", im.trait).group(1)
             lines.append(f"    fn try_from(_a0: {arg}) -> Result<Self, Self::Error> {{ todo!() }}")
@@ -885,10 +983,23 @@ def emit_standin(c, mod, name, traits):
     lines = [f"#[derive(Clone, Debug)]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `ryo_measure::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
     for t in traits:
         td = trait_def(c, t)
-        lines.append(f"impl {t} for {name} {{")
+        impl_trait = t
+        bindings = {}
+        if "<" in t and t.endswith(">"):
+            base, arguments = t.split("<", 1)
+            positional = []
+            for arg in split_top(arguments[:-1]):
+                binding = re.fullmatch(r"(\w+)\s*=\s*(.+)", arg)
+                if binding:
+                    bindings[binding[1]] = binding[2]
+                else:
+                    positional.append(arg)
+            impl_trait = base + ("<" + ", ".join(positional) + ">" if positional else "")
+        lines.append(f"impl {impl_trait} for {name} {{")
         if td is not None:
             for an, gen, bounds, where in td.assoc:
-                lines.append(f"    type {an}{gen} = {assoc_standin(c, bounds)}{' where ' + where if where else ''};")
+                rhs = bindings.get(an, assoc_standin(c, bounds))
+                lines.append(f"    type {an}{gen} = {rhs}{' where ' + where if where else ''};")
             for cn, ty in td.consts:
                 lines.append(f"    const {cn}: {rewrite(c, ty)} = {synth(c, rewrite(c, ty))};")
             for m in td.methods:
@@ -931,6 +1042,9 @@ def build(crates):
             elif d.kind == "enum": code = emit_enum(c, d)
             else: code = f"pub union {d.name} {{}}"
             c.modcode[tuple(mod)].append(rewrite(c, code))
+            witness = private_shape(c, d)
+            if witness:
+                c.modcode[tuple(mod)].append(rewrite(c, witness))
             inh = emit_inherent(c, d)
             if inh: c.modcode[tuple(mod)].append(rewrite(c, inh))
         for im in c.impls:
@@ -941,14 +1055,23 @@ def build(crates):
                 source = re.fullmatch(r"(?:core::convert::)?From<(" + c.lib + r"::[\w:]+)>", im.trait)
                 source_def = resolve_owner(c, source[1]) if source else None
                 if source_def and "fixtures" in source_def.mod:
-                    code = '#[cfg(feature = "fixtures")]\n' + code
+                    code = "#[cfg(test)]\n" + code
             c.modcode[tuple(im.mod)].append(rewrite(c, code))
         for mod, item in c.free:
             if isinstance(item, Method):
                 body = body_for(c, item.ret, mod)
                 if c.lib == "ryo_language" and mod == ["contract"] and item.const and item.name == "name":
                     body = "{ ryo_language::contract::ExpectedText::Written(_a0) }"
+                if item.gen and not getattr(item, "private", False):
+                    for other_mod, other in c.free:
+                        if (other_mod == mod and isinstance(other, Method) and getattr(other, "private", False)
+                                and other.gen == item.gen and not any("impl " in param for param in other.params)):
+                            body = "{ let _ = " + other.name + "::" + gen_args(other.gen) + "; " + body[1:]
                 c.modcode[tuple(mod)].append(rewrite(c, f"{sig(item)} {body}"))
+                if getattr(item, "private", False) and not item.gen and not any("impl " in p for p in item.params):
+                    c.modcode[tuple(mod)].append(f"const _: fn() = || {{ let _ = {item.name}; }};")
+                if getattr(item, "private", False) and mod == ["cases"] and item.name == "run":
+                    c.modcode[tuple(mod)].append("const _: fn() = || run::<(), (), ()>(&[], Word::Succeeds, Ok);")
             else: c.modcode[tuple(mod)].append(rewrite(c, item))
         for mod, name, ty, pr in c.consts:
             c.modcode[tuple(mod)].append(rewrite(c, f"{vis(pr)}const {name}: {ty} = {synth(c, ty)};"))
@@ -960,7 +1083,36 @@ def build(crates):
         for mod in c.stand_in_fn:
             c.modcode[mod].append("fn stand_in<T>() -> T { todo!() }")
         for name, pr, mmod in c.macros:
-            c.modcode[mmod].append((f"#[allow(unused_macros)]\n" if pr else "#[macro_export]\n") + f"macro_rules! {name} {{ ($($t:tt)*) => {{}}; }}")
+            if c.lib == "ryo_relations" and name in schemas.declarations():
+                body = schemas.item_macro(name)
+            elif c.lib == "ryo_relations" and name == "each_relation":
+                body = schemas.catalog_macro()
+            elif c.lib == "ryo_relations" and name == "relation_names":
+                body = schemas.macro(schemas.source("catalog/service.rs"), name)
+            elif c.lib == "ryo_language":
+                body = language_macro(name)
+            elif pr:
+                source = "catalog/types.rs" if name == "relation_row" else "catalog/service.rs"
+                body = schemas.macro(schemas.source(source), name)
+                if name == "relation_row":
+                    body = body.replace("Filled ( $( $key )* ))", "Filled ( $( $key )* ) $size)")
+                    body = body.replace("Filled ($shape:ident ($key:ident))) =>", "Filled ($shape:ident ($key:ident)) $size:ident) =>")
+                    body = body.replace("Filled (Whole)) =>", "Filled (Whole) $size:ident) =>")
+                    body = body.replace("$crate::domain::relations::types::FactForm::Filled("
+                                        "$crate::domain::relations::types::FilledKey::Whole)",
+                                        "$crate::FactForm::Filled { key: $crate::FilledKey::Whole, size: $crate::RelationSize::$size }")
+                    body += "\nconst _: crate::FactForm = relation_row!(@form BindingEvent BindingEventColumn Filled (Whole) PerElement);"
+                if name == "kept_relations":
+                    body = body.replace("$crate::kept_relations!", "kept_relations!")
+                if name == "optional_relations":
+                    body = body.replace("$crate::kept_relations!", "kept_relations!")
+                    body += ("\nmacro_rules! assert_optional { (syntax { BindingEvent binding_event BindingEventRow "
+                             "BindingEventColumn; }) => { const _: () = (); }; }"
+                             "\noptional_relations!(assert_optional; syntax { BindingEvent binding_event "
+                             "BindingEventRow BindingEventColumn optional; });")
+            else:
+                raise ValueError(f"{c.lib}: no declaration for macro {name}")
+            c.modcode[mmod].append(("" if pr or "fixtures" in mmod else "#[macro_export]") + "\n" + body)
         # root re-exports: listed ones, then the flat items placed in a module by the Files paragraph
         seen = set()
         for ui, (mod, target, alias) in enumerate(c.uses):
@@ -970,48 +1122,117 @@ def build(crates):
             key = (tuple(mod), nm)
             if key in seen: continue
             seen.add(key)
-            use = "#[allow(unused_imports)] pub(crate) use" if ui in c.priv_uses else "pub use"
+            use = "pub(crate) use" if ui in c.priv_uses else "pub use"
             c.modcode[tuple(mod)].append(f"{use} {t}{' as ' + alias if alias else ''};")
         if c.flat:   # the header's "src/lib.rs re-exports every item flat"
             for d in c.defs.values():
                 if d.mod and ((), d.name) not in seen:
                     # a private item keeps its in-crate root name, unexported (SURFACE 28 Nov)
-                    use = "#[allow(unused_imports)] pub(crate) use" if d.private else "pub use"
+                    use = "pub(crate) use" if d.private else "pub use"
                     seen.add(((), d.name)); c.modcode[()].append(f"{use} crate::{'::'.join(d.mod)}::{d.name};")
             for mod, name, ty, pr in c.consts:
                 if mod and ((), name) not in seen:
-                    use = "#[allow(unused_imports)] pub(crate) use" if pr else "pub use"
+                    use = "pub(crate) use" if pr else "pub use"
                     seen.add(((), name)); c.modcode[()].append(f"{use} crate::{'::'.join(mod)}::{name};")
+        for mod, name, ty, pr in c.consts:
+            if pr:
+                ref = name if ((), name) in seen else "::".join(["crate", *mod, name])
+                c.modcode[()].append(f"const _: {ty} = {ref};")
         for mod, name, pr in moved:
             if ((), name) not in seen and mod:
                 seen.add(((), name))
-                use = "#[allow(unused_imports)] pub(crate) use" if pr else "pub use"
+                use = "pub(crate) use" if pr else "pub use"
                 c.modcode[()].append(f"{use} crate::{'::'.join(mod)}::{name};")
 
-def has_fixtures(c):
-    """FIXTURES 3 Dec (S5): a crate whose listing places an item under a `fixtures` module gets the test-only `fixtures`
-    feature, and its `pub mod fixtures;` lines are compiled only under it"""
-    return any("fixtures" in m for m in set(c.modcode) | set(c.mods))
+def language_macro(name):
+    base = "crates/ryo/crates/sdk/src/resources/languages/macros/"
+    if name == "link":
+        return """macro_rules! link {
+    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $kit:expr $(,)?) => {{
+        let kit = $kit;
+        $crate::NumberedWalk::new($walk, kit.clone()).map(|walk| $crate::LanguageConnection::new(
+            $crate::LanguageName::from(($name).to_string()), $crate::LanguageBuild::from(env!("CARGO_PKG_VERSION").to_string()),
+            walk, $crate::LinkedProject::new($project, kit)))
+    }};
+    ($name:expr, walk: $walk:expr, project: $project:expr, instruments: $kit:expr, registration: $registration:expr $(,)?) => {{
+        let kit = $kit;
+        $crate::NumberedWalk::new($walk, kit.clone()).map(|walk| $crate::LanguageRegistration::register(
+            $registration, $crate::LanguageName::from(($name).to_string()),
+            $crate::LanguageBuild::from(env!("CARGO_PKG_VERSION").to_string()),
+            walk, $crate::LinkedProject::new($project, kit)))
+    }};
+}"""
+    if name == "kinds":
+        body = schemas.macro(schemas.source("kinds/service.rs"), name)
+        return body.replace("domain::relations::types::", "").replace("domain::terms::types::", "")
+    if name == "selects":
+        return schemas.macro(schemas.pinned("crates/ryo/crates/language/src/cases.rs"), name)
+    body = schemas.macro(schemas.pinned(base + name + ".rs"), name)
+    if name == "reads":
+        start = body.index("    (\n        $item:ident => $relation:ty, manifests")
+        body = "macro_rules! reads {\n" + body[start:]
+        helpers = schemas.pinned(base + "statements.rs")
+        for helper in ("__reads_statements", "__reads_value"):
+            arms = schemas.macro(helpers, helper).partition("{")[2].rsplit("}", 1)[0]
+            arms = re.sub(r"^    \(", "    (@" + helper + " ", arms, flags=re.M)
+            body = body.rstrip()[:-1] + arms + "}"
+        for helper in ("__reads_statements", "__reads_value"):
+            body = body.replace("$crate::" + helper + "!(", "$crate::reads!(@" + helper + " ")
+    body = body.replace("$crate::languages::", "$crate::").replace("$crate::CatalogRelation", "$crate::RelationsItem")
+    if name == "fills":
+        body = body.replace("$crate::FileWords", "$crate::Dictionary").replace("&mut dyn $crate::Rows", "&mut impl $crate::Rows")
+    return body
 
-def dep_line(d, text):
-    """a dependency line; the `fixtures` feature is turned on only where the dependent's own code names `<lib>::fixtures`"""
-    feat = has_fixtures(d) and re.search(r"\b" + re.escape(d.lib) + r"::fixtures\b|\b" + re.escape(d.lib) + r"::[a-z_:]*::fixtures::", text)
-    return f'{d.pkg} = {{ path = "../{d.pkg}"' + (', features = ["fixtures"]' if feat else "") + " }"
+
+def dep_line(d):
+    """D8: dependencies expose their normal surface, including in the composition probe."""
+    return f'{d.pkg} = {{ path = "../{d.pkg}" }}'
+
+
+# Type-check the CLI's private rendering and query boundaries using its actual argument types.
+CLI_PRIVATE = r"""
+const _: fn() = || {
+    use crate::{outcome::{Outcome, remedy::Remedy}, output::{self, render::interface::Render}};
+    use std::io::Write;
+    struct Answer;
+    impl std::fmt::Display for Answer {
+        fn fmt(&self, _: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { todo!() }
+    }
+    impl output::Encoded for Answer {
+        fn json(&self, _: &mut dyn Write, _: output::Spacing) -> std::io::Result<()> { todo!() }
+    }
+    let _ = |render: &dyn Render, error: &tracing::subscriber::SetGlobalDefaultError, writer: Box<dyn Write + Send>| {
+        let _ = error.next();
+        let _ = output::fail(render, error, Outcome::Error);
+        let _ = output::present(render, &Answer, Outcome::Success);
+        let _ = output::Encoded::json(&Answer, &mut std::io::sink(), output::Spacing::Compact);
+        let _ = output::stream(render, Outcome::Success, |_| {});
+        let _ = output::written(render, writer, |_| Ok::<(), ()>(()), |_| ());
+        let _ = output::progress::layer::<tracing_subscriber::Registry>(render);
+        let _ = render.answer(&Answer);
+        let _ = render.document();
+        render.settle();
+        let _ = render.write_with(Box::new(|_| {}));
+        let _ = render.progress_shown();
+    };
+    let _ = crate::resources::query::run::<ryo_measure::InstrumentsOff>;
+    let _ = crate::resources::query::run::command::run::<ryo_measure::InstrumentsOff>;
+    let _ = crate::resources::query::validate::command::run::<ryo_measure::InstrumentsOff>;
+};
+"""
+
 
 def write(crates):
-    if os.path.exists(OUT): shutil.rmtree(OUT)
-    os.makedirs(OUT)
+    os.makedirs(OUT, exist_ok=True)
     members = []
     for c in crates:
         cdir = os.path.join(OUT, c.pkg); members.append(c.pkg)
         os.makedirs(os.path.join(cdir, "src"))
         fit = fit_text(c)
-        text = "\n".join("\n".join(v) for v in c.modcode.values()) + (COMPOSITION if c.lib == "ryo" else "") + fit
-        deps = [dep_line(d, text) for d in c.deps]
+        deps = [dep_line(d) for d in c.deps]
         deps += [f"{e} = {EXTERNAL[e]}" for e in sorted(c.external)]
-        features = '\n[features]\nfixtures = []\n' if has_fixtures(c) else ""
         open(os.path.join(cdir, "Cargo.toml"), "w").write(
-            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n" + features)
+            f'[package]\nname = "{c.pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "{c.lib}"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
         mods = set(c.modcode) | set(c.mods)
         allmods = set()
         for m in mods:
@@ -1022,13 +1243,16 @@ def write(crates):
             if m == ():
                 text.append(f"//! {c.pkg}: a stub transcription of {c.folder}/api.txt (bead ryo-fmx3.1.13.23.4.110); throwaway.")
                 text.append(f"extern crate self as {c.lib};")
-            text += [('#[cfg(feature = "fixtures")] ' if k == "fixtures" else "") + f"pub mod {k};" for k in kids]
+                if c.lib == "ryo_cli":
+                    text.append(CLI_PRIVATE)
+            text.extend("#[cfg(test)] mod fixtures;" if k == "fixtures" else f"pub mod {k};" for k in kids)
             if m == () and c.lib == "ryo":
                 text.append("#[cfg(test)]\nmod composition_test;")
                 open(os.path.join(cdir, "src", "composition_test.rs"), "w").write(COMPOSITION)
-            gate = has_fixtures(c) and "fixtures" not in m
-            text += [('#[cfg(feature = "fixtures")] ' + x) if gate and re.match(r"(#\[allow\(unused_imports\)\] )?pub(\(crate\))? use crate::\S*\bfixtures::", x) else x
-                     for x in c.modcode.get(m, [])]
+            for item in c.modcode.get(m, []):
+                if "fixtures" not in m and re.match(r"pub(?:\(crate\))? use crate::(?:\w+::)*fixtures\b", item):
+                    item = "#[cfg(test)] " + re.sub(r"^pub(?:\(crate\))?", "pub(crate)", item)
+                text.append(item)
             path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
@@ -1036,7 +1260,7 @@ def write(crates):
     members.append(write_probe(crates))
     open(os.path.join(OUT, "Cargo.toml"), "w").write(
         '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
-    if LOCK and os.path.exists(LOCK): shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
+    if LOCK: shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
 
 
 def fit_text(c):
@@ -1044,14 +1268,15 @@ def fit_text(c):
     f = os.path.join(ROOT, c.folder, "fit.rs")
     if not os.path.exists(f): return ""
     body = open(f).read()
-    if re.search(r"#!?\[\s*(allow|expect)\b", body): sys.exit(f"{c.folder}/fit.rs: a probe writes no #[allow]; the generator supplies the header")
+    if re.search(r"#!?\[\s*(allow|expect)\b", body): sys.exit(f"{c.folder}/fit.rs: a probe writes no #[allow]")
     return body
 
 def write_fit(c, cdir, body):
     """PROBES: the crate's `fit.rs` as its integration test `tests/fit.rs`: the crate seen through its public interface;
-    the probe functions are never called, so the header allows their dead code"""
+    its top-level declarations form the public interface of the compile witness"""
     head = [f"//! {c.pkg}: {c.folder}/fit.rs, the crate's compile probes against its stub (never run); throwaway.",
-            "#![allow(dead_code)]"]
+            ]
+    body = re.sub(r"^(fn|const fn|struct|enum|type|trait|const|mod) (?!_\b)", r"pub \1 ", body, flags=re.M)
     if c.folder == "languages":
         head.append(f"extern crate {c.lib} as lang;")
         fixtures = {"ryo_python": "python_fixture_probes!();", "ryo_typescript": "project_fixture_probe!(npm);",
@@ -1069,28 +1294,40 @@ def write_probe(crates):
     paths = importlib.util.module_from_spec(spec); spec.loader.exec_module(paths)
     pkg = "idiomatic-sh-ryo-probe"
     os.makedirs(os.path.join(OUT, pkg, "src"))
-    deps = [dep_line(c, paths.PROBE) for c in crates] + [f"rayon = {EXTERNAL['rayon']}"]
-    open(os.path.join(OUT, pkg, "Cargo.toml"), "w").write(
-        f'[package]\nname = "{pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n\n[lib]\nname = "ryo_probe"\npath = "src/lib.rs"\n\n[dependencies]\n' + "\n".join(deps) + "\n")
-    open(os.path.join(OUT, pkg, "src", "lib.rs"), "w").write(paths.PROBE)
+    composition, marker, sdk = paths.PROBE.partition("// ---------------------------------------------------------------- path (c):")
+    if not marker:
+        raise ValueError("missing SDK consumer probe")
+    sdk = "use std::sync::Arc;\n" + next(line for line in composition.splitlines() if line.startswith("pub fn got<")) + "\n" + "//" + sdk
+    directory = Path(OUT, pkg)
+    manifest = (f'[package]\nname = "{pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
+                '[lib]\nname = "ryo_probe"\n[dependencies]\n')
+    manifest += dep_line(next(c for c in crates if c.lib == "ryo")) + "\n[dev-dependencies]\n"
+    deps = [dep_line(c) for c in crates if c.lib != "ryo"] + [f"rayon = {EXTERNAL['rayon']}"]
+    (directory / "Cargo.toml").write_text(manifest + "\n".join(deps) + "\n")
+    (directory / "src/lib.rs").write_text(sdk)
+    (directory / "tests").mkdir()
+    (directory / "tests/composition.rs").write_text(composition)
     return pkg
 
 # The SDK's composition (edges/sdk sheet 5a, `Linter::new`), as a type-level probe in the SDK stub's test target: each
 # use case and service wired from the listings' types, each bound the composing call needs asserted. Bodies are never run.
+from runpy import run_path
+
 COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Linter::new` and the query/validate calls need, asserted.
 //! DI 28 Nov (bead .114, PATTERN.md rule 3): the store factory (`ryo_store::Stores`) goes in at `new` (scan, cross-file);
 //! the scan and lint use cases take one environment each (form B), named here, at the edge, as the SDK names them.
 //! SURFACE 28 Nov (bead .115, PATTERN.md section 7): the parser, the checker, the lowering and the load service hold other
 //! crates' services, so each takes one environment (form B); the edge names the four marker types below.
-//! PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166, each crate's spec.md section 9): every service takes the kit through `new`; the product
-//! composes `AllOff` (every slot Off, RunCounters included), a clone to each service. PRODUCT-ALLOFF 29 Nov (owner, on O8:
-//! "wrong"): `ryo_scheduler::GateKit` is withdrawn; the real tools are `ryo_profile`'s, which only `instrumented` callers pass.
-//! SIMPLER 29 Nov (owner: "simplify it") and ADAPTERS 29 Nov (owner: "feature flags should be different adapters passed in"):
-//! one trait, `Instruments`; the composition passes `InstrumentsOff` (the alias `Kit` below keeps its old local name).
-type Kit = ryo_measure::instruments::service::InstrumentsOff;
-fn kit() -> Kit {
-    ryo_measure::instruments::service::InstrumentsOff::new()
+/// The test kit exercises generic composition without a measuring dependency in the probe.
+#[derive(Clone)]
+pub struct Kit;
+impl ryo_measure::Instruments for Kit {
+    type Start = ();
+    fn enter(&self, _: ryo_measure::PointName) {}
+    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
+    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
 }
+fn kit() -> Kit { Kit }
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 type Cmp = ryo_operators::compare::service::CompareService<Kit>;
 type Kn = ryo_operators::kernels::service::KernelsService<Cmp, Kit>;
@@ -1121,16 +1358,21 @@ impl ryo_programs::load::service::LoadEnv for LdEnv {
 }
 type Ld = ryo_programs::load::service::LoadService<LdEnv>;
 struct BdEnv;
-impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Prepare = Prep; type Instruments = Kit; }
+impl ryo_programs::bind::service::BindEnv for BdEnv { type Lower = Lw; type Catalog = ryo_relations::CatalogService; type Prepare = Prep; type Instruments = Kit; }
 type Bd = ryo_programs::bind::service::BindService<BdEnv>;
 struct CkEnv;
 impl ryo_ryoql::check::service::CheckEnv for CkEnv { type Syntax = Syn; type Catalog = ryo_relations::CatalogService; type Operators = Ops; type Instruments = Kit; }
 type Ck = ryo_ryoql::check::service::CheckService<CkEnv>;
 /// RECHECK-SHARED 29 Nov (N52): the store takes its column pool and the kit through `new`
-type Pool = ryo_store::ColumnPoolService;
+type Pool = ryo_store::ColumnPoolService<Kit>;
 type Stores = ryo_store::Stores<Pool, Kit>;
 type Store = ryo_store::Store<Pool, Kit>;
 type Screen = ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<ryo_screen::domain::clauses::service::ClausesService<Kit>, ryo_screen::domain::witness_run::service::WitnessRunService<Kit>, Kit>;
+pub struct PassEnv;
+impl ryo_execute::domain::screening_pass::service::ScreeningPassEnv for PassEnv {
+    type Screen = Screen;
+    type Instruments = Kit;
+}
 pub struct PrepareEnv;
 impl ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv for PrepareEnv {
     type Price = ryo_screen::domain::price::service::PriceService<Kit>;
@@ -1140,12 +1382,14 @@ impl ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEn
     type Instruments = Kit;
 }
 type Prices = ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<PrepareEnv>;
+""" + run_path(str(Path(__file__).with_name("dataflow_paths.py")))["registration_probe"]() + """
 struct ScanEnv;
 impl ryo_execute::inbound::use_cases::scan::use_case::ScanEnv for ScanEnv {
+    type Openers = registration::Entries<Self>;
     type Stores = Stores;
     type Terms = ryo_relations::TermsService;
     type Catalog = ryo_relations::CatalogService;
-    type ScreeningPass = ryo_execute::domain::screening_pass::service::ScreeningPassService<Screen, Kit>;
+    type ScreeningPass = ryo_execute::domain::screening_pass::service::ScreeningPassService<PassEnv>;
     type Run = RunS;
     type Bind = Bd;
     type PrepareScreens = Prices;
@@ -1160,13 +1404,45 @@ impl ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv for 
     type Run = RunS;
     type Locate = ryo_tree::LocateService<Kit>;  // RECHECK-SHARED 29 Nov: N49: `Locate` is crossed per file, so its service takes the kit
     type Spread = ryo_cross_file::domain::spread::service::SpreadService<Kit>;
-    type Budget = ryo_cross_file::domain::budget::service::UnboundedBudget;  // FLAGS 29 Nov: F6
+    type Budget = ryo_cross_file::domain::budget::service::UnboundedBudget<Kit>;  // FLAGS 29 Nov: F6
     type Instruments = Kit;
 }
 type Cf = ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl<CfEnv>;
+/// An empty repository for the disk and given-corpus slots in this composition.
+struct EmptyCorpus;
+impl ryo_corpus::outbound::corpus::interface::CorpusPort for EmptyCorpus {
+    fn inventory(&self, listing: ryo_corpus::CorpusListing) -> Result<ryo_corpus::CorpusInventory, ryo_corpus::CorpusError> {
+        Ok(match listing {
+            ryo_corpus::CorpusListing::Walked => ryo_corpus::CorpusInventory::Walked(Vec::new()),
+            ryo_corpus::CorpusListing::Listed(paths) => ryo_corpus::CorpusInventory::Listed { paths, overlay: Vec::new() },
+        })
+    }
+    fn observe_entry(&self, _: &std::path::Path) -> ryo_language::ObservedEntryState {
+        ryo_language::ObservedEntryState::Missing
+    }
+    fn observed(&self, _: impl FnMut(&std::path::Path, ryo_language::ObservedEntryState)) {}
+    fn missing_contribution(&self, _: &ryo_language::RootPath, _: &ryo_language::FilePath) -> ryo_corpus::InputReadFailure {
+        "missing".to_owned().into()
+    }
+    fn read(&self, entry: ryo_corpus::CorpusEntry<'_>) -> Result<ryo_corpus::FileVersion, ryo_corpus::CorpusError> {
+        let path = match entry {
+            ryo_corpus::CorpusEntry::Listed(path) => path,
+            ryo_corpus::CorpusEntry::Stamped(entry) => &entry.path,
+        };
+        Err(ryo_corpus::CorpusError::Missing { path: path.clone(), reason: "missing".to_owned().into() })
+    }
+    fn root(&self) -> ryo_corpus::RootState { ryo_corpus::RootState::Usable }
+    fn stat(&self, _: &ryo_language::FilePath) -> Result<ryo_corpus::PathStat, ryo_corpus::CorpusError> {
+        Ok(ryo_corpus::PathStat::Missing)
+    }
+    fn executable(&self, _: &ryo_language::FilePath) -> Result<ryo_corpus::ExecutablePermission, ryo_corpus::InputReadFailure> {
+        Err("missing".to_owned().into())
+    }
+}
 struct LintEnv;
 impl ryo_lint::inbound::use_cases::lint::use_case::LintEnv for LintEnv {
-    type DiskCorpus = ryo_corpus::outbound::corpus::fixtures::fake::CorpusFake;
+    type Compiled = ryo_lint::PathGlobs;
+    type DiskCorpus = EmptyCorpus;
     type GivenCorpus = Self::DiskCorpus;
     type Scan = Ex;
     type Receive = Rv;
@@ -1185,25 +1461,25 @@ fn factory<T: ryo_table::StoreFactory<Store = Store> + Clone + Send + Sync>() {}
 fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
 fn shared<T: Send + Sync>() {}
 fn instruments<T: ryo_measure::instruments::interface::Instruments>() {}
-fn validate<T: ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase>() {}
 fn lower_service() -> Lw {
     Lw::new(Cmp::new(kit()), Default::default(), Default::default(), Default::default(), Ops::new(kit()),
             ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())
 }
 fn kernels() -> Kn { Kn::new(Cmp::new(kit()), kit()) }
 // the edge's wiring: the factory handed to the two use cases that open worker stores, at `new`
-fn wire(languages: std::sync::Arc<dyn ryo_language::LanguagePort>,
+fn wire(bundle: registration::RegisteredProviders<ScanEnv>,
         scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, closed_workers: ryo_scheduler::WorkerCount) -> (Ex, Cf) {
-    let stores = Stores::new(Pool::new(), kit());
+    let languages = std::sync::Arc::new(ryo_language::outbound::language::factory::linked(bundle.metadata, kit()));
+    let stores = Stores::new(Pool::new(kit()), kit());
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
-    let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::new(screen, kit()),
+    let scan = Ex::new(ryo_execute::domain::screening_pass::service::ScreeningPassService::<PassEnv>::new(screen, kit()),
                        RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()), stores.clone(),
-                       Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), kit()),
+                       Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), ryo_relations::CatalogService::default(), kit()),
                        Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), Default::default(), Default::default(), kit()),
-                       ryo_tree::LocateService::new(kit()), Default::default(), Default::default(), kit());
+                       ryo_tree::LocateService::new(kit()), Default::default(), Default::default(), bundle.entries, kit());
     let cross_file = Cf::new(languages, stores, RunS::new(kernels(), ryo_operators::stops::service::StopsService::new(kit()), kit()),
                              ryo_tree::LocateService::new(kit()),
-                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, closed_workers, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(), kit());
+                             ryo_cross_file::domain::spread::service::SpreadService::new(scheduler, closed_workers, kit()), ryo_cross_file::domain::budget::service::UnboundedBudget::new(kit()), kit());
     (scan, cross_file)
 }
 // lint's per-worker and per-file calls, as its use case makes them: open the worker's scratch from the injected factory,
@@ -1214,7 +1490,7 @@ fn per_worker(ex: &Ex, inputs: ryo_execute::ScanInputs<'_>, share: ryo_table::Wo
     let scratch: ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>> = ex.open(&shared, share, ryo_execute::JobRules(&[]));
     scratch.close();
 }
-fn per_file(ex: &Ex, rv: &Rv, files: Vec<ryo_execute::ScanFile<'_>>, scratch: &mut ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>>,
+fn per_file<'s>(ex: &'s Ex, rv: &Rv, files: Vec<ryo_execute::ScanFile<'_>>, scratch: &mut ryo_execute::ScanScratch<'s, Store, ryo_tree::LocateService<Kit>>,
             answers: &mut ryo_execute::FileAnswers<Store>, handover: &mut ryo_cross_file::Handover<Store>, record: fn(ryo_execute::ScanCounters), report: fn(ryo_execute::ScanError)) {
     use ryo_execute::inbound::use_cases::scan::interface::ScanUseCase as _;
     use ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase as _;
@@ -1232,9 +1508,9 @@ fn cross(cf: &Cf, run: ryo_cross_file::CrossFileRun<'_>, handovers: ryo_cross_fi
 }
 #[test]
 fn the_composition_type_checks() {
-    let _wire: fn(std::sync::Arc<dyn ryo_language::LanguagePort>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> (Ex, Cf) = wire;
+    let _wire: fn(registration::RegisteredProviders<ScanEnv>, std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> (Ex, Cf) = wire;
     let _per_worker: fn(&Ex, ryo_execute::ScanInputs<'_>, ryo_table::WorkerShare) = per_worker;
-    let _per_file: fn(&Ex, &Rv, Vec<ryo_execute::ScanFile<'_>>, &mut ryo_execute::ScanScratch<'_, Store, ryo_tree::LocateService<Kit>>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>, fn(ryo_execute::ScanCounters), fn(ryo_execute::ScanError)) = per_file;
+    let _per_file: for<'s> fn(&'s Ex, &Rv, Vec<ryo_execute::ScanFile<'_>>, &mut ryo_execute::ScanScratch<'s, Store, ryo_tree::LocateService<Kit>>, &mut ryo_execute::FileAnswers<Store>, &mut ryo_cross_file::Handover<Store>, fn(ryo_execute::ScanCounters), fn(ryo_execute::ScanError)) = per_file;
     let _cross: fn(&Cf, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Store>, &mut ryo_cross_file::ClosedPopulations<<Store as ryo_table::Tables>::Packed>) = cross;
     lint::<Lint>();
     load::<Ld>();
@@ -1248,20 +1524,29 @@ fn the_composition_type_checks() {
     shared::<Ex>();
     shared::<Cf>();
     instruments::<Kit>();
-    instruments::<ryo_measure::instruments::service::InstrumentsOff>();
-    instruments::<ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments>();
-    validate::<ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl<Kit>>();
+    fn check_validate<L: ryo_language::LanguagePort + 'static>(language: std::sync::Arc<L>) {
+        let syntax = Syn::new(kit());
+        let check = Ck::new(syntax, Default::default(), Ops::new(kit()), kit());
+        let ports = ryo_validate::inbound::use_cases::validate::use_case::ValidatePorts {
+            check: ryo_validate::outbound::check::factory::ryoql(check, kit()),
+            judge: ryo_validate::outbound::judge::factory::plan(lower_service(), kit()),
+            language, instruments: kit(),
+        };
+        fn verify(_: impl ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase) {}
+        verify(ryo_validate::inbound::use_cases::validate::use_case::ValidateUseCaseImpl::new(ports));
+    }
     fn load_groups(service: Ld, groups: &[ryo_programs::LoadRequest<'_>]) -> Vec<ryo_programs::LoadedRules> {
         use ryo_lint::LoadPort as _;
-        let port = ryo_lint::outbound::load::factory::programs(service);
+        let port = ryo_lint::outbound::load::factory::programs(service, kit());
         port.load(ryo_lint::LoadGroups { groups })
     }
     let _load_port = load_groups;
-    let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck>;
-    let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw>;
+    check_validate(std::sync::Arc::new(ryo_language::outbound::language::factory::linked(Default::default(), kit())));
+    let _check_port = ryo_validate::outbound::check::factory::ryoql::<Ck, Kit>;
+    let _judge_port = ryo_validate::outbound::judge::factory::plan::<Lw, Kit>;
     let _new = Lint::new;
     let _cache_port: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort> = std::sync::Arc::new(ryo_cache::outbound::cache::factory::memory(kit()));
-    let _globs_port = ryo_lint::outbound::path_globs::factory::globset();
+    let _globs_port = ryo_lint::outbound::path_globs::factory::globset(kit());
     let _corpus_port = |files: Vec<ryo_corpus::CorpusFile>, given: ryo_language::GivenProjectInventory|
         { ryo_corpus::outbound::corpus::factory::memory(files, given, kit()) };
     let _wired: (Ld, Lw) = (
@@ -1286,13 +1571,13 @@ def main():
     for c in crates:
         if c.lib == "ryo_relations":
             # the collection pattern (item.rs: `impl RelationsItem for <Relation>`), instantiated for the samples
-            for mod, item in SAMPLES:
+            for mod, item in RELATIONS:
                 base = f"ryo_relations::catalog::collections::relations::{mod}::item::"
                 # the column enum's Clone and Copy are listed impls now (CONSIST 28 Nov), not a derive written here
                 im = Impl(c, "", "ryo_relations::RelationsItem", base + item, "", 0)
                 im.self_def = c.defs.get(base + item)
                 im.assoc = [("Column", "", base + item + "Column"), ("Row", "", base + item + "Row"),
-                            ("Words", "", "[ryo_table::CellWord; 2]")]
+                            ("Words", "", f"[ryo_table::CellWord; {len(schemas.columns(mod))}]")]
                 c.impls.append(im)
     for c in crates:
         REEXPORT[c.lib] = {}
@@ -1302,7 +1587,29 @@ def main():
         for d in c.defs.values():
             REEXPORT[c.lib].setdefault(d.name, d.path)
     build(crates)
-    write(crates)
+    global OUT
+    dest = Path(OUT).resolve()
+    inputs = [Path(ROOT).resolve(), Path(schemas.REPO).resolve()]
+    if any(dest == p or dest in p.parents or p in dest.parents for p in inputs):
+        sys.exit(f"unsafe output directory {dest}")
+    if dest.exists() and (not dest.is_dir() or any(dest.iterdir())):
+        sys.exit(f"output must be fresh or empty: {dest}")
+    if LOCK:
+        try:
+            with open(LOCK, "rb") as source:
+                if not tomllib.load(source).get("package"):
+                    raise ValueError("no locked packages")
+        except (OSError, ValueError) as error:
+            sys.exit(f"invalid STUB_LOCK: {error}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temporary:
+        OUT = str(Path(temporary) / "out")
+        write(crates)
+        for target in Path(OUT).rglob("*.rs"):
+            if re.search(r"^\s*#!?\[\s*(?:allow|expect)\b", target.read_text(), re.M):
+                sys.exit(f"{target.relative_to(OUT)}: generated target contains a lint suppression")
+        os.replace(OUT, dest)
+    OUT = str(dest)
     for u in UNSTATED: print("unstated: " + u, file=sys.stderr)
     print(f"stub-workspace: {len(crates)} crates, {sum(len(c.defs) for c in crates)} definitions, "
           f"{sum(len(c.impls) for c in crates)} impls -> {OUT}", file=sys.stderr)

@@ -27,11 +27,11 @@ installs `ryo` only and compiles no profiling tool crate.
 
 | In | Out |
 |---|---|
-| one adapter per real tool, and `InstrumentsOnAdapter` for the five in-process tools | the `Instruments` trait, `InstrumentsOff`, `Unmeasured`, `tool_contract` (domain/measure) |
+| one adapter per real tool, and `InstrumentsOnAdapter` for the five in-process tools | the `Instruments` trait, `InstrumentsOff`, `Unmeasured` (domain/measure) |
 | each tool's measuring code, once, in `tools/<tool>/service.rs` | placing points in the engine (each engine crate) |
 | the ports `InstrumentsPort` (METER rows) and `RunClocksPort` (the clock line) | Main’s benchmark Linux port runs jeprof, perf and c++filt; build 139’s separate benchmark/profile_tools runner uses heaptrack, perf and Cachegrind. The Callgrind client adapter belongs here. |
 | summing build 139's clock keys from the owners' points (`InstrumentsRunCountersAdapter`, section 9) | the session's counter keys of `CHECK_SESSION live` (inbound/lint's session report) |
-| the port's fake `InstrumentsFake` and its contract | picking an adapter (edges: the profiler package, the `*_metered` images, an SDK user) |
+| direct tests of profile adapters | picking an adapter (edges: the profiler package, the `*_metered` images, an SDK user) |
 | the profiler package `tools/profiler` (`ryo-profile`, `ryo-profile-alloc`), described here | the command line's `run` and `CommandLine` (edges/cli) |
 
 ## 3. Definitions
@@ -56,6 +56,9 @@ installs `ryo` only and compiles no profiling tool crate.
 |---|---|---|---|
 | measure | cpu-time =1.0.0, serde_json =1.0.151, dhat =0.3.3 (build 139's lock); on Linux only libc =0.2.190, crabgrind =0.6.0, perf-event2 =0.7.4 (each in its tool module only) | the profiler package's two binaries, the `*_metered` images' mains, an SDK user through `Linter::instrumented` | point (in a measuring composition only) |
 
+For both normal and dev builds, measure is the sole Ryo dependency of this library. Its tests implement mock traits
+locally. Each adapter test drives its own implementation. The library exports production code only.
+
 The profiler package, `tools/profiler` (owner D5; ledger L48, L77):
 
 | Part | What it is |
@@ -65,11 +68,13 @@ The profiler package, `tools/profiler` (owner D5; ledger L48, L77):
 | its tools | no `--tool`: `factory::on(trace_file)`; `clock`, `counts`, `trace`, `instructions`, `samples`, `hardware`, `run_counters`: that factory; `allocations` and `heap`: exit 2, naming `ryo-profile-alloc` |
 | `ryo-profile-alloc` (`src/bin/ryo_profile_alloc/composition.rs`) | `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` (PM ruling R2); no `--tool` or `--tool allocations`: `factory::allocations()`; `--tool heap`: `factory::heap_snapshot()`; any other name: exit 2, naming `ryo-profile` |
 | The trace file | build 139's: `std::env::temp_dir()` + `ryo-trace-<pid>.json`, said on stderr (2a207464c:crates/ryo/cli/src/timings.rs:130-136), handed in as a `TraceFile` |
+| Integration test | tools/profiler/tests/profile.rs drives the two profiler binaries with local inputs and checks their output and exit status. |
 | Imports | the command line library's listed `run` and `CommandLine` only, `ryo_profile`, `ryo_measure`, `ryo_language` (`RootPath`), `ryo_scheduler` (`WorkerCount`), dhat, jemalloc, mimalloc; never another edge's private item |
 | What an install builds | `cargo install idiomatic-sh-ryo` builds and installs `ryo` only and compiles no profiling tool crate; `ryo-profile` is built from the repository's tools (G6) |
 
 After the command completes its render and pager, write the METER and applicable clocks records to stderr, call
-finish after all workers join, then return the command status.
+finish after all workers join, then return the command status. Preserve command stdout, stderr and status on a pager
+launch failure, with zero calls to rows. Metered diagnostics follow command completion.
 
 Benchmarks owns the system-allocator heap workers and the external process observer. The collector reads those
 artifacts. The two tools/profiler binaries supply the in-process R2 diagnostics in the assembled tools workspace.
@@ -94,8 +99,7 @@ pub trait InstrumentsPort: ryo_measure::instruments::interface::Instruments {
     fn finish(&self);
 }
 
-/// An InstrumentsPort that also holds build 139's run counters: the run-counters adapter, InstrumentsOnAdapter and the
-/// port's fake.
+/// An InstrumentsPort that also holds build 139's run counters: the run-counters adapter and InstrumentsOnAdapter.
 pub trait RunClocksPort: InstrumentsPort {
     /// The one `CHECK_SESSION clocks` line of build 139's clock keys (section 9); called by the edge after the run.
     fn clocks(&self) -> ClocksLine;
@@ -107,15 +111,18 @@ pub struct MeterLines(pub Vec<MeterLine>);
 
 /// One METER row, printed as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MeterLine(pub Box<str>);
+pub struct MeterLine(String);
 
 /// The run counters' `CHECK_SESSION clocks` line, printed as it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ClocksLine(pub Box<str>);
+pub struct ClocksLine(String);
 ```
 
 Group by entered point, emitting library and tool. Resolve the static prefix using the crate map (sdk maps to ryo).
-Language libraries supply their own prefix; language.* identifies the shared contract.
+Language libraries supply their own prefix. The shared contract uses language.*. Count supplied outcomes verbatim
+at their producing point.
+Profile tests supply nested events, row counts and named outcomes directly to each adapter. For each entered point,
+check the METER emitter, tool, call total and the fields that tool reports.
 
 | Tool (`<tool>`) | Keys | Read from |
 |---|---|---|
@@ -152,7 +159,7 @@ pub fn counts() -> impl InstrumentsPort;
 /// Record Chrome begin/end events through this instance’s writer; finish flushes the named file after joins.
 pub fn trace(file: TraceFile) -> impl InstrumentsPort;
 /// Toggle Callgrind at each thread’s outermost enter and final leave for per-worker instruction counts.
-pub fn instructions() -> impl InstrumentsPort;
+pub fn instructions(control: InstructionControl) -> impl InstrumentsPort;
 /// Share the injected FIFO session across workers and independently constructed adapters for one observer.
 pub fn samples(control: PerfControl) -> impl InstrumentsPort;
 /// dhat's live and peak bytes per point (the same one-profiler rule as `allocations`); returns the heap snapshot
@@ -167,14 +174,6 @@ pub fn run_counters() -> impl RunClocksPort;
 /// run counters' clock line; returns InstrumentsOnAdapter.
 pub fn on(file: TraceFile) -> impl RunClocksPort;
 
-/// Behind `fixtures`: the port's fake, recording each point entered and one METER row per entered point with accumulated calls, for tests of the
-/// crates that take a kit; implements Instruments (Start = Unmeasured), InstrumentsPort and RunClocksPort (the clock
-/// line with the eight historical keys plus worker_cpu, each `0.000000`: it reads no clock), so it stands in for any adapter.
-#[derive(Clone, Debug, Default)]
-pub struct InstrumentsFake {
-    /// Each thread's open points and the rows so far, shared by every clone (a private field).
-    recorded: Arc<Mutex<(HashMap<ThreadId, Vec<PointName>>, Vec<MeterLine>)>>,
-}
 ```
 
 ### 5.4 Key types
@@ -186,6 +185,18 @@ use std::sync::Mutex;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceFile(pub std::path::PathBuf);
 
+/// Shares executing-thread Callgrind depths across independently built adapters.
+#[derive(Clone, Debug)]
+pub struct InstructionControl {
+    /// Serializes depth transitions for the child process.
+    depths: std::sync::Arc<Mutex<std::collections::HashMap<std::thread::ThreadId, usize>>>,
+}
+/// Construct the control once in the controlled child.
+impl InstructionControl {
+    /// Start with collection off on every thread.
+    pub fn new() -> Self { Self { depths: Default::default() } }
+}
+
 /// Shared FIFO control session so every user of this observer serializes transitions.
 #[derive(Clone, Debug)]
 pub struct PerfControl {
@@ -194,22 +205,24 @@ pub struct PerfControl {
 }
 /// Associate the collector’s observer with its shared control state.
 impl PerfControl {
-    /// Create the collector’s single session for this FIFO; pass clones to its users.
+    /// Create the child’s single session for this FIFO; pass clones to its users.
     pub fn new(path: std::path::PathBuf) -> Self { Self { session: Mutex::new(ControlSession::new(path)).into() } }
 }
 
 // MeterLines, MeterLine, ClocksLine (5.2); the rest is ryo_measure's: Instruments, PointName, RowsIn, RowsOut,
 // OutcomeName, Unmeasured
-// 26 public lines in all: 0 USE CASES, 8 PORTS, 18 FACTORIES
+// 29 public lines in all: 0 USE CASES, 14 PORTS, 15 FACTORIES
 ```
+
+Both text records own a private String. Each converts from and into String and implements AsRef<str>.
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-PROFILE-1 | Every adapter MUST be a whole `Instruments`: any of the nine, or `factory::on(..)`, can be passed wherever `InstrumentsOff` is. | the ten adapters' contract tests (tests.tsv), `fake_passes_the_contract` |
+| REQ-PROFILE-1 | Every adapter MUST be a whole `Instruments`: any of the nine, or `factory::on(..)`, can be passed wherever `InstrumentsOff` is. | the ten adapters' contract tests (tests.tsv), `run_counters_clones_share_rows` |
 | REQ-PROFILE-2 | No default build MUST link it: the `ryo` binary, the `idiomatic-sh-ryo` package, the SDK, every engine crate and every gate image never name this crate; an install of idiomatic-sh-ryo compiles no profiling tool crate. | G5 `nm` lines; G6 (`cargo tree -p idiomatic-sh-ryo --edges normal` lists no `idiomatic-sh-ryo-profile`); Tastemaker `instruments-composed-at-edge` |
-| REQ-PROFILE-3 | The crate MUST NOT have a tool feature or a runtime switch: its one feature, `fixtures`, is test support; it reads no tool list and no environment; the adapter passed is the choice. | B4 checks metadata and reviews src/ for tool-list, environment and mode dispatch |
+| REQ-PROFILE-3 | The crate MUST NOT have a tool feature or a runtime switch: its Cargo feature map is empty; it reads no tool list and no environment; the adapter passed is the choice. | B4 checks metadata and reviews src/ for tool-list, environment and mode dispatch |
 | REQ-PROFILE-4 | State MUST be per thread, inside the adapter: every `Start` is `Unmeasured`; the state is `Arc` fields the adapter instance owns (section 5.2), never a `static` or `thread_local!`; no adapter type leaks into an engine signature. | listing check; Tastemaker `stateless-adapters`; the contract tests over threaded points |
 | REQ-PROFILE-5 | Build 139's clock keys MUST survive with their meaning: `InstrumentsRunCountersAdapter` sums thread CPU at the points of section 9's key table and answers `prep read_parse first second project assembly admission bound_proofs worker_cpu` in one `CHECK_SESSION clocks` line through `RunClocksPort::clocks`. | `run_counters_adapter_passes_tool_contract`, `run_counters_sums_build_139_keys`, `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` |
 | REQ-PROFILE-6 | `lines()` MUST hold METER rows only, each with section 5.2's tool name and keys, so `checks/profiling.py outputs` reads every tool. | each contract test (the contract parses every row) |
@@ -302,8 +315,9 @@ multiplies its compile time and size; the `ryo` binary is untouched.
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `factory::clock()`, `counts()`, `instructions()`, `hardware()`, `run_counters()` | nothing: each adapter holds only its own tool's per-thread state | `ryo-profile`'s `main` (the factory `--tool <name>` names), the `*_metered` images' mains, an SDK user before `Linter::instrumented(.., adapter, ..)` |
+| `factory::clock()`, `counts()`, `hardware()`, `run_counters()` | nothing: each adapter holds only its own tool's per-thread state | `ryo-profile`'s `main` (the factory `--tool <name>` names), the `*_metered` images' mains, an SDK user before `Linter::instrumented(.., adapter, ..)` |
 | `factory::trace(TraceFile)`, `factory::on(TraceFile)` | the trace file, named by the edge | `ryo-profile`'s `main` (no `--tool`, or `--tool trace`), the `*_metered` images, an SDK user |
+| `factory::instructions(InstructionControl)` | shared per-thread depths | controlled child |
 | `factory::samples(PerfControl)` | perf's control FIFO, made by the run's collector | `ryo-profile --tool samples --perf-control <fifo>` |
 | `factory::allocations()`, `factory::heap_snapshot()` | nothing; each starts the process's one dhat profiler | `ryo-profile-alloc`'s `main` (one of the two per process) |
 
@@ -323,7 +337,7 @@ multiplies its compile time and size; the `ryo` binary is untouched.
 
 `InstrumentsHardwareAdapter` answers `unsupported` where the PMU refuses, decided by the host's answer, never by a flag.
 The Linux-only calls (crabgrind, perf-event2) sit under `#[cfg(target_os = "linux")]` and answer `unsupported`
-elsewhere; that target cfg is the only cfg besides `test` and `fixtures`.
+elsewhere; that target cfg is the only cfg besides `test`.
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -344,11 +358,17 @@ to no key; each execute point's window is the one its line on application/execut
 | `read_parse` | `lint.lint.versions` (grouped lookup/read including early continue), `execute.scan.read_parse`, `execute.scan.fill`, `execute.scan.named` | every | `Clock.read_parse`: check_session.rs:998-1008, :1069-1147, :1202-1278, :1335-1359 |
 | `first` | `execute.scan.contents`, `execute.scan.checks` | every | `Clock.screen`: check_session.rs:1148-1201 (first part), :1279-1314 (second part) |
 | `bound_proofs` | `execute.scan.checks` (session cumulative, published on `lint.lint` outcome `epoch_complete`; also in `first`; its nested `execute.scan.publish`, :1302-1307, counts inside it, never again) | every | check_session.rs:1312-1314 |
-| `second` | every point named `execute.rule.*`, `execute.scan.project_tables`, `execute.scan.next_file` | every | `Clock.evaluate`: check_session.rs:1374-1611, of which :1392-1431 (`scan.project_tables`) and :1432 (`next_file`) |
+| `second` | `execute.scan.evaluation` including rule, project-table and next-file subwindows, counted once on charged exit | every | `Clock.evaluate`: check_session.rs:1374-1611, of which :1392-1431 (`scan.project_tables`) and :1432 (`next_file`) |
 | `project` | `cross_file.cross_file`; `lint.lint.register` only on terminal outcome `charged` before leave (early success and refusal are balanced but uncharged); `cross_file.spread.job` off this invocation’s caller | every; every; off-owner | `project + project_workers_cpu`: sdk/src/resources/linter/lint/session/entry.rs:363; executor/src/check_session/replay/batch.rs:675-776 and :885 (`finish_projects`), :313-365 (the closed route inside `register_query`, lint's code), :775 |
-| `assembly` | `lint.lint.decode` around delivery and the actual completed-report clone; and `lint.lint.decode_chunk` off-owner | every; off-owner | `assemble + delivery_workers_cpu`: entry.rs:363, :552-554, :728-818, :755 |
+| `assembly` | `lint.lint.decode` around actual delivery only; and `lint.lint.decode_chunk` off-owner | every; off-owner | `assemble + delivery_workers_cpu`: entry.rs:363, :728-818, :755 |
 | `worker_cpu` (a new key) | `scheduler.off_owner_job` | off-owner | `child_cpu`: entry.rs:313-316 (delivery, file, project and admission workers); jobs.rs:11-15 |
 | `admission` | none: `worker_cpu` less `prep`, `read_parse`, `first`, `second`, `project`, `assembly` | n/a | sdk/src/resources/linter/lint/session/measure.rs:67 |
+
+Commit fill read_parse only at check_session.rs:1278 and evaluation only at :1611. Discard unposted deltas on fill
+refusal (:1228) and layout return (:1420). Stage off-owner chunk CPU per enclosing delivery until entry.rs:755 after
+successful joins. Post assembly only at :818. Receipt and part errors (:739,744) discard pending deltas. Every leave
+still records METER. Consume typed charged outcomes at the postings. Each session owns one active delivery through
+joins.
 
 At RoundTally publication lint emits `epoch_complete` on `lint.lint` once per completed nonempty epoch. On that
 outcome the kit replaces its published bound_proofs with the session’s cumulative proof CPU. Each live
@@ -369,17 +389,17 @@ adapter prints the live line's formula only.
 | 3 | How does one adapter run several tools? | the tenth adapter `InstrumentsOnAdapter` calls the same crate-private tool modules; no application service, no type with nine type parameters; what it costs (the outer tools' bookkeeping inside inner windows, one engine copy per `--tool` arm) is section 8's | Settled | owner: "simplify it"; PATTERN.md rule 3 holds with no exception |
 | 4 | Where does `ryo-profile` live, and what does an install of idiomatic-sh-ryo build? | its own package `idiomatic-sh-ryo-profiler` in `tools/profiler` (`publish = false`, a member of `tools/Cargo.toml`, no library), outside the `ryo` package; installing idiomatic-sh-ryo builds and installs `ryo` only and compiles no profiling tool crate; the Linux-only tools sit under a target cfg and answer `unsupported` elsewhere | Accepted | owner: "5. agreed shouldbnt be part of ryo" (D5); `tools/` rather than a third edge is the PM's applied default, as no answer came on the place (ledger L77) |
 | 5 | Where do allocation and heap counts come from? | dhat, build 139's counter: the allocations and heap snapshot tools read `dhat::HeapStats` in a second binary, `ryo-profile-alloc`, whose global allocator is `dhat::Alloc`; each tool's adapter owns the process's one dhat profiler; no hand-written allocator and no tikv-jemalloc-ctl | Accepted | owner: "6. we want maxium instrumentation so we can default make great decisions" (D6); PM ruling R2 (no `unsafe`: 2a207464c:crates/ryo/Cargo.toml:80-81); dhat as 2a207464c:crates/ryo/crates/core/src/outbound/scheduler/fixtures/fake.rs:53-55 |
-| 6 | How do the run counters map points to build 139's keys? | Section 9’s grouped reads, terminal charged registration, completed copies and batch-relative worker windows; per-session epoch proof replacement and signed admission | Made | the code's way: bench_support.rs:3-6, jobs.rs:11-15, session/measure.rs:58-67, entry.rs:313-316, :360-364, check_session.rs's `thread_cpu` sites |
+| 6 | How do the run counters map points to build 139's keys? | Section 9’s grouped reads, terminal charged registration, posted delivery and evaluation and batch-relative worker windows; per-session epoch proof replacement and signed admission | Made | the code's way: bench_support.rs:3-6, jobs.rs:11-15, session/measure.rs:58-67, entry.rs:313-316, :360-364, check_session.rs's `thread_cpu` sites |
 | 7 | Where does the clock line come out? | Separate METER rows and one measured clocks record; live carries counters and zero legacy clock fields | Made | ledger L48: "`lines()` holds METER rows only, the `CHECK_SESSION clocks` text is the run-counters adapter's own output"; the type says which adapters have the line, so no edge branches on an empty answer |
 | 8 | Which tools does `InstrumentsOnAdapter` run? | the five in-process tools: hardware, trace, counts, run counters, clock; the instructions and samples tools (switched for an outside observer) and the allocations and heap snapshot tools (dhat's allocator) are passed alone by the run that sets up their observer or allocator | Made | instructions and samples measure nothing without Callgrind or perf started with collection off (finding 4), and dhat needs its own binary (decision 5); every tool still runs, in the run that can read it (D6) |
-| 9 | How do the instructions and samples tools switch their observer? | With --collect-atstart=no, toggle Callgrind on the executing thread at its outermost enter and final leave. Keep depths by ThreadId across clones; outside Valgrind requests do nothing. Off Linux report collect=unsupported. The collector constructs one PerfControl::new(path) per controlled FIFO and hands clones to independently constructed samples adapters. Hold the shared mutex across both depth transition and command. On Linux open write-only with O_NONBLOCK; write enable\n at 0→1 and disable\n at 1→0 in a single write. Absent reader, full pipe, disconnect, short write or other failure marks the session control=unsupported and releases the lock without retry. Off Linux report unsupported. | Settled | M2.84; Callgrind switches collection state with its executing thread. |
+| 9 | How do the instructions and samples tools switch their observer? | With --collect-atstart=no, toggle Callgrind on the executing thread at its outermost enter and final leave. Keep depths by ThreadId across every adapter sharing the child’s InstructionControl; outside Valgrind requests do nothing. Off Linux report collect=unsupported. The collector creates a distinct FIFO and observer per child and passes only its path. The child constructs one PerfControl::new(path), clones it into its samples adapters and joins workers before finish. Hold the shared mutex across both depth transition and command. On Linux open write-only with O_NONBLOCK; write enable\n at 0→1 and disable\n at 1→0 in a single write. Absent reader, full pipe, disconnect, short write or other failure marks the session control=unsupported and releases the lock without retry. Off Linux report unsupported. | Settled | M2.84; Callgrind switches collection state with its executing thread. |
 | 10 | How does build 139's `--timings=chrome` survive? | Each instance owns a locked Chrome JSON writer for its TraceFile. Write named B/E events with pid, stable per-thread tid and monotonic microsecond timestamps on every enter/leave directly to that writer, including on reused workers. Escape names with serde_json. After workers join, finish closes the JSON array and flushes exactly once even with surviving clones. TraceReadings derives Clone and implements Debug manually without formatting the writer. | Settled | M2.85 preserves the Chrome events of cli/src/timings.rs:113-136. |
-| 11 | What does a METER row hold per tool? | Group by point, tool and emitting library from the static prefix; sdk maps to ryo. Only the shared language contract emits language.*. | Made | the reader's contract: checks/profiling.py:317-319, :364-373 (ledger L48) |
+| 11 | What does a METER row hold per tool? | Group by point, tool and emitting library from the static prefix; sdk maps to ryo. Only the shared language contract emits language.*. | Made | the reader's contract: checks/profiling.py:391-397 (KEYS and TWIN_TOOLS) (ledger L48) |
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| `tm check` against the three spec changes tm-entries.md 10d lists for this layout (`tools/` placement, `library-only` on a root of `pub mod outbound;`, `io-at-boundary` for `tools/samples/service.rs`, which opens perf's control FIFO) | the tm-steward | the specs are not released |
+| `tm check` against the three template scenarios tm-entries.md 10d specifies for this layout (`tools/` placement, `library-only` on a root of `pub mod outbound;`, `io-at-boundary` for `tools/samples/service.rs`, which opens perf's control FIFO) | integration I4 | require selected releases and positive and planted scenarios on the actual paths |
 | each tool's cost at a point, as the bench measures it | the build (Integrator I6 to I8) | no timed run yet |
 | crabgrind's build needs Valgrind's headers (`valgrind/valgrind.h`), or its client requests panic at run time (crabgrind 0.6.0 build.rs:405-420) | the build | the profiler package's build host must carry them; a default install never builds crabgrind |

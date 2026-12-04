@@ -1,7 +1,22 @@
 BEAD: ryo-fmx3.1.13.23.5.2
-WORKTREE: /workspaces/ryo-build/prep-tests
+WORKTREE: /workspaces/ryo-build/prep-branch
 SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
-Fix the 4 tests failing at build 139 on claude/ryo-tree (after bead .1): /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md section 3 step 2 names them.
-Also re-point the Tastemaker scaffold test (crates/tastemaker/cli/tests/replay/scaffold.rs) to copy build 139's crates/ryo via `git archive 2a207464c crates/ryo`, unpacked after `copy_locks` so build 139's lock wins (BUILD.md section 3 step 2).
-Done when the four pass by name and the scaffold test reads no live crates/ryo; no other change.
-PRs: one per crate, stacked (BUILD.md, "Pull requests: one per crate, stacked").
+Check out .1's tested claude/ryo-tree head in its released checkout. Repair the four exact failures, keeping their
+assertions.
+Build the scaffold scene in a clean temporary directory from inputs private to the Tastemaker CLI test. Write its
+minimal workspace, manifests, locks and mock language contract locally. Apply crate::pinned::pinned to its workspace
+files. Run the scaffold command there and check Tastemaker's own output: the generated crate compiles and has all
+required placements. P6 runs the scene without copying or archiving a Ryo checkout or discovering sibling locks.
+Plant an unrelated lock outside the scene and verify it never enters the generated workspace.
+From the prep root in Bash run P5:
+set -eu
+ruff=idiomatic-sh-ryo-python-ruff-benchmark
+cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-benchmark --lib \
+  inbound::use_cases::measure_corpus::use_case_test::succeeds -- --exact
+cargo test --manifest-path crates/ryo/Cargo.toml -p "$ruff" --test ruff engine_test::succeeds -- --exact
+cargo test --manifest-path crates/ryo/Cargo.toml -p "$ruff" --test ruff schemas_test::succeeds -- --exact
+cargo test --manifest-path crates/tastemaker/Cargo.toml -p idiomatic-sh-tastemaker --test replay \
+  scaffold::a_fresh_language_compiles_and_lacks_no_part -- --exact
+Require each named test ok, exactly one passed, zero failed or ignored, and exit 0. P6 requires the lock plant above.
+Commit and push on claude/ryo-tree to update draft PR 0 into claude/tm-one-path. Record the SHA for .26 and the
+builders. The gate-preparation owner empties ports/landing/known-test-failures.txt after these four receipts.

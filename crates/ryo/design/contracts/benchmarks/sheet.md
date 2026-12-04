@@ -2,15 +2,16 @@
 
 Every benchmark and measuring tool we wrote, on main and on the perf tip, with what it measures, the bar it serves,
 the internal names it reaches, its home in the agreed tree and how it keeps measuring the same thing through the
-rebuild. No line names a `ryo_table` type. There is no `api.txt`; part 5 lists what the benchmarks may name.
+rebuild. No line names a `ryo_table` type. `api.txt` defines tool and process contracts; section 5(e) lists product
+items consumed.
 The gate repair (decision 5) is a precondition of the build; all four failures (the three benchmark cases plus
 a_fresh_language_compiles_and_lacks_no_part) are fixed before the build, or the
 owner rules on one by name (decision 6); the lock that must hold `ns-per-element` and `growth-percent` is named (G11);
 the harness's `EnginePort` is placed here. Every benchmark builds against the listings after the renames of part 5
-(e); decision 1 carries a byte-equality probe. The benchmarks reach Ryo only through the SDK and the languages'
-`linked` (checklist section A); the nine concept-named files become `<name>/service.rs` (D2); the moved Ryo tests
-(validate oracle, the Tastemaker-rule replay) are written over the SDK only, with their runner, support and workspace;
-row 57 is held. Lint keeps the `CHECK_SESSION live` keys; the SDK re-exports `SourcePath`, `PrimaryFileRole`,
+(e); decision 1 carries a byte-equality probe. The benchmarks reach Ryo only through the SDK and language
+registrations. The nine concept-named
+files become `<name>/service.rs` (D2). Benchmark tests cover the tool’s outputs. Row 57 is held. Lint keeps the
+`CHECK_SESSION live` keys; the SDK re-exports `SourcePath`, `PrimaryFileRole`,
 `ObservationBindingName`, `ObservationColumn`; ryoql lists `BoundObservationInput`'s fields; lint restores the
 whole-path allocation test; rows 55-57 have tool rows.
 
@@ -28,8 +29,8 @@ Declare <original-worker>-heap with the same workload entry and the system alloc
 defines its platform allocator. Select and seal the actual executable before collection; build by target name, no
 allocator feature.
 F16: the harness drops `fixtures = ["ryo/fixtures"]` and
-the SDK dev-dependency's `features = ["fixtures"]` (the SDK has no such feature); it keeps its own `fixtures = []` for
-its self dev-dependency. F1: the lint images pass `report::check_session_line()` and write it where build 139 called
+all fixture feature dependencies. Its manifest declares no package features.
+F1: the lint images pass `report::check_session_line()` and write it where build 139 called
 `print_measurement`. No `metered` feature: each image is its own `[[bin]]` with its own `main` passing its adapter.
 
 ## 1. Owns
@@ -330,15 +331,16 @@ re-checked here):
 G9 and G10, quoted:
 
 ```text
-"--features", "idiomatic-sh-ryo-python/fixtures", "--bench", "vec-readers"],  @2a207464c:crates/tastemaker/benchmarks/check/build.py:100
+build.py:100 selects the vec-readers target. Use the provider’s local benchmark setup.
 name = "commands"  @2a207464c:crates/ryo/cli/Cargo.toml:75
 run = ["cargo", "test", "--locked", "--package", "idiomatic-sh-ryo-core", "--all-features", "--test", "allocation", "--", "--bmf"]  @2a207464c:crates/ryo/asymptote.toml:260
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(test) & binary(=boundary_contract)"]  @2a207464c:crates/ryo/asymptote.toml:101
 run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)"]  @2a207464c:crates/ryo/asymptote.toml:109
-use ryo_core::inbound::use_cases::lint::fixtures::{corpus, measures};  @f4ae3bd802:crates/ryo/crates/core/tests/allocation.rs:11
+allocation.rs:11 builds allocation inputs. The lint test target supplies its own corpus and measures.
 ```
 
- The last line: the test `memory-allocation` runs is lint's whole path, not a store's (G10).
+These are pinned source examples. Each destination target provides its own test support under D8.
+The last line: the test `memory-allocation` runs is lint's whole path, not a store's (G10).
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
@@ -350,7 +352,7 @@ The benchmarks offer nothing to Ryo; what is drafted is **what they may name in 
 pub fn ryo::linter::Linter::instrumented(languages, pool, store, kit, report) -> Linter
 /// Lints a batch of requests in order; one call per lint image, one over the distinct requests in the replay.
 pub fn ryo::linter::Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>
-the request/report types, Languages, WorkerPool and From<Workers>, Workers, InstrumentsOff, FixedNamesError;
+the request/report types, LanguageRegistrations, WorkerPool and From<Workers>, Workers, InstrumentsOff, FixedNamesError;
 cache::off() (a one-call process), cache::memory_with(kit.clone()) (a linter called again), cache::at_with(path, kit.clone()) (disk; open errors arrive per request);
 report::check_session_line() (the images), report::node_counters_event() (the harness)
 each language's linked(kit) / linked_with_settings(settings, kit) -> Result<LanguageConnection, FixedNamesError>
@@ -373,7 +375,7 @@ ryo_executor::request_input (decode)                          -> serde_json::fro
 ryo_executor::check_session::{replay, linked::Linked}         -> decision 1
 ryo_values::domain::table_words::constants::{EXECUTION_TARGET, RESOURCE_ROUTES_TARGET} -> the harness's own literals (decision 3)
 ryo_values::domain::runs::constants::SYNTAX_REJECTED          -> the harness's own literal (decision 3)
-Language::{parse_engine, walk_engine, project} under bench-hooks -> no benchmark caller left (the language sheet decides their fate under fixtures)
+Language::{parse_engine, walk_engine, project} under bench-hooks -> no benchmark caller left (each provider owns its private tests)
 ```
 
 Counts of internal (non-SDK) Ryo names a benchmark reaches: **main 3** (the `values` constants), **TIP 8** (the three
@@ -409,25 +411,23 @@ benchmark.
 |---|---|---|---|
 | `ryo::linter::{Linter::new -> Linter::instrumented, lint, Cache::{None, At} -> cache::{off, memory, at}, Workers, WorkerPool::from(Arc<ThreadPool>) -> From<Workers>, LintRequest, LintReport, LintError::Execution, Corpus::{Given, Disk(CorpusListing::Listed(..))}, Rule, RuleApplicability, RuleId::try_from, Glob::try_from, Slot, Cell::{File, Span, Text}, Finding, Skipped, SkipReason, Unread, Unreadable, CaseSource, ExecutablePermission, SourceText, SourceLanguage, ProjectSearchScope, HostRow, HostText, HostKind, HostColumnName, HostRelationName, ObservationBinding, ObservationBindingName, ObservationColumn, ObservationName}` | all | same paths | sdk (re-exports of lint, corpus, plan, language, relations, ryoql) |
 | `ryo::linter::RelativePath` (319 lines, 108 files) | all | `ryo::linter::FilePath` (same `(pub Box<str>)`), rename | sdk -> language |
-| `ryo::languages::Language` (4) | images | `ryo::linter::LanguageConnection`, rename  | sdk -> language |
+| `ryo::languages::Language` (4) | images | The callback populates LanguageRegistrations<K> and returns LanguageName. | sdk -> language |
 | `ryo::linter::HostRelation { name, columns, rows }`, `HostColumn` (2 + 7), `HostDeclaration` (3) | harness, images, Ruff test | `HostRelation { declaration: HostedRelation { name, columns: Vec<HostedColumn> }, rows }` | sdk -> lint, relations |
 | `ryo::linter::ObservationProducer::{Output, NoQuery}` (34) | harness, contracts, images | `ProducerSelection`, rename | sdk -> lint |
 | `ryo::linter::ObservationKind` (40), `ObservationColumnName` (16) | harness, images | `CellKind`, `ColumnName` | sdk -> table |
 | `ryo::query::{RyoQlQuery::{try_from, with_modules}, QueryModuleCatalog::try_new, QueryModuleSource::try_new, CatalogContent::Empty, validate}` | harness, images, Ruff | Construct RyoQlQuery::try_from(QueryView::from(text)), RyoQlQuery::with_modules(root_id_view,text_view,&catalog) and QueryModuleSource::try_new(name_view,text_view) through ryo::query. Use Corpus::Disk(CorpusListing::Listed(paths.into())) or Disk(Walked) through ryo::linter. | SDK query and linter modules |
-| `ryo::query::ValidateRequest { query, hosted, observations }` (2) | Ruff test | text, hosted, observations and explicit named schemas; pass Python declarations for empty-language SIM201 | sdk -> validate |
+| `ryo::query::ValidateRequest { query, hosted, observations }` (2) | Ruff test | text, hosted, observations and explicit named schemas; supply the benchmark pack’s declared schemas | sdk -> validate |
 | `ryo::query::{BoundObservationInput, ObservationBindingName, ObservationColumn, ObservationColumnName, ObservationKind, ObservationScope::CrossFile}` (1 file) | Ruff test | ryo::query::BoundObservationInput { name, columns, scope }; use StepScope::CrossFile, ColumnName and CellKind through SDK aliases | sdk |
 | `Languages.0`, `Language::name()`, `Language::primary_role(SourcePath) == PrimaryFileRole::Configuration` | harness | LanguageConnection::project().primary_role(path), ryo::linter::{SourcePath, PrimaryFileRole} | sdk |
-| `Languages: Clone + Default` | harness | not stated (no listing states derives) | needs language |
-| `ryo_python::{linked, linked_with_settings, settings::{PythonParserSettings::new, PythonTargetVersion::{Py310, Py315}}}` [the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`, the D2 paths], `ryo_rust::linked`, `ryo_typescript::linked`, the nine `linked()` | all | each takes the kit and answers `Result<LanguageConnection, FixedNamesError>` (languages/api.txt:41-67): every call site passes `ryo::linter::InstrumentsOff::new()` and answers the error as its own, through its text (ledger L53; moves rows of the images, the replay's lib.rs, the three linter benches' compositions and tests, the validate oracle, the replay support) | languages |
+| `Languages: Clone + Default` | harness | edges/sdk/api.txt lists Clone and Default on its LanguageRegistrations<K> registration bundle | SDK |
+| `ryo_python::{linked, linked_with_settings, settings::{PythonParserSettings::new, PythonTargetVersion::{Py310, Py315}}}` [the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`, the D2 paths], `ryo_rust::linked`, `ryo_typescript::linked`, the nine `linked()` | providers | Metadata readers use linked. Image and replay composition register into the shared bundle. Python uses register_with_settings for its configured target. | languages |
 | `ryo::languages::{ParseRequest, Symbols, SourcePath, FileId, ByteSlice, NoteRequest, FieldRequest, all}`, `parse_engine()` | go provider bench | `ryo_language` walk (`linked.walk`, `WalkRequest`), port | language, languages |
-| `ryo::languages::{NodeTable, FilledColumns, Wanted, FactAnswer, CellWord, Count, ...}`, `ryo_python::walk`, `fixtures::{grown, walking}` | python `fillers` (unregistered) | `FileTree`, `TableFill`, `Demand`, `fixtures::walk()`, port | language, languages, store (G11) |
+| `ryo::languages::{NodeTable, FilledColumns, Wanted, FactAnswer, CellWord, Count, ...}`, `ryo_python::walk`, `fixtures::{grown, walking}` | python `fillers` (unregistered) | `FileTree`, `TableFill`, `Demand`, local test setup, port | language, languages, store (G11) |
 | `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::InstrumentsOff::new` | scheduler |
 | `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::InstrumentsOff::new`), `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt; the corpus brief's strace line is the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK | corpus |
 | `ryo_cli::{edge::Edge, resources::edge_at, output::Format::Quiet, outcome::Outcome::Success, six command::run}` | cli `commands` bench | **not carried**: removed on main by the owner (cli spec 0.13.0) | cli (decision of record) |
 | `ryo_executor::{request_input, check_session::{replay, linked::Linked}}`, `Language::{parse_engine, walk_engine, project}` | linter benches, `tm` image | `serde_json`; decision 1 | none needed |
 | `ryo_values` three constants | harness | the harness's literals (decision 3) | none needed |
-| `ryo_core::inbound::use_cases::lint::types::{Rule, RuleParameter, ParameterValue}`, `ryo_values::domain::{files::types::Glob, plan_parts::types::{QueryText, ParameterName, LiteralText, WholeNumber, FlagState}, runs::types::{RuleId, RuleApplicability}, query_tokens::types::QueryBundle, hosted::types::*, row_texts::types::Cell}`, `ryo_cli::{linked_sdk, resources::edge_at}`, `ryo_language::...::RootPath` A1: the moved Ryo tests and the cli test support they used; not in the first count | the replay files moved from the cli (checks/leaks.py) | the SDK's `Rule`, `RuleId`, `ParameterName`, `ParameterValue`, `FlagState`, `Glob`, `RuleApplicability`, `HostRelation`/`HostedRelation`/`HostedColumn`, `Cell`, `RyoQlQuery`; the nine `linked()` for `linked_sdk`; `edge_at` (the store directory) not carried | sdk, languages |
-| `ryo::query::ValidateRequest { query, .. }`, `ryo_toml::linked` A1 | the validate oracle moved from the SDK (checks/leaks.py) | `ValidateRequest { text, .. }`; `ryo_toml::linked(kit.clone())?` | sdk -> validate; languages |
 
 Every benchmark builds against the drafted listings once the renames are made and the four "needs" rows are added by
 their sheets.
@@ -441,7 +441,7 @@ Homes in the agreed tree (the import directions of `checks/check-graph.py`; the 
 | `profile_tools` | `tools/profile_tools` | a library of the harness; no engine dependency (its own doc) |
 | `benchmark_contracts` | `tools/benchmark_contracts` | the harness's data; depends on the SDK only |
 | Ruff, Clippy, Oxlint benches, packs, cases | inside their language's crate folder, `.../languages/idiomatic-sh-ryo-{python,rust,typescript}/benchmarks/linters/{ruff,clippy,oxlint}` | benches stay with their product and language; one path change, made once (G6) |
-| lint images `vec`, `vec_ts`, `vec_rust` | `crates/ryo/benchmarks/lint_images` (own workspace, as today), beside `retention` | `executor` goes away; they measure Ryo through the SDK only (decision 2) |
+| lint images `vec`, `vec_ts`, `vec_rust` | `crates/ryo/benchmarks/lint_images` (own workspace), beside `retention` | `executor` goes away; they measure Ryo through the SDK only (decision 2) |
 | `image_sources` test | inside the lint images package | it tests the images, not an engine crate |
 | `tm` image (`tm-project-session`), Tastemaker check bench | `crates/tastemaker/benchmarks/{project,check}`, unchanged | Tastemaker's own; patch table re-pointed at the new crate folders |
 | retention matrix | `crates/ryo/benchmarks/retention`, unchanged | names no Rust type |
@@ -458,6 +458,133 @@ Homes in the agreed tree (the import directions of `checks/check-graph.py`; the 
 
 `tastemaker/specs/cli/0.13.0/CHANGELOG.md:5` at main: "The never-run `commands` bench is gone ... (owner, option 1)".
 
+Production lint, replay and validation build sdk::LanguageRegistrations::default() and pass the same mutable bundle to
+each provider’s register(kit.clone(), &mut languages) in caller order. Configured Python calls register_with_settings.
+The SDK records each checked connection and its typed worker at the same ordinal. Linter::instrumented consumes
+LanguageRegistrations<K> with the matching kit. Direct connection metadata reads can still call linked.
+Create one LanguageRegistrations<K> in run. Pass target, kit.clone() and &mut registrations to the callback.
+Use its returned LanguageName for SourceLanguage::Named and move the populated bundle into Linter::instrumented.
+Default registers the image’s provider. Python also registers Py310 for python-target=3.10. Each callback returns
+its canonical name (python, typescript or rust) after registration succeeds. Any other explicit target returns
+ProviderError::Unsupported with the original spelling before opening output.
+
+ReportTitle and ProviderSetting own opaque text with both String conversions and AsRef<str>. WorkerCommand returns
+its original borrowed argument through the inverse conversion. The heap formatter reads u64::from(&heap.allocations)
+and u128::from(&heap.bytes) from the same borrowed totals in both ordinary and companion image branches.
+
+The product query-run and zero-file registrations use command_test.rs FUNCTIONS over sample and empty roots.
+Run `ryo query run --root ROOT --text FUNCTIONS` from the command fixture; zero-file uses a fresh empty directory.
+Record the actual root-relative file paths and SHA-256 digests in input-files.json: the pinned sample has only
+lib.rs and the zero-file map is empty. Each capture saves its query bytes in query.ryoql.
+Capture the launched product PID in work/product.pid and keep
+perf script headers with comm and pid/tid. Attribute CLI samples to that PID, P12 to zero-file, P39 to the linked
+release ryo image and P40 to the actual compilation unit.
+
+All benchmark packages have zero Cargo features and export only production items. Unit tests own their mocks.
+The BDD, performance and collector targets keep their own setup. Each package tests the adapters it implements.
+Its tests construct local inputs and assert results, errors and side effects directly. tests.tsv records the behaviors.
+Ruff, Clippy and Oxlint each test their own preparation directory, operational errors, rule configuration,
+canonical identity texts, deterministic settings and pinned version. No test imports another package’s test code.
+The image probe passes a local provider, kit, findings finalizer and completion callback to the listed run function.
+The replay process test compares the benchmark’s receipt order, refusal records and output bytes.
+
+### Cross-package public items
+
+No product crate imports a benchmark library. The collector, lint images, linter packages, tests and performance
+targets are separate Rust callers. The inventory below includes names absent from the other listings and probes.
+Each row keeps the entry point, its argument and result types, their fields and variants, and their construction
+and reading operations. Contract bounds include the complete trait an implementation supplies.
+
+| Entry points and reachable types | Build 139 consumer |
+|---|---|
+| load, LoadReading, LoadAverage | crates/ryo/crates/benchmark/src/application/measurement/service.rs:130 |
+| collect, ExpectedExits::new, ExitCode, Collected, Profile, CommandLine, Observer | crates/ryo/crates/benchmark/src/application/profile_workload.rs:64 |
+| observe, Observation, LoadReadings, AnswerCapture, WorkspacePrefix | crates/ryo/crates/benchmark/src/application/profile_workload.rs:85 |
+| same_stdout, OutputAgreement | crates/ryo/crates/benchmark/src/application/profile_workload.rs:96 |
+| run_table, ObservationRow, ReportTitle | crates/ryo/crates/benchmark/src/application/profile_workload.rs:126 |
+| report, HeapTotals, AllocationCount, RequestedBytes | crates/ryo/crates/benchmark/src/application/profile_workload.rs:127 |
+| compare, ProfileRun | crates/ryo/crates/benchmark/src/application/profile_workload.rs:146 |
+| heap_totals | crates/ryo/crates/benchmark/src/application/profile_workload.rs:158 |
+| instruction_total, InstructionReading, Instructions | crates/ryo/crates/benchmark/src/application/profile_workload.rs:174 |
+| peak_rss, ResidentBytes | crates/ryo/crates/benchmark/src/application/profile_workload.rs:170 |
+| run, ProviderTarget, ProviderSetting, ProviderError, SortedFindings | crates/ryo/crates/executor/benches/lint_image/bin/vec.rs:19 |
+| SortedFindings::dedup | crates/ryo/crates/executor/benches/lint_image/main.rs:184 |
+| Measurement, PhaseObservation | crates/ryo/crates/benchmark/src/application/case_execution/types.rs:3 |
+| WorkerPhases | crates/ryo/crates/benchmark/src/application/measurement/phases.rs:2 |
+| Registration, registered | crates/ryo/crates/benchmark/src/main.rs:111 |
+| WorkerCommand, tracing, WorkerProtocol | crates/ryo/languages/python/benchmarks/linters/ruff/composition.rs:39 |
+
+| Harness trait | Required methods | Caller or reachable implementation bound |
+|---|---|---|
+| AccountDefaultsUseCase | account_defaults | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:14 |
+| AdmitMeasurementUseCase | admit_measurement | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:19 |
+| AuditUseCase | audit | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:22 |
+| CertifyUseCase | certify | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:24 |
+| CheckWorkerRequestUseCase | check_worker_request | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:18 |
+| CollectUseCase | collect | Caller, 2a207464c:crates/ryo/crates/benchmark/src/main.rs:26 |
+| CompareUseCase | compare | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/compare/acceptance.rs:7 |
+| MeasureUseCase | measure | BDD scenario setup, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/certify/fixtures.rs:307 |
+| MeasureCorpusUseCase | measure_corpus | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/measure.rs:27 |
+| OperateUseCase | operate | Caller, 2a207464c:crates/ryo/crates/benchmark/src/main.rs:31 |
+| PrepareCasesUseCase | prepare_cases | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/prepare_cases/acceptance.rs:4 |
+| RunRyoUseCase | run_ryo | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/run_ryo/acceptance.rs:7 |
+| SelectCasesUseCase | select_cases | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:28 |
+| StageSuiteUseCase | stage_suite | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/stage_suite/acceptance.rs:6 |
+| ValidateCaseReceiptsUseCase | validate_case_receipts | Caller, 2a207464c:crates/ryo/crates/benchmark/src/main.rs:36 |
+| VerifyCasesUseCase | verify_cases | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:30 |
+| VerifyInventoryUseCase | verify_inventory | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/verify_inventory/acceptance.rs:9 |
+| VerifyReferenceCasesUseCase | verify_reference_cases | Caller, 2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:24 |
+| VerifyRuleProfilesUseCase | verify_rule_profiles | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:25 |
+| CollectionPort | request, invocation, response, observation | Caller, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/collect/acceptance.rs:9 |
+| ContextPort | fingerprint, validate, seal_existing, materialize, receipt, verify_receipt, receipt_text | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:198 |
+| DiscoveryPort | files | Caller, 2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/adapter.rs:3 |
+| EnginePort | load | Caller, 2a207464c:crates/ryo/crates/benchmark/benches/performance/engine/bench.rs:11 |
+| EvidencePort | comparison, costs, verification, growth, read_verification, select, finish | Caller, 2a207464c:crates/ryo/crates/benchmark/benches/performance/evidence/bench.rs:9 |
+| ExecutablesPort | target, target_for, reference, seal_worker, seal_heap_worker, seal_current, check_sealed, run_sealed | Caller, 2a207464c:crates/ryo/crates/benchmark/src/main.rs:112 |
+| ExecutionPort | exit_observation, profile, compile, run | Caller, 2a207464c:crates/ryo/crates/benchmark/benches/performance/execution/bench.rs:13 |
+| HostPort | facts, processors | Implementation/bound, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/certify/service.rs:90 |
+| InventoryPort | load, begin, publish, prepare, capture, result, decode_invocation, raw_artifacts, context_files, audit_report, store, stage_profile, case_inventory, instance | Caller, 2a207464c:crates/ryo/crates/benchmark/src/main.rs:42 |
+| LinterPort | rule_configuration, prepare, decode, settings_text, rule_context_text, version_line | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/adapter.rs:3 |
+| ProcessMeterPort | cpu, reset_peak, peak | Implementation/bound, 2a207464c:crates/ryo/crates/benchmark/src/application/growth/service.rs:137 |
+| ReceiptsPort | case_receipts, record_case, case_observations | Implementation/bound, 2a207464c:crates/ryo/crates/benchmark/src/inbound/use_cases/certify/service.rs:91 |
+| SchedulerPort | run_all | Implementation/bound, 2a207464c:crates/ryo/crates/benchmark/src/application/inventory_verification/service.rs:157 |
+| ScopedDirectory | path | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/locations.rs:4 |
+| SuitePort | validate_file_metadata, case_source_digest, read_discrepancy_artifacts, profile, settings_directory, projects, verify_tool, fingerprint, case_claims, verify_discrepancy_artifacts, digest, stage_projects, scoped_directory, retained_directory, copy_file, ensure_directory, write_text, accepted_differences, growth_table, source_text, create_text, total_size, directory_size, stage, rule_ids, rule_query, rule_cases, verify_query_modules, materialize_case, materialize_inventory | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition.rs:32 |
+| WorkerPort | receive, respond, read, encoded | Caller, 2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/composition/commands.rs:36 |
+| WorkspacePort | prepare, tracked_files, apply_patch, reset | Implementation/bound, 2a207464c:crates/ryo/crates/benchmark/src/outbound/workspace/adapters/git/adapter.rs:102 |
+| ProfileUseCase | profile | Caller, f4ae3bd802:crates/ryo/languages/python/benchmarks/linters/ruff/composition/profile.rs:15 |
+| ProfileToolsPort | threads, prepare, dumps, write, heap_total, heap_report, cpu_invocation, cpu_report, receipt | Implementation/bound, f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/use_case.rs:28 |
+
+A whole-word scan of other api.txt and fit.rs files and checks/dataflow_paths.py found no occurrence of these names.
+
+LoadReadings, LoadReading, LoadAverage, Deadline, AnswerCapture, WorkspacePrefix, OutputAgreement, ProviderTarget,
+ProviderSetting, ProviderError, SortedFindings, observe_before, AllocationCount, RequestedBytes, ResidentBytes,
+ExpectedExits, same_stdout, ProfileRun, ReportTitle, ObservationRow, run_table, HeapTotals, InstructionReading,
+heap_totals, instruction_total, peak_rss, PhaseObservation, Measurement, WorkerPhases, WorkerCommand,
+WorkerProtocol, AccountDefaultsUseCase, account_defaults, AdmitMeasurementUseCase, admit_measurement, AuditUseCase,
+CertifyUseCase, certify, CheckWorkerRequestUseCase, check_worker_request, CollectUseCase, MeasureUseCase,
+MeasureCorpusUseCase, measure_corpus, OperateUseCase, PrepareCasesUseCase, prepare_cases, RunRyoUseCase, run_ryo,
+SelectCasesUseCase, select_cases, StageSuiteUseCase, stage_suite, ValidateCaseReceiptsUseCase,
+validate_case_receipts, VerifyCasesUseCase, verify_cases, VerifyInventoryUseCase, verify_inventory,
+VerifyReferenceCasesUseCase, verify_reference_cases, VerifyRuleProfilesUseCase, verify_rule_profiles,
+CollectionPort, ContextPort, seal_existing, materialize, verify_receipt, receipt_text, DiscoveryPort, EvidencePort,
+verification, read_verification, ExecutablesPort, target_for, seal_worker, seal_heap_worker, seal_current,
+check_sealed, run_sealed, ExecutionPort, exit_observation, HostPort, processors, InventoryPort, decode_invocation,
+raw_artifacts, context_files, audit_report, stage_profile, case_inventory, LinterPort, rule_configuration,
+settings_text, rule_context_text, version_line, ProcessMeterPort, reset_peak, ReceiptsPort, case_receipts,
+record_case, case_observations, ScopedDirectory, SuitePort, validate_file_metadata, case_source_digest,
+read_discrepancy_artifacts, settings_directory, projects, verify_tool, case_claims, verify_discrepancy_artifacts,
+stage_projects, scoped_directory, retained_directory, copy_file, ensure_directory, write_text, accepted_differences,
+growth_table, source_text, create_text, total_size, directory_size, rule_ids, rule_query, rule_cases,
+verify_query_modules, materialize_case, materialize_inventory, WorkerPort, respond, WorkspacePort, tracked_files,
+apply_patch, ProfileUseCase, ProfileToolsPort, dumps, heap_total, heap_report, cpu_invocation, cpu_report.
+
+The same scan finds these members only on the benchmark side. Each belongs to a retained call’s input or output.
+
+AnswerCapture::Stdout, ProviderError::Link, CommandLine::workspace_prefix, CommandLine::launcher,
+Observer::CacheSim, Observer::Counters, Observer::OffCpu, Observation::stderr, InstructionReading::TimedOut,
+Registration::Unregistered.
+
 ### 5L. Leaks (checks/leaks.py)
 
 Owner: "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates"; "we
@@ -465,25 +592,12 @@ dont want an engine built around rules we're benchmarking on". `checks/leaks.py`
 listing, pages and every line its moves.tsv carries, read as the builder writes it (a row's `L<n> «old» -> «new»` and
 `L<n> drop`).
 
-- This crate receives the Ryo tests that read benchmark packs or Tastemaker rules: the SDK's validate oracle
-  (`tools/benchmark/tests/validate_contract.rs`) and the command line's four replay files that run Tastemaker's rules
-  (`tools/benchmark/tests/replay/`), each through the SDK's front door (moves.tsv and tests.tsv, the LEAK rows).
-- A1, I2, I3, I4: what the LEAK rows left out, from the code at 2a207464c The four replay files named `ryo_core`,
-  `ryo_values` and the cli's test support (`crate::base`, `crate::tools`, `crate::beside`), which calls
-  `ryo_cli::linked_sdk` and `ryo_cli::resources::edge_at`; none of it exists in tools/benchmark, so as drafted they
-  could not build. And `rule_fixtures.rs` has one caller, the cli's `scenarios.rs` (18 tests, `rule_fixtures::check`),
-  which the cli kept, so the cli could not build either. Now, by row: `rules.rs`, `rule_fixtures.rs` and `scenarios.rs`
-  move whole, with the one replay rule they read (`tests/fixtures/replay-rules/error-variant-never-constructed/`); from
-  `governing.rs` (lines 1-34) and `manifests.rs` (1-5, 12-32, 56-107) only the three tests that read
-  `workspace-completeness` move, and the three inline-query tests stay the command line's own (they test the engine, not
-  a rule: Needs edges/cli); the support is `tests/fixtures/replay/base.rs`, the cli's base.rs lines over the SDK's own
-  types with the nine languages' `linked()`; the runner is `tests/replay/main.rs`. The validate oracle reads the packs
-  at their new home (`crates/ryo/crates/languages/idiomatic-sh-ryo-<lang>/benchmarks/`) from a root two levels up. Every
-  name these files reach is in part 5 (e)'s last two rows.
+The production replay links the providers through the SDK. Its benchmark process test checks ordered receipts,
+refusal records and output bytes. Compile probes exercise the benchmark APIs with local collaborators.
 
 ### 5t. Files (D2)
 
-There is no api.txt, so this list shows the layout, not a surface. Every file of a moves.tsv `path-only` row keeps its
+The tree places the package interfaces listed in api.txt. Every file of a moves.tsv `path-only` row keeps its
 tip path under its new root (`crates/ryo/crates/benchmark/` -> `tools/benchmark/`, `.../benchmark/profile_tools/` ->
 `tools/profile_tools/`, `crates/ryo/crates/benchmark_contracts/` -> `tools/benchmark_contracts/`,
 `crates/ryo/crates/executor/benches/lint_image/` -> `crates/ryo/benchmarks/lint_images/`,
@@ -537,7 +651,7 @@ tools/
     │   │       └── phases/             # five samples bounding four worker intervals
     │   │           └── service.rs      # the tip's phases.rs
     │   ├── inbound/use_cases/          # main's ProfileUseCase, restored (decision 4)
-    │   │   ├── profile.rs              # the module file
+    │   │   ├── profile.rs              # mod lines only
     │   │   └── profile/                # the use case
     │   │       ├── {interface,types,constants,service,use_case}.rs  # main's files, as they were
     │   │       ├── use_case_test.rs    # main's test
@@ -545,13 +659,588 @@ tools/
     │   │       ├── fixtures.rs         # main's fixtures
     │   │       └── acceptance.rs       # main's acceptance runner, with acceptance.feature beside it
     │   └── outbound/                   # main's ProfileToolsPort, restored (decision 4)
-    │       ├── profile_tools.rs        # the module file
+    │       ├── profile_tools.rs        # mod lines only
     │       └── profile_tools/          # the port
     │           ├── {interface,types,factory}.rs  # main's files, as they were
-    │           ├── fixtures/{contract,fake}.rs   # the port's contract and fake, with their tests
+    │           ├── fixtures/fake.rs              # private unit-test double
     │           └── adapters/linux/{adapter,constants,schemas}.rs  # main's linux adapter (jeprof, perf), with its tests
-    └── tests/                          # the moved Ryo tests (out of D2's scope): the validate oracle, the replay tests that read Tastemaker rules, their support and rule data
+    └── tests/                          # collector and harness integration tests
 ```
+
+```text
+tools/benchmark/src/
+├── application.rs  # mod lines only
+├── domain.rs  # mod lines only
+├── inbound.rs  # mod lines only
+└── outbound.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/
+├── case_execution.rs  # mod lines only
+├── case_observation.rs  # mod lines only
+├── case_preparation.rs  # mod lines only
+├── case_selection.rs  # mod lines only
+├── certification_probe.rs  # mod lines only
+├── certified_measurement.rs  # mod lines only
+├── discrepancy_attachment.rs  # mod lines only
+├── discrepancy_validation.rs  # mod lines only
+├── growth.rs  # mod lines only
+├── input_metadata.rs  # mod lines only
+├── inventory_verification.rs  # mod lines only
+├── measurement.rs  # mod lines only
+├── process_discrepancy.rs  # mod lines only
+├── project_request.rs  # mod lines only
+├── receipt_validation.rs  # mod lines only
+├── registered_certification.rs  # mod lines only
+├── registration.rs  # mod lines only
+├── suite_auditing.rs  # mod lines only
+├── suite_staging.rs  # mod lines only
+├── worker_identity.rs  # mod lines only
+└── worker_request.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/inventory_verification/
+├── authority.rs  # mod lines only
+└── rule.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/registration/
+├── closure.rs  # mod lines only
+└── evidence.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/domain/
+├── candidate_rules.rs  # mod lines only
+├── canonical_text.rs  # mod lines only
+├── command_line.rs  # mod lines only
+├── corpus_discrepancy.rs  # mod lines only
+├── diagnostics.rs  # mod lines only
+├── discrepancy.rs  # mod lines only
+├── growth.rs  # mod lines only
+├── host_applicability.rs  # mod lines only
+├── input_metadata.rs  # mod lines only
+├── inventory_comparison.rs  # mod lines only
+├── inventory_receipts.rs  # mod lines only
+├── invocation_identity.rs  # mod lines only
+├── measurements.rs  # mod lines only
+├── observations.rs  # mod lines only
+├── operations.rs  # mod lines only
+├── process_failure.rs  # mod lines only
+├── process_output.rs  # mod lines only
+├── process_receipts.rs  # mod lines only
+├── project_inputs.rs  # mod lines only
+├── registered_inputs.rs  # mod lines only
+├── rule_context.rs  # mod lines only
+├── source_validity.rs  # mod lines only
+└── suite.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/domain/command_line/types/
+├── measure_command.rs  # mod lines only
+├── worker_command.rs  # mod lines only
+└── worker_input.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/domain/measurements/types/
+├── certification_summary.rs  # mod lines only
+├── corpus_shape.rs  # mod lines only
+├── measurement_environment.rs  # mod lines only
+├── pair.rs  # mod lines only
+└── rule_tally.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/domain/suite/types/
+├── audit.rs  # mod lines only
+├── certificate.rs  # mod lines only
+└── inventory.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/
+└── use_cases.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/
+├── account_defaults.rs  # mod lines only
+├── admit_measurement.rs  # mod lines only
+├── audit.rs  # mod lines only
+├── certify.rs  # mod lines only
+├── check_worker_request.rs  # mod lines only
+├── collect.rs  # mod lines only
+├── compare.rs  # mod lines only
+├── measure.rs  # mod lines only
+├── measure_corpus.rs  # mod lines only
+├── operate.rs  # mod lines only
+├── prepare_cases.rs  # mod lines only
+├── run_ryo.rs  # mod lines only
+├── select_cases.rs  # mod lines only
+├── stage_suite.rs  # mod lines only
+├── validate_case_receipts.rs  # mod lines only
+├── verify_cases.rs  # mod lines only
+├── verify_inventory.rs  # mod lines only
+├── verify_reference_cases.rs  # mod lines only
+└── verify_rule_profiles.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/
+├── collection.rs  # mod lines only
+├── context.rs  # mod lines only
+├── discovery.rs  # mod lines only
+├── engine.rs  # mod lines only
+├── evidence.rs  # mod lines only
+├── executables.rs  # mod lines only
+├── execution.rs  # mod lines only
+├── host.rs  # mod lines only
+├── inventory.rs  # mod lines only
+├── linter.rs  # mod lines only
+├── process_meter.rs  # mod lines only
+├── receipts.rs  # mod lines only
+├── scheduler.rs  # mod lines only
+├── suite.rs  # mod lines only
+├── worker.rs  # mod lines only
+└── workspace.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/collection/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/collection/adapters/
+└── json.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/context/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/context/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/discovery/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/discovery/adapters/
+└── listing.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/engine/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/engine/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/engine/types/
+├── configured_engine_session.rs  # mod lines only
+└── loaded_engine_session.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/evidence/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/evidence/adapters/
+└── bmf.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/executables/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/executables/adapters/
+└── cargo.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/execution/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/execution/adapters/
+├── direct.rs  # mod lines only
+├── in_process.rs  # mod lines only
+├── process.rs  # mod lines only
+└── timed.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/execution/types/
+└── process_exit.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/host/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/host/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/inventory/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/inventory/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/inventory/adapters/local/
+├── authored.rs  # mod lines only
+├── canonical.rs  # mod lines only
+├── case.rs  # mod lines only
+├── case_identity.rs  # mod lines only
+├── case_wire.rs  # mod lines only
+├── context_identity.rs  # mod lines only
+├── difference.rs  # mod lines only
+├── discrepancy.rs  # mod lines only
+├── evidence.rs  # mod lines only
+├── findings.rs  # mod lines only
+├── instance.rs  # mod lines only
+├── invocation.rs  # mod lines only
+├── output.rs  # mod lines only
+├── profile.rs  # mod lines only
+├── project_inputs.rs  # mod lines only
+└── registration.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/linter/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/linter/adapters/
+└── ryo.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/linter/adapters/ryo/
+├── identity.rs  # mod lines only
+├── report.rs  # mod lines only
+└── request.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/process_meter/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/process_meter/adapters/
+└── linux.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/profile_tools/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/profile_tools/adapters/
+└── linux.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/receipts/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/receipts/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/receipts/adapters/local/
+├── invocation.rs  # mod lines only
+├── observation.rs  # mod lines only
+├── process_row.rs  # mod lines only
+└── rows.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/scheduler/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/scheduler/adapters/
+└── threads.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/suite/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/suite/adapters/
+└── local.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/suite/adapters/local/
+├── accepted.rs  # mod lines only
+├── corpus.rs  # mod lines only
+├── declarations.rs  # mod lines only
+├── evidence.rs  # mod lines only
+├── file_metadata.rs  # mod lines only
+├── growth.rs  # mod lines only
+├── process.rs  # mod lines only
+├── reference.rs  # mod lines only
+├── rule_cases.rs  # mod lines only
+└── tool.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/worker/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/worker/adapters/
+└── json.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/worker/adapters/json/
+├── report.rs  # mod lines only
+├── request.rs  # mod lines only
+└── rules.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/workspace/
+└── adapters.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/outbound/workspace/adapters/
+└── git.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/
+└── domain.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/
+├── artifacts.rs  # mod lines only
+├── context.rs  # mod lines only
+├── costs.rs  # mod lines only
+├── documents.rs  # mod lines only
+├── growth.rs  # mod lines only
+├── hosts.rs  # mod lines only
+├── measurements.rs  # mod lines only
+├── process.rs  # mod lines only
+├── receipts.rs  # mod lines only
+├── reports.rs  # mod lines only
+├── requests.rs  # mod lines only
+└── workloads.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/artifacts/types/
+├── digest.rs  # mod lines only
+└── relative_artifact_path.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/context/types/
+├── project_context_mode.rs  # mod lines only
+└── rule_observation_declarations.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/documents/types/
+├── case_document.rs  # mod lines only
+├── finding.rs  # mod lines only
+├── invocation_document.rs  # mod lines only
+├── observation_document.rs  # mod lines only
+├── reference_discrepancy.rs  # mod lines only
+└── text.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/requests/types/
+└── case_shard.rs  # mod lines only
+```
+
+```text
+tools/benchmark_contracts/src/domain/workloads/types/
+├── benchmark_case_name.rs  # mod lines only
+├── capability_name.rs  # mod lines only
+├── case_count.rs  # mod lines only
+├── discrepancy_evidence.rs  # mod lines only
+├── project_name.rs  # mod lines only
+├── project_revision.rs  # mod lines only
+├── reference_case_count.rs  # mod lines only
+├── repository_url.rs  # mod lines only
+├── rule_count.rs  # mod lines only
+├── suite_language.rs  # mod lines only
+├── tool_digest.rs  # mod lines only
+├── tool_name.rs  # mod lines only
+├── tool_version.rs  # mod lines only
+└── version_line.rs  # mod lines only
+```
+
+```text
+tools/profile_tools/src/
+└── attribute.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/certified_measurement/service_test/
+└── admission.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/growth/service_test/
+└── applicability.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/inventory_verification/service_test/
+└── shards.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/application/worker_request/service_test/
+└── sdk.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/certify/use_case_test/
+├── registered.rs  # mod lines only
+└── substituted.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/measure_corpus/use_case_test/
+└── edited.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/run_ryo/use_case_test/
+└── compile.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/verify_cases/use_case_test/
+├── discrepancy.rs  # mod lines only
+├── metadata.rs  # mod lines only
+├── process_capture.rs  # mod lines only
+├── process_identity.rs  # mod lines only
+├── process_orchestration.rs  # mod lines only
+├── shard.rs  # mod lines only
+└── timing.rs  # mod lines only
+```
+
+```text
+tools/benchmark/src/inbound/use_cases/verify_reference_cases/use_case_test/
+├── native.rs  # mod lines only
+└── reference.rs  # mod lines only
+```
+
+The collector binary declares its two writers. The inventory adapter declares fields and diagnostics beside local
+constants. Import each constant from its owner. Each file retains its declaration documentation and is under 400 lines.
+
+```text
+tools/benchmark/src/
+├── main.rs                            # dispatches both validated commands
+├── profile_by_crate.rs                # pub(crate) mod service;
+├── profile_by_crate/service.rs        # writes raw run evidence
+├── build_profile.rs                   # pub(crate) mod service;
+└── build_profile/service.rs           # writes linked image and compile unit evidence
+```
+
+```text
+tools/benchmark/src/outbound/inventory/adapters/local/
+├── constants.rs                       # artifact spellings and scalar limits
+├── fields.rs                          # pub(super) mod constants;
+├── fields/constants.rs                # document fields and field inventories
+├── diagnostics.rs                     # pub(super) mod constants;
+└── diagnostics/constants.rs           # refusal text
+```
+
+local declarations: SUMMARY_JSON, RESULT_JSON, DIGEST_HEX_LENGTH, NEWLINE, CURRENT_DIRECTORY, REVISION_HEX_LENGTH.
+
+diagnostics declarations: INVENTORY_OUTPUT_ALREADY_CONTAINS_A_SUMMARY,
+INVENTORY_RULE_OUTPUT_ALREADY_CONTAINS_RECEI, REGISTERED_CONTEXT_MUST_BE_CANONICAL_AND,
+REGISTERED_CONTEXT_CONTAINS_NON_REGULAR_ENTR, RECEIPT_FILENAME_IS_NOT_UTF8, UNSAFE_RAW_PROCESS_ARTIFACT_PATH,
+NONUTF8_ATTEMPT, NONUTF8_CASE_KEY, RAW_ARTIFACT_IS_OUTSIDE_ITS_RECEIPT, RAW_ARTIFACT_ESCAPES_ITS_RECEIPT_BOUNDARY,
+RAW_PROCESS_ARTIFACT_IS_STALE_OR, RAW_ARTIFACT_HAS_NO_CASE_DIRECTORY, EXTRA_RAW_ARTIFACTS_IN_REFERENCED_CASE,
+INVOCATION_LACKS_PROCESS_IDENTITY, CASE_FILES, CASE_IDENTITIES, CASE_NAME, COMPLETE_NEEDS_ROOTS, CONTEXT_MODE,
+CONTEXT_ROLES_OVERLAP, CONTRACT_EVIDENCE_PAIR, DISCREPANCY_DIGESTS, DISCREPANCY_FULL, DISCREPANCY_IDENTITY,
+DISCREPANCY_OUTSIDE, DISCREPANCY_RANGE, DISCREPANCY_ROWS, DISCREPANCY_SCHEMA, EVIDENCE_CONTRACT,
+EVIDENCE_INCOMPLETE, EVIDENCE_KIND, EVIDENCE_REQUIRED, EXPECTED_ROW, FILE_METADATA_FLAGS,
+FILE_OBSERVATION_REQUIREMENT, GIVEN_ENTRY, GIVEN_INVENTORY_SHAPE, IDENTICAL_EXPECTATIONS, ISOLATED_CONTEXT,
+LISTED_CONTEXT, NO_APPLICABILITY, PROCESS_CONTRACT, PROCESS_FINDINGS, PROCESS_VARIANT, RULE_CONTEXT_DECLARATION,
+RULE_CONTEXT_OVERRIDE, SEARCH_ROOTS, SELECTED_FILES, SOURCE_LANGUAGE_NAME, STALE_EVIDENCE, STALE_EXPECTATIONS,
+STALE_METADATA, STALE_SOURCE, STALE_TOOL_PROFILE, TWO_AUTHORITIES, UNREVIEWED_SETTINGS, UNSAFE_CONTEXT,
+UNSAFE_EVIDENCE, UNSUPPORTED_DOCUMENT_VALUE.
+
+fields declarations: APPLICABILITY_KEY, APPROVED, AUXILIARY_FILES, BASIS, CASES, CASES_FILE_KEY, CASES_SHA256,
+CASE_COUNT, COMPARISON, COMPLETENESS, CONTRACT_COMPLETE_REPORT, COMPLETE_SCOPE, CONFIGURATION, CONTEXT,
+CONTRACT_FIELDS, DEFAULTS_KEY, DEFERRED_KEY, DIAGNOSTICS_CONTRACT, DIAGNOSTICS_KEY, DIAGNOSTICS_OFF,
+EFFECTIVE_SETTINGS, END, ENTRIES, ENTRY_STATES, STATE_FILE, STATE_DIRECTORY, STATE_OTHER, STATE_MISSING,
+STATE_UNKNOWN, EVIDENCE, EVIDENCE_SOURCE_ROOT, EXPECTED_KEY, FILE, FILES, FILES_KEY, FILE_METADATA,
+FILE_METADATA_SHA256_KEY, FILE_OBSERVATION, FULL, GIVEN_PROJECT_INVENTORY, IDENTITY, IDENTITY_FIELDS,
+INDEPENDENT_RUN, INTENDED_EXPECTED, INTENDED_OUTPUT, ISOLATED, KIND, LANGUAGE_DEFECT, LANGUAGE_FIELDS,
+LANGUAGE_SPEC, LANGUAGE_VERSION, LISTED_DISK, LOGICAL_ROOT, LOGICAL_ROOT_KEY, MANIFEST_HASH, MISSING,
+MISSING_PATHS, MODE, MODULE_SHA256, NAME_KEY, OBSERVED_EXECUTABLE, OUTPUT, PARSER_CONFIGURATION,
+PARSER_CONFIGURATION_KEY, PARTIAL, PATH, PENDING_KEY, POSIX_EXECUTABLE, PRESENT_PATHS, PRIOR_DIGESTS, PRIOR_FIELDS,
+PRIOR_WORKER, PROCESS, PROCESS_FAILURE_KIND, PRODUCERS, PROFILE_SHA256, PROFILE_SHA256_KEY, PROJECT_CONTEXT_MODE,
+PROJECT_SEARCH_ROOTS, PUBLIC_CONTRACT, QUERY_FILE, QUERY_MODULES, QUERY_SHA256, RATIONALE, REASON,
+REFERENCE_DISCREPANCY, REFERENCE_EXPECTED, REFERENCE_OUTPUT, REQUESTED_FILES, REVIEWED_KEYS, RULE, RULES_DIRECTORY,
+RULE_CONTEXT, RULE_OBSERVATIONS_FIELD, RULE_OBSERVATION_SELECTION, SELECTED, SELECTED_RULES, SETTINGS_SOURCE,
+SETTINGS_SOURCE_SHA256, SHA256_KEY, SKIPPED_KEY, SOURCE_LANGUAGE, SOURCE_PATH, SOURCE_REVISION, SOURCE_SHA256,
+START, STATE, SUPPORTING_KEY, TABLES, TARGET_CONFIGURATION, TOOL, TOOL_CONTRACT, TOOL_CONTRACT_DIFFERENCE, VERSION,
+VERSION_RATIONALE, WITNESS_CASE.
+
+The wrapper takes subcommand, retained root if used, manifest, output, workers and independently optional index
+paths. Clear both TM_CORPUS_INVENTORIES and TM_CORPUS_PROJECTS; export only supplied paths for the 139 child with
+historical argv. Candidate receives --inventories PATH and/or --projects PATH only when supplied, neither
+environment variable. Verify actual argv and child environment against each layout, compare logical inputs, digests,
+workers, receipts and ordered REFUSAL lines at one and ten workers. Plant one changed authority.
+Select namespace under the supplied root using framed index presence and content digests plus inherited inventory
+content. Hash once per distinct input, distinguish omitted and present-empty, preserve per-request differences and
+existing namespaces. Change index bytes with identical resolved paths and verify a miss under the same root.
+In inline_skipped join by file and start_line and retain byte order. Restrict that binding’s skip-line regex to
+comments whose (file,start_line) occurs in import_positions. Keep skip_positions for other consumers, scan all
+comments for skip_file and off/on, preserve multiline, final-line and suppression semantics.
 
 ## 6. Proof it brings
 
@@ -561,12 +1250,9 @@ benchmark test names an engine type once part 5 (d) is done, but the harness's t
 linter benches' tests and the images are edited for the SDK's renames of part 5 (e) (`FilePath` 319 lines in 108 files,
 `ProducerSelection` 34, `CellKind` 40, `ColumnName` 16, `HostedRelation`/`HostedColumn` 12, `LanguageConnection` 4,
 `ValidateRequest.text` 2): mechanical, the assertions unchanged; the Ruff bench's `authored_queries_test` names the
-observation input's fields, which ryoql's listing now writes out (`BoundObservationInput`; part 5 (e)). Received from
-Ryo (section 5L): the validate oracle's two tests (restated: the pack paths at the languages' new home,
-`ValidateRequest.text`); the 18 Tastemaker-rule scenarios (carried); the four replay tests that read a Tastemaker rule
-(`a_rule_whose_include_matches_no_file_..`, the two `workspace-completeness` tests, `no_language_names_..`: restated
-over the SDK's types, assertions unchanged). The three replay tests with an inline query stay the command line's (Needs
-edges/cli). New: the image's `exit_process` ending (row 57). The three benchmark failures (the harness's `measure_corpus`
+observation input's fields, which ryoql's listing now writes out (`BoundObservationInput`; part 5 (e)). The replay
+image is checked against captured receipts. New: the image's `exit_process` ending (row 57). The three benchmark
+failures (the harness's `measure_corpus`
 and the two Ruff `succeeds` below) are **not** carried as known (the owner's rule: no record-as-known; fix the code):
 each is fixed before the build, or the owner rules on it (decision 6):
 
@@ -669,19 +1355,19 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
   `print_measurement` keys `calls requests failed_calls prep admission read_parse first second project assembly`.
 - A3: `ryo::linter::{SourcePath, PrimaryFileRole}` , `ryo::query::{ObservationBindingName, ObservationColumn}`
   (ryoql's one definition), `BoundObservationInput { name, columns, scope }` listed. A6: lint restores core's
-  `tests/allocation.rs` as its own. Derives: `Languages: Clone` and `LanguageConnection: Clone` are listed.
+  `tests/allocation.rs` as its own. Derives: `LanguageRegistrations: Clone` and `LanguageConnection: Clone` are listed.
 - Rows 55-57 have tool rows (counters, Python CPU, Callgrind).
 - Open, A2: the tm replay receipts hash the executor's answer-row format; under the draft answers leave a job as lint's
   findings and hand-overs as the store's `PackedTable`, so a receipt hashed over the old row format changes once. Made
-  (benchmarks decision 2): the byte form is rebuilt from the SDK's findings; where it cannot match, the receipts are
-  re-taken once, as one recorded change.
+  (benchmarks decision 2): the byte form is rebuilt from the SDK's findings; where it differs, preserve both
+  receipts and stop for the owner.
 
 ## 9. Checks
 
 IMPORTS: sdk, python, typescript, rust, go, html, css, markdown, json, toml, measure, profile
 
 The lint image takes the measure bound; the diagnostic binaries select profile. Replay uses the SDK and nine
-languages. The harness's moved tests include all nine as dev-dependencies. Per-package allowlists are in section 10.
+languages. Per-package allowlists are in section 10.
 
 CROSSED: per request
 
@@ -731,14 +1417,15 @@ CROSSED: per request
    receipts, and the receipts are never re-pinned silently. Start-up: build 139's figure is the executor replay's
    start-up (it builds `Catalog::from_readers` before reading the manifest, replay.rs:146), the new one is the SDK's;
    the cell measures the same process (zero requests) through the path the product uses. `--tm-batch-retained` (read
-   only by `store_matrix.py`, no gate) moves to `cache::at(root)`, and its meaning changes with the cache (cache
+   only by `store_matrix.py`, no gate) selects `cache::at_with(namespace, kit.clone())`, and its meaning changes
+   with the cache (cache
    sheet 8).
    Accepted (owner: accept all picks for now): the Tastemaker image replays each capture as SDK `lint` calls, keeping
    the `--tm-batch` flags and output; both paths run on build 139 first with byte-equal receipts; the byte form is
-   rebuilt from the SDK's findings, else the receipts are re-taken once as one recorded change.
+   rebuilt from the SDK's findings, otherwise stop and send both receipts to the owner before any rebaseline.
 2. **Where the lint images go.** Example: `images.sh:25` builds `crates/ryo/crates/executor/benches/lint_image`. Why:
    the folder's crate is deleted, and the images name only the SDK and three languages. My pick:
-   `crates/ryo/benchmarks/lint_images`, its own workspace as today, beside `retention`; `images.sh` reads the path from
+   `crates/ryo/benchmarks/lint_images`, its own workspace, beside `retention`; `images.sh` reads the path from
    one variable (G6). Alternative: `tools/`; rejected because the images measure Ryo only. Accepted (owner: accept all
    picks for now): the three lint images go to `crates/ryo/benchmarks/lint_images`, its own workspace beside
    `retention`.
@@ -770,6 +1457,9 @@ CROSSED: per request
    crate map, plant-8), G12 (`/workspaces/ryo-reference-images/2a207464c/`), G13 (gate-window.py and gate-compare.py,
    plant-9) and G16 (build 139 re-measured against itself, nf139). What remains, from the code of the gate scripts,
    because on the new tree `tm` has no `check` (moves row of tm_main.rs) and the packs and the replay package move:
+   - price the real Root tm check --format sarif separately on the candidate SDK at its original worker count;
+     require equal SARIF, at most 35,393,101,848 Ir and the warm/edit/store cells. This hold awaits the migrated
+     product. Validate the replay bundle and use only equivalent replay windows for its six cells;
    - the identity steps (switch-reference.py:274, :298; landing-gate.sh step 1) check receipts through `--tm-batch`
      and `--mixed` and check_scope only; keeper-live and the 294 product cases are not run on the new tree;
    - gate-window.py's `check` part (:172-207) becomes a `replay` part: `tm --tm-batch` over the check's captured
@@ -847,8 +1537,12 @@ count. The outer scoped task
 scheduler remains independent. Replay at one worker runs inline on main.
 14. **The Ruff pack.** Owner D7 places the I001 general-query rewrite in this build. Keep cases and parity,
     587 fastapi findings, 413 M finishing Ir and 0.22 s isolated at one worker. Record any remainder.
+15. **Lint-image registration.** Each provider registers in the bundle owned by run, then returns its canonical name.
+    Use that name for the request and that bundle for the linter (U10, lint_image/main.rs:55–58,141–145).
+16. **Test doubles.** D8, owner: "crates should be self contained" / "you can just mock the fixutr". Each target owns
+    its mocks. Each package directly tests its implementations and exports no test code.
 
-Pass --inventories PATH and --projects PATH explicitly from each capture script; omitted indices are empty. Request
+Use the replay wrapper below. Omitted and supplied-empty indices have distinct identities. Request
 repository overrides root-specific then default authority; Given and Disk(path) map directly, Scoped maps disk or
 Given plus Declared roots. Explicit closed list (including empty) overrides the root index. Intern canonical
 ordered paths by content in Arc<[FilePath]> across distinct keys, cache index reads by path. Put selected corpus
@@ -866,7 +1560,9 @@ bound_proofs worker_cpu from CHECK_SESSION clocks, compare the first seven, acce
 or malformed readings on diagnostic runs. Only archived logs use live/unqualified timings. Preserve each
 library/point/tool METER row.
 
-Pass ProviderTarget::Default or Explicit(view) and kit.clone() to the fallible provider. Inject a finalizer once on
+Create one LanguageRegistrations<K> in run. Pass target, kit.clone() and &mut registrations to the callback.
+Use its returned LanguageName for SourceLanguage::Named and move the populated bundle into Linter::instrumented.
+Inject a finalizer once on
 sorted findings: Python deduplicates locations; Rust and TypeScript keep them. Preserve newline, flush and status.
 Plain mains exit before session teardown; metered mains write report, clocks and METER after join, call
 InstrumentsPort::finish on the kit, then return.
@@ -874,14 +1570,15 @@ InstrumentsPort::finish on the kit, then return.
 The native observer directly parents the measured child inside the lease and deadline wrapper. Sample task/*/stat
 while threads live, retain by TID, observe exit before reap for process I/O, return child status. Observation.load
 is LoadReadings { before, after }: LoadReading::Unavailable or Measured(LoadAverage), lossless From<f64> and
-inverse. observe_before takes Deadline::After(Duration) or Unbounded; observe delegates with Unbounded. Preserve
+inverse. The private observe_before takes Deadline::After(Duration) or Unbounded; observe delegates with Unbounded. Preserve
 timeout 124.
 
 Retain calls, cycles, instructions, cache_misses, branch_misses. Derive IPC only for supported nonzero cycles, else
 unsupported. Own one perf session per controlled observer/FIFO, cloning its handle into participants; per-thread
 Callgrind transitions. on(TraceFile) combines five in-process tools.
 
-Compare actual normalized argv, input identity and worker count per arm. Replay judges CPU1, wall1, wall10, peak1,
+Check physical argv and child environment per layout; require equal logical inputs, digests and workers. Replay
+judges CPU1, wall1, wall10, peak1,
 peak10 and empty-manifest startup only; ordinary workloads keep warm/edit/store. Generate floors from identical
 build-139 replay arms. Fail for missing, extra or regressed cells or unsuccessful child; plant all four and changed
 workers/argv in real two-arm commands. Include root in G1/G3; G1 counts sub-1% shares in total only. Store uses
@@ -891,7 +1588,7 @@ Measure the same operation on fixed N and 4N inputs with identical workers, pinn
 arms. Emit ns-per-element=tN/N, ns-per-element-4n=t4N/(4N), growth-percent=100*((t4N/(4N))/(tN/N)-1); compare all
 three. Restored harness runs against the pinned implementation too.
 
-Check resolved package names per manifest: tools/benchmark SDK, benchmark_contracts and nine languages;
+Check resolved package names per manifest: tools/benchmark SDK, benchmark_contracts and profile_tools;
 benchmark_contracts SDK; profile_tools no Ryo; lint_images SDK, python, typescript, rust, measure and profile; tm
 replay SDK and nine languages; each linter bench SDK, its language and benchmark tools. Check tools/profiler
 separately under D5.
@@ -935,7 +1632,7 @@ separately under D5.
 - The capture-equivalence probe of decision 1 is designed, not run (the bench package does not exist yet).
 - Dagster and the TypeScript and Rust references were not re-run against the restored inputs; only fastapi, django
   and pandas (part 3, references row).
-- Derives: no listing states them; the harness needs `Languages: Clone + Default` and `LanguageConnection: Clone`,
+- The harness needs `LanguageRegistrations: Clone + Default` and `LanguageConnection: Clone`.
   `benchmark_contracts` needs `Clone + Debug + PartialEq + Eq` on `Skipped`, `FilePath`, `RuleId` (as at TIP). Checked:
   the language listing had `Clone` for `Languages` and `LanguageConnection` (api.txt:94-95) but not `Default`, and no
   listing had the four on `Skipped`, `FilePath`, `RuleId`; added as `impl` lines, as build 139 derives them
@@ -950,7 +1647,8 @@ Parts that come from the other crates' listings:
 
 - edges/cli's rows hand scenarios.rs and the replay rule here (coverage and tests-coverage clean); ledger.tsv rows 10,
   38, 171, 197 give the harness's `CompareUseCase` and `SchedulerPort` to this sheet; tm-entries.md: `domain-libraries =
-  []` on both nu-hex entries, the tools/benchmark allowlist gains the nine languages, new allowlists for `lint_images`
+  []` on both nu-hex entries, the tools/benchmark allowlist contains the SDK and the tool libraries, new allowlists
+  for `lint_images`
   and the three linter benches; the cli workspace members list the linter benches; check-files.py admits the adapter
   roles `writer.rs`, `connection.rs`, `settings.rs`. The Ruff bench names python's D2 settings paths (sheet table
   above). `edit_matrix.py` reads `findings.bin`. The corpus bench row reads `ignore(root, beside, skipped)`,

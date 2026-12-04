@@ -19,16 +19,17 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | File | What it gives you |
 |---|---|
 | C/application/screen/spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| C/application/screen/api.txt | the exact public interface (124 lines above `# NO LONGER PUBLIC`: 45 USE CASES, 55 PORTS, 24 FACTORIES) |
-| C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (128 rows) |
-| C/application/screen/tests.tsv | every test that must pass (34 rows) |
+| C/application/screen/api.txt | the exact public interface (143 lines above `# NO LONGER PUBLIC`: 48 USE CASES, 71 PORTS, 24 FACTORIES) |
+| C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (120 rows) |
+| C/application/screen/tests.tsv | every test that must pass (37 rows) |
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 1 and 4; they are part of this build, not later. |
 | C/mechanisms.md | Shared preparation under upgrades §4, two passes, lent fact tables |
 
 What the crate does: before a file's rules run, it decides for each rule whether it can find anything in that file
-(`Skip`, `Run`, `Absent`, `Answered`). The call owner prepares one immutable Screens per compatible load and target
+(`Skip`, `Run`, `Absent`, `DeferredEmpty`, `ExactCandidate`). The call owner prepares one immutable Screens per
+compatible load and target
 before spread, then freezes the dictionary.
 PrepareScreensEnv supplies Price, Compare, Catalog, Description and Instruments through new in that order.
 Execute calls contents before fill and checks after fill, lending its store reader through ScreenFile.
@@ -38,15 +39,15 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 1. `git -C /workspaces/idiomatic-public-benchmark show "2a207464c:crates/ryo/Cargo.lock" > <scratch>/Cargo.lock`
 2. `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`
 3. Copy the harness workspace lint tables (BUILD.md section 3). Use absolute stub paths and the pinned lock offline.
-   Enable the fixtures feature on both table and measure dev-dependencies.
+   Use local Load and Bind mocks for test programs. Inject local mocks for every foreign trait in tests and probes.
 
 ## 2. Success criteria
 
 | ID | Criterion | Pass | Command | Who |
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean | B1, B5 | Builder |
-| S2 | interface | the built listing equals api.txt (124 lines) | B2 | Builder |
-| S3 | tests exist and pass | of the 34 tests in tests.tsv, the 33 whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
+| S2 | interface | the built listing equals api.txt (143 lines) | B2 | Builder |
+| S3 | tests exist and pass | of the 37 tests in tests.tsv, the 36 whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
 | S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | B6 | Builder |
 | S5 | `Screens` is Send + Sync, words not kept, no thread-local or `RefCell` | the screens grep prints nothing | B7 | Builder |
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
@@ -58,12 +59,12 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | S12 | G3 allocator calls | no workload above build 139 +0.5% (gate-nocopy.md:15, :88-96) | `price-malloc-calls.py` | Integrator |
 | S13 | G2 peak | no workload worse than build 139 beyond its noise floor (gate-nocopy.md:14) | the landing-gate window | Integrator |
 | S14 | G4 | 0 `Crossings`, `CountingStore`, `CountingAllocator` symbols in tm, vec, vec_ts, vec_rust (gate-nocopy.md:16) | `nm` | Integrator (gate bead .27) |
-| S15 | ten-worker wall cells, held to the floor (shared preparation before spread) | dagster <= 4,385.3 ms x 1.0115; Django <= 1,898.9 x 1.0190; pandas <= 2,141.9 x 1.0258; fastapi <= 807.1 x 1.0395; hono <= 189.6 x 1.0532; vite <= 328.7 x 1.1055; ripgrep <= 117.7 x 1.0884; clap <= 129.2 x 1.1636 (gate-outcome.md:172-221) | ten workers on CPUs 0-9, window-nine | Integrator |
+| S15 | ten-worker wall | For each of the eight workloads, candidate median ≤ matched reference median × (1 + its fresh noise floor); apply the §4.4 targets on their measured workloads. | gate-outcome §8.4, three alternating passes on CPUs 0-9 | Integrator |
 | S16 | bar-cell rule, every cell | no cell worse than build 139 beyond that cell's measured noise floor: build 139 re-measured in the same window, medians of three passes, floor from the build 139 noise-floor table (never a flat +0.5%); an expected improvement that does not show is OWED (gate-outcome.md:41-53) | the window | Integrator |
-| S17 | per-step landing gate | each line of item 6 LANDING GATE holds | `price-root-split.py` at the points | Integrator |
-| S18 | upgrades §§1 and 4 | Fastapi 1,455,145,815 screen Ir, 350,349 pass calls; 412 requirement_bindings at six shards; ten-worker prep 0.351 CPU-s | upgrades §§1.4, 4.4, eight bench wall/CPU/heap cells | Integrator |
+| S17 | per-file landing gate | each line of item 6 LANDING GATE holds | `price-root-split.py` at the points | Integrator |
+| S18 | upgrades §§1 and 4 | Fastapi 1,455,145,815 screen Ir, 350,349 pass calls; 412 requirement_bindings at every worker count; ten-worker prep 0.351 CPU-s | upgrades §§1.4, 4.4, four Python wall/CPU/heap improvements, separate TypeScript/Rust floors | Integrator |
 | S19 | crate bench | prints the three growth measures for every bench | I8 | Integrator (after bead .25 joins) |
-| S20 | crate profile | by-crate.json written; no `MISSING` line | I9, I10 | Integrator (after bead .25 joins) |
+| S20 | crate profile | positive exercising samples, build image and compile-unit receipts, matched point/tool artifacts | I9, I10, I11 | Integrator (after bead .25 joins) |
 
 ## 3. Steps
 
@@ -77,12 +78,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    ```toml
    [dependencies]       ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_operators, ryo_plan, ryo_programs, ryo_language, ryo_measure
                         (package idiomatic-sh-ryo-<name>); regex, smallvec, rustc-hash, bumpalo
-   [dev-dependencies]   idiomatic-sh-ryo-table with features ["fixtures"]; idiomatic-sh-ryo-measure with features ["fixtures"]
-                        (RecordingInstruments); dhat =0.3.3 (allocation counts); divan =0.1.21 (bench)
+   [dev-dependencies]   dhat =0.3.3 (allocation counts); divan =0.1.21 (bench)
    [[bench]] performance, path benches/performance.rs, harness = false
-   [features]           fixtures = []   (test-only: gates the screen use case's fixtures, the fake ScreenFile and the
-                        contract cases execute runs, and the three ports' fixtures/contract.rs; the parity and
-                        crossings tests use it)
    [lints] workspace = true
    ```
 
@@ -108,7 +105,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        │       ├── prepare_screens.rs  # mod lines
        │       ├── prepare_screens/    # the shared preparation use case
        │       │   ├── interface.rs    # PrepareScreensUseCase
-       │       │   ├── use_case.rs     # PrepareScreensUseCaseImpl<P, C, I>
+       │       │   ├── use_case.rs     # PrepareScreensUseCaseImpl<E>
        │       │   ├── types.rs        # ScreenTarget, ScreenLanguage, RelationOffer, Offered, Numbering, Availability
        │       │   └── use_case_test.rs # its tests
        │       ├── screen.rs           # mod lines
@@ -119,10 +116,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
        │           │                   # Facts, PositionWords, RowsKnown, WordScan, WordMatch, ScreenWord,
        │           │                   # ParseRecovery
        │           ├── use_case_test.rs # its tests
-       │           ├── fixtures.rs     # mod lines (feature `fixtures`)
-       │           └── fixtures/        # test-only fakes and contract cases (feature `fixtures`)
-       │               ├── fake.rs     # a small ScreenFile for tests
-       │               └── contract.rs # the cases every ScreenFile implementer runs (execute runs them)
+       │           └── use_case_test/fixtures.rs # private ScreenFile mock
        ├── domain.rs                   # mod lines
        └── domain/                      # the concepts the use cases compose
            ├── screening.rs            # mod lines
@@ -143,10 +137,10 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
            │   ├── screens.rs          # mod lines
            │   └── screens/            # Screens: value.rs, value_test.rs
            ├── price/                  # public port Price: types.rs, constants.rs, schedule_plan/value.rs,
-           │                           # service_test.rs, fixtures.rs, fixtures/contract.rs
+           │                           # service_test.rs
            ├── clauses/                # public port Clauses: bound_summary/value.rs, projection/value.rs, file_skip/value.rs,
-           │                           # service_test.rs, fixtures.rs, fixtures/contract.rs
-           ├── witness_run/            # public port WitnessRun: service_test.rs, fixtures.rs, fixtures/contract.rs
+           │                           # service_test.rs
+           ├── witness_run/            # public port WitnessRun: service_test.rs
            ├── summarize/              # pub(crate): Builder's core; summary/value.rs
            ├── atoms/                  # pub(crate): native, base, symbol, literal, matching, regex, number
            ├── filters/                # pub(crate): same_row, filter, file_test, file_guard, in_branch
@@ -157,7 +151,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
            ├── projections/            # pub(crate): base, fact_projection, group, required_facts
            ├── predicates/             # pub(crate): predicate, below, above, select, captured_suffix
            ├── guards/                 # pub(crate): guards, possible_rows, Exclusion
-           ├── certify/                # pub(crate): the certificates behind Verdict::Answered
+           ├── certify/                # pub(crate): the certificates behind Verdict::ExactCandidate
            └── evaluate/               # pub(crate): the file pass; types.rs; collections/domains/{interface.rs, tree,
                                        # logic, axes, rows, text, fact}/item.rs
    ```
@@ -177,8 +171,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    5. The moved names that clash with the contract's are renamed (spec decision 14): build 139's struct `Clauses` is
       `ClauseList`, `cost::Price` is `TestPrice`, the compiler concept is `compile` (`Compile`, `CompileService`).
 
-2. MOVE THE CODE (moves.tsv, 128 rows)
-   123 rewritten (61 with source `-`), 1 path-only, 4 left behind = 128. 6,882 build 139 lines without
+2. MOVE THE CODE (moves.tsv, 120 rows)
+   115 rewritten (53 with source `-`), 1 path-only, 4 left behind = 120. 6,882 build 139 lines without
    tests. Every file is rewritten because its inputs change: typed plan nodes for `FinishStep`, `TreeRead` for
    `NodeTable`, `TextId` for `run.sym`, operators' `Compare` for `ryo_matching`. All sources are at
    2a207464c:crates/ryo/crates/executor/src unless named.
@@ -187,13 +181,13 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    |---|---|---|---|---|
    | Cargo.toml, lib.rs, inbound.rs, inbound/use_cases.rs, domain.rs | 5 | new; executor Cargo.toml and lib.rs restated | 5 new | dependencies as item 1; no `pair-diagnostics` feature and no `VEC_PAIR_*`/`VEC_PAY_PREP` read |
    | inbound/use_cases/prepare_screens/ | 11 | check_session/pairs.rs 13-27, 28-33, 34-167, 427-483; check_session.rs 72-85, 959-974; reader_run/pairs.rs; first.rs 7-47; new module file, interface, use_case_test | 8 rewritten, 3 new | `Checks` fields become the prepared `Screens`; prepared on the owner before spread; the requirement cache once per rule and language for the loaded `Programs`, under the individual program lock (spec decision 9); grouped comparisons prepared by the owner (decision 8); `reader_declaration(parser)` -> `ScreenLanguage` data; `vocabulary(parser)` over `Option<&L>` -> the two cases of `ScreenTarget`; `Vocab`, `WalkFact`, `Language` -> `ScreenTarget`, `ScreenLanguage`; words interned into the lent dictionary (decision 7) |
-   | inbound/use_cases/screen/ | 11 | check_session/pairs.rs 168-352, 353-392; check_session.rs 1179-1183; new module file, interface, types, use_case_test, fixtures, fixtures/fake, fixtures/contract | 4 rewritten, 7 new | `Checks::exclude`, `asked_first`, `exact_locations`: two calls per file, `contents` then `checks` (M15); `asked_first` computed at preparation, read as `Screens::asked_first`; the driver's `Demand` -> `Completeness`; a fake `ScreenFile` and its contract cases |
+   | inbound/use_cases/screen/ | 9 | check_session/pairs.rs 168-352, 353-392; check_session.rs 1179-1183; new module file, interface, types, use_case_test, use_case_test/fixtures | 4 rewritten, 5 new | `Checks::exclude`, `asked_first`, `exact_locations`: two calls per file, `contents` then `checks` (M15); `asked_first` computed at preparation, read as `Screens::asked_first`; the driver's `Demand` -> `Completeness`; a private ScreenFile mock for the two passes |
    | domain/screening/ | 28 | pair_summary.rs 1-40, 41-108, 109-128, 129-153; pair_summary/regexes.rs; exact.rs 1-62; pair_checks.rs 172-376; pair_skip.rs 423-527; check_session/pairs/atoms.rs; check_session/pairs.rs 393-426; reader_run.rs 12-42; first.rs 4-5, 48-50; new module files, interface, node_set/{value, value_test}, pattern/value_test, screen_requirements/{value, value_test}, screen_scratch/value_test, screens/value_test, types | 13 rewritten, 15 new | ids, `Domain` (28 variants), `Need` (12), `Attribute`, `Column`; the compiled witness `Program` without its `RefCell<Scratch>` -> `Screens`; `Table.cells`/`WitnessTables` column storage does NOT move into `ScreenScratch` (M16: the cells are execute's store-table copy, lent by `facts`); `FileSummary` per file and 4096 tagged pattern slots across files in `ScreenScratch` (decision 11); `Atoms::bind` once in `Screens`; regexes.rs's `Pattern`/`Matcher` into `screening/pattern/value.rs`, the owner binds each ordered glob list through Compare::bind_globs; evaluate behind the literal gate (decisions 8, 10); `host_executable` via `ScreenFile::facts`; `target_steps`/`domain_steps` through `BoundPrograms::node` and `Crossing.bound` (decision 12); `span_bytes` is `TreeRead::span_of` |
-   | the fourteen concepts of sheet 5x | 64 | pair_summary.rs 154-239, 240-529, 530-745, 746-1055, 1056-1334, 1347-1442 + 1470-1481 + 1484-1597 (`Builder::step`'s language-aware arms; operators keeps the rest, L73), 1622-1892; pair_summary/{compact, cost 1-107, 108-206, 207-323, exact 63-314, 315-587, 588-712 + 1026-1061, 713-1025, groups, paths, patterns, precheck, project}.rs; pair_checks.rs 1-171, 377-618, 619-668, 669-764, 765-850, 851-908, 909-1022, 1023-1121, 1122-1162, 1163-1330, 1331-1378; pair_checks/{counts, witness}.rs; pair_skip.rs 1-251, 252-372, 373-422, 528-610; file_skip.rs and compile/service_test.rs; 26 new (the interfaces, optimize/service.rs, passes/interface.rs, the three ports' fixtures.rs and fixtures/contract.rs, price, witness_run and compile/service_test.rs, file_skip.rs) | 37 rewritten, 26 new, 1 path-only (content tests); restate the three witness tests over the port, scratch and dictionary | summarize, atoms, filters, selections (with the arms), compile, optimize + passes, price (arrange; `Meter`, `Sample` and the switch-reading `omitted` dropped), projections, predicates, guards, certify (behind `Verdict::Answered`), evaluate + six domain families (`nodes_miss` split by its `Domain` arms, each under 120 lines), witness_run, clauses; `allowed` (pair_checks.rs:1062) read by cursor, not collected; pair_summary.rs:1771-1783 (`VEC_PAIR_METER`, the `PAYREGEX` print) and exact.rs:776-784, :898-905, :906-921 (`VEC_PAY_PREP`/`PAYPROOF`, `VEC_PAIR_TRACE`/`PROVEN`, `VEC_EXACT_DIAG`/`PROOF`) dropped |
-   | tests/, benches/ | 5 | new tests/allocations.rs, parity.rs, crossings.rs, points.rs; benches/performance.rs | 5 new | the reader `facts` lends is over execute's store-table copy (M16), allocations counted by `dhat`; the screen never changes a finding; crossings equal the cells read; every point entered; the crate bench |
+   | the fourteen concepts of sheet 5x | 58 | pair_summary.rs 154-239, 240-529, 530-745, 746-1055, 1056-1334, 1347-1442 + 1470-1481 + 1484-1597 (`Builder::step`'s language-aware arms; operators keeps the rest, L73), 1622-1892; pair_summary/{compact, cost 1-107, 108-206, 207-323, exact 63-314, 315-587, 588-712 + 1026-1061, 713-1025, groups, paths, patterns, precheck, project}.rs; pair_checks.rs 1-171, 377-618, 619-668, 669-764, 765-850, 851-908, 909-1022, 1023-1121, 1122-1162, 1163-1330, 1331-1378; pair_checks/{counts, witness}.rs; pair_skip.rs 1-251, 252-372, 373-422, 528-610; file_skip.rs and compile/service_test.rs; 20 new (the interfaces, optimize/service.rs, passes/interface.rs, price, witness_run and compile/service_test.rs, file_skip.rs) | 37 rewritten, 20 new, 1 path-only (content tests); restate the three witness tests over the port, scratch and dictionary | summarize, atoms, filters, selections (with the arms), compile, optimize + passes, price (arrange; `Meter`, `Sample` and the switch-reading `omitted` dropped), projections, predicates, guards, certify (behind `Verdict::ExactCandidate`), evaluate + six domain families (`nodes_miss` split by its `Domain` arms, each under 120 lines), witness_run, clauses; `allowed` (pair_checks.rs:1062) read by cursor, not collected; pair_summary.rs:1771-1783 (`VEC_PAIR_METER`, the `PAYREGEX` print) and exact.rs:776-784, :898-905, :906-921 (`VEC_PAY_PREP`/`PAYPROOF`, `VEC_PAIR_TRACE`/`PROVEN`, `VEC_EXACT_DIAG`/`PROOF`) dropped |
+   | tests/, benches/ | 5 | new tests/allocations.rs, parity.rs, crossings.rs, points.rs; benches/performance.rs | 5 new | a local ScreenFile lends preallocated test cells through a local TableRead; check Run at both sizes for a satisfiable binding without an exact proof and count the screen passes’ allocations with `dhat`; the screen never changes a finding; crossings equal the cells read; every point entered; the crate bench |
 
-   Rows: 5 + 11 + 11 + 28 + 64 + 5 = 124 moved, 4 left behind = 128. The dropped `pair-diagnostics` blocks are named
-   in moves.tsv rows 3, 41 and 50.
+   Rows: 5 + 13 + 11 + 28 + 64 + 5 = 126 moved, 4 left behind = 120. The dropped `pair-diagnostics` blocks are named
+   in moves.tsv rows 3, 39 and 48.
 
    Left behind (4 rows), and code that is not this crate's:
 
@@ -212,19 +206,21 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    permission is known, fact and named reads are empty, and recovery leaves the binding’s reads whole. Otherwise retain
    Run and the candidate through fill. Execute checks late named partials before committing an empty or certified
    answer.
-   Publish certified rows only with projected words, no partial, no cut and no layout. An unclaimed file is Whole.
+   Execute checks the actual layout before preparing certified rows. It publishes them only with projected words, no
+   partial, no cut and no layout. An unclaimed file is Whole.
    Preserve the first filtered Fact index for each file/relation/column. Read actual projection_domain before OR-ing a
-   dead origin into a crossing mask. Exact literals use find; spelling predicates use text, including reserved IDs.
+   dead origin into a crossing mask. Exact literals use find; spelling predicates use test_text, including reserved IDs.
 
-3. MATCH THE INTERFACE (api.txt, 124 lines)
-   The 124 non-comment lines before `# NO LONGER PUBLIC` (45 USE CASES, 55 PORTS, 24 FACTORIES) are the built
+3. MATCH THE INTERFACE (api.txt, 143 lines)
+   Build Screens::empty() as the zero-binding result. The replacement preparation constructs it directly.
+   The 143 non-comment lines before `# NO LONGER PUBLIC` (48 USE CASES, 71 PORTS, 24 FACTORIES) are the built
    listing.
 
    | Group | Items |
    |---|---|
    | Use cases | `PrepareScreensUseCase::prepare_screens(&Programs, &ScreenRequirements, &BoundPrograms, &[RuleOrdinal], ScreenTarget<'_>, &mut impl Intern) -> Screens`; `ScreenUseCase::contents<F: ScreenFile>` and `ScreenUseCase::checks<F: ScreenFile>` (same arguments: `&Screens, &[BindingNumber], &F, &mut ScreenScratch, &mut [Verdict]`) |
-   | Use-case types | Verdict (Skip, Run, Absent, Answered); ScreenRequirements (Default); Screens (`tree_needs`, `asked_first`, `requirement_programs`); ScreenScratch (`absent`, `located`, `literal_positions`, Default); ScreenTarget, ScreenLanguage, RelationOffer, Offered, Presence (`pub use ryo_tree::Presence`, L69), Numbering, Availability; LocationColumn, NodeSet (`iter`, `occupancy`), Occupancy, LocatedNodes |
-   | Ports | `Price::arrange(&mut WitnessProgram)` and `WitnessProgram`; `Clauses::contents`; `WitnessRun::checks`; `ScreenFile` (Tree, Reader, field_words, find, projection_domain, any_word, facts, complete, parse, path, read_in_part, rows_known, source, text, tree, words) and Completeness, Facts, PositionWords, RowsKnown, WordScan, WordMatch, ScreenWord, ParseRecovery, ProjectionCoverage and DomainDemand; screen_file_contract under fixtures |
+   | Use-case types | Verdict (Skip, Run, Absent, DeferredEmpty, ExactCandidate); ScreenRequirements (Default); Screens (`tree_needs`, `asked_first`, `requirement_programs`); ScreenScratch (`absent`, `located`, `distinct_pairs`, `literal_positions`, Default); ScreenTarget, ScreenLanguage, RelationOffer, Offered, Presence (`pub use ryo_tree::Presence`, L69), Numbering, Availability; LocationColumn, NodeSet (`iter`, `occupancy`), Occupancy, LocatedNodes |
+   | Ports | `Price::arrange(&mut WitnessProgram)` and `WitnessProgram::arrange_by` with WitnessFamily; Screens::contents/checks implement the prepared passes; `Clauses::contents`; `WitnessRun::checks`; `ScreenFile` (Tree, Reader, field_words, find, projection_domain, any_word, facts, complete, parse, path, read_in_part, rows_known, source, test_text, tree, words) and Completeness, Facts, PositionWords, RowsKnown, WordScan, WordMatch, ScreenWord, ParseRecovery, ProjectionCoverage and DomainDemand |
    | Factories (not a contract) | `PrepareScreensUseCaseImpl<E>` + `new(price, compare, catalog, description, instruments)`; `ScreenUseCaseImpl<C, W, I>` + `new(C, W, I)`; `PriceService<I>`, `ClausesService<I>`, `WitnessRunService<I>`, each `new(I)` and Clone |
    | Points | `ScreenPoint` (types.rs) and its `From<ScreenPoint> for PointName`: private, under NO LONGER PUBLIC |
 
@@ -252,7 +248,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    6. a process-global or thread-local memo. Publish a per-key initialization slot under the memo lock. Release the
       lock before compiling; reuse immutable results.
 
-   No flags: no cargo feature but the test-only `fixtures`; no environment read; no mode or boolean argument that
+   No flags: no Cargo features; no environment read; no mode or boolean argument that
    picks an algorithm; no cfg switch (cfg(test) only). Build 139's flags in this code and what replaces them:
 
    | Build 139 flag | Where | Replaced by |
@@ -263,14 +259,14 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | `Meter`, `Sample`, `phase(..)` clock, `const PROFILE` | cost.rs 207-323, pair_summary.rs, pair_checks.rs | dropped; points through the injected adapter |
 
    Swappable parts instead: `Price` (preparation's arrange), `Clauses` (the contents pass), `WitnessRun` (the checks
-   pass). Measuring: 14 points through the injected adapter; six are per step (per file) and have landing-gate lines;
+   pass). Measuring: 14 points through the injected adapter; six are per file and have landing-gate lines;
    none sits inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 34 rows)
-   4 carried, 3 restated, 27 new = 34 (33 in this crate; row 26 is the listing check run by full rustdoc comparison).
+5. WRITE THE TESTS (tests.tsv, 37 rows)
+   4 carried, 3 restated, 30 new = 37 (36 in this crate; row 26 is the listing check run by full rustdoc comparison).
    Main's gating test
    goes to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are
-   rows 2-35.
+   rows 2-38.
 
    | Test (tests.tsv row) | Proves | Kind |
    |---|---|---|
@@ -279,12 +275,13 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | `the_screen_never_changes_a_finding` (9, tests/parity.rs); `answered_rows_equal_evaluated_rows` (10, decision 2) | findings never change | new |
    | `the_contents_pass_reads_no_fact_and_its_skips_stand` (11) | the two passes (M15) | new |
    | `a_screened_relation_is_read_in_place` (12, tests/allocations.rs); `screen_crossings_equal_the_cells_read` (13, tests/crossings.rs); `screen_allocations_independent_of_n` (28, N and 4N) | hot data read in place | new |
-   | `unknown_facts_never_skip` (14), `a_partial_read_never_skips_nor_answers` (15), `probes_never_fill` (16) | the `ScreenFile` guards | new |
-   | `a_clause_word_and_a_file_word_share_one_id` (17), `shared_screens_answer_alike` (18), `prepare_builds_and_screen_builds_nothing` (19) | shared preparation before spread | new |
+   | `unknown_facts_never_skip` (14), `a_partial_read_never_skips_nor_answers` (15), `contents_uses_only_prefill_reads` (16) | the `ScreenFile` guards | new |
+   | `prepared_clause_matches_the_file_word` (17), `shared_screens_answer_alike` (18), `prepare_builds_and_screen_builds_nothing` (19) | shared preparation before spread | new |
    | `witness_compiler_case_table` (20), `asked_first_is_fixed_at_prepare` (21), `node_set_iterates_each_position_once` (22), `a_scratch_keeps_no_file_state_of_the_last_file` (23), `screen_writes_no_row` (25) | the compiler and the values | new |
    | `a_second_file_reuses_the_pattern_answers` (32), `a_grouped_pattern_binds_once` (33), `requirements_computed_once_per_rule_and_language` (34) | the caches that carry perf rows 21 and 49 (decisions 8 to 11) | new |
    | `a_recovered_parse_runs_no_witness_screen` (35) | the checks pass on a recovered parse (decision 15) | new |
-   | `screen_file_contract` (24, the cases execute runs); `price_service_passes_the_price_contract` (29), `clauses_service_passes_the_clauses_contract` (30), `witness_run_service_passes_the_witness_run_contract` (31) | the contracts | new |
+   | `screen_handles_partial_reads_and_word_identities` (24, exercises screen over one local file mock); `arrangement_preserves_tests_and_verdicts` (29), `contents_respects_partial_reads_and_cuts` (30), `checks_preserves_skip_and_requires_whole_proofs` (31) | direct screen behavior | new |
+   | `prepares_admitted_rules_for_each_target`, `both_passes_preserve_conservative_verdicts`, `last_file_deltas` | private use-case tests and per-file counter deltas | new |
    | nodes leave as a NodeSet (26, checks) | the listing | new |
    | `screen_enters_every_point` (27, tests/points.rs) | measuring | new |
 
@@ -298,9 +295,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots`
       (`PrepareRoots`); `screen.prepare.arrange` (`PrepareArrange`); `screen.prepare.bind_clauses`
       (`PrepareBindClauses`); `screen.prepare.bind_atoms` (`PrepareBindAtoms`); `screen.screen.contents`
-      (`ScreenContents`) (per step); `screen.contents.populate` (`ContentsPopulate`) (per step); `screen.screen.checks`
-      (`ScreenChecks`) (per step); `screen.checks.row_guards` (`ChecksRowGuards`) (per step); `screen.checks.witness`
-      (`ChecksWitness`) (per step); `screen.checks.exact` (`ChecksExact`) (per step)
+      (`ScreenContents`) (per file); `screen.contents.populate` (`ContentsPopulate`) (per file); `screen.screen.checks`
+      (`ScreenChecks`) (per file); `screen.checks.row_guards` (`ChecksRowGuards`) (per file); `screen.checks.witness`
+      (`ChecksWitness`) (per file); `screen.checks.exact` (`ChecksExact`) (per file)
    NOT MEASURED AT A POINT: each place below is per element or per token; measured out of process by crate
       engine-relation skip (`Description::class_of`): none: per-element
       step compiler (`Builder::step`, domains, needs): none: per-element
@@ -309,17 +306,22 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       regex and glob tests (`Matcher::is_match`): none: per-token
       distinct-word scan (`FileSymbols::any`): none: per-token
       per-family test counters (`Meter`, `Sample`, PAY lines): none: per-element
-      each rule's verdict (`Skip`, `Run`, `Absent`, `Answered`): none: per-element; counted as rows in (rules screened)
-         and rows out (rules left `Run`) at `screen.screen.contents` and `screen.screen.checks`, and by execute's
-         `CHECK_SESSION` `skipped`, `certified`
+      each verdict: no per-rule span. At both pass points call Instruments::outcome with types.rs OutcomeName constants
+         run, absent, skip, exact_candidate and deferred_empty. Execute counts committed skipped and certified results.
+   Prepare successful bound.reads(binding) only. Select roots from bound.cut(binding), matching
+   bound.crossings(binding).
+   Classify all lexical candidates in one call with equal-length output. Union clause needs with Render demand.
+   OR KindsPresent::intersects with field intersection once per distinct clause/file. Credit the tree/screen gain once.
+   Prepare N and 4N roots with a bench-local Price. Time only its call to PriceService::arrange on the populated graph.
    SWAPPABLE PARTS: prepare phase "arrange": `Price::arrange`, the cost order -> `screen.prepare.arrange` (the paths
       pass after it is optimize's, inside `screen.prepare_screens`, spec decision 13); trait
       `Price` (domain/price/interface.rs); contents pass (`FileSummary::excludes`) -> `screen.screen.contents`; trait
       `Clauses` (domain/clauses/interface.rs); checks pass (`Checks::exclude`) -> `screen.screen.checks`; trait
       `WitnessRun` (domain/witness_run/interface.rs)
-   OWNS: P32 (`bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`, `requirement_bindings`)
+   OWNS: P32 (`distinct_pairs`, `bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`,
+   `requirement_bindings`)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()`
-      and its `fixtures`: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`,
+      with bench-local inputs: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`,
       each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
       `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on
@@ -329,15 +331,14 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
    MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
-      (idiomatic-sh-ryo-measure); for tests idiomatic-sh-ryo-measure with features ["fixtures"] (RecordingInstruments)
-         and dhat (allocation counts)
+      (idiomatic-sh-ryo-measure); external dev dependencies are dhat and divan.
    DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
 
    | Perf gain (perf-gains.tsv row) | Where | Depends on |
    |---|---|---|
-   | 11: empty-answer verifier removed from screening | screen use case | `Verdict` is final: no verify call on `ScreenUseCase`; execute answers a `Skip` empty without evaluating it, unless a partial read found after the screen reaches the rule (check_session.rs:1524) |
+   | 11: empty-answer verifier removed from screening | screen use case | Only the early Skip is final. Execute commits candidates after checking late coverage. |
    | 19: evaluated pairs | preparation | The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the dictionary. |
    | 21: literal glob and word tests | prepare and scratch | Bind each distinct ordered glob list once with Compare::bind_globs. After the literal gate, call holds once. Use 4096 tagged slots per worker; match scope, predicate and TextId. Recompute on collision; bypass unsupported scopes. |
    | 28: pair decisions for two more languages (hono 19,716 -> 4,196 pairs) | prepare_screens types | `ScreenLanguage` is data; `Catalog::tree_reading(relation)` selects `TreeReading::Nodes` for SYNTAX and `TreeReading::Edges` for CHILD |
@@ -349,7 +350,8 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
    The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the
    dictionary. Fact cells are read in place. Counters including `screen`, `skipped`,
-   `certified` stay (execute times and counts them); `literal_positions` and `requirement_programs` are read from
+   `certified` stay (execute times and counts them); `distinct_pairs`, `literal_positions` and `requirement_programs`
+   are read from
    this crate (`ScreenScratch::literal_positions`, `Screens::requirement_programs`) into execute's counters.
 
    Test each distinct complete kinds/fields clause once per file, then each surviving word clause once per file stamp.
@@ -366,9 +368,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | landing gate (pairs, parity, findings) | Compare evaluated pairs on the row 19 one-worker Tastemaker session (trial da4a3a9dc), and pairs asked on Django (row 35), hono and vite (row 28), to the same counters on matching build 139 runs. | check I4: "step 4 exit 0", pair counts equal | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)`: every step PASS, exit 0 | Integrator |
    | bar-table window (window-nine) | ten-worker wall cells held at build 139 | `bash /workspaces/ryo-poc-evidence/next/build/codex/lane.sh window bash /workspaces/ryo-poc-evidence/next/build/tm-int/scripts/window-nine.sh gate-screen "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=/workspaces/idiomatic-target/screen-landing-images@$(git rev-parse HEAD)"`: each cell at build 139 or better beyond its noise floor | Integrator |
-   | price line by crate | G1: ryo_screen, the total, the per-step points' landing gate | check I5: within +0.2% | Integrator |
+   | price line by crate | G1: ryo_screen, the total, the per-file points' landing gate | check I5: within +0.2% | Integrator |
    | allocator calls | G3 | check I6: within +0.5% | Integrator |
-   | allocation tests | per-file allocations constant at N and 4N; fact cells read in place; crossings equal the cells read | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --test allocations --test crossings`: passes | Builder (where no stub is reached), Integrator |
+   | allocation tests | per-file allocations constant at N and 4N; fact cells read in place; crossings equal the cells read | `cargo test -p idiomatic-sh-ryo-screen --test allocations --test crossings`: passes | Builder (where no stub is reached), Integrator |
 
    The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) run the screen end to end through the SDK and name nothing
    here.
@@ -382,7 +384,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    | `internal-package-allowlist` | screen's Cargo.toml: the 8 crates and measure |
    | `static-domain-interfaces` | domain interfaces called statically (5c) |
    | `no-cell-copies` | no `Vec<CellWord>` here (6a) |
-   | `test-only-features` | this crate's `fixtures` (6a) |
+   | `test-only-features` | screen declares no Cargo features |
    | `crate-layers` | screen < execute |
    | `no-public-options` 0.3.0 | no `Option` in a public signature (section 4) |
    | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | measuring through the injected adapter only (section 10b) |
@@ -392,7 +394,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | Line | This crate's pass condition | How to verify | Who |
 |---|---|---|---|
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | the four section heads of api.txt, in order | Builder |
-| A2 | each use case one trait named like its directory | `PrepareScreensUseCase` (prepare_screens/), `ScreenUseCase` (screen/, two methods, with the `ScreenFile` contract cases); `Price`, `Clauses`, `WitnessRun` are ports | Builder |
+| A2 | each use case one trait named like its directory | `PrepareScreensUseCase` (prepare_screens/), `ScreenUseCase` (screen/, two methods, with private tests of contents and checks); `Price`, `Clauses`, `WitnessRun` are ports | Builder |
 | A3 | each port declared by the crate that uses it | the three parts used by the use-case impls; `ScreenFile` used by `contents`/`checks` | Builder |
 | A4 | an implementer has everything public | execute implements `ScreenFile` and reads `ScreenScratch::{absent, located}`, `LocatedNodes`, `NodeSet` | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
@@ -407,9 +409,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | C2 | no store in a method | `python3 C/checks/check-di.py C` | Builder |
 | C3 | methods take only what they act on | `&mut impl Intern` only in `prepare_screens`, lent within the call; the passes take the file, scratch, verdicts | Builder |
 | C4 | injected types generic | `PrepareScreensUseCaseImpl<P, I>`, `ScreenUseCaseImpl<C, W, I>` (form A) | Builder |
-| C5 | `dyn` only where crossed once | no `dyn` on the listing; `F: ScreenFile` generic | Builder |
+| C5 | `dyn` only where crossed once | one bulk IdentifierTest crossing at preparation; generic per-file ScreenFile and pass strategies | Builder |
 | C6 | only edges name concrete implementations | the services composed only by the edges | Builder |
-| C7 | a test drives the crate through fakes | rows 11, 14-16, 25 over a counting fixture `ScreenFile`; row 24 the contract cases | Builder |
+| C7 | a test drives the crate through fakes | rows 11, 14-16, 25 over a counting fixture `ScreenFile`; row 24 checks single-file verdicts | Builder |
 | D1 | spec matches namespace | `nu-hex-screen` (nu-hex 0.4.0), `crate-screen` | Integrator (tm check) |
 | D2 | files are concept dir + primitive | `python3 C/checks/check-files.py C`; your tree equals item 1 | Builder |
 | D3 | one trait per concept in interface.rs, impl in service.rs | sheet 5x, 5t | Builder |
@@ -427,9 +429,11 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | G2 | stderr keys and tracing events still produced | `CHECK_SESSION` `screen`, `bound_proofs`, `skipped`, `certified`, `literal_positions`, `requirement_programs` still printed (execute counts them) | Integrator |
 | H1 | Owns is one thing | spec.md section 1; sheet section 1 | Builder |
 | H2 | each lever changeable inside the crate | L22 ONE-CRATE (levers.md:67); L20, L7 later iterations | Builder |
+| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and fit.rs | Builder |
+| H4 | each public item has a consumer or is part of a used signature or contract | sheet section 5 audit | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
-| I2 | moves.tsv covers every file | `coverage.py`; 108 rows accounted for in item 2 | Builder |
-| I3 | tests.tsv carries every old test | rows 2-8 carry the 7 old tests; contract cases rows 24, 29-31 | Builder |
+| I2 | moves.tsv covers every file | `coverage.py`; 120 rows accounted for in item 2 | Builder |
+| I3 | tests.tsv carries every old test | rows 2-8 carry the 7 old tests; direct behavior tests in rows 24, 29-31 | Builder |
 | I4 | every DONE WHEN command runs as written | section 5: every row has a command and a Passes when | Builder |
 | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
@@ -438,6 +442,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | K1 | dataflow.dot nodes and edges match | the edges build both use-case factories and `PriceService::new`, `ClausesService::new`, `WitnessRunService::new` (dataflow.dot:57, :60, :63) | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
+| K4 | moved code can use the public contract | Compile fit.rs with warnings denied. Compose the preparation factory, borrowed ScreenFile readers, both passes and alternate pricing. | Builder |
 | L1 | no language concept | `leaks.py` | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
 | L3 | relations and words come from a language | tree-read relations are the catalog's; `ScreenLanguage` data | Builder |
@@ -452,7 +457,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | N3 | phase clocks | n/a: produces none of the seven phase clocks; execute times it | - |
 | N4 | start-up keys | n/a: no start-up (P4 n) | - |
 | N5 | warm and one edit | n/a: no warm or edit figure (P5 n) | - |
-| N6 | CPU samples | `P6-samples` lists ryo_screen | Integrator |
+| N6 | CPU samples | P6-samples > 0 for ryo_screen on exercising fastapi, matched to original stacks (I10) | Integrator |
 | N7 | off-CPU per point | clock rows carry `off_cpu_ns` | Integrator |
 | N8 | call time per point | clock rows carry `calls cpu_ns self_cpu_ns wall_ns` | Integrator |
 | N9 | latency distribution | clock rows carry `p50_ns p90_ns p99_ns max_ns` | Integrator |
@@ -477,15 +482,15 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | N28 | system calls by crate | `P29-syscalls`: 0 (no I/O in the crate) | Integrator |
 | N29 | file bytes by crate | `P30-io-bytes`: 0 | Integrator |
 | N30 | kept-store size | n/a: keeps no records | - |
-| N31 | session counters | `literal_positions` and `requirement_programs` read from `ScreenScratch`/`Screens` into execute's counters; `CHECK_SESSION live` still prints them | Integrator |
+| N31 | session counters | `distinct_pairs`, `literal_positions` and `requirement_programs` read from `ScreenScratch`/`Screens` into execute's counters; `CHECK_SESSION live` still prints them | Integrator |
 | N32 | node counters | n/a: counts no node runs | - |
 | N33 | rows in and out | rows in (rules screened) and out (rules left `Run`) at `screen.screen.contents` and `screen.screen.checks` | Integrator |
-| N34 | outcomes | each verdict counted as rows in and out of the two pass points and by execute's `skipped`, `certified` | Integrator |
+| N34 | outcomes | P35: count five typed outcomes at their originating pass via Instruments::outcome. Execute counts final commitments. | Integrator |
 | N35 | growth at N and 4N | BENCH line of item 6 | Integrator |
 | N36 | micro-bench of every use case and service method | `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks` | Integrator |
 | N37 | per-rule compile and case times | n/a: compiles no rules (P38 n) | - |
-| N38 | binary size by crate | `P39-binary-bytes` | Integrator |
-| N39 | compile time by crate | `P40-compile-s` | Integrator |
+| N38 | binary size by crate | P39-binary-bytes for ryo_screen in each linked build image (I10) | Integrator |
+| N39 | compile time by crate | P40-compile-s for the actual ryo_screen compilation unit in build-profile (I10) | Integrator |
 | N40 | tool: clock | clock row per point in the metered run; none with InstrumentsOff | Integrator |
 | N41 | tool: allocations | allocations row per point | Integrator |
 | N42 | tool: counts | counts row per point; `screen_enters_every_point` passes | Builder (test), Integrator (run) |
@@ -500,12 +505,12 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | N51 | no point in a per-element or per-token loop | NOT MEASURED AT A POINT lines of item 6 | Builder |
 | N52 | swappable parts injected | `Price`, `Clauses`, `WitnessRun` through `new` | Builder |
 | N53 | only edges pick the tools | check B6 for `pair-diagnostics`, `VEC_` .. `Meter` prints nothing; `profiling.py static` | Builder |
-| N54 | zero cost off | gate images compose `InstrumentsOff`; G1, G4 and G5 at the gate | Integrator |
-| N55 | per-step points have a landing gate | LANDING GATE lines of item 6; `profiling.py static` | Builder (static), Integrator (run) |
-| N56 | brief has its PROFILE item | item 6; `profiling.py static application/screen` prints nothing | Builder |
+| N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G4–G6 at the gate | Integrator |
+| N55 | per-file points have a landing gate | LANDING GATE lines of item 6; `profiling.py static` | Builder (static), Integrator (run) |
+| N56 | brief has its PROFILE item | B8 and check-workorders.py exit 0. Integrator runs I8-I12 with the resolved collectors. | Builder |
 | N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
-| N59 | the crate appears in every per-crate measure | `profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen` prints no MISSING | Integrator |
+| N59 | the crate appears in every per-crate measure | I9/I10 matrix-set and raw receipts pass | Integrator |
 
 ## 5. Done when
 
@@ -517,24 +522,36 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-screen --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | exact public interface | see B2 below | Compare full rustdoc signatures including module paths, re-exports, generic bounds and lifetimes; compile the reader GAT and located borrow. |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-screen --features fixtures --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
-| B4 | the 33 tests of tests.tsv whose destination is in this crate exist | see B4 below | prints nothing |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-screen --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B4 | the 36 tests of tests.tsv whose destination is in this crate exist | see B4 below | prints nothing |
 | B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-screen --all-targets --all-features -- -D warnings` | exits 0 |
 | B6 | no diagnostics feature, switch, clock or meter is left | see B6 below | prints nothing |
 | B7 | `Screens` is Send + Sync, keeps no words of its own and no thread-local | see B7 below | prints nothing |
-| B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static application/screen` | prints nothing |
+| B8 | the PROFILE item and the listing agree | `(cd "$C" && python3 checks/profiling.py static application/screen && python3 checks/check-workorders.py)` | prints nothing |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
-cargo public-api -p idiomatic-sh-ryo-screen --features fixtures -sss > /tmp/ryo_screen.api && \
+cargo public-api -p idiomatic-sh-ryo-screen -sss > /tmp/ryo_screen.api && \
   python3 $C/checks/listing-diff.py ryo_screen /tmp/ryo_screen.api
-# Inspect unstripped cargo public-api output including re-exports against every api.txt signature.
+# Expect exit 0 and empty diff. Generate rustdoc JSON with public re-export origins and bounds.
+docs=$(mktemp -d)
+cargo +nightly rustdoc --offline -p idiomatic-sh-ryo-screen --lib --target-dir "$docs" -- \
+  -Z unstable-options --output-format json
+python3 "$C/checks/listing-diff.py" ryo_screen "$docs/doc/ryo_screen.json"
+# Expect exit 0 with no missing, extra or differing signature. Inspect unstripped re-exports and bounds.
 # Check module paths, generic bounds and lifetime ties; compile the fit reader GAT and located probes.
-cargo public-api -p idiomatic-sh-ryo-screen --features fixtures
-# B4: every tests.tsv test whose destination is in this crate is in the built test list.
-cargo test -p idiomatic-sh-ryo-screen --features fixtures -- --list > /tmp/screen-tests.txt; \
-  awk -F'\t' 'NR > 2 && $4 ~ /^crates\// {print $3}' $C/application/screen/tests.tsv | sort -u \
-  | while read t; do grep -q "$t: test" /tmp/screen-tests.txt || echo "MISSING $t"; done
+cargo public-api -p idiomatic-sh-ryo-screen
+# B4: select the named tests from the actual harness inventory.
+cargo test -p idiomatic-sh-ryo-screen -- --list > /tmp/screen-tests.txt || exit 1
+python3 - "$C/application/screen/tests.tsv" /tmp/screen-tests.txt <<'TESTS'
+import csv, sys
+from pathlib import Path
+rows = csv.DictReader(Path(sys.argv[1]).read_text().lstrip().splitlines(), delimiter="\t")
+expected = {r["test_name"] for r in rows if r["destination_path"].startswith("crates/")}
+actual = {s[:-6].split("::")[-1] for s in Path(sys.argv[2]).read_text().splitlines() if s.endswith(": test")}
+assert len(expected) == 36 and not expected - actual, sorted(expected - actual)
+TESTS
+# Expect exit 0 and empty output for all 36 crate tests.
 # B6: build 139's diagnostics feature, switches, clocks and meters stay behind.
 git grep -n -E 'pair-diagnostics|VEC_|PAYREGEX|PAYPROOF|PROVEN|thread_cpu|cpu_time|Instant::now|const PROFILE|Meter\b' \
   -- crates/ryo/crates/application/idiomatic-sh-ryo-screen
@@ -547,16 +564,18 @@ git grep -n -E 'RefCell|Rc<|Mutex|thread_local|Vec<CellWord>|&\[u64\]|NodeTable|
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | the crate imports exactly MAY IMPORT | `cargo tree -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix none \| sort -u` | lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo |
-| I2 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-screen --features fixtures` | passes, no test ignored |
+| I1 | the crate imports exactly MAY IMPORT | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix depth \| sed -n 's/^1\([^ ]*\).*/\1/p' \| sort -u` | lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo |
+| I2 | every tests.tsv test passes against the real crates | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen` | passes, no test ignored |
 | I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-screen)` | exits 0 with the tree-built tm |
 | I4 | findings and counters | see I4 below | Compare evaluated pairs on the row 19 one-worker Tastemaker session (trial da4a3a9dc), and pairs asked on Django (row 35), hono and vite (row 28), to the same counters on matching build 139 runs. |
 | I5 | workload instruction gates | see I5 below | Per workload, judge screen at +0.2% only at or above 1% of reference instructions. Below that floor judge only the total; the total always has the +0.2% limit. |
 | I6 | allocator calls within +0.5% of build 139 (gate G3) | see I6 below | prints MALLOC no more than +0.5% on each and no BREACH line |
 | I7 | the twelve workloads equal build 139's | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh $(git rev-parse HEAD)` | prints PASS for every step and exits 0 |
-| I8 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
-| I9 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo_screen --by-crate --observers all --out /tmp/ryo_screen-profile` | exits 0 and writes /tmp/ryo_screen-profile/by-crate.json |
-| I10 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo_screen-profile --crate ryo_screen` | prints nothing |
+| I8 | the crate bench runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
+| I9 | separate build, bench, exercising and startup profiles | see I9 below | nonempty by-crate.json and raw receipts for every requested source |
+| I10 | library matrix and point receipts | see I10 below | exit 0 and every applicable raw receipt agrees |
+| I11 | nine tools at screen points | see I11 below | each expected tuple has positive calls and its raw evidence, all answers equal |
+| I12 | joint tree and screen filter price | see I12 below | at most 1,455,145,815 screen Ir and 350,349 calls remaining |
 
 ```bash
 # I4: build the landing images, then run the landing gate against build 139.
@@ -566,15 +585,119 @@ bash /workspaces/ryo-poc-evidence/next/build/ports/images.sh $(git rev-parse HEA
   $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/screen-landing-images
 # I5: instruction counts by crate on each gate workload, compared with build 139 (gate-nocopy.md G1).
 for p in fastapi dagster hono ripgrep root; do
-  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || echo "BREACH $p"
+  PRICE_MAP_CHECK=1 MECH_PROJECT=$p python3 "$S/price-root-split.py" "$(git rev-parse --short=9 HEAD)" || exit 1
+  PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || exit 1
 done
+# Expect zero ambiguous/unplaced instructions and the total and eligible-crate comparisons to pass on all five.
 # I6: allocator calls on each gate workload, compared with build 139 (gate-nocopy.md G3).
 for p in fastapi dagster hono ripgrep root; do
-  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || echo "BREACH $p"
+  python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || exit 1
 done
 ```
 
-B2 also checks rustdoc JSON for the built crate with fixtures enabled. Follow each re-export to its defining path
+Run I9 and I10 from the integration worktree with the collector on PATH. The bench prepares its own inputs.
+Capture both metered passes separately from the InstrumentsOff pricing run.
+
+```bash
+# I9: collect the four profile sources.
+test -d "$C" || exit 1
+set -eu
+CAP=$(mktemp -d)
+BUILD_PROFILE=$CAP/build
+CRATE_BENCH=$CAP/bench
+benchmark-collector build-profile --out "$BUILD_PROFILE"
+benchmark-collector profile crate:ryo_screen --by-crate --observers all --out "$CRATE_BENCH"
+for pair in vec:fastapi vec:dagster vec_ts:hono vec_rust:ripgrep tm:root; do
+  image=${pair%:*}
+  work=${pair#*:}
+  benchmark-collector profile "image:$image" "$work" --by-crate --observers all --out "$CAP/$work"
+  benchmark-collector profile "image:$image" zero-file --by-crate --observers all --out "$CAP/$work-zero"
+done
+# Expect every capture to exit zero, writing by-crate.json and its source artifacts.
+# I10: verify the original build, bench, workload and startup artifacts for each exercising image.
+for work in fastapi dagster hono ripgrep root; do
+  WORKLOAD=$CAP/$work
+  ZERO_FILE=$CAP/$work-zero
+  python3 "$C/benchmarks/verify.py" matrix-set "$BUILD_PROFILE" "$CRATE_BENCH" "$WORKLOAD" "$ZERO_FILE" ryo_screen
+  jq -e '.kinds["P6-samples"].ryo_screen | .unit == "samples" and (.value | type == "number" and . > 0)' \
+    "$WORKLOAD/by-crate.json" > /dev/null
+done
+# Expect empty output and exit zero. Each P6 value must have attributed samples on this workload.
+benchmark-collector profile image:vec_metered fastapi --by-crate --observers native --out "$CAP/metered"
+python3 "$C/benchmarks/verify.py" meter "$CAP/metered"
+# Expect exit zero with the combined kit's original meter.txt and finalized trace.
+```
+
+```bash
+# I11: exercise the screen on the four-row query under each injected tool.
+cd /workspaces/ryo-build/integration/crates/ryo
+args=(query run --root languages/rust/tests/fixtures/manifests/packages
+      --text 'let f = select name, file, span from "function"; emit f subject file key(span);')
+taskset -c 4 ryo "${args[@]}" > "$CAP/off.answer" 2> "$CAP/off.meter"
+taskset -c 4 ryo-profile "${args[@]}" > "$CAP/combined.answer" 2> "$CAP/combined.meter"
+for tool in allocations heap; do
+  taskset -c 4 ryo-profile-alloc --tool "$tool" "${args[@]}" > "$CAP/$tool.answer" 2> "$CAP/$tool.meter"
+done
+taskset -c 4 valgrind --tool=callgrind --collect-atstart=no --callgrind-out-file="$CAP/callgrind" \
+  ryo-profile --tool instructions "${args[@]}" > "$CAP/instructions.answer" 2> "$CAP/instructions.meter"
+mkfifo "$CAP/control"
+taskset -c 4 perf record -D -1 --control="fifo:$CAP/control" -e cpu-clock:u -F 999 -g -o "$CAP/perf.data" -- \
+  strace -f -yy -e trace=write -o "$CAP/transitions" ryo-profile --tool samples --perf-control "$CAP/control" \
+    "${args[@]}" > "$CAP/samples.answer" 2> "$CAP/samples.meter"
+perf script -i "$CAP/perf.data" > "$CAP/perf-script"
+perf stat -e cycles,instructions,cache-misses,branch-misses true 2> "$CAP/pmu-check" || true
+if grep -Eiq 'permission|not supported|access denied|not counted|unavailable' "$CAP/pmu-check"; then
+  cp "$CAP/pmu-check" "$CAP/pmu-refusal"
+fi
+python3 "$C/application/screen/check-points.py" "$CAP"
+# Exit zero; four identical rows plus header, silent Off, all entered screen points with positive calls for each tool.
+# Inspect the closed trace, outermost Callgrind collection and perf control transitions against the raw artifacts.
+```
+
+```bash
+# I12: read the one-worker pair-screen row and its incoming File::pass calls in the matched fastapi trace.
+test -d "$S" || exit 1
+GATE_TAG=$(git rev-parse --short=9 HEAD)
+MECH_PROJECT=fastapi PRICE_BY_CRATE=0 python3 "$S/price-root-split.py" "$GATE_TAG" > "$CAP/pair-screen"
+awk -F '|' '/^\| The pair screen / {gsub(/[, ]/,"",$4); ok=($4 ~ /^[0-9]+$/ && $4+0>0 && $4+0<=1455145815)}
+END {exit !ok}' "$CAP/pair-screen"
+python3 - "$S" "$GATE_TAG" <<'GATE'
+import runpy, statistics, sys
+from pathlib import Path
+scripts = Path(sys.argv[1])
+graph = runpy.run_path(str(scripts / "price-callgraph.py"))
+base = scripts.parent / "runs/price-line" / sys.argv[2] / "fastapi"
+_, traces = graph["gate_passes"](base / "old", base / "entry", "pair screen")
+calls = []
+for trace in traces:
+    _, edges, _ = graph["graph"](trace)
+    calls.append(sum(n for (_, callee), (n, _) in edges.items() if callee.endswith("File::pass")))
+assert all(calls) and statistics.median(calls) <= 350349, calls
+GATE
+# Expect exit zero for both absolute control totals on the same one-worker fastapi workload.
+```
+
+Require positive attributed P6 samples in the exercising workload and startup Ir from the zero-file image where
+applicable. Require P21 allocator calls and point allocation counts, P35 per-pass outcome frequencies, P36 keyed
+growth at both sizes and P37 coverage of each use case and service method. Require P39 bytes for each linked image
+and P40 seconds for the actual compile unit from build-profile. Match original receipts by kind, unit, workload,
+library and component. Verify each entered point/library/tool tuple against meter.txt and the actual trace or counter
+artifact. Reject missing components, duplicate rows, zero samples and unsupported required PMU counters.
+
+Use Bash with C and S bound as in BUILD.md. Run builder Cargo commands from the workspace containing the
+implementation and stubs. Run the landing scripts from the joined repository root. At I5 and I6 use the matching window
+tag and priced arms with files-mode trace prerequisites from gate-nocopy.md §8.1. Require matched workers.
+
+At I4 require the shared §4.4 screen effects on fastapi, Django, pandas and dagster. Hold TypeScript and Rust at
+their individual floors. Compare fastapi six-shard and one-shard Ir to the shard-specific self-pair floor at fixed
+affinity and input. G1 is a separate comparison. Require equal one- and ten-worker requirement_programs across all
+eight corpora. Read the four Python ten-worker wall targets (0.276, 0.842, 1.090 and 1.668 seconds respectively)
+as whole-fork cells. Report a missed target as OWED. Keep §2.6 cut-step numbering and record residual append Ir.
+
+I11 checks calls and all five answer names. Emit one outcome for each binding examined at the originating pass.
+Exclude already committed skips from the checks pass input and its outcome counts.
+
+B2 also checks rustdoc JSON for the built crate without feature flags. Follow each re-export to its defining path
 (including Presence), compare trait and associated-type bounds, and compare every input and output lifetime in the
 listed methods. The reader GAT must require Self: 'r. The located iterator must borrow both scratch and screens
 for the same lifetime. A missing item, extra item, different origin, weaker bound or different borrow fails B2.
@@ -593,7 +716,7 @@ for the same lifetime. A missing item, extra item, different origin, weaker boun
 |---|
 | add a public item or change a line of api.txt; remove a contract |
 | use `Option` in a public signature, a bare primitive, or a silenced lint (`#[allow]`, `#[expect]`) |
-| take a dictionary in any call but `prepare_screens` (decision 7), or a store or a `FileFacts` in any call; read a word's text other than through `ScreenFile::text` |
+| take a dictionary in any call but `prepare_screens` (decision 7), or a store or a `FileFacts` in any call; read a word's text other than through `ScreenFile::test_text` |
 | copy a column out of the store |
 | add a cargo feature or read an environment switch (`pair-diagnostics`, `VEC_PAIR_*`, `VEC_PAY_PREP` stay behind); read a clock |
 | hand the measuring adapter to a crate-private service |
@@ -610,7 +733,7 @@ Decisions this page applies (spec.md section 10):
 
 1. The operator's part of screening is read from operators' `Gate`/`StepSummary` and each node's `call`/`inputs`; the
    language-aware part is here.
-2. `Answered` rows equal evaluated rows (the case table, row 10).
+2. `ExactCandidate` rows equal evaluated rows (the case table, row 10).
 3. The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the
    dictionary.
 4. Two calls, `contents` then `checks`, execute's fill between (M15).

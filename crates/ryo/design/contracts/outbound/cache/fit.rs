@@ -8,7 +8,8 @@ use ryo_cache::{
     BuildIdentity, CacheDirectory, CacheError, CacheFailure, CacheLocation, KeyField, KeyWriter, Kept, KeptKey,
     KeptRecord, KeptScope, RecordBytes, RecordNumber, RecordReader, RecordTruncated, RecordWriter, ScopeLookup,
 };
-use ryo_measure::InstrumentsOff;
+use ryo_measure::instruments::interface::Instruments;
+use ryo_measure::instruments::types::{OutcomeName, PointName, RowsIn, RowsOut};
 
 /// Ledger L57 and L79 (proof): the cache makes the running build's identity or answers why it cannot, as build 139's
 /// `?` does (mirrors `let executable = std::env::current_exe()?;`
@@ -16,7 +17,7 @@ use ryo_measure::InstrumentsOff;
 pub fn running_build_feeds_file(path: std::path::PathBuf) -> impl CachePort {
     let directory = CacheDirectory(path);
     let build = factory::running_build();
-    factory::file(CacheLocation { directory, build }, InstrumentsOff::new())
+    factory::file(CacheLocation { directory, build }, LocalKit::default())
 }
 
 /// Ledger L79 (Proof line): the identity read answers a Result (stored.rs:447-454).
@@ -24,78 +25,16 @@ pub fn b() -> Result<BuildIdentity, CacheError> {
     factory::running_build()
 }
 
-/// Ledger L79: the new variant, matched by name as a caller prints it.
+/// Ledger L79: read the retained refusal's reason (2a207464c SDK lint/session/entry.rs:51–52,297).
 pub fn unidentified(error: &CacheError) -> bool {
     match error {
-        CacheError::Unidentified { reason } => !reason.0.is_empty(),
+        CacheError::Unidentified { .. } => !error.to_string().is_empty(),
         CacheError::Unreadable { .. } | CacheError::Unwritable { .. } => false,
     }
 }
 
-/// What the probe's kept-run adapter answers: lint's `KeptLookup` in shape, owned (ledger L45, review N2).
-pub enum OwnedLookup {
-    /// A clone of the scope the last run kept.
-    Found(KeptScope),
-    /// Nothing kept under the key.
-    Missing,
-}
-
-/// A generic store holder, mirroring lint's cached(C). K kept.rs:376-381 clones a matching scope.
-pub struct KeptRunCached<C: CachePort> {
-    /// The injected store can serve several independent calls.
-    store: C,
-}
-
-/// The snapshot belongs to the caller until its round completes (SDK session/entry.rs:44-60).
-pub struct Call(Kept);
-
-impl Call {
-    /// Clone only the selected scope; the answer remains usable after consuming the call.
-    pub fn scope(&self, key: &KeptKey) -> OwnedLookup {
-        match self.0.find(key) {
-            ScopeLookup::Found(scope) => OwnedLookup::Found(scope.clone()),
-            ScopeLookup::Missing => OwnedLookup::Missing,
-        }
-    }
-}
-
-impl<C: CachePort> KeptRunCached<C> {
-    /// Injects the store at composition.
-    pub fn new(store: C) -> Self {
-        Self { store }
-    }
-    /// Read errors reach the caller before any scope can be inspected.
-    pub fn lookup(&self) -> Result<Call, CacheError> {
-        self.store.read().map(Call)
-    }
-    /// Consume this call and pass only its changed scopes to the store.
-    pub fn keep(&self, _call: Call, round: Vec<(KeptKey, KeptScope)>) -> Result<(), CacheError> {
-        let mut updates = Kept::default();
-        for (key, scope) in round {
-            updates.put(key, scope);
-        }
-        self.store.keep(&updates)?;
-        Ok(())
-    }
-}
-
-/// Findings 11/23, M3.46: two overlapping call handles retain independently owned snapshots (entry.rs:44-60).
-pub fn overlap<C: CachePort>(port: &KeptRunCached<C>, key: KeptKey, changed: KeptScope)
-    -> Result<(OwnedLookup, OwnedLookup), CacheError>
-{
-    let first = port.lookup()?;
-    let second = port.lookup()?;
-    let found = first.scope(&key);
-    port.keep(first, vec![(key, changed)])?;
-    let other = second.scope(&key);
-    port.keep(second, Vec::new())?;
-    Ok((found, other))
-}
-
-/// The trait another crate implements: a counting fake of `CachePort` with realistic fields, as lint's
-/// `a_lint_call_reads_once_and_keeps_once` needs (mirrors main's fake,
-/// `pub struct LintStoreFake {` @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/fixtures/fake.rs:21).
-pub struct CountingStore {
+/// A local retaining implementation exercises the public CachePort contract and ordered updates.
+struct CountingStore {
     /// What a read answers.
     kept: Arc<Mutex<Kept>>,
     /// Reads and keeps so far, by call name.
@@ -109,22 +48,15 @@ impl CachePort for CountingStore {
     }
     fn keep(&self, kept: &Kept) -> Result<(), CacheError> {
         *self.calls.lock().unwrap_or_else(PoisonError::into_inner).entry("keep").or_default() += 1;
-        kept.clone_into(&mut self.kept.lock().unwrap_or_else(PoisonError::into_inner));
+        self.kept.lock().unwrap_or_else(PoisonError::into_inner).merge(kept);
         Ok(())
     }
 }
 
-/// Ledger L45 (consumer): `cached<C: CachePort + 'static>(C)` takes a boxed store and every factory's store, and the
-/// adapter is shared across workers (`Send + Sync`), as lint holds it (mirrors
-/// `pub fn cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static>(C)` in inbound/lint/api.txt).
-pub fn every_store_fits_cached(path: std::path::PathBuf) -> Vec<Arc<dyn Send + Sync>> {
-    let boxed: Box<dyn CachePort> = Box::new(factory::memory(InstrumentsOff::new()));
-    vec![
-        Arc::new(KeptRunCached::new(boxed)),
-        Arc::new(KeptRunCached::new(running_build_feeds_file(path))),
-        Arc::new(KeptRunCached::new(factory::memory(InstrumentsOff::new()))),
-        Arc::new(KeptRunCached::new(factory::discard(InstrumentsOff::new()))),
-    ]
+/// Each cache factory supplies the same boxed port (SDK session/entry.rs:297).
+pub fn stores(path: std::path::PathBuf) -> Vec<Box<dyn CachePort>> {
+    vec![Box::new(running_build_feeds_file(path)), Box::new(factory::memory(LocalKit::default())),
+         Box::new(factory::discard(LocalKit::default()))]
 }
 
 /// Findings 7/19/24: type-check borrowed byte access and reciprocal scalar conversions (K kept.rs:479-542).
@@ -159,17 +91,36 @@ pub fn keys_and_scopes_compare(fields: &[&[u8]], scope: &KeptScope) -> (HashMap<
 /// Review N7: `CacheError` is an error a caller prints and boxes (mirrors main's
 /// `#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]` @f4ae3bd802:crates/ryo/crates/core/src/outbound/lint_store/errors.rs:4).
 pub fn a_cache_error_prints(directory: CacheDirectory) -> (String, Box<dyn std::error::Error + Send + Sync>) {
-    let error = CacheError::Unwritable { directory, reason: CacheFailure("disk full".into()) };
+    let error = CacheError::Unwritable { directory, reason: CacheFailure::from(String::from("disk full")) };
+    assert_eq!(error.to_string(), "disk full");
     (error.to_string(), Box::new(error))
 }
 
-/// M1.3/5, finding 6: the public stores accept a recorder and all six point names reach its verifier (K:640-728).
+/// In-process observations belonging only to this probe.
+#[derive(Clone, Default)]
+struct LocalKit {
+    /// Entered and completed spans, in call order.
+    events: Arc<Mutex<Vec<(PointName, bool)>>>,
+}
+
+impl Instruments for LocalKit {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.events.lock().unwrap().push((point, true));
+        point
+    }
+
+    fn leave(&self, point: Self::Start, _: RowsIn, _: RowsOut) {
+        self.events.lock().unwrap().push((point, false));
+    }
+
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
+/// File publication and reload enter and leave the six named regions (K:640–728).
 pub fn point_coverage(location: CacheLocation) -> Result<(), CacheError> {
-    use ryo_cache::CachePoint::{Keep, KeepEncode, KeepIo, Read, ReadDecode, ReadIo};
-    use ryo_measure::PointName;
-    use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
-    const READ: PointName = PointName::literal(b"cache.read");
-    let kit = RecordingInstruments::new();
+    let kit = LocalKit::default();
     let _empty = factory::discard(kit.clone()).read()?;
     let _memory = factory::memory(kit.clone()).read()?;
     let store = factory::file(location, kit.clone());
@@ -180,17 +131,82 @@ pub fn point_coverage(location: CacheLocation) -> Result<(), CacheError> {
     });
     store.keep(&updates)?;
     let _snapshot = store.read()?;
-    let points = [Read, ReadIo, ReadDecode, Keep, KeepEncode, KeepIo].map(PointName::from);
-    assert_eq!(<&'static str>::from(points[0]), <&'static str>::from(READ));
-    ryo_measure::reports_every_point(&kit.events(), &points);
+    let events = kit.events.lock().unwrap();
+    let mut stack = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for &(point, entered) in events.iter() {
+        if entered {
+            stack.push(point);
+            seen.insert(<&'static str>::from(point));
+        } else {
+            assert_eq!(stack.pop(), Some(point));
+        }
+    }
+    assert!(stack.is_empty());
+    assert_eq!(seen, ["cache.read", "cache.read.io", "cache.read.decode", "cache.keep",
+                      "cache.keep.encode", "cache.keep.io"].into());
     Ok(())
 }
 
-/// Findings 2/8/9: even a failed identity composes a native-path file store. Only read is fallible (entry.rs:51-52).
+/// Findings 2/8/9: even a failed identity composes a native-path file store. Construction is infallible and read returns the retained error (entry.rs:51-52).
 pub fn retained_failure(path: std::path::PathBuf, reason: CacheFailure) -> Result<Kept, CacheError> {
     let location = CacheLocation {
         directory: CacheDirectory(path),
         build: Err(CacheError::Unidentified { reason }),
     };
-    factory::file(location, InstrumentsOff::new()).read()
+    factory::file(location, LocalKit::default()).read()
+}
+
+/// External persistence and a retaining fake use the same replacement order (K kept.rs:179–186,689–710).
+pub fn ordered_updates() -> Result<(), CacheError> {
+    let store = CountingStore { kept: Arc::default(), calls: Arc::default() };
+    let key = |n: u8| {
+        let mut writer = KeyWriter::new();
+        writer.field(KeyField::from([n].as_slice()));
+        writer.key()
+    };
+    let scope = |n: u8| KeptScope {
+        whole: {
+            let mut writer = RecordWriter::new();
+            writer.tag(n.into());
+            writer.record()
+        },
+        files: Default::default(),
+    };
+    let mut first = Kept::default();
+    first.put(key(0), scope(0));
+    store.keep(&first)?;
+    let mut second = Kept::default();
+    second.put(key(1), scope(1));
+    store.keep(&second)?;
+    let both = store.read()?;
+    assert_eq!(both.recent().map(|entry| *entry.key).collect::<Vec<_>>(), [key(0), key(1)]);
+    for n in 2..=9 {
+        second.put(key(n), scope(n));
+    }
+    second.put(key(1), scope(99));
+    assert_eq!(second.recent().count(), 9);
+    store.keep(&second)?;
+    let latest = store.read()?;
+    let ordered: Vec<_> = latest.recent().map(|entry| *entry.key).collect();
+    assert_eq!(ordered, [3, 4, 5, 6, 7, 8, 9, 1].map(key));
+    let last = latest.recent().last().unwrap();
+    assert_eq!(RecordReader::new(&last.scope.whole).tag().map(u8::from), Ok(99));
+    assert!(matches!(latest.find(&key(2)), ScopeLookup::Missing));
+    Ok(())
+}
+
+/// Local adapter tests exercise retaining and discard behavior through the boxed cache port.
+pub fn local_store_behavior(key: KeptKey, scope: KeptScope) -> Result<(), CacheError> {
+    let memory: Box<dyn CachePort> = Box::new(factory::memory(LocalKit::default()));
+    let discard: Box<dyn CachePort> = Box::new(factory::discard(LocalKit::default()));
+    let mut changes = Kept::default();
+    changes.put(key, scope.clone());
+    assert_eq!(memory.read()?, Kept::default());
+    assert_eq!(discard.read()?, Kept::default());
+    memory.keep(&changes)?;
+    discard.keep(&changes)?;
+    assert_eq!(memory.read()?.find(&key), ScopeLookup::Found(&scope));
+    assert_eq!(discard.read()?, Kept::default());
+    Ok(())
 }

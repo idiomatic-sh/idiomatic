@@ -26,7 +26,9 @@ for dirpath, _, files in os.walk(ROOT):
             section = line.upper(); continue
         m = DEF.match(line)
         # a top-level definition is crate::Name; crate::Enum::Variant and Trait::Assoc are not definitions
-        if m and "NO LONGER PUBLIC" not in section and (m.group(1).count("::") == 1 or HEX.match(m.group(1)) or CONCEPT.match(m.group(1))): owners[m.group(2)].add(rel)
+        if m and re.fullmatch(r"(?:[a-z][a-z0-9_]*::)+", m.group(1)):
+            owners[m.group(2)].add(rel)
+
 fails = 0
 # second pass (review B1): every ryo_<crate>::Name a listing names must be defined, top level, by some listing
 REF = re.compile(r"\b(ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Z][A-Za-z0-9_]*)\b")

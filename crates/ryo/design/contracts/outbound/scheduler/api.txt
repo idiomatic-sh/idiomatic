@@ -3,16 +3,12 @@
 # The public interface of outbound/scheduler: running a set of numbered jobs on workers. One public item per line, in
 # the form of the SDK's listing, sorted within each group. Machine tags: `[derives: ..]` (written as `#[derive(..)]`).
 # Quotes with @rev:path:line for the lines carried from main or the perf branch are in sheet.md, section 5.
-# Compared with the built crate by `cargo public-api -sss` through listing-diff.py. No line carries `-- SURFACE private:`.
+# Compared with the built crate by `cargo public-api -sss` through listing-diff.py.
 # Names no table type. Decisions behind this listing: spec.md section 10 (1 on_owner kept, 2 spread, 3 pool sizing,
 # 4 boxed jobs, 7 the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
 #
-# Public items: 2 use cases with their types, the point type, the port and its 5 types, 2 use-case factories, 3 adapter
-# factories, plus the fakes and their `HeapBlocks` count behind `fixtures`. Variants and fields are listed under their type and not counted as items.
-# `spread` and `workers_to_start` are use cases: the scheduler and the worker counts go in at `new`. `on_owner` has no
-# default body (no-default-trait-methods): every adapter and fake answers it. The three factories sit at
-# `ryo_scheduler::outbound::scheduler::factory::*`, each named for its adapter directory; no `impl SchedulerPort for
-# Arc<P>` (no-sync-in-public-api); `Unavailable.reason` is `SchedulerFailure`; the fakes at the port's fixtures path.
+# Two use cases, their reachable types, one scheduler port and five wiring entry points.
+# Each adapter implements on_owner. The SDK calls through Arc<dyn SchedulerPort> by dereference.
 # The two use-case structs are generic over the measuring adapter `I` they keep (`Instruments` is not object-safe).
 # Files: sheet section 5t.
 #
@@ -23,23 +19,13 @@
 
 # USE CASES
 pub trait ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase: core::marker::Send + core::marker::Sync
-pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>
+pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> ryo_scheduler::Spread<T>
 pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T> }  [derives: Debug]
 pub trait ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase: core::marker::Send + core::marker::Sync
 pub fn ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase::workers_to_start(&self, ryo_scheduler::WorkersAsked) -> ryo_scheduler::WorkerCount
 pub struct ryo_scheduler::WorkersAsked  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
 impl core::convert::From<usize> for ryo_scheduler::WorkersAsked
 impl core::convert::From<ryo_scheduler::WorkersAsked> for usize
-
-# The crate's measuring points
-pub enum ryo_scheduler::SchedulerPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
-pub ryo_scheduler::SchedulerPoint::Spread
-pub ryo_scheduler::SchedulerPoint::Run
-pub ryo_scheduler::SchedulerPoint::Job
-pub ryo_scheduler::SchedulerPoint::OffOwnerJob
-pub ryo_scheduler::SchedulerPoint::OnOwner
-pub ryo_scheduler::SchedulerPoint::WorkersToStart
-impl core::convert::From<ryo_scheduler::SchedulerPoint> for ryo_measure::instruments::types::PointName
 
 # PORTS
 pub trait ryo_scheduler::SchedulerPort: core::marker::Send + core::marker::Sync + core::fmt::Debug
@@ -60,7 +46,9 @@ impl core::convert::From<ryo_scheduler::JobNumber> for u32
 pub struct ryo_scheduler::WorkerCount  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 impl core::convert::From<u32> for ryo_scheduler::WorkerCount
 impl core::convert::From<ryo_scheduler::WorkerCount> for u32
-pub struct ryo_scheduler::SchedulerFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_scheduler::SchedulerFailure  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_scheduler::SchedulerFailure
+impl core::convert::From<ryo_scheduler::SchedulerFailure> for String
 impl core::fmt::Display for ryo_scheduler::SchedulerFailure
 
 # FACTORIES (not a contract)
@@ -73,18 +61,25 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_scheduler::inbound
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon<I: ryo_measure::instruments::interface::Instruments>(ryo_scheduler::WorkerCount, I) -> impl ryo_scheduler::SchedulerPort
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static, I: ryo_measure::instruments::interface::Instruments>(P, I) -> impl ryo_scheduler::SchedulerPort
 pub fn ryo_scheduler::outbound::scheduler::factory::sequential<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_scheduler::SchedulerPort
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [derives: Debug, Default]
-pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks>>
-impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  [derives: Clone, Copy, Debug, PartialEq, Eq]
-impl core::convert::From<u64> for ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks
-impl core::convert::From<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks> for u64
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake;  [derives: Clone, Copy, Debug, Default]
-impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake
-pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake;  [derives: Clone, Copy, Debug, Default]
-impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake
-
 # NO LONGER PUBLIC
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [derives: Debug, Default]  -- test-local implementation or storage (D8)
+pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks>>  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  [derives: Clone, Copy, Debug, PartialEq, Eq]  -- test-local implementation or storage (D8)
+impl core::convert::From<u64> for ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  -- test-local implementation or storage (D8)
+impl core::convert::From<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks> for u64  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake;  [derives: Clone, Copy, Debug, Default]  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake;  [derives: Clone, Copy, Debug, Default]  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake  -- test-local implementation or storage (D8)
+pub enum ryo_scheduler::SchedulerPoint  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Spread  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Run  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Job  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::OffOwnerJob  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::OnOwner  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::WorkersToStart  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+impl core::convert::From<ryo_scheduler::SchedulerPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- not written: two fakes, `SchedulerFake` and `FailingSchedulerFake` (flag F12)
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Fails  -- not written: two fakes (F12)
 pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Runs  -- not written: two fakes (F12)
@@ -99,14 +94,13 @@ pub struct ryo_scheduler::ChildCpu(pub f64)  -- not written: `Instruments` has o
 #   pub fn ryo_scheduler::outbound::run_clock::factory::thread_cpu() -> ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
 #   pub type ryo_scheduler::GateKit
 # Signatures without the measuring adapter: each is public above in the form that takes `I: Instruments`.
-pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- the same signature is public under USE CASES
 pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
 pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
 pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static>(P) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
 pub fn ryo_scheduler::outbound::scheduler::factory::sequential() -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
 # Free functions and impls that are not public:
-pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> core::result::Result<ryo_scheduler::Spread<T>, ryo_scheduler::SchedulerError>  -- `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers, I)` (USE CASES)
+pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> ryo_scheduler::Spread<T>  -- `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers, I)` (USE CASES)
 pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  -- `WorkersToStartUseCase::workers_to_start` on `WorkersToStartUseCaseImpl::new(machine, I)` (USE CASES)
 impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::SchedulerPort for alloc::sync::Arc<P>  -- no-sync-in-public-api: a holder calls through `Arc<dyn SchedulerPort>` by deref
 # (1) Moved: the module paths of core's port. Every item keeps its name; only the path changes.
@@ -114,9 +108,7 @@ impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::Sche
 #   ryo_core::outbound::scheduler::types::{JobCount, JobNumber, WorkerCount}  -> ryo_scheduler::{..}
 #   ryo_core::outbound::scheduler::errors::SchedulerError  -> ryo_scheduler::SchedulerError
 #   ryo_core::outbound::scheduler::factory::{rayon, rayon_over}  -> ryo_scheduler::outbound::scheduler::factory::{..}  (main also `sequential`)
-#   ryo_core::outbound::scheduler::fixtures::fake::{SchedulerFake, CountingSchedulerFake}  -> ryo_scheduler::outbound::scheduler::fixtures::fake::{..}
-#   ryo_core::outbound::scheduler::fixtures::contract::{CASES, check}  -> crate-private (#[cfg(test)]): only the crate's own
-#     adapter tests call them on both sides; the contract gains rows (sheet section 6)
+#   All tests and their helpers are local to test targets.
 # (2) The owner-thread method stays (M19); the proof of concept's own job runner, which reaches rayon without the port, goes.
 pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- kept as `ryo_scheduler::SchedulerPort::on_owner` above (M19), without a default body
 #   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `SpreadUseCase::spread`

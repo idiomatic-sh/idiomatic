@@ -8,7 +8,9 @@ import re
 def line_value(text, key):
     """The joined value of the first `KEY:` line of `text` with its wrapped lines, or "" when no line names the key."""
     lines = text.split("\n")
-    head = re.compile(rf"^\s*-?\s*\**{re.escape(key)}:?\**\s*:?\s*(.*)$")
+    name = re.escape(key)
+    head = re.compile(rf"^\s*-?\s*(?:{name}:|\*\*{name}:\*\*|\*\*{name}\*\*:)\s*(.*)$")
+    values = set()
     for i, line in enumerate(lines):
         m = head.match(line)
         if not m:
@@ -19,9 +21,10 @@ def line_value(text, key):
                 break
             parts.append(more.strip())
         value = " ".join(p for p in parts if p)
-        if value:
-            return value
-    return ""
+        values.add(value)
+    if len(values) > 1:
+        raise ValueError(f"conflicting {key} declarations: {sorted(values)}")
+    return next(iter(values), "")
 
 
 def plant():

@@ -2,8 +2,10 @@
 """check-graph.py [CONTRACTS_DIR]: reads the `IMPORTS:` line of every sheet.md; fails on a cycle, on an import against
 the directions, and on an import of a crate with no sheet. PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; owner chose "B": "the tools
 we're injecting in are just part of the logic. we noop them when we dont want to measure"): `domain/measure` is first in
-the domain order: it imports nothing and every crate may import it."""
+the domain order: it imports nothing. Language providers import only outbound/language."""
 import os, re, sys
+from contract_folders import ACTIVE
+from pathlib import Path
 from sheet_lines import line_value
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ORDER = {"domain": ["measure", "table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
@@ -12,19 +14,36 @@ MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"
        "application": {"domain", "outbound", "application"}, "inbound": {"domain", "outbound", "application"},
        "edges": {"domain", "outbound", "application", "inbound", "languages"}}
 crates, imports, fails = {}, {}, 0
-for dirpath, _, files in os.walk(ROOT):
-    if "sheet.md" not in files or "/inputs" in dirpath: continue
-    if open(os.path.join(dirpath, "sheet.md"), errors="replace").readline().startswith("DROPPED"): continue  # owner 29 Nov: "crate? delete both."
-    rel = os.path.relpath(dirpath, ROOT)
-    if rel.startswith(("benchmarks", "checks")): continue
-    folder = rel.split("/")[0]; name = rel.split("/")[-1]
+LANGUAGE_PACKAGES = "python typescript rust go html css markdown json toml".split()
+for rel in ACTIVE:
+    base = Path(ROOT, rel)
+    folder, name = rel.split("/")[0], rel.split("/")[-1]
     crates[name] = folder
-    text = open(os.path.join(dirpath, "sheet.md"), errors="replace").read()
-    value = line_value(text, "IMPORTS")
-    if not value: print(f"{rel}: no IMPORTS: line"); fails += 1; imports[name] = []; continue
-    body = re.sub(r"\(.*?\)", "", value).replace("`", "")
-    imports[name] = [] if re.match(r"\s*none\b", body, re.I) else [w.strip().split("/")[-1] for w in re.split(r"[,;]", body) if w.strip()]
+    sheet = line_value((base / "sheet.md").read_text(), "IMPORTS")
+    brief = line_value((base / "brief.md").read_text(), "MAY IMPORT")
+    clean = re.sub(r"\([^()]*\)", "", sheet).strip()
+    imports[name] = [] if clean.lower() == "none" else [w.strip() for w in clean.split(",")]
+    if not sheet or not brief:
+        print(f"{rel}: missing IMPORTS or MAY IMPORT")
+        fails += 1
+    if name == "benchmarks":
+        direct = set(re.findall(r"idiomatic-sh-ryo-([a-z]+)", brief))
+        if "the nine languages" in brief:
+            direct.update(LANGUAGE_PACKAGES)
+    else:
+        body = re.sub(r"\([^()]*\)", "", brief).split(";")[0].split(".")[0]
+        body = body.replace("the nine languages", "languages").replace(" only", "").strip()
+        direct = set() if body.startswith(("no Ryo crate", "nothing in", "none")) else {
+            w.strip() for w in body.split(",")}
+    if set(imports[name]) != direct:
+        print(f"{rel}: IMPORTS {sorted(imports[name])} differs from MAY IMPORT {sorted(direct)}")
+        fails += 1
+    if folder == "languages" and imports[name] != ["language"]:
+        print(f"{rel}: languages require exactly the language contract")
+        fails += 1
 for name, deps in imports.items():
+    if name == "benchmarks":
+        continue
     f = crates[name]
     for d in deps:
         d = re.sub(r"[^a-z_]", "", d.lower())

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""coverage.py [CONTRACTS_DIR]: proves the 23 work orders' moves.tsv files account for the perf tip (bead
+"""coverage.py [CONTRACTS_DIR]: proves the 24 work orders' moves.tsv files account for the perf tip (bead
 ryo-fmx3.1.13.23.4.111). Read-only on the product repository; writes coverage.tsv (path, crate, change) beside the
 crate folders and prints one line per failure (nothing when the work orders are complete).
 
@@ -18,7 +18,7 @@ Failures:
 - a tip file two globs claim equally specifically;
 - a left-behind row with no reason (empty note);
 - a row with no source (`-`) whose note cites `from REV:PATH[:LINES] (moved by <crate>)` (a file copied or restated from
-  lines another crate moves) where that source does not exist or the crate is not a folder;
+  lines another crate moves) where the cited source range is absent or the named owner has no corresponding placing move;
 - a row whose source path (or glob) matches nothing at its revision, or whose line range runs past the file's end,
   or whose revision does not exist (rows at other revisions, `restored-main` and `from-branch:`, are checked for
   existence and range only: they claim no tip file)."""
@@ -134,7 +134,7 @@ for n, raw in enumerate(open(os.path.join(ROOT, "BUILD.md"), encoding="utf-8"), 
 
 tip_files = {f for f in tree(TIP) if f.startswith("crates/ryo/")}
 claims = collections.defaultdict(list)  # tip path -> [(explicit, specificity, crate, where, lines, change)]
-FROM = re.compile(r"\bfrom ([0-9a-f]{9,40}):([^\s:]+):?([0-9,-]*) \(moved by ([a-z/]+)\)")
+FROM = re.compile(r"\bfrom ([0-9a-f]{9,40}):([^\s:]+)(?::([^\s]+))? \(moved by ([a-z/]+)\)")
 for crate, where, rev, path, lines, dest, change, note in rows:
     if rev in NO_SOURCE or path in NO_SOURCE:
         for frev, fpath, flines, owner in FROM.findall(note):
@@ -143,6 +143,25 @@ for crate, where, rev, path, lines, dest, change, note in rows:
                 fails.append(f"{where}: the cited source {frev}:{fpath} does not exist")
             elif owner not in FOLDERS:
                 fails.append(f"{where}: cites {fpath} as moved by {owner}, which is not a crate folder")
+            else:
+                count = line_count(frev, fpath)
+                try:
+                    requested = ranges(flines) or [(1, count)]
+                    if any(a < 1 or b < a or b > count for a, b in requested):
+                        raise ValueError()
+                except ValueError:
+                    fails.append(f"{where}: invalid source range {flines} for {fpath} ({count} lines)")
+                    continue
+                covered = set()
+                for placing, location, rev2, path2, lines2, dest2, change2, _ in rows:
+                    if placing != owner or rev2 != frev or change2 == "left-behind" or dest2 in NO_SOURCE:
+                        continue
+                    if not any(glob_regex(pattern).fullmatch(fpath) for pattern in braces(path2)):
+                        continue
+                    for lo, hi in ranges(lines2) or [(1, count)]:
+                        covered.update(range(lo, hi + 1))
+                if any(n not in covered for lo, hi in requested for n in range(lo, hi + 1)):
+                    fails.append(f"{where}: {owner} has no placing move covering {frev}:{fpath}:{flines}")
         continue
     if change == "left-behind" and not note.strip():
         fails.append(f"{where}: left-behind {path} gives no reason")

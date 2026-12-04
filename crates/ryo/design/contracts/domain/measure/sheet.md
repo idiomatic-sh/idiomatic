@@ -20,10 +20,7 @@ Owner: "yes you've amde it too comoplex simplify it"; "the "feature flags" shoul
 - `ryo_measure` holds only: the trait `Instruments: Clone + Send + Sync + 'static` with `type Start`,
   `enter(PointName) -> Self::Start`, `leave(Self::Start, RowsIn, RowsOut)`, `outcome(PointName, OutcomeName)`; the
   newtypes `PointName`, `RowsIn`, `RowsOut`, `OutcomeName` and the Off start `Unmeasured`; `InstrumentsOff` (zero-sized;
-  inline enter returns Unmeasured and inline leave/outcome return unit; the product default); under `fixtures`, inside
-  the `instruments` concept, the
-  test double `RecordingInstruments` and the contract checks `reports_every_point`, `tool_contract`. It holds no
-  allocator, because allocation tests count with `dhat`, as build 139.
+  inline enter returns Unmeasured and inline leave/outcome return unit). Allocation tests count with dhat.
 - Not public (api.txt `# NO LONGER PUBLIC`): the nine per-tool traits (`Clock` .. `Hardware`, `RunCounters`) and
   their Offs, `Kit<C, A, N, T, I, S, H, W, R>`, `KitStart`, `AllOff`, the `with_<tool>` builders, the per-tool getters
   on `Instruments`, `lines` with `MeterLines`/`MeterLine` (in `ryo_profile::outbound::instruments::types`), `ThreadCpu`,
@@ -42,14 +39,14 @@ printing it. Lint owns the independent live report.
 
 - Tastemaker: `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing`, `measure-is-pure` keep
   their meaning with these names; `every-tool-has-off` is retired (one Off for the one trait); `domain-measure` has
-  `contracts = []`. G5 is checked per binary; G6 is "the `ryo` binary links no ryo_profile code".
+  an ordinary service placement with private tests. G5 is checked per binary; G6 is "the `ryo` binary links no
+  ryo_profile code".
 
 ## 1. Owns
 
 The contract of measuring at points: the trait `Instruments` that every measuring service is handed through its `new`,
-its point, row and outcome values, the one Off `InstrumentsOff`, and under `fixtures` the test double
-`RecordingInstruments` and the contract checks. It does not own the real tools (adapters of the same trait in
-`ryo_profile`, outbound/profile, composed only by a caller who opts in), allocation counts (`dhat`, in each allocation
+its point, row and outcome values, its Off. Real tools are adapters in
+`ryo_profile`. Other owners supply allocation counts (`dhat`, in each allocation
 test), where the points are (each crate's own `<Crate>Point`), which adapter an image composes (the edges), or anything
 measured out of process (the benchmarks' collector, by crate).
 
@@ -68,10 +65,10 @@ No crate. Its clocks, switches and counters, each private to the code that keeps
   once
   it is open, keyed by the operator's or stage's text name, with rows in and out.
   `pub fn configure(path: &Path) -> std::io::Result<()> {`  @2a207464c:crates/ryo/crates/values/src/profile.rs:19
-  `pub fn enter(node: usize, input: usize)`  @2a207464c:crates/ryo/crates/values/src/profile.rs:83
+  `pub fn enter(node: usize, input: usize) -> Option<ThreadTime> {`  @2a207464c:crates/ryo/crates/values/src/profile.rs:83
   `if OUTPUT.get().is_none() {`  @2a207464c:crates/ryo/crates/values/src/profile.rs:84
   `pub fn rows_in(rows: usize) {`  @2a207464c:crates/ryo/crates/values/src/profile.rs:102
-  `pub fn leave(start: ThreadTime, kind: &str,`  @2a207464c:crates/ryo/crates/values/src/profile.rs:113
+  `pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {`  @2a207464c:crates/ryo/crates/values/src/profile.rs:113
   `configure` has no caller at build 139, so every `enter` returns
   at line 84: the ledger is dormant, and no gate image runs it. It is keyed per program and phase (`scope(id, phase)`,
   profile.rs:56; the key `(query, phase, kind)`, :120), counts a run only when fresh (`metrics[0] += u64::from(ran)`,
@@ -123,8 +120,6 @@ pub struct Unmeasured;
 // FACTORIES
 /// The zero-sized service, exported as InstrumentsOff in this module and at root.
 pub struct InstrumentsService;
-// fixtures (feature "fixtures", test-only), in `instruments::fixtures`: RecordingInstruments::{new, default, events,
-// enters}, RecordedEvents, RecordedEvent, EnterCount, tool_contract::{reports_every_point, tool_contract}
 ```
 
 How a crate uses it (the pattern every crate follows; its own points come from each crate's spec.md section 9):
@@ -160,12 +155,12 @@ let start = self.instruments.enter(OperatorsPoint::Run.into());
 self.instruments.leave(start, RowsIn::from(read), RowsOut::from(made));
 ```
 
-The edges: the product and every plain gate image compose `InstrumentsOff::new()` and hand a clone to every service's
-`new`;
-a `*_metered` image, the `ryo-profile` binary and an SDK user pass a real adapter of `ryo_profile` (outbound/profile;
-`InstrumentsRunCountersAdapter` among them) through the SDK's `Linter::instrumented(languages, pool, cache, adapter,
-report)`; tests compose
-`InstrumentsOff::new()` or `RecordingInstruments`. The METER row (metered images only; the Off prints nothing) is
+The product and plain gate images pass InstrumentsOff through each service's constructor. The metered lint image uses
+`cache::at_with(path, kit.clone())` for a retained run, `cache::memory_with(kit.clone())` for a reusable run,
+and `cache::off()` for a fresh run. In each arm it calls
+`Linter::instrumented(languages, pool, store, kit.clone(), report.clone())` with that concrete store. The profiler calls
+`ryo_cli::resources::run(here, machine, CommandLine(rest), adapter)`; after worker joins it prints the adapter's
+METER lines and calls finish(). Tests pass Off or their local mock. The metered image and profiler print
 `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` (profiling.md 1.4, as `checks/profiling.py outputs` reads it;
 `<crate>` uses the emitting library from the crate map; sdk maps to ryo); the clock's keys `calls cpu_ns self_cpu_ns
 wall_ns off_cpu_ns
@@ -189,63 +184,45 @@ Why each shape (PATTERN.md section 5's five tests):
   counters are adapters in `ryo_profile`. The crate has no `unsafe` (build 139's workspace forbids `unsafe_code`).
 
 **Files** (domain pattern, PATTERN.md sections 2 and 3): `src/lib.rs` (README via include_str!, the `pub mod` line and
-the flat `pub use` of
-every listed item); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`);
+the explicit crate-root exports); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`);
 `src/instruments/service.rs` (`InstrumentsService` aliased as `InstrumentsOff`); `src/instruments/types.rs`
 (`PointName`, `RowsIn`, `RowsOut`,
-`OutcomeName`, `Unmeasured`); `src/instruments/service_test.rs`; `src/instruments/fixtures.rs` (mod lines, behind
-`fixtures`); `src/instruments/fixtures/recording_instruments.rs`, `.../recording_instruments/service.rs`,
-`.../recording_instruments/service_test.rs`, `.../recording_instruments/types.rs`,
-`src/instruments/fixtures/tool_contract.rs`; `benches/performance.rs`.
+`OutcomeName`, `Unmeasured`); `src/instruments/service_test.rs`; `benches/performance.rs`.
 
-### 5t. Tastemaker (tm-entries.md section 10)
+### 5t. Tastemaker (tm-entries.md section 5)
 
-**Files.** The concept tree (PATTERN.md sections 2 and 3); each directory's module file `<dir>.rs` holds `mod` lines
-only. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no dependencies),
-`benches/performance.rs`, `tests/listing.rs`, `tests/tastemaker.rs`.
+**Files.** The concept tree (PATTERN.md sections 2 and 3); each value module declares only its value and test
+modules. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no
+dependencies),
+`benches/performance.rs` and `tests/listing.rs`.
 
 ```text
 src/
 ├── cases.rs                            # shared test-only CASES runner support
-├── lib.rs                              # the `pub mod` line and the flat `pub use` of every listed item
-├── instruments.rs                      # mod lines of instruments/ (fixtures behind the fixtures feature)
+├── lib.rs                              # the `pub mod` line and the explicit crate-root exports
+├── instruments.rs                      # mod lines of instruments/
 └── instruments/                        # the measuring contract, the one concept
-    ├── point_name.rs  # mod lines: value and test-only value_test
+    ├── point_name.rs  # mod value; #[cfg(test)] mod value_test;
     ├── point_name/{value.rs,value_test.rs}  # opaque value and cases
-    ├── rows_in.rs  # mod lines: value and test-only value_test
+    ├── rows_in.rs  # mod value; #[cfg(test)] mod value_test;
     ├── rows_in/{value.rs,value_test.rs}  # opaque value and cases
-    ├── rows_out.rs  # mod lines: value and test-only value_test
+    ├── rows_out.rs  # mod value; #[cfg(test)] mod value_test;
     ├── rows_out/{value.rs,value_test.rs}  # opaque value and cases
-    ├── outcome_name.rs  # mod lines: value and test-only value_test
+    ├── outcome_name.rs  # mod value; #[cfg(test)] mod value_test;
     ├── outcome_name/{value.rs,value_test.rs}  # opaque value and cases
     ├── interface.rs                    # the trait Instruments: enter, leave, outcome
     ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off every default composition passes
     ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
-    ├── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
-    ├── fixtures.rs                     # mod lines: recording_instruments, tool_contract
-    └── fixtures/                       # test support, never in a release image
-        ├── tool_contract.rs            # reports_every_point, tool_contract: the cases every adapter runs
-        ├── recording_instruments.rs    # mod lines: service, types, service_test
-        └── recording_instruments/      # the recording test double
-            ├── enter_count.rs  # mod lines: value and test-only value_test
-            ├── enter_count/{value.rs,value_test.rs}  # opaque value and cases
-            ├── service.rs              # RecordingInstruments: records every enter, leave and outcome
-            ├── service_test.rs         # records in order, counts enters, the checks fail where they must
-            └── types.rs                # RecordedEvents, RecordedEvent, EnterCount
+    └── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
 ```
 
-**Entries.** `crate-measure`, `domain-measure` (`contracts = []`: `instruments/` is a concept with its service, the
-Off), `internal-package-allowlist` (allowed-packages = []); `measure-is-pure` uses no-normal-dependencies for all
-normal declarations
-(`every-tool-has-off` is retired); `test-only-features` gains `idiomatic-sh-ryo-measure/fixtures`.
+**Entries.** The crate and domain placements cover the local service, its interface and private service tests.
+The internal package allowlist is empty. Measure-is-pure checks every normal declaration.
 
 ## 6. Proof it brings
 
-tests.tsv: `succeeds [zero_sized]`, `succeeds [tool_contract]`,
-`recording_instruments_records_in_order`, `recording_instruments_counts_enters_per_point`,
-`reports_every_point_fails_on_an_unentered_point`, `reports_every_point_fails_on_an_unbalanced_enter`,
-`reports_every_point_passes_interleaved_workers`, `listing_matches`, `tastemaker_rules_hold`. Each opaque value also
-has a round-trip CASES row. The product cost: G1
+tests.tsv lists the four scalar round trips, Off size, direct nested-worker calls to Off, a private nested-batch mock
+and the public listing. The product cost is bounded by G1
 (+0.2% instructions or less on TOTAL and each eligible non-std crate reaching 1% against build 139 with
 `InstrumentsOff`) and the real-tool gate row
 (gate-nocopy.md: no profile_tools or fixture symbol in a release image). Compile probes: `fit.rs`.
@@ -256,20 +233,26 @@ None. It must cost nothing in the product: `InstrumentsOff` compiles away, run c
 
 ## 8. Benchmarks that cover it
 
-`benches/performance.rs` (divan, harness = false): `bare_probe`, `off_probe`, `off_outcome`, `recording_probe` at N and
-4N, printing ns-per-element, ns-per-element-4n, growth-percent (Asymptote `performance/measure`); under Callgrind
+`benches/performance.rs` runs bare_probe, off_probe and off_outcome at N and 4N, reporting ns-per-element,
+ns-per-element-4n and growth-percent (Asymptote performance/measure). Under Callgrind
 `off_probe`'s instructions equal `bare_probe`'s (brief.md I11).
+
+Construct Off through its public new.
 
 ## 9. Checks
 
 IMPORTS: none
 CROSSED: per point
 
-Outside crates: none (`measure-is-pure`). Dev: divan, the crate itself with `features = ["fixtures"]`. Measured
-services receive Instruments. Languages import its language-contract re-export. Table and symbols have no normal
-dependency on measure. No feature but `fixtures`; the stubs carry it
-(checks/stub-workspace.py:39-41), and a dev-dependency on idiomatic-sh-ryo-measure always names
-`features = ["fixtures"]`.
+Normal dependencies: none. Dev dependencies: divan only. Test code implements its mock locally.
+
+H4 inventory. SDK and language use the qualified Off alias. The composition graph names InstrumentsService::new.
+Instruments, its Start and its three calls are implemented by profile. Their signatures require PointName, OutcomeName,
+RowsIn and RowsOut; Off returns Unmeasured. Clients construct typed names and pass and read row counts through From.
+Tests and probes name the const name literals. The implementation name is public at its qualified path only.
+No external listing, probe or composition uses the row-count byte
+constructors, the extra conformance aliases or EnterCount. Build 139 importer-source searches find byte conversions
+on primitive integers only. D8 places event storage, its accessors and point-coverage assertions in the calling test.
 
 ## 10. Decisions for the owner              (each: why; what we get; my pick)
 
@@ -303,12 +286,8 @@ dependency on measure. No feature but `fixtures`; the stubs carry it
 10. Where the `'static` bound every erasing caller needs is written. **On the trait**
     (`Instruments: Clone + Send + Sync + 'static`); no caller writes `I: 'static`. One bound instead of one per factory
     line; every adapter owns its state (fit.rs `linked`, `erase`).
-11. Where the test double and the contract cases live. **Inside the `instruments` concept**: `src/instruments/fixtures/`
-    (`recording_instruments/`, `tool_contract.rs`), under `fixtures`; the domain spec places every `src/<dir>` as a
-    concept, and a non-contract concept holds `fixtures/{*fixture}` but not `fixtures/contract.rs`.
-12. What `reports_every_point` checks. **Each listed point entered; each point's enters equal its leaves**; no nesting
-    check across points, because a multi-worker fixture interleaves balanced points and `RecordedEvent` carries no
-    thread.
+11. D8: "Every single crate needs to be self-contained." Measure uses private tests and exports only production code.
+12. Local tests check both workers’ nested spans, row counts and outcomes.
 
 ## 11. Not checked
 

@@ -5,13 +5,14 @@
 # The public interface of application/project, one public item per line, sorted within each group.
 # The quotes behind every line are in sheet.md section 5, each with @<rev>:<path>:<line>.
 # Owns: the cross-file phase of a lint call, once per call over every request.
-# Layout reads Programs::bases for each selected ordinal; each matching node retains its incomplete scope.
+# Layout reads Programs::bases for each ordinal. Closed work reuses Programs::plan(rule) and its group buffers (upgrades 2.6, 4.6).
+# Execute owns AnswerTable<S>, BindingRefusal, ProjectRefusal, PartialCause and AnswerText. Borrow display text via AsRef<str>.
 # Visit readers write ProjectFileRows; drain_into sends accepted rows to the concrete fill writer.
-# Borrow SourcePath via AsRef<str> for pack and request paths. RequestDependencies retains provider names and entry kinds.
+# Borrow SourcePath via AsRef<str> for pack and request paths. RequestDependencies retains the original dependency states and entry kinds.
 # One coordinator dispatch evaluates each distinct request with its own subjects, hosts, row policy and loaded set.
 # Layouts use root, authority, scope, inventory and selected relations. ClosedPopulations retains validated reads.
-# 78 public lines: 49 USE CASES, 4 PORTS (`CrossFileSpread` and the two opaque values it names), 25 FACTORIES (the kit, `Run` and
-# `Spread` in `CrossFileEnv`, `SpreadService`, the kit in the two other impls); the private `CrossFilePoint` (27 lines).
+# Public interfaces, supporting values and factories follow.
+# The private point vocabulary follows the public sections.
 # Inside the crate, seven crate-private concepts (sheet 5t).
 # No layout word appears in any signature: `World`, `Block`, `Words`, `Population`, `Transfer`, `Rc<Table>`,
 # `HashMap<usize, FileFrontier>` and `Vec<u64>` are absent on purpose (sheet section 9).
@@ -43,21 +44,22 @@
 # under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason (the stub generator writes each as `pub(crate)`).
 
 # USE CASES
-pub trait ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S: ryo_table::Tables>: Send + Sync
-pub fn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase::project_population(&self, &ryo_programs::Programs, &[ryo_operators::RuleOrdinal], ryo_cross_file::ProjectInputs<'_>) -> ryo_cross_file::ProjectPopulation<S::Packed>
+pub trait ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments>: Send + Sync
+pub fn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase::project_population(&self, &ryo_programs::Programs, &[ryo_operators::RuleOrdinal], ryo_cross_file::ProjectInputs<'_>) -> ryo_cross_file::ProjectPopulation<S::Packed, I>
 pub trait ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S: ryo_table::Tables>: Send + Sync
 pub fn ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase::receive(&self, &mut ryo_cross_file::Handover<S>)
 pub trait ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase: Send + Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::Store: ryo_table::Tables
 pub fn ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase::cross_file(&self, ryo_cross_file::CrossFileRun<'_>, ryo_cross_file::Handovers<Self::Store>, &mut ryo_cross_file::ClosedPopulations<<Self::Store as ryo_table::Tables>::Packed>) -> Result<ryo_cross_file::CrossFileAnswers<Self::Store>, ryo_cross_file::CrossFileError>
-pub fn ryo_cross_file::Handover::new(&ryo_symbols::FrozenDictionary) -> Self
+pub fn ryo_cross_file::Handover::new(&ryo_symbols::FrozenDictionary, ryo_execute::AbsentWord, &[ryo_cross_file::TransferVocabulary<'_>]) -> Self
+pub struct ryo_cross_file::TransferVocabulary<'a> { pub language: ryo_language::LanguageNumber, pub reasons: &'a [ryo_relations::UnknownName] }
 pub fn ryo_cross_file::Handover::file(&mut self) -> ryo_cross_file::FileHandover<'_, S>
 pub struct ryo_cross_file::FileHandover<'h, S: ryo_table::Tables>
 impl<S: ryo_table::Tables> ryo_execute::CrossFileSink<S> for ryo_cross_file::FileHandover<'_, S>
 # The private mapper lent by FileHandover::numbers IMPLEMENTS `ryo_table::CarryNumbers`.
 pub struct ryo_cross_file::ClosedRule { pub binding: ryo_execute::BindingPlace, pub rule: ryo_operators::RuleOrdinal, pub rows: ryo_execute::RowKeeping }
 pub struct ryo_cross_file::CrossFileRequest<'r> { pub programs: &'r ryo_programs::Programs, pub request: ryo_execute::RequestPlace, pub inputs: ryo_cross_file::ProjectInputs<'r>, pub rules: &'r [ryo_cross_file::ClosedRule], pub inventory_files: &'r [ryo_cross_file::RequestFile<'r>], pub files: &'r [ryo_cross_file::RequestFile<'r>], pub hosted: &'r [&'r dyn ryo_execute::HostTables] }
-pub struct ryo_cross_file::CrossFileRun<'r> { pub requests: &'r [ryo_cross_file::CrossFileRequest<'r>] }
+pub struct ryo_cross_file::CrossFileRun<'r> { pub requests: &'r [ryo_cross_file::CrossFileRequest<'r>], pub bindings: &'r [ryo_execute::ScanBinding], pub registered_work: ryo_table::Count }
 pub enum ryo_cross_file::RequestFile<'r>
 pub enum ryo_cross_file::RequestFile::Absent { file: ryo_relations::FileId, path: ryo_language::SourcePath<'r> }
 pub enum ryo_cross_file::RequestFile::Read { file: ryo_relations::FileId, path: ryo_language::SourcePath<'r>, version: &'r ryo_corpus::FileVersion }
@@ -71,9 +73,9 @@ pub enum ryo_cross_file::ProjectAuthority::Disk(&'a std::path::Path)
 pub enum ryo_cross_file::ProjectRoot  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub enum ryo_cross_file::ProjectRoot::Refused(ryo_language::ToolMessage)
 pub enum ryo_cross_file::ProjectRoot::Usable
-pub struct ryo_cross_file::ProjectPopulation<K: ryo_table::TableRead + Send + Sync + 'static>
+pub struct ryo_cross_file::ProjectPopulation<K: ryo_table::StoredRead + Send + Sync + 'static, I: ryo_measure::instruments::interface::Instruments>
 pub fn ryo_cross_file::ProjectPopulation::per_file(&self, ryo_operators::RuleOrdinal) -> ryo_cross_file::ProjectReach
-impl<K: ryo_table::TableRead + Send + Sync + 'static> ryo_execute::ProjectTables for ryo_cross_file::ProjectPopulation<K>
+impl<K: ryo_table::StoredRead + Send + Sync + 'static, I: ryo_measure::instruments::interface::Instruments> ryo_execute::ProjectTables for ryo_cross_file::ProjectPopulation<K, I>
 pub struct ryo_cross_file::CrossFileAnswer<S: ryo_table::Tables> { pub request: ryo_cross_file::RequestNumber, pub rule: ryo_operators::RuleOrdinal, pub answer: ryo_execute::RuleAnswer<S>, pub skipped: Box<[ryo_language::FilePath]>, pub partial: Box<[ryo_cross_file::CrossFilePartial]> }
 pub struct ryo_cross_file::CrossFilePartial { pub at: ryo_cross_file::PartialPlace, pub read: ryo_execute::PartialRead }
 pub enum ryo_cross_file::PartialPlace
@@ -87,20 +89,26 @@ pub enum ryo_cross_file::BudgetCheck  [derives: Clone, Copy, Debug, PartialEq, E
 pub enum ryo_cross_file::BudgetCheck::Fits
 pub enum ryo_cross_file::BudgetCheck::Exceeds
 pub struct ryo_cross_file::CrossFileAnswers<S: ryo_table::Tables> { pub rules: Vec<ryo_cross_file::CrossFileAnswer<S>>, pub dependencies: Vec<ryo_cross_file::RequestDependencies>, pub unread: Box<[ryo_cross_file::RequestUnread]> }
-pub struct ryo_cross_file::ClosedPopulations<K: ryo_table::TableRead + Send + Sync + 'static>
+pub struct ryo_cross_file::ClosedPopulations<K: ryo_table::StoredRead + Send + Sync + 'static>
 pub fn ryo_cross_file::ClosedPopulations::new() -> Self
-pub struct ryo_cross_file::RequestDependencies { pub request: ryo_execute::RequestPlace, pub consulted: Vec<ryo_language::FilePath>, pub observed: Vec<ryo_language::EntryObservation> }
+pub struct ryo_cross_file::RequestDependencies { pub request: ryo_execute::RequestPlace, pub consulted: Vec<ryo_language::ProjectDependency>, pub observed: Vec<ryo_language::EntryObservation> }
 pub struct ryo_cross_file::RequestUnread { pub request: ryo_cross_file::RequestNumber, pub files: Box<[ryo_language::Refused]> }
-pub enum ryo_cross_file::CrossFileError  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_cross_file::CrossFileError  [derives: Clone, Debug, PartialEq, Eq, Hash]
 pub enum ryo_cross_file::CrossFileError::WorkersFailed
+pub enum ryo_cross_file::CrossFileError::MemoryRead(ryo_language::ToolMessage)
 
 # PORTS
-# the part the cross-file use case is handed through `CrossFileEnv`, swappable inside this crate only: only this crate's `CrossFileUseCaseImpl` calls it, and
-# `CrossFileJobs` and `JobAnswers` have no public method, so its implementers are this crate's `SpreadService` and its test fixture
+# CrossFileEnv supplies the spread policy. Production and fixture implementations share the same port.
+# A replacement counts groups, runs disjoint interleaved shards and appends tagged answers.
 pub trait ryo_cross_file::domain::spread::interface::CrossFileSpread<S: ryo_table::Tables>: Send + Sync
 pub fn ryo_cross_file::domain::spread::interface::CrossFileSpread::spread(&self, ryo_cross_file::CrossFileJobs<'_, S>) -> Result<ryo_cross_file::JobAnswers<S>, ryo_cross_file::CrossFileError>
 pub struct ryo_cross_file::CrossFileJobs<'r, S: ryo_table::Tables>
 pub struct ryo_cross_file::JobAnswers<S: ryo_table::Tables>
+pub fn ryo_cross_file::CrossFileJobs::group_count(&self) -> ryo_table::Count
+pub fn ryo_cross_file::CrossFileJobs::registered_work(&self) -> ryo_table::Count
+pub fn ryo_cross_file::CrossFileJobs::run_shard(&self, ryo_scheduler::JobNumber, ryo_scheduler::WorkerCount) -> Result<ryo_cross_file::JobAnswers<S>, ryo_cross_file::CrossFileError>
+pub fn ryo_cross_file::JobAnswers::new() -> Self
+pub fn ryo_cross_file::JobAnswers::append(&mut self, Self)
 
 # FACTORIES (not a contract)
 pub fn ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, E::Stores, E::Run, E::Locate, E::Spread, E::Budget, E::Instruments) -> Self where E: ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv
@@ -111,9 +119,14 @@ pub trait ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Stores: ryo_table::StoreFactory + Send
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Locate: ryo_tree::Locate + core::clone::Clone + core::marker::Send + core::marker::Sync
 pub type ryo_cross_file::inbound::use_cases::cross_file::use_case::CrossFileEnv::Run: ryo_operators::Run<<Self::Stores as ryo_table::StoreFactory>::Store> + Send + Sync
-pub struct ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F, I>
-pub fn ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, F, I) -> Self where F: ryo_table::StoreFactory + Send, I: ryo_measure::instruments::interface::Instruments
-impl<S: ryo_table::Tables, F: ryo_table::StoreFactory<Store = S> + Send, I: ryo_measure::instruments::interface::Instruments> ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S> for ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<F, I>
+pub trait ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv: Send + Sync
+pub type ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv::Stores: ryo_table::StoreFactory + Send
+pub type ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv::Catalog: ryo_relations::Catalog + Send + Sync
+pub type ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv::Description: ryo_relations::Description + Send + Sync
+pub type ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub struct ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<E>
+pub fn ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl::new(std::sync::Arc<dyn ryo_language::LanguagePort>, E::Stores, E::Catalog, E::Description, E::Instruments) -> Self where E: ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv
+impl<S: ryo_table::Tables, E: ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationEnv> ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<S, E::Instruments> for ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl<E> where E::Stores: ryo_table::StoreFactory<Store = S>
 pub struct ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl<I>
 pub fn ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
 impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S> for ryo_cross_file::inbound::use_cases::receive::use_case::ReceiveUseCaseImpl<I>
@@ -139,10 +152,10 @@ impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> 
 #           `Evaluated` (whole answers, across requests) is private here; `Reuse` (a node's result seeded; `Reuse` is carried: operators' `FileBuffers::seed` takes the memo's table (finish/session.rs:205-221)
 #           into the executor, session.rs:217) needs domain/operators (the adversarial review P4)
 
-# this crate CALLS, privately: `ryo_relations::description::interface::Description`
+# this crate CALLS, privately: `ryo_relations::catalog::interface::Catalog`, `ryo_relations::description::interface::Description`
 #   (`needs_notes`, to split the relations read in the visit: executor check_session/project.rs:62, moved to project_population)
-#   through its unit service `ryo_relations::DescriptionService` (no state, `Clone + Copy + Default`, built by `Default` where
-#   called), as the relations listing's header allows; not injected, since it holds no collaborator or per-run state of its own.
+# Catalog resolves ordered project bases per ordinal; Description partitions them by needs_notes.
+# Both belong to the injected population environment.
 # (private) seven concepts under src/domain/ (sheet 5t): `population` (the project read), `carry` (a file's hand-over into the worker's), `joined`
 #   (a request's joined inputs and their release), `last_reader` (last-reader counts), `repeats` (equal answers once, the `Reuse` seed), `evaluate`
 #   (one cross-file program through the injected `CrossFileEnv::Run`, build 139's `finish::Exec` per program, batch.rs:783,
@@ -156,15 +169,16 @@ pub struct ryo_cross_file::domain::spread::service::SpreadService<I>
 pub fn ryo_cross_file::domain::spread::service::SpreadService::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self where I: ryo_measure::instruments::interface::Instruments
 pub trait ryo_cross_file::domain::budget::interface::RuleBudget: Send + Sync
 pub fn ryo_cross_file::domain::budget::interface::RuleBudget::check(&self, ryo_operators::RuleOrdinal) -> Result<ryo_cross_file::BudgetCheck, ryo_language::ToolMessage>
-pub struct ryo_cross_file::domain::budget::service::UnboundedBudget  [derives: Clone, Copy, Debug, Default]
-pub fn ryo_cross_file::domain::budget::service::UnboundedBudget::new() -> Self
-impl ryo_cross_file::domain::budget::interface::RuleBudget for ryo_cross_file::domain::budget::service::UnboundedBudget
+pub struct ryo_cross_file::domain::budget::service::UnboundedBudget<I>  [derives: Clone, Debug]
+pub fn ryo_cross_file::domain::budget::service::UnboundedBudget::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_cross_file::domain::budget::interface::RuleBudget for ryo_cross_file::domain::budget::service::UnboundedBudget<I>
 impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_cross_file::domain::spread::interface::CrossFileSpread<S> for ryo_cross_file::domain::spread::service::SpreadService<I>
 
 # NO LONGER PUBLIC
 # the crate's point type, private (no use case names it); each variant's stable name after `--`
 pub enum ryo_cross_file::CrossFilePoint  -- SURFACE private: no use case names it; src/inbound/use_cases/cross_file/types.rs
 pub enum ryo_cross_file::CrossFilePoint::ProjectPopulation  -- "cross_file.project_population"
+pub enum ryo_cross_file::CrossFilePoint::BudgetCheck  -- "cross_file.budget.check"
 pub enum ryo_cross_file::CrossFilePoint::PopulationFiles  -- "cross_file.population.files" (build 139's `collect-files`)
 pub enum ryo_cross_file::CrossFilePoint::PopulationEntries  -- "cross_file.population.entries" (`collect-entries`)
 pub enum ryo_cross_file::CrossFilePoint::PopulationObserve  -- "cross_file.population.observe" (`collect-observe`)

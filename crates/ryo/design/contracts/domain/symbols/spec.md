@@ -30,7 +30,7 @@ Sync, with a layout that can change inside this crate alone.
 
 | Term | Meaning |
 |---|---|
-| `TextId` | a text's number in the dictionary that gave it, dense from zero |
+| `TextId` | a compact run word numbered from zero |
 | frozen dictionary | a read-only dictionary (`FrozenDictionary`), safe to read from every worker; cloning shares it |
 | layer | a `Dictionary` over a frozen base: numbers below the base's count are the base's words, its own texts follow |
 | seeded | a worker's own dictionary holding a copy of the declared words under the same numbers, with an empty base |
@@ -81,7 +81,7 @@ pub trait Intern: Lookup {
 impl FrozenDictionary {
     /// A file's words over this base: numbers below the base's count are the base's words. Open separate fact and named layers per worker.
     pub fn layer(&self) -> Dictionary;
-    /// Whether two frozen dictionaries are one body, so ids below the count need no translation.
+    /// Whether two frozen dictionaries are one body, so the worker can reuse its cached base-to-run translation.
     pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
 }
 
@@ -119,7 +119,7 @@ pub struct TextId(u32);
 pub struct TextBytes<'a>(&'a [u8]);
 /// How many texts a dictionary holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct TextCount(u32);
+pub struct TextCount(u64);
 
 /// `find`'s answer, in place of an `Option`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -147,10 +147,10 @@ pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table
 pub struct Dictionary { /* private: its base and its own texts */ }
 ```
 
-TextId and TextCount convert both ways with u32 and provide const from_le_bytes. TextBytes converts both ways
+TextCount exposes its const little-endian constructor. TextId converts from and into u32. TextBytes converts both ways
 with a borrowed byte slice of the same lifetime. The lookup types module re-exports these private-field values.
 
-The full listing (48 public lines, nothing private) is `api.txt`.
+The full listing (47 public lines and one private constructor) is `api.txt`.
 
 ## 6. Requirements
 
@@ -162,15 +162,22 @@ The full listing (48 public lines, nothing private) is `api.txt`.
 | REQ-SYMBOLS-04 | A reserved word MUST never equal an ordinary text's number, through `freeze`, `layer`, `share` and `seeded`. | tests `a_reserved_word_stays_reserved_across_freeze_and_layer`, `a_reserved_word_stays_reserved_across_share_and_seeded`, `reserved_empty_text_differs_from_interned_empty_text` |
 | REQ-SYMBOLS-05 | `find` MUST NOT add; `text` of an id at or above `count()` MUST answer the empty text (facts/service.rs:225-226, :256). | tests `find_never_adds`, `text_at_or_above_count_is_the_empty_text` |
 | REQ-SYMBOLS-06 | No vector, map, `Rc`, `Arc` or offset MUST appear in a signature; the layout MUST NOT be reachable from outside. | doctest `the_layout_cannot_be_reached`; `checks/check-plain.py`; the listing check |
-| REQ-SYMBOLS-07 | Preserve the call-level frozen seed, including reserved slots. Share coordinator spelling backing until mutation and keep independent worker copies. | share address identity and worker isolation test; §8 peak heap and G1 |
+| REQ-SYMBOLS-07 | For each target/load group preserve the post-bind, post-screen frozen seed, including reserved slots. Share coordinator spelling backing until mutation and keep independent worker copies. | share address identity and worker isolation test; §8 peak heap and G1 |
 | REQ-SYMBOLS-08 | Stream independent computed words once per step to caller output in assignment order, preserving the prefix on failure. | stream_keeps_prefix_on_error; G1/G3 |
-| REQ-SYMBOLS-09 | Check combined count before appending at u32::MAX. Existing ordinary hits succeed. | capacity_checked_before_append |
+| REQ-SYMBOLS-09 | Accept file/run slot u32::MAX. At old length 2^32, ordinary hits succeed, misses panic with "word ID" and reserve with "word id" before mutation. | capacity_checked_before_append |
 
-Capture holds the checked subject through an immutable share while the run interns the capture slots in split order.
-Price shared-backing detachment at G1 and the heap gate (T1). The file path refusal is unbound capture file.
+After width, absent, bounds and UTF-8 checks, retain only the active subject's bytes in reusable worker scratch.
+Borrow that slice while interning captures in original split and row order. On an insertion miss with a small subject
+in a large dictionary, assert copied subject bytes equal its length regardless of resident dictionary size.
+The file path refusal is unbound capture file.
 
-The language interns empty first, then the checked fixed names in order, then freezes. Fact fills and named requests
-borrow separate layers. Clear both at language.walk.clear, keeping the shared base identity and all fixed handles.
+The language interns empty first, then the checked fixed names in order, then any ordinary base names, then freezes.
+The checked language vocabulary retains its fixed-name count excluding empty. Append ordinary base names
+after the fixed names before freezing. Connection::fixed receives that reader's FixedNames, checks the handle
+against its fixed count with the source debug assertion and message, then returns place + 1. In the mixed base,
+handle 2 fails even though print and eval are present.
+Fact fills and named requests borrow separate layers. Clear both at language.walk.clear, keeping the shared base
+identity and all fixed handles.
 execute.scan.clear clears the file-name table. The worker run keeps its seed and cached ids across files.
 
 ## 7. Behaviour
@@ -244,15 +251,15 @@ Feature: Sharing bodies
 |---|---|---|
 | row 21: a text predicate's answer reused per interned text (57.226 -> 36.237 CPU-s) | the worker's seeded `Dictionary` | `TextId` dense from zero, one text one id in a dictionary never cleared (the answer pages index `id / 512`) |
 | row 22: symbol tests bound once per distinct text (set-ups 557,238 -> 24,973; regex calls 325.3 M -> 8.7 M) | the same | the same property of `TextId` |
-| row 39: a text cell becomes a run number through the word cache (django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls) | post-fill snapshot per qualifying relation; store translates on first column read | `Dictionary::base`, `FrozenDictionary::same` with `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
-| row 13 (upgrades.md §4) | execute seeds call words from Programs, binds once per selected language and freezes before spread | each worker copies the frozen slots with seeded; literal ids stay valid |
+| row 39: a text cell becomes a run number through the word cache (django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls) | post-fill snapshot per qualifying relation; store applies the shared read thresholds | `Dictionary::base`, `FrozenDictionary::same` with `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
+| row 13 (upgrades.md §4) | execute seeds call words from Programs, binds once per target and compatible load (including unclaimed), prepares screens with that interner and freezes before spread | each worker copies the frozen slots with seeded; literal ids stay valid |
 
 | Mechanism it must not change | Why |
 |---|---|
 | M12: each worker's dictionary seeded with the declared words, words past the prefix re-interned by the coordinator in path order | build 139's run dictionary; rows 21 and 22 rely on it |
-| M13: two dictionaries, a file's words translated once per lent column through the word cache | carries row 39 |
+| M13: two dictionaries, a file's words translated through a slot snapshot with threshold-based materialization | carries row 39 |
 | M2: the answers' words are build 139's `answer::Words`, now `ryo_execute::AnswerWords` (application/execute; execute decision 20), carried beside each answer's rows; the store's `AnswerRows` holds cells only | row 19's retained rows figure depends on it |
-| Shared prepared set (upgrades.md §4) | fastapi six-shard bindings 2,472 to 412; six/one shard Ir within G1; ten-worker prep 1.637 to 0.351 CPU-s. Requirement programs equal at one and ten workers. |
+| Shared prepared set (upgrades.md §4) | fastapi six-shard bindings 2,472 to 412; six/one shard Ir within its fresh shard-specific NF; ten-worker prep 1.637 to 0.351 CPU-s. Requirement programs equal at one and ten workers. |
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
@@ -260,15 +267,32 @@ Feature: Sharing bodies
 | program total instructions (G1) | the same five workloads | +0.2% or less |
 | allocator calls (G3) | build 139's count per workload | +0.5% or less |
 | one-worker CPU, ten-worker wall, peak heap at one and ten workers | brief.md section 2 table (e.g. fastapi 1.990 CPU-s NF 1.67%, 807.1 ms NF 3.95%) | `median(new) <= median(b139) x (1 + NF)` |
-| §4 shared preparation | fastapi six-shard bindings 2,472; ten-worker prep 1.637 CPU-s | 412 bindings, prep 0.351 CPU-s, six/one Ir within G1; see upgrades.md §4.4 for ten-worker wall, CPU and heap |
+| §4 shared preparation | fastapi six-shard bindings 2,472; ten-worker prep 1.637 CPU-s | 412 bindings, prep 0.351 CPU-s, six/one Ir within its shard-specific NF; see upgrades.md §4.4 for ten-worker wall, CPU and heap |
 | findings | the 12 workloads of `short-check.sh` | identical |
 
 After fill, the first nonempty symbol column bind in a slot snapshots the current translation. Execute refreshes
 base ids on identity change, extends own ids from base count plus cached length, and clears the own prefix between
 files. Preserve reserved mappings and earlier relation snapshots. Empty and nonsymbol fills do no word interning.
-The store retains each translated column on first read. Check §4 ten-worker wall, CPU and heap against measured NF.
-The ordered render adapter crosses once per step and lends disjoint provider, file and run state. Render and emit each
-row before the next scalar language request. Test crossing counts, prefix on error and no per-row output allocation.
+Translate every in-range file ID by spelling into this worker's run, using text on the checked u32 ID.
+Resolve a raw slot cell through its captured prefix first, then the separate reserved map for representable IDs,
+then the absent run ID. On coordinator transfer, consult the seeded source identity map before spelling and memoize
+ordinary misses per source world.
+Store owns sparse reads and column installation. Symbols supplies the lookup and interning operations.
+Enter RenderRows::render once per step with an ordered request iterator and fallible sink. Inside that call,
+the concrete provider renders each reached row, translates Rendered by file spelling into the worker run and emits
+before the next poll. Skips issue no request. NotApplicable emits no row. Provider or sink failure stops at the
+first error with prior assignments and output intact. The joined render path has one call per step and zero per-row
+output-buffer allocations with warmed caller output at N and 4N. Symbols tests intern_all directly with local inputs
+and a local recording sink, checking duplicate IDs, emission order and the assigned prefix on failure.
+File and run words use TextId (u32). On an ordinary hit return the existing ID before checking capacity.
+For a new slot, check the combined base-plus-own length before changing bytes, offsets or membership.
+Old length u32::MAX succeeds. At 2^32, ordinary insertion panics via expect("word ID") and reserve via
+expect("word id"). TextCount is u64 so it can express the exclusive end 2^32.
+
+At 2a207464c, facts/service.rs:15–28 stores a u64 file code, and :283 saturates the relation Symbol at u32::MAX.
+Executor finish.rs:360–369 casts the ordinary slot index to u32. Only reserved insertion checks it
+(reader.rs:34,39). U6 applies the selected packed interner's checked ordinary insertion
+(b4210de05c, vec/finish.rs:466–475) to both file and run words.
 
 ## 9. Dependency injection and measurement
 
@@ -304,12 +328,13 @@ the calling service's point (`execute.open.seeded`, `language.open.layer`,
 |---|---|---|---|---|
 | 1 | Rename the crate to match its types? | the types are `TextId`, `Dictionary`, `FrozenDictionary`; the crate keeps the name `symbols` | Made | no other crate asks for a rename; the run number no longer shares a word with a file's `Symbol` |
 | 2 | How workers share it | each worker's dictionary is its own, seeded with the declared words, as build 139 (M12); a frozen base with a layer per worker is a later perf iteration | Accepted | move, don't redesign |
-| 3 | One dictionary for languages and the run, or two | two, as build 139: a file's words are translated once per lent column through the word cache (M13) | Made | carries row 39; never one instance with two numberings |
+| 3 | One dictionary for languages and the run, or two | two, as build 139: a file's words are translated through a slot snapshot with threshold-based materialization (M13) | Made | carries row 39; never one instance with two numberings |
 | 4 | Keep `mint`? | dropped; `intern` is the one call | Accepted | every implementation answered `mint` as `intern` |
 | 5 | What the answers keep | the answers' words (build 139's `answer::Words`, now `ryo_execute::AnswerWords`): application/execute (M2; execute decision 20); no answer dictionary here | Accepted | move, don't redesign (mechanisms.md M2, REVERT: the code's way); the store's `AnswerRows` holds cells only (store decision 9) |
 | 6 | The private layout of both values | the parked one-buffer form with one incoming hash, membership probe and insert on miss; rehash resident ids on growth | Accepted | same lookups as build 139, fewer allocations, Send + Sync; the gate judges it |
-| 7 | Text read and width | File reads beyond count yield empty. Capture skips NULL and exact absent id, refuses invalid width or bounds before reading, skips invalid UTF-8 and accepts valid empty text. Other indexed run reads assert in range. Combined count is at most u32::MAX; check before append. | Made | Reading of facts/service.rs:257, finish.rs:380 and capture.rs:187-192; u32 count is exclusive. |
+| 7 | Text read and width | File reads beyond count yield empty. Capture skips NULL and exact absent id, refuses invalid width or bounds before reading, skips invalid UTF-8 and accepts valid empty text. Other indexed run reads assert in range. U6 applies the packed ordinary-insert check to file and run words; reserve keeps its checked insertion. IDs are u32 and the exclusive count is u64. | Settled | U6; packed finish.rs:471 checks ordinary insertion and reader.rs:34 checks reserve. |
 | 8 | Prepared words at worker open | Freeze the call dictionary after binding, seed each worker by copying slots with their ordinary membership. | Accepted | Owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat"; upgrades.md §4. |
+| 9 | Test dependencies | Symbols exposes no features or test code. Its tests exercise its own implementations with local inputs and private LocalWords. It imports no other crate’s tests. | Accepted | D8, owner: "crates should be self contained". |
 
 ## 11. Open items and not checked
 

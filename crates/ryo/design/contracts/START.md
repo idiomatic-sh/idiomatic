@@ -1,93 +1,287 @@
-# Ryo crate contracts: start here
+# Ryo crate contracts
 
-Each Ryo crate has two pages. Its `spec.md` says what the crate is: its purpose, its public contract as Rust code, its
-requirements, its behaviour as scenarios, and the decisions it needed. Its `brief.md` says how to build it, step by
-step. Read the specs in the order of the table below; each crate depends only on crates listed above it. A contract
-comes in three kinds: **use cases** (what the crate offers), **ports** (what it needs, or implements for others) and
-**factories** (the wiring an edge calls). Everything else in a crate is private.
+Start with the numbered contract folder for the part you are building. Use the dependency waves in BUILD.md section 3
+to order the work. The stable numbers below identify decisions.
 
 ## 1. Purpose
 
-This page is the index of the contract set: one row per crate, in dependency order, with what the crate does, how many
-decisions it carries, and links to its spec and its build brief.
+This index covers all 24 active contract folders. Languages covers nine packages. Benchmarks covers several packages.
 
 ## 2. Definitions
 
-| Term | Meaning |
-|---|---|
-| Crate | One Rust package of Ryo, named `<layer>/<name>`; the layers are `domain`, `application`, `outbound`, `inbound`, `edges`, plus `languages` and `benchmarks`. |
-| `spec.md` | What a crate is (template: `templates/spec.md`). |
-| `brief.md` | How to build a crate (template: `templates/brief.md`). |
-| `api.txt` | A crate's exact public listing, which the built crate must equal. |
-| Edge | A program or library at the outside (`edges/sdk`, `edges/cli`) that composes the crates. |
-| Decision | A question a crate's design needed answered, numbered `<crate>.<N>`: the crate's number in the table below, and `N` its row in the crate's `spec.md` section 10. |
-| Build 139 | The reference build of today's engine (commit `2a207464c`); every crate must match or beat it. |
+Use cases and ports are contracts. Factories are public wiring. The public listing also includes reachable vocabulary,
+builders and readers. Test code stays private to the crate under test. Each folder's `api.txt` gives the public surface
+its packages must match.
+
+Build 139 (`2a207464c`) supplies the comparison answers and measurements. Compare bar cells against their same-window
+noise floors. G1 limits the total and each non-std crate with at least 1% of baseline instructions to +0.2% Ir.
+Smaller shares count in the total. D7 separately requires each named upgrade to deliver its target.
 
 ## 3. Requirements
 
-| ID | Requirement | Verified by |
-|---|---|---|
-| REQ-START-01 | Every crate MUST have a row here with its number, folder, one-line description, decision count and links. | Review against the crate folders |
-| REQ-START-02 | The Decisions column MUST give the crate's decision count and how many are still open. | `python3 checks/decisions.py` rewrites the column |
-| REQ-START-03 | A dropped crate MUST keep its number unused, so no later decision number moves. | `checks/decisions.py` (number 19 is unused) |
+- REQ-START-01. Every active contract folder has one row with its stable ID, folder, purpose, decisions and pages.
+- REQ-START-02. Each row gives the total decisions and the number open.
+- REQ-START-03. The generator rejects missing, repeated or reassigned IDs and folders, including retired ID 19.
 
 ```gherkin
-Feature: the Decisions column stays true
-  Scenario: a crate gains a decision
-    Given domain/table has 7 decisions in its spec.md section 10
-    When an eighth decision is added
-    And python3 checks/decisions.py runs
-    Then the domain/table row reads "8 (1 open)"
+Feature: The index counts decisions
+  Scenario: An open decision is added
+    Given a writable contracts fixture with seven matching closed decisions in both domain/table section 10s
+    And its work orders cite only those decisions
+    When matching eighth rows are added to the sheet and spec with state Open
+    And python3 checks/decisions.py runs from the fixture root
+    Then it exits 0 silently and the table row reads "8 (1 open)"
 ```
 
 ## 4. How to read
 
-1. Pick a crate from the table, starting at the top.
-2. Open its `spec.md`: purpose and scope, then the contract (section 5), then the decisions (section 10).
-3. Open its `brief.md` only to build the crate; it lists every input file and every step.
-4. Open [DECISIONS.md](DECISIONS.md) to see every decision of every crate on one page.
+1. Read the crate's spec for its contract, requirements and decisions.
+2. Build from its brief, moves.tsv, tests.tsv, api.txt and fit.rs together with the applicable upgrades.md sections.
+   Apply the listed upgrades from the start. Their named mechanisms take precedence. Resolve conflicts under BUILD.md
+   section 6.
+3. Read DECISIONS.md for outcomes and their provenance.
 
-## 5. Crates
+## 5. Contract folders in decision-number order
 
-| # | Crate | What it does | Decisions | Pages |
-|---|---|---|---|---|
-| 1 | `domain/table` | Says what a table is (columns, their kinds, rows, cells), in logical words only. | 19 (0 open) | [spec](domain/table/spec.md) · [brief](domain/table/brief.md) |
-| 2 | `domain/tree` | Holds the syntax tree of one file: its nodes and tokens in order, with their kinds, fields, spans, parents and children, and the one-pass writer a language's parser fills it with. | 12 (0 open) | [spec](domain/tree/spec.md) · [brief](domain/tree/brief.md) |
-| 3 | `domain/symbols` | The run's dictionary: every distinct text (a name, a string) gets one small number, and a number gives its text back. | 8 (0 open) | [spec](domain/symbols/spec.md) · [brief](domain/symbols/brief.md) |
-| 4 | `domain/relations` | The catalog of tables: which relations exist (78 of them), their columns, what each column holds, and how each relation's rows come about. | 12 (0 open) | [spec](domain/relations/spec.md) · [brief](domain/relations/brief.md) |
-| 5 | `domain/operators` | Says what every query operator means (its name, arguments, output columns and the code that computes it), turns a rule's program into a prepared plan once, and runs that plan's steps on one file when asked. | 23 (0 open) | [spec](domain/operators/spec.md) · [brief](domain/operators/brief.md) |
-| 6 | `domain/ryoql` | Reads RyoQL, the language rules are written in: turns query text into a checked program, or a refusal a person can read with its place in the text. | 14 (0 open) | [spec](domain/ryoql/spec.md) · [brief](domain/ryoql/brief.md) |
-| 7 | `domain/plan` | When rules load, turns every rule program of the request into one plan of shared steps, and decides up front what that plan needs: which steps run per file, what crosses between files, and which kind words are unknown. | 16 (0 open) | [spec](domain/plan/spec.md) · [brief](domain/plan/brief.md) |
-| 8 | `domain/programs` | Takes a lint call's rules as text, prepares them once before the first file (parsed, lowered, merged into one plan, bound to kernels), and hands every worker the same frozen, read-only set. | 15 (0 open) | [spec](domain/programs/spec.md) · [brief](domain/programs/brief.md) |
-| 9 | `application/screen` | Before a file's rules run, decides for each one whether it can find anything in that file: no (skip it), maybe (run it), only through inputs carried from other files, or "exactly these nodes" (no run needed). | 15 (0 open) | [spec](application/screen/spec.md) · [brief](application/screen/brief.md) |
-| 10 | `application/execute` | Takes one source file and the rules already prepared for it, runs the rules that could match, and hands back that file's findings in one go. | 32 (0 open) | [spec](application/execute/spec.md) · [brief](application/execute/brief.md) |
-| 11 | `application/project` | Runs the rules that look across files. | 24 (0 open) | [spec](application/project/spec.md) · [brief](application/project/brief.md) |
-| 12 | `outbound/language` | The contract every language (python, go, rust and the other six) implements: recognise a file, walk it into a tree, fill its relations when a rule asks, read the repository's manifests; plus the one value a linked language is. | 20 (0 open) | [spec](outbound/language/spec.md) · [brief](outbound/language/brief.md) |
-| 13 | `outbound/store` | Owns the tables during a run: how their cells sit in memory, where that memory comes from and where it goes back to. | 19 (0 open) | [spec](outbound/store/spec.md) · [brief](outbound/store/brief.md) |
-| 14 | `outbound/cache` | Keeps what one run learned (each file's findings, filed under keys) so the next run can replay them instead of checking unchanged files again. | 15 (0 open) | [spec](outbound/cache/spec.md) · [brief](outbound/cache/brief.md) |
-| 15 | `outbound/corpus` | Owns the files a request covers, as the disk or the caller has them: lists them, reads one, says whether a path is there, and picks which of them a rule's path globs name. | 13 (0 open) | [spec](outbound/corpus/spec.md) · [brief](outbound/corpus/brief.md) |
-| 16 | `outbound/scheduler` | Runs a set of numbered jobs on a fixed number of worker threads. | 9 (0 open) | [spec](outbound/scheduler/spec.md) · [brief](outbound/scheduler/brief.md) |
-| 17 | `inbound/lint` | Takes a list of lint requests (rules plus the files to check), runs them all as one job, and hands back one report, or one refusal, per request, in the order they were asked. | 16 (0 open) | [spec](inbound/lint/spec.md) · [brief](inbound/lint/brief.md) |
-| 18 | `inbound/validate` | Takes one RyoQL query and says whether it is valid against ryo's relations, the host's relations and the linked languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps). | 9 (0 open) | [spec](inbound/validate/spec.md) · [brief](inbound/validate/brief.md) |
-| 20 | `edges/sdk` | The library a user of Ryo calls (Tastemaker, the benchmarks). | 17 (0 open) | [spec](edges/sdk/spec.md) · [brief](edges/sdk/brief.md) |
-| 21 | `edges/cli` | The `ryo` program. | 17 (0 open) | [spec](edges/cli/spec.md) · [brief](edges/cli/brief.md) |
-| 22 | `languages` | One crate per language (python, typescript, rust, go, html, css, markdown, json, toml). | 12 (0 open) | [spec](languages/spec.md) · [brief](languages/brief.md) |
-| 23 | `benchmarks` | Measures Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and the speed, memory, start-up and warm figures of every cell in the plan's bar table. | 14 (0 open) | [spec](benchmarks/spec.md) · [brief](benchmarks/brief.md) |
-| 24 | `domain/measure` | The measuring kit every service is handed through `new`: one trait, `Instruments`, with one slot per tool (clock, allocations, counts, trace, instructions, samples, heap, hardware, run counters), and `InstrumentsOff`, every slot switched off. The product and gate images run with every slot off except build 139's run counters. | 12 (0 open) | [spec](domain/measure/spec.md) · [brief](domain/measure/brief.md) |
-| 25 | `outbound/profile` | Every real measuring tool, each one an adapter of `Instruments`, plus `InstrumentsOnAdapter` (hardware, trace, counts, run counters and clock). An edge measures by passing one to `new`; no default build links this crate. | 11 (0 open) | [spec](outbound/profile/spec.md) · [brief](outbound/profile/brief.md) |
+<table>
+<tr>
+<th>#</th>
+<th>Folder</th>
+<th>What it does</th>
+<th>Decisions</th>
+<th>Pages</th>
+</tr>
+<tr>
+<td>1</td>
+<td><code>domain/table</code></td>
+<td>Says what a table is (columns, their kinds, rows, cells), in logical words only.</td>
+<td>21 (0 open)</td>
+<td><a href="domain/table/spec.md">spec</a> · <a href="domain/table/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>2</td>
+<td><code>domain/tree</code></td>
+<td>Holds the syntax tree of one file: its nodes and tokens in order, with their kinds, fields, spans, parents and
+children, and the one-pass writer a language's parser fills it with.</td>
+<td>13 (0 open)</td>
+<td><a href="domain/tree/spec.md">spec</a> · <a href="domain/tree/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>3</td>
+<td><code>domain/symbols</code></td>
+<td>The run's dictionary: every distinct text (a name, a string) gets one small number, and a number gives its text
+back.</td>
+<td>9 (0 open)</td>
+<td><a href="domain/symbols/spec.md">spec</a> · <a href="domain/symbols/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>4</td>
+<td><code>domain/relations</code></td>
+<td>The catalog of tables: which relations exist (78 of them), their columns, what each column holds, and how each
+relation's rows come about.</td>
+<td>14 (0 open)</td>
+<td><a href="domain/relations/spec.md">spec</a> · <a href="domain/relations/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>domain/operators</code></td>
+<td>Says what every query operator means (its name, arguments, output columns and the code that computes it), turns a
+rule's program into a prepared plan once, and runs that plan's steps on one file when asked.</td>
+<td>24 (0 open)</td>
+<td><a href="domain/operators/spec.md">spec</a> · <a href="domain/operators/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>6</td>
+<td><code>domain/ryoql</code></td>
+<td>Reads RyoQL, the language rules are written in: turns query text into a checked program, or a refusal a person can
+read with its place in the text.</td>
+<td>15 (0 open)</td>
+<td><a href="domain/ryoql/spec.md">spec</a> · <a href="domain/ryoql/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>7</td>
+<td><code>domain/plan</code></td>
+<td>Lowers each rule program to its own plan and decides up front what that plan needs: which steps run per file, what
+crosses between files, and which kind words are unknown.</td>
+<td>17 (0 open)</td>
+<td><a href="domain/plan/spec.md">spec</a> · <a href="domain/plan/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>8</td>
+<td><code>domain/programs</code></td>
+<td>Loads rule text and retains each rule's lowered plan. Execute calls bind once per compatible load and language
+target to merge the selected plans, freezes the result and shares it with workers.</td>
+<td>16 (0 open)</td>
+<td><a href="domain/programs/spec.md">spec</a> · <a href="domain/programs/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>9</td>
+<td><code>application/screen</code></td>
+<td>Before a file's rules run, decides for each one whether it can find anything in that file: no (skip it), maybe (run
+it), only through inputs carried from other files, or "exactly these nodes" (no run needed).</td>
+<td>16 (0 open)</td>
+<td><a href="application/screen/spec.md">spec</a> · <a href="application/screen/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>10</td>
+<td><code>application/execute</code></td>
+<td>Takes one source file and the rules already prepared for it, runs the rules that could match, and hands back that
+file's findings in one go.</td>
+<td>33 (0 open)</td>
+<td><a href="application/execute/spec.md">spec</a> · <a href="application/execute/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>11</td>
+<td><code>application/project</code></td>
+<td>Runs the rules that look across files.</td>
+<td>24 (0 open)</td>
+<td><a href="application/project/spec.md">spec</a> · <a href="application/project/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>12</td>
+<td><code>outbound/language</code></td>
+<td>The contract every language (python, go, rust and the other six) implements: recognise a file, walk it into a tree,
+fill its relations when a rule asks, read the repository's manifests; plus the one value a linked language is.</td>
+<td>20 (0 open)</td>
+<td><a href="outbound/language/spec.md">spec</a> · <a href="outbound/language/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>13</td>
+<td><code>outbound/store</code></td>
+<td>Owns the tables during a run: how their cells sit in memory, where that memory comes from and where it goes back
+to.</td>
+<td>20 (0 open)</td>
+<td><a href="outbound/store/spec.md">spec</a> · <a href="outbound/store/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>14</td>
+<td><code>outbound/cache</code></td>
+<td>Keeps what one run learned (each file's findings, filed under keys) so the next run can replay them instead of
+checking unchanged files again.</td>
+<td>15 (0 open)</td>
+<td><a href="outbound/cache/spec.md">spec</a> · <a href="outbound/cache/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>15</td>
+<td><code>outbound/corpus</code></td>
+<td>Inventories files, reads their contents and observes physical paths.</td>
+<td>13 (0 open)</td>
+<td><a href="outbound/corpus/spec.md">spec</a> · <a href="outbound/corpus/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>16</td>
+<td><code>outbound/scheduler</code></td>
+<td>Runs a set of numbered jobs on a fixed number of worker threads.</td>
+<td>11 (0 open)</td>
+<td><a href="outbound/scheduler/spec.md">spec</a> · <a href="outbound/scheduler/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>17</td>
+<td><code>inbound/lint</code></td>
+<td>Selects rule paths through PathGlobsPort::select, runs requests and returns their reports in order.</td>
+<td>17 (0 open)</td>
+<td><a href="inbound/lint/spec.md">spec</a> · <a href="inbound/lint/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>18</td>
+<td><code>inbound/validate</code></td>
+<td>Takes one RyoQL query and says whether it is valid against ryo's relations, the host's relations and the linked
+languages' kinds; when it is, it reports what the query uses (relations, operators, plan steps).</td>
+<td>10 (0 open)</td>
+<td><a href="inbound/validate/spec.md">spec</a> · <a href="inbound/validate/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>20</td>
+<td><code>edges/sdk</code></td>
+<td>The library a user of Ryo calls (Tastemaker, the benchmarks).</td>
+<td>18 (0 open)</td>
+<td><a href="edges/sdk/spec.md">spec</a> · <a href="edges/sdk/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>21</td>
+<td><code>edges/cli</code></td>
+<td>The <code>ryo</code> program.</td>
+<td>18 (0 open)</td>
+<td><a href="edges/cli/spec.md">spec</a> · <a href="edges/cli/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>22</td>
+<td><code>languages</code></td>
+<td>One crate per language (python, typescript, rust, go, html, css, markdown, json, toml).</td>
+<td>12 (0 open)</td>
+<td><a href="languages/spec.md">spec</a> · <a href="languages/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>23</td>
+<td><code>benchmarks</code></td>
+<td>Measures Ryo: rule-by-rule parity with Ruff, Oxlint and Clippy, and the speed, memory, start-up and warm figures of
+every cell in the plan's bar table.</td>
+<td>16 (0 open)</td>
+<td><a href="benchmarks/spec.md">spec</a> · <a href="benchmarks/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>24</td>
+<td><code>domain/measure</code></td>
+<td>Measured crossings receive a generic Instruments. Product and bar images use InstrumentsOff including run counters.
+Live clock fields are zero. Only measuring compositions emit the separate clocks record.</td>
+<td>12 (0 open)</td>
+<td><a href="domain/measure/spec.md">spec</a> · <a href="domain/measure/brief.md">brief</a></td>
+</tr>
+<tr>
+<td>25</td>
+<td><code>outbound/profile</code></td>
+<td>Every real measuring tool, each one an adapter of <code>Instruments</code>, plus <code>InstrumentsOnAdapter</code>
+(hardware, trace, counts, run counters and clock). An edge measures by passing one to <code>new</code>; no default build
+links this crate.</td>
+<td>11 (0 open)</td>
+<td><a href="outbound/profile/spec.md">spec</a> · <a href="outbound/profile/brief.md">brief</a></td>
+</tr>
+</table>
 
 Number 19 (`inbound/describe`) was dropped and stays unused.
 
 ## 6. Further reading
 
-| Page | What it holds |
-|---|---|
-| [DECISIONS.md](DECISIONS.md) | Every decision on one page, with its state |
-| [BUILD.md](BUILD.md) | How the whole build runs: stubs, order, integration, gate |
-| [upgrades.md](upgrades.md) | The seven measured speed upgrades each named crate is built with, their targets and what is not settled |
-| [PATTERN.md](PATTERN.md) | The one pattern every crate follows, including the injection rule |
-| [REVIEW-CHECKLIST.md](REVIEW-CHECKLIST.md) | Every pass/fail check a crate is reviewed against |
-| [templates/spec.md](templates/spec.md), [templates/brief.md](templates/brief.md) | The two templates every crate's pages follow |
-| [tm-entries.md](tm-entries.md) | The Tastemaker rules that reach Ryo, the drafts' violations, and every entry the new tree needs |
-| [gate-outcome.md](gate-outcome.md) | The gate against build 139, and the measurements still open (section 8.9) |
-| [checks/stub-workspace.py](checks/stub-workspace.py) | Compiles every contract together as stubs |
+<table>
+<tr>
+<th>Page</th>
+<th>What it holds</th>
+</tr>
+<tr>
+<td><a href="DECISIONS.md">DECISIONS.md</a></td>
+<td>Every decision on one page, with its state</td>
+</tr>
+<tr>
+<td><a href="BUILD.md">BUILD.md</a></td>
+<td>How the whole build runs: stubs, order, integration, gate</td>
+</tr>
+<tr>
+<td><a href="upgrades.md">upgrades.md</a></td>
+<td>Seven upgrades with measured baselines and targets, including candidate effects still to demonstrate</td>
+</tr>
+<tr>
+<td><a href="PATTERN.md">PATTERN.md</a></td>
+<td>The one pattern every crate follows, including the injection rule</td>
+</tr>
+<tr>
+<td><a href="REVIEW-CHECKLIST.md">REVIEW-CHECKLIST.md</a></td>
+<td>Every pass/fail check a crate is reviewed against</td>
+</tr>
+<tr>
+<td><a href="templates/spec.md">templates/spec.md</a>, <a href="templates/brief.md">templates/brief.md</a></td>
+<td>The two templates every crate's pages follow</td>
+</tr>
+<tr>
+<td><a href="tm-entries.md">tm-entries.md</a></td>
+<td>The Tastemaker rules that reach Ryo, the drafts' violations, and every entry the new tree needs</td>
+</tr>
+<tr>
+<td><a href="gate-outcome.md">gate-outcome.md</a></td>
+<td>The gate against build 139, and the measurements still open (section 8.9)</td>
+</tr>
+<tr>
+<td><a href="checks/stub-workspace.py">checks/stub-workspace.py</a></td>
+<td>Generates stubs and probes. BUILD.md section 3 gives the offline package checks. Each must exit 0 with zero
+warnings.</td>
+</tr>
+</table>

@@ -20,8 +20,9 @@ lint's use case, every port and adapter once (the one file that names a factory)
 ryo_lint::LintUseCase>`; `query::run` and `query::validate` compose per call. Every request, report and error type is
 re-exported from its one definition below (`RunError` is lint's); the SDK defines only `Linter`, `WorkerPool`,
 `Workers`, the trait `cache::KeptRun` and the `cache` and `report` factories. Its callers are the lint images, the
-linter benchmarks (through tools/benchmark), the benchmark's Tastemaker replay image, and later Tastemaker. It is handed
-`Languages`, a `WorkerPool`, a store (`cache::off()`, `cache::memory()` or `cache::at(path)`: always one, one path,
+linter benchmarks, the benchmark’s replay image and the candidate-linked Tastemaker product. It receives
+`LanguageRegistrations`, a `WorkerPool`, a store (`cache::off()`, `cache::memory()` or `cache::at(path)`: always one,
+one path,
 owner D4), and in `instrumented` the caller's `Instruments` adapter and session-report adapter (owner D6).
 `query describe`, `operator` and `relation` are not built (owner: "crate? delete both.").
 
@@ -35,13 +36,13 @@ Paths used below:
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
-| api.txt | the exact public interface: 143 public lines: 140 USE CASES (118 re-exports, 22 the SDK's own), 3 PORTS (`cache::KeptRun`), 0 FACTORIES |
+| api.txt | the exact public interface: 150 public lines: 147 USE CASES (119 re-exports, 28 the SDK's own), 3 PORTS (`cache::KeptRun`), 0 FACTORIES |
 | moves.tsv | every file or range to move, from where, and how it changes (120 rows) |
-| tests.tsv | every test that must pass (121 rows) |
+| tests.tsv | 125 source dispositions, including 34 SDK tests |
 | sheet.md | the evidence: 5a the two calls, 5b the store, `WorkerPool` and `Workers`, 5c re-exports, 5d `RunError`, 5t Files, 5r the composition field by field, 7 perf, 8 benchmarks, 10 decisions, the reconcile and profiling sections |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
-- Read: `api.txt` (143 public lines above NO LONGER PUBLIC), `sheet.md` sections 5a (the two calls), 5b (the store,
+- Read: `api.txt` (150 public lines above NO LONGER PUBLIC), `sheet.md` sections 5a (the two calls), 5b (the store,
   `WorkerPool`, `Workers`), 5c (re-exports), 5d (`RunError`), 5t (Files), 5r (the composition, field by field), 7
   (perf),
   8 (benchmarks), 10 (decisions 10 to 17), the reconcile and profiling sections, and the flags paragraph at the top;
@@ -51,12 +52,10 @@ Paths used below:
 - Your dependencies are the generated stubs (BUILD.md section 3 step 3): `git -C
   /workspaces/idiomatic-public-benchmark show "2a207464c:crates/ryo/Cargo.lock" > <scratch>/Cargo.lock`, then
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`. The crate is its own workspace root, each
-  Ryo dependency an absolute path into `<out>`, build 139's lock beside it, offline. Test adapters use the owners’
-  fixtures features.
+  Ryo dependency an absolute path into `<out>`, build 139's lock beside it, offline. Tests implement their doubles locally.
 - Ryo crates imported (18): lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
   project (package `idiomatic-sh-ryo-cross_file`), language, store, cache, corpus, scheduler, measure.
-- Outside crates: rayon for the private default pool (the SDK defines no error and no hash). Dev: tempfile, divan,
-idiomatic-sh-ryo-toml.
+- Outside crates: rayon for the private default pool (the SDK defines no error and no hash). Dev: tempfile and divan.
 
 Decisions in force (DECISIONS.md): 20.1 re-export the lower crates' types, the mapping goes; 20.2 drop
 `From<Arc<rayon::ThreadPool>>`, add `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`; 20.4 `reads` and `skipped`
@@ -74,8 +73,8 @@ from inbound/lint: `RefusalPort`, `Refusal`, `LintPorts.refusal`, `KeptRunPort`,
 | Criterion | Measure | Pass | Checked by | When |
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features` with `-Dwarnings` | exit 0, 0 warnings | Builder (stubs), Integrator | bead .23; bead .26 |
-| Public interface equals api.txt | B2 declaration diff and public rustdoc paths against the frozen contract | prints nothing (143 public lines: 118 re-exports, 22 the SDK's own, 3 PORTS; 0 FACTORIES) | Builder | bead .23 |
-| Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-sdk` | 103 tests by name, 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .23; bead .26 |
+| Public interface equals api.txt | B2 declaration diff and public rustdoc paths against the frozen contract | prints nothing (150 public lines: 119 re-exports, 28 the SDK's own, 3 PORTS; 0 FACTORIES) | Builder | bead .23 |
+| Every tests.tsv test passes | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk` | 34 SDK tests by name, 0 failed, 0 ignored | Builder (stub-free), Integrator | bead .23; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator | bead .23; bead .26 |
 | Findings identical to build 139 | `landing-gate.sh` (12 workloads, three scores, identity receipts through the SDK replay) | prints `landing-gate: PASS` | Integrator | bead .26 |
 | G1 instructions, this crate | `PRICE_BY_CRATE=1 price-root-split.py`, CRATE ryo | judged inside the TOTAL line (REQ-NOCOPY-01: a crate under 1% of build 139's total is judged only inside the total; the SDK is composition only) | Integrator | bead .26 |
@@ -87,8 +86,9 @@ from inbound/lint: `RefusalPort`, `Refusal`, `LintPorts.refusal`, `KeptRunPort`,
 | Bar cells: warm and one edit (owned, P5) | `warm_*`, `edit_*` on the eight benches | <= b139 x (1 + NF) each; values below | Integrator (gate .27) | bead .27 |
 | Bar cells: CPU, ten-worker wall, peak, store | every other cell of the bar table | <= b139 x (1 + NF) (store: + byte gap); each cell's value and floor in gate-outcome.md sections 8.4 and 8.5 (the full list is in benchmarks/brief.md) | Integrator (gate .27) | bead .27 |
 | Tastemaker replay cells | the replay image's `tm --tm-batch` (Tastemaker's captured calls as this SDK's `Linter::lint` calls) CPU and wall at one worker, ten-worker wall, heap at one and ten, empty-manifest start-up | held to the floor; floors measured against build 139's replay image before the gate (gate-outcome.md section 8.3) | Integrator (gate .27) | bead .27 |
+| Live Root product check | I4, paired cold one-CPU `tm check --format sarif` on build 139 and candidate SDKs | equal oracle SARIF, both Ir totals positive, candidate ≤35,393,101,848 Ir (7.3% join gain) | Integrator | bead .27 |
 | Per-step seams | none (no per-step point) | n/a | n/a | n/a |
-| Expected improvement: keys only when the cache keeps (perf row 10, with lint and cache) | +600 M instructions on Root go | shows only on the Tastemaker check after Tastemaker moves to this Ryo; at this landing OWED, not credited (gate-outcome.md section 8.7, the small kept store row) | none in this build | later |
+| Expected improvement: keys only when the cache keeps (perf row 10, with lint and cache) | +600 M instructions on Root go | measure on the candidate-linked product in I4; credit the projected saving only with paired evidence (gate-outcome.md §8.7) | Integrator | bead .27 |
 | Not its own | double admission (lint, programs: M48, upgrades.md §3 from the start); K (cache, lint) | the SDK carries no admit, hash or store | n/a | n/a |
 
 Start-up, warm and one-edit cells (build 139 median of the nf139 copy and NF, each the row `<bench>/<cell>` of
@@ -107,8 +107,8 @@ medians of three passes:
 | clap | 21.7 ms, NF 1.26% | 21.5 ms, NF 1.11% | 5.6 ms, NF 4.33% | 5.5 ms, NF 4.18% | 55.4 ms, NF 13.63% | 46.4 ms, NF 2.61% |
 
 Expected outcomes on these cells come from K (lint and cache), not the SDK: fastapi warm 23 ms, pandas warm 51 ms,
-Python one edit and store (gate-outcome.md section 8.7). The Tastemaker product's own `tm check` cells are not run in
-this build (Tastemaker stays pinned to build 139's Ryo).
+Python one edit and store (gate-outcome.md section 8.7). Run every replay cell and the paired live Root product check
+in this build. The shipped checker keeps its release pin. I4 compares the products built in isolated integration checkouts.
 
 ## 3. Steps
 
@@ -121,85 +121,79 @@ this build (Tastemaker stays pinned to build 139's Ryo).
      executor,
      core, execution, matching, values, query_language.
    - `[features]`: none (no `bench-hooks`, F1; no `fixtures`, F16).
-   - `[dev-dependencies]`: tempfile, divan,
-     `idiomatic-sh-ryo-toml` (the carried integration tests' language), `idiomatic-sh-ryo-lint` with `fixtures` (the
-     lint contract), `idiomatic-sh-ryo-scheduler` with `fixtures` (`SchedulerFake`), `idiomatic-sh-ryo-measure`
-     with `fixtures` (`RecordingInstruments`: `sdk_enters_every_point`).
+   - `[dev-dependencies]`: tempfile and divan. Tests reuse the 18 normal imports and use only SDK-owned test code.
    - `[[bench]] name = "performance"`, `harness = false`.
 
-   Source tree (sheet 5t Files, per the `sdk` spec):
+   Source tree (the package and its role-named modules):
 
    ```text
-   idiomatic-sh-ryo-sdk/
+   idiomatic-sh-ryo-sdk
    ├── Cargo.toml                                       # the manifest of item 1
    ├── LICENSE                                          # carried
    ├── README.md                                        # carried; examples re-checked
    ├── api.txt                                          # regenerated by cargo public-api; equals C/edges/sdk/api.txt without tags
-   ├── src                                              # the library's source
+   ├── src/                                              # the library's source
    │   ├── lib.rs                                       # mod resources; mod domain; pub use resources::{linter, query};
    │   ├── resources.rs                                 # pub mod linter; pub mod query;
-   │   ├── resources                                    # one module per resource a user calls
-   │   │   ├── linter.rs                                # pub mod lint; pub mod cache; pub mod report; the ryo::linter re-exports
-   │   │   ├── linter                                   # the linter resource
+   │   ├── resources/                                    # one module per resource a user calls
+   │   │   ├── linter.rs                                # private lint module; pub mod cache; pub mod report; the ryo::linter re-exports
+   │   │   ├── linter/                                   # the linter resource
    │   │   │   ├── lint.rs                              # mod lines only
-   │   │   │   ├── lint                                 # the public linter calls and their composition
+   │   │   │   ├── lint/                                 # the public linter calls and their composition
    │   │   │   │   ├── entry.rs                         # the one impl Linter: new, instrumented, lint
    │   │   │   │   ├── composition.rs                   # the private compose(..): the one place that builds lint's use case
    │   │   │   │   ├── types.rs                         # Linter with pub(super) tuple field, WorkerPool, Workers
-   │   │   │   │   ├── contract.rs                      # lint's SDK-facing contract the SDK runs
+   │   │   │   │   ├── forwarding_test.rs               # direct tests of the SDK's measured forwarding
    │   │   │   │   └── entry_test.rs                    # the edge's seam tests
    │   │   │   ├── cache.rs                             # mod lines, the trait KeptRun, pub use composition::{at, at_with, memory, memory_with, off};
-   │   │   │   ├── cache                                # the three stores
+   │   │   │   ├── cache/                                # the three stores
    │   │   │   │   ├── composition.rs                   # off, memory, at, their adapters, store_skip and normalized
    │   │   │   │   └── composition_test.rs              # main's 8 store_skip cases
-   │   │   │   ├── report.rs                            # mod composition; pub use composition::{check_session_line, node_counters_event, off};
-   │   │   │   └── report                               # the session-report factories
+   │   │   │   ├── report.rs                            # five report selectors and the RoundTally and SessionReportPort re-exports
+   │   │   │   └── report/                               # the session-report factories
    │   │   │       └── composition.rs                   # off, check_session_line, node_counters_event
-   │   │   ├── query.rs                                 # pub mod run; pub mod validate; the ryo::query re-exports
-   │   │   └── query                                    # the query resource
+   │   │   ├── query.rs                                 # private run and validate modules; re-export entry functions
+   │   │   └── query/                                    # the query resource
    │   │       ├── run.rs                               # mod lines only
-   │   │       ├── run                                  # query::run
+   │   │       ├── run/                                  # query::run
    │   │       │   ├── entry.rs                         # query::run forwards the typed result
    │   │       │   ├── schemas.rs                        # check and judge the ordered headings
    │   │       │   ├── composition.rs                   # the per-call composition: the linter's compose(..) and the rows use case
    │   │       │   └── entry_test.rs                    # succeeds, refuses, the budget row (restated)
    │   │       ├── validate.rs                          # mod lines only
-   │   │       └── validate                             # query::validate
+   │   │       └── validate/                             # query::validate
    │   │           ├── entry.rs                         # query::validate
    │   │           ├── composition.rs                   # the per-call composition of validate
    │   │           └── entry_test.rs                    # succeeds, refuses (restated)
    │   ├── domain.rs                                    # pub(crate) mod wiring
-   │   └── domain                                       # what the compositions share
+   │   └── domain/                                       # what the compositions share
    │       ├── wiring.rs                                # pub(crate) mod types
-   │       └── wiring                                   # the marker types and SdkRefusal
+   │       └── wiring/                                   # the marker types and SdkRefusal
    │           └── types.rs                             # the environment types, SdkRefusal, Measured, SdkPoint and its From
-   ├── tests                                            # integration tests through the public surface
+   ├── tests/                                            # integration tests through the public surface
    │   ├── lint.rs                                      # carried end-to-end lint tests
-   │   ├── lint_cache.rs                                # carried; perf row 52's gate
-   │   ├── lint_host.rs                                 # carried
-   │   ├── lint_parse.rs                                # carried
-   │   ├── lint_provider.rs                             # carried
-   │   ├── lint_refusals.rs                             # carried
-   │   ├── lint_unadvertised.rs                         # carried
-   │   ├── lint_unread.rs                               # carried
-   │   ├── lint_entry.rs                                # main's 25 lint-entry cases, restated (24 here; the budget row in query/run)
+   │   ├── lint_cache.rs                                # SDK cache selection and forwarding
+   │   ├── lint_entry.rs                                # SDK off selector and repeated-call forwarding
    │   ├── rule_policies.rs                             # the ui pass case as an integration test
-   │   ├── fixtures                                     # the neutral query texts the validate tests read
-   │   │   └── validate                                 # one query text per refusal and per operator example
-   │   └── validate_contract.rs                         # the neutral validate refusals and main's 17 operator examples
-   └── benches                                          # the PROFILE bench
-       └── performance.rs                               # the PROFILE bench: linter/new, linter/lint, query/run, query/validate
+   │   ├── fixtures/                                     # the neutral query texts the validate tests read
+   │   │   └── validate/                                 # one query text per refusal and per operator example
+   │   └── validate_contract.rs                         # the neutral validate refusals and 17 SDK-owned operator examples
+   └── benches/                                          # the PROFILE bench
+       └── performance.rs                               # the five public operations, including query/operator_word
    ```
 
    No `src/resources/languages.rs` (pick 10: its five names are `ryo::linter`'s), no `operator`, `relation` or
    `query/describe`, no `query/run/errors.rs` (`RunError` is lint's). `ryo::linter::cache::{off, memory, at, KeptRun}`
-   and `ryo::linter::report::{off, check_session_line, node_counters_event}`: `src/resources/linter/{cache,report}.rs`
-   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off()`; `cache::memory()`
-   wraps `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(InstrumentsOff::new()))`;
-   The private factory accepts the build lookup. Production supplies running_build, and tests supply Unidentified.
+   and `ryo::linter::report::{off, check_session_line, node_counters_event, check_session_line_with,
+   node_counters_event_with}`: `src/resources/linter/{cache,report}.rs`
+   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(InstrumentsOff::new())`; `cache::memory()`
+   wraps `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(kit.clone()), kit)`;
+   cache/composition.rs exposes its injected constructor to its parent with pub(super).
+   Production supplies running_build as the lookup. Tests supply Unidentified.
    Store the Result in CacheLocation.build and retain the native path in CacheDirectory and for skipped.
    Plain keeping factories delegate with InstrumentsOff. Metered images pass kit.clone() to at_with or memory_with.
-   Every wrapper forwards lookup and inherits keep(call, round). File limits only closed spread to one worker.
+   Every wrapper forwards lookup and lends the publication callback to keep(call, changed). File limits only closed
+   spread to one worker.
    Report factories delegate to lint. The caller retains its report clone for writing after lint.
 
 2. MOVE THE CODE (moves.tsv, 120 rows)
@@ -212,12 +206,12 @@ this build (Tastemaker stays pinned to build 139's Ryo).
    | crate root (5) | sdk/Cargo.toml (rewritten); LICENSE (path-only); README.md (signature); api.txt (rewritten: regenerated, must equal C/edges/sdk/api.txt without tags); benches/performance.rs (rewritten) | as kind | manifest of item 1; README is the crate doc, its examples written with the listed names so its doctests compile; the empty divan main becomes the PROFILE bench |
    | src/lib.rs, resources.rs (2) | sdk/src/lib.rs, src/resources.rs -> same | signature | `linter` and `query` only |
    | resources/linter.rs, query.rs (2) | -> same | rewritten | re-exports from each type's one definition (5c) |
-   | resources/linter/cache, report (5) | new cache.rs, cache/composition.rs, report.rs, report/composition.rs (rewritten); sdk lint/walk.rs:64-113 -> cache/composition.rs (rewritten) | rewritten | the three stores and `KeptRun` (5b): `store_skip` and `normalized` move into `cache::at`'s `skipped`; the three session reports |
-   | resources/linter/lint (13) | sdk domain/capacity/types.rs:1-29 -> lint/types.rs (signature); lint.rs -> lint.rs (signature); lint/composition.rs:1-67 -> composition.rs (rewritten); lint/connections.rs:1-9 -> types.rs (rewritten); lint/entry.rs:18-30 -> entry.rs (rewritten); entry.rs:31-81 -> entry.rs (rewritten); entry.rs:92-97 -> types.rs (signature); lint/types.rs:72-85 -> types.rs (signature); types.rs:129-167 -> types.rs (signature); f4ae3bd802 lint/composition_test.rs -> cache/composition_test.rs (restored-main); new contract.rs, entry_test.rs (rewritten) | signature 5, rewritten 6, restored-main 1 | `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)` with `WorkerPool::over`; `From<Workers>` through `WorkersToStartUseCaseImpl::new(machine, kit).workers_to_start(..)`; the one `impl Linter` in entry.rs: `new` and `instrumented` call the private `compose(..)` and hold `Box<dyn LintUseCase>` over `Measured` (item 4); `Linter::lint` is `self.0.lint(requests)`; `Debug` by hand; `Workers` kept, the `Cache` enum NOT built (owner D4); main's 8 `store_skip` cases restored against cache/composition.rs; contract.rs runs lint's SDK-facing contract against the composed `Linter` |
-   | resources/query | validate.rs (path-only); query/run.rs, validate/entry.rs (signature); run/entry.rs:1-19,107, run/entry_test.rs, run/schemas.rs:1-37, validate/composition.rs, validate/entry_test.rs (rewritten); run/errors.rs and schemas.rs:38,70-71 left behind; lint owns 39-69 and the mapping tests | path-only 1, signature 2, rewritten 5 | `query::run` calls the linter's `compose(..)` over `cache::off()` and lint's `resident_memory` budget, in the captured lint factory; construct `RowsUseCaseImpl::new(RowsPorts { headings, lint, memory: Arc::new(sysinfo(memory)) })` and `rows(request)` once, forwarding its typed RunError; validate composes `ValidateUseCaseImpl::new(ValidatePorts { .. })` and answers validate's types with no mapping; the carried case tables become plain `#[test]` rows (`crate::cases` goes) |
-   | tests (8) | sdk/tests/lint{,_cache,_host,_parse,_provider,_refusals,_unadvertised,_unread}.rs -> same | signature | the names the tests write become the listed ones (moves.tsv:106-113: `cache::{off, memory, at, memory_with, at_with}`, `Corpus::Disk(CorpusListing::..)`, the `TryFrom` inputs `QueryText`, `WrittenText`, `GlobSchema`, `FilePath`, `HostedRelation`, `ProducerSelection`) |
+   | resources/linter/cache, report (5) | new cache.rs, cache/composition.rs, report.rs, report/composition.rs (rewritten); sdk lint/walk.rs:64-113 -> cache/composition.rs (rewritten) | rewritten | the three stores and `KeptRun` (5b): `store_skip` and `normalized` move into `cache::at`'s `skipped`; the five session report selectors |
+   | resources/linter/lint (13) | sdk domain/capacity/types.rs:1-29 -> lint/types.rs (signature); lint.rs -> lint.rs (signature); lint/composition.rs:1-67 -> composition.rs (rewritten); lint/connections.rs:1-9 -> types.rs (rewritten); lint/entry.rs:18-30 -> entry.rs (rewritten); entry.rs:31-81 -> entry.rs (rewritten); entry.rs:92-97 -> types.rs (signature); lint/types.rs:72-85 -> types.rs (signature); types.rs:129-167 -> types.rs (signature); f4ae3bd802 lint/composition_test.rs -> cache/composition_test.rs (restored-main); new forwarding_test.rs, entry_test.rs (rewritten) | signature 5, rewritten 6, restored-main 1 | `WorkerPool(Arc<dyn SchedulerPort>, WorkerCount)` with `WorkerPool::over`; `From<Workers>` through `WorkersToStartUseCaseImpl::new(machine, kit.clone()).workers_to_start(..)`; the one `impl Linter` in entry.rs: `new` and `instrumented` call the private `compose(..)` and hold `Box<dyn LintUseCase>` over `Measured` (item 4); `Linter::lint` is `self.0.lint(requests)`; `Debug` by hand; `Workers` kept, the `Cache` enum NOT built (owner D4); main's 8 `store_skip` cases restored against cache/composition.rs; forwarding_test.rs checks the SDK's Measured implementation with a local lint double |
+   | resources/query | validate.rs (path-only); query/run.rs, validate/entry.rs (signature); run/entry.rs:1-19,107, run/entry_test.rs, run/schemas.rs:1-37, validate/composition.rs, validate/entry_test.rs (rewritten); run/errors.rs and schemas.rs:38,70-71 left behind; lint owns 39-69 and the mapping tests | path-only 1, signature 2, rewritten 5 | `query::run` calls the linter's `compose(..)` over `cache::off()` and lint's `resident_memory` budget, in the captured lint factory; construct `RowsUseCaseImpl::new(RowsPorts { headings, disk, lint, memory: Arc::new(sysinfo(memory, kit.clone())), instruments: kit })` and `rows(request)` once, forwarding its typed RunError; validate composes `ValidateUseCaseImpl::new(ValidatePorts { .. })` and answers validate's types with no mapping; the carried case tables become plain `#[test]` rows (`crate::cases` goes) |
+   | lint integration sources (8) | sdk/tests/lint.rs and lint_cache.rs retain SDK cases; six suites belong to lower layers | see moves.tsv | tests.tsv identifies each disposition |
    | tests/rule_policies.rs (1) | sdk/tests/ui/pass_rule_policies.rs -> tests/rule_policies.rs | rewritten | the ui pass case as an integration test of the re-exported rule policies |
-   | src/domain/wiring (3) | new -> src/domain.rs, src/domain/wiring.rs, src/domain/wiring/types.rs | rewritten | the nine marker types, `SdkRefusal`, `Measured`, `SdkPoint` |
+   | src/domain/wiring (3) | new -> src/domain.rs, src/domain/wiring.rs, src/domain/wiring/types.rs | rewritten | the eleven marker types, `SdkRefusal`, `Measured`, `SdkPoint` |
 
    LEFT BEHIND (74 rows):
 
@@ -233,12 +227,12 @@ this build (Tastemaker stays pinned to build 139's Ryo).
    | tests/validate_contract.rs (the oracle) | to tools/benchmark (it reads benchmark packs, checks/leaks.py) |
    | (moved by other work orders, not rows here) the lint session, executor link point, rows, walk (its lines 64-113 come here), schemas, errors; `impl Drop for Linter`; `From<Arc<rayon::ThreadPool>>`; src/resources/languages/**and tests/ui/** | inbound/lint, outbound/corpus, plan; dropped (decision 20.2); outbound/language |
 
-3. MATCH THE INTERFACE (api.txt, 143 lines)
+3. MATCH THE INTERFACE (api.txt, 150 lines)
 
    | Group | Count | What |
    |---|---|---|
-   | USE CASES: the SDK's own | 22 | `Linter`, `Linter::new<C: cache::KeptRun>(Languages, WorkerPool, C)`, `Linter::instrumented<C: cache::KeptRun, K: Instruments, R: SessionReportPort>(Languages, WorkerPool, C, K, R)`, `Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>`, `Debug for Linter`; `WorkerPool`, `From<Workers>`, `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`; `WorkerPool::{try_default, current_thread}`; `Workers(NonZeroUsize)`; `cache::{off, memory, at_with, memory_with}` (`impl cache::KeptRun`), `cache::at(PathBuf) -> impl cache::KeptRun`; `report::{off, check_session_line, node_counters_event}`; `query::{run, validate, operator_word}` |
-   | USE CASES: re-exports | 118 | `ryo::linter::*` from lint (request, report, error words, `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobsError`, `MemoryBudget`, `MemoryBytes`), corpus, table (incl. `ByteSpan`, `Offset`, `Count`), relations, ryoql, operators, plan, execute, language (incl. `LanguageConnection`, `LanguageName`, `Recognition`, `SourcePath`, `PrimaryFileRole`, pick 10; `FixedNamesError`), cache (`CacheError`), measure (`InstrumentsOff`); `ryo::query::*` from lint (`RunRequest`, `RunReport`, `RunError`, `Heading`, `Row`, `RowLimit`), ryoql (incl. `QueryView`, `RefusedKind`, `RefusalMessage`), relations, table, operators (incl. `StepScope`, `OperatorName`), validate |
+   | USE CASES: the SDK's own | 28 | LanguageRegistrations<K> (Clone, Default, LanguageRegistration and Registered); `Linter`, `Linter::new<C: cache::KeptRun>(LanguageRegistrations, WorkerPool, C)`, `Linter::instrumented<C: cache::KeptRun, K: Instruments, R: SessionReportPort>(LanguageRegistrations<K>, WorkerPool, C, K, R)`, `Linter::lint(&self, Vec<LintRequest>) -> Vec<Result<LintReport, LintError>>`, `Debug for Linter`; `WorkerPool`, `From<Workers>`, `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)`; `WorkerPool::{try_default, current_thread}`; `Workers(NonZeroUsize)`; `cache::{off, memory, at_with, memory_with}` (`impl cache::KeptRun`), `cache::at(PathBuf) -> impl cache::KeptRun`; `report::{off, check_session_line, node_counters_event, check_session_line_with, node_counters_event_with}`; `query::{run, validate, operator_word}` |
+   | USE CASES: re-exports | 119 | `ryo::linter::*` from lint (request, report, error words, `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobsError`, `MemoryBudget`, `MemoryBytes`), corpus, table (incl. `ByteSpan`, `Offset`, `Count`), relations, ryoql, operators, plan, execute, language (incl. `LanguageConnection`, `LanguageName`, `Recognition`, `SourcePath`, `PrimaryFileRole`, pick 10; `FixedNamesError`), cache (`CacheError`), measure (`InstrumentsOff`); `ryo::query::*` from lint (`RunRequest`, `RunReport`, `RunError`, `Heading`, `Row`, `RowLimit`), ryoql (incl. `QueryView`, `RefusedKind`, `RefusalMessage`), relations, table, operators (incl. `StepScope`, `OperatorName`), validate |
    | PORTS / FACTORIES | 3 / 0 | the trait `cache::KeptRun: ryo_lint::KeptRunPort` and its `skipped(&self, &RootPath) -> SkippedDirectories` and `closed_workers(WorkerCount) -> WorkerCount`: what `Linter::new` needs of the caller's store (sheet 5b); no factory |
 
    Must NOT be public (NO LONGER PUBLIC, 73 lines): `print_measurement`, `Cache::{None, At}`, `Linter::ledger`, the
@@ -253,32 +247,46 @@ this build (Tastemaker stays pinned to build 139's Ryo).
 
    | Constructor / entry | What it is handed | Who calls it |
    |---|---|---|
-   | `Linter::new(languages, pool, cache)` | `Languages`; `WorkerPool` (an `Arc<dyn SchedulerPort>` and `WorkerCount`); `cache: impl cache::KeptRun`, one of `cache::{off, memory, at, memory_with, at_with}` | the lint images (`vec`, `vec_ts`, `vec_rust`), tools/benchmark's local engine adapter, the replay image; later Tastemaker |
+   | `Linter::new(languages, pool, cache)` | `LanguageRegistrations`; `WorkerPool` (an `Arc<dyn SchedulerPort>` and `WorkerCount`); `cache: impl cache::KeptRun`, one of `cache::{off, memory, at, memory_with, at_with}` | the lint images (`vec`, `vec_ts`, `vec_rust`), tools/benchmark's local engine adapter, the replay image and candidate-linked Tastemaker |
    | `Linter::instrumented(languages, pool, cache, kit, report)` | the same, plus `K: Instruments` (the caller's adapter) and `R: SessionReportPort` | the `*_metered` images, the benchmark harness (`report::node_counters_event()`) |
    | `cache::at(path)` | `PathBuf`; the build identity from the cache's `running_build()` | the caller, before `Linter::new`; the adapter retains the Result |
    | `query::run(languages, &pool, memory, request)` | composes per call | tools/benchmark; the command line composes its own (edges/cli) |
    | `query::validate(&languages, request)` | composes per call | Tastemaker, tools/benchmark; the command line composes its own (edges/cli) |
 
+Start with an empty SDK LanguageRegistrations<K> (K defaults to InstrumentsOff). Pass it to each provider's register before
+erasing its checked walk. The bundle implements LanguageRegistration and returns LanguageNumber. Its metadata and
+typed worker opener share the same walk and ordinal. Clone both lists together. The public bundle uses the scan
+environment for Stores<K>.
+Implement Default and Clone on the SDK handle over RegisteredProviders<SdkScan<K, Stores<K>>>. Its register method forwards
+name, build, numbered walk and project to that bundle and returns its ordinal. Pass metadata into linked.
+Pass the opener registry once to ScanUseCaseImpl::new, between Terms and Instruments.
+At worker open, index the registry by the claimed ordinal and open one typed reader. Keep the reader across files.
+Dispatch once per file through WholeFileWorker::scan; visit_with passes the concrete reader to the execution service.
+Build ScopeConfiguration with From<String> from the provider identity and frame its exact bytes through AsRef<str>.
+
    What `Linter::new` and `instrumented` build, once: the private `compose(..)` in
    `src/resources/linter/lint/composition.rs`, written in sheet 5r step by step and compiled as written in
    `edges/sdk/fit.rs` (`compose`, `instrumented`):
-   1. `skips` from `languages.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
+
+   1. `skips` from `metadata.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
       languages, kit.clone()))`.
    2. `kit = ryo_measure::InstrumentsOff::new()` (in `instrumented`, the caller's `K`); a clone to every service's
       `new`.
-   3. `stores = ryo_store::Stores::new(ColumnPoolService::new(), kit.clone())` once (row 54); clones to the scan and
+   3. The production wrapper supplies the disk factory and `stores =
+   ryo_store::Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())` once (row 54); clones to the scan and
       the population, the original to the cross-file.
    4. Give LowerEnv compare, catalog, description, terms, operators, passes, partition and kit. Call LoadService::new
       with parse, lower, PrepareService::new(kernels.clone(), kit.clone()), terms and kit. Supply the same preparation
       to bind. Build the screen preparer with price, compare, catalog, description and kit. Scan receives catalog and
       terms immediately before kit. SdkLint names both concrete corpus outputs as generic parameters.
-   5. Collect ScopeLanguage { name, build } from each connection in registration order before moving Languages into
+   5. Collect ScopeLanguage { name, build, configuration } from each connection in registration order before moving
+   its metadata into
    linked.
       Pass the immutable Arc slice as LintPorts.scope_languages. The file adapter checks its build namespace in the
       header.
       For each rule lint frames root_id(), root() and modules().sources() in catalog order. Regular requests select
       RepositorySource::FromCorpus and ClosedInventory::FromCorpus. Carry the explicit GivenProjectInventory to memory.
-      The kept wrapper forwards lookup and inherits keep(call, round). Look up once before admission. Merge changed
+      The kept wrapper forwards lookup and forwards keep(call, changed). Look up once before admission. Merge changed
       scopes
       under the native directory lock. Failed publication prints the diagnostic before return and preserves every
       answer.
@@ -290,20 +298,31 @@ this build (Tastemaker stays pinned to build 139's Ryo).
       `Linter(Box::new(Measured { inner: LintUseCaseImpl::new(ports), kit }))`.
    `SdkRefusal<V>(V)` implements lint's `RefusalPort` over the composed `ValidateUseCaseImpl` as build 139 maps it:
    `Refused` retains its span. With a named or traced origin, `Uncompilable` keeps its error span and `UnknownKind`
-   uses the origin span. Otherwise both cover the whole root. Only `Ok` is `Unspanned` (sheet 5r).
-   `query::run` calls the same `compose(..)` over `cache::off()` and `resident_memory(sysinfo(memory), bytes)` (sheet
+   uses its returned span. At the root UnknownKind still uses its returned span; unlocated Uncompilable covers the
+   root. Only `Ok` is `Unspanned` (sheet 5r).
+   `query::run` calls the same `compose(..)` over `cache::off()` and `resident_memory(sysinfo(memory, kit.clone()),
+   bytes, kit.clone())` (sheet
    5r).
 
    Lint wraps borrowed programs::LoadRequest groups in lint::LoadGroups for one LoadPort::load call.
    Lint supplies given_sources and beside to the scope key. Beside shadows given by path, including bytes and permission.
-   RowsPorts holds the query headings adapter, a memory port and a lint factory taking the captured MemoryBytes.
+   Preserve walk errors by index. Dispatch the runnable subset only. On the owner link readers, open once, then admit.
+Scatter answers into original slots. With no runnable requests skip dispatch, linking and opening.
+Frame exact configuration_identity bytes after name and build. Include the ordered catalog digest for every rule.
+Use a single store factory parameter in private wiring for scan, population and cross-file.
+Production supplies Stores with the metered column pool. Tests inject the forwarding factory.
+
+The SDK passes the caller’s session report into lint. A local double verifies report forwarding.
+RowsPorts holds headings, disk listing, instruments, a memory port and a lint factory taking the captured MemoryBytes.
    After root-text verification, check each query in input order over its bundle and real named schemas, with empty
    hosts, observations and kind vocabulary. Reject a deferred typed check and return the first error with the original
    ordinal. Among several queries use `rule \`{id}\`: {reason}`. Keep JudgedQuery.headings in projection order on empty
    output. Format a deferred PlanError::Refused through RefusedQuery::from(check), as for a direct check failure.
-   Only then resolve memory.budget() once and build the lint ports using resident_memory(sysinfo(memory), bytes).
+   Walk once through RowsPorts.disk with empty overlay, retain Listed and unreadables, then read memory.budget() once
+   and build the lint ports using resident_memory(sysinfo(memory, kit.clone()), bytes, kit.clone()).
    Copy MemoryBudget into both sysinfo compositions. A lint load lowers each rule only; MissingParameter and UnknownKind
-   take their direct refusal paths. Other lower failures call SdkRefusal with the declarations. Explicit validate always
+   take their direct refusal paths. Other lower failures call SdkRefusal with hosted declarations and named:
+   Vec::new(). Explicit validate always
    checks.
 
    WorkerPool::try_default builds one default Rayon pool. The private adapter maps build errors to SchedulerError.
@@ -323,7 +342,7 @@ this build (Tastemaker stays pinned to build 139's Ryo).
 
    | Flag at build 139 | Replaced by |
    |---|---|
-   | F1 `bench-hooks` forwarding lint's feature, re-exported `print_measurement` | `ryo::linter::report::{off, check_session_line, node_counters_event}` (lint's session-report adapters); `Linter::new` passes `report::off()`; `Linter::instrumented` takes `R` (owner D6); the images write `check_session_line()`'s lines from a kept clone |
+   | F1 `bench-hooks` forwarding lint's feature, re-exported `print_measurement` | `ryo::linter::report::{off, check_session_line, node_counters_event, check_session_line_with, node_counters_event_with}` (lint's session-report adapters); `Linter::new` passes `report::off()`; `Linter::instrumented` takes `R` (owner D6); the images write `check_session_line()`'s lines from a kept clone |
    | F5 `Cache { None, At(PathBuf) }` enum matched in `new` | `cache: impl cache::KeptRun`: `cache::off()`, `cache::memory()` or `cache::at(path)`, one path, no branch on the store (owner D4); `query::run` uses `cache::off()` |
    | F16 the SDK's `fixtures` feature (`ryo::cases`) | gone; the harness drops its `ryo/fixtures` |
    | `From<Arc<rayon::ThreadPool>>` | `WorkerPool::over(Arc<dyn SchedulerPort>, WorkerCount)` (decision 20.2) |
@@ -337,7 +356,8 @@ fastapi with §2, zero empty-epoch time and Python start-up better than build 13
 Hold TypeScript and Rust start-up. Preserve cross-call reuse and the Root join gain at or below 35,393,101,848 Ir.
 
 Lint frames path, native mode and content digest for each file inside its scope. Lookup and publication use the same
-frame. The ordered scope includes the registered language builds, root document and shared module catalogs. A
+frame. The ordered scope includes the ordered language names, builds and parser configuration bytes, root document and
+shared module catalogs. A
 physical receipt that cannot represent a native path declines replay. Registration and hashing stay with their owners.
 
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
@@ -345,55 +365,34 @@ Each verification keeps one linter and its session accumulator across epochs. A 
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
 query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).word(name) in validate/composition.rs.
 
-5. WRITE THE TESTS (tests.tsv, 121 rows)
+5. WRITE THE TESTS (tests.tsv, 125 rows)
 
-   All rows: carried 47, restated 40, new 20, dropped 14 = 121. In this crate: 110 rows (carried 46, restated 38,
-   new 19, dropped 7), so 103 tests land here. Elsewhere: 2 restated in validate's use_case_test.rs (`succeeds`,
-   `fails`: the
-   validate `schemas_test` rows), 1 carried in outbound/language (`ui`, the trybuild runner), 1 Tastemaker row
-   (`the-sdk-picks-nothing-below`, pre-commit), 7 dropped with no destination (the mapping's `schemas_test` rows). Build
-   139's `query/run/schemas_test.rs` is lint's row (its tests.tsv, `RunError::from_lint`, ledger L54). Every carried
-   case table becomes plain `#[test]` rows: `crate::cases` and `selects!` go.
+   The 125 source dispositions include 34 SDK tests. The SDK runner selects only active SDK destinations.
+   Rows marked dropped preserve the reason a source case is outside the SDK contract.
 
    | What it proves | File | Tests |
    |---|---|---|
-   | end-to-end `Linter::lint` with the toml language (42 carried from build 139, 4 from ba657e79b, ledger L43) | tests/lint.rs 5, lint_cache.rs 11, lint_host.rs 3, lint_parse.rs 2, lint_provider.rs 7, lint_refusals.rs 8, lint_unadvertised.rs 2, lint_unread.rs 8 | tests.tsv rows (a_violation_is_reported_with_its_file_and_its_place ... an_unchanged_rerun_evaluates_no_file_and_one_edit_evaluates_one) |
-   | the stores (new; owner D4, finding 1) | tests/lint_cache.rs | a_memory_store_replays_an_unchanged_rerun_within_the_process, a_walk_skips_the_directory_cache_at_keeps_in_beneath_the_root |
-   | main's lint-entry cases through `Linter::lint` (restated) | tests/lint_entry.rs | literal_parse_contract_changes_cannot_replay_cached_absence ... a_rule_with_wrong_text_is_refused_with_its_id (24) |
+   | SDK lint forwarding | tests/lint.rs | a_violation_is_reported_with_its_file_and_its_place, supplied by a local double |
+   | the stores (new; owner D4, finding 1) | tests/lint_cache.rs | a_walk_skips_the_directory_cache_at_keeps_in_beneath_the_root |
+   | SDK off selector and repeated-call forwarding | tests/lint_entry.rs | lints_and_keeps_nothing_in_the_repository, a_shared_linter_gives_what_fresh_linters_give |
    | query run and validate entries (restated) | query/run/entry_test.rs, validate/entry_test.rs | succeeds, refuses, a_repository_that_does_not_fit_the_budget_is_refused (`MemoryBudget::Bytes(core::num::NonZeroU64::MIN)`: `RunError::TooLarge`); succeeds, refuses |
-   | `store_skip` (restored) | cache/composition_test.rs | the 8 a_store_* cases |
-   | the edge's seams (new) | lint/entry_test.rs | linter_and_worker_pool_are_send_and_sync, an_empty_lint_answers_an_empty_list, a_refused_rule_is_answered_rule_with_validates_span, a_rule_validate_accepts_stays_unrunnable, fewer_files_than_workers_open_each_store_with_the_active_count (row 54), sdk_enters_every_point (N42), worker_pool_over_a_callers_scheduler_runs_on_it (C7; assert forwarded jobs execute), linter_crosses_lint_once_per_call (F3), unidentified_build_refuses_each_request (M3.23) |
+   | `store_skip` (restored) | cache/composition_test.rs | the 8 a_store_* cases and unidentified_build_refuses_each_request via the pub(super) identity helper |
+   | the edge's seams (new) | lint/entry_test.rs | linter_and_worker_pool_are_send_and_sync, an_empty_lint_answers_an_empty_list, a_refused_rule_is_answered_rule_with_validates_span, a_rule_validate_accepts_stays_unrunnable, sdk_enters_every_point (N42), worker_pool_over_a_callers_scheduler_runs_on_it (C7; assert forwarded jobs execute), linter_crosses_lint_once_per_call (F3), cache identity case in cache/composition_test.rs |
    | withdrawn prepare method | lint/types.rs | linter_has_no_prepare_method |
    | the rule policies build as a user writes them (restated from the ui case) | tests/rule_policies.rs | pass_rule_policies |
-   | lint's SDK-facing contract | lint/contract.rs | the_composed_linter_passes_the_lint_contract |
-   | validate seam (new) | tests/validate_contract.rs | validate_refuses_each_construct_from_its_own_query, validate_accepts_each_operator_example (main's 17 operator examples, texts from f4ae3bd802 execution_domain operator/constants.rs) |
+   | SDK measured forwarding | lint/forwarding_test.rs | measured_lint_forwards_one_ordered_batch |
+   | validate seam (new) | tests/validate_contract.rs | validate_refuses_each_construct_from_its_own_query, validate_accepts_each_operator_example (17 SDK-owned literal query examples) |
    | dropped (describe, 7) | operator/describe, operator/list, query/describe, relation/describe, relation/list entry tests | not built |
 
-   Use ryo_toml::linked(kit.clone())? in the carried suites, propagate FixedNamesError and compare typed paths.
-   The faulty WalkEngine opens a NumberedReader backed by a FactSource. Inject a foreign node, past-end node, past-end
-   span
-   and other-file File cell. Assert producer and NodeOfAnotherFile, NodeOutsideTable, SpanOutsideFile and FileNotVisited
-   respectively. Preserve surviving rows and unknown on the partial case.
-   Reopen the same cache directory with the same executable and a changed registered language build; compare with fresh
-   lint. Record per-file evaluations for cold, unchanged and one edit (3, 0, 1). A cross-file edit invalidates the
-   answer.
-   On a retained run assert cache.read, cache.read.io and cache.read.decode on the same kit passed to instrumented.
-   Inject the identity lookup privately, return Unidentified and check empty and two-request batches. Also open a valid
-   store via cache::at. Inject final publication failure, capture stderr and compare answers to a successful run.
-   Test a lowerable typed fault against a missing root through query::run; assert the first query error and ordinal.
-   Check scheduler-origin Io and corpus-origin Io both display `corpus: {reason}`. Give the recording store two active
-   jobs
-   and assert WorkerShare two at both calls. For routing count actual job execution through the supplied scheduler.
-   Run the lint fixture with an empty rule map and ordered valid/refused requests. Reject blank text at RuleId
-   construction.
-   A repeated map key replaces the prior value; the caller accepting a sequence tests duplicate rejection.
+Exercise the SDK’s registration and scope mapping with local walks. Inject local report, lint and scheduler doubles.
+   Test Measured directly with a local LintUseCase double. An empty batch makes zero calls. A no-rule request
+   followed by a refused request makes one ordered call and preserves the report and refusal in their slots.
 
    No allocation test of its own: the SDK holds no hot code (sheet 7); inbound/lint's allocation test covers the path.
 
 6. PROFILE
    MAY IMPORT: measure, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
-      project, language, store, cache, corpus, scheduler; dev: idiomatic-sh-ryo-measure with features ["fixtures"]
-      (RecordingInstruments, recording scheduler)
+      project, language, store, cache, corpus, scheduler; test instruments and the counting scheduler are local
    TAKES INSTRUMENTS: supplies `InstrumentsOff::new()` in `Linter::new`, `query::run`,
       `query::validate` (plain calls), a clone to every service's `new`; `Linter::instrumented(.., K,
       R)` takes a caller's adapter (the `*_metered` images, the tools)
@@ -415,25 +414,14 @@ query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).wo
    OWNS: P3, P4, P5, P32, P33 (written by lint's `check_session_line()` adapter the images pass, as build 139's
       `print_measurement` printed them)
    BENCH: benches/performance.rs (divan, harness = false) through the public entry functions (`Linter::instrumented`
-      with `InstrumentsOff::new()`): `linter/new`, `linter/lint` over a two-file corpus, `query/run` over the same
-      corpus, `query/validate` over one query text, each at N and 4N printing ns-per-element, ns-per-element-4n,
+      and public `Linter::new` with Off): `linter/new`, `linter/lint` over a two-file corpus, `query/run` over the same
+      corpus, `query/validate` over one query text, `query/operator_word` consuming every returned spelling, each at N
+      and 4N printing ns-per-element, ns-per-element-4n,
       growth-percent
    LANDING GATE: none (no per-step point)
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build a real tool inside the
       crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: (INTEGRATOR: bead .26 runs these once benchmarks (.25) has joined; repeated in item 9)
-      cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3   exits 0 and prints the three growth
-         measures for each bench
-      benchmark-collector profile crate:ryo --by-crate --observers all --out /tmp/ryo-profile   exits 0 and writes
-         /tmp/ryo-profile/by-crate.json
-      python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py static edges/sdk &&
-         python3 /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/profiling.py outputs
-         /tmp/ryo-profile --crate ryo   prints nothing
-      for p in fastapi dagster hono ripgrep; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3
-         /workspaces/ryo-poc-evidence/next/build/one-engine/scripts/price-root-split.py "$(git rev-parse --short=9
-         HEAD)" || { echo "BREACH $p"; exit 1; }; done   prints a TOTAL line within +0.2% for each and no BREACH line
-         (this
-         crate, under 1% of the total, is judged inside it, REQ-NOCOPY-01)
+   DONE WHEN: B8, I5, I6, I7, I8, I9, I10
 
    `Instruments` has no clock read: build 139's clock keys are
       `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings,
@@ -450,7 +438,13 @@ query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).wo
    | 52, teardown skipped | the publication attempt finishes before lint returns; no `Drop` of the SDK does work, so a host may `forget` the linter or `exit_process` | `Linter` |
    | 54, per-worker pool budget | `Stores::new(..)` once in `new`; lint opens each job's store with its active workers | `LintPorts` composition |
    | 6, 10 (SDK files at the tip) | the SDK hashes and admits nothing: `admit`, `call_cache.rs`, `sdk_request.rs` leave for lint and cache | none |
-   | 13 (parked) | `Linter: Send + Sync`; the prepared set is lint's | `Linter` |
+   | 13, shared preparation from the first build | execute binds, prepares screens and freezes once per compatible load and target before spreading homogeneous jobs | `Linter: Send + Sync`; execute S20 |
+
+   Use execute S20 for upgrade §4. Fastapi must record 412 requirement bindings at both one and six shards, and
+   ten-worker prep must reach 0.351 CPU-s. Require the same requirement-program count at one and ten workers on each
+   of the eight corpora. At fixed affinity and input, keep the six-versus-one median Ir difference within the matched
+   one-shard self-pair noise floor. Beat the Python wall10, cpu10 and heap10 floors and hold the TS and Rust floors.
+   Collect phase and open counters on the injected kit and time the unmetered build. Run ordinary G1 independently.
 
    Mechanisms it must not change: M19 (the owner-thread session is lint's, reached through `SchedulerPort`), M44 (lint's
    report types re-exported, no mapping), M48 (the SDK admits nothing; lint and programs admit as build 139).
@@ -468,7 +462,7 @@ query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).wo
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
-   | crate bench (divan) | `linter/new`, `linter/lint`, `query/run`, `query/validate` flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3` | exits 0, three growth measures; `performance/sdk` lock holds | Integrator |
+   | crate bench (divan) | `linter/new`, `linter/lint`, `query/run`, `query/validate`, `query/operator_word` flat from N to 4N | `cargo bench --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3` | exits 0, three growth measures; `performance/sdk` lock holds | Integrator |
    | lint images `vec`, `vec_ts`, `vec_rust` | the bar table through `Linter::new` | `for r in 1 2 3; do bash $EVIDENCE/build/codex/lane.sh window bash $EVIDENCE/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done` | every cell at build 139 or better beyond NF | Integrator (gate .27) |
    | start-up (startup-nine) and warm / one edit (window-warm) | P4, P5 cells of the table above | `window-nine.sh` runs `startup-nine.py` and `window-warm.py` inside the same window | as above | Integrator (gate .27) |
    | Ruff, Oxlint, Clippy parity | findings through `Linter::lint` unchanged | `ONE_PATH_IMAGES=<images> TIP_TREE=<tree> TIP_PYTHON_PACK=<tree>/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff python3 $EVIDENCE/build/one-engine/scripts/three-scores.py gate<rev>` | prints `SCORES ruff 12770 of 13167 \| oxlint 2644 of 2687 \| clippy 1015 of 1015` | Integrator |
@@ -511,15 +505,15 @@ Verify every line before you say done.
 | C1 | deps injected once | languages, pool, cache (and K, R) go in once through `new`/`instrumented` | Builder |
 | C2 | no store in a method | `python3 C/checks/check-di.py C` prints nothing | Builder |
 | C3 | methods take what they act on | `lint(&self, Vec<LintRequest>)` | Builder |
-| C4 | generic injected types, env traits | nine marker types, generic over the kit, implement the form-B environments; `instrumented<K>` generic | Builder |
+| C4 | generic injected types, env traits | eleven marker types, generic over the kit, implement the form-B environments; `instrumented<K>` generic | Builder |
 | C5 | `dyn` once per call or job | `Box<dyn LintUseCase>` once per call; handles crossed per call, job or set | Builder |
 | C6 | only edges name concrete implementations | the SDK is an edge (composition.rs) | Builder |
-| C7 | a test drives through fakes | `worker_pool_over_a_callers_scheduler_runs_on_it` over `SchedulerFake` | Builder |
+| C7 | a test drives through fakes | `worker_pool_over_a_callers_scheduler_runs_on_it` over the local counting scheduler | Builder |
 | D1 | spec matches namespace | `sdk` spec, no nu-hex (tm-entries.md, `crate-sdk`) | Integrator |
-| D2 | concept + primitive paths | `python3 C/checks/check-files.py C` prints nothing for edges/sdk | Builder |
+| D2 | concept + primitive paths | `python3 "$C/checks/check-files.py" "$C"` prints nothing for edges/sdk | Builder |
 | D3 | one trait per concept | n/a: the edge has no concept trait (wiring types only) | n/a |
 | D4 | no catch-all names, length | the tree of item 1 | Builder |
-| D5 | imports per directions | `python3 C/checks/check-graph.py C`; Cargo.toml lists the 18 crates | Builder |
+| D5 | imports per directions | `python3 "$C/checks/check-graph.py" "$C"`; Cargo.toml lists the 18 crates | Builder |
 | E1 | no open violation | V69, V88 FIXED | Integrator |
 | E2 | entries exist | tm-entries.md `crate-sdk` (allowlist with tree and measure; `reexports`) | Integrator |
 | E3 | old-path rules re-pointed | `test-contracts` new version (tm-entries.md section 4, row 125) | Integrator |
@@ -532,6 +526,8 @@ Verify every line before you say done.
 | G2 | stderr keys and events | `CHECK_SESSION` lines by lint's `check_session_line()` (re-exported `report::check_session_line`); `ryo::node_counters` by lint's adapter | Integrator |
 | H1 | owns one thing | "the composed calls a user of Ryo makes" | Builder |
 | H2 | levers change inside one crate | the SDK holds none (sheet 7) | Builder |
+| H3 | self-contained tests | Only the section 1 imports and external dev dependencies. Check local doubles. | Builder |
+| H4 | minimal surface | Check the section 5g consumer inventory and B2 rustdoc diff. | Builder |
 | I1 | no open choice; commands | `python3 C/checks/check-workorders.py C` prints nothing for edges/sdk | Builder |
 | I2 | moves cover the concept | `python3 C/checks/coverage.py C` 0 failures | Builder |
 | I3 | tests carried or explained | item 5; `python3 C/checks/tests-coverage.py C` prints nothing | Builder |
@@ -543,7 +539,8 @@ Verify every line before you say done.
 | K1 | dataflow nodes | dataflow.dot:4-11 (the entries incl. `Linter::instrumented`) | Builder |
 | K2 | `dataflow.py` passes | 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe`, 0/0 | Builder |
-| L1 | no language concept | `leaks.py` 0 leaks (the toml language only in tests, allow-list entry 9) | Builder |
+| K4 | moved operations fit | compile fit.rs under B1 | Builder |
+| L1 | no language concept | `leaks.py` 0 leaks (SDK tests use a local provider) | Builder |
 | L2 | no rule concept | same | Builder |
 | L3 | relations declared by languages | the edge names no relation | Builder |
 | L4 | no benchmark pack read | the oracle moved to tools/benchmark | Builder |
@@ -557,7 +554,7 @@ Verify every line before you say done.
 | N3 | phase clocks P3 | `prep read_parse first second project assembly admission` under build 139's names in a measuring image's `CHECK_SESSION clocks` line | Integrator |
 | N4 | start-up P4 | the start-up cells of the Success table; `HARNESS_STARTUP` keeps its three keys | Integrator |
 | N5 | warm and one edit P5 | the warm and edit cells of the Success table | Integrator |
-| N6 | CPU samples | `ryo` in `P6-samples` | Integrator |
+| N6 | CPU samples | positive `ryo` P6-samples on the matched exercising image; I7 rejects zero | Integrator |
 | N7 | off-CPU | `sdk.linter.*` clock rows have `off_cpu_ns` | Integrator |
 | N8 | call time | clock rows of the two points | Integrator |
 | N9 | latency | `p50_ns p90_ns p99_ns max_ns` | Integrator |
@@ -571,7 +568,7 @@ Verify every line before you say done.
 | N17 | peak RSS | `P18-peak-rss` | Integrator |
 | N18 | peak heap | `P19-peak-heap`; bar table heap cells | Integrator |
 | N19 | heap at peak | `ryo` in `P20-heap-at-peak` | Integrator |
-| N20 | allocator calls | `ryo` in `P21-alloc-calls`; G3 | Integrator |
+| N20 | allocator calls | `ryo` in `P21-alloc-calls`; I8 checks allocs at both points; G3 | Integrator |
 | N21 | allocated bytes | `ryo` in `P22-alloc-bytes` | Integrator |
 | N22 | allocations independent of N | n/a: not on the per-file path (profiling.md, P23) | n/a |
 | N23 | cell crossings | n/a: touches no cell (profiling.md, P24) | n/a |
@@ -587,7 +584,7 @@ Verify every line before you say done.
 | N33 | rows in and out | `sdk.linter.lint` rows in = requests, rows out = reports | Integrator |
 | N34 | outcomes | neither SDK point is an answer of its own; lint's refusals are lint's points | Builder |
 | N35 | growth | bench at N and 4N, three measures | Integrator |
-| N36 | micro-bench | `linter/new`, `linter/lint`, `query/run`, `query/validate` through the entry functions | Builder |
+| N36 | micro-bench | `linter/new`, `linter/lint`, `query/run`, `query/validate`, `query/operator_word` through the entry functions | Builder |
 | N37 | rule compile times | n/a: P38 `n` for sdk (profiling.md, the crate matrix) | n/a |
 | N38 | binary size | `ryo` in `P39-binary-bytes` | Integrator |
 | N39 | compile time | `ryo` in `P40-compile-s` | Integrator |
@@ -610,74 +607,241 @@ Verify every line before you say done.
 | N56 | PROFILE item complete | item 6; `profiling.py static edges/sdk` prints nothing | Builder |
 | N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
 | N58 | no withdrawn design | no `Linter::ledger`, `LedgerLines`, `Profile` on the listing | Builder |
-| N59 | crate in every measure | `profiling.py outputs /tmp/ryo-profile --crate ryo` prints no MISSING line | Integrator |
+| N59 | crate in every measure | I7 matrix-set plus I8 point evidence and Off control | Integrator |
 
-115 lines: 107 applicable, 8 n/a (D3, N10, N22, N23, N24, N30, N37, N55).
+116 lines: 108 applicable, 8 n/a (D3, N10, N22, N23, N24, N30, N37, N55).
 
 ## 5. Done when
 
 9. DONE WHEN:
 
+Run section 5 in Bash from the product checkout root. Bind these paths in the shell used for the checks.
+
+```bash
+set -euo pipefail
+CAP=$(mktemp -d)
+export EVIDENCE=/workspaces/ryo-poc-evidence/next
+export C="$EVIDENCE/build/ports/stage2/contracts"
+export S="$EVIDENCE/build/one-engine/scripts"
+export SDK=crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/Cargo.toml
+export CARGO_TARGET_DIR="$(pwd)/target"
+```
+
 ### Builder checks (in your worktree, against the stubs; these finish the bead)
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline` | exits 0 with no warning |
+| B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | the committed api.txt equals the built listing | see B3 below | prints nothing |
 | B4 | the flags F1 and F5 are gone from the public interface | see B4 below | prints 0 (F1, F5: `report::check_session_line` and `cache::{off, memory, at, memory_with, at_with}` stand in their place) |
-| B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B6 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B5 | clippy is clean | `cargo clippy --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
+| B6 | every test that reaches no stub body passes | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
 | B7 | no old crate, flag or global remains in the source | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/sdk` | prints nothing |
 
 ```bash
-# B2: the public interface equals api.txt.
-cargo public-api -p idiomatic-sh-ryo-sdk --all-features -sss > /tmp/ryo.api && python3 $C/checks/listing-diff.py ryo /tmp/ryo.api
+# B2: Run the graph check from the product checkout against the generated contract artifact.
+python3 "$C/edges/sdk/check-graph.py" "$C/dataflow.dot"
+# Exit 0 and empty output for every required constructor, factory and environment edge.
+# Compare SDK paths and signatures.
+cargo public-api --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-features -sss > /tmp/ryo.api && python3 $C/checks/listing-diff.py ryo /tmp/ryo.api
 # B2: read rustdoc paths from SDK and alias owners, independently of the regenerated package api.txt.
 for crate in sdk lint validate operators language relations table plan ryoql cache measure corpus execute; do
-  cargo +nightly rustdoc -p "idiomatic-sh-ryo-$crate" --lib --all-features -- -Z unstable-options --output-format json --document-private-items || exit 1
+  manifest=$(find crates/ryo/crates -path "*/idiomatic-sh-ryo-$crate/Cargo.toml" -print)
+  cargo +nightly rustdoc --manifest-path "$manifest" -p "idiomatic-sh-ryo-$crate" --lib --all-features -- -Z unstable-options --output-format json --document-private-items || exit 1
 done
+python3 "$C/checks/listing-diff.py" ryo "$CARGO_TARGET_DIR/doc/ryo.json" || exit 1
 python3 "$C/edges/sdk/check-aliases.py" "$C/edges/sdk/api.txt" "${CARGO_TARGET_DIR:-target}/doc" || exit 1
 # B3: the committed api.txt equals the built listing.
-cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | diff - crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/api.txt
+cargo public-api --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-features -ss | diff - crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/api.txt
 # B4: the flags F1 and F5 are gone from the public interface.
-cargo public-api -p idiomatic-sh-ryo-sdk --all-features -ss | grep -c 'print_measurement\|Cache::None\|Linter::ledger\|enum ryo::linter::Cache'
-# B7: no old crate, flag or global remains in the source.
-git grep -nE 'ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_query_language|rayon_core|thread_local|OnceLock|LazyLock|global_allocator|static mut|on_owner|impl Drop for Linter|bench-hooks' -- crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/src ':!*_test.rs'
+cargo public-api --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-features -ss > "$CAP/sdk.api"
+# Exit 0 with a nonempty listing.
+test -s "$CAP/sdk.api"
+if grep -E 'print_measurement|Cache::None|Linter::ledger|enum ryo::linter::Cache' "$CAP/sdk.api"; then exit 1; fi
+echo 0
+# Exit 0 and print 0.
+# B7: Check the package source exists before accepting an empty search.
+test -d "${SDK%/Cargo.toml}/src"
+pattern='ryo_executor|ryo_core|ryo_values|ryo_execution|ryo_matching|ryo_query_language|rayon_core|thread_local'
+pattern="$pattern|OnceLock|LazyLock|global_allocator|static mut|on_owner|impl Drop for Linter|bench-hooks"
+if git grep -nE "$pattern" -- "${SDK%/Cargo.toml}/src" ':!*_test.rs'; then exit 1; else test "$?" -eq 1; fi
+# Exit 0 with empty output.
 ```
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv test passes against the real crates | `cargo test -p idiomatic-sh-ryo-sdk` | passes the 103 tests of tests.tsv whose destination is in this crate, by name (among them `validate_accepts_each_operator_example`, validate's 17 operator examples, and `sdk_enters_every_point`), 0 failed, 0 ignored |
-| I2 | the crate depends on exactly its listed crates | `cargo tree -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none` | prints idiomatic-sh-ryo-sdk and then exactly the 18 Ryo crates of "Before you start" and rayon |
+| I1 | every SDK destination test in tests.tsv passes | see I1 below | passes the 34 tests of tests.tsv whose destination is in this crate, by name (among them `validate_accepts_each_operator_example`, 17 SDK-owned operator examples, and `sdk_enters_every_point`), 0 failed, 0 ignored |
+| I2 | the crate depends on exactly its listed crates | `cargo tree --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk -e normal --depth 1 --prefix none` | prints idiomatic-sh-ryo-sdk and then exactly the 18 Ryo crates of "Before you start" and rayon |
 | I3 | Tastemaker passes on the crate | `(cd crates/ryo && ../../target/release/tm check)` | exits 0 with no finding under crates/edges/idiomatic-sh-ryo-sdk |
-| I4 | the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay) | see I4 below | prints "landing-gate: PASS" (the tm image is the benchmark's replay image over this SDK) |
+| I4 | the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay) | see I4 below | prints "landing-gate: PASS" (the benchmark replay image); paired candidate-linked live product meets the §8.3 Root ceiling with equal SARIF |
 | I5 | the images link no test-only or profile code (G4, G5) | see I5 below | exits 0 after inspecting all five binaries |
-| I6 | the crate bench runs at N and 4N | `cargo bench -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3` | exits 0 and prints the three growth measures for each bench |
-| I7 | the crate appears in every per-crate measure | `benchmark-collector profile crate:ryo --by-crate --observers all --out /tmp/ryo-profile` | exits 0 and writes /tmp/ryo-profile/by-crate.json |
-| I8 | no per-crate measure is missing | `python3 $C/checks/profiling.py outputs /tmp/ryo-profile --crate ryo` | prints nothing |
+| I6 | the crate bench runs at N and 4N | see I6 below | exits 0 and prints the three measures for all five benches; run the collector and compare locks under I6 below |
+| I7 | run, bench and build evidence | see I7 below | exit 0, positive ryo P6 on each lint workload and complete P39/P40 from build |
+| I8 | SDK point evidence | see I8 below | empty matrix and meter comparisons, all nine tools cover both SDK points on the retained fixture |
 | I9 | instructions within +0.2% of build 139 (gate G1) | see I9 below | prints a TOTAL line within +0.2% for each and no BREACH line (the SDK, under 1% of the total, is judged inside it, REQ-NOCOPY-01) |
 | I10 | allocator calls within +0.5% of build 139 (gate G3) | see I10 below | prints MALLOC lines within +0.5% and no BREACH line |
 
 ```bash
+# I1: every SDK test passes by name, including the withdrawn-method compile-fail doctest.
+cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --offline -- --format pretty > "$CAP/sdk-tests"
+# Exit 0. Preserve the complete unit, integration and doctest transcript.
+python3 "$C/edges/sdk/check-tests.py" "$C/edges/sdk/tests.tsv" "$CAP/sdk-tests"
+# Exit 0 and empty output, all 34 SDK destination rows pass, zero failed, ignored or filtered.
 # I4: the images build and the landing gate passes (12 workloads, identity receipts through the SDK replay).
 bash $EVIDENCE/build/ports/images.sh $(git rev-parse HEAD) /workspaces/idiomatic-target/sdk-landing-images && bash $EVIDENCE/build/ports/landing/landing-gate.sh $(git rev-parse HEAD) $(git rev-parse --show-toplevel) /workspaces/idiomatic-target/sdk-landing-images
+# Expect landing-gate: PASS and equal ordered receipts on equivalent replay inputs.
+# I4 live: supply verified directories of equivalent product binaries built in isolated integration checkouts.
+# LIVE_139 links build 139. LIVE_NEW links the candidate SDK at REV. Both use the same cold live matrix.
+: "${LIVE_139:?set the build-139 product image directory}" "${LIVE_NEW:?set the candidate product image directory}"
+REV=$(git rev-parse HEAD)
+E="$EVIDENCE/build"
+set -eu
+J="$E/join-split"
+tag=$(basename "$(mktemp -d "$J/runs/price-line/live.XXXXXXXX")")
+unset PRICE_ALLOW_UNEQUAL
+GATE_CONFIG="$J/gate-paths-1cpu.conf" PRICE_PASSES=1 PRICE_COMPARE_TAG="$tag" \
+  PRICE_ARMS=old,entry PRICE_BASE_IMAGES="$LIVE_139" python3 "$J/scripts/price-line-run.py" "$REV" "$LIVE_NEW" cg root
+root="$J/runs/price-line/$tag/root"
+cmp "$root/old/cg.verified" "$root/entry/cg.verified"
+python3 - "$J/scripts/price-callgraph.py" "$root" <<'PY'
+import runpy, sys
+from pathlib import Path
+graph = runpy.run_path(sys.argv[1])['graph']
+for arm in ('old', 'entry'):
+    folder = Path(sys.argv[2])/arm
+    assert (folder/'cpus').read_text().strip() == '4'
+    assert not any(folder.glob('*unequal*')) and not (folder/'UNEQUAL-ALLOWED').exists()
+    total = graph(folder/'trace.cg')[2]
+    print(arm, total)
+    assert total > 0
+    if arm == 'entry':
+        assert total <= 35393101848
+PY
+# Expect equal oracle SARIF digests, positive Ir for both arms and at most 35,393,101,848 Ir for entry.
 # I5: the images link no test-only or profile code (G4, G5).
-for binary in target/release/ryo /workspaces/idiomatic-target/sdk-landing-images/{tm,vec,vec_ts,vec_rust}; do
-  symbols=$(nm --defined-only "$binary") || exit 1
-  pattern='ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter'
-  pattern="$pattern|InstrumentsRunCountersAdapter|RecordingInstruments"
-  if [[ "$binary" != target/release/ryo ]]; then pattern="$pattern|Crossings|CountingStore|dhat"; fi
-  if grep -E "$pattern" <<< "$symbols"; then exit 1; fi
+python3 "$C/benchmarks/verify.py" symbols /workspaces/idiomatic-target/sdk-landing-images target/release/ryo
+# Exit 0 and empty output for five nonempty symbol tables.
+# I6: collect comparable SDK measurements and read the registered performance locks.
+cargo bench --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --bench performance -- --sample-count 3
+# Exit 0 and print all five bench cases at N and 4N.
+benchmark-collector bench crate:ryo
+# Exit 0. For all five cases require ns-per-element, ns-per-element-4n and growth-percent under performance/ryo.
+asymptote check --root crates/ryo
+# Exit 0. All 15 performance/ryo lock cells pass at identical worker count and operation count.
+# I7: from the integrated checkout with benchmark-collector on PATH.
+benchmark-collector build-profile --out "$CAP/build"
+# Exit 0, P39-binary-bytes by linked image and P40-compile-s by actual Cargo unit.
+benchmark-collector profile crate:ryo --by-crate --observers all --out "$CAP/bench"
+# Exit 0, SDK bench by-crate.json and raw observer evidence.
+for pair in vec:fastapi vec:dagster vec_ts:hono vec_rust:ripgrep tm:root; do
+  image=${pair%:*}
+  workload=${pair#*:}
+  work="$CAP/$workload"
+  zero="$CAP/$workload-zero"
+  benchmark-collector profile "image:$image" "$workload" --by-crate --observers all --out "$work"
+  # Exit 0, exercising workload receipts.
+  benchmark-collector profile "image:$image" zero-file --by-crate --observers all --out "$zero"
+  # Exit 0, same image and zero-file input for P12.
+  sampled='.target==$t and .workload==$w and
+    (.kinds["P6-samples"].ryo | .unit=="samples" and (.value|type=="number" and .>0))'
+  jq -e --arg t "image:$image" --arg w "$workload" "$sampled" "$work/by-crate.json" >/dev/null
+  # Exit 0 with positive attributable samples.
+  jq '.kinds["P6-samples"].ryo.value=0' "$work/by-crate.json" > "$CAP/zero-samples.json"
+  if jq -e --arg t "image:$image" --arg w "$workload" "$sampled" "$CAP/zero-samples.json"; then exit 1; fi
+  # The planted sample count prints false and fails the same predicate.
+  python3 "$C/benchmarks/verify.py" matrix-set "$CAP/build" "$CAP/bench" "$work" "$zero" ryo
+  # Exit 0 and empty output. Retain every original receipt and required component.
 done
+# I8: both SDK points on a real lint invocation and the same request with Off.
+benchmark-collector profile image:vec_metered fastapi --by-crate --observers native --out "$CAP/metered"
+# Exit 0, populated meter.txt and trace.json.
+python3 "$C/benchmarks/verify.py" meter "$CAP/metered"
+# Exit 0 and empty output; both exact SDK point names carry the five combined tools.
+python3 "$C/benchmarks/verify.py" clocks /workspaces/idiomatic-target/sdk-landing-images .
+# Exit 0; equal answers, zero METER rows in plain images, measured clocks separate from live counts.
+benchmark-collector profile image:vec_metered retained-fastapi-edit --by-crate --observers all --out "$CAP/edit"
+# Exit 0 with six retained-edit process receipts under tools, including the plain process.
+python3 "$C/benchmarks/verify.py" meter "$CAP/edit"
+# Exit 0 and empty output. Every combined tool observes its declared points and outcomes.
+python3 "$C/outbound/cache/check-points.py" "$CAP/edit"
+# Exit 0. Require equal six-process answers, zero Off rows, successful FIFO writes, raw samples and scoped Ir.
+python3 "$C/edges/sdk/check-points.py" "$CAP/edit"
+# Exit 0 and empty output. Each SDK point has nine distinct tool records and matching closed spans.
 # I9: instructions within +0.2% of build 139 (gate G1).
-for p in fastapi dagster hono ripgrep root; do PRICE_BY_CRATE=1 MECH_PROJECT=$p python3 $S/price-root-split.py "$(git rev-parse --short=9 HEAD)" || { echo "BREACH $p"; exit 1; }; done
-# I10: allocator calls within +0.5% of build 139 (gate G3).
-for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py "$(git rev-parse --short=9 HEAD)" $p || { echo "BREACH $p"; exit 1; }; done
+bash -euo pipefail <<'GATES'
+TREE=$PWD
+E=/workspaces/ryo-poc-evidence/next/build
+C=$E/ports/stage2/contracts
+REV=$(git rev-parse HEAD)
+TAG=${REV:0:9}
+export GATE_CONFIG=${REPLAY_GATE_CONFIG:?verified timing config with reference replay bundle}
+source "$E/ports/gate-paths.sh"
+OUTDIR="$TARGET_ROOT/gate-$TAG"
+RUN="$E/one-engine/runs/price-line/$TAG"
+test ! -e "$RUN"
+test ! -e "$OUTDIR"
+S="$E/one-engine/scripts"
+bash "$S/build.sh" "$REV" "$OUTDIR"
+test "$(cat "$OUTDIR/revision")" = "$REV"
+test "$(cat "$REFERENCE_IMAGES/revision")" = "$REFERENCE_REVISION"
+for bundle in "$REFERENCE_IMAGES" "$OUTDIR"; do (cd "$bundle" && sha256sum --strict -c SHA256SUMS); done
+price_g1() (
+  set -eu
+  cd "$E"
+  unset PRICE_ALLOW_UNEQUAL PRICE_CRATE_MAP PRICE_MAP_CHECK PRICE_BY_CRATE PRICE_BASE_IMAGES
+  export GATE_CONFIG="$E/join-split/gate-paths-1cpu.conf"
+  export PRICE_BASE_IMAGES="$REFERENCE_IMAGES" TIP_TREE="$TREE"
+  export TIP_PYTHON_PACK="$TREE/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff"
+  export PRICE_COMPARE_TAG="$TAG" PRICE_ARMS=old,entry PRICE_PASSES=3 PRICE_CRATE_BY=files
+  python3 ports/stage2/contracts/checks/crate-map-from-moves.py
+  python3 "$S/price-line-run.py" "$REV" "$OUTDIR" cg fastapi dagster hono ripgrep root
+  for PROJECT in fastapi dagster hono ripgrep root; do
+    for arm in old entry; do
+      for sub in '' /pass-2 /pass-3; do
+        pass="$RUN/$PROJECT/$arm$sub"
+        test "$(cat "$pass/cpus")" = 4
+        test -s "$pass/cg.verified"
+        test -s "$pass/trace.cg"
+        test ! -e "$pass/known-difference.txt"
+        test ! -e "$pass/UNEQUAL-ALLOWED"
+        test ! -e "$pass/cg.unequal-findings"
+      done
+    done
+    MECH_PROJECT="$PROJECT" PRICE_MAP_CHECK=1 python3 "$S/price-root-split.py" "$TAG"
+    MECH_PROJECT="$PROJECT" PRICE_BY_CRATE=1 python3 "$S/price-root-split.py" "$TAG"
+  done
+)
+price_g1
+# Exit 0. Equal answers and CPU sets, zero unplaced or ambiguous Ir, each qualifying median within +0.2%.
+GATES
+# I10: Use the three verified traces from each G1 arm.
+bash -euo pipefail <<'ALLOC'
+S="$EVIDENCE/build/one-engine/scripts"
+TAG=$(git rev-parse --short=9 HEAD)
+price_g3() (
+  set -eu
+  for PROJECT in fastapi dagster hono ripgrep root; do
+    python3 "$S/price-malloc-calls.py" "$TAG" "$PROJECT"
+  done
+)
+price_g3
+ALLOC
+# Exit 0. Every workload has a MALLOC total within +0.5%, with no BREACH.
 ```
+
+The retained fixture runs one worker, constructs a public instrumented Linter, lints a nonempty request and repeats
+with Off. Require equal answers and zero Off rows. At sdk.linter.new and sdk.linter.lint require exactly one row
+per emitting tool for library ryo, positive calls and all typed fields in profiling.md §9.2. Pair every trace begin
+and end by thread. Compare counts and run_counters against the fixture. Check finite ordered clock quantiles and
+hardware counts or the recorded control refusal; a capable host must supply its counters. Use separate allocator
+processes for allocations and heap. Check allocs, alloc_bytes, live_bytes, live_blocks, peak_bytes and peak_growth_bytes.
+Controlled Callgrind must retain positive collected Ir and its artifact; controlled perf must retain attributable
+positive samples and its markers at each point. Exercise UNANSWERED per reason and TM_ROUND_COUNTS on a round with
+more than one request, preserving ADMISSION_EPOCH, live counts and separate measured clocks. G3 allows +0.5% total.
 
 ## 6. If the work order is wrong
 
@@ -696,7 +860,7 @@ for p in fastapi dagster hono ripgrep root; do python3 $S/price-malloc-calls.py 
 | Add a `static`, `thread_local!`, `OnceLock`, `LazyLock` or a global pool. |
 | Add a cargo feature, an environment read, a mode argument or a cfg switch; build the `Cache` enum. |
 | Add a public item or a file not on the sheet (the `cache` and `report` factories are on api.txt); build `query describe`, `operator`, `relation` or `languages.rs`. |
-| Edit anything under crates/tastemaker: Tastemaker stays pinned to build 139's Ryo (bead .1: crates/tastemaker/Cargo.toml:249-262 at git rev 2a207464c); its adapter's relations/operators/grammar calls and `tm explain`/`tm list` are removed when it moves to the new Ryo, after the gate. |
+| Change the shipped Tastemaker dependency pin. I4 uses isolated integration checkouts. |
 | Remove a contract; skip, ignore or record as known a failing test. |
 | Edit any other crate, a workspace manifest or lock, CI or a contracts page (fixes go in build-notes.md); `rm` with a glob; touch `main`. |
 | use `Option` in a public signature, a bare primitive, an allow or expect attribute, or an allow list |

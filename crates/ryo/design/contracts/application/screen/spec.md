@@ -10,7 +10,8 @@
 ## 1. Purpose
 
 screen decides, before a file's rules run, for each rule whether it can find anything in that file: no (`Skip`), maybe
-(`Run`), only through inputs carried from other files (`Absent`), or exactly these nodes (`Answered`, no run needed). It
+(`Run`), only through inputs carried from other files (`Absent`), or a candidate set of exact nodes (`ExactCandidate`)
+or a tentative empty result (`DeferredEmpty`). It
 is its own crate because the decision is one concept with its own compiler and evaluator (build 139 spread it over 19
 executor files, 6,882 lines without tests and 271 public items, driven by a 23-parameter call), and because execute must
 be able to call it without owning its internals.
@@ -22,7 +23,7 @@ be able to call it without owning its internals.
 | preparing screens on the call owner per load and target | running rules or writing rows (execute) |
 | the contents pass, before execute fills the file's facts | filling a file's facts (execute, through `ScreenFile::facts`) |
 | the checks pass, after the fill | deciding whether a rule applies to a file at all (execute, decision 5) |
-| proving `Answered` and handing back the nodes | writing the `Answered` rows (execute) |
+| proving `ExactCandidate` and handing back the nodes | writing the `ExactCandidate` rows (execute) |
 | interning clause words into the call dictionary | carrying rows across files (project) |
 | the language-aware part of each operator's screening meaning | the operator's own "can this produce rows" meaning (operators' `Gate` and step summary, decision 1) |
 
@@ -30,12 +31,12 @@ be able to call it without owning its internals.
 
 | Term | Meaning |
 |---|---|
-| verdict | the screen's answer for one rule on one file: `Skip`, `Run`, `Absent` or `Answered` |
+| verdict | the screen's answer for one rule on one file: `Skip`, `Run`, `Absent`, `DeferredEmpty` or `ExactCandidate` |
 | screens | Shared immutable roots, clauses and compiled comparisons for one target |
 | contents pass | the first per-file call; reads no fact, only the file's kinds, fields and words |
 | checks pass | the second per-file call, after execute's fill; reads facts through the port |
 | witness | a node or fact a rule needs to find anything; no witness means `Skip` |
-| certificate | the proof behind `Answered`: the rule's rows are exactly these nodes |
+| certificate | the proof behind `ExactCandidate`: the rule's rows are exactly these nodes |
 | `ScreenFile` | the port through which the screen reads one file; execute implements it |
 | partial read | a relation the language read only in part; never a reason to `Skip` |
 | lent dictionary | call dictionary borrowed during preparation |
@@ -70,10 +71,10 @@ pub trait PrepareScreensUseCase: Send + Sync {
 pub trait ScreenUseCase: Send + Sync {
     /// Suppress contents exclusion on failed host reads and cuts.
     /// Early Skip requires a proved exclusion, no fact or named reads and known permission.
-    /// Retain other candidates in scratch with Run until fill completes. Commit only when relevant unknowns are empty.
+    /// Retain other candidates in scratch with Run until fill completes. Execute commits only when relevant unknowns are empty.
     fn contents<F: ScreenFile>(&self, screens: &Screens, bindings: &[BindingNumber], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
     /// The second pass, after the fill: reads facts through the port, keeps every `Skip` of the first pass, and
-    /// writes `Skip`, `Run`, `Absent` or `Answered`. Never fails: an unreadable relation is `Facts::Unknown`.
+    /// writes `Skip`, `Run`, `Absent`, `DeferredEmpty` or `ExactCandidate`. Never fails: an unreadable relation is `Facts::Unknown`.
     fn checks<F: ScreenFile>(&self, screens: &Screens, bindings: &[BindingNumber], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 ```
@@ -111,7 +112,7 @@ pub trait ScreenFile {
     fn any_word(&self, relation: Relation, column: ColumnNumber, test: impl FnMut(ScreenWord<'_>) -> WordMatch) -> WordScan;
     /// The text of a word of the worker's dictionary, for the regex, glob and captured-suffix tests; an id at or above
     /// the dictionary's count answers the empty text (symbols, L17).
-    fn text(&self, word: TextId) -> TextBytes<'_>;
+    fn test_text(&self, word: TextId, test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch) -> WordMatch;
     /// The current file's field-code vocabulary resolves field presence for this tree.
     fn field_words(&self) -> &[CellWord];
     /// Ordinary dictionary identity for literal membership and indexed positions.
@@ -142,9 +143,14 @@ pub trait WitnessRun: Send + Sync {
 pub struct WitnessProgram { /* private */ }
 ```
 
-`Price`, `Clauses` and `WitnessRun` are swappable inside the crate: an implementation outside it gets only the opaque
-`WitnessProgram`, `Screens` and `ScreenScratch`, which it cannot read, so the seams are for a variant written here and
-measured against the crate's own.
+External Price supplies family costs to WitnessProgram::arrange_by. The recursive schedule visits exact outputs first,
+then positive roots, compacts reachable tests and groups them. External Clauses and WitnessRun can call
+Screens::contents
+or Screens::checks on matching binding and verdict slices. Both write proofs in the supplied scratch. A strategy can
+leave a binding Run without making a proof.
+
+Screen keeps its independent preparation mock, reader counters and Instruments log inside tests.
+Screen’s private tests exercise both use cases and each of its three strategy implementations with local mocks.
 
 ### 5.3 Factories (how an edge builds it)
 
@@ -189,14 +195,16 @@ impl<I: Instruments> WitnessRunService<I> {
 ```rust
 /// The screen's answer for one rule on one file, so execute knows whether to run it.
 pub enum Verdict {
-    /// A committed empty answer. Deferred exclusions remain Run until checks can commit them.
+    /// A committed empty answer. Deferred exclusions remain Run until checks returns DeferredEmpty.
     Skip,
     /// The rule may find something; execute runs it.
     Run,
     /// The rule can find rows only through inputs carried from other files; `ScreenScratch::absent` says which.
     Absent,
-    /// Publish Answered only for projected words, no partials, no cut, no layout and no late unknowns; otherwise evaluate.
-    Answered,
+    /// Screen offers exact nodes for projected words on an eligible whole, uncut binding. Execute checks layout before preparing rows and late coverage before publishing.
+    ExactCandidate,
+    /// Proposed empty result pending execute’s late coverage check.
+    DeferredEmpty,
 }
 
 /// What a preparation is for, so one call covers languages and unclaimed files alike.
@@ -270,6 +278,8 @@ impl Default for ScreenRequirements {
 /// Immutable, Send + Sync screens shared by the workers for this target.
 pub struct Screens { /* private */ }
 impl Screens {
+    /// Constructs the zero-binding result directly so any preparation implementation can return it.
+    pub fn empty() -> Self;
     /// The relations to fill in one provider call before the screen runs.
     pub fn asked_first(&self) -> &[Relation];
     /// The screen's projection demand to union with the binding's base reads.
@@ -284,13 +294,15 @@ pub struct ScreenScratch { /* private */ }
 impl ScreenScratch {
     /// For an `Absent` rule: per carried input, whether this file has none.
     pub fn absent(&self, binding: BindingNumber) -> &[Presence];
-    /// For an `Answered` rule: the proved nodes, one item per emit.
+    /// For an `ExactCandidate` rule: the proved nodes, one item per emit.
     pub fn located<'a>(&'a self, screens: &'a Screens, binding: BindingNumber) -> impl Iterator<Item = LocatedNodes<'a>>;
-    /// How many literal positions the file had (build 139's printed counter).
+    /// New positions indexed on demand in this file. Reset at entry and count only extensions.
     pub fn literal_positions(&self) -> Count;
+    /// Whole bindings reaching exact_inputs[0] after exclusion, before testing all exact roots.
+    pub fn distinct_pairs(&self) -> Count;
 }
 
-/// The nodes one emit of an `Answered` rule proved, with the columns to write them under.
+/// The nodes one emit of an `ExactCandidate` rule proved, with the columns to write them under.
 pub struct LocatedNodes<'a> {
     /// The location columns of the emit.
     pub columns: &'a [LocationColumn],
@@ -414,7 +426,7 @@ pub enum ScreenWord<'a> {
 Neither use case can fail. A refused pattern leaves either polarity possible and prevents a dependent certificate. A
 relation the screen cannot read is `Facts::Unknown`. `Screens` is `Send + Sync` and `ScreenScratch` is `Send`; a
 compile-time assertion holds both. ScreenScratch implements Default. PriceService, ClausesService and WitnessRunService
-implement Clone when their kit does. The exact listing (79 public items, 35 variant lines, 10 impl lines) is api.txt.
+implement Clone when their kit does. The exact listing (84 public items, 49 variant lines, 10 impl lines) is api.txt.
 
 Execute initializes every binding to Run on a failed host read and bypasses contents for that file, even for
 an unconditional negative clause. Checks starts with cleared file scratch in that case. The read-failure relation
@@ -423,20 +435,34 @@ For unknown permission execute includes the executable-permission relation in th
 permits early retirement only when its coverage leaves the binding’s reads whole. Execute holds certificate and
 deferred empty candidates until late named coverage is available before publishing a result.
 
+The owner prepares only successful bound.reads(binding) entries, using bound.cut(binding) and the matching
+bound.crossings(binding) entries. It classifies all lexical candidates in one IdentifierTest::classify call with
+equal-length input and output. Each distinct clause intersects prepared kinds with file.tree().kinds_present() and
+ORs the field intersection once per file. Clause Fields/Words add to binding demand, including independent Render.
+The worker checks partials before consulting or filling a relation. Project witnesses map unavailable to Unknown and
+known empty to zero rows. The worker scopes each dictionary lookup or interning operation around the one dictionary.
+Stable table handles allow an earlier reader to survive a different relation’s first fill.
+
+Execute reads both last-file deltas once. Recovered files and deferred exclusions contribute zero distinct_pairs.
+Count other Whole bindings before the all-roots check. Count only new indexed positions on demand, zero for no demand.
+For each binding examined, the pass calls Instruments::outcome using the types.rs OutcomeName constants run, absent,
+skip, exact_candidate and
+deferred_empty. Only execute counts committed skipped and certified results.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-SCREEN-1 | The screen MUST NOT change a finding: a rule is `Skip` only when it provably finds nothing, and `Facts::Unknown` or a partial read MUST count as "maybe". | tests `the_screen_never_changes_a_finding`, `incomplete_alternatives_cannot_prove_absence`, `unknown_facts_never_skip`, `a_partial_read_never_skips_nor_answers` |
 | REQ-SCREEN-2 | The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the dictionary. Workers MUST borrow it. | tests `shared_screens_answer_alike`, `prepare_builds_and_screen_builds_nothing`; upgrades §4.4 |
-| REQ-SCREEN-3 | Test each distinct complete kinds/fields clause once per file, then each surviving word clause once per file stamp. Suppress contents exclusion on failed host reads and cuts. Early Skip requires a proved exclusion, no fact or named reads and known permission. Retain other candidates in scratch with Run until fill completes. Commit only when relevant unknowns are empty. Checks MUST preserve committed skips. Read fact cells in place, at most one facts request per relation/file, probes never fill. | tests `the_contents_pass_reads_no_fact_and_its_skips_stand`, `a_screened_relation_is_read_in_place`; upgrades §1.4 |
+| REQ-SCREEN-3 | Test each distinct complete kinds/fields clause once per file, then each surviving word clause once per file stamp. Suppress contents exclusion on failed host reads and cuts. Early Skip requires a proved exclusion, no fact or named reads and known permission. Retain other candidates in scratch with Run until fill completes. Execute commits only when relevant unknowns are empty. Checks MUST preserve committed skips. Read fact cells in place, at most one facts request per relation/file, probes never fill. The allocation test supplies preallocated cells through a local ScreenFile and TableRead. | tests `the_contents_pass_reads_no_fact_and_its_skips_stand`, `a_screened_relation_is_read_in_place`; upgrades §1.4 |
 | REQ-SCREEN-4 | Scratch MUST clear file indexes, masks, positions and flags. Use 4096 tagged slots per worker; match scope, predicate and TextId. Recompute on collision; bypass unsupported scopes. Screen reads only. | tests `screen_writes_no_row`, `a_second_file_reuses_the_pattern_answers` |
 | REQ-SCREEN-5 | Nodes MUST leave as NodeSet. Compare full rustdoc signatures including module paths, re-exports, generic bounds and lifetimes; compile the reader GAT and located borrow. | rustdoc review and `node_set_iterates_each_position_once` |
 | REQ-SCREEN-6 | Bind each distinct ordered glob list once with Compare::bind_globs. After the literal gate, call holds once. ScreenRequirements belongs to one loaded Programs. Each program locks its own target entries; count only insertion. Binding failure MUST leave either polarity possible and invalidate the dependent exact proof. | tests `a_grouped_pattern_binds_once`, `requirements_computed_once_per_rule_and_language` |
 
 Screening uses PreparedProgram::gate for witness propagation. Runtime frame admission belongs to operators.
 Union combines branch-specific variables, common attributes and parent edges. Antijoin applies rejected_filter.
-Use file.find for literal identity and indexed positions. A reserved ID retains its spelling through file.text.
+Use file.find for literal identity and indexed positions. A reserved ID retains its spelling through file.test_text.
 The first filtered Fact request builds a value-to-node-position index per relation and column over the lent reader.
 Reuse that index until file change. For absence, consult projection_domain for the binding and crossing; a declined
 projection with the same static bound leaves its dead-origin bit clear.
@@ -505,12 +531,13 @@ Feature: screen one file
     Given a file whose read_in_part lists a relation a rule reads
     When both passes run
     Then that rule is not Skip
-    And no rule of that file is Answered
+    And no rule of that file is ExactCandidate
 
   Scenario: the screen proves the rows itself
     Given projected words and a certifiable binding with no cut, layout or partials
-    When checks runs and the final unknown set is empty
-    Then the rule is Answered
+    When checks runs before named coverage arrives
+    Then the rule is ExactCandidate
+    And execute publishes only after checking layout and late coverage
     And ScreenScratch::located hands back its nodes as a NodeSet
     And the rows execute writes from them equal the evaluated rows
 
@@ -554,12 +581,12 @@ Upgrades §§1 and 4 supply the flat filter and the shared prepared set in this 
 | G1 program total, same five | measured beside the new tree | +0.2% or less |
 | G3 allocator calls | measured beside the new tree | +0.5% or less |
 | G2 peak memory | same window | no worse than its noise floor |
-| per-step points (section 9), fastapi and dagster, InstrumentsOff | measured beside the new tree | +0.2% instructions or less |
+| per-file points (section 9), fastapi and dagster, InstrumentsOff | measured beside the new tree | +0.2% instructions or less |
 | Pair counters | matching reference workload, same suite and shards | Compare evaluated pairs on the row 19 one-worker Tastemaker session (trial da4a3a9dc), and pairs asked on Django (row 35), hono and vite (row 28), to the same counters on matching build 139 runs. |
 | Fastapi, one worker | 2,222,024,569 Ir and 2,788,229 File::pass | 1,455,145,815 Ir and 350,349 calls; identical findings and replay receipts |
-| Fastapi, six shards | 2,472 requirement_bindings and +3.98B Ir over one shard | 412 and within G1 spread; one and ten workers have equal requirement_programs; ten-worker prep 1.637 to 0.351 CPU-s |
+| Fastapi, six shards | 2,472 requirement_bindings and +3.98B Ir over one shard | 412 at every worker count and abs(Ir6 − Ir1) / Ir1 within the shard-specific one-shard self-pair noise floor; one and ten workers have equal requirement_programs; ten-worker prep 1.637 to 0.351 CPU-s |
 | Python filter | Fastapi one-worker CPU and ten-worker wall, §1.4 | improve beyond the measured noise floor |
-| Shared set | eight bench ten-worker wall, CPU and heap, §4.4 | improve beyond noise; keep byte-equal replay and the 7.3% Tastemaker join gain |
+| Shared set | four Python ten-worker wall, CPU and heap cells, §4.4 | improve beyond each fresh floor; hold TypeScript and Rust at their individual floors; keep byte-equal replay and the 7.3% Tastemaker join gain |
 | findings | 12 of 12 workloads | identical |
 
 ## 9. Dependency injection and measurement
@@ -575,7 +602,7 @@ Upgrades §§1 and 4 supply the flat filter and the shared prepared set in this 
 |---|---|
 | a `PriceService`, `ClausesService` or `WitnessRunService` | through the use cases' `new` |
 | the kit for a crate-private service (the twelve unit services take none) | the holder that calls them enters the point |
-| a store, a `FileFacts`, a dictionary (except the one lent to `prepare_screens`) | `ScreenFile`, per call (`text` reads the worker's dictionary through execute) |
+| a store, a `FileFacts`, a dictionary (except the one lent to `prepare_screens`) | `ScreenFile`, per call (`test_text` scopes the dictionary borrow) |
 | a matcher of its own (`ryo_matching`, a compiled glob set) | operators' `Compare` through `PrepareScreensUseCaseImpl::new` |
 | Catalog and Description | E::Catalog and E::Description through new |
 | process globals | Publish a per-key initialization slot under the memo lock. Release the lock before compiling; reuse immutable results. ScreenRequirements belongs to one loaded Programs. Each program locks its own target entries; count only insertion. |
@@ -602,7 +629,7 @@ Upgrades §§1 and 4 supply the flat filter and the shared prepared set in this 
 | `screen.screen.checks` (per file) | `WitnessRunService` | in: rules not skipped by contents; out: rules left `Run` |
 | `screen.checks.row_guards` (per file) | row guards | in: guards tried |
 | `screen.checks.witness` (per file) | witness evaluation | out: roots still alive |
-| `screen.checks.exact` (per file) | exact roots and locations | out: rules `Answered` |
+| `screen.checks.exact` (per file) | exact roots and locations | out: rules `ExactCandidate` |
 
 Places with deliberately no point (per element or per token; measured out of process by crate): the engine-relation skip
 (`Description::class_of`), the step compiler (`Builder::step`), one witness test, node-set evaluation, regex and glob
@@ -614,7 +641,7 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
 | 1 | Operator screening ownership | Operators supplies the screen gate and typed operand roles. Screen combines union witnesses and antijoin rejected filters. | Accepted | structure |
-| 2 | Certificate publication | Publish Answered only for projected words, no partials, no cut, no layout and no late unknowns; otherwise evaluate. | Made | reading of the code |
+| 2 | Certificate publication | Screen offers exact nodes for projected words on an eligible whole, uncut binding. Execute checks layout before preparing rows and late coverage before publishing. | Made | reading of the code |
 | 3 | Preparation scope | The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the dictionary. | Accepted | mechanism, owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat" (upgrades §4) |
 | 4 | One call per file or two with execute's fill between? | two calls, `contents` then `checks`, as build 139 (M15); one call is a later perf iteration | Accepted | move build 139's mechanism unchanged |
 | 5 | Where rule applicability lives | in execute, not here | Accepted | it is a property of the rule and the parse, reported to the user, not a proof about rows |
@@ -628,6 +655,7 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 | 13 | What `screen.prepare.arrange` covers | `Price::arrange` only, entered by `PriceService`; the paths pass after it is optimize's and is measured inside `screen.prepare_screens` | Made | structure: a swapped `Price` cannot run optimize's pass |
 | 14 | The moved names that clash with the contract's | build 139's struct `Clauses` (pair_skip.rs) becomes `ClauseList`; `cost::Price` becomes `TestPrice`; the crate-private compiler concept is `compile` (`Compile`, `CompileService`), so the public `WitnessProgram` is the only one of that name | Made | structure: names only |
 | 15 | Witness coverage | Whole includes the empty no-reader lend. Recovered syntax suppresses witnesses; resolve deferred candidates after fill. | Made | reading of the code, check_session.rs:1108,1153,1280 |
+| 16 | Test and probe collaborators | Mock foreign traits locally. Keep tests private. Probe only screen’s public interface. | Accepted | Owner D8: "crates should be self contained" / "you can just mock the fixutr" |
 
 ## 11. Open items and not checked
 

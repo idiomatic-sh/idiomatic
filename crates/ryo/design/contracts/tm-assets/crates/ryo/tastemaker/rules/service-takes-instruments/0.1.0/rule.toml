@@ -1,0 +1,30 @@
+description = "Inject the measured constructor’s kit as a generic or an environment associated type."
+why = "Inject the measured constructor’s kit as a generic or an environment associated type."
+query = '''
+let ctors = select id, file, span from "defines" where name = "new" and glob_any(kind, "{function,method}");
+let kits = select p.owner as id from "parameter" as p join "annotates" as a on p.id = a.owner where glob_any(a.annotation, "{I,K,*::Instruments,*LintPorts<E>,*ValidatePorts<I>}");
+let found = antijoin(left=ctors, right=kits, left-on=["id"], right-on=["id"]);
+emit found subject "file" key("span");
+'''
+[diagnostic]
+primary = 'span'
+message = "Inject the measured constructor’s kit as a generic or an environment associated type."
+help = "Inject the measured constructor’s kit as a generic or an environment associated type."
+[given]
+include = ['**/*.rs']
+
+[[scenarios]]
+id = 'direct-kit'
+scenario = 'direct kit.'
+given.files.'src/service.rs' = "impl<I: Instruments> Service<I> { fn new(kit: I) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'environment-kit'
+scenario = 'environment kit.'
+given.files.'src/service.rs' = "impl<E: WorkEnv> Service<E> { fn new(kit: E::Instruments) -> Self { Self(kit) } }"
+
+[[scenarios]]
+id = 'missing-kit'
+scenario = 'missing kit.'
+given.files.'src/service.rs' = "impl Service { fn new() -> Self { Self } }"
+then.findings = [{ path = 'src/service.rs', line = 1 }]

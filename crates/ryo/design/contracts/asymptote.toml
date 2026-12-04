@@ -31,3 +31,10 @@ group = "contracts"
 run = ["bash", "-c", "set -e; for f in checks/check-*.py checks/leaks.py checks/dataflow.py checks/coverage.py checks/tests-coverage.py; do python3 \"$f\"; done; python3 checks/profiling.py static"]
 timeout-seconds = 900
 inputs = ["."]
+
+[[tools]]
+id = "checklist-tastemaker"
+group = "contracts"
+run = ["python3", "-B", "checks/checklist-workspace.py"]
+timeout-seconds = 900
+inputs = ["."]

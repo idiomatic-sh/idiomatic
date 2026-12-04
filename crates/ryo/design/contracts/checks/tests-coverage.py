@@ -38,10 +38,7 @@ from spec_sections import section, table_rows
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = "/workspaces/idiomatic-public-benchmark"
 TIP, MAIN, B133 = "2a207464c", "f4ae3bd802", "f0219b3b3"
-FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
-           "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
-           "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
-           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks"]
+from contract_folders import FOLDERS
 FATES = {"carried", "restated", "new", "dropped"}
 NO_SOURCE = {"-", "new", ""}
 QUOTE = re.compile(r'"[^"]{3,}"|“[^”]{3,}”')
@@ -238,9 +235,18 @@ for crate in FOLDERS:
         fails.append(f"{crate}: no tests.tsv")
         continue
     with open(sheet, encoding="utf-8") as fh:
+        header_seen = False
         for number, line in enumerate(fh, 1):
             cells = line.rstrip("\n").split("\t")
-            if len(cells) < 6 or cells[0] == "source_rev" or (dropped and cells[4] != "dropped"):
+            if cells[0] == "source_rev":
+                header_seen = True
+                continue
+            if (not header_seen and number == 1 and len(cells) == 1) or not line.strip() or line.startswith("#"):
+                continue
+            if dropped and (len(cells) < 5 or cells[4] != "dropped"):
+                continue
+            if len(cells) != 6:
+                fails.append(f"{sheet}:{number}: expected six tab-separated fields")
                 continue
             rev, path, name, dest, fate, proves = cells[:6]
             where = f"{crate}/{os.path.basename(sheet)}:{number}"
@@ -378,17 +384,21 @@ def spec_promises(crate, text):
         if any(int(m.group(2)) == n for n, _ in out):
             fails.append(f"{crate}/spec.md section 6: {cells[0]} appears twice")
         out.append((int(m.group(2)), cells[1] if len(cells) > 1 else ""))
+    if not out:
+        fails.append(f"{crate}/spec.md: no section 6 requirements found")
     return out
 
 
 for crate in FOLDERS:
     spec = os.path.join(ROOT, crate, "spec.md")
     if not os.path.exists(spec):
+        if crate != "inbound/describe":
+            fails.append(f"{crate}: missing spec.md")
         continue  # the dropped crate (inbound/describe): it promises nothing
     page, promises = "spec.md", spec_promises(crate, open(spec, encoding="utf-8").read())
     cited = set()
     for r in rows:
-        if r[0] == crate:
+        if r[0] == crate and r[6] != "dropped":
             for cm in CITE.finditer(r[7]):
                 cited.update(int(n) for n in re.findall(r"\d+", cm.group(1)))
     for number, said in promises:
@@ -402,3 +412,5 @@ with open(os.path.join(ROOT, "tests-coverage.tsv"), "w", encoding="utf-8") as fh
 
 for line in fails:
     print(line)
+
+sys.exit(bool(fails))

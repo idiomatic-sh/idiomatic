@@ -14,50 +14,109 @@ best of all"; "i thought we were aligning on moving the speed upgrades in right 
 
 ### 0.1 Sources
 
-| Key | Path (under `$E = /workspaces/ryo-poc-evidence/next`) | What it is |
-|---|---|---|
-| REPORT | `build/join-split/REPORT.md` | the measured split of the join loss: Callgrind instructions (Ir), fastapi, one worker, build 139 against the pre-join control `5e10c3cbd`, both on build 139's rule pack, findings byte-identical |
-| BYFILE | `build/join-split/out/fastapi-1cpu-driver-by-file.md` | the same split by engine function |
-| SCOPE | `build/join-split/GAINS-SCOPE.md` | where each upgrade's code is, what it was measured on, what cannot be moved |
-| T1 | `build/ports/stage2/trial-1/summary.txt` | the start-up clocks of build 139's admission |
-| WP | `build/one-engine/WORKERS-PRICE.md` | the frozen prepared set's port notes |
-| PREP | `build/redo-fills/runs/p7/p8run-fastapi-10.err:16`, `p8run-fastapi-1.err:15` | the tip's `prep=` counter at ten workers and at one |
-| R | `/workspaces/idiomatic-public-benchmark` (read only) | the code: build 139 `2a207464c`, the control `5e10c3cbd`, the frozen set `89d13a19ee` |
+<table>
+<tr><th>Key</th><th>Path (under <code>$E = /workspaces/ryo-poc-evidence/next</code>)</th><th>What it is</th></tr>
+<tr>
+<td>REPORT</td>
+<td><code>build/join-split/REPORT.md</code></td>
+<td>the measured split of the join loss: Callgrind instructions (Ir), fastapi, one worker, build 139 against the
+pre-join control <code>5e10c3cbd</code>, both on build 139's rule pack, findings byte-identical</td>
+</tr>
+<tr>
+<td>BYFILE</td>
+<td><code>build/join-split/out/fastapi-1cpu-driver-by-file.md</code></td>
+<td>the same split by engine function</td>
+</tr>
+<tr>
+<td>SCOPE</td>
+<td><code>build/join-split/GAINS-SCOPE.md</code></td>
+<td>where each upgrade's code is, what it was measured on, what cannot be moved</td>
+</tr>
+<tr>
+<td>T1</td>
+<td><code>build/ports/stage2/trial-1/summary.txt</code></td>
+<td>landing-138/trunk trial and partition fix ceb2047110</td>
+</tr>
+<tr><td>WP</td><td><code>build/one-engine/WORKERS-PRICE.md</code></td><td>the frozen prepared set's port notes</td></tr>
+<tr>
+<td>PREP</td>
+<td><code>build/redo-fills/runs/p7/p8run-fastapi-10.err:16</code>, <code>p8run-fastapi-1.err:15</code></td>
+<td>the tip's <code>prep=</code> counter at ten workers and at one</td>
+</tr>
+<tr>
+<td>R</td>
+<td><code>/workspaces/idiomatic-public-benchmark</code> (read only)</td>
+<td>the code: build 139 <code>2a207464c</code>, the control <code>5e10c3cbd</code>, the frozen set
+<code>89d13a19ee</code></td>
+</tr>
+</table>
 
 ### 0.2 What this page settles, and what it overrides
 
-- This page is the agreement for the mechanisms it names. Where a crate's `spec.md`, `sheet.md`, `brief.md`,
-  `moves.tsv`, `tests.tsv` or `api.txt`, or [mechanisms.md](mechanisms.md), says a named mechanism moves as build 139
-  has it (M8, M9, M10, M11, M14, M48; operators decision 18, the owner's D1), this page wins for the parts it names.
-  The PM folds each changed row into those pages; a builder who meets a conflict builds to this page and notes it in
-  `build-notes.md` (BUILD.md section 6).
-- D1 (a node's bound record made at its first ask, once per worker) and M8 (a worker binds a language at its first
-  file) are build 139's way, applied because the owner had not followed the question ("1. im not folowing"). Section 4
-  supersedes both for the records it names; everything else in D1 and M8 stands.
-- Moves rows below are written in `moves.tsv` form. The crates' own `moves.tsv` files are not edited for them: a
-  builder adds each row of its crate to the work it does, and the leak review reads these rows beside the crate's file.
-- A listing line written here replaces the `api.txt` line it names before the builder's B2 check runs.
-- Every figure is one already measured and cited. Where a measurement does not exist, the section says so.
+Build each upgrade at first implementation. Section 4 supersedes D1 for the shared records it names.
+Use the owning moves.tsv rows below. On a discrepancy stop that item and follow BUILD.md §6.
+Before B2 verify one active declaration per qualified name for execute's ScanUseCaseImpl::Shared and FrozenScan,
+programs' BoundPrograms and operators' PreparedProgram. Exclude removed listing entries.
 
 ### 0.3 What no upgrade may lose
 
 | Hold | Figure | Checked by |
 |---|---|---|
-| The Tastemaker check's gain from the join | the real check (Root) at 35,393,101,848 Ir against the control's 38,181,567,215: 7.3% fewer (REPORT.md:136); its cause is the many-request driver's evaluation and set-up (REPORT.md:139-148). No upgrade may drop a reuse between `lint` calls (owner D4, mechanisms.md M19) | `price-line-run.py` on `root` (benchmarks S8), no more than build 139's Ir; the replay image's cells by the gate rule |
-| Answers | findings identical on every bench; Ruff, Oxlint and Clippy parity unchanged | `$P/short-check.sh`, `$S/three-scores.py` |
+| Live Root check | 38,181,567,215 to 35,393,101,848 Ir (7.3%, REPORT:136) | Paired product check, gate-outcome §8.3 |
+| Findings and parity | Identical on all workloads | Benchmark identity and parity below |
 | Every cell | no bar cell worse than build 139 beyond its noise floor | `gate-compare.py` (gate-outcome.md section 6) |
+
+Replay compares the two SDKs on identical manifests, CPU masks and receipts. Both the absolute ceiling and matched 139
+Ir hold remain pending until
+the comparable product check runs against the candidate SDK. Keep all five D4 reuses.
+In Bash with REV and IMAGES set to the candidate revision and absolute image directory after the three parity runs:
+
+```bash
+set -eu -o pipefail
+E=/workspaces/ryo-poc-evidence/next
+P="$E/build/ports"
+S="$E/build/one-engine/scripts"
+bash "$P/short-check.sh" "$REV" --images "$IMAGES"
+export ONE_PATH_IMAGES="$IMAGES" TIP_TREE="$PWD"
+export TIP_PYTHON_PACK="$TIP_TREE/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff"
+python3 "$S/three-scores.py" "gate$REV" |
+  grep -Fx 'SCORES ruff 12770 of 13167 | oxlint 2644 of 2687 | clippy 1015 of 1015'
+```
+
+Expect identity PASS and parity 12770/13167, 2644/2687 and 1015/1015.
 
 ### 0.4 The upgrades and their crates
 
-| # | Upgrade | Crates | Listing lines |
-|---|---|---|---|
-| 1 | The per-file screen filter | application/screen | none |
-| 2 | One plan per load, one lowering | domain/plan, domain/programs, domain/operators, application/execute | comment lines only (section 2.3) |
-| 3 | One admission, and the start-up work before the first file | inbound/lint, domain/programs, domain/plan | none |
-| 4 | The prepared set shared by every worker | application/execute, domain/programs, domain/operators, application/screen | execute api.txt:174 and one new line; programs api.txt:113; operators api.txt:38 and :103 |
-| 5 | The file-existence lookups once per run | languages (python), outbound/corpus, inbound/lint | none |
-| 6 | The index builds | domain/table, domain/operators | none |
-| 7 | The I001 rule | benchmarks (the Ruff pack) | none |
+<table>
+<tr><th>#</th><th>Upgrade</th><th>Crates</th><th>Listing lines</th></tr>
+<tr><td>1</td><td>The per-file screen filter</td><td>application/screen</td><td>none</td></tr>
+<tr>
+<td>2</td>
+<td>One plan per load, one lowering</td>
+<td>domain/plan, domain/programs, domain/operators, application/execute</td>
+<td>comment lines only (section 2.3)</td>
+</tr>
+<tr>
+<td>3</td>
+<td>One admission, and the start-up work before the first file</td>
+<td>inbound/lint, domain/programs, domain/plan</td>
+<td>none</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Shared preparation</td>
+<td>execute, programs, operators, screen</td>
+<td>Active declarations in §0.2</td>
+</tr>
+<tr>
+<td>5</td>
+<td>The file-existence lookups once per run</td>
+<td>languages (python), outbound/corpus, inbound/lint</td>
+<td>none</td>
+</tr>
+<tr><td>6</td><td>The index builds</td><td>domain/table, domain/operators</td><td>none</td></tr>
+<tr><td>7</td><td>The I001 rule</td><td>benchmarks (the Ruff pack)</td><td>none</td></tr>
+</table>
 
 ## 1. The per-file screen filter
 
@@ -68,13 +127,13 @@ best of all"; "i thought we were aligning on moving the speed upgrades in right 
   1,337,889 times against 922,302. The row "The pair screen" is 1,455,145,815 Ir in the control and 2,222,024,569 in
   build 139 (REPORT.md:61).
 - Build 139 marks each live binding's roots per file in `Checks::exclude` (`2a207464c:crates/ryo/crates/executor/src/
-  check_session/pairs.rs:168`) and proves them pair by pair. The control first rejects rules by a per-file kinds and
-  words bitmap: of 517,902 rule-files, 24,230 stay alive, and only those reach the same checks (REPORT.md:121).
+  check_session/pairs.rs:168`). Of 517,902 rule-files, 24,230 survive after pair checks mutate the control bitmap
+  (bench.rs:1818–1832). The pre-check count is unmeasured.
 
 ### 1.2 The faster code
 
 `5e10c3cbd:crates/ryo/crates/engine/benches/vec/file_skip.rs:1-154` (`Skip`), called from
-`5e10c3cbd:crates/ryo/languages/python/benchmarks/vec/bench.rs:1627` (built once per run) and `:1798-1818` (per file).
+`5e10c3cbd:crates/ryo/languages/python/benchmarks/vec/bench.rs:1627` (built once per run) and `:1798-1827` (per file).
 
 - `Skip::new` (:29-91) stores every rule's kinds-and-fields clauses and word clauses once, flat, with a clause shared
   by many rules stored once.
@@ -83,35 +142,42 @@ best of all"; "i thought we were aligning on moving the speed upgrades in right 
 - `Skip::alive` (:107-114) keeps a rule only when every one of its clauses holds.
 - `Skip::words_alive` (:117-153) tests a rule's word clauses only for a rule the kinds keep, each distinct word clause
   once per file (a memo stamped by the file).
-- Only alive rules reach the pair checks (`program.file(.., &mut alive, ..)`, bench.rs:1818).
+- Only alive rules reach the pair checks (`program.file(.., &mut alive, ..)`, bench.rs:1818–1827).
 
 ### 1.3 What the builder of application/screen does
 
-- `Screens` (made by `prepare_screens`, screen api.txt:37) holds the flat clause tables of `Skip::new`, built from the
+- `Screens` (made by `prepare_screens`, application/screen/api.txt:35) holds the flat clause tables of `Skip::new`,
+  built from the
   clauses build 139's `Clauses` computes (`pair_skip.rs`, screen moves.tsv:71-74). `ScreenScratch` holds the per-file
   answers (`held`, the word memo).
-- `Clauses::contents` (screen api.txt:89) runs the filter first: the file's kinds from `ScreenFile::tree()` and
-  `TreeRead::kinds_present` (screen api.txt:104; domain/tree api.txt:63), its words from `ScreenFile::words`
-  (screen api.txt:105). A rule the filter rejects gets `Verdict::Skip` and is not marked by `Checks::exclude`; the rest
-  go on exactly as build 139 screens them.
-- Rows (moves.tsv form):
-
-```tsv
-5e10c3cbd	crates/ryo/crates/engine/benches/vec/file_skip.rs	1-154	crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/domain/clauses/file_skip/value.rs	rewritten	the per-file filter: distinct kinds-and-fields clauses tested once per file, a rule alive when all its clauses hold, word clauses memoized per file; the flat tables live in `Screens`, the per-file answers in `ScreenScratch`
-5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/bench.rs	1627,1798-1818	crates/ryo/crates/application/idiomatic-sh-ryo-screen/src/inbound/use_cases/screen/use_case.rs	rewritten	the call site: per file, kinds and fields present, `file`, `alive`, `words_alive`, before the pair checks; only alive rules reach them (no Python name: kinds, fields and words come through `ScreenFile`)
-```
-
-- Build 139's row screen moves.tsv:20 (`pairs.rs` 168-352) stays; its `contents` calls the filter before
-  `Checks::exclude`.
-- Listing lines: none. The calls that carry it are listed (screen api.txt:37, :89, :104, :105).
+- Use ScreenFile::tree for kinds, ScreenFile::field_words and TreeRead::ids_of_field for current-file field codes,
+  and ScreenFile::words for words. ScreenFile::complete governs separate kinds/fields/words coverage. Keep bindings
+  with an incompletely projected alternative that could still match. Only proven failures skip Checks::exclude.
+  Require application/screen/tests.tsv:12 and :16. Move application/screen/moves.tsv:127–128, following bench.rs:1827.
 
 ### 1.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| fastapi one worker, row "The pair screen" (`price-root-split.py`) | 2,222,024,569 Ir | the control's 1,455,145,815 Ir | REPORT.md:61 |
-| `File::pass` calls, fastapi | 2,788,229 | the control's 350,349 | REPORT.md:79 |
-| Gate cells | Python CPU at one worker, ten-worker wall (gate-outcome.md section 8.4) | better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td>fastapi one worker, row &quot;The pair screen&quot; (<code>price-root-split.py</code>)</td>
+<td>2,222,024,569 Ir</td>
+<td>the control's 1,455,145,815 Ir</td>
+<td>REPORT.md:61</td>
+</tr>
+<tr>
+<td><code>File::pass</code> calls, fastapi</td>
+<td>2,788,229</td>
+<td>the control's 350,349</td>
+<td>REPORT.md:79</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python CPU at one worker, ten-worker wall (gate-outcome.md section 8.4)</td>
+<td>better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
 
 ### 1.5 Must not lose
 
@@ -134,7 +200,7 @@ not measured; those cells are held to build 139.
 - At zero files, lowering and admission add +577.6 M Ir (REPORT.md:111); expansion runs about twice
   (`expansion::lets` 594,731 calls against 272,001; REPORT.md:117). Preparing and evaluating the per-program plans
   before the first file adds +927.8 M Ir, dropping them +333.2 M (REPORT.md:110, :112, :124).
-- RUF100 is lowered alone with its 410 producers: 64 ms of Python start-up (T1:3-4).
+- RUF100 is lowered alone with its 410 producers: 64 ms in the pre-fix trial (T1:3-4).
 
 ### 2.2 The faster code
 
@@ -152,59 +218,56 @@ not measured; those cells are held to build 139.
 ### 2.3 What the builders do
 
 - **domain/plan.** A load's rules are lowered once. A rule with observations (RUF100) is lowered with its batch, and
-  its producers are read from that lowering by ordinal (`ObservationProducer { rule, output }`, plan api.txt:40), not
+  its producers are read from that lowering by ordinal (`ObservationProducer { rule, output }`, domain/plan/api.txt:45),
+  not
   pushed as text and lowered again (`query_parts`, lower.rs:90-115). This is lever L3 and M11's draft form ("named by
   rule id without text, each parsed once").
-- **domain/programs.** The merge (`Lower::logical`, plan api.txt:32) and `Prepare::prepare` run once per call and
-  language, on the owner, before the workers start (section 4 shares the result), not per worker at its first file.
-  The file-local path evaluates the one merged plan; `BoundPrograms::plan()` (programs api.txt:96) is that plan.
-- **application/execute.** One evaluator per worker over the shared plan (execute decision 22); no `Exec::new` per
-  visit (`check_session.rs:989-990`). Per file, the steps of the one plan are made once and read by every rule that
-  shares them, as `finisher.rs:150-179` does.
-- **domain/operators.** `Prepare::prepare` is called once per call and language; what it makes changes only as section
-  4.3 says.
-- Rows (moves.tsv form). The faster commit is the model for the file-local path; build 139's rows keep their sources:
-
-```tsv
-5e10c3cbd	crates/ryo/crates/engine/benches/vec/lower.rs	193-210	crates/ryo/crates/domain/idiomatic-sh-ryo-plan/src/lower/service.rs	rewritten	the model: a load's rules lowered once, a rule with observations in its batch, its producers read from the same lowering by ordinal (L3); replaces the second lowering of `query_parts` (2a207464c lower.rs:90-115, plan moves.tsv:93)
-5e10c3cbd	crates/ryo/crates/engine/benches/vec/finisher.rs	50-62,150-179	crates/ryo/crates/application/idiomatic-sh-ryo-execute/src/inbound/use_cases/scan/use_case.rs	rewritten	one evaluator per worker over the call's one plan; per file one set of step buffers sized to the plan, every wanted emit evaluated against it; replaces `Exec::new` per visit (2a207464c check_session.rs:989-990)
-2a207464c	crates/ryo/crates/executor/src/check_session.rs	951-958,975-991	crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/bind/service.rs	rewritten	the merge (`merged.add`, `merged.finish`) and `Prepare::prepare` once per call and language on the owner (upgrades.md sections 2 and 4), not per worker at its first file; replaces the note of programs moves.tsv:40
-```
-
-- Listing lines (comments only; no signature changes). Programs api.txt:11-12 becomes:
-
-```text
-# parse and lower once per load, `logical` and `prepare` once per rule at load (each rule's own plan, `Programs::plan`)
-# and once per call and language (the merged plan, `Bind::bind`, shared by every worker), and keeps what they made.
-```
-
-  Operators api.txt:102 becomes:
-
-```text
-#   - prepared once per call and language, on the owner before the workers start (upgrades.md sections 2 and 4), with the call's dictionary (`Prepare::prepare(.., &mut impl Intern)`); one plan shared by every worker
-```
-
-  The crates that read these lines: execute (calls `Bind::bind` through `ScanWorkers::share`) and lint (calls `share`
-  once per call; no lint line changes).
+- Lint resolves producer references. Programs receives rule text and calls its injected ryoql parser once per source
+  inside measured load. Plan lowers each compatible load once. Programs makes each rule's logical and
+  prepared plan at load for Programs::plan. Partition each target's qualified places by load, including unclaimed.
+  Bind and prepare the group's merged plan before spread. Ordinals are local to their load. Each worker reuses
+  separate evaluator buffers per active plan across files. Rules share node results within that file and plan.
+- Move domain/plan/moves.tsv:151, domain/programs/moves.tsv:40 and application/execute/moves.tsv:127–128.
 
 ### 2.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| fastapi one worker, row "Lowering and plan admission" | 1,470,823,231 Ir | the control's 544,088,380 Ir | REPORT.md:60 |
-| `SharedSteps::append` calls, fastapi | 282,041 | the control's 0 (the part left by the split, section 2.6, is recorded) | REPORT.md:80 |
-| `expansion::lets` calls at zero files | 594,731 | the control's 272,001 | REPORT.md:117 |
-| Gate cells | Python start-up, Python CPU at one worker | better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td>fastapi one worker, row &quot;Lowering and plan admission&quot;</td>
+<td>1,470,823,231 Ir</td>
+<td>the control's 544,088,380 Ir</td>
+<td>REPORT.md:60</td>
+</tr>
+<tr>
+<td><code>SharedSteps::append</code> calls, fastapi</td>
+<td>282,041</td>
+<td>the control's 0 (the part left by the split, section 2.6, is recorded)</td>
+<td>REPORT.md:80</td>
+</tr>
+<tr>
+<td><code>expansion::lets</code> calls at zero files</td>
+<td>594,731</td>
+<td>the control's 272,001</td>
+<td>REPORT.md:117</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python start-up, Python CPU at one worker</td>
+<td>better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
 
 ### 2.5 Must not lose
 
-Section 0.3. The Tastemaker check's evaluation gain comes from its plan reuse across requests (REPORT.md:148): the
-merged plan of a call is made once and the lint session's reuse between calls (owner D4) stays.
+REPORT:148 measures evaluation and setup separately. Cross-request plan reuse was the earlier audit's explanation.
+Keep M19 in full.
 
 ### 2.6 Not settled
 
 - The per-rule split itself. The control has none; dropping it changes plan's `PlannedRule.steps` and `Plan` (plan
-  api.txt:107, :87) and every reader of a rule's own steps (screen's cut mapping through `BoundPrograms::node`, the
+  api.txt:129, :99) and every reader of a rule's own steps (screen's cut mapping through `BoundPrograms::node`, the
   cross-file run's `Programs::plan(rule)`). No session-driver code drops it and no line for it is agreed, so this build
   keeps the split as listed. The instruction remainder (`SharedSteps::append` calls) is recorded at the gate as the
   measured reason.
@@ -216,8 +279,10 @@ merged plan of a call is made once and the lint session's reuse between calls (o
 
 - Zero-file start-up on fastapi's pack: build 139 2,934,340,297 Ir against the control's 700,471,502 on the same pack,
   4.19 times (REPORT.md:100-104); recorded 74 -> 296 ms (REPORT.md:15).
-- T1:3, one worker, instrumented clocks: lowering of the 412 rules in one batch 95-98 ms; RUF100 lowered alone 64 ms
-  (section 2); per-rule typing in `Admission::prepare`/`file_steps` 103 ms; partition 21 ms (fixed there); an empty epoch
+- T1:3, pre-fix trunk, one worker, instrumented clocks: lowering of the 412 rules in one batch 95-98 ms; RUF100 lowered
+  alone 64 ms
+  (section 2); per-rule typing in `Admission::prepare`/`file_steps` 103 ms; partition 21 ms (fixed there); an empty
+  epoch
   19 ms.
 - Build 139 admits twice: the SDK's `admit` re-shapes each request per round and `epoch` counts an observation epoch
   every round, even an empty one (`2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:374-394`,
@@ -228,39 +293,48 @@ merged plan of a call is made once and the lint session's reuse between calls (o
 
 No commit holds one admission on the session driver (SCOPE gain 2a). The old Python driver admits once
 (`5e10c3cbd:crates/ryo/crates/engine/benches/vec/reader_run.rs:144-200`): it reads the request, lowers the pack once and
-declares the bases on one run. It served one request and no host tables, so it is the model, not a source. The design
-the owner accepted is the bead's (ryo-fmx3.1.13.19): "one admission, with those three causes and a clock that splits
-admission (lowering, typing, partition)"; T1:4 names the parts; M48's draft column reads "one admission: lint loads once
-per call and the SDK's second admission goes". Owner, on M48: "sure whatever those look fine"; and on the order: "i
-thought we were aligning on moving the speed upgrades in right off the bat". The builders write it new from this
-section.
+declares the bases on one run. It served one request and no host tables, so it is the model, not a source. T1:4
+identifies lowering, typing and partition. Section 3.3 defines the admission unit.
 
 ### 3.3 What the builders do
 
-- **inbound/lint** (lever L1). `LintUseCase::lint` (lint api.txt:32) admits each call once: one `LoadRequest` per call
-  (lint moves.tsv:12), no re-shape of each request per round, and no observation epoch for a round with no requests.
-- **domain/programs** (lever L2). `Load::load` (programs api.txt:27) computes each rule's admission flags
-  (`Programs::admission`, :65) from plan's cut and slice, with the file steps typed from the shapes plan's lowering
-  carries (plan moves.tsv:99, :111). It builds no throwaway evaluator per rule.
-- **domain/plan.** The partition (`batch.rs:149-204`, plan moves.tsv:111) reads shapes from `OperatorCatalog::shape`, as
+- **inbound/lint.** After replay and live reuse submit one LoadGroups envelope in first-occurrence order with one
+  LoadRequest per missing compatible rule/schema group. Skip load on an empty envelope and scan on full replay.
+  Count only nonempty observation epochs.
+- **domain/programs** (lever L2). `Load::load` (domain/programs/api.txt:30) computes each rule's admission flags
+  (`Programs::admission`, :79) from plan's cut and slice, with the file steps typed from the shapes plan's lowering
+  carries (plan moves.tsv:98, :110). It builds no throwaway evaluator per rule.
+- **domain/plan.** The partition (`batch.rs:149-204`, plan moves.tsv:110) reads shapes from `OperatorCatalog::shape`, as
   its row says; no `exec.schema` call.
-- Rows (moves.tsv form; build 139 is the source, the notes change):
-
-```tsv
-2a207464c	crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs		crates/ryo/crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint/use_case.rs	rewritten	LintUseCaseImpl<E: LintEnv>: one admission per call (upgrades.md section 3, lever L1): one `LoadRequest` per call, no per-round re-shape into a `RoundRequest`, an observation epoch counted only for a round with requests; replaces the note of lint moves.tsv:10
-2a207464c	crates/ryo/crates/executor/src/check_session/replay/batch.rs	205-238	crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/load/service.rs	rewritten	the admission flags computed once at load from plan's cut and slice and the call's host declarations, the file steps typed from plan's shapes; no throwaway evaluator per rule (2a207464c batch.rs:195-204) (upgrades.md section 3, lever L2); replaces the note of programs moves.tsv:43
-```
-
-- Listing lines: none (SCOPE gain 2c).
+- Move inbound/lint/moves.tsv:10–12 and domain/programs/moves.tsv:43.
 
 ### 3.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| Zero-file start-up, fastapi's pack | 2,934,340,297 Ir | the control's 700,471,502 Ir (sections 2 and 3 together) | REPORT.md:100-102 |
-| The empty epoch | 19 ms | 0 | T1:3 |
-| Per-rule typing at load | 103 ms | the part left in the new tree, recorded (section 3.6) | T1:3 |
-| Gate cells | Python start-up on the four Python benches; the TypeScript and Rust start-up cells held | Python start-up better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td>Zero-file start-up, fastapi's pack</td>
+<td>2,934,340,297 Ir</td>
+<td>the control's 700,471,502 Ir (sections 2 and 3 together)</td>
+<td>REPORT.md:100-102</td>
+</tr>
+<tr><td>The empty epoch</td><td>19 ms</td><td>0</td><td>T1:3</td></tr>
+<tr>
+<td>Per-rule typing at load</td>
+<td>103 ms</td>
+<td>the part left in the new tree, recorded (section 3.6)</td>
+<td>T1:3</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python start-up on the four Python benches; the TypeScript and Rust start-up cells held</td>
+<td>Python start-up better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
+
+Measure a fresh metered 139 phase baseline. T1 compared landing-138 and trunk with ceb2047110 (partition 21.1 to
+0.6 ms). Its pre-fix phase clocks are separate from the measured zero-file 139 Ir above.
 
 ### 3.5 Must not lose
 
@@ -269,7 +343,7 @@ M19) stays: one admission per call never means admitting again on the next call.
 
 ### 3.6 Not settled
 
-- How much of the 103 ms of typing is left once plan's lowering carries shapes (plan moves.tsv:99, :111): not checked
+- How much of the 103 ms of typing is left once plan's lowering carries shapes (plan moves.tsv:98, :110): not checked
   (SCOPE gain 2c).
 - TypeScript and Rust start-up (21.7 to 27.4 ms at nf139) are not split by cause (SCOPE gain 2b).
 
@@ -303,79 +377,72 @@ Only in the old vec driver, `89d13a19ee:crates/ryo/crates/engine/benches/vec/` (
 
 ### 4.3 What the builders do
 
-- **application/execute.** `ScanWorkers::share` (execute api.txt:52) builds the frozen set once per call, before lint
-  spreads the jobs: for each language the call's jobs read, it binds the call's rules once into one call-level
-  dictionary seeded from `Programs::symbols()`, freezes it (`Dictionary::freeze`, symbols api.txt:49), and prepares the
-  screens once. `open` (api.txt:53) reads `&Shared`, seeds the worker's dictionary from the frozen one
-  (`Dictionary::seeded`, symbols api.txt:50, the copy the prototype measured; M12 stands) and keeps the job's rules
-  (`JobRules`) to restrict what the worker runs. The shared parts are the prototype's: the bound programs (section 2's
-  merged plan), the screens, and the records of the operators bullet below.
-- **domain/programs.** `Bind::bind` (programs api.txt:83) is called once per call and language by `share`, over the
-  rules of every job of that language (the prototype's nodes reachable from the selected emits, worker.rs:49-56).
-  `BoundPrograms` is read by every worker by reference, so it is `Send + Sync`.
-- **domain/operators.** `Prepare::prepare` (operators api.txt:36), run once per call and language, also makes the
+- Execute prepares each (target, compatible load) group, including unclaimed. Seed from that load's Programs::symbols,
+  bind, prepare screens with the same mutable interner, then freeze. Spread homogeneous jobs. Open with Shared,
+  WorkerShare and JobRules. Use Dictionary::seeded and reuse separate FileBuffers per active plan across files.
+- **domain/operators.** `Prepare::prepare` (operators api.txt:34), run once per target and compatible load, also makes
+  the
   records the prototype shares: the shapes of every node, each matcher-free select record and its kernel recipe (build
   139's `ksel_prep`), static file tests and compiled literal patterns. They are held in `PreparedProgram` (already
-  `Send + Sync`, api.txt:103) and read by every worker's `FileBuffers`. A select with a regex binds at its first ask in
-  each worker, and every other record of operators decision 12 stays first-ask per worker, as D1 says. A record whose
-  making fails is not kept, so the file that reaches its node faults as in build 139.
-- **application/screen.** `prepare_screens` (screen api.txt:37) runs once per call and language with the call-level
-  dictionary; `Screens` is already `Send + Sync`. Mechanism M14 is superseded: screens are prepared once per call and
-  language.
+  `Send + Sync`, api.txt:113–116) and read by every worker's `FileBuffers`. A select with a regex binds at its first ask
+  in
+  each worker. Other records covered by operators decision 12 stay first-ask per worker. A malformed pattern
+  required for admission refuses that rule with its step and sources, even when no files reach it. Discard a failed
+  speculative recipe and surface its fault only if a file visits that node (domain/operators/spec.md §8).
+- Screen prepares admitted roots once per group between bind and freeze (application/screen/api.txt:35).
 - **What is not moved, and why.** Shared constant tables: the prototype copies every column into each worker
   (`Stored::local`, constants.rs:74-93), which PATTERN.md 6.8 and gate-nocopy.md forbid outside table and store, and
   store's `Table` is not `Send`. Constant tables stay first-ask per worker (D1). The word dictionary as a layer, not a
   copy (lever L8): not part of what was measured.
-- Rows (moves.tsv form). The prototype's types (`Finisher`, `Run`, `Exec` with `Rc<Schema>`) are not build 139's, so
-  each row is rewritten with the prototype as the model (a cherry-pick failed on 19 of 20 commits, WP:61):
-
-```tsv
-89d13a19ee	crates/ryo/crates/engine/benches/vec/finisher/worker.rs	34-92,96-158	crates/ryo/crates/application/idiomatic-sh-ryo-execute/src/inbound/use_cases/scan/use_case.rs	rewritten	`ScanWorkers::share` builds the frozen set once per call (bind, screens, call-level dictionary frozen); `open` reads `&Shared` and seeds the worker's dictionary from it; replaces the notes of execute moves.tsv:16-17
-89d13a19ee	crates/ryo/crates/engine/benches/vec/finisher/worker.rs	49-56	crates/ryo/crates/domain/idiomatic-sh-ryo-programs/src/bind/service.rs	rewritten	`Bind::bind` once per call and language over the rules of every job of that language; replaces the per-worker bind of programs moves.tsv:39-41
-89d13a19ee	crates/ryo/crates/engine/benches/vec/finish/worker_schemas.rs	97-163	crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service.rs	rewritten	shapes, matcher-free select records and kernel recipes made once in `Prepare::prepare` and held in `PreparedProgram`; a select with a regex left to each worker's first ask; a failing record dropped so the visit keeps its error
-89d13a19ee	crates/ryo/crates/engine/benches/vec/finish/worker_patterns.rs	16-45	crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/prepare/service.rs	rewritten	each literal regex and glob of the plan compiled once in `Prepare::prepare`; a worker clones the compiled pattern at its first use
-```
-
-- Listing lines. Execute api.txt:174 becomes the first line below, and the second is added beside it (the frozen
-  set is a listed type, since the associated type of a public impl is public). Consumers: inbound/lint (calls `share`
-  and `open`, names `Shared` only through the trait) and the edges (compose `ScanUseCaseImpl`).
-
-```text
-/// The call's frozen prepared set: the bound programs, the screens and the frozen dictionary, read by every worker.
-pub type ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::Shared<'p> = ryo_execute::FrozenScan<'p>
-/// One call's frozen prepared set; `Sync`, made once by `share`, borrowed by every `open`.
-pub struct ryo_execute::FrozenScan<'p>
-```
-
-  Programs api.txt:113 becomes the line below. Consumer: application/execute (every worker reads `BoundPrograms` by
-  reference).
-
-```text
-# Programs and BoundPrograms are Send + Sync and Programs' Clone shares; auto traits are not listed by the generator, so a compile-time assertion
-```
-
-  Operators api.txt:38, its bullet becomes the line below; api.txt:103 becomes the second. Consumers: domain/programs
-  (calls `Prepare::prepare`) and application/execute (workers read the plan).
-
-```text
-#   - makes the node graph, shapes, summaries, demands and subject scopes, and the records every worker shares (each matcher-free select record and its kernel recipe, static file tests, compiled literal patterns; upgrades.md section 4); every other bound record (a select with a regex, constant tables, filters, join keys, the rest of decision 12) is made by the driver at the node's FIRST ASK, once per worker, and kept in the worker's `FileBuffers` across files
-#   - Send + Sync; holds the node graph, each node's call, shape, gate, summary, subject scope and the demands, and the shared records of upgrades.md section 4; every other node's `PreparedStep` is made at the node's first ask and kept in the worker's `FileBuffers` (decision 18); main's fields stay private
-```
+- Move application/execute/moves.tsv:127–128, domain/programs/moves.tsv:69 and domain/operators/moves.tsv:880–881.
+  Use the active Shared alias to FrozenScan, shared BoundPrograms and PreparedProgram.
 
 ### 4.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| `requirement_bindings` on fastapi at six shards | 2,472 | 412, as at one shard | REPORT.md:92 |
-| fastapi Ir at six shards against one | +3.98 billion (+24.4%) | equal within the gate's G1 spread | REPORT.md:92 |
-| fastapi `prep=` at ten workers | 1.637 CPU-s | the one-worker 0.351 CPU-s | PREP; SCOPE gain 1b |
-| `open_counters().requirement_programs` | per worker | equal at one and ten workers | execute api.txt:73-74; SCOPE gain 1d |
-| Gate cells | ten-worker wall, CPU and heap on the eight benches | better than build 139 beyond NF; the prototype's ten-worker walls 0.276 / 0.842 / 1.090 / 1.668 s (fastapi, Django, pandas, dagster; W121, pool-py, which also carries sections 1 to 3 and the c63 pack) | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td><code>requirement_bindings</code> on fastapi at six shards</td>
+<td>2,472</td>
+<td>412, as at one shard</td>
+<td>REPORT.md:92</td>
+</tr>
+<tr>
+<td>Fastapi six shards against one</td>
+<td>+3.98 billion Ir (+24.4%)</td>
+<td>Paired shard experiment below</td>
+<td>REPORT:92</td>
+</tr>
+<tr>
+<td>fastapi <code>prep=</code> at ten workers</td>
+<td>1.637 CPU-s</td>
+<td>the one-worker 0.351 CPU-s</td>
+<td>PREP; SCOPE gain 1b</td>
+</tr>
+<tr>
+<td>requirement_programs</td>
+<td>Sum over opens per call</td>
+<td>Invariant at one and ten workers on all eight corpora</td>
+<td>execute spec</td>
+</tr>
+<tr>
+<td>Python wall10, cpu10, heap10</td>
+<td>Same-window 139</td>
+<td>Beat NF on fastapi, Django, pandas and dagster</td>
+<td>gate-outcome §8.4</td>
+</tr>
+</table>
+
+Hold TypeScript and Rust cells at their individual floors. Charge each owner insertion once across shards on a miss.
+Collect phase and open totals via injected instruments (application/execute/brief.md §5). Time with InstrumentsOff.
+At fixed affinity and input establish a shard-specific NF from repeated matched one-shard self pairs using
+gate-outcome §6. Require absolute six-versus-one median Ir difference divided by one-shard median within that NF.
+Run ordinary G1 independently.
 
 ### 4.5 Must not lose
 
-Section 0.3. The frozen set is one call's; the lint session's reuse between calls (D4 part 2) stays, so the
-Tastemaker check's many calls each share their own set and still reuse what build 139 reuses.
+Section 0.3. Share each compatible load/target's prepared subset for the call. Retain the session's D4 reuse
+between successive Tastemaker calls.
 
 ### 4.6 Not settled
 
@@ -410,26 +477,36 @@ the parent is not a directory is not probed (:210).
 - **languages (python).** `project_namespace::service::classify` skips the five probes of a dotted path under a search
   root where its parent's directory probe answered `Absent` (the control's :202-205 and :210); a parent answered
   `Unknown` is probed as build 139 probes it, so no answer changes.
-- **outbound/corpus.** `CorpusPort::observe_entry` (corpus api.txt:48) holds build 139's `physical` memo (corpus
-  api.txt, CorpusPort::observed). It keeps a hash map keyed by the native path. Sort borrowed paths once for receipt enumeration.
-- **inbound/lint.** Its private `FileProject` bridge (lint api.txt:294-297) answers the given overlay first, then
-  `observe_entry`, as listed; it adds no lookup of its own.
-- Rows (moves.tsv form):
-
-```tsv
-5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/provider_packaging.rs	196-232	crates/ryo/crates/languages/idiomatic-sh-ryo-python/src/domain/project_namespace/service.rs	rewritten	`classify` skips the probes of a dotted path under a root where its parent's directory answered Absent (:202-205, :210); Unknown is probed as build 139 does; replaces the signature-only row of languages moves.tsv:266 for this function
-5e10c3cbd	crates/ryo/languages/python/benchmarks/vec/provider_packaging.rs	197-199,231	crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus/src/outbound/corpus/adapters/ignore/adapter.rs	rewritten	the `observe_entry` memo kept in a hash map keyed by the native path; sort borrowed paths once for receipt enumeration; with corpus moves.tsv:25 (2a207464c project.rs 584-628)
-```
-
+- **outbound/corpus.** Cache physical observations by native path in a hash map from the first build.
+  CorpusPort::observe_entry reads the physical entry. CorpusPort::observed sorts borrowed paths for receipts.
+- **inbound/lint.** The walk bridge checks the given overlay first, then asks the physical corpus on a miss.
+  The collection bridge reads the physical corpus directly (inbound/lint/spec.md:290–293).
+- Move languages/moves.tsv:1346 and outbound/corpus/moves.tsv:62.
 - Listing lines: corpus `observe_entry` takes a native path; `observed` lends sorted keys and states to its visitor.
 
 ### 5.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| `observe_entry` (build 139's `Environment::physical`), fastapi one worker | 693.3 M Ir, 1,586,312 calls | the control's 0 Ir for the environment; the part left is recorded (section 5.6) | REPORT.md:81 |
-| python `project_namespace`, fastapi one worker | +154.0 M Ir over the control | the control's | REPORT.md:81 |
-| Gate cells | Python CPU at one worker | better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td><code>observe_entry</code> (build 139's <code>Environment::physical</code>), fastapi one worker</td>
+<td>693.3 M Ir, 1,586,312 calls</td>
+<td>the control's 0 Ir for the environment; the part left is recorded (section 5.6)</td>
+<td>REPORT.md:81</td>
+</tr>
+<tr>
+<td>python <code>project_namespace</code>, fastapi one worker</td>
+<td>+154.0 M Ir over the control</td>
+<td>the control's</td>
+<td>REPORT.md:81</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python CPU at one worker</td>
+<td>better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
 
 ### 5.5 Must not lose
 
@@ -439,7 +516,7 @@ answered `Absent`.
 ### 5.6 Not settled
 
 The control's memo is per run and keyed by the dotted path, held by the provider. In the new tree a language reads the
-project only through `FileProject::entry` (outbound/language api.txt:213), handed per visit; no listed line gives a
+project only through `FileProject::entry` (outbound/language/api.txt:256), handed per visit; no listed line gives a
 language run-lived state. A memo by dotted path across files needs such a line, and none is agreed. This build takes
 the parts above; the instruction remainder of section 5.4 is recorded at the gate as the measured reason.
 
@@ -463,18 +540,53 @@ come with its fewer evaluated pairs: the per-file filter (section 1) and one set
 
 ### 6.3 What the builders do
 
-- **domain/table.** `ColumnIndex::from_keys` (table api.txt:122; table moves.tsv:44) moves as it is.
+- **domain/table.** `ColumnIndex::from_keys` (domain/table/api.txt:153; table moves.tsv:44) moves as it is.
 - **domain/operators.** The keyed kernels call it as build 139 does. Nothing new is built for this section.
-- **The integrator** counts `from_keys` calls and Ir on fastapi with `js-callers.py` and `price-root-split.py` once
-  sections 1 and 2 are in.
-- Rows: none. Listing lines: none.
+- Capture paired fastapi traces by gate-nocopy §8.1 with GATE_CONFIG the absolute join-split/gate-paths-1cpu.conf.
+  Require equal findings. From the evidence build directory with TAG the fresh trace tag:
+
+```bash
+set -eu -o pipefail
+J=$PWD/join-split/scripts
+A=$PWD/one-engine/runs/price-line/$TAG/fastapi
+python3 -I - "$J/js-engine-split.py" "$A/old" "$A/entry" "$A/index-by-file.md" <<'PY'
+import runpy, sys
+sys.argv = sys.argv[1:]
+arms = runpy.run_path(sys.argv[0])
+for rows, name in [(arms['B'][1], '<executor::finish::Index>::from_keys'),
+                   (arms['N'][1], '<ryo_table::column_index::value::ColumnIndex>::from_keys')]:
+    hits = [(key, ir) for key, ir in rows.items() if key[1] == name]
+    assert hits and all('::' in key[1] for key, ir in hits), (name, hits)
+    print(name, hits, sum(ir for key, ir in hits))
+PY
+for arm in old entry; do
+  pat='^<ryo_executor::finish::Index>::from_keys$'
+  if [[ $arm == entry ]]; then pat='^<ryo_table::column_index::value::ColumnIndex>::from_keys$'; fi
+  python3 -I "$J/js-callers.py" "$A/$arm/trace.cg" "$pat" "$(wc -l < "$A/$arm/trace.cg")" |
+    awk '/callees matched 0;/ {exit 1} $3=="calls" {gsub(/,/,"",$2); n+=$2} END {print n; if (!n) exit 1}'
+done
+```
+
+Expect positive external call totals. Use the splitter's per-function measure(folder) attribution including library
+caller shares even for functions outside the printed top rows.
 
 ### 6.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| `ColumnIndex::from_keys`, fastapi one worker | 548,984,111 Ir, 109,162 calls | the control's `Index::build`, about 391 M Ir | BYFILE:91; REPORT.md:83 |
-| Gate cells | Python CPU at one worker | better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr>
+<td><code>ColumnIndex::from_keys</code>, fastapi one worker</td>
+<td>548,984,111 Ir, 109,162 calls</td>
+<td>the control's <code>Index::build</code>, about 391 M Ir</td>
+<td>BYFILE:91; REPORT.md:83</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python CPU at one worker</td>
+<td>better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
 
 ### 6.5 Must not lose
 
@@ -491,7 +603,8 @@ it (levers.md REQ-LEV-04).
 ### 7.1 Measured cause
 
 - The rule pack costs +2.279 billion Ir on fastapi at one worker, 27.2% of the gap (REPORT.md:52). I001 alone is
-  +0.941 billion of it, 41%: its own finishing cost is 0.413 billion Ir on the c63 pack and 1.354 billion on build 139's,
+  +0.941 billion of it, 41%: its own finishing cost is 0.413 billion Ir on the c63 pack and 1.354 billion on build
+  139's,
   with its 587 findings byte-equal (REPORT.md:131).
 - The cost is evaluation, not fill: evaluation outside the kernels +627 M, kernels +178 M, screen +107 M, fills +21 M.
   The top functions are `partition_point` binary searches (50 M), `take_col`, `keyed_size` and `ksel_run_` (80.5 M
@@ -510,25 +623,68 @@ this section.
 
 ### 7.3 What the builder of benchmarks does
 
-- Rewrites I001's query text over the general relations it reads today, so that its evaluation, not its fill, costs
-  less, starting with the bead's two suspects. No relation, operator or engine code is added for it (levers.md REQ-LEV-05;
-  owner: "we dont want an engine built around rules we're benchmarking on").
-- I001's cases (`rules/I001/cases.toml`) and the Ruff parity hold; its 587 findings on fastapi are byte-equal.
-- Row (moves.tsv form), in place of the path-only move benchmarks moves.tsv:1131 makes of this file:
-
-```tsv
-2a207464c	crates/ryo/languages/python/benchmarks/linters/ruff/rules/I001/query.ryoql		crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff/rules/I001/query.ryoql	rewritten	I001's text rewritten for its evaluation cost over the same general relations (upgrades.md section 7): findings byte-equal, cases and Ruff parity unchanged
-```
-
-- Listing lines: none.
+- In inline_skipped move start_line equality into the join key beside file. Keep the byte-order predicate.
+  For that binding restrict the skip-line regex to comments whose (file, start_line) occurs in import_positions.
+  Keep skip_positions for other consumers and file-wide skip_file and off/on directives over all comments. Preserve
+  multiline and final-line predicates and suppression observation. Require all cases.toml expected results and spans,
+  Ruff parity and 587 byte-equal fastapi findings. Move benchmarks/moves.tsv:1225.
 
 ### 7.4 Target
 
-| Line | Build 139 | Target | Source |
-|---|---|---|---|
-| I001's own finishing cost, fastapi (`--finish-rules I001` form) | 1,354 M Ir | the c63 text's 413 M Ir | REPORT.md:131 |
-| I001 alone on fastapi, one worker | 0.455 s | 0.22 s (the bead's DONE WHEN) | bead ryo-fmx3.1.16.13 |
-| Gate cells | Python CPU at one worker (fastapi, dagster first) | better than build 139 beyond NF | gate-outcome.md section 8.4 |
+<table>
+<tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
+<tr><td>I001 minus F631 on control driver, fastapi</td><td>1,354 M Ir</td><td>413 M Ir</td><td>REPORT:131</td></tr>
+<tr>
+<td>I001 alone on fastapi, one worker</td>
+<td>0.455 s</td>
+<td>0.22 s (the bead's DONE WHEN)</td>
+<td>bead ryo-fmx3.1.16.13</td>
+</tr>
+<tr>
+<td>Gate cells</td>
+<td>Python CPU at one worker (fastapi, dagster first)</td>
+<td>better than build 139 beyond NF</td>
+<td>gate-outcome.md section 8.4</td>
+</tr>
+</table>
+
+Use an isolated evidence layout with empty one-rule outputs. From its build directory with TIP_PYTHON_PACK the
+absolute candidate pack, run:
+
+```bash
+set -eu
+E=/workspaces/ryo-poc-evidence/next/build
+export GATE_CONFIG="$E/join-split/gate-paths-1cpu.conf" TIP_PYTHON_PACK
+j=$(mktemp -d "$E/one-rule.XXXXXXXX")
+cp -R "$E/join-split/scripts" "$j/scripts"
+for rule in I001 F631; do python3 -I "$j/scripts/js-one-rule-cg.py" fastapi "$rule"; done
+r="$j/runs/one-rule"
+cmp "$r/fastapi-I001/c63/findings.jsonl" "$r/fastapi-I001/tree139/findings.jsonl"
+test "$(wc -l < "$r/fastapi-I001/tree139/findings.jsonl")" -eq 587
+for arm in c63 tree139; do
+  for rule in I001 F631; do grep -Fx 'rc 0' "$r/fastapi-$rule/$arm/cg.done"; done
+  awk '/^summary:/ {v[++i]=$2; n++} END {if(n!=2) exit 1; print v[1]-v[2]}' \
+    "$r/fastapi-I001/$arm/trace.cg" "$r/fastapi-F631/$arm/trace.cg"
+done
+python3 - "$j" <<'PY'
+import json, os, sys
+from pathlib import Path
+j = Path(sys.argv[1])
+sys.path.insert(0, str(j/'scripts'))
+import price
+pack, req, _ = price.inputs('fastapi', j)
+request = json.loads(req.read_bytes())
+request['selected_rules'] = ['I001']
+req.write_text(json.dumps(request))
+PY
+RAYON_NUM_THREADS=1 taskset -c 4 /usr/bin/time -f %e -o "$j/wall" \
+  "$IMAGES/vec" "$TIP_PYTHON_PACK" "$j/request.json" "$j/findings.jsonl"
+cmp "$j/findings.jsonl" "$r/fastapi-I001/tree139/findings.jsonl"
+```
+
+Require rc 0 in all four cg.done files. Compare I001 findings between packs, 587 byte-equal. In each arm subtract
+F631 summary Ir from I001 summary Ir on the same historical funnel driver, fastapi request and CPU. Separately time
+the candidate one-worker I001-only workload and run §0.3 parity.
 
 ### 7.5 Must not lose
 
@@ -542,12 +698,11 @@ Section 0.3. The text stays general: no rule-shaped fact, no named relation adde
   is the first fix.
 - The general levers after the text (a keyed join chosen by plan, a prepared regex in operators; levers.md L29 (b), (c))
   stay levers. If the text alone does not reach the target, the gate records the measured remainder.
-- The pages that name "a fill narrowed by the plan's `Demand`" as the fix (perf row 3, languages spec.md, relations
-  spec.md, mechanisms.md M49) are not supported by the measurement (fills +21 M of I001's +941 M); this section wins.
+- languages/spec.md and domain/relations/spec.md keep whole fills. M49 defers only demand narrowing. The measured
+  regression belongs to this build's benchmark query rewrite.
 
 ## 8. When the build is done
 
-The build is done only when each section above has landed with its measured effect on its target line and cells, or
-this page records the measured reason it could not (the remainders named in sections 2.6, 5.6, 6.6 and 7.6). The
-integrator records each result under its section's target table at the gate (BUILD.md sections 2 and 5;
-gate-outcome.md section 8.7).
+Record each landed upgrade, measured effect, target and verdict. Only diagnostic residuals in §§2.6, 3.6, 5.6, 6.6
+and 7.6 may remain. Rerun invalid windows. A floor breach fails landing. Each missed outcome is OWED with its own
+performance bead. A diagnostic remainder cannot close an undelivered upgrade.

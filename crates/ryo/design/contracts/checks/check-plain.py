@@ -9,7 +9,7 @@ import os, re, sys
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PRIM = re.compile(r"(?<![A-Za-z0-9_:])(str|String|bool|char|u8|u16|u32|u64|u128|usize|i8|i16|i32|i64|i128|isize|f32|f64)(?![A-Za-z0-9_]|::)")
 ITEM = re.compile(r"^(pub(\([a-z ]+\))? |impl)")
-OPTION = re.compile(r"(?<![A-Za-z0-9_])(?:(?:core|std)::option::)?Option\s*<")
+OPTION = re.compile(r"(?<![A-Za-z0-9_])(?:(?:core|std)::option::)?Option\b")
 
 def strip(line):
     body = line.rstrip("\n")
@@ -72,12 +72,55 @@ FUNCTION = re.compile(r"pub (?:const |unsafe )*fn ([\w:]+)")
 TERM = r"ryo_relations::terms::types::(?:DeclarationKind|DependencyKind|DependencyOrigin|MappingKind|ParameterKind|ValueKind)"
 
 
-def conversion_types(items):
+def conversion_types(items, rel):
     """Index the two halves of each opaque wrapper conversion, including its borrow lifetime."""
     opaque = {m[1] for _, line in items if (m := re.fullmatch(rf"pub struct ({PATH}(?:<'\w+>)?)", line))}
     headers = {m.groups() for _, line in items if (m := FROM.fullmatch(line))}
-    return {(wrapper, raw) for wrapper, raw in headers if wrapper in opaque and re.fullmatch(RAW, raw)
-            and (raw, wrapper) in headers}
+    # The owned file bytes move their original allocation. The digest keeps the fork's 128 bits.
+    named_payloads = {("ryo_language::Bytes", "Vec<u8>"), ("ryo_language::DependencyFingerprint", "u128")}
+    if rel == "benchmarks/api.txt":
+        named_payloads.update({("ExitCode", "i32"), ("RequestedBytes", "u128")})
+    pairs = {(wrapper, raw) for wrapper, raw in headers if wrapper in opaque and (raw, wrapper) in headers
+            and (re.fullmatch(RAW, raw) or (wrapper, raw) in named_payloads)}
+    return pairs
+
+
+def cache_input_impls(items):
+    """Cache accepts bytes or text at construction and keeps extraction inside the adapter."""
+    declarations = {line for _, line in items}
+    constructors = set()
+    for wrapper in ("ryo_cache::BuildIdentity", "ryo_cache::CacheFailure"):
+        if f"pub struct {wrapper}" in declarations:
+            constructors.update(line for line in declarations if (header := FROM.fullmatch(line))
+                                and header.groups() == ("String", wrapper) and not line.startswith("impl<"))
+    lifetime = r"'(?!static\b|_\b)\w+"
+    if any(re.fullmatch(rf"pub struct ryo_cache::KeyField<{lifetime}>", line) for line in declarations):
+        constructors.update(line for line in declarations if re.fullmatch(
+            rf"impl<({lifetime})> (?:core::convert::|std::convert::)?From<&\1 \[u8\]> for ryo_cache::KeyField<\1>", line))
+    return constructors
+
+
+def borrowed_counter_impls(items):
+    """U12 permits reading either opaque heap counter through a borrowed conversion."""
+    allowed = set()
+    bodies = {line for _, line in items}
+    for wrapper, scalar in (("AllocationCount", "u64"), ("RequestedBytes", "u128")):
+        if "pub struct " + wrapper not in bodies:
+            continue
+        constructors, readers = set(), set()
+        for line in bodies:
+            header = FROM.fullmatch(line)
+            if not header:
+                continue
+            source, target = header.groups()
+            if (source, target) == (scalar, wrapper):
+                constructors.add(line)
+            lifetime = re.match(r"impl<('\w+)> ", line)
+            if target == scalar and source == ("&" + lifetime[1] + " " if lifetime else "&") + wrapper:
+                readers.add(line)
+        if constructors and readers:
+            allowed.update(constructors | readers)
+    return allowed
 
 
 def string_view_impls(items, conversions):
@@ -152,6 +195,12 @@ def checked_text(body, conversions):
         end = skip_parens(body, i)
         generics, params, result = body[fn.end():i], body[i+1:end-1], body[end:].strip()
         owner, _, method = fn[1].rpartition("::")
+        identity = "ryo_language::ParseConfigurationIdentity"
+        if (fn[1] == identity + "::literal" and body.startswith("pub const fn ")
+                and generics == "<const N: usize>" and result == "-> " + identity + "<'static>"
+                and re.fullmatch(r"&'static \[u8;\s*N\]", params)
+                and (identity + "<'a>", "&'a str") in conversions):
+            return ""
         if body.startswith("pub const fn ") and result == "-> Self":
             for wrapper, raw in conversions:
                 if wrapper.split("<")[0] != owner: continue
@@ -160,9 +209,6 @@ def checked_text(body, conversions):
                 lifetime = re.fullmatch(r"&('\w+) str", raw)
                 if method == "literal" and lifetime and generics == "<const N: usize>":
                     if re.fullmatch(rf"&{lifetime[1]} \[u8;\s*N\]", params): return ""
-        # T1 / M1.75: the constructor accepts the shared allocation itself.
-        if body == "pub fn ryo_operators::run::types::CapturePath::new(std::sync::Arc<[u8]>) -> Self":
-            return ""
         if fn[1] == "ryo_symbols::intern::interface::Intern::intern_all":
             result = re.sub(r"(\bwhere B: )AsRef<\[u8\]>(?=$|,)", r"\1AsRef", result)
         types = [re.sub(r"^(?:mut )?\w+\s*:(?!:)\s*", "", p) for p in split_arguments(params)]
@@ -173,11 +219,6 @@ def checked_text(body, conversions):
         types = [re.sub(r"^(?:pub )?\w+\s*:(?!:)\s*", "", f) for f in split_arguments(fields[2])]
         return " ".join([fields[1], *types, fields[3]])
 
-    # A single public field may own a collection or fixed array. Keep checking
-    # its declaration and where clause, and check Option and tuples on the original.
-    field = re.fullmatch(rf"(pub struct {PATH}(?:<[^()]*>)?)\(pub (.+)\)(\s+where .*)?", body)
-    if field and re.fullmatch(r"(?:[\w:]+<[^(),]+>|\[\w+;\s*\d+\])", field[2]):
-        return field[1] + (field[3] or "")
     return body
 
 
@@ -187,16 +228,25 @@ def check(path, rel):
         for n, raw in enumerate(listing, 1):
             if raw.startswith("# NO LONGER PUBLIC"): break
             body = strip(raw)
-            if ITEM.match(body) and not re.match(r"^pub (use|mod) ", body):
+            if ITEM.match(body) and not re.match(r"^pub mod ", body):
                 items.append((n, body))
-    conversions = conversion_types(items)
+    conversions = conversion_types(items, rel)
     views = byte_view_impls(items) | string_view_impls(items, conversions)
+    if rel == "outbound/cache/api.txt":
+        views.update(cache_input_impls(items))
+    if rel == "benchmarks/api.txt":
+        views.update(borrowed_counter_impls(items))
     for n, body in items:
         if body in views: continue
         plain = checked_text(body, conversions)
         plain = re.sub(r"(?<![\w:])(?:::)?(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", plain)
         hits = [m.group(1) for m in PRIM.finditer(plain)]
-        hits += tuples(body)
+        tuple_input = body
+        if rel == "domain/programs/api.txt" and body.startswith("pub struct ryo_programs::load::types::AdmittedRule {"):
+            # The coverage field pairs the plan's slice with its rule coverage. Check every other tuple normally.
+            tuple_input = re.sub(r"([,{]\s*pub coverage:\s*)Vec<\(ryo_plan::BindingSlice,\s*ryo_programs::RuleCoverage\)>(?=\s*[,}])",
+                                 r"\1Vec<_>", body)
+        hits += tuples(tuple_input)
         hits += ["Option"] * bool(OPTION.search(body))
         if hits: out.append(f"{rel}:{n}: {', '.join(dict.fromkeys(hits))}: {body[:160]}")
     return out

@@ -1,16 +1,17 @@
 # <crate>: Technical Requirements
 
-<!-- TEMPLATE: spec.md. One per crate, at <folder>/<crate>/spec.md. What the crate is.
-     Agreed with the owner, 30 Nov 2026: "we will just use these forever".
+<!-- TEMPLATE: spec.md. One per active START.md folder, beside brief.md. What the crate is.
      Rules for every section:
-     - State what is true now, once, in plain words. No history, change tags or dates. Bead ids go only in section 0.
+     - State what is true now, once. No history or change tags. Date only required decision evidence.
+       Bead ids go only in section 0.
      - Contracts as Rust snippets taken from api.txt, EVERY trait, method, type, field and variant with a `///` line
-       saying what it is or does AND WHY it exists (the coverage rustc's missing_docs and clippy's
-       missing_docs_in_private_items enforce in code; vale enforces it here).
+       explaining what it does and why. Lint checks adjacency and selected boilerplate. Review judges the explanation.
      - Behaviour as Gherkin. Processes as numbered lists. Enumerations as tables. File lists as `tree` prints them,
        every entry with a `# what and why` comment.
      - Keep every section heading below, in this order, even when a section is short ("None." is a valid body).
-     - Leak rule: no language name and no benchmark rule code anywhere, code blocks included.
+     - Leak rule: REVIEW-CHECKLIST.md L1–L4 applies to snippets too. Keep language concepts in their language,
+       which declares named relations (including indent-region and mention) through the language contract. Engine crates
+       contain no benchmark rules. Keep packs, cases and references in tools/ or languages/*/benchmarks/.
      Delete these comments when filling the template. -->
 
 ## 0. Beads
@@ -40,7 +41,12 @@ One paragraph: what the crate owns, and why it exists as its own crate.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, symbols, measure | regex =1.13.1 | execute, project | file |
+| Copy sheet IMPORTS, including none | Exact manifest versions | Named listing callers | Actual cadence |
+
+Each crate's tests and fit.rs probe cover only itself. Create test inputs locally and mock other crates' traits
+locally. Test each implementation in its own crate. The probe checks that the crate's own listing composes and
+asserts nothing about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
+including `fixtures`. No crate uses another crate's test code or test inputs.
 
 ## 5. Contract
 
@@ -68,6 +74,7 @@ pub trait ExamplePort {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
+/// Accepts the caller's adapters so the service can run with local mocks.
 impl<P: ExamplePort, I: Instruments> ExampleService<P, I> {
     /// Builds the service from what it is handed: `port` <what it is for>, `instruments` the measuring kit
     /// (`InstrumentsOff` in default builds). Called once by the edge that composes the crate.
@@ -119,7 +126,13 @@ Feature: <use case>
 
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| shared prepared plan | `prepare/service.rs` | `Prepared` held once per worker |
+| Shared preparation | PrepareService | Workers borrow one PreparedProgram per compatible load and target. |
+
+Before dispatch the owner seeds each group dictionary from its load's symbols and freezes it after binding.
+Keep graphs and screens separate across incompatible loads, including loads with the same target.
+The owner thread prepares node shapes, matcher-free selects and kernel recipes, static file tests and compiled literal
+patterns. Regex selects and remaining D1 records bind at first ask in each worker's FileBuffers (upgrades.md 4).
+List each assigned upgrade with its move ranges and listing replacements before implementation and B2.
 
 | Mechanism it must not change | Why |
 |---|---|
@@ -127,7 +140,11 @@ Feature: <use case>
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
-| instructions in this crate | measured beside the new tree | +0.2% or less |
+| G1, five workloads | Three pinned passes per arm | TOTAL and non-std crates ≥1% of baseline TOTAL within +0.2% Ir. |
+
+Count smaller crates and std inside TOTAL. Copy each assigned gate-outcome.md 8.7 row or state “none of its own”.
+Give baseline, target, workload, metric, cell noise floor, command and owner. Compare paired same-window three-pass
+medians, using an additive floor for store bytes. Preserve the real Root join gain of 7.3% and the three parity suites.
 
 ## 9. Dependency injection and measurement
 
@@ -143,16 +160,26 @@ Feature: <use case>
 |---|---|
 | `VEC_*` env switch / cargo feature / mode argument | adapter passed through `new` |
 
-| Measuring point | Where | Rows in / out |
-|---|---|---|
-| `<crate>.<concept>.<phase>` | `service.rs`, around ... | yes / no |
+| Owning point enum variant and PointName conversion | Entry / leave site | Existing row counts in / out | Outcomes |
+|---|---|---|---|
+| <stable name or POINTS: none with out-of-process coverage> | <method or phase> | <count sources> | <named outcomes> |
+
+Name the local recorder test covering enter and leave for every approved point and each counted outcome. List each
+replaceable part for the brief. Identify the composing root and adapter (PATTERN.md 6.9). Product and gate images pass
+InstrumentsOff. The metered main passes factory::on(TraceFile(..)) and reads RunClocksPort; the SDK instrumented call
+retains its fifth report argument. Name the CHECK_SESSION live keys (clock placeholders zero), the metered
+readings from `CHECK_SESSION clocks`, and the other stderr keys, node events and fields this crate supplies. Require
+evidence from the corresponding image and G4–G6. All engine measurement goes through the injected kit.
 
 Places with deliberately no point (per cell, row, element or token): list them.
 
 ## 10. Decisions
 
 <!-- One row per decision. checks/decisions.py reads the State word:
-     one of: Accepted, Made, Settled, Measured or Precondition. -->
+     one of Accepted, Made, Settled, Measured, Precondition or Open. Mirror each sheet section 10 decision number.
+     Made records structure or the code's way. Cite owner words and date or measured source for a changed mechanism,
+     or cite a mechanisms.md fate other than REVERT. Apply upgrades.md section 4 to the specific records superseding D1.
+     Resolve Open decisions before releasing the work order. -->
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|

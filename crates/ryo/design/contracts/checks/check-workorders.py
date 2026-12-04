@@ -114,35 +114,45 @@ def check(text, rel, out):
 
 def plant():
     """A known-good brief of each form prints nothing; one fault of each class, planted in memory, prints a line."""
-    with open(os.path.join(ROOT, "templates", "brief.md")) as fh:
-        new = done_when.sample_brief(fh.read())
-    with open(os.path.join(ROOT, "domain", "table", "brief.md")) as fh:
-        old = fh.read()
-    b2 = "# B2: list the built crate's public items and compare them with api.txt.\n"
-    b3 = "`cargo test -p pkg --no-fail-fast`"
+    new = done_when.sample_brief()
+    old = """9. DONE WHEN:
+    BUILDER (stub):
+      RUSTFLAGS=-Dwarnings cargo check
+    INTEGRATOR (integration):
+      cargo test
+"""
+    table = done_when.parse(new)
+    lines = new.splitlines()
+    builder = table.halves["Builder"][1]
+    n, row = next((n, row) for n, row in builder if row[0] == "B3")
+    def change_cell(column, value):
+        fields = row.copy()
+        fields[column] = value
+        return new.replace(lines[n - 1], "| " + " | ".join(fields) + " |", 1)
+
+    first = table.blocks["B2"][1][0]
     faults = {
         "table form: no Integrator table": new.replace("### Integrator checks", "### Integrator steps"),
         "table form: no Builder table": new.replace("### Builder checks", "### Builder steps"),
-        "table form: a Builder table with no row": "\n".join(
-            l for l in new.split("\n") if not l.startswith(("| B1 ", "| B2 ", "| B3 "))),
-        "table form: a row without an ID": new.replace("| B1 |", "|  |", 1),
-        "table form: a row with an empty Proves": new.replace("| B3 | every test that touches no stub passes |", "| B3 |  |"),
-        "table form: a row with an empty Passes when": new.replace("| none fail outside a stub |", "|  |"),
-        "table form: `see B2 below` with no block": new.replace(b2, "# B9: another block.\n"),
-        "table form: a block whose first line is not a command": new.replace(
-            b2 + "cargo public-api", b2 + "at the gate: cargo public-api"),
-        "table form: a Command cell that is prose": new.replace(b3, "run the tests"),
-        "table form: a backticked command that is not a command": new.replace(b3, "`the tests -p pkg`"),
-        "table form: a builder check a stub worktree cannot run": new.replace(b3, "`cargo bench -p pkg`"),
-        "table form: an Integrator ID in the Builder table": new.replace("| B3 |", "| I9 |"),
-        "table form: an ID twice": new.replace("| B3 |", "| B1 |"),
-        "table form: an open choice in a row": new.replace("| none fail outside a stub |", "| choose a pass |"),
+        "table form: a Builder table with no row": "\n".join(line for i, line in enumerate(lines, 1)
+                                                               if i not in {n for n, _ in builder}),
+        "table form: a row without an ID": change_cell(0, ""),
+        "table form: a row with an empty Proves": change_cell(1, ""),
+        "table form: a row with an empty Passes when": change_cell(3, ""),
+        "table form: a missing block": change_cell(2, "see B99 below"),
+        "table form: a block whose first line is prose": new.replace(first, "at the gate: " + first),
+        "table form: a Command cell that is prose": change_cell(2, "run the tests"),
+        "table form: a backticked command that is not a command": change_cell(2, "`the tests -p pkg`"),
+        "table form: a builder check a stub worktree cannot run": new.replace(table.blocks["B3"][1][0], "cargo bench"),
+        "table form: an Integrator ID in the Builder table": change_cell(0, "I99"),
+        "table form: an ID twice": change_cell(0, "B1"),
+        "table form: an open choice in a row": change_cell(3, "choose a pass"),
         "old form: no INTEGRATOR half": old.replace("INTEGRATOR (", "AFTERWARDS ("),
         "old form: a DONE WHEN line that is not a command": old.replace(
             "      RUSTFLAGS=-Dwarnings", "      at the gate: RUSTFLAGS=-Dwarnings", 1),
     }
     missed = []
-    for what, text in (("table form (templates/brief.md filled)", new), ("old form (domain/table/brief.md)", old)):
+    for what, text in (("table form (independent fixture)", new), ("old form (legacy fixture)", old)):
         out = []
         check(text, "plant/good", out)
         print(f"plant: known-good {what}: {'clean' if not out else 'PRINTED'}")
@@ -151,6 +161,7 @@ def plant():
             missed.append(f"known-good {what} printed: {line}")
     for what, text in faults.items():
         out = []
+        assert text != (old if what.startswith("old form") else new), what
         check(text, "plant/bad", out)
         print(f"plant: {what}: {'CAUGHT' if out else 'MISSED'}")
         for line in out:

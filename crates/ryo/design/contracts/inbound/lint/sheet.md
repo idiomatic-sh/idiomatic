@@ -11,10 +11,13 @@ crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under
 carried them are removed from api.txt.
 
 F1: no `bench-hooks`, `print_measurement` or `MEASURED` static: `SessionReportPort::round(&RoundTally)` is called at the
-end of every completed nonempty epoch (adapters `off()`, `check_session_line()`, F3 `node_counters_event()`). F4: the
+end of every completed nonempty epoch (adapters `off(kit)`, `check_session_line(kit)`, F3 `node_counters_event(kit)`).
+F4: the
 keyed replay is
-the injected `KeptRunPort` (`lookup`, `keep`; `off()`, `cached(C)`), called unconditionally. F6: lint's rows edge
-composes `resident_memory(M, captured_budget)` as the cross-file `RuleBudget`. F7: if the whole-call memo returns, it
+the injected `KeptRunPort` (`lookup`, `keep`; `off(kit)`, `cached(C, kit)`), called unconditionally. F6: lint's rows
+edge
+composes `resident_memory(M, captured_budget, kit)` as the cross-file `RuleBudget`. F7: if the whole-call memo
+returns, it
 comes back as an
 injected `CallMemoPort` (`CallMemoOffAdapter`, `RecentCallsAdapter`), applied to every request whatever its corpus or
 cache; nothing is built now.
@@ -23,7 +26,8 @@ cache; nothing is built now.
 
 One run of rule requests over files, answered per request (`lint`) or as one table (`rows`).
 
-One thing. Everything it does is in service of that call: turn the requests into one load, ask the cache first, spread
+One thing. Everything it does is in service of that call: turn the requests into one load, ask the cache after
+linking, spread
 the files over workers, collect each file's answers and the cross-file answers, decode them into findings and split them
 back per request. What it calls (programs, screen, execute, project, corpus, cache, scheduler) each owns its own thing;
 lint owns none of their work. Composition (the worker pool, the walker, the store, the cache adapter) stays at the
@@ -205,7 +209,7 @@ let memoize = unbounded && self.store.is_none() && authority == Authority::Given
 let proof = self.store.as_mut().unwrap().request_inputs(  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/entry.rs:585
 /// Build 139's whole-call memo; decision 3 drops it.
 pub(super) struct CallCache {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:117
-/// Build 139's per-request rehash of a rule text; keys are made once per rule text per call now.
+/// The cached call frames its scope once, reusing one catalog digest at every referring rule.
 pub(super) fn query(&mut self, query: &str) -> (Rc<str>, stored::Key) {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/call_cache.rs:216
 /// Build 139's rows answer under a memory budget; it becomes the rows use case.
 pub(crate) fn answer(linter: &Linter, request: LintRequest, limit: usize, memory: MemoryBudget) -> Result<LintReport, LintError> {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/rows.rs:29
@@ -217,7 +221,7 @@ let walk = ryo_core::outbound::corpus::factory::ignore(  @2a207464c:crates/ryo/c
 pub(super) fn naming_unread(mut report: LintReport, failed: Vec<(RelativePath, Box<str>)>) -> LintReport {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/walk.rs:116
 /// Build 139's public measurement print behind `bench-hooks`; replaced by the session-report adapter.
 pub fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session.rs:42
-/// Build 139's private printer of the `CHECK_SESSION` lines; `check_session_line()` writes the same lines.
+/// Build 139's private printer of the `CHECK_SESSION` lines; `check_session_line(kit)` writes the same lines.
 pub(crate) fn print_measurement() {  @2a207464c:crates/ryo/crates/sdk/src/resources/linter/lint/session/measure.rs:47
 ```
 
@@ -284,7 +288,23 @@ names `crates/core/tests/allocation.rs`, absent at the tip (stale); the call-cou
 
 ## 5. The drafted public interface        (explains every line of api.txt that is changed or new)
 
-The listing has 249 public lines above NO LONGER PUBLIC: 163 USE CASES, 52 PORTS, 34 FACTORIES.
+ScopeConfiguration owns parser text through From<String>, lends it through AsRef<str> and converts back into String.
+
+Lint exposes only product code and has no Cargo features. Local mocks and their modules are private
+to lint tests or benches. No Ryo dependency enables fixtures. The local instrument recorder implements enter,
+leave and outcome. Load supplies canned results by original ordinal. Cache, corpus, table fills, receive and
+population are checked through the local interactions that lint uses.
+
+The surface audit found no outside caller for LintPoint (including its variants and conversion),
+QueryPlurality or RunError::from_lint. Keep them crate-private. RequestInputs remains public as the type of
+ScopeInputs.inputs. MemoryPort::resident_bytes and its two budget error alternatives are required by an external
+implementation of MemoryPort. ProducerSelection::NoQuery belongs to the public observation input.
+Other members without a direct name in another listing or probe are FlagState::On, RuleApplicability::AcceptedSyntax,
+Unreadable::{NoLanguage, Failed}, Port::{Memory, Scheduler} and RunError::{Evaluate, Query}. The SDK re-exports
+these value types; the moved CLI replay, rendering and remedy cases use their variants. The requests inventory
+gives the exact source sites.
+
+The listing has 243 public lines above NO LONGER PUBLIC: 150 USE CASES, 58 PORTS, 35 FACTORIES.
 Against 41 + 37 on main and 34 + 38 at the tip.
 
 ### 5a. The claim it starts from, checked
@@ -323,26 +343,32 @@ because no edge can name the composed `LintUseCaseImpl<..>`: its corpus and stor
 factory's return is opaque. The edges build it inside one function and keep `Box<dyn LintUseCase>`: one indirect call
 per `lint` call. One call does, in order:
 
-1. Return an empty result for an empty batch. On pool owner worker zero take the session by linter id. Open one
-   call with `kept_run.lookup()` before admission. On failure return Execution with the store's text to every request.
-   On success the handle owns this call's read snapshot. Link the named relations once; empty or conflicting
-   declarations refuse the batch. Validate root, language, host widths/kinds and glob inputs in request order.
+1. On the calling thread list each walked request in order. Keep walk failures and unreadables by original slot.
+   Dispatch only runnable requests. Skip dispatch when none remain. On owner worker zero take the session by id,
+   link readers and check their declarations, then open one snapshot with kept_run.lookup(), then admit.
+   A scheduler, catalog or store failure reaches only requests reaching that stage. Scatter runnable results back
+   into their original slots and merge walk unreadables into successful reports.
 2. Make the concrete corpus once per matching environment. For given files pass the actual inventory clone,
-   including completeness. Preserve walked versus listed, explicitly empty lists, listing order and supplied sources.
+   including completeness. Share only for equal roots, ordered effective files, permission, entry evidence and
+   completeness. Carry listed order and overlay separately. Substitute in place and append overlay-only paths.
+   Preserve walked versus listed, explicitly empty lists, listing order and supplied sources.
    Resolve repository and closed inventory independently from selected files; FromCorpus derives ordinary defaults.
-   Ask call.scope for each admitted request. Frame variable-length fields with lengths, linked name/build pairs in
+   Ask call.scope(slot, inputs) once per runnable scope before load. Frame variable-length fields with lengths, linked
+   name/build/configuration fields in
    registration order, root, search scope, authority, both inventories, supplied evidence, host shapes and payloads,
    globs and rules. Build the sorted path map from given_sources followed by beside. The last source at a path wins.
    For each effective path key the BLAKE3 digest of its text bytes with its exact executable permission. Frame the
    root, authority, reader and sorted map as in session/entry.rs:479–499,579–589 and request_answers.rs:156–175.
-   For each rule hash its id, root_id().text(), root(), and ordered module name/id/text from
-   modules().sources() once per shared catalog (compare with same), then parameters, applicability and observations.
+   For each rule frame id, root identity and root text. Index catalogs by identity() within this encoding only.
+   Digest ordered module name/id/text fields once per backing. Frame its content digest on EVERY referring rule,
+   then parameters, applicability and observations. Equal content gives the same digest across processes.
    Inside each scope frame file path, full native mode and content digest identically on lookup and publication.
-   Off makes no key or store call. For candidates read each physical version once, retain the bytes through the
+   Count found/missing at the keyed scope lookup. Off makes no key or store call. For candidates read each physical
+   version once, retain the bytes through the
    whole-scope decision. Recheck observed native path kinds separately from consulted content or absence.
-   ProjectAnswer.consulted and RequestDependencies.consulted carry Vec<FilePath>. Build and validate the population
-   proof there. Join consulted names (including ../ paths) to the root; prove absence by kind, presence
-   by bytes (stored.rs:1472–1493). Unrepresentable paths and unreadable proofs decline replay. Replay whole only if
+   Compare ProjectDependency from the original read (bytes or Missing) at publication and on replay, separately
+   from entry kinds. Join relative consulted paths to the originating root. A change suppresses publication.
+   Unrepresentable paths and unreadable proofs decline replay. Replay whole only if
    every version and dependency matches. Retain all versions needed by a pending closed reader through step 7.
 3. Before assigning ordinals, resolve observation declarations in consumer and producer order. NoQuery gives
    `{consumer}: unavailable observation producer`; an unknown id gives `{consumer}: missing producer {id}`.
@@ -366,23 +392,33 @@ per `lint` call. One call does, in order:
    max(distinct selected bindings,1). Sort descending with source tie order and assign to least-loaded shards.
 6. Build ScanLoad for each resident group and ScanTarget for each language and the unclaimed target with its bindings.
    Call share(ScanInputs { loads, bindings, targets, languages, paths, hosted }) once before the single file spread.
-   Each nonempty homogeneous shard is a job even with one worker. Worker capacity bounds concurrent jobs and scratch.
+   Supply each RuleSource its input ordinal and bound tables. Build ordered GivenBase registries from actual host/layout
+   records before share. Each nonempty homogeneous shard is a job even with one worker. Worker capacity bounds
+   concurrent jobs and scratch.
    Use the shared frozen set at open; supply qualified BindingPlace values. Seed one handover per shard from the
-   selected Programs::symbols(). Use candidate bytes already held; read cold files in their jobs. Evaluate each
+   selected Programs::symbols(), actual absent_word and registered reader vocabularies, including closed-only work.
+   Use candidate bytes already held; read cold files in their jobs. Evaluate each
    pending binding once. Overlay given entries before concrete corpus.observe_entry(path); lend sorted native evidence
    by callback. The physical collection bridge uses only the corpus. Accumulate every scan counter before inspecting
-   status, retaining the actual read refusal; receive(&mut handover) once after the shard's last scan.
+   status. Supply originating root, permission or metadata error independently of content, and each selected project
+   population in ScanFile.project_tables including previsit reads_in_visit demand; receive(&mut handover) once after
+   the shard's last scan.
 7. For each closed group pass programs, original request, ClosedRule { binding, rule, rows }, selected files,
    independent inventory_files and hosted suppliers. Lend each held version until its final closed reader. Only
    Missing becomes Absent. Preserve source read failures and root refusal text. ProjectInputs carries root,
    authority, root_check, scope, inventory, given_inventory, observe and corpus. Run cross_file with the request list,
-   shard handovers and live ClosedPopulations. Key populations by repository, scope, inventory and wanted relations;
+   effective bindings, original registered_work before pruning closed groups, shard handovers and live
+   ClosedPopulations. Key populations by repository, scope, inventory and wanted relations;
    validate their dependency evidence. Restore closed answers to their original request slots.
-8. Publish changed scopes once with kept_run.keep(call, round); the default calls call.publish(round). CachePort
-   merges updates under the native store-location lock (object lock for memory). On failure print
+8. Publish changed scopes once with kept_run.keep(call, changed); each adapter delegates to call.publish(changed).
+The cached call
+   uses its saved scope key for each slot. Only cached invokes the publication producer once to encode files
+   and completed answers. Off drops the producer. For file lookup request a key only in a scope with files.
+   The store merges updates under the native store-location lock (object lock for memory). On failure print
    `publish completed session: {e}` and return computed answers. Before replacement the old file survives;
    after replacement a failed directory sync leaves the new complete file visible with uncertain crash durability.
-9. Decode answer rows through each answer's own words with a single guard per loop, including closed answers.
+9. Decode answer rows through each answer's own words with a single guard per loop, including closed answers. Through
+StoredRead take the trailing Number cells as line then column, (0,0) if unplaced.
    Restore request order and preserve unread, syntax skips, partials and refusal text. Use parallel decode chunks
    at 128 rules. Count only completed nonempty observation epochs and retain the session on owner worker zero.
 
@@ -400,28 +436,39 @@ Give the cohort service the full configured scan capacity. Count each claimed jo
 delivery and file shards from scanned files. Preserve a spread-start refusal with SchedulerError Display in Execution;
 callback panics unwind. On error drop temporary readers and preserve the session's ClosedPopulations for retries.
 
-For each completed nonempty epoch add results.len to calls and append it to rounds. Add admitted request count
-to requests. Increment failed_calls and its reason per failed result. Publish current distinct schedule program,
-binding and source counts. Overwrite reads, parses (files), skipped, evaluated, productive, refused, empty,
+For each completed nonempty epoch add results.len to calls and append it to rounds. Add the sum of input rule counts
+before admission to requests, including rules in refused requests. Count each failed result in refused and in its
+reason. Set step_runs and nodes_made to the round deltas. Publish current distinct schedule program,
+binding and source counts. Overwrite reads, parses (files), skipped, evaluated, productive, refused_files, empty,
 certified, literal_positions, requirement_programs/bindings, visit_projects, reused_binding_entries, bulk_screen_files
 and bound_proofs with current session totals; distinct_pairs is exact_inputs[0]. Count reused entries on binding reuse
 and bulk files at bulk selection. Add OpenCounters once per open and ScanCounters once per file including late
 refusals. Count visit_projects once per distinct successful layout. Publish RoundTally once and emit
-`instruments.outcome(LintPoint::Lint.into(), OutcomeName::from("epoch_complete"))`. Enter `lint.lint.decode` around
-the completed-report clone. CheckSessionLineAdapter writes live, reason and epoch records with zero legacy times.
+`instruments.outcome(LintPoint::Lint.into(), EPOCH_COMPLETE)`. The lint types module includes constants.rs,
+which defines its private EPOCH_COMPLETE with OutcomeName::literal(b"epoch_complete"). Post charged for decode_chunk
+on owner after successful join (:755).
+Post charged for decode before leaving at :818. Receipt and part failures (:739,744) discard staged deltas.
+Delivery has no completed-call clone window. CheckSessionLineAdapter writes live, reason and epoch records with zero
+legacy times.
 Only Instruments aggregates elapsed phase and worker CPU deltas into clocks.
 
-Rows rejects a non-text root first. Ask QueryHeadingsPort for each input in ordinal order before walking or reading
+Enter Rows with the injected kit before validation. Rows rejects a non-text root first. Ask QueryHeadingsPort for each
+input in ordinal order before walking or reading
 memory. Check the bundle with empty kind vocabularies, real named schemas, empty hosted and observation inputs;
 retain JudgedQuery.headings. Return the first heading Message directly as RunError::Query, alone for one query and
 ``rule `{id}`: {reason}`` among several using its one-based input ordinal. Map later LintError inside rows with
-RunError::from_lint and the original plurality. Both edges forward this typed result. Number rules from one. Walk,
-resolve memory.budget() once
-and build lint through the injected factory with that captured budget. Check size and resident usage and run lint.
-The closed guard compares resident_bytes() with that same budget. Read failure returns Err(ToolMessage) with
-MemoryError Display; the rows memory refusal preserves `memory: {error}` and Port::Corpus. Count every row,
+RunError::from_lint and the original plurality. Both edges forward this typed result. Number rules from one. Use
+disk(root) with empty overlay for Walked inventory and sizes, then resolve memory.budget() once
+and build lint through the injected factory with that captured budget. Pass listed paths into lint, check size and
+resident use and merge walk unreadables.
+The closed guard compares resident_bytes() with that same budget. Propagate CrossFileError::MemoryRead(message) by
+variant to
+RunError::Io with Port::Corpus and the original memory reason. Keep over-budget and ordinary answer failures distinct.
+Count every row,
 retain the first limit, and union checked headings once in query order even for zero rows. Prefix rule for several
 queries; append line and column and fill missing cells with Slot::Nothing.
+
+The compiled filter is the injected adapter’s associated Compiled type. Retain ordinal and filter by Glob vector.
 
 ### 5c. How it is built
 
@@ -436,18 +483,19 @@ project's `ProjectPopulationUseCase` (held directly), the language's `LanguagePo
 (form C). The disk and given factories return E::DiskCorpus and E::GivenCorpus. Pass the actual
 given_project_inventory.as_ref().clone() to the memory factory. Dispatch once at corpus choice. Lint's recording
 corpus fake is
-`src/inbound/use_cases/lint/fixtures/corpus.rs`, run against the corpus's own contract
-(`ryo_corpus::outbound::corpus::fixtures::contract::check`). No store and no store opener: the store factory goes into
+`src/inbound/use_cases/lint/fixtures/corpus.rs`, checked against the consumed inventory and observation calls locally.
+No store and no store opener: the store factory goes into
 the scan's and the cross-file's `new` (`Stores::new(..)`), and lint hands each job's active workers as the `WorkerShare`
 of `scan.open` (row 54: `min(workers, shards)`, the tip's `PoolBudget::for_workers(shards.len())`, worker.rs:194). The
 `Debug` impl is main's (`finish_non_exhaustive`), with no bound.
 
-RowsPorts holds the captured-budget lint factory, memory reader and query-headings checker.
+RowsPorts holds the disk factory, kit, captured-budget lint factory, memory reader and query-headings checker.
 
 The edges build them: the SDK's `Linter::new(languages, pool, kept)` composes one `LintUseCaseImpl` inside one function
 and keeps it as `Box<dyn LintUseCase>`; `Linter::lint` forwards to `lint` (the owner's surface unchanged, one indirect
 call per call). The SDK's `query::run` and the command line's `query run` compose one `RowsUseCaseImpl` per command with
-`memory: Arc::new(ryo_lint::outbound::memory::factory::sysinfo(budget))`, keep it as `Box<dyn RowsUseCase>` and call
+`memory: Arc::new(ryo_lint::outbound::memory::factory::sysinfo(budget, kit))`, keep it as `Box<dyn RowsUseCase>` and
+call
 `rows(request)`.
 
 ### 5d. The types
@@ -479,7 +527,8 @@ call per call). The SDK's `query::run` and the command line's `query run` compos
   variants). `Port`
   loses `Facts` and `Output`, which nothing constructs at the tip. `MemoryError` uses typed byte counts and
   ReadFailure. `RunError` (7
-  variants, `#[non_exhaustive]`), `RunError::from_lint(LintError, QueryPlurality)` and `QueryPlurality { One, Several }`
+  variants, `#[non_exhaustive]`), the private `RunError::from_lint(LintError, QueryPlurality)` and
+  `QueryPlurality { One, Several }`
   are build 139's `query run` failures and their mapping (sdk query/run/errors.rs, schemas.rs:39-69), represented by
   seven constructed cases. Every Io, including Scheduler, prints
   `corpus: {reason}` (ledger L54); `LintError` stays exhaustive (16 variants; the command line names every
@@ -489,9 +538,10 @@ call per call). The SDK's `query::run` and the command line's `query run` compos
   today the SDK's `capacity::MemoryBudget` and values' `runs::{Budget, MemoryBytes}` are two types for one concept.
   `MemoryBudget` keeps build 139's `#[non_exhaustive]` and derives `Clone, Copy, Debug, PartialEq, Eq`
   (sdk domain/capacity/types.rs:32-34).
-  `memory::sysinfo(budget)` is main's factory, called only by edges.
-- **Measurement.** `SessionReportPort` with `RoundTally` and its adapters `off()`, `check_session_line()` and
-  `node_counters_event()` (spec.md section 9): no `bench-hooks` feature, no `print_measurement`, no `MEASURED` static.
+  `memory::sysinfo(budget, kit)` is main's factory, called only by edges.
+- **Measurement.** `SessionReportPort` with `RoundTally` and its adapters `off(kit)`, `check_session_line(kit)` and
+  `node_counters_event(kit)` (spec.md section 9): no `bench-hooks` feature, no `print_measurement`, no `MEASURED`
+  static.
 
 ### 5e. What stays private (and is the crate's body)
 
@@ -547,14 +597,14 @@ Every line obeys the rules of tm-entries.md section 5.14 that reach this crate (
 the owner's rule adds.
 
 - **Full path** (`import-directions`, V24): `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` (an SDK-facing
-  contract with `fixtures/contract.rs`, so `lint` and `rows` stay),
+  contract used by the SDK, beside its private implementation tests),
   `ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl` and its bundle `LintPorts` (was `LintParts`;
   `use-case-declares` admits the `<Name>Ports` bundle beside the struct).
 - **Ports as `Arc<dyn ..Port>`** (`use-case-ports`, V50): what is crossed once per call, per load or per request is a
   `dyn` field: this crate's `LoadPort` (one adapter over programs' load, `ryo_lint::outbound::load::factory::programs`),
   `PathGlobsPort`, `KeptRunPort`, `SessionReportPort` and `RefusalPort`, project's population use case held directly,
-  and the language and scheduler ports of their crates; the two corpus factories are boxed (`Box<dyn Fn(..) -> Box<dyn
-  CorpusPort>>`: one corpus per distinct root and file set of a call, corpus review C2).
+  and the language and scheduler ports of their crates; the disk and given factories return E::DiskCorpus and
+  E::GivenCorpus.
 - **Kept against `use-case-ports`** (decision 7: one environment `LintUseCaseImpl<E: LintEnv>`, PATTERN.md rule 3): the
   scan, receive and cross-file use cases carry the store into per-file calls; none is object safe, and a `dyn` per cell
   read costs about +0.7% on dagster (the table spike) against perf row 39. Same decision as execute's 7.
@@ -564,56 +614,184 @@ the owner's rule adds.
 
 **Files.**
 
-- `src/lib.rs`: `pub mod inbound; pub mod outbound; mod domain;` and the flat re-exports of the request,
-  report and error types and the ports.
-- `src/inbound/use_cases.rs` (`pub mod lint; pub mod rows;`), `src/inbound/use_cases/lint.rs`, `lint/interface.rs`
-  (`LintUseCase`), `lint/use_case.rs` (`LintUseCaseImpl`, `LintPorts`, `LintEnv`), `lint/types.rs` (the request and
-  report types above), `lint/errors.rs` (`LintError`), `lint/service.rs` (+ `service_test.rs`: the call's orchestration
-  helpers that cross a port: the thread-local session reached on the owner thread (M19), the linked languages
-  (`natives`), grouping a path across corpus values by `stat`, open's catalog check), `lint/use_case_test.rs`,
-  `lint/fixtures/contract.rs` (the SDK-facing contract the SDK's tests run), `lint/acceptance.rs` (BDD).
-- `src/inbound/use_cases/rows.rs`, `rows/interface.rs` (`RowsUseCase`), `rows/use_case.rs` (`RowsUseCaseImpl`,
-  `RowsPorts`; the tip's `rows::answer`, open's budget check), `rows/types.rs` (`RunRequest`, `RunReport`, `Heading`,
-  `Row`, `RowLimit` with `RowLimit::DEFAULT`), `rows/use_case_test.rs`.
-- `src/domain.rs` (`mod admit; mod route; mod decode;`), and three private concepts, each `interface.rs` (one
-  `pub(crate)` trait named for its directory) + `service.rs` (its `<Dir>Service`) + `service_test.rs`, no I/O:
-  `domain/admit/` (`Admit`: a request's checks that need no file, the parameter conversion to programs' `PlanConstant`,
-  the observation bindings, one `LoadGroups` per call from the deduplicated rules and the module catalogs),
-  `domain/route/` (`Route`: the request-and-rule to `RuleOrdinal` map, the per-version request lists, sharding by size
-  times distinct selected bindings, with minimums and saturation), `domain/decode/` (`Decode`: answer rows into
-  findings, the report split per request, naming unread
-  files, `query run`'s table). Files: `src/domain/admit.rs`, `src/domain/admit/interface.rs`,
-  `src/domain/admit/service.rs`, `src/domain/admit/service_test.rs`, `src/domain/route.rs`,
-  `src/domain/route/interface.rs`, `src/domain/route/service.rs`, `src/domain/route/service_test.rs`,
-  `src/domain/decode.rs`, `src/domain/decode/interface.rs`, `src/domain/decode/service.rs`,
-  `src/domain/decode/service_test.rs`.
-- `src/outbound/memory.rs`, `memory/interface.rs` (`MemoryPort`), `memory/types.rs` (`MemoryBudget`, `MemoryBytes`),
-  `memory/errors.rs` (`MemoryError`), `memory/factory.rs` (`sysinfo`), `memory/adapters/sysinfo/adapter.rs` +
-  `adapter_test.rs`, `memory/fixtures/fake.rs`, `memory/fixtures/contract.rs`.
-- `src/outbound/load.rs`, `src/outbound/load/interface.rs`, `src/outbound/load/factory.rs`,
-  `src/outbound/load/adapters.rs`, `src/outbound/load/adapters/programs.rs`,
-  `src/outbound/load/adapters/programs/adapter.rs`, `src/outbound/load/adapters/programs/adapter_test.rs`,
-  `src/outbound/load/fixtures.rs`, `src/outbound/load/fixtures/fake.rs`, `src/outbound/load/fixtures/contract.rs`.
-- `src/outbound/session_report.rs`, `src/outbound/session_report/interface.rs` (`SessionReportPort`),
-  `src/outbound/session_report/types.rs` (`RoundTally`), `src/outbound/session_report/factory.rs`,
-  `src/outbound/session_report/adapters.rs`, `src/outbound/session_report/adapters/off.rs`,
-  `src/outbound/session_report/adapters/off/adapter.rs`, `src/outbound/session_report/adapters/check_session_line.rs`,
-  `src/outbound/session_report/adapters/check_session_line/adapter.rs`,
-  `src/outbound/session_report/adapters/node_counters_event.rs`,
-  `src/outbound/session_report/adapters/node_counters_event/adapter.rs`, `src/outbound/session_report/fixtures.rs`,
-  `src/outbound/session_report/fixtures/fake.rs` (`RecordingSessionReport`); `src/outbound/kept_run.rs`,
-  `src/outbound/kept_run/interface.rs` (`KeptRunPort`), `src/outbound/kept_run/types.rs` (`ScopeInputs`, `KeptRound`),
-  `src/outbound/kept_run/factory.rs`, `src/outbound/kept_run/adapters.rs`, `src/outbound/kept_run/adapters/off.rs`,
-  `src/outbound/kept_run/adapters/off/adapter.rs`, `src/outbound/kept_run/adapters/cached.rs`,
-  `src/outbound/kept_run/adapters/cached/adapter.rs`; `src/outbound/budget.rs`, `src/outbound/budget/factory.rs`,
-  `src/outbound/budget/adapters.rs`, `src/outbound/budget/adapters/resident_memory.rs`,
-  `src/outbound/budget/adapters/resident_memory/adapter.rs`.
-- `src/outbound/path_globs.rs`, `src/outbound/path_globs/interface.rs` (`PathGlobsPort`),
-  `src/outbound/path_globs/types.rs` (`Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber`),
-  `src/outbound/path_globs/errors.rs` (`PathGlobsError`), `src/outbound/path_globs/schemas.rs` + `schemas_test.rs`
-  (`TryFrom<GlobSchema> for Glob`), `path_globs/factory.rs` (`globset`), `path_globs/adapters.rs`,
-  `path_globs/adapters/globset/adapter.rs` + `adapter_test.rs`, `path_globs/fixtures/fake.rs` (`PathGlobsFake`),
-  `path_globs/fixtures/contract.rs` (`check`).
+```text
+src/
+├── cases.rs  # test fixture
+├── cases_test.rs  # exercise the implementation
+├── domain/  # private run operations
+│   ├── admit/  # admit implementation and cases
+│   │   ├── interface.rs  # declare the caller contract
+│   │   ├── service.rs  # implement the operation
+│   │   └── service_test.rs  # exercise the implementation
+│   ├── admit.rs  # mod lines only
+│   ├── decode/  # decode implementation and cases
+│   │   ├── constants.rs  # test fixture
+│   │   ├── interface.rs  # declare the caller contract
+│   │   ├── service.rs  # implement the operation
+│   │   └── service_test.rs  # exercise the implementation
+│   ├── decode.rs  # mod lines only
+│   ├── route/  # route implementation and cases
+│   │   ├── interface.rs  # declare the caller contract
+│   │   ├── service.rs  # implement the operation
+│   │   └── service_test.rs  # exercise the implementation
+│   └── route.rs  # mod lines only
+├── domain.rs  # mod lines only
+├── inbound/  # request entry points
+│   ├── use_cases/  # caller contracts
+│   │   ├── lint/  # lint implementation and cases
+│   │   │   ├── constants.rs  # typed outcomes for lint and rows
+│   │   │   ├── acceptance.feature  # public behavior scenarios
+│   │   │   ├── acceptance.rs  # run public behavior scenarios
+│   │   │   ├── errors.rs  # typed refusals
+│   │   │   ├── fixtures/  # conformance inputs and subjects
+│   │   │   │   ├── cache.rs  # test fixture
+│   │   │   │   ├── corpus.rs  # test fixture
+│   │   │   │   ├── engine.rs  # test fixture
+│   │   │   │   ├── given.rs  # test fixture
+│   │   │   │   ├── lifecycle.rs  # test fixture
+│   │   │   │   ├── lookups.rs  # test fixture
+│   │   │   │   ├── measures.rs  # test fixture
+│   │   │   │   ├── operators.rs  # test fixture
+│   │   │   │   ├── runs.rs  # test fixture
+│   │   │   │   ├── scenario.rs  # test fixture
+│   │   │   │   ├── skips.rs  # test fixture
+│   │   │   │   ├── stores.rs  # test fixture
+│   │   │   │   └── worlds.rs  # test fixture
+│   │   │   ├── fixtures.rs  # mod lines only
+│   │   │   ├── host_tables/  # host tables implementation and cases
+│   │   │   │   └── value.rs  # hold the request state
+│   │   │   ├── host_tables.rs  # mod lines only
+│   │   │   ├── interface.rs  # declare the caller contract
+│   │   │   ├── service.rs  # implement the operation
+│   │   │   ├── service_test.rs  # exercise the implementation
+│   │   │   ├── types.rs  # request and result values
+│   │   │   ├── use_case.rs  # orchestrate the injected use case
+│   │   │   ├── use_case_test/  # grouped behavior cases
+│   │   │   │   ├── guards/  # guards implementation and cases
+│   │   │   │   │   ├── fixtures.rs  # test fixture
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── guards.rs  # mod lines only
+│   │   │   │   ├── inapplicable_identity/  # inapplicable identity implementation and cases
+│   │   │   │   │   ├── fixtures.rs  # test fixture
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── inapplicable_identity.rs  # mod lines only
+│   │   │   │   ├── lifecycle/  # lifecycle implementation and cases
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── lifecycle.rs  # mod lines only
+│   │   │   │   ├── open/  # open implementation and cases
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── refusals/  # refusals implementation and cases
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── refusals.rs  # mod lines only
+│   │   │   │   ├── rules/  # rules implementation and cases
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   ├── rules.rs  # mod lines only
+│   │   │   │   ├── runs/  # runs implementation and cases
+│   │   │   │   │   └── test.rs  # exercise the group cases
+│   │   │   │   └── runs.rs  # mod lines only
+│   │   │   └── use_case_test.rs  # exercise the implementation
+│   │   ├── lint.rs  # mod lines only
+│   │   ├── rows/  # rows implementation and cases
+│   │   │   ├── errors.rs  # typed refusals
+│   │   │   ├── errors_test.rs  # exercise the implementation
+│   │   │   ├── interface.rs  # declare the caller contract
+│   │   │   ├── types.rs  # request and result values
+│   │   │   ├── use_case.rs  # orchestrate the injected use case
+│   │   │   └── use_case_test.rs  # exercise the implementation
+│   │   └── rows.rs  # mod lines only
+│   └── use_cases.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── lib.rs  # crate modules and public exports
+├── outbound/  # injected ports
+│   ├── budget/  # budget implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── resident_memory/  # resident memory implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   └── resident_memory.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   └── factory.rs  # construct the adapter
+│   ├── budget.rs  # mod lines only
+│   ├── kept_run/  # kept run implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── cached/  # cached implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   ├── cached.rs  # mod lines only
+│   │   │   ├── off/  # off implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   └── off.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   ├── factory.rs  # construct the adapter
+│   │   ├── interface.rs  # declare the caller contract
+│   │   └── types.rs  # request and result values
+│   ├── kept_run.rs  # mod lines only
+│   ├── load/  # load implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── programs/  # programs implementation and cases
+│   │   │   │   ├── adapter.rs  # implement the injected port
+│   │   │   │   └── adapter_test.rs  # exercise the implementation
+│   │   │   └── programs.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   ├── factory.rs  # construct the adapter
+│   │   ├── fixtures/  # conformance inputs and subjects
+│   │   │   └── fake.rs  # controllable test adapter
+│   │   ├── fixtures.rs  # mod lines only
+│   │   └── interface.rs  # declare the caller contract
+│   ├── load.rs  # mod lines only
+│   ├── memory/  # memory implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── sysinfo/  # sysinfo implementation and cases
+│   │   │   │   ├── adapter.rs  # implement the injected port
+│   │   │   │   └── adapter_test.rs  # exercise the implementation
+│   │   │   └── sysinfo.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   ├── errors.rs  # typed refusals
+│   │   ├── factory.rs  # construct the adapter
+│   │   ├── fixtures/  # conformance inputs and subjects
+│   │   │   ├── fake.rs  # controllable test adapter
+│   │   │   └── fake_test.rs  # exercise the implementation
+│   │   ├── fixtures.rs  # mod lines only
+│   │   ├── interface.rs  # declare the caller contract
+│   │   └── types.rs  # request and result values
+│   ├── memory.rs  # mod lines only
+│   ├── path_globs/  # path globs implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── globset/  # globset implementation and cases
+│   │   │   │   ├── adapter.rs  # implement the injected port
+│   │   │   │   └── adapter_test.rs  # exercise the implementation
+│   │   │   └── globset.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   ├── errors.rs  # typed refusals
+│   │   ├── factory.rs  # construct the adapter
+│   │   ├── fixtures/  # conformance inputs and subjects
+│   │   │   ├── fake.rs  # controllable test adapter
+│   │   │   └── fake_test.rs  # exercise the implementation
+│   │   ├── fixtures.rs  # mod lines only
+│   │   ├── interface.rs  # declare the caller contract
+│   │   ├── schemas.rs  # validate external values
+│   │   ├── schemas_test.rs  # exercise the implementation
+│   │   └── types.rs  # request and result values
+│   ├── path_globs.rs  # mod lines only
+│   ├── session_report/  # session report implementation and cases
+│   │   ├── adapters/  # port implementations
+│   │   │   ├── check_session_line/  # check session line implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   ├── check_session_line.rs  # mod lines only
+│   │   │   ├── node_counters_event/  # node counters event implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   ├── node_counters_event.rs  # mod lines only
+│   │   │   ├── off/  # off implementation and cases
+│   │   │   │   └── adapter.rs  # implement the injected port
+│   │   │   └── off.rs  # mod lines only
+│   │   ├── adapters.rs  # mod lines only
+│   │   ├── factory.rs  # construct the adapter
+│   │   ├── fixtures/  # conformance inputs and subjects
+│   │   │   └── fake.rs  # controllable test adapter
+│   │   ├── fixtures.rs  # mod lines only
+│   │   ├── interface.rs  # declare the caller contract
+│   │   └── types.rs  # request and result values
+│   └── session_report.rs  # mod lines only
+└── outbound.rs  # mod lines only
+```
 
 ### 5j. Injection
 
@@ -621,22 +799,28 @@ Owner: dependency injection "makes testing so much easier"; the store must be sw
 PATTERN.md rule 3: long-lived collaborators go in at `new` as generic parameters (A), one environment trait once a
 service holds another crate's service or more than three (B), `dyn` only at a boundary crossed once per call or file
 (C); per-worker state (the worker's store, its dictionary layer) is made from an injected factory into the worker's
-scratch; a method takes only the entity; only edges name concrete types. Every changed api.txt line is tagged `` with
-its old text.
+scratch; a method takes only the entity; only edges name concrete types.
 
 ```text
-/// The environment the edge names: lint's scan, receive, cross-file and spread use cases and the kit.
+/// The three use cases lint holds and the kit, named once by the edge (PATTERN.md rule 3, form B).
 pub trait LintEnv: Send + Sync {
-    /// Execute's scan, crossed per file over the worker's store.
+    /// Filter representation supplied by the edge.
+    type Compiled: Send + Sync + 'static;
+    /// The disk corpus keeps physical observation statically dispatched.
+    type DiskCorpus: CorpusPort + 'static;
+    /// The supplied corpus preserves the given inventory at its concrete bridge.
+    type GivenCorpus: CorpusPort + 'static;
+    /// Execute's scan, which opens each worker's store from its injected factory.
     type Scan: ScanUseCase;
     /// Project's receive, packing each file's hand-over in the scan's store.
     type Receive: ReceiveUseCase<<Self::Scan as ScanWorkers>::Store>;
     /// Project's cross-file run over the same store.
     type CrossFile: CrossFileUseCase<Store = <Self::Scan as ScanWorkers>::Store>;
+    /// The scheduler's spread of jobs over the workers.
+    type Spread: SpreadUseCase;
+    /// The measuring kit; `InstrumentsOff` in the product.
+    type Instruments: Instruments;
 }
-/// What lint is built with; no store field, since the store factory goes to the scan and cross-file.
-pub struct LintPorts<E: LintEnv> { .., scan: E::Scan, receive: E::Receive, cross_file: E::CrossFile, .., workers }   // no `stores`
-impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 ```
 
 - **Form B.** Lint holds three other crates' services; they are one environment, `LintUseCaseImpl<E: LintEnv>`, beside
@@ -647,7 +831,7 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
   `scan.share(inputs)`; per job and worker, `scan.open(&shared, WorkerShare(active), JobRules(..))`, which makes the
   job scratch. Scan each pending file and receive the handover once at shard end. Run closed work with the session
   populations and qualified requests.
-- **Rows.** Rows holds the injected checker, memory reader and captured-budget lint factory.
+- **Rows.** Rows holds the disk factory, kit, checker, memory reader and captured-budget lint factory.
 - **Decision 7 settled: generic ports, per PATTERN.md.** The three stay static (`use-case-ports`' generic form); a `dyn`
   per cell read costs about +0.7% on dagster (the table spike) against perf row 39.
 
@@ -655,7 +839,8 @@ impl<E: LintEnv> LintUseCase for LintUseCaseImpl<E>
 (the two use cases and their request, report, error and point types), PORTS (the ports lint alone uses: `MemoryPort`,
 `SessionReportPort`, `KeptRunPort`, `RefusalPort`, `LoadPort`, `PathGlobsPort`, each with what an implementer must
 build) and FACTORIES (the bundles, the environment, the constructors and the adapter factories). Lint holds the
-corpus's own port directly, with no wrapper; the cache's port is held only inside lint's `kept_run::factory::cached(C)`
+corpus's own port directly, with no wrapper; the cache's port is held only inside lint's `kept_run::factory::cached(C,
+kit)`
 adapter, behind `KeptRunPort` (ledger L45). `LanguagePort` and `SchedulerPort` stay with their crates: several
 unrelated crates use them.
 
@@ -683,9 +868,9 @@ tagged ``. Build 139's mechanisms are moved, not redesigned.
   `GlobSchema`, `GlobRefusal`, `PathGlobs`, `ListedNumber` and `PathGlobsError` are lint's
   (`src/outbound/path_globs/{types,errors}.rs`), the conversion is in `src/outbound/path_globs/schemas.rs` beside the
   port's `interface.rs`, and the port's one adapter is the globset one (`adapters/globset/adapter.rs`, build 139's
-  `PathFilter` and `select`, sdk call_cache.rs:13-114, 161-215, perf row 55), built by `factory::globset() -> impl
-  PathGlobsPort`; the wrapper `factory::path_globs(G: PathGlobsUseCase)` goes. The fake and the contract cases are
-  lint's private fixtures, as for its other ports. `globset` becomes this crate's dependency. Lint's entry lists
+  `PathFilter` and `select`, sdk call_cache.rs:13-114, 161-215, perf row 55), built by `factory::globset(kit) -> impl
+  PathGlobsPort`; the wrapper `factory::path_globs(G: PathGlobsUseCase)` goes. Lint tests globset directly in its
+  private adapter tests. `globset` becomes this crate's dependency. Lint's entry lists
   `path_globs` in `plugins` (tm-entries.md): a glob is text a host wrote, the data whose shape is not ours. The SDK
   re-exports `ryo::linter::{Glob, GlobSchema, PathGlobsError}` from here (path c's `Glob::try_from(GlobSchema)` is
   unchanged for Tastemaker).
@@ -697,19 +882,20 @@ tagged ``. Build 139's mechanisms are moved, not redesigned.
 
 | Proof | Source | Fate |
 |---|---|---|
-| `fixtures/contract.rs::check` (3 rows: no rule no unread, blank id at construction, map replacement) | main core | **restated**: the contract test every `LintUseCase` runs, over fakes of the handed-in parts |
-| 19 use-case tests, 97 rows | main core `use_case_test*` | **restated** by group: `rules` 19, `refusals` 4, `runs` 16, `use_case_test` 10 test this crate (rules, refusals, cold/warm/edit runs through a fake `CachePort`); `lifecycle` 23 split: the store-damage rows (`a_store_cut_short_...`, `..._byte_flipped_...`) to the cache sheet, the plan-reuse rows (`compiles_each_rule_once_per_session`, `interleaved_runs_naming_different_rules_compile_each_rule_once`) here, against decision 4; `project_budget` 6 to the project sheet's budget guard; `guards` 10 and `inapplicable_identity` 6 not read row by row (section 11) tests-coverage.tsv: 27 tests with 123 case rows of main core's `use_case_test*` restated here, 4 tests with 27 rows in inbound/validate. |
+| `use_case_test.rs` (ordered batch, empty and refused results) | main core | **restated**: private tests of the lint implementation, over fakes of the handed-in parts |
+| rows/use_case_test.rs | rows implementation | ordered heading refusal, empty headings, totals and limits against the real rows implementation |
+| 19 use-case tests, 97 source rows | main core `use_case_test*` | Lint covers cold, warm and edited calls over a local cache mock, including six guard and 22 lifecycle cases. Cache owns file damage and storage bounds. |
 | 2 scenario outlines, 4 examples | main core `acceptance.feature` | **restated** as lint scenarios (two violations and an unread file; text only; refused rule; corpus down) |
 | 3 tests, 2 examples | main core `open` | **restated** under decision 5 (catalog answers; budget larger than the machine refused) |
-| 42 tests | tip `sdk/tests/lint*.rs` | **carried** as they are: they go through the SDK's `Linter`, whose surface does not change; they are the end-to-end proof of `lint` |
+| 42 tests | tip `sdk/tests/lint*.rs` | owned and exercised by edges/sdk through its public `Linter` |
 | `the_linked_executor_answers_lists_and_a_dropped_linter_closes_its_session` | tip `sdk/src/resources/linter/lint/entry_test.rs:59` | **restated**: N requests give N results in order (row 17); the linked-executor half goes with the link point |
 | `walk_test.rs` 1, `session/entry.rs` 1 | tip SDK | the walk test to corpus; the version-environment test restated here |
 | SDK unit tests, 6 over 47 rows | main `entry_test`, `schemas_test`, `composition_test` | `schemas_test` (rule id and glob parsing) to plan and corpus; the rest restated here where they test a call |
-| memory: 2 adapter tests, 3 fake tests | main core; the fake deleted at the tip | adapter tests carried; **fake and its tests restored from main**; the tip's port contract `memory/fixtures/contract.rs` is what the adapter's `succeeds`/`refuses` and the fake's `succeeds`/`refuses`/`fails` rows run (carried) |
+| memory adapter and mock tests | main core and build 139 | Private sysinfo adapter tests check budget arithmetic, refusal text and resident readings. |
 | `rows` rows (`rows_of_the_rules_own_columns_are_written_up_to_the_limit`, `fails_when_memory_port_fails`, open's `fails_when_memory_cannot_be_read`, the new `rows_reads_memory_before_the_first_scan`) | main core; new | restated in `rows/use_case_test.rs` over a fake `MemoryPort` handed to `RowsUseCaseImpl::new` |
 | row sink 4, coordinates 1 | both | move with their code (command line; execute) |
 | **missing** | — | seam tests that one call loads once for N requests sharing rules (row 6: count `load` calls); that screens are prepared once per language before spread (upgrades section 4); that a full cache hit calls neither `load` nor `scan` (row 14); that `rows` reads memory before the first `scan` |
-| **missing (review B5)** | the tip's nested rayon jobs (the reason `on_owner` was added, 753bddbb90) | a seam test, not an open note (still needed with M19: build 139 added `on_owner` for this case): `lint` called from inside a job of the edge's own scheduler (`SchedulerPort::run` with one job that calls `lint`) at 1, 2 and 10 workers answers every request once and does not deadlock, over the real `rayon_over` adapter; it pairs with the scheduler contract rows d2502dca4 wrote (`run` from inside a job), which the scheduler sheet keeps |
+| Nested call | owner-thread session access (M19) | Inject a lint-local SchedulerPort mock with inline callbacks. At 1, 2 and 10 workers, call lint from its outer job and check one matching answer per request in order. |
 | **missing (adversarial review)** | — | a compile-time assertion that `Box<dyn LintUseCase>` and `Box<dyn RowsUseCase>` are `Send + Sync` (object safety); a file listed by two requests with different rows for one host relation answers each request with its own rows, and one listed by two requests with none is scanned once (count `scan` calls); a call with 2 files on 10 workers opens 2 stores, each with the share of 2 (row 54); a warm call with one edited file reads every file once and the edited one is not read twice; a cold call over a keeping cache reads each file once |
 | `query run`'s 45 frozen answers | tip `cli/src/resources/query/run/command_test/frozen/` | **carried** at the command line; they now prove `RowsUseCase::rows`'s table byte for byte (headings, `rule`, `line`, `column`, `total`, `shown`) |
 
@@ -730,7 +916,7 @@ crate owns them.
 | 14 | warm store: a full hit answered before preparation (rerun Django 62.0 -> 32.1 ms) | live, **at risk (review B6)** | Step 2 of 5b reads the cache's snapshot once and looks each request's scope up before `load`; only for a kept scope are its files read (spread over workers) and hashed, the misses' bytes kept for their scan, so a hit costs one read and no load and a cold run reads nothing early; a request whose files all hit and whose rules are replayable calls neither `load` nor `scan`. For a request with cross-file rules this holds only with cache decision 3 (replay cross-file answers on a full scope hit), which review B6 makes part of the draft, not optional: on a full scope hit lint does not enter the cross-file phase. Unmeasured: K's findings-only store gives 87 ms against the bar's 32 ms (cache sheet.md:441). **Done when**: the warm and one-edit cells are measured on ba657e79b plus cache decision 3, each at build 139 or better, before the owner agrees this sheet (decision 6) |
 | 19 | pair screen across the whole session (22.34 -> 17.04 CPU-s) | live | execute's `share` prepares screens once per language over the qualified loads, shared by every request of the call (M14); across calls the thread-local session keeps each loaded `Programs` with its `ScreenRequirements` and no `Screens` (decision 4, M19, ledger L85). |
 | 13 | one frozen prepared set for every worker (ten cores fastapi 3.62 -> 1.38) | live | Share frozen set before spread (upgrades section 4). |
-| 50, 51 | file versions shared by inode and content; absence known from the read | live | One corpus value per (root, given files) per call, shared by its requests, so the observation memo is the tip's per root; a listed inventory makes no syscall; lint reads each distinct file version once per call through `CorpusPort::read` at first use, retaining replay candidates for the whole-scope decision and passes the `FileVersion` (or its `CorpusError`) to `scan`; one path under two corpus values is grouped by identity with one `stat` per member, as the tip |
+| 50, 51 | file versions shared by inode and content; absence known from the read | live | One corpus value per (root, ordered effective files and permissions, entry evidence, completeness) per call, shared by its requests, so the observation memo is the tip's per root; a listed inventory makes no syscall; lint reads each distinct file version once per call through `CorpusPort::read` at first use, retaining replay candidates for the whole-scope decision and passes the `FileVersion` (or its `CorpusError`) to `scan`; one path under two corpus values is grouped by identity with one `stat` per member, as the tip |
 | 55 | literal include lists probe the sorted listing (52,833 probes replace 9,416,109 inventory visits; rule checks and path selection 1.879 -> 0.976 CPU-s), prefix ranges where cheaper by count (2,917,414 matcher visits avoided on Ryo) | live, in the SDK | `PathGlobsPort::select` over a sorted `&[FilePath]` in the globset adapter (build 139's `PathFilter`, sdk call_cache.rs:13-114, 161-215), `PathGlobs` concrete; corpus sheet 7 has the figures' sources |
 | 52 | teardown skipped; store 291 MB -> 2.48 MB | live | `keep` before `lint` returns; nothing needs a destructor walk |
 | 54 | `PoolBudget::for_workers` | live | `scan.open(&shared, WorkerShare(active), JobRules(..))` inside each job, `active` = `min(workers, shards)` as the tip's `shards.len()`, so a call with fewer files than workers keeps the larger share (store review S3); the scan use case makes the store from its injected `Stores` and `close` drops it inside the job |
@@ -784,7 +970,8 @@ CROSSED: per call
 - **Isolation.** Replacing lint's implementation touches only this crate; a perf change to admission, decoding, the
   cache's ordering or the request-to-file map lands here alone (section 7). Adding a language touches nothing here.
 - **nu-hex inside.** `src/inbound/use_cases/{lint, rows}` (traits, impls, parts), `src/outbound/{memory, load,
-  path_globs, session_report, kept_run, budget}` (ports, their adapters, fakes and contracts under `fixtures`),
+  path_globs, session_report, kept_run, budget}` (ports and their adapters, local test doubles and private
+  implementation cases),
   `src/domain/{admit, route, decode}` (private concepts, no I/O; 5t Files).
 - **Tastemaker.** New entries `crate-lint`, `nu-hex-lint`; the stale `pipeline` spec (tip line 113) re-pointed to
   `crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint`; the stale allocation entry (tip line 88) re-pointed
@@ -826,28 +1013,32 @@ CROSSED: per call
    later call from memory (entry.rs:103, 529-556); row 10 measured +600 M instructions of hashing for 205 reused calls
    out of 46,831. Why: it is a second cache beside the kept store, keyed by its own `CallKey`. What we get by dropping
    it:
-   one cache (`CachePort`), keys computed once per rule text. Risk: the Tastemaker check or the case suites may have
+   one cached call with one key per slot and one digest per catalog, framed at each referring rule. The suites may have
    leaned on it; the check's bar (5 s) is the measure. **Recommend: drop it.** Made (owner: make it now): dropped.
    Measured at the gate: the Tastemaker check on build 139 and on the draft in one quiet window (CPU and wall, one and
    ten workers), no cell worse than build 139 beyond its noise floor (gate-outcome.md); a miss is a perf bead, not a
    memo the builder restores (review C; section 7 row 10).
 4. **What one call leaves for the next (owner D4).** Example: the tip keeps a `Live` session per linter in a
-   thread-local map (entry.rs:4), keyed by `NEXT_SESSION` and released when the linter drops, and runs the whole call on
+   thread-local map (entry.rs:4), keyed by `NEXT_SESSION` and released when the linter drops, and runs the runnable
+   subset on
    the pool's owner thread to reach it; between calls it reuses answered (file version, binding) pairs, built project
    populations, admissions per program and host schema, interned host tables, the selection memo and glob filters, and
    each program's screen requirements. Owner decision D4: "4. you should do what is best for ryo's perf profile and tm
    will figure it out after" / "why no cache" / "cache was one of our crates and concepts" / "wgy wouldw e have a
    switch" / "we've worked hard to avoid ... many paths and just hve a single one". **Outcome (Accepted, owner decision
    D4; parts (1) to (4) are the PM's application, part (2) the code's way):** (1) a cache is always handed in and there
-   is ONE path: lint calls `KeptRunPort::lookup` and `keep` on each successfully opened batch; the edge selects the adapter
-   (`off()` for
-   a one-call process, `cached(memory)` for a linter called again, `cached(file)` for reuse on disk); (2) no reuse
+   is ONE path: lint calls `KeptRunPort::lookup` and `keep` on each successfully opened batch; the edge selects the
+   adapter
+   (`off(kit)` for
+   a one-call process, `cached(memory, kit)` for a linter called again, `cached(file, kit)` for reuse on disk); (2) no
+   reuse
    between calls is dropped: the six retained categories in spec section 7 live in the owner thread's session (M19); the
    findings store
    separately holds request-scoped replay records, nothing of it public; (3) whether
    releasing any of them is better for Ryo's own cells is decided by a measurement after the move (levers.md); (4) no
-   gate line waives a Tastemaker cell. A nested call from inside a scheduler job does not deadlock (a seam test at 1, 2
-   and 10 workers, section 6).
+   gate line waives a Tastemaker cell. A nested call from inside a scheduler job does not deadlock (tested with the
+   lint-local SchedulerPort mock at
+   1, 2 and 10 workers, section 6).
 
 5. **Fates of main's contracts lint no longer calls.** Examples: `OpenUseCase` (main open/interface.rs:7; deleted at
    `35b6eaf0cf` on "nothing calls it"), `RowSinkPort` (main row_sink/interface.rs:10; at the tip implemented and called
@@ -904,7 +1095,8 @@ CROSSED: per call
 CacheError>`: a store
    that cannot be read refuses the request with `Execution` and the store's text; `keep` is infallible: the `cached`
    adapter writes a failed keep to standard error and the answers stand. Made, a reading of the code: build 139 refuses
-   every request when its store cannot be opened (session/entry.rs:51-53, :297) and only prints a failed publish (:58,
+   each runnable request reaching open when its store cannot be opened (session/entry.rs:51-53, :297) and only prints
+   a failed publish (:58,
    :113-115); ledger L79, requests/lint.md R-LINT-1.
 13. **Lifetime of read bytes.** Retain candidates through whole proof; lend versions through their final pending
     closed reader. Made, reading of check_session.rs:841-847 and replay/batch.rs:553-554.
@@ -919,6 +1111,11 @@ CacheError>`: a store
 
 16. **Speed upgrades.** Accepted, owner D7: "because we had many forks of perf gians we want the best of all" and
     "i thought we were aligning on moving the speed upgrades in right off the bat". Apply sections 2–5 at build time.
+
+17. **Self-contained tests and benchmarks.** Accepted, owner D8: "crates should be self contained" and
+    "you can just mock the fixutr". Test and bench targets supply their own cache, spread, budget and instruments
+    mocks. Lint exports no tests, declares no features and tests its own implementations directly.
+    The cold probe reads an empty local store and verifies the scope published by the retaining adapter.
 
 ## 11. Not checked
 
@@ -971,18 +1168,12 @@ CacheError>`: a store
   memo M27 drops; the retained-store keys (`replay::stored::key`, :563-660) are the whole-session store M26 replaces
   with findings only; the rest (root text, the linked language once, host relations and their keys, globs, parameters,
   `LiveAdmission` :696) is lint's.
-- **Main's `guards` (10 rows) and `inapplicable_identity` (6 rows)** were counted by name only; their fates are not set.
-  Main's `service.rs` (400 lines) was not read. their files are restored, so checks/tests-coverage.py proves them: 5
-  tests with 22 case rows, all restated in tests.tsv (tests-coverage.tsv); the core `use_case_test*` files: 27 tests,
-  123 rows, restated here, 4 tests and 27 rows in inbound/validate.
+- Six guard cases exercise lint replay and publication over a local cache mock. Six identity cases cover reuse.
 - **The cost of decoding answers inside the worker job** (execute decision 5) against the tip's delivery, which renders
   after the epoch in parallel chunks of 128 or more (entry.rs:733-755): not measured.
 - **Hosted schemas.** Decision 10 and the mixed-schema test exercise both local and closed bindings.
-- **`on_owner`.** Settled by review B5: the scheduler drops it and the nested-jobs case is a seam test (section 6), not
-  an open note. The test itself is not written or run here. mechanisms.md M19 reverted it: the scheduler keeps
-  `on_owner` and lint reaches its thread-local session on the owner thread, as build 139 does; the three on_owner tests
-  (d2502dca4 `run_from_inside_on_owner_runs_every_job_once_over_{one,two,ten}_workers`) are restated in
-  outbound/scheduler/tests.tsv:14-16 as on_owner rows.
+- **`on_owner`.** Lint reaches its thread-local session through the scheduler (M19). Its nested-job test injects
+  a lint-local SchedulerPort mock that runs callbacks on the calling thread.
 - The rows checker supplies JudgedQuery.headings in query order.
 - **Needs edges/sdk and edges/cli** (both in this revision): the SDK re-exports `RunRequest`, `RunReport`, `Heading`,
   `Row`, `RowLimit` and passes a corpus factory; the command line prints `RunReport` and reads `RowLimit::DEFAULT`.
@@ -1003,7 +1194,8 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   the `AnswerWords` execute hands beside each `RuleAnswer::Rows` (store decision 9; execute decision 20). `RunReport`'s
   columns come from the pre-walk headings check, even for zero rows.
 - tests.tsv gains `compact_slots_preserve_report_order_and_duplicates` (from application/project). The edges compose
-  `RowsUseCaseImpl::new(RowsPorts { lint, headings, memory })` per `query run` (items 1-3). DECIDED 17.9 (the
+  `RowsUseCaseImpl::new(RowsPorts { disk, instruments, headings, lint, memory })` per `query run` (items 1-3). DECIDED
+  17.9 (the
   rows/columns names
   in the report types).
 

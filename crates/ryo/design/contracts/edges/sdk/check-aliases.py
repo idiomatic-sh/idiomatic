@@ -1,4 +1,4 @@
-"""Compare SDK public re-exports and inherent Linter methods with the contract and rustdoc JSON."""
+"""Compare all SDK public paths, re-export targets and inherent methods with the contract and rustdoc JSON."""
 import json
 import re
 import sys
@@ -7,7 +7,7 @@ from pathlib import Path
 
 listing, docs = map(Path, sys.argv[1:])
 public = listing.read_text().split("\n# USE CASES\n", 1)[1].split("\n# NO LONGER PUBLIC", 1)[0]
-aliases = dict(re.findall(r"^pub use (ryo::\w+::\w+) = (\w+::\w+)$", public, re.M))
+aliases = dict(re.findall(r"^pub use (ryo(?:::\w+)+) = (\w+::\w+)$", public, re.M))
 
 
 @cache
@@ -61,27 +61,40 @@ for path, target in aliases.items():
         errors.append(f"{path}: expected {target}, found {'::'.join(resolve(path))}")
 
 doc = document("ryo")
-for resource in {path.rsplit("::", 1)[0] for path in aliases}:
-    module, _ = lookup(resource)
-    for child in children(doc, module):
-        name = public_name(child)
-        if name is None or "use" not in child["inner"]:
-            continue
-        _, target = follow(doc, child)
-        if target[0] != "ryo" and f"{resource}::{name}" not in aliases:
-            errors.append(f"{resource}::{name}: unlisted re-export of {'::'.join(target)}")
+# Walk only public module paths from the root, including re-exports from private resource modules.
+entries = set(aliases)
+entries.update(re.findall(r"^pub (?:fn|struct|trait) (ryo(?:::\w+)+)", public, re.M))
+expected = {"::".join(path.split("::")[:n]) for path in entries for n in range(2, len(path.split("::")) + 1)}
+found = set()
 
-item, _ = lookup("ryo::linter::Linter")
-methods = set()
-for impl_id in item["inner"]["struct"]["impls"]:
-    impl = doc["index"][str(impl_id)]["inner"]["impl"]
-    if impl["trait"] is None:
-        for method_id in impl["items"]:
-            method = doc["index"][str(method_id)]
-            if method["visibility"] == "public" and "function" in method["inner"]:
-                methods.add(method["name"])
-expected = set(re.findall(r"^pub fn ryo::linter::Linter::(\w+)", public, re.M))
-if methods != expected:
-    errors.append(f"Linter methods: expected {sorted(expected)}, found {sorted(methods)}")
+
+def inventory(prefix, module):
+    for child in children(doc, module):
+        path = f"{prefix}::{public_name(child)}"
+        found.add(path)
+        if path not in expected or path in aliases:
+            continue
+        target, _ = follow(doc, child)
+        if target is None:
+            continue
+        if "module" in target["inner"]:
+            inventory(path, target)
+        elif "struct" in target["inner"]:
+            for impl_id in target["inner"]["struct"]["impls"]:
+                impl = doc["index"][str(impl_id)]["inner"]["impl"]
+                if impl["trait"] is None:
+                    for item_id in impl["items"]:
+                        item = doc["index"][str(item_id)]
+                        if item["visibility"] == "public":
+                            found.add(f"{path}::{item['name']}")
+        elif "trait" in target["inner"]:
+            for item_id in target["inner"]["trait"]["items"]:
+                item = doc["index"][str(item_id)]
+                found.add(f"{path}::{item['name']}")
+
+
+inventory("ryo", doc["index"][str(doc["root"])])
+errors.extend(f"missing {path}" for path in sorted(expected - found))
+errors.extend(f"unexpected {path}" for path in sorted(found - expected))
 if errors:
     sys.exit("\n".join(errors))

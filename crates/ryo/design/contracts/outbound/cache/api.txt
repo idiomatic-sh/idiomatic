@@ -1,8 +1,7 @@
 # idiomatic-sh-ryo-cache  library ryo_cache
 #
 # The public interface of outbound/cache, one public item per line, grouped and sorted within each group. Compared with
-# the built crate by `cargo public-api -sss` through listing-diff.py. Machine tags: `[derives: ..]`. No line carries
-# `-- SURFACE private:`.
+# the built crate by cargo public-api with all features. Derives appear on their declarations.
 # The quotes behind each line are in sheet.md, sections 2 to 5, each with @<rev>:<path>:<line>. "K" below is
 # ba657e79b (branch claude/kept-cache-findings-only), crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs.
 # The built crate keeps its nu-hex modules (outbound/cache/{interface, types, errors, factory, adapters/{file, memory,
@@ -25,7 +24,7 @@
 # No public line returns or holds an `Option`: `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
 # and `bytes -> Result<_, RecordTruncated>`. No bare integer, byte slice or text in a public line (`KeyField`,
 # `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three stores and `running_build` sit at
-# `ryo_cache::outbound::cache::factory::*`. Corpus hands `Stamp`; this crate makes the content digest.
+# `ryo_cache::outbound::cache::factory::*`. Lint frames the observed file version on the cached path.
 # Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its
 # calls carry; the tip has 160 public declarations in four files and no trait; K has 1 (sheet section 5g).
 #
@@ -35,22 +34,8 @@
 # public, with the reason after `  -- `.
 
 # USE CASES
-# none: this crate offers no use case; its one port, `CachePort` below, is what lint holds
+# none: this crate offers no use case; lint's cached adapter holds its one storage port
 
-# The crate's measuring points
-pub enum ryo_cache::CachePoint
-pub ryo_cache::CachePoint::Read
-pub ryo_cache::CachePoint::ReadIo
-pub ryo_cache::CachePoint::ReadDecode
-pub ryo_cache::CachePoint::Keep
-pub ryo_cache::CachePoint::KeepEncode
-pub ryo_cache::CachePoint::KeepIo
-impl core::clone::Clone for ryo_cache::CachePoint
-impl core::marker::Copy for ryo_cache::CachePoint
-impl core::fmt::Debug for ryo_cache::CachePoint
-impl core::cmp::PartialEq for ryo_cache::CachePoint
-impl core::cmp::Eq for ryo_cache::CachePoint
-impl core::convert::From<ryo_cache::CachePoint> for ryo_measure::instruments::types::PointName
 
 # PORTS
 pub trait ryo_cache::outbound::cache::interface::CachePort: Send + Sync
@@ -59,17 +44,13 @@ impl<C: ryo_cache::outbound::cache::interface::CachePort + ?Sized> ryo_cache::ou
 pub fn ryo_cache::outbound::cache::interface::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>
 pub fn ryo_cache::Kept::find(&self, &ryo_cache::KeptKey) -> ryo_cache::ScopeLookup<'_>
 pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)
+pub struct ryo_cache::RecentScope<'a> { pub key: &'a ryo_cache::KeptKey, pub scope: &'a ryo_cache::KeptScope }
+pub fn ryo_cache::Kept::recent(&self) -> impl Iterator<Item = ryo_cache::RecentScope<'_>>
+pub fn ryo_cache::Kept::merge(&mut self, &ryo_cache::Kept)
 pub struct ryo_cache::Kept  [derives: Clone, Debug, Default, PartialEq, Eq]
-pub struct ryo_cache::KeptKey(pub [u8; 16])
-impl core::clone::Clone for ryo_cache::KeptKey
-impl core::marker::Copy for ryo_cache::KeptKey
-impl core::fmt::Debug for ryo_cache::KeptKey
-impl core::hash::Hash for ryo_cache::KeptKey
-impl core::cmp::PartialEq for ryo_cache::KeptKey
-impl core::cmp::Eq for ryo_cache::KeptKey
-impl core::cmp::PartialOrd for ryo_cache::KeptKey
-impl core::cmp::Ord for ryo_cache::KeptKey
-pub struct ryo_cache::KeptRecord(pub Box<[u8]>)  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_cache::KeptKey  [derives: Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord]
+pub fn ryo_cache::KeptKey::field(&self) -> ryo_cache::KeyField<'_>
+pub struct ryo_cache::KeptRecord  [derives: Clone, Debug, PartialEq, Eq]
 pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [derives: Clone, Debug, PartialEq, Eq]
 pub enum ryo_cache::ScopeLookup<'k>  [derives: Debug, PartialEq, Eq]
 pub enum ryo_cache::ScopeLookup::Found(&'k ryo_cache::KeptScope)
@@ -90,7 +71,6 @@ pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord
 pub struct ryo_cache::RecordWriter  [derives: Default]
 pub struct ryo_cache::KeyField<'a>
 impl<'a> From<&'a [u8]> for ryo_cache::KeyField<'a>
-impl AsRef<[u8]> for ryo_cache::KeyField<'_>
 pub struct ryo_cache::RecordBytes<'a>
 impl<'a> From<&'a [u8]> for ryo_cache::RecordBytes<'a>
 impl AsRef<[u8]> for ryo_cache::RecordBytes<'_>
@@ -108,7 +88,8 @@ pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirector
 pub enum ryo_cache::CacheError::Unidentified { reason: ryo_cache::CacheFailure }
 impl core::fmt::Display for ryo_cache::CacheError
 impl core::error::Error for ryo_cache::CacheError
-pub struct ryo_cache::CacheFailure(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_cache::CacheFailure  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl From<String> for ryo_cache::CacheFailure
 pub struct ryo_cache::CacheDirectory(pub std::path::PathBuf)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
 # FACTORIES (not a contract)
@@ -116,10 +97,27 @@ pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments:
 pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::interface::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::running_build() -> Result<ryo_cache::BuildIdentity, ryo_cache::CacheError>
-pub struct ryo_cache::BuildIdentity(pub Box<str>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub struct ryo_cache::BuildIdentity  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl From<String> for ryo_cache::BuildIdentity
 pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: Result<ryo_cache::BuildIdentity, ryo_cache::CacheError> }
 
 # NO LONGER PUBLIC
+pub enum ryo_cache::CachePoint  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::Read  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::ReadIo  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::ReadDecode  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::Keep  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::KeepEncode  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::KeepIo  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+impl core::convert::From<ryo_cache::CachePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub fn ryo_cache::KeptKey::from_field(ryo_cache::KeyField<'_>) -> Result<ryo_cache::KeptKey, ryo_cache::RecordTruncated>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers
+impl From<ryo_cache::RecordBytes<'_>> for ryo_cache::KeptRecord  -- omitted trait impl: raw container codec stays inside the file adapter; lint uses framed writers and readers
+pub fn ryo_cache::KeptRecord::bytes(&self) -> ryo_cache::RecordBytes<'_>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers
+impl AsRef<[u8]> for ryo_cache::KeyField<'_>  -- omitted trait impl: KeyWriter consumes the borrowed field inside cache
+impl From<ryo_cache::CacheFailure> for String  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl AsRef<str> for ryo_cache::CacheFailure  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl From<ryo_cache::BuildIdentity> for String  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl AsRef<str> for ryo_cache::BuildIdentity  -- omitted trait impl: text extraction is local to cache display and file encoding
 pub ryo_cache::CachePoint::Keeps  -- not built (flag F4: the point of the removed `keeps`)
 pub enum ryo_cache::CacheKeeping  -- not built (flag F4: with `keeps`)
 pub enum ryo_cache::CacheKeeping::Keeps  -- not built (flag F4: with `keeps`)
@@ -155,7 +153,7 @@ pub struct ryo_executor::check_session::replay::stored::request_answers::{Record
 pub fn ryo_executor::check_session::stored_block::{encode, pack_column, restore} / enum Column, Word, WordId / struct Header  -- frontier column blocks: never kept (application/project decision 3)
 pub struct ryo_executor::check_session::replay::stored::shards::{Shards, Packets, Records, MappedRecord}  -- the adapter's private file form
 # On the perf tip, in the SDK (not public, listed because they hold the concept today):
-pub(super) struct ryo_sdk::...::lint::session::call_cache::CallCache (query, path_digest, table)  -- its key digests: `KeyWriter`; its in-process whole-call memo is not kept between runs and is inbound/lint's to keep or drop (perf row 10)
-# K (ba657e79b), sdk lint/kept.rs: `pub fn files_evaluated(&Path) -> usize` (bench-hooks counter) stays with the SDK's
-# hooks; the private `Writer`, `Reader`, `load`, `publish`, `field` and `Key` are the lines above; `plan`, `remember`,
+pub(super) struct ryo_sdk::...::lint::session::call_cache::CallCache (query, path_digest, table)  -- its key digests: `KeyWriter`; its in-process whole-call memo is not kept between runs (mechanisms.md M19) (perf row 10)
+# K (ba657e79b), sdk lint/kept.rs: `pub fn files_evaluated(&Path) -> usize` (bench-hooks counter) is covered by the SDK's injected
+# evaluation counter; the private `Writer`, `Reader`, `load`, `publish`, `field` and `Key` are the lines above; `plan`, `remember`,
 # `replay`, `dependencies_current`, `tree`, `build_identity` are inbound/lint's (and corpus reads) and the edge's.

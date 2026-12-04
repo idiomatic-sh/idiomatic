@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use ryo_measure::InstrumentsOff;
+use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
 use ryo_table::{
     ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, NO_SPAN, NameText, Offset, Position, RowCount, RowNumber,
 };
@@ -40,8 +40,9 @@ struct MovedTree {
     nodes: Count,
     implied: Vec<Position>,
     texts: Vec<u8>,
-    decoded: HashMap<Position, (usize, usize)>,
-    properties: Vec<((Position, PropertyId), (usize, usize))>,
+    decoded: Vec<(Position, (Offset, Offset))>,
+    visible: Option<usize>,
+    properties: Vec<((Position, PropertyId), (Offset, Offset))>,
     diagnostic_text: Vec<u8>,
     diagnostics: Vec<(Offset, Offset, (usize, usize), DiagnosticMetadata)>,
     acceptance: SyntaxAcceptance,
@@ -58,7 +59,7 @@ impl MovedTree {
     /// kind_codes(table: &NodeTable) -> &[u16] {`
     /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1183.
     fn kind_codes(&self) -> &[KindBits] {
-        &self.kind
+        &self.kind[..usize::from(self.element_count())]
     }
 
     /// Finding 2, L10, L34: a probe built on its first ask from `&self`, its buffers lent by the FileTree's spare;
@@ -91,7 +92,9 @@ impl MovedTree {
     /// The tree's own text of a record, as `text_of`; mirrors `fn text_of<'t>(table: &'t NodeTable, record:
     /// &DecodedProperty) -> NameText<'t> {`
     /// @2a207464c:crates/ryo/crates/language/src/domain/node_table/service.rs:1332.
-    fn text(&self, (from, to): (usize, usize)) -> NameText<'_> {
+    fn text(&self, (from, to): (Offset, Offset)) -> NameText<'_> {
+        let from = usize::try_from(u32::from(from)).unwrap_or(usize::MAX);
+        let to = usize::try_from(u32::from(to)).unwrap_or(usize::MAX);
         let bytes = self.texts.get(from..to).unwrap_or_default();
         NameText::from(std::str::from_utf8(bytes).unwrap_or_default())
     }
@@ -103,8 +106,8 @@ impl TreeText for MovedTree {
     }
     fn decoded_of(&self, at: Position) -> TokenText<'_> {
         self.decoded
-            .get(&at)
-            .map_or(TokenText::AsWritten, |range| TokenText::Decoded(self.text(*range)))
+            .binary_search_by_key(&at, |record| record.0)
+            .map_or(TokenText::AsWritten, |i| TokenText::Decoded(self.text(self.decoded[i].1)))
     }
     /// L9: the diagnostics read over the private buffers, `message` a `NameText` borrowed from the tree; mirrors
     /// `pub(crate) fn listed(found: &Diagnostics) -> impl Iterator<Item = Diagnostic<'_>> {`
@@ -187,20 +190,22 @@ impl TreeRead for MovedTree {
         })
     }
     fn element_count(&self) -> Count {
-        Count::from(self.kind.len())
+        Count::from(self.visible.unwrap_or(self.kind.len()))
     }
     fn field_of(&self, at: Position) -> FieldCode {
         self.field.get(index(at)).copied().unwrap_or_default()
     }
     fn ids_of_field(&self, field: FieldCode) -> &[Position] {
-        self.by_field
+        let ids: &[Position] = self.by_field
             .get(usize::from(u16::from(field)))
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], Vec::as_slice);
+        self.visible.map_or(ids, |limit| &ids[..ids.partition_point(|id| index(*id) < limit)])
     }
     fn ids_of_kind(&self, kind: KindBits) -> &[Position] {
-        self.by_kind
+        let ids: &[Position] = self.by_kind
             .get(usize::from(u16::from(kind)))
-            .map_or(&[], Vec::as_slice)
+            .map_or(&[], Vec::as_slice);
+        self.visible.map_or(ids, |limit| &ids[..ids.partition_point(|id| index(*id) < limit)])
     }
     fn kind_of(&self, at: Position) -> KindBits {
         self.kind.get(index(at)).copied().unwrap_or(KindBits::from(0))
@@ -261,7 +266,7 @@ impl TreeRead for MovedTree {
     }
     fn own_end(&self) -> Position {
         self.embedded.first().map_or(
-            Position::from(u32::try_from(self.kind.len()).unwrap_or(u32::MAX)),
+            Position::from(u32::try_from(usize::from(self.element_count())).unwrap_or(u32::MAX)),
             |(span, _)| span.root,
         )
     }
@@ -347,11 +352,11 @@ fn element_sets(
     if !root && let Some(parent_set) = sets.get_mut(index(parent)) {
         let code = u16::from(kind);
         if let Some(word) = parent_set.child_kinds.0.get_mut(usize::from(code) / 64) {
-            *word |= 1 << (code % 64);
+            *word = (u64::from(*word) | 1 << (code % 64)).into();
         }
         let code = u16::from(field);
         if let Some(word) = parent_set.child_fields.0.get_mut(usize::from(code) / 64) {
-            *word |= 1 << (code % 64);
+            *word = (u64::from(*word) | 1 << (code % 64)).into();
         }
     }
 }
@@ -385,12 +390,6 @@ fn defaults() -> (
 /// `pub const NO_SPAN: Span = Span {` @2a207464c:crates/ryo/crates/relations/src/domain/relations/constants.rs:181.
 const S: ByteSpan = ryo_table::NO_SPAN;
 
-/// L34 proof (consumed); mirrors `pub fn get(&self, k: &u64) -> Option<&[u32]> {`
-/// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3901.
-fn g(i: &ColumnIndex) -> usize {
-    i.get(IndexKey::from(0)).0.len()
-}
-
 /// Finding 11, L14 proof (consumed): one `Locate` per file id kept across a batch, cloned from the injected one;
 /// mirrors `row.locate(&path, None, bytes, coordinates.entry(id).or_default())?;`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session.rs:294.
@@ -402,8 +401,8 @@ fn k<L: Locate + Clone + Send + Sync>(l: &L) -> L {
 /// mirrors `coordinates: &mut HashMap<usize, l::contract::FindingCoordinates>,`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session.rs:286.
 fn place_rows(rows: &[(usize, Offset)], bytes: &HashMap<usize, Vec<u8>>) -> usize {
-    let injected = LocateService::new(InstrumentsOff::new());
-    let mut kept: HashMap<usize, LocateService<InstrumentsOff>> = HashMap::new();
+    let injected = LocateService::new(PointLog::default());
+    let mut kept: HashMap<usize, LocateService<PointLog>> = HashMap::new();
     let mut placed = 0;
     for (file, at) in rows {
         let Some(file_bytes) = bytes.get(file) else { continue };
@@ -422,6 +421,81 @@ fn place_rows(rows: &[(usize, Offset)], bytes: &HashMap<usize, Vec<u8>>) -> usiz
     placed
 }
 
+/// Records generic traversal calls in this probe so ordering can be asserted.
+#[derive(Default)]
+struct CallLog(Vec<&'static str>);
+
+impl TreeWrite for CallLog {
+    fn diagnose(&mut self, _: Offset, _: Offset, _: NameText<'_>) {
+        self.0.push("diagnose");
+    }
+
+    fn enter_node(&mut self, _: KindBits, _: FieldCode, _: Offset) {
+        self.0.push("enter_node");
+    }
+
+    fn enter_implied_node(&mut self, _: KindBits, _: FieldCode) {
+        self.0.push("enter_implied_node");
+    }
+
+    fn leave_node(&mut self, _: Offset) {
+        self.0.push("leave_node");
+    }
+
+    fn node_property(&mut self, _: PropertyId, _: NameText<'_>) {
+        self.0.push("node_property");
+    }
+
+    fn token(&mut self, _: KindBits, _: FieldCode, _: Offset, _: Offset) {
+        self.0.push("token");
+    }
+
+    fn decoded_token(&mut self, _: KindBits, _: FieldCode, _: Offset, _: Offset, _: NameText<'_>) {
+        self.0.push("decoded_token");
+    }
+
+    fn diagnose_with_metadata(&mut self, _: Offset, _: Offset, _: NameText<'_>, _: DiagnosticMetadata) {
+        self.0.push("diagnose_with_metadata");
+    }
+
+    fn embed(&mut self, host: Position, _: ryo_tree::EmbeddedText<'_>) -> ryo_tree::EmbeddedRoot {
+        self.0.push("embed");
+        ryo_tree::EmbeddedRoot(host)
+    }
+
+    fn enter_unlocated_node(&mut self, _: KindBits, _: FieldCode) {
+        self.0.push("enter_unlocated_node");
+    }
+
+    fn node_property_fmt(&mut self, _: PropertyId, _: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        self.0.push("node_property_fmt");
+        Ok(())
+    }
+
+    fn set_syntax_acceptance(&mut self, _: SyntaxAcceptance) {
+        self.0.push("set_syntax_acceptance");
+    }
+}
+
+/// Records entry and exit order across locator clones for the per-file assertions.
+#[derive(Clone, Default)]
+struct PointLog(std::sync::Arc<Mutex<Vec<(PointName, bool)>>>);
+
+impl Instruments for PointLog {
+    type Start = PointName;
+
+    fn enter(&self, name: PointName) -> PointName {
+        self.0.lock().unwrap().push((name, true));
+        name
+    }
+
+    fn leave(&self, name: PointName, _: RowsIn, _: RowsOut) {
+        self.0.lock().unwrap().push((name, false));
+    }
+
+    fn outcome(&self, _: PointName, _: OutcomeName) {}
+}
+
 /// Check the helper at static dispatch and the complete concrete walk, as go walk/contract.rs:80-83.
 fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
     fn traversal<W: ryo_tree::TreeWrite>(writer: &mut W) {
@@ -429,11 +503,11 @@ fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
         writer.token(KindBits::from(1), FieldCode::from(0), Offset::from(0), Offset::from(1));
         writer.leave_node(Offset::from(1));
     }
-    let mut recorder = ryo_tree::RecordingWriter::default();
+    let mut recorder = CallLog::default();
     traversal(&mut recorder);
     assert_eq!(
-        recorder.calls(),
-        ["enter_node", "token", "leave_node"].map(NameText::from)
+        recorder.0,
+        ["enter_node", "token", "leave_node"]
     );
     let mut writer = tree.writer(Count::from(2));
     traversal(&mut writer);
@@ -469,20 +543,25 @@ fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
 
 /// M1.3 and finding 13: a refused placement precedes the line-start fill (coordinates.rs:17-22).
 fn points() {
-    use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
-    use ryo_tree::TreePoint;
-    let kit = RecordingInstruments::new();
+    let kit = PointLog::default();
     let mut locate = LocateService::new(kit.clone());
     let bytes = PlaceBytes::from(&b"x"[..]);
-    locate.next_file();
-    assert!(matches!(locate.place_of(bytes, Offset::from(2)), Place::Missing));
-    assert_eq!(u64::from(kit.enters(TreePoint::LineStarts.into())), 0);
-    let _eof = locate.place_of(bytes, Offset::from(1));
-    ryo_measure::reports_every_point(
-        &kit.events(),
-        &[TreePoint::NextFile.into(), TreePoint::LineStarts.into()],
-    );
+    let reset = PointName::literal(b"tree.locate.next_file");
+    let fill = PointName::literal(b"tree.locate.line_starts");
+    for file in 0..2 {
+        locate.next_file();
+        assert!(matches!(locate.place_of(bytes, Offset::from(2)), Place::Missing));
+        assert_eq!(kit.0.lock().unwrap().len(), 4 * file + 2);
+        for _ in 0..2 {
+            assert!(matches!(locate.place_of(bytes, Offset::from(1)), Place::At { .. }));
+        }
+        assert_eq!(kit.0.lock().unwrap()[4 * file..],
+            [(reset, true), (reset, false), (fill, true), (fill, false)]);
+    }
 }
+
+/// Relations initializes its diagnostic id base in constants.rs:106 at build 139.
+const DIAGNOSTIC_BASE: ChildOrdinal = ChildOrdinal::from_le_bytes(0x8000_0000u32.to_le_bytes());
 
 /// M1.5 and M2.113: static fixture values may be constructed in a const context.
 const fn fixture_points() -> (ryo_measure::PointName, ryo_tree::Line, ryo_tree::LineColumn) {
@@ -494,8 +573,9 @@ const fn fixture_points() -> (ryo_measure::PointName, ryo_tree::Line, ryo_tree::
 }
 
 /// M1.6: the location's halves preserve their raw offset through the public conversions.
-fn half(raw: u32) -> u32 {
-    u32::from(ryo_table::Half::from(raw))
+fn place_half(raw: u32, bytes: PlaceBytes<'_>) -> Place {
+    let at = Offset::from(u32::from(ryo_table::Half::from(raw)));
+    LocateService::new(PointLog::default()).place_of(bytes, at)
 }
 
 /// Finding 6: explicit and logical bytes enter the same private pending range (service.rs:556-566,594).
@@ -518,7 +598,7 @@ fn pending_text(
     })
 }
 
-/// Findings 5 and 17: inspect missing IDs and repeated writes through the concrete writer (service.rs:660-680,999,1076).
+/// Inspect missing IDs and repeated writes through the concrete writer (service.rs:660-680,999,1076).
 fn properties_and_missing(tree: &mut ryo_tree::FileTree) -> std::fmt::Result {
     let mut w = tree.writer(Count::from(1));
     let key = PropertyId::default();
@@ -556,5 +636,79 @@ fn reopen_tree(tree: &mut ryo_tree::FileTree) {
         );
         assert!(read.starting_at(Offset::from(0)).eq([Position::from(0)]));
         assert!(read.ending_at(Offset::from(1)).eq([Position::from(0)]));
+    }
+}
+
+/// Source service.rs:1131,1161,1184,1328,1362 reads the visible prefix and binary-searches sorted text records.
+fn limited_reads(tree: &mut MovedTree) {
+    let ids = [Position::from(0), Position::from(1)];
+    tree.kind = vec![KindBits::default(); 2];
+    tree.by_kind = vec![ids.to_vec()];
+    tree.by_field = vec![ids.to_vec()];
+    tree.texts = b"x".to_vec();
+    tree.decoded = vec![(ids[1], (Offset::from(0), Offset::from(1)))];
+    assert!(matches!(tree.decoded_of(ids[0]), TokenText::AsWritten));
+    assert!(matches!(tree.decoded_of(ids[1]), TokenText::Decoded(t) if <&str>::from(t) == "x"));
+    for (limit, expected) in [(None, 2), (Some(1), 1)] {
+        tree.visible = limit;
+        assert_eq!(tree.element_count(), Count::from(expected));
+        assert_eq!(tree.kind_codes().len(), expected);
+        assert_eq!(tree.ids_of_kind(KindBits::default()), &ids[..expected]);
+        assert_eq!(tree.ids_of_field(FieldCode::default()), &ids[..expected]);
+    }
+    let _ = tree.starting_at(Offset::from(0)).count();
+    tree.invalidate_indexes();
+    assert!(tree.by_start.get().is_none());
+}
+
+/// The prepared clause meets the file in word two, as file_skip.rs:99 tests zipped words.
+fn clause_intersection() {
+    let mut tree: ryo_tree::FileTree = Default::default();
+    let mut writer = tree.writer(Count::from(66));
+    writer.enter_node(KindBits::from(65), FieldCode::default(), Offset::from(0));
+    writer.leave_node(Offset::from(1));
+    let file = writer.finished().kinds_present();
+    for (codes, expected) in [([3, 65], Presence::Present), ([3, 64], Presence::Absent)] {
+        let clause = codes.into_iter().map(KindBits::from).collect::<KindsPresent>();
+        assert_eq!(file.intersects(&clause), expected);
+    }
+}
+
+/// Read the accepted two-element file through FileTree and its public TreeText interface.
+fn reads_written_file() {
+    let mut tree = ryo_tree::FileTree::default();
+    let mut writer = tree.writer(Count::from(66));
+    writer.enter_node(KindBits::from(3), FieldCode::default(), Offset::from(0));
+    writer.decoded_token(KindBits::from(65), FieldCode::from(1), Offset::from(0), Offset::from(1), NameText::from("x"));
+    writer.leave_node(Offset::from(1));
+    writer.set_syntax_acceptance(SyntaxAcceptance::Accepted);
+    let tree = writer.finished();
+    assert_eq!(tree.ordinal_of(Position::from(1)), ChildOrdinal::from(0));
+    mod author {
+        pub use ryo_tree::TreeText;
+    }
+    assert!(matches!(author::TreeText::decoded_of(tree, Position::from(1)), TokenText::Decoded(t)
+        if <&str>::from(t) == "x"));
+    assert_eq!(tree.acceptance_of(), SyntaxAcceptance::Accepted);
+    assert_eq!(tree.element_count(), Count::from(2));
+    assert_eq!(tree.children_of(Position::from(0)), &[Position::from(1)]);
+    assert!(tree.diagnostics().next().is_none());
+    assert!(tree.embedded_segments().next().is_none());
+}
+
+/// Core finish/service.rs:38-58 places a clamped byte offset through the public coordinate conversions.
+fn placed(bytes: PlaceBytes<'_>, starts: &[u32], at: Offset) -> Place {
+    let source: &[u8] = bytes.into();
+    let raw = u32::from(at);
+    if u64::from(raw) > u64::try_from(source.len()).unwrap_or(u64::MAX) {
+        return Place::Missing;
+    }
+    let line = starts.partition_point(|start| *start <= raw).saturating_sub(1);
+    let begin = usize::try_from(starts.get(line).copied().unwrap_or(0)).unwrap_or(0).min(source.len());
+    let end = usize::try_from(raw).unwrap_or(usize::MAX).clamp(begin, source.len());
+    let column = String::from_utf8_lossy(&source[begin..end]).chars().count();
+    Place::At {
+        line: ryo_tree::Line::from(u32::try_from(line).unwrap_or(u32::MAX).saturating_add(1)),
+        column: ryo_tree::LineColumn::from(u32::try_from(column).unwrap_or(u32::MAX).saturating_add(1)),
     }
 }

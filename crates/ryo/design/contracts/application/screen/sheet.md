@@ -11,9 +11,8 @@ Revisions: MAIN = f4ae3bd802, TIP = 2a207464c (build 139), B133 = f0219b3b3. Eve
 ## 1. Owns
 
 Which of a file's programs can produce a row in that file, decided before they run.
-(One thing. "Can produce" has four answers: no, maybe, only from these carried inputs, and "exactly these nodes"
-when the screen can prove the rows itself; the last is decision 2. Running a program, writing its rows, the
-cross-file phase and rule applicability are other crates'.)
+Screen reports an early Skip, Run, absent carried inputs, a tentative empty result or candidate exact nodes.
+Execute checks the actual layout before preparing exact rows and late partials before committing either candidate.
 
 ## 2. On main (f4ae3bd802)
 
@@ -116,7 +115,7 @@ counts.rs 2, paths.rs 2, reader_run.rs 2, groups.rs 1, reader_run/pairs.rs 1). P
 2. *The witness screen* (`pair_summary`, `pair_checks`, `CS/pairs`): an abstract run of every program's plan steps
    over witness domains (`Domain`, 28 variants) and needs (`Need`, 12 variants), compiled once into one program per
    set of programs, then evaluated per file over the tree and the facts it asks for; for some outputs it proves the
-   exact nodes (a "certificate") and the rule is answered without evaluation:
+   exact nodes for execute to publish when layout and late coverage permit:
 
    ```rust
    /// The witness domains (28 variants) the compiler tracks per plan step; kept private in the screen.
@@ -133,7 +132,7 @@ counts.rs 2, paths.rs 2, reader_run.rs 2, groups.rs 1, reader_run/pairs.rs 1). P
        pub fn step<'a>(  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1335
    /// Compiles every rule's plan into one witness program; runs inside `prepare_screens`.
    pub fn prepare_plans(  @2a207464c:crates/ryo/crates/executor/src/pair_summary.rs:1701
-   /// The proof that a rule's rows are exactly certain nodes; behind `Verdict::Answered`.
+   /// The proof that a rule's rows are exactly certain nodes; behind `Verdict::ExactCandidate`.
    pub struct Certificate {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/exact.rs:38
    /// The location columns a certified answer is written under; public again as `LocationColumn`.
    pub enum LocationColumn {  @2a207464c:crates/ryo/crates/executor/src/pair_summary/exact.rs:46
@@ -202,7 +201,7 @@ for SYNTAX and `TreeReading::Edges` for CHILD. Both constants hold typed catalog
                 let asked = screen.asked_first();  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1211
                         /// The driver reads the certified nodes of a binding after the checks pass.
                         if let Some(locations) = screen.exact_locations(positions[binding]) {  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1302
-                                /// The driver writes a certified answer's rows; execute keeps this as the publish of `Answered`.
+                                /// The driver writes a certified answer's rows; execute keeps this as the publish of `ExactCandidate`.
                                 |(emit, ((rule, _, subject, keys), (columns, mask)))| finish::session::publish_locations(  @2a207464c:crates/ryo/crates/executor/src/check_session.rs:1305
 ```
 
@@ -210,7 +209,7 @@ Outside the screening files, three more files name it: `X/finish/session.rs` and
 columns, to write a certified answer) and `X/lib.rs`:
 
 ```rust
-/// Writes a certified answer's rows from its location columns; execute's, behind `Verdict::Answered`.
+/// Writes a certified answer's rows from its location columns; execute's, behind `Verdict::ExactCandidate`.
 pub fn publish_locations(  @2a207464c:crates/ryo/crates/executor/src/finish/session.rs:546
 ```
 
@@ -252,7 +251,7 @@ over all its pairs.
     fn incomplete_alternatives_cannot_prove_absence() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:556
     /// Test: programs share a clause and reset its answer for a new file version; carried.
     fn programs_share_a_clause_and_reset_its_answer_for_a_new_version() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:580
-    /// Test: the projection keeps codes outside the dense prefix; carried over `TreeWrite`.
+    /// Test: the projection keeps codes outside the dense prefix; carried over a local tree mock.
     fn projection_keeps_codes_outside_the_dense_prefix() {  @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:597
     /// Test: a partial read leaves no word or row in the next file; carried (promise 4).
     fn a_partial_read_leaves_no_word_or_row_in_the_next_file() {  @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:1336
@@ -301,7 +300,17 @@ through the lint images.
 
 ## 5. The drafted public interface (explains every line of api.txt)
 
-The 124 public listing lines include 79 declarations, 35 variants and 10 implementations. Build 139 exposes 271 items.
+The 143 public listing lines include 84 declarations, 49 variants and 10 implementations. Build 139 exposes 271 items.
+
+**Public items without an explicit consumer name in the other listings, probes or composition paths.**
+
+- Execute receives `LocatedNodes` with a `NodeSet` and `LocationColumn` slice. It checks `occupancy` through
+  `Occupancy` (including `Occupied`) before row layout and iterates the nodes (finish/session.rs:548-562).
+- The file adapter supplies `ProjectionCoverage`, `Projected`, `NoRows` and `NoneMatched` through the ScreenFile
+  results. The language adapter supplies `Unnumbered` in Offered (check_session/pairs.rs:80-88,175,230,246).
+- `Clauses` and `WitnessRun` bound the SDK's two injected screen services. Its price callback accepts all witness
+  families including `Logic`, `Fact`, `Exclusion`, `Schedule`, `Sets` and `Filename` (pair_summary/cost.rs:7-39).
+- Independent preparation implementations return `Screens::empty()`.
 
 **The calls.**
 
@@ -315,7 +324,7 @@ pub trait PrepareScreensUseCase: Send + Sync {
 pub trait ScreenUseCase: Send + Sync {
     /// Before execute's fill: writes `Skip` or `Run` per rule from the tree, words and completeness only.
     fn contents<F: ScreenFile>(&self, screens: &Screens, bindings: &[BindingNumber], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
-    /// After the fill: keeps every `Skip` and writes `Skip`, `Run`, `Absent` or `Answered`.
+    /// After the fill: keeps every `Skip` and writes `Skip`, `Run`, `Absent`, `DeferredEmpty` or `ExactCandidate`.
     fn checks<F: ScreenFile>(&self, screens: &Screens, bindings: &[BindingNumber], file: &F, scratch: &mut ScreenScratch, verdicts: &mut [Verdict]);
 }
 ```
@@ -337,11 +346,12 @@ pub trait ScreenUseCase: Send + Sync {
   - Test each distinct complete kinds/fields clause once per file, then each surviving word clause once per file stamp.
     Suppress contents exclusion on failed host reads and cuts. Early Skip requires a proved exclusion, no fact or
     named reads and known permission.
-    Retain other candidates in scratch with Run until fill completes. Commit only when relevant unknowns are empty.
+    Retain other candidates in scratch with Run until fill completes. Execute commits only when relevant unknowns are
+    empty.
     Host read failure retains host rows and the refusal. Unknown permission prevents an early commit.
   - `checks`, after the fill: build 139's `screen.exclude` then the exact roots (`:1286-1305`), through the injected
     `WitnessRun`. A rule already `Skip` stays `Skip` and is not screened again; it writes `Skip`, `Absent`,
-    `Answered` or `Run`. `read_in_part` also holds the fill's partial reads (`:1235-1273`).
+    `ExactCandidate` or `Run`. `read_in_part` also holds the fill's partial reads (`:1235-1273`).
 
 **What must be handed in: the file, per file.**
 
@@ -375,7 +385,7 @@ pub trait ScreenFile {
     fn any_word(&self, relation: Relation, column: ColumnNumber, test: impl FnMut(ScreenWord<'_>) -> WordMatch) -> WordScan;
     /// A word's text in the worker's dictionary, for the regex, glob and captured-suffix tests (build 139:
     /// `&symbols[id as usize]` over `run.texts`, `pair_checks.rs:99-123`).
-    fn text(&self, word: TextId) -> TextBytes<'_>;
+    fn test_text(&self, word: TextId, test: impl for<'w> FnOnce(TextBytes<'w>) -> WordMatch) -> WordMatch;
     /// The current file's field-code vocabulary resolves field presence for this tree.
     fn field_words(&self) -> &[CellWord];
     /// Ordinary dictionary identity for literal membership and indexed positions.
@@ -401,11 +411,12 @@ screen takes a store or a dictionary except `prepare_screens`. `facts` fills a r
 and a project layout's rows itself, so the screen does not know `host_columns`, `Layout` or `supplied_permission`. Node
 cells arrive as this file's `Position` and Symbol cells as `TextId`s of the worker's dictionary (`any_word` hands an
 unnumbered cell as `ScreenWord::Text`, tested directly and never kept, as build 139's `run.ids.get(subject)` miss at
-`CS/pairs.rs:249-251`); `text` gives a word's text for the tests that need it; a foreign node, a
+`CS/pairs.rs:249-251`); `test_text` scopes a spelling borrow for the tests that need it; a foreign node, a
 relation not requested or one answered in part is `Facts::Unknown`, and the screen never excludes on it.
 `read_in_part` lists every relation read in part in this file, whatever the cause (the provider, a failed read,
 unknown permission, the parse's recovery); a rule reading one is never `Skip` (`CS/pairs.rs:323`), a file with any is
-never `Answered` (`X/check_session.rs:1301`). `rows_known`, `read_in_part` and `any_word` never fill. `words()` holds
+never `ExactCandidate` (`X/check_session.rs:1301`). `rows_known`, `read_in_part` and `any_word` never fill. `words()`
+holds
 one word per tree position, indexed by `Position` (`SyntaxText::at`, `pair_checks.rs:147`, `:583`): literal positions
 and certificates need the position; the distinct scan stays in `ScreenScratch`. Calls are per file, per relation or per
 column; no reader is built per cell and no borrow of the store outlives a call. The one per-cell step behind the
@@ -437,9 +448,13 @@ pub trait WitnessRun: Send + Sync {
 ```
 
 `ScreenUseCaseImpl` sends `contents` to `C::contents` and `checks` to `W::checks`. `PriceService`, `ClausesService`
-and `WitnessRunService` are the crate's own implementations, each taking the kit. An implementation outside the crate
-gets only the opaque `WitnessProgram`, `Screens` and `ScreenScratch`, which it cannot read: the seams are for a variant
-written in this crate and measured against its own.
+and `WitnessRunService` are the crate's own implementations, each taking the kit.
+Private service tests exercise PriceService, ClausesService and WitnessRunService directly.
+External Price supplies family costs to WitnessProgram::arrange_by. The recursive schedule visits exact outputs first,
+then positive roots, compacts reachable tests and groups them. External Clauses and WitnessRun can call
+Screens::contents
+or Screens::checks on matching binding and verdict slices. Both write proofs in the supplied scratch. A strategy can
+leave a binding Run without making a proof.
 
 **What comes out.**
 
@@ -452,19 +467,22 @@ pub enum Verdict {
     Run,
     /// Rows only through inputs carried from other files.
     Absent,
-    /// The screen proved the rows; execute writes the located nodes.
-    Answered,
+    /// Proposed nodes; execute checks layout before preparing rows and late coverage before publishing.
+    ExactCandidate,
+    /// Proposed empty result pending execute’s late coverage check.
+    DeferredEmpty,
 }
 ```
 
-- A committed Skip answers empty. Retain other candidates in scratch with Run until fill completes. Commit only when
+- A committed Skip answers empty. Retain other candidates in scratch with Run until fill completes. Execute commits only
+  when
   relevant unknowns are empty.
 - `Run`: evaluate it.
 - `Absent`: a cross-file rule; `ScreenScratch::absent(rule) -> &[Presence]` says, per carried input, whether this file
-  has none (build 139: `b.absent`, written at `CS/pairs.rs:336-346`, read by `CS/frontier.rs:93`). Every input absent
-  is `Skip`. Build 139's `Verdict { Skip, Run, Answered(Located) }` sketch (the plan's first draft)
-  lacked this case.
-- Publish Answered only for projected words, no partials, no cut, no layout and no late unknowns; otherwise evaluate.
+  has none (build 139: `b.absent`, written at `CS/pairs.rs:336-346`, read by `CS/frontier.rs:93`). When every input is
+  absent, return DeferredEmpty pending late coverage.
+- Screen offers exact nodes for projected words on an eligible whole, uncut binding. Execute checks layout before
+  preparing rows and late coverage before publishing.
   Use located(&screens, binding) for each emit.
 - `LocationColumn { File, Span, Node }` is build 139's type. `NodeSet<'a>` is an opaque borrowed set of positions with
   `iter` (each `Position` once) and `occupancy -> Occupancy { Empty, Occupied }`, replacing build 139's `&[u64]` bit
@@ -502,7 +520,12 @@ main, the three `presence` items go to `domain/operators` (decision 1), not to t
 |---|---|---|
 | main `f4ae3bd802` | 0 (3 precursors in `execution_domain`, unread) | precursors to operators |
 | build 139 `2a207464c` | 271 (19 files, 6,882 lines without tests) | all private |
-| draft | **79** (+35 variants, +10 impls) | |
+| draft | **84** (+49 variants, +10 impls) | |
+
+The §1.4 control targets are at most 1,455,145,815 Ir and 350,349 File::pass calls remaining on fastapi.
+Price the tree bitmap and screen filter together. The 24,230 survivors out of 517,902 follow the pair checks.
+Hold findings and replay receipts equal. The §4.4 shared preparation makes 412 requirement_bindings at every
+worker count on fastapi. Keep the §2.6 per-rule step split and measure remaining SharedSteps::append calls.
 
 ### 5u. Domain pattern
 
@@ -545,20 +568,33 @@ rows V3, V17, V33, V52, V58, V79 of tm-entries.md section 5.15.
 
 **Files.**
 
+- `src/inbound.rs` (mod lines)
+- `src/domain.rs` (mod lines)
+- `src/domain/screening/screen_scratch.rs` (mod lines)
+- `src/domain/screening/screen_scratch/value.rs` holds the value and its operations.
+- `src/domain/screening/screens.rs` (mod lines)
+- `src/domain/screening/screens/value.rs` holds the value and its operations.
+- `src/domain/screening/pattern.rs` (mod lines)
+- `src/domain/screening/pattern/value.rs` holds the value and its operations.
+- `src/domain/screening/screen_requirements.rs` (mod lines)
+- `src/domain/screening/screen_requirements/value.rs` holds the value and its operations.
+- `src/domain/clauses/file_skip.rs` (mod lines)
+- `src/domain/clauses/file_skip/value.rs` holds the value and its operations.
 - `src/lib.rs`: `pub mod inbound; pub mod domain;` and the flat re-exports of the types (no use case).
 - `src/inbound/use_cases.rs`: `pub mod prepare_screens; pub mod screen;`.
-- `src/inbound/use_cases/prepare_screens.rs`, `prepare_screens/interface.rs` (`PrepareScreensUseCase`),
+- `src/inbound/use_cases/prepare_screens.rs` (mod lines), `prepare_screens/interface.rs` (`PrepareScreensUseCase`),
   `prepare_screens/use_case.rs` (`PrepareScreensUseCaseImpl`), `prepare_screens/types.rs` (`ScreenTarget`,
   `ScreenLanguage`, `RelationOffer`, `Offered`, `Numbering`, `Availability`), `prepare_screens/use_case_test.rs`.
-- `src/inbound/use_cases/screen.rs`, `screen/interface.rs` (`ScreenUseCase`), `screen/use_case.rs`
+- `src/inbound/use_cases/screen.rs` (mod lines), `screen/interface.rs` (`ScreenUseCase`), `screen/use_case.rs`
   (`ScreenUseCaseImpl`), `screen/types.rs` (`ScreenFile`, the value trait execute implements; `Verdict`,
   `Completeness`, `ProjectionCoverage`, `Facts`, `PositionWords`, `RowsKnown`, `WordScan`, `WordMatch`, `ScreenWord`),
-  `screen/use_case_test.rs`, `screen/fixtures/fake.rs` (a small `ScreenFile` for the tests).
+  `screen/use_case_test.rs`, `screen/use_case_test/fixtures.rs` (a small `ScreenFile` for the tests).
 - `src/domain/screening.rs` (mod lines), `screening/interface.rs` (`Screening`) (nu-hex 0.4.0, concept 0.2.0,
   PATTERN.md), `screening/service.rs` (+ `service_test.rs`): `ScreeningService` and `impl Screening for
   ScreeningService`, the pair decisions both use cases call; the compiler, evaluator and clauses it composes are
   fourteen crate-private concepts beside it (section 5x); `screening/types.rs` (`LocationColumn`, `LocatedNodes`,
-  `Occupancy`); values `screening/node_set.rs` + `node_set/value.rs` + `node_set/value_test.rs` (`NodeSet`), the same
+  `Occupancy`); values `src/domain/screening/node_set.rs` (mod lines) + `node_set/value.rs` + `node_set/value_test.rs`
+  (`NodeSet`), the same
   for `pattern` (`Pattern`, `Matcher`: a comparison prepared by the owner), `screen_requirements`
   (`ScreenRequirements`), `screen_scratch` (`ScreenScratch`) and
   `screens` (`Screens`).
@@ -650,7 +686,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
 `L<n> drop`).
 
 - Which relations the engine reads from the tree itself is the catalog's answer (`Catalog::tree_reading`,
-  domain/relations 5L), never a match on the relation's name: moves.tsv rows 37, 47 and 79 (the callers in pair_skip.rs
+  domain/relations 5L), never a match on the relation's name: moves.tsv rows 35, 45 and 77 (the callers in pair_skip.rs
   and pair_summary.rs ask `nodes`/`edges`) carry the rewrite, each row's note giving the lines as the builder writes
   them.
 
@@ -677,26 +713,39 @@ Each holds now (the contract review, the adversarial review):
   PATTERN.md section 8 layer 4).
 - **Work order:** the gate is two commands, `landing-gate.sh` step 4 and `price-root-split.py` with `PRICE_BY_CRATE=1`;
   the test-list command reads tests.tsv by its absolute path and keeps only rows whose destination is in the crate; the
-  listing row compares full rustdoc signatures; the test run uses `--features fixtures`; `tests/parity.rs` uses the
+  listing row compares full rustdoc signatures; tests run without feature flags; `tests/parity.rs` uses the
   fixture `ScreenFile`.
+
+The owner prepares only successful bound.reads(binding) entries, using bound.cut(binding) and the matching
+bound.crossings(binding) entries. It classifies all lexical candidates in one IdentifierTest::classify call with
+equal-length input and output. Each distinct clause intersects prepared kinds with file.tree().kinds_present() and
+ORs the field intersection once per file. Clause Fields/Words add to binding demand, including independent Render.
+The worker checks partials before consulting or filling a relation. Project witnesses map unavailable to Unknown and
+known empty to zero rows. The worker scopes each dictionary lookup or interning operation around the one dictionary.
+Stable table handles allow an earlier reader to survive a different relation’s first fill.
+
+Execute reads both last-file deltas once. Recovered files and deferred exclusions contribute zero distinct_pairs.
+Count other Whole bindings before the all-roots check. Count only new indexed positions on demand, zero for no demand.
+Each pass calls Instruments::outcome using the types.rs OutcomeName constants run, absent, skip, exact_candidate and
+deferred_empty. Only execute counts committed skipped and certified results.
 
 ## 6. Proof it brings
 
 | Proof | Source | Fate |
 |---|---|---|
-| the 4 content-screen tests (`a_missing_shape_leaves_word_projection_unasked`, `incomplete_alternatives_cannot_prove_absence`, `programs_share_a_clause_and_reset_its_answer_for_a_new_version`, `projection_keeps_codes_outside_the_dense_prefix`) | `X/pair_skip.rs:533-597` | **carried** as unit tests inside the crate; the last builds a `NodeTable` and is restated over `TreeWrite` |
+| the 4 content-screen tests (`a_missing_shape_leaves_word_projection_unasked`, `incomplete_alternatives_cannot_prove_absence`, `programs_share_a_clause_and_reset_its_answer_for_a_new_version`, `projection_keeps_codes_outside_the_dense_prefix`) | `X/pair_skip.rs:533-597` | **carried** as unit tests inside the crate; the last supplies the five field codes through a local TreeRead mock |
 | `a_partial_read_leaves_no_word_or_row_in_the_next_file` | `X/pair_checks.rs:1336` | **restated** over ScreenFile and scratch across files |
 | `reserved_reason_has_a_spelling_but_does_not_equal_a_literal_with_that_spelling` | `X/pair_checks.rs:1361` | **restated** over `Intern::reserve` |
 | `absent_symbol_matches_the_empty_literal_and_keeps_its_identity` | `X/pair_checks.rs:1348` | the symbols sheet restates its dictionary half; the witness half is **restated** here |
 | main's `syntax_applicability_skips_only_gated_rules_and_names_the_reason` | `core/.../service_test/gating/test.rs:260` | not this crate's: applicability stays in execute (decision 5) |
 | the screen never changes a finding: for every case of the linter suites, findings with the screen equal findings with every verdict forced to `Run` | none on build 139 (only the whole-run parity; `VEC_PAIR_FULL` only stops omitting test families) | **new**, `the_screen_never_changes_a_finding` (`tests/parity.rs`) |
-| a `Verdict::Answered` case table: the certified rows equal the evaluated rows | none (the certificate has no test on build 139) | **new**, `answered_rows_equal_evaluated_rows` |
-| `a_screened_relation_is_read_in_place`: over a fixture `ScreenFile` whose relation has N cells, the screen makes no allocation that grows with N (`dhat` heap counts, L2) and `facts` is called at most once per relation per file | none | **new**, `tests/allocations.rs` |
-| the `ScreenFile` guards: `Facts::Unknown` never yields `Skip`; a rule reading a relation in `read_in_part` is never `Skip` and a file with any is never `Answered`; `rows_known`, `read_in_part` and `any_word` never fill | none (build 139's partial-read guards are untested) | **new**, `unknown_facts_never_skip`, `a_partial_read_never_skips_nor_answers`, `probes_never_fill` |
-| the screen's words: a clause word that is no plan literal (a last segment, a kind name) and the same word in a file get one `TextId` | none | **new**, `a_clause_word_and_a_file_word_share_one_id` |
+| a `Verdict::ExactCandidate` case table: the certified rows equal the evaluated rows | none (the certificate has no test on build 139) | **new**, `answered_rows_equal_evaluated_rows` |
+| `a_screened_relation_is_read_in_place`: over a local ScreenFile lending preallocated test cells through a local TableRead at N and 4N, the screen makes no allocation that grows with N (`dhat` heap counts, L2) and `facts` is called at most once per relation per file | none | **new**, `tests/allocations.rs` |
+| the `ScreenFile` guards: `Facts::Unknown` never yields `Skip`; a rule reading a relation in `read_in_part` is never `Skip` and a file with any is never `ExactCandidate`; `rows_known`, `read_in_part` and `any_word` never fill | none (build 139's partial-read guards are untested) | **new**, `unknown_facts_never_skip`, `a_partial_read_never_skips_nor_answers`, `contents_uses_only_prefill_reads` |
+| the prepared clause accepts the matching file word and excludes a complete nonmatch using IDs supplied by local mocks | none | **new**, `prepared_clause_matches_the_file_word` |
 | Two workers borrow the same Screens and answer alike | none | new: `shared_screens_answer_alike` |
 | the two passes: `contents` reads no fact and its `Skip`s stand after `checks`; the pair answers equal build 139's `FileSummary::excludes` then `Checks::exclude` | none | **new**, `the_contents_pass_reads_no_fact_and_its_skips_stand` |
-| crossings: over a fixture `ScreenFile` lending a counting reader (table's `fixtures` crossings), `owned_cell` is 0 and `fact_cell + fact_at` equals the cells the screen reads | none | **new**, `tests/crossings.rs` |
+| crossings: over a fixture `ScreenFile` lending a counting reader (local TableRead and ColumnRead mocks), `owned_cell` is 0 and `fact_cell + fact_at` equals the cells the screen reads | none | **new**, `tests/crossings.rs` |
 | the witness compiler (`pair_summary.rs` and its sub-modules, 4,168 lines: `prepare_plans`, `Builder::step`, `exact::prepare`) | none on either side | **new**, `witness_compiler_case_table` |
 | a reused scratch keeps none of the last file's per-file state, and a second file reuses the pattern answers per `TextId` | none | **new**, `a_scratch_keeps_no_file_state_of_the_last_file`, `a_second_file_reuses_the_pattern_answers` |
 | Grouped pattern reuse and per-program target reuse | regexes.rs and Program.requirements | new: `a_grouped_pattern_binds_once`, `requirements_computed_once_per_rule_and_language` |
@@ -707,7 +756,7 @@ Every row of `perf-gains.tsv` whose crate column names `application/screen` (10 
 
 | Row | What | Measured (from the tsv) | State | What in the draft keeps it |
 |---|---|---|---|---|
-| 11 | empty-answer verifier removed from screening | pairs equal to the old binaries; CPU not reported | live | `Verdict` is final: no verify call on `ScreenUseCase`; execute answers a `Skip` empty without evaluating it, unless a partial read found after the screen reaches the rule (`X/check_session.rs:1524`) |
+| 11 | empty-answer verifier removed from screening | pairs equal to the old binaries; CPU not reported | live | Only the early Skip is final. Execute commits candidates after checking late coverage. |
 | 19 | pair screen across session | evaluated pairs 557,238 to 199,111 | live | The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the dictionary. |
 | 21 | grouped globs and word decisions | 57.226 to 36.237 CPU-s | live | Bind each distinct ordered glob list once with Compare::bind_globs. After the literal gate, call holds once. Use 4096 tagged slots per worker; match scope, predicate and TextId. Recompute on collision; bypass unsupported scopes. |
 | 26 | exact keyed probes; frozen emptiness bit; entry tests cached | probes +4.00% dagster | lost | nothing to keep; the screen decides from what the producer reports at run time: `rows_known` and `facts` |
@@ -727,7 +776,8 @@ inside preparation), row 49 (the requirement cache, found or made at preparation
 languages arrive as `ScreenLanguage` data), row 26 (its probes and frozen bit would be private changes), and
 `dca7507469` (clauses shared across programs), `d6de8581df` (one merged screen per admitted set: what `prepare_screens`
 builds), `3be7fb5185` (one distinct-word scan for both passes, private here) and `aeef47577d`/`cabb17e1ad` (the
-certificate path, behind `Verdict::Answered`). Across crates: row 12 (`4b6cf1c93b`: execute's per-file cache behind
+certificate path, behind `Verdict::ExactCandidate`). Across crates: row 12 (`4b6cf1c93b`: execute's per-file cache
+behind
 `ScreenFile::facts`, operators' `PlanInputs::facts`, the language's fill), row 13 (programs, symbols, operators, screen,
 store, scheduler), row 21 (operators' bound predicate, symbols, screen), row 35 (plan's step shapes, operators' step
 summary, screen), and `9b9ccf7e3b` (the project-layout and permission witnesses: the screen side is here, the rows come
@@ -744,11 +794,11 @@ from execute's port).
   `certified`, `literal_positions`, `requirement_programs`) is printed as one `CHECK_SESSION` line (`CS/replay.rs:278`)
   and read by scripts in the evidence repository (`build/redo-lowering/scripts/pay-screen.sh`, `pair-stages.sh`,
   `pay-probes.sh` and others found by `grep -l CHECK_SESSION`). Execute counts verdicts by kind and reads
-  `literal_positions` and `requirement_programs` from this crate, so the printed names stay.
+  `distinct_pairs`, `literal_positions` and `requirement_programs` from this crate, so the printed names stay.
 - **Diagnostics.** Build 139's `pair-diagnostics` feature (`crates/ryo/crates/executor/Cargo.toml:50`) and the switches
   `VEC_PAIR_METER`, `VEC_PAIR_TRACE`, `VEC_PAIR_OMIT`, `VEC_PAIR_FULL`, `VEC_PAY_PREP` (`pair_summary.rs:1711`, `:1772`,
   `:1877`; `cost.rs:244`) stay behind with build 139. The phase clock becomes the `screen.prepare.*` points;
-  `Meter`/`Sample` and `const PROFILE` are dropped (moves.tsv rows 3, 33, 41, 45, 58, 67); the PAY counts are measured
+  `Meter`/`Sample` and `const PROFILE` are dropped (moves.tsv rows 3, 31, 39, 43, 56, 65); the PAY counts are measured
   out of process by crate.
 - **Parity and pair counts** in the landing gate (step 4, `build/ports/landing/landing-gate.sh:18-19`, timing pairs)
   and the parity counts measure the screen's effect but name no type.
@@ -771,7 +821,8 @@ CROSSED: per file
 - Layout words: none in a signature. Build 139's `&[u64]` masks (`exact_locations`, `selected`), `Rc<Vec<u64>>`
   (`Bits`), `FactColumn` columns and the `NodeTable` type are absent; nodes cross as `NodeSet` and `Position`.
 - Crossing: `prepare_screens` per call per language; `contents` and `checks` once each per file (all rules of the
-  file in one call); fact requests cross per relation and file. The tree is read through `TreeRead`: set calls (`ids_of_kind`,
+  file in one call); fact requests cross per relation and file. The tree is read through `TreeRead`: set calls
+  (`ids_of_kind`,
   `ids_of_field`) dominate, but the witness walks call `parent_of` / `children_of` per node, as every tree kernel does;
   the type is fixed at compile time (`F: ScreenFile`), so no call is virtual. Fact cells are read in place through the
   reader `facts` lends (one call per relation per file, a cursor per column), or scanned in place by `any_word`.
@@ -796,13 +847,9 @@ CROSSED: per file
    inputs through `PreparedProgram::call(node)` and
    `PreparedProgram::inputs(node)`. A new operator is screened by declaring its meaning in its own folder.
    Accepted (owner: accept all picks for now).
-2. **Whether the screen may answer a rule.** Example: `exact_locations` (`CS/pairs.rs:371`) feeds
-   `publish_locations` (`X/check_session.rs:1305`), so a rule is answered from the tree without evaluation; one run
-   certifies 387 of 7,379 pairs (`ryo-poc-evidence:build/ports/stage2/discovery-inputs/rows-trace.md:90`). Why: with it,
-   "Owns" reads "can produce a row, and which"; without it the screen is a pure filter. Outcome: `Verdict::Answered`
-   stays; the screen gives the nodes and execute writes the rows; publication requires projected words, no partials,
-   no cut, no layout and no late unknowns. The case table (answered rows equal the evaluated
-   rows) is one of this crate's contract tests, written in the same landing. Made (owner: make it now).
+2. **Certificate publication.** Screen reports exact nodes when Whole, projected and uncut with no known partials.
+   Execute tests the actual binding layout before preparing rows, then commits exact or deferred empty results only
+   with complete late coverage. Otherwise it evaluates the binding (check_session.rs:1301,1534). Made, reading of code.
 3. The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the
    dictionary. mechanism, owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat"
    (upgrades §4).
@@ -846,8 +893,11 @@ CROSSED: per file
     the concept `compile` (`Compile`, `CompileService`). Made, classed structure.
 15. Whole includes the empty no-reader lend. Recovered syntax suppresses witnesses; resolve deferred candidates after
     fill. Made, reading of the code.
+16. Test and probe collaborators are local. All tests are private and exercise screen alone. Accepted, owner D8:
+    "crates should be self contained" / "you can just mock the fixutr".
 
-The current file lends field_words by tree code; find resolves ordinary IDs and text resolves every spelling.
+The current file lends field_words by tree code; find resolves ordinary IDs and test_text tests spelling under a scoped
+borrow.
 Checks combines an origin absence only on DomainDemand::Needed. Execute bypasses contents on failed host reads
 and retains its refusal and available host rows. No reader yields Whole; recovered syntax suppresses witnesses.
 Run the per-file filter and owner-preparation gates in upgrades §§1.4 and 4.4. Keep the 7.3% Tastemaker join gain.
@@ -906,7 +956,6 @@ Run the per-file filter and owner-preparation gates in upgrades §§1.4 and 4.4.
 - The call owner prepares one immutable Screens per compatible load and target before spread, then freezes the
   dictionary.
 - PrepareScreensEnv supplies Price, Compare, Catalog, Description and Instruments through new in that order.
-- Execute runs the public screen_file_contract through the fixtures feature.
 
 ## Profiling
 
@@ -943,7 +992,7 @@ Swappable parts injected through `new`: prepare phase "arrange": `Price::arrange
 pass after it is optimize's, inside `screen.prepare_screens`, decision 13); contents
 pass, `FileSummary::excludes` (`Clauses`); checks pass, `Checks::exclude` (`WitnessRun`).
 
-Landing-gate lines (per-step points):
+Landing-gate lines (per-file points):
 
 - `screen.screen.contents`, `screen.contents.populate` (per file): +0.2% instructions or less against build 139 on
   fastapi and dagster, with InstrumentsOff.

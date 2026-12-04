@@ -7,7 +7,7 @@ Decision, Outcome, State, Why) says the same decisions, row N for sheet decision
 - fails (prints) when a sheet's section 10 is not numbered 1..n, or the spec's rows do not match it entry for entry;
 - reads each decision's state from its spec row's State cell (Accepted, Made, Settled, Measured or Precondition; Open for
   one still open; any other word fails);
-- writes DECISIONS.md from the specs (its header kept), one section per crate, so each entry reads <crate>.<N> and
+- writes DECISIONS.md from the specs (its editorial header from index_pages.py), one section per crate, so each entry reads <crate>.<N> and
   starts with its state in brackets, after a generated "## State" section that counts the states and lists every open
   decision by number (PICKS 29 Nov, bead ryo-fmx3.1.13.23.4.118);
 - writes the Decisions column of START.md's table (the count n and how many are open);
@@ -18,18 +18,15 @@ A dropped crate (its sheet.md starts `DROPPED`: inbound/describe, owner 29 Nov: 
 so no later number moves; its DECISIONS.md section is one line, its decisions count in no state, its START.md row is gone,
 and it has no brief.md, moves.tsv or tests.tsv to check (a citation of its number fails).
 Prints nothing when all agree."""
-import os, re, sys
+import os, re, sys, textwrap
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from spec_sections import section as spec_section, table_rows
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
-           "domain/plan", "domain/programs", "application/screen", "application/execute", "application/project",
-           "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
-           "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks",
-           "domain/measure", "outbound/profile"]
+from index_pages import DECISION_HEADER, START_HEADER, START_FOOTER, SUMMARIES, wrap_tables
+from contract_folders import FOLDERS, ACTIVE
 ITEM = re.compile(r"^(?:\*\*)?(\d+)\.\s")
-DROPPED = {c for c in FOLDERS if open(os.path.join(ROOT, c, "sheet.md"), encoding="utf-8").readline().startswith("DROPPED")}
+DROPPED = set(FOLDERS) - set(ACTIVE)
 fails = []
 
 
@@ -46,11 +43,6 @@ def section(lines, start):
     return out
 
 
-STATES = [("accepted", r"Accepted 29 Nov"), ("applied", r"Applied 29 Nov"),  # PROFILING 29 Nov: my pick applied after the owner's silence
-           ("made", r"Made 28 Nov"), ("settled", r"Settled"),
-          ("precondition", r"not a pick"), ("measured", r"Measured at the gate")]
-
-
 SPEC_STATES = {"Accepted": "accepted", "Made": "made", "Settled": "settled", "Measured": "measured",
                "Precondition": "precondition", "Open": "open"}
 
@@ -59,13 +51,15 @@ def spec_entries(crate, text):
     """[(n, [line], state)] from spec.md section 10's table; a bad # or State cell is a failure."""
     out = []
     for cells in table_rows(spec_section(text, "## 10.")):
-        if len(cells) < 5:
+        if len(cells) != 5:
             fails.append(f"{crate}/spec.md section 10: row `{' | '.join(cells)[:80]}` has {len(cells)} cells, want 5")
             continue
         num, decision, outcome, word, why = cells[:5]
         if not num.isdigit():
             fails.append(f"{crate}/spec.md section 10: # `{num}` is not a number")
             continue
+        if not decision or not outcome:
+            fails.append(f"{crate}/spec.md section 10: decision {num} lacks a question or outcome")
         if word not in SPEC_STATES:
             fails.append(f"{crate}/spec.md section 10: decision {num} State `{word}` is not one of " + ", ".join(SPEC_STATES))
         decision = decision.rstrip(".")
@@ -77,12 +71,17 @@ def spec_entries(crate, text):
 
 counts, sections, states = {}, [], {}
 for i, crate in enumerate(FOLDERS, 1):
+    first = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").readline()
+    if first.startswith("DROPPED") != (crate in DROPPED):
+        fails.append(f"{crate}/sheet.md: dropped marker disagrees with the canonical inventory")
     if crate in DROPPED:
         counts[crate] = 0
         sections.append((i, crate, None))
         continue
     sheet = open(os.path.join(ROOT, crate, "sheet.md"), encoding="utf-8").read().split("\n")
     nums = [int(ITEM.match(l).group(1)) for l in section(sheet, r"^## 10\.") if ITEM.match(l)]
+    if not nums:
+        fails.append(f"{crate}/sheet.md: empty or missing section 10")
     if nums != list(range(1, len(nums) + 1)):
         fails.append(f"{crate}/sheet.md section 10: decisions numbered {nums}, want 1..{len(nums)}")
     page, read = "spec.md", spec_entries(crate, open(os.path.join(ROOT, crate, "spec.md"), encoding="utf-8").read())
@@ -95,21 +94,28 @@ for i, crate in enumerate(FOLDERS, 1):
     for n, _, st in read:
         states[(i, n)] = st
 
-# DECISIONS.md: keep the header (everything before the first "## "), regenerate the rest
+# Keep the parenthesized section notes when rendering the editorial header and decision rows.
 dp = os.path.join(ROOT, "DECISIONS.md")
 old = open(dp, encoding="utf-8").read().split("\n")
-head = old[:next(k for k, l in enumerate(old) if l.startswith("## "))]
 notes = {}  # a crate section's closing paragraph (lines after its list), kept
 cur = None
+note_lines = []
 for l in old:
     m = re.match(r"^## (\d+)\. (\S+)", l)
     if m:
-        cur = m.group(2); notes[cur] = []; listing = True
+        cur = m.group(2); notes[cur] = []; note_lines = []
         continue
-    if cur and l.startswith("(") and l.rstrip().endswith(")"):
-        notes[cur].append(l)
-out = list(head)
-tally = {s: 0 for s, _ in STATES}
+    if cur and (l.startswith("(") or note_lines):
+        if not l.strip():
+            note_lines = []
+            continue
+        note_lines.append(l.strip())
+        if l.rstrip().endswith(")"):
+            notes[cur].extend(textwrap.wrap(" ".join(note_lines), width=120, break_long_words=False,
+                                            break_on_hyphens=False))
+            note_lines = []
+out = DECISION_HEADER.rstrip().splitlines() + [""]
+tally = dict.fromkeys(SPEC_STATES.values(), 0)
 tally["open"] = 0
 for s in states.values():
     tally[s] += 1
@@ -120,39 +126,54 @@ for i, crate, entries in sections:
     out.append(f"## {i}. {crate}")
     out.append("")
     if entries is None:
-        out += ['Dropped (owner: "crate? delete both."): the crate and the describe capability are gone, with their decisions; its number stays unused so no later number moves. The folder keeps only a README.md and a sheet.md, whose rows account for the build 139 files and tests it would have taken.', ""]
+        out += ['Dropped. The folder retains its number, README and sheet accounting for the build 139 files and tests.', ""]
         continue
     for n, ls in entries:
         first = re.sub(r"^(\d+)\.\s", lambda m: f"{m.group(1)}. [{states[(i, n)]}] ", ls[0], count=1)
-        out += [first] + ls[1:]
+        indent = " " * (len(str(n)) + 2)
+        out.extend(textwrap.wrap(first, width=120, subsequent_indent=indent, break_long_words=False,
+                                 break_on_hyphens=False, replace_whitespace=False))
+        out.extend(ls[1:])
     if notes.get(crate):
         out.append("")
         out += notes[crate]
     out.append("")
-open(dp, "w", encoding="utf-8").write("\n".join(out).rstrip("\n") + "\n")
+decision_text = "\n".join(out).rstrip("\n") + "\n"
 
 number = {c: i for i, c in enumerate(FOLDERS, 1)}
 # START.md: decision counts and the ownership summary from the profile sheet
 sp = os.path.join(ROOT, "START.md")
 start = open(sp, encoding="utf-8").read().split("\n")
-start = [l for l in start if not (re.match(r"^\| \d+ \| `([a-z/]+)` \|", l) and re.match(r"^\| \d+ \| `([a-z/]+)` \|", l).group(1) in DROPPED)]
-for k, l in enumerate(start):
-    m = re.match(r"^\| (\d+) \| `([a-z/]+)` \|", l)
-    if m and m.group(2) in counts:
-        cells = l.split(" | ")
-        if m.group(2) == "outbound/profile":
-            with open(os.path.join(ROOT, "outbound/profile/sheet.md"), encoding="utf-8") as source:
-                owns = spec_section(source.read(), "## 1. Owns")
-            summary = "\n".join(owns).strip().partition("\n\n")[0]
-            if summary:
-                cells[2] = " ".join(summary.splitlines())
-            else:
-                fails.append("outbound/profile/sheet.md: missing ownership summary in section 1")
-        crate_no = number[m.group(2)]
-        left = sum(1 for (a, _), s in states.items() if a == crate_no and s == "open")
-        cells[3] = f"{counts[m.group(2)]} ({left} open)"
-        start[k] = " | ".join(cells)
-open(sp, "w", encoding="utf-8").write("\n".join(start))
+pairs = [(int(m[1]), m[2]) for line in start if (m := re.match(r"^\| (\d+) \| `([a-z/]+)` \|", line))]
+expected = [(number[c], c) for c in ACTIVE]
+numeric_rows = [line for line in start if re.match(r"^\|\s*\d+", line)]
+if "<table>" in spec_section("\n".join(start), "## 5."):
+    import xml.etree.ElementTree as ET
+    body = "\n".join(spec_section("\n".join(start), "## 5."))
+    try:
+        table = ET.fromstring(re.search(r"<table>.*?</table>", body, re.S)[0])
+        html_rows = [r.findall("td") for r in table.findall("tr") if r.find("td") is not None]
+        html_pairs = [(int(r[0].text), "".join(r[1].itertext()).strip()) for r in html_rows if len(r) == 5]
+        if numeric_rows or html_pairs != expected or len(html_rows) != len(expected):
+            fails.append("START.md: unexpected or reassigned contract folder")
+    except (ET.ParseError, TypeError, ValueError, IndexError):
+        fails.append("START.md: malformed contract folder table")
+elif pairs != expected or len(numeric_rows) != len(expected) or any(len(row.split(" | ")) != 5 for row in numeric_rows):
+    fails.append("START.md: active numbers and folders must match the canonical decision order (19 stays unused)")
+rows = []
+for folder in ACTIVE:
+    crate_no = number[folder]
+    if folder == "outbound/profile":
+        with open(os.path.join(ROOT, folder, "sheet.md"), encoding="utf-8") as source:
+            owns = spec_section(source.read(), "## 1. Owns")
+        summary = " ".join("\n".join(owns).strip().partition("\n\n")[0].splitlines())
+        if not summary:
+            fails.append(f"{folder}/sheet.md: missing ownership summary in section 1")
+    else:
+        summary = SUMMARIES[folder]
+    left = sum(1 for (a, _), state in states.items() if a == crate_no and state == "open")
+    links = f"[spec]({folder}/spec.md) · [brief]({folder}/brief.md)"
+    rows.append(f"| {crate_no} | `{folder}` | {summary} | {counts[folder]} ({left} open) | {links} |")
 
 # BLOCKED ON OWNER and DECIDED lines
 for crate in FOLDERS:
@@ -174,17 +195,25 @@ for crate in FOLDERS:
                         x, y = int(x), int(y)
                         if not 1 <= x <= len(FOLDERS) or not 1 <= y <= counts[FOLDERS[x - 1]]:
                             fails.append(f"{crate}/{fn}:{n}: DECISIONS.md {x}.{y} does not exist")
-                        elif states[(x, y)] != "open":
+                        elif states.get((x, y)) != "open":
                             fails.append(f"{crate}/{fn}:{n}: BLOCKED ON OWNER cites {x}.{y}, which is {states[(x, y)]}")
                         elif x != number[crate] and FOLDERS[x - 1] not in text[:400] and FOLDERS[x - 1].split("/")[-1] not in text[:400]:
                             fails.append(f"{crate}/{fn}:{n}: cites {x}.{y}, another crate's decision ({FOLDERS[x - 1]}), without naming it")
+            if "DECIDED:" in l and not re.search(r"DECIDED: DECISIONS\.md \d+\.\d+", l):
+                fails.append(f"{crate}/{fn}:{n}: DECIDED cites no decision")
             for hit in re.finditer(r"DECIDED: DECISIONS\.md (\d+)\.(\d+)((?: and \d+\.\d+)*)", l):
                 for x, y in [(hit.group(1), hit.group(2))] + re.findall(r"(\d+)\.(\d+)", hit.group(3)):
                     x, y = int(x), int(y)
                     if not 1 <= x <= len(FOLDERS) or not 1 <= y <= counts[FOLDERS[x - 1]]:
                         fails.append(f"{crate}/{fn}:{n}: DECIDED cites DECISIONS.md {x}.{y}, which does not exist")
-                    elif states[(x, y)] == "open":
+                    elif states.get((x, y)) == "open":
                         fails.append(f"{crate}/{fn}:{n}: DECIDED cites DECISIONS.md {x}.{y}, which is still open")
 for f in fails:
     print(f)
-sys.exit(1 if fails else 0)
+if fails:
+    sys.exit(1)
+with open(dp, "w", encoding="utf-8") as dest:
+    dest.write(wrap_tables(decision_text))
+with open(sp, "w", encoding="utf-8") as dest:
+    dest.write(wrap_tables(START_HEADER + "| # | Folder | What it does | Decisions | Pages |\n|---|---|---|---|---|\n"
+               + "\n".join(rows) + "\n\n" + START_FOOTER))

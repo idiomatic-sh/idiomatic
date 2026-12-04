@@ -26,11 +26,15 @@ if not os.path.isdir(os.path.join(ROOT, styles)):
     own.write(text.replace(f"StylesPath = {styles}", f"StylesPath = {os.path.join(ROOT, '.vale', 'styles')}"))
     own.close()
     config = own.name
-out = subprocess.run(["vale", f"--config={config}", "--output=line", f"--minAlertLevel={level}", *files], cwd=ROOT,
-                     capture_output=True, text=True)
-if config != os.path.join(ROOT, ".vale.ini"):
-    os.unlink(config)
+try:
+    out = subprocess.run(["vale", f"--config={config}", "--output=line", f"--minAlertLevel={level}", *files],
+                         cwd=ROOT, capture_output=True, text=True)
+finally:
+    if config != os.path.join(ROOT, ".vale.ini"):
+        os.unlink(config)
+if out.stderr:
+    print(out.stderr, file=sys.stderr, end="")
 lines = [l for l in out.stdout.splitlines() if l.strip()]
 for l in lines:
     print(os.path.relpath(l, ROOT) if l.startswith(ROOT) else l)
-sys.exit(1 if lines else 0)
+sys.exit(out.returncode or int(bool(lines)))

@@ -7,8 +7,8 @@
 # A re-export is written `pub use ryo::<resource>::<Name> = <defining crate>::<Name>`: the SDK defines nothing it
 # re-exports; the fields and variants of a re-exported type are on its owner's listing and are not repeated here.
 # Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; `  -- ` marks an item that is not public.
-# COUNT (lines starting `pub`, `impl` or `#[non_exhaustive]` between USE CASES and NO LONGER PUBLIC): 143 public lines =
-# 118 re-exports + 22 of the SDK's own under USE CASES (Linter, new, instrumented, lint, Debug; WorkerPool, From<Workers>,
+# COUNT (lines starting `pub`, `impl` or `#[non_exhaustive]` between USE CASES and NO LONGER PUBLIC): 150 public lines =
+# 119 re-exports + 28 of the SDK's own under USE CASES (Linter, new, instrumented, lint, Debug; WorkerPool, From<Workers>,
 # over, try_default, current_thread; Workers; cache::off, cache::memory, cache::at, cache::memory_with, cache::at_with; report::off, report::check_session_line,
 # report::node_counters_event; query::run, query::validate, query::operator_word) + 3 under PORTS (the trait `cache::KeptRun` and its
 # `skipped` and `closed_workers`). 0 FACTORIES. `RunError` is inbound/lint's (ledger L54), re-exported at `ryo::query::RunError`.
@@ -22,11 +22,12 @@
 # `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool, kit)` in its composition and hands it with
 # `WorkerPool::over`.
 # The SDK's direct dependencies on domain and application crates are named by its allowlist entry (tm-entries.md).
-# Files: sheet section 5t.
+# Files: sheet section 5t. public-consumers.tsv identifies each public path and its consumer or signature.
+# The SDK has no Cargo features or test exports. Its probes check SDK wiring and forwarding with local doubles.
 # What a caller writes in place of build 139's SDK types (each re-export below replaces the SDK's own copy):
 #   `ValidateRequest` is validate's `{ observations, text, hosted: Vec<HostedRelation>, named: Vec<NamedRelationSchema> }` (the SDK's
 #     `{ observations, query, hosted: Vec<HostDeclaration> }` goes); `ValidateError` is validate's
-#     `{ Refused, Uncompilable, UnknownKind }`; `Attribution::{Located(QueryOrigin), Unlocated}` replaces `Option<QueryOrigin>`.
+#     `{ Refused, Uncompilable, UnknownKind { reason, origin, span } }`; `Attribution::{Located(QueryOrigin), Unlocated}` replaces `Option<QueryOrigin>`.
 #   `HostRelation` is lint's `{ declaration: HostedRelation, rows }` (build 139's `{ name, columns, rows }`); `HostedColumn`
 #     replaces `HostColumn { name, kind }` and is the item of `HostedRelation.columns`; `HostedRelation` replaces
 #     `HostDeclaration { name, columns }`.
@@ -53,13 +54,16 @@
 #     factories are boxed callbacks returning concrete corpus adapters. RefusalPort is shared through Arc.
 #   Plain keeping factories delegate to memory_with/at_with with InstrumentsOff. Metered callers pass their session kit.
 #   at_with retains CacheLocation { directory: CacheDirectory(path.clone()), build: running_build() } in file.
-#   file validates the build namespace on open. An identification/open failure refuses each nonempty batch member
+#   file validates the build namespace on open. An identification/open failure refuses only runnable requests after dispatch and linking
 #   before admission. Publication finishes synchronously; failure prints the diagnostic and preserves the answers.
-#   Before moving Languages into linked, collect (name, build) in registration order into LintPorts.scope_languages.
+#   LanguageRegistrations<K> pairs checked metadata and typed openers at the provider's ordinal; registration returns LanguageNumber.
+#   Pass the openers to ScanUseCaseImpl::new once, after Terms. One typed reader serves the worker across files.
+#   ScopeConfiguration::from(identity.to_owned()) preserves bytes; frame configuration.as_ref().as_bytes().
+#   Before moving bundle.metadata into linked, collect (name, build, walk configuration_identity) in registration order into LintPorts.scope_languages.
 #   The file key inside each scope covers native path, native mode and content digest on read and publication.
-#   Lint frames the scope using those pairs and root_id(), root(), modules().sources() in catalog order for each rule.
+#   Lint frames each language field separately and the ordered catalog digest after EVERY rule root identity and text.
 #   KeptRun supplies skipped(root) and closed_workers(workers): file returns one closed worker, memory/off the input.
-#   Only the project spread receives that count. Every wrapper forwards lookup and inherits the consuming keep.
+#   Only the project spread receives that count. Every wrapper forwards lookup and forwards keep(call, changed) to its selected adapter.
 #   The caller of `instrumented` keeps its own clone of the kit and of a `check_session_line()` adapter (its `Clone`
 #     shares the tally) and writes their lines after the run.
 #   The five language names (`LanguageConnection`, `LanguageName`, `Recognition`, `SourcePath`, `PrimaryFileRole`) are
@@ -76,8 +80,8 @@
 # USE CASES
 pub struct ryo::linter::Linter
 pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>
-pub fn ryo::linter::Linter::new<C: ryo::linter::cache::KeptRun + 'static>(ryo::linter::Languages, ryo::linter::WorkerPool, C) -> Self
-pub fn ryo::linter::Linter::instrumented<C: ryo::linter::cache::KeptRun + 'static, K: ryo_measure::instruments::interface::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::Languages, ryo::linter::WorkerPool, C, K, R) -> Self
+pub fn ryo::linter::Linter::new<C: ryo::linter::cache::KeptRun + 'static>(ryo::linter::LanguageRegistrations, ryo::linter::WorkerPool, C) -> Self
+pub fn ryo::linter::Linter::instrumented<C: ryo::linter::cache::KeptRun + 'static, K: ryo_measure::instruments::interface::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::LanguageRegistrations<K>, ryo::linter::WorkerPool, C, K, R) -> Self
 impl core::fmt::Debug for ryo::linter::Linter  [hand-written]
 pub struct ryo::linter::WorkerPool
 impl core::convert::From<ryo::linter::Workers> for ryo::linter::WorkerPool
@@ -90,8 +94,12 @@ pub fn ryo::linter::cache::at(std::path::PathBuf) -> impl ryo::linter::cache::Ke
 pub fn ryo::linter::cache::memory_with<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo::linter::cache::KeptRun
 pub fn ryo::linter::cache::at_with<I: ryo_measure::instruments::interface::Instruments>(std::path::PathBuf, I) -> impl ryo::linter::cache::KeptRun
 pub fn ryo::linter::report::off() -> impl ryo_lint::SessionReportPort
-pub fn ryo::linter::report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter
+pub fn ryo::linter::report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<ryo_measure::InstrumentsOff>
 pub fn ryo::linter::report::node_counters_event() -> impl ryo_lint::SessionReportPort
+pub fn ryo::linter::report::check_session_line_with<I: ryo_measure::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
+pub fn ryo::linter::report::node_counters_event_with<I: ryo_measure::Instruments>(I) -> impl ryo_lint::SessionReportPort
+pub use ryo::linter::report::RoundTally = ryo_lint::RoundTally
+pub use ryo::linter::report::SessionReportPort = ryo_lint::SessionReportPort
 pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)
 pub use ryo::linter::GivenProjectInventory = ryo_language::GivenProjectInventory
 pub use ryo::linter::EntryObservation = ryo_language::EntryObservation
@@ -164,7 +172,10 @@ pub use ryo::linter::HostKind = ryo_relations::HostKind
 pub use ryo::linter::HostRelationName = ryo_relations::HostRelationName
 pub use ryo::linter::HostedColumn = ryo_relations::HostedColumn
 pub use ryo::linter::HostedRelation = ryo_relations::HostedRelation
-pub use ryo::linter::Languages = ryo_language::Languages
+pub struct ryo::linter::LanguageRegistrations<K: ryo_measure::Instruments = ryo_measure::InstrumentsOff>  [derives: Clone]
+impl<K: ryo_measure::Instruments> core::default::Default for ryo::linter::LanguageRegistrations<K>
+impl<K: ryo_measure::Instruments> ryo_language::LanguageRegistration for ryo::linter::LanguageRegistrations<K>
+pub type ryo::linter::LanguageRegistrations::Registered = ryo_language::LanguageNumber
 pub use ryo::linter::ObservationName = ryo_ryoql::ObservationName
 pub use ryo::linter::ParameterName = ryo_operators::ParameterName
 pub use ryo::linter::ProjectSearchScope = ryo_language::ProjectSearchScope
@@ -177,8 +188,8 @@ pub use ryo::linter::LanguageName = ryo_relations::LanguageName
 pub use ryo::linter::Recognition = ryo_language::Recognition
 pub use ryo::linter::PrimaryFileRole = ryo_language::PrimaryFileRole
 pub use ryo::linter::SourcePath = ryo_language::SourcePath
-pub fn ryo::query::run(ryo::linter::Languages, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::query::RunRequest) -> Result<ryo::query::RunReport, ryo::query::RunError>
-pub fn ryo::query::validate(&ryo::linter::Languages, ryo::query::ValidateRequest) -> Result<ryo::query::ValidateReport, ryo::query::ValidateError>
+pub fn ryo::query::run(ryo::linter::LanguageRegistrations, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::query::RunRequest) -> Result<ryo::query::RunReport, ryo::query::RunError>
+pub fn ryo::query::validate(&ryo::linter::LanguageRegistrations, ryo::query::ValidateRequest) -> Result<ryo::query::ValidateReport, ryo::query::ValidateError>
 pub use ryo::query::Heading = ryo_lint::Heading
 pub use ryo::query::Row = ryo_lint::Row
 pub use ryo::query::RunError = ryo_lint::RunError
@@ -227,12 +238,21 @@ pub fn ryo::linter::cache::KeptRun::skipped(&self, &ryo_language::RootPath) -> r
 # none: the `cache::` and `report::` functions above are the caller's choices, listed with the calls they feed
 
 # What the compositions name (use-case structs by their full paths, factories at `<crate>::outbound::<port>::factory::<adapter>`):
+# Linter::new delegates to Linter::instrumented, which enters sdk.linter.new and calls private compose.
+# report selectors delegate to lint's same-named factory (strip _with); plain selectors pass InstrumentsOff.
+# SdkSyntax implements SyntaxEnv and SdkCheck implements CheckEnv.
+# BindService::new(lower, prepare, catalog, kit); SdkBind::Catalog = CatalogService.
+# Pass linked declarations as plan::DeclaredShape { name, shape }. Supply the selected kernels to run and prepare.
+# ScreeningPassService::<PassEnv>::new(screen, kit.clone()); PassEnv supplies Screen and Instruments.
+# ProjectPopulationUseCaseImpl::<PopEnv>::new(port, stores.clone(), catalog, description, kit.clone()).
+# Inject stores into private wiring; production constructs one pool, tests inject a forwarding recorder.
+# SdkLint::Compiled = ryo_lint::PathGlobs. UnboundedBudget::new(kit.clone()) guards reusable lint.
 # ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts, LintEnv}}, LoadPort, RefusalPort, Refusal,
 #   outbound::{load::factory::programs, memory::factory::sysinfo, budget::factory::resident_memory,
 #   kept_run::factory::{off, cached}, session_report::factory::{off, check_session_line, node_counters_event}}, MemoryPort,
 #   RowLimit, RunRequest, RunReport, RunError, Heading, Row and the re-exports above}                           inbound/lint
 # ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}: `query::run`
-#   builds `RowsUseCaseImpl::new(RowsPorts { headings, lint, memory })` and calls `rows(request)` once                   inbound/lint
+#   builds `RowsUseCaseImpl::new(RowsPorts { headings, disk, instruments: kit.clone(), lint, memory })` and calls `rows(request)` once                   inbound/lint
 # ryo_lint::outbound::path_globs::factory::globset                                                            inbound/lint
 # ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}},
 #   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
@@ -260,18 +280,19 @@ pub fn ryo::linter::cache::KeptRun::skipped(&self, &ryo_language::RootPath) -> r
 #   ExecutablePermission, CorpusListing, CorpusFile, SkippedDirectories, FileSize}                            outbound/corpus
 # ryo_cache::{outbound::cache::factory::{file, memory, running_build}, CacheLocation, CacheDirectory}   outbound/cache
 #   composed into lint's kept_run::factory::cached(C): cache::at -> cached(file(..)), cache::memory() -> cached(memory(..)) (ledger L45, L57, L79)
-# ryo_store::{Stores, domain::column_pool::service::ColumnPoolService}: `Stores::new(ColumnPoolService::new(), kit.clone())`,
+# ryo_store::{Stores, domain::column_pool::service::ColumnPoolService}: `Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())`,
 #   handed to the scan's, the population's and the cross-file's `new` (the `StoreFactory`; no `worker` call here)   outbound/store
 # ryo_scheduler::{SchedulerPort, WorkerCount, WorkersAsked, outbound::scheduler::factory::rayon,
 #   inbound::use_cases::{spread::use_case::SpreadUseCaseImpl, workers_to_start::use_case::WorkersToStartUseCaseImpl}}:
-#   `From<Workers>` is `rayon(WorkersToStartUseCaseImpl::new(machine, kit).workers_to_start(WorkersAsked(asked)), kit)`,
+#   `From<Workers>` is `rayon(WorkersToStartUseCaseImpl::new(machine, kit.clone()).workers_to_start(WorkersAsked::from(workers.0.get())), kit)`,
 #   `machine` read here as build 139's `build_pool` reads it; `rayon_over` is the caller's, handed to `WorkerPool::over`;
 #   `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers, kit)` into `LintPorts.spread`               outbound/scheduler
 # ryo_measure::{InstrumentsOff, instruments::interface::Instruments}                                          domain/measure
 # Disk and given factories return concrete corpus types, selected by lint for the request's authority.
 # The screen, syntax, check, lower, load, bind, scan, cross-file and lint environments share the supplied kit.
-# SdkCrossFile<K,B> names the closed budget. SdkLint<K,B,D,G> also names the disk and given adapters.
-# This crate IMPLEMENTS `ryo_lint::QueryHeadingsPort`, `ryo_lint::RefusalPort`,
+# SdkCrossFile<K,B,F> names the closed budget. SdkLint<K,B,D,G,F> also names the disk and given adapters.
+# The paired SDK registrar implements the typed provider callback before metadata erasure.
+# This crate IMPLEMENTS `ryo_language::LanguageRegistration`, `ryo_lint::QueryHeadingsPort`, `ryo_lint::RefusalPort`,
 #   `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` and `ryo::linter::cache::KeptRun`.
 # Measuring: `Linter::new` composes `InstrumentsOff::new()` for plain callers; `Linter::instrumented` takes the
 #   caller's kit (the metered images pass the real tools of `ryo_profile`); a clone goes to every service's `new`. The SDK CALLS
@@ -344,7 +365,7 @@ pub struct ryo::linter::{RuleId, Glob, ParameterName, ColumnName, ObservationCol
 pub enum ryo::linter::{ProviderCode, ObservationKind, HostKind} / pub struct ryo::linter::{HostColumn, HostDeclaration, RowNumber, RuleIdSchemaError, GlobSchemaError}  -- same (`ProviderFault`, `CellKind`, `HostedRelation`, `HostRowNumber`; the two schema errors with their types)
 pub struct ryo::languages::Language (+ build, configuration_identity, name, parse_engine, primary_role, project, skips, walk_engine)  -- `ryo_language::LanguageConnection` (outbound/language listing)
 pub macro ryo::{fills!, link!, reads!, selects!}  -- to outbound/language: a language imports the language contract, not the SDK
-pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt; the tip's free `provenance_of`, `diagnostic_id`, `term_symbol`, `unknown_symbol` re-exports become relations' `Catalog`, `Cells`, `Terms`, `Description` interfaces and their unit services, through the language's re-exports), and `ryo::languages::contract::{conformance, conformance_with, project, routes_frozen}`: to outbound/language
+pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt; the tip's free `provenance_of`, `diagnostic_id`, `term_symbol`, `unknown_symbol` re-exports become relations' `Catalog`, `Cells`, `Terms`, `Description` interfaces and their unit services, through the language's re-exports), the SDK drops all language conformance test exports
 pub struct ryo::query::QueryTraceSite  -- reachable through `QuerySpan` and `QueryOrigin` fields, ryoql's
 pub struct ryo::query::ObservationColumnName / pub enum ryo::query::{ObservationKind, ObservationScope}  -- `ObservationBindingName` and `ObservationColumn` stay public (ryoql's, re-exported above); these are folded into `ColumnName`, `CellKind` and operators' `StepScope` (`BoundObservationInput.scope`), which the benchmarks' images read (benchmarks A3b corrects "no reader outside") the SDK at the tip (not checked further)
 pub use ryo::query::{Cell, Slot}  -- second paths; `ryo::linter::{Cell, Slot}` is the one
@@ -358,7 +379,7 @@ pub enum ryo::query::RunError::{Facts, Memory, Scheduler, Output, OutputClosed} 
 pub struct ryo::operator::{DescribeRequest, DescribeReport, ListReport, Choice} / pub enum ryo::operator::{DescribeError, ListError, Requirement}  -- ADV: re-exported under their definers' names (`DescribeOperatorRequest`, `DescribeOperatorReport`, `ListOperatorsReport`, `OptionLine`, `DescribeOperatorError`, `ListOperatorsError`, `FieldRequirement`)
 pub struct ryo::relation::{DescribeRequest, DescribeReport, ListReport, Reason, ColumnName, LanguageName} / pub enum ryo::relation::{DescribeError, ListError, Reading}  -- ADV: `DescribeRelationRequest`, `DescribeRelationReport`, `ListRelationsReport`, `AbsenceReason`, `ryo::linter::ColumnName`, `ryo::languages::LanguageName`, `DescribeRelationError`, `ListRelationsError`, `RelationReadability`
 pub struct ryo::query::OperatorName  -- ADV: `ryo::operator::OperatorName`, the operators' enum
-pub mod ryo::cases  -- test support behind `fixtures`, read by no crate outside the SDK at the tip: `#`, crate-private
+pub mod ryo::cases  -- removed; SDK tests use private test modules
 # crate-private at the tip, listed because they are what this crate is built from: `lint/session/*` (911 + 338 + 94 + 75 + 23 lines:
 # `Live`, `admit`, `execute_round`, `execute_rows`, `release_session`, `CallCache`, `PathFilter`) to inbound/lint and outbound/corpus;
 # `lint/executor.rs` (`Execute`, `LINKED`, `NEXT_SESSION`, `in_use`, `link_executor`) gone; `lint/rows.rs` (`answer`) to

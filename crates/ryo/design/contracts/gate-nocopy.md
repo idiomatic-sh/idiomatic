@@ -2,50 +2,92 @@
 
 ## 0. Beads
 
-| Bead | What it tracks | State |
-|---|---|---|
-| ryo-fmx3.1.13.23.4.116 | make "hot data is never copied outside the store" enforced, not promised | closed |
-| ryo-fmx3.1.13.23.4.117 | the G1 and G3 gate scripts (`price-root-split.py` per-crate split, `price-malloc-calls.py`) | closed |
-| ryo-fmx3.1.13.23.4.129 | the per-crate instruction split maps new crates by file path from moves.tsv | closed |
+<table>
+<tr><th>Bead</th><th>What it tracks</th><th>State</th></tr>
+<tr>
+<td>ryo-fmx3.1.13.23.4.116</td>
+<td>make &quot;hot data is never copied outside the store&quot; enforced, not promised</td>
+<td>closed</td>
+</tr>
+<tr>
+<td>ryo-fmx3.1.13.23.4.117</td>
+<td>the G1 and G3 gate scripts (<code>price-root-split.py</code> per-crate split,
+<code>price-malloc-calls.py</code>)</td>
+<td>closed</td>
+</tr>
+<tr>
+<td>ryo-fmx3.1.13.23.4.129</td>
+<td>the per-crate instruction split maps new crates by file path from moves.tsv</td>
+<td>closed</td>
+</tr>
+</table>
 
 ## 1. Purpose
 
-Hot data (table cells) is never copied outside the store, because the store is injected into every crate that reads it.
-Owner: "how can we promise this will actually be implemented like that". The design rule is `PATTERN.md` section 8; this
-page is its measurement gate (layer 5). It adds six lines (G1 to G6) to BUILD.md's one gate, run on the new
-tree
-before it lands.
+PATTERN.md §6.8 keeps cells in the store. The injected factory makes the private worker store owned by FileBuffers.
+Callers use buffer operations or a borrowed reader and Copy cursor. Source checks, read counts and paired performance
+measurements verify distinct parts of this rule. G1–G6 enter BUILD.md's single landing verdict.
 
-Status: drafted, not reviewed. The G1 and G3 scripts are written and self-checked on build 139 (gate-repair.md).
+G1 and G3 use the paired checks in gate-repair.md.
 
 ## 2. Scope
 
-| In | Out |
-|---|---|
-| The six gate lines G1 to G6, where and how each is measured, and what each catches | Layers 2 to 4, gated where they already run (table below) |
+<table>
+<tr><th>In</th><th>Out</th></tr>
+<tr>
+<td>The six gate lines G1 to G6, where and how each is measured, and what each catches</td>
+<td>Layers 2 to 4, gated where they already run (table below)</td>
+</tr>
+</table>
 
 | Layer | Gate |
 |---|---|
-| 2 | BUILD.md, "every crate's generated listing equals its `api.txt`" (`cargo public-api` plus `checks/listing-diff.py`). |
-| 3 | The direction rules with the tree-built `tm`, which carry `no-cell-copies` and `test-only-features` (tm-entries.md section 6). |
-| 4 | The contract tests run by `landing/package-tests.py` over `$TEST_WORKSPACES`; a failing NOCOPY test is never added to `landing/known-test-failures.txt`. |
+| 2 | BUILD.md B2 extracts the public API and runs checks/listing-diff.py; require empty diff. |
+| 3 | Use the pinned build-139 product checker and tm-entries.md §6b/6c for no-cell-copies and test-only-features. |
+| 4 | Run named tests in build/ports/landing/package-tests.py's workspaces. Require actual passes, zero exceptions. |
 
 ## 3. Definitions
 
-| Term | Meaning |
-|---|---|
-| Build 139 | The frozen reference build, commit 2a207464c; its images are `$REFERENCE_IMAGES` (`/workspaces/ryo-reference-images/2a207464c`, revision `$REFERENCE_REVISION`), proved by their `SHA256SUMS` as `short-check.sh` does (gate-repair.md section 5). |
-| Build under test | Images built by `one-engine/scripts/build.sh REV OUTDIR` (gate-repair.md section 1, through `ports/images.sh`). |
-| Arm | One side of a paired run: `old` (build 139) or `entry` (the build under test). |
-| Ir | Instructions executed, as counted by Callgrind (exclusive Ir: in the function itself). |
-| Pass | One run of both arms. Each arm runs `PRICE_PASSES` times (default 3). |
-| Noise floor | A cell's measured run-to-run spread on build 139 (gate-outcome.md "The rule"). |
-| Release image | A default build: `tm`, `vec`, `vec_ts`, `vec_rust` and the release `ryo`. |
-| `$KEY` | A key of `build/ports/gate-paths.conf`. Scripts are under `build/` in the evidence repository. |
+<table>
+<tr><th>Term</th><th>Meaning</th></tr>
+<tr>
+<td>Build 139</td>
+<td>The frozen reference build, commit 2a207464c; its images are <code>$REFERENCE_IMAGES</code>
+(<code>/workspaces/ryo-reference-images/2a207464c</code>, revision <code>$REFERENCE_REVISION</code>), proved by their
+<code>SHA256SUMS</code> as <code>short-check.sh</code> does (gate-repair.md section 5).</td>
+</tr>
+<tr>
+<td>Build under test</td>
+<td>Images built by <code>one-engine/scripts/build.sh REV OUTDIR</code> (gate-repair.md section 1, through
+<code>ports/images.sh</code>).</td>
+</tr>
+<tr>
+<td>Arm</td>
+<td>One side of a paired run: <code>old</code> (build 139) or <code>entry</code> (the build under test).</td>
+</tr>
+<tr><td>Ir</td><td>Instructions executed, as counted by Callgrind (exclusive Ir: in the function itself).</td></tr>
+<tr><td>Pass</td><td>One observation of one arm. Each arm runs PRICE_PASSES times (default 3).</td></tr>
+<tr>
+<td>Noise floor</td>
+<td>A cell's measured run-to-run spread on build 139 (gate-outcome.md &quot;The rule&quot;).</td>
+</tr>
+<tr>
+<td>Release image</td>
+<td>A default build: <code>tm</code>, <code>vec</code>, <code>vec_ts</code>, <code>vec_rust</code> and the release
+<code>ryo</code>.</td>
+</tr>
+<tr>
+<td><code>$KEY</code></td>
+<td>A key of <code>build/ports/gate-paths.conf</code>. Scripts are under <code>build/</code> in the evidence
+repository.</td>
+</tr>
+</table>
 
 Every figure is paired: the build under test and build 139 are measured in the same run.
 
 ## 4. Context
+
+G1–G3 use paired measurements. G4–G6 check the candidate and their positive controls.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
@@ -69,27 +111,62 @@ None.
 
 The composition every release image uses (domain/measure; real tools are adapters in `ryo_profile`, see profiling.md):
 
-```rust
-/// The one measuring contract every service takes through `new` (`enter`, `leave`, `outcome`), so what is measured is
-/// decided by the adapter an edge passes, never by the crate.
-pub trait ryo_measure::Instruments { /* enter, leave, outcome */ }
-/// The one Off adapter: zero-sized and empty, passed by every default and gate composition so a release image measures
-/// nothing and links no real tool.
-pub struct ryo_measure::InstrumentsOff;
-```
-
-`ryo-profile` and the `*_metered` images pass a real adapter and are never gate images.
+Domain/measure owns Instruments and its enter, leave and outcome methods.
+Plain benchmark images pass InstrumentsOff from the SDK re-export. The shared runner imports Instruments from measure
+for its generic bound (benchmarks/spec.md §3).
 
 ## 6. Requirements
 
-| ID | Line | Requirement | Verified by (workloads; procedure in section 8) |
-|---|---|---|---|
-| REQ-NOCOPY-01 (G1) | Instructions per crate and in total | No crate of at least **1%** of build 139's total on that bench (`std` excepted), and no total, MUST exceed build 139 by more than **+0.2%** Ir; a smaller crate is judged only inside the total. | fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository) |
-| REQ-NOCOPY-02 (G2) | Peak memory | No workload MUST be worse than build 139 beyond its measured noise floor (gate-outcome.md), median of three passes. | The nine benches of `window-nine.sh`; root through `tm-int/scripts/full.py`'s `heap` mode, once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
-| REQ-NOCOPY-03 (G3) | Allocator calls per bench | No workload MUST exceed build 139's count by more than **+0.5%**. | As G1 |
-| REQ-NOCOPY-04 (G4) | No test-only code in a release image | An image MUST hold 0 symbols matching `Crossings`, `CountingStore` or `dhat`. | `tm`, `vec`, `vec_ts`, `vec_rust` |
-| REQ-NOCOPY-05 (G5) | No real measuring tool in a release image | A binary MUST hold 0 symbols matching `ryo_profile\|idiomatic_sh_ryo_profile\|profile_tools\|InstrumentsOnAdapter\|InstrumentsClockAdapter\|InstrumentsRunCountersAdapter\|RecordingInstruments`; its `main` passes `InstrumentsOff`. | `ryo`, `tm`, `vec`, `vec_ts`, `vec_rust` |
-| REQ-NOCOPY-06 (G6) | An install of idiomatic-sh-ryo builds and installs `ryo` only and compiles no profiling tool crate; `ryo-profile` is built from the repository's tools | The normal dependency tree of `idiomatic-sh-ryo` MUST list no `idiomatic-sh-ryo-profile` (nor crabgrind, perf-event2, tracing-chrome, dhat), no source file of the package MUST name `ryo_profile`, `target/release/ryo` MUST hold no adapter symbol, and the package MUST have no profiling feature (its one binary is `ryo`). | The command line package's manifest, sources and `ryo` binary; the profiler package's `ryo-profile` (the planted case) |
+<table>
+<tr><th>ID</th><th>Line</th><th>Requirement</th><th>Verified by (workloads; procedure in section 8)</th></tr>
+<tr>
+<td>REQ-NOCOPY-01 (G1)</td>
+<td>Instructions per crate and in total</td>
+<td>No crate of at least <strong>1%</strong> of build 139's total on that bench (<code>std</code> excepted), and no
+total, MUST exceed build 139 by more than <strong>+0.2%</strong> Ir; a smaller crate is judged only inside the
+total.</td>
+<td>fastapi, dagster (Python), hono (TypeScript), ripgrep (Rust), root (Tastemaker on this repository)</td>
+</tr>
+<tr>
+<td>REQ-NOCOPY-02 (G2)</td>
+<td>Peak requested heap</td>
+<td>heap1 and heap10 within own NF on eight corpora and root replay.</td>
+<td>§8.2</td>
+</tr>
+<tr>
+<td>REQ-NOCOPY-03 (G3)</td>
+<td>Allocator calls per bench</td>
+<td>No workload MUST exceed build 139's count by more than <strong>+0.5%</strong>.</td>
+<td>As G1</td>
+</tr>
+<tr>
+<td>REQ-NOCOPY-04 (G4)</td>
+<td>No test-only code in a release image</td>
+<td>An image MUST hold 0 symbols matching <code>Crossings</code>, <code>CountingStore</code> or <code>dhat</code>.</td>
+<td><code>tm</code>, <code>vec</code>, <code>vec_ts</code>, <code>vec_rust</code></td>
+</tr>
+<tr>
+<td>REQ-NOCOPY-05 (G5)</td>
+<td>No real measuring tool in a release image</td>
+<td>A binary MUST hold 0 symbols matching
+<code>ryo_profile</code>, <code>idiomatic_sh_ryo_profile</code>, <code>profile_tools</code>,
+<code>InstrumentsOnAdapter</code>, <code>InstrumentsClockAdapter</code>, <code>InstrumentsRunCountersAdapter</code>
+or <code>RecordingInstruments</code>;
+its <code>main</code> passes <code>InstrumentsOff</code>.</td>
+<td><code>ryo</code>, <code>tm</code>, <code>vec</code>, <code>vec_ts</code>, <code>vec_rust</code></td>
+</tr>
+<tr>
+<td>REQ-NOCOPY-06 (G6)</td>
+<td>An install of idiomatic-sh-ryo builds and installs <code>ryo</code> only and compiles no profiling tool crate;
+<code>ryo-profile</code> is built from the repository's tools</td>
+<td>The normal dependency tree of <code>idiomatic-sh-ryo</code> MUST list no <code>idiomatic-sh-ryo-profile</code> (nor
+crabgrind, perf-event2, tracing-chrome, dhat), no source file of the package MUST name <code>ryo_profile</code>,
+<code>target/release/ryo</code> MUST hold no adapter symbol, and the package MUST have no profiling feature (its one
+binary is <code>ryo</code>).</td>
+<td>The command line package's manifest, sources and <code>ryo</code> binary; the profiler package's
+<code>ryo-profile</code> (the planted case)</td>
+</tr>
+</table>
 
 ## 7. Behaviour
 
@@ -103,7 +180,7 @@ Feature: The no-copy gate
   Scenario: A small crate moves
     Given a crate below 1% of build 139's total, or std
     When its Ir moves by any amount
-    Then it is listed "below floor" and judged only inside the total
+    Then std is listed "total only", other small crates "below floor", and both count in total
 
   Scenario: Allocator calls grow
     When the build under test makes more than 0.5% more allocator calls than build 139
@@ -121,139 +198,230 @@ Feature: The no-copy gate
 
 ## 8. Performance
 
-Every line is measured paired, build 139 beside the build under test, as below.
+Run the following definitions together in Bash from the clean candidate checkout. Before pricing, complete the
+benchmark runner repairs, the build-139 SDK replay equivalence probe and self-calibration in gate-outcome §8.1.
+Root here is SDK manifest replay on both arms, with matched workers, equal logical inputs, arm-specific argv and
+byte-equal receipts. Independently
+price live Root against both matched 139 Ir and the absolute ceiling in gate-outcome §8.3 at SDK migration.
 
 ### 8.1 G1: instructions per crate
 
-1. **Traces.** `PRICE_COMPARE_TAG=<tag> python3 one-engine/scripts/price-line-run.py REV OUTDIR cg fastapi dagster hono
-   ripgrep root`
-   writes `one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg`, one worker each (`RAYON_NUM_THREADS=1`).
-   Findings must equal the reference or the run stops. The base arm is `PRICE_BASE_IMAGES`, default `$REFERENCE_IMAGES`.
-   - Every bench's request and findings sit in one fixed folder (`<ryo-tm-map>/price-line-request`, the same path in
-     every
-     run and both arms, under a lock): path comparisons inside the image cost with the folder's name, and a random
-     temporary name made two passes of build 139 differ by +0.97% in `std`.
-   - Every run is pinned to `PRICE_CPUS` (default `4-9`, 6 CPUs) and records it as `<arm>/cpus`. Build 139 sizes its
-     plan
-     work by the CPUs it may use (6 against 10 CPUs is +14% instructions). `price-root-split.py` (both modes) and
-     `price-malloc-calls.py` refuse (exit 1, before comparing) a pair whose recorded sets differ or are not recorded
-     (plant: `ports/gate-plants/plant-7-nocopy.sh` c).
-   - Each arm runs `PRICE_PASSES` times: pass 1 in `<arm>/`, pass n in `<arm>/pass-<n>/`, in the order A B, B A, A B
-     (old
-     first in odd passes, entry first in even ones, against an order effect; each pass records its place as
-     `<pass>/order`). Steps 3, 4 and G3 compare the **median of the passes per arm**, per crate, for the total and for
-     allocator calls. An arm with another number of passes, or any pass on another CPU set, is refused (plant-7 c, d).
-     The
-     rows of step 2 read pass 1. Two single passes of build 139 spread 0.109% in total, half the bar.
-2. **Split.** `MECH_PROJECT=<project> OUT_NAME=NOCOPY-SPLIT.md python3 one-engine/scripts/price-root-split.py <tag>`
-   assigns
-   each function of both arms to a row; build 139's library names also match the new crates their files went to, read
-   from the map of step 3 (gate-repair.md section 6 and "crate map from the work orders").
-3. **Per crate, by source file and line.**
-   1. Build the map: `build/ports/stage2/contracts/checks/crate-map-from-moves.py` reads every `moves.tsv`
-      (`MOVES_ROOT`)
-      and writes `CRATE_MAP_FROM_MOVES`: each build-139 source file, and each line range where a work order splits a
-      file,
-      to its new crate (`(left behind)` for code the new tree does not carry), and each new crate's folder. Rerun it
-      whenever a `moves.tsv` changes: the map records a digest of the work orders and the script refuses a stale one.
-   2. Run `PRICE_BY_CRATE=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>`. Each
-      instruction
-      goes to the crate of its Callgrind source file (`fl=`, or the `fi=`/`fe=` of inlined code) and line. An
-      instruction
-      with no row of its own (line 0; a line no row covers; another library's code inlined into a ryo function) goes
-      with
-      its function. A function that is not ours (std, hashbrown, ...) keeps the first segment of its name.
-   3. It prints `CRATE <name> b139= new= delta=` and `TOTAL ...`, writes `CRATE-SPLIT.md`, and exits 1 on a breach.
-      Judge TOTAL and each non-std crate at or above 1% of build 139 TOTAL.
-      Below-floor crates and std count inside TOTAL. It refuses a trace with an instruction on a line the map gives two
-      crates.
+Set E to the evidence build directory, TREE to the candidate root, C to contracts, and REV to the full revision.
+Use one new nine-character revision tag. Both image bundles must contain the corresponding SDK replay.
+The repaired runner must reject every receipt differing from the oracle on every pass, including fastapi at b7a8b240b;
+remove the historical exception and unequal-findings override before use.
 
-   | Mode or rule | Behaviour |
-   |---|---|
-   | Map check: `PRICE_MAP_CHECK=1 MECH_PROJECT=<project> python3 one-engine/scripts/price-root-split.py <tag>` | For every pass, prints the Ir of known files with no crate (`unplaced`) or two (`ambiguous`), the totals of this mode and of the names mode, and the lines no row covers (holes in the work orders). Exits 1 on any unplaced or ambiguous Ir. Plant: `ports/gate-plants/plant-8-crate-map.sh` gives 141 lines of `finish.rs` to a second crate; the check counts the ambiguous Ir and exits 1, and the per-crate run refuses. |
-   | `PRICE_CRATE_BY=names` | Crates by the first segment of the function's name, old libraries grouped with the new ones their files went to; this puts every engine crate in one group. Plant: `plant-7-nocopy.sh` a. |
-   | Floor | The +0.2% bar applies to a crate (or group) of at least 1% of build 139's total on that bench. A smaller one (rayon_core, crossbeam_*, thin_vec, ...) is listed `below floor` and judged only inside the total; two passes of build 139 move such crates by up to 11% (thread scheduling). |
-   | `std` | Judged only inside the total: it is not our crate, and two passes of build 139 move it ±1.9% (build 139's `Environment::physical` keeps a path map whose comparisons depend on run order). |
-   | `(left behind)`, `(unplaced by the work orders)` | Judged only inside the total. The new tree has no left-behind code, so the work that replaces it shows in the new crates that do it. |
+```bash
+set -eu -o pipefail
+TREE=$PWD
+E=/workspaces/ryo-poc-evidence/next/build
+C=$E/ports/stage2/contracts
+REV=$(git rev-parse HEAD)
+TAG=${REV:0:9}
+export GATE_CONFIG=${REPLAY_GATE_CONFIG:?verified timing config with reference replay bundle}
+source "$E/ports/gate-paths.sh"
+OUTDIR="$TARGET_ROOT/gate-$TAG"
+RUN="$E/one-engine/runs/price-line/$TAG"
+test ! -e "$RUN"
+test ! -e "$OUTDIR"
+S="$E/one-engine/scripts"
+bash "$S/build.sh" "$REV" "$OUTDIR"
+test "$(cat "$OUTDIR/revision")" = "$REV"
+test "$(cat "$REFERENCE_IMAGES/revision")" = "$REFERENCE_REVISION"
+for bundle in "$REFERENCE_IMAGES" "$OUTDIR"; do (cd "$bundle" && sha256sum --strict -c SHA256SUMS); done
+```
 
-4. **Total.** The `totals` line of both traces, against the same +0.2% bar. The table spike's noise between two counts
-   of
-   one binary was 0.053% (domain/table/spec.md section 8), well inside it.
+Expect the built revision and OK for every image. The three alternating passes per arm use a fixed locked request
+directory. Two single 139 fastapi passes differed by 0.109% in total (nc117pin/fastapi/CRATE-SPLIT.md:43).
+Generate the map from the intended moves. Both splitting modes must verify its digest, and map check must give
+equal totals with zero unplaced and ambiguous Ir for every arm/pass. Then judge files mode. Summary Ir comes from
+Callgrind summary with exclusive-sum fallback. Compare medians, for total and each qualifying group.
+
+```bash
+price_g1() (
+  set -eu
+  cd "$E"
+  unset PRICE_ALLOW_UNEQUAL PRICE_CRATE_MAP PRICE_MAP_CHECK PRICE_BY_CRATE PRICE_BASE_IMAGES
+  export GATE_CONFIG="$E/join-split/gate-paths-1cpu.conf"
+  export PRICE_BASE_IMAGES="$REFERENCE_IMAGES" TIP_TREE="$TREE"
+  export TIP_PYTHON_PACK="$TREE/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff"
+  export PRICE_COMPARE_TAG="$TAG" PRICE_ARMS=old,entry PRICE_PASSES=3 PRICE_CRATE_BY=files
+  python3 ports/stage2/contracts/checks/crate-map-from-moves.py
+  python3 "$S/price-line-run.py" "$REV" "$OUTDIR" cg fastapi dagster hono ripgrep root
+  for PROJECT in fastapi dagster hono ripgrep root; do
+    for arm in old entry; do
+      for sub in '' /pass-2 /pass-3; do
+        pass="$RUN/$PROJECT/$arm$sub"
+        test "$(cat "$pass/cpus")" = 4
+        test -s "$pass/cg.verified"
+        test -s "$pass/trace.cg"
+        test ! -e "$pass/known-difference.txt"
+        test ! -e "$pass/UNEQUAL-ALLOWED"
+        test ! -e "$pass/cg.unequal-findings"
+      done
+    done
+    MECH_PROJECT="$PROJECT" PRICE_MAP_CHECK=1 python3 "$S/price-root-split.py" "$TAG"
+    MECH_PROJECT="$PROJECT" PRICE_BY_CRATE=1 python3 "$S/price-root-split.py" "$TAG"
+  done
+)
+```
+
+Expect MAP CHECK PASS, CRATE and TOTAL per project. Total and non-std groups with at least 1% reference share
+must stay within +0.2% Ir; left-behind and smaller groups count only in total. Unplaced Ir fails the map check.
+The separate S1 139 self-run must reproduce within 0.05%. Fastapi's spike remains invalid until S1 passes.
 
 ### 8.2 G2: peak memory
 
-1. Quick check before the window (one pass, not the gate): `ONE_PATH_IMAGES=<images> python3 one-engine/scripts/price.py
-   gate <tag> <projects>`,
-   once per image set. It records `peak_mib` (`ru_maxrss`, one worker) in `one-engine/runs/<tag>-<project>-gate.json`.
-2. The gate figure, inside a quiet window: `codex/lane.sh window bash tm-int/scripts/window-nine.sh <tag>
-   "b139=$REFERENCE_IMAGES@$REFERENCE_REVISION,new=OUTDIR@REV" cold`.
-   Both image sets are measured in the same window (given one image set, `window-nine.sh` measures `b139` first and then
-   that set). Records go to `tm-int/runs/op-<tag>-*.json` under `<tag>-b139` and `<tag>-new`.
-3. `tm-int/scripts/window-table.py <tag>-b139` and `<tag>-new` render the peak cells; the gate compares the two medians
-   against build 139 (the script's own bar, `5e10c3cbd`, is not this gate's bar).
+Use the locked gate_window function from gate-outcome §8.1, with matched replay floor and candidate windows.
+Exit 0 passes G2, 1 fails, 2 requires a fresh window. RSS remains informational.
 
 ### 8.3 G3: allocator calls
 
-The same traces as G1, so no second run.
+Use the G1 traces. Sum external calls into the allocator entry points using price-malloc-calls.py, excluding
+allocator-to-allocator edges. Require positive counts in every trace. The mallctl lookup is only for heap observation.
+Each median total must be within +0.5% of 139. build/ports/gate-plants/plant-7-nocopy.sh case b adds 200,000 calls and
+must exit 1.
 
-1. Count the calls into the allocator's entry points, summed over every call edge of the trace: jemalloc's
-   `_rjem_malloc`,
-   `_rjem_mallocx`, `_rjem_calloc`, `_rjem_realloc`, `_rjem_rallocx` (the images link jemalloc: `price-line-run.py`
-   finds
-   `_rjem_mallctl`), and glibc's `malloc`, `calloc`, `realloc` for C code. An edge whose caller is itself an entry point
-   is
-   not counted again. The graph is `one-engine/scripts/price-callgraph.py`'s `graph(trace)`, whose
-   `edges[(caller, callee)][0]` is the call count.
-2. Run `one-engine/scripts/price-malloc-calls.py <tag> <project>`. It prints `MALLOC <project> b139=<n> new=<n>
-   delta=<%>`
-   from the `old` and `entry` traces and exits 1 past +0.5%.
-3. Plant: a trace with one extra edge into `_rjem_malloc` must move the count by exactly that edge's calls.
+```bash
+price_g3() (
+  set -eu
+  for PROJECT in fastapi dagster hono ripgrep root; do
+    python3 "$S/price-malloc-calls.py" "$TAG" "$PROJECT"
+  done
+)
+```
 
-Calls, not bytes: a copy of cells out of the store shows as allocations made once per table or per row, which grow with
-the input. Peak (G2) catches the bytes.
+Expect PASSES and MALLOC totals per project and exit 0.
 
 ### 8.4 G4: test-only code
 
-Require successful symbol extraction and a nonempty symbol table from each required plain image before matching.
+Build the release CLI and both benchmark image groups at REV in the same checkout. The store has no feature.
+Each store test target owns a private LocalInstruments recorder and its assertions over store points.
+Every crate’s tests and probes cover its own behavior or listing, with locally owned inputs and mocks of external
+traits. No crate exports test code, consumes another crate’s test code or inputs, or has a Cargo feature for tests.
+Require
+scan_crossings_equal_the_cells_read (3N) and cross_file_crossings_equal_the_cells_read (4N), zero owned reads and
+the independent dhat allocation tests.
 
-1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust} | grep -cE 'Crossings|CountingStore|dhat'` must print
-   0
-   for each image.
-2. The store's `crossings` feature and the table's `fixtures` feature are `[dev-dependencies]` only (tm-entries.md 6c),
-   so
-   a release build carries neither; this line proves it on the binary.
+```bash
+image_dir=$(mktemp -d)
+product=crates/ryo/Cargo.toml
+cargo build --manifest-path "$product" -p idiomatic-sh-ryo --release --bins --locked --offline --target-dir target
+bash crates/tastemaker/benchmarks/project/live/images.sh "$REV" "$image_dir" \
+  tm vec vec_ts vec_rust vec_metered vec_ts_metered vec_rust_metered
+# Use the plain files actually priced when checking release symbols and paired behavior.
+for binary in tm vec vec_ts vec_rust; do cp "$OUTDIR/$binary" "$image_dir/$binary"; done
+# Check the release CLI and all plain benchmark images.
+symbols() { python3 "$C/benchmarks/verify.py" symbols "$image_dir" target/release/ryo; }
+```
+
+Retain the priced bundle manifest with the symbol and clock receipts.
+Expect the release executable and all seven images. The symbol verifier must read nonempty tables from each plain
+binary and reject the complete G4/G5 patterns. Verify the profile dependency of each metered target and run its
+language-specific fixture against its plain twin. Require identical receipts and actual METER and diagnostic clocks
+from each metered twin. Optimized adapter symbols are corroborating evidence.
 
 ### 8.5 G5: real measuring tools
 
 Require successful symbol extraction and a nonempty symbol table from each required plain image before matching.
+Use the symbols function for G4/G5. The benchmark verifier creates its own Python E722, Rust and TypeScript inputs
+and checks clocks on the corresponding plain and metered image pairs.
 
-1. `nm --defined-only OUTDIR/{tm,vec,vec_ts,vec_rust,ryo} | grep -cE
-   'ryo_profile|idiomatic_sh_ryo_profile|profile_tools|InstrumentsOnAdapter|InstrumentsClockAdapter|InstrumentsRunCountersAdapter|RecordingInstruments'`
-   must print 0 for each binary.
-2. Zero symbols are allowed: the product and every gate image compose `ryo_measure::InstrumentsOff`, so no real tool of
-   `ryo_profile` and no test recorder reaches a release image (profiling.md section 1). Build 139's printed clock keys
-   are
-   read in the measuring images instead (profiling.md 1.7).
+```bash
+clocks() { python3 "$C/benchmarks/verify.py" clocks "$image_dir" .; }
+```
+
+Expect exit zero: byte-equal findings, preserved live counters, zero plain clock placeholders and no plain METER,
+actual metered phase readings and METER rows. Compare fresh diagnostic 139/candidate phases per profiling.md §8.1.
+Keep diagnostic images outside timed gates.
 
 ### 8.6 G6: an install of idiomatic-sh-ryo
 
-1. `cargo tree -p idiomatic-sh-ryo --edges normal --prefix none | grep -cE
-   '^(idiomatic-sh-ryo-profile|crabgrind|perf-event2|tracing-chrome|dhat) '` prints 0: installing idiomatic-sh-ryo
-   compiles no profiling tool crate. This is the proof; the symbol lines below are evidence, since fat LTO can inline
-   an adapter away and leave no named symbol.
-2. `grep -rlE 'ryo_profile|idiomatic-sh-ryo-profile' crates/ryo/crates/edges/idiomatic-sh-ryo | wc -l` prints 0.
-3. `cargo build -p idiomatic-sh-ryo --release --bins`, then `nm --defined-only target/release/ryo | grep -cE
-   'InstrumentsOnAdapter|InstrumentsClockAdapter'` prints 0.
-4. Build tools/profiler separately. Its normal dependency tree includes idiomatic-sh-ryo-profile and its release
-   profile integration test checks metered output against the pinned README command. Inspect nm as supporting evidence.
-5. `cargo metadata` shows no `profile` feature on `idiomatic-sh-ryo`.
+From the candidate root run the fresh install and positive profiler control in this function.
 
-| Line | Catches |
-|---|---|
-| G1 | A copy that costs instructions in a crate (a column copied in a kernel shows in `ryo_operators`), and a lost inlining when a reader or cursor stops being static. |
-| G2 | A copy kept alive (a retained column, a hand-over unpacked twice). |
-| G3 | A copy that allocates, even when it is cheap in instructions. |
-| none | A copy that neither allocates nor costs +0.2%: a reused buffer refilled from a cursor in a loop. Tastemaker's `no-cell-copies` (b1, d) and the crossing counters (execute 6n, project 6n: `fact_cell + fact_at` equal to the cells read) cover it. |
+```bash
+install_g6() (
+  set -eu -o pipefail
+  w=$(mktemp -d)
+  cli=crates/ryo/crates/edges/idiomatic-sh-ryo
+  pkg=idiomatic-sh-ryo
+  tools=tools/Cargo.toml
+  forbidden='^(idiomatic-sh-ryo-profile|idiomatic-sh-profile-tools|crabgrind|perf-event2|tracing-chrome|dhat)$'
+  cargo metadata --manifest-path "$product" --offline --locked --no-deps --format-version 1 > "$w/meta"
+  jq -e --arg p "$pkg" '[.packages[]|select(.name==$p)]|length==1 and
+    (.[0]|([.targets[]|select(.kind|index("bin"))|.name]==["ryo"]) and
+    ([.features|keys[]|select(test("profil"))]|length==0))' "$w/meta"
+  cargo tree --manifest-path "$product" --offline --locked -p "$pkg" -e normal,build --prefix none > "$w/tree"
+  awk '{print $1}' "$w/tree" > "$w/names"
+  if grep -Ex "$forbidden" "$w/names"; then exit 1; fi
+  test -d "$cli/src" && test -f "$cli/Cargo.toml"
+  python3 - "$cli" <<'PY'
+from pathlib import Path
+import sys
+p = Path(sys.argv[1])
+files = [p/'Cargo.toml', *(p/'src').rglob('*.rs')]
+assert len(files) > 1
+assert all(b'ryo_profile' not in f.read_bytes() and b'idiomatic-sh-ryo-profile' not in f.read_bytes() for f in files)
+PY
+  CARGO_COLOR=never CARGO_TARGET_DIR="$w/target" \
+    cargo install --locked --offline --path "$cli" --root "$w/install" -vv 2>"$w/build"
+  test "$(ls -A "$w/install/bin")" = ryo
+  awk '$1=="Compiling"{print $2}' "$w/build" > "$w/compiled"
+  grep -Fx "$pkg" "$w/compiled"
+  if grep -Ex "$forbidden" "$w/compiled"; then exit 1; fi
+  cargo tree --manifest-path "$tools" --offline --locked -p idiomatic-sh-ryo-profiler -e normal --prefix none > "$w/t"
+  grep '^idiomatic-sh-ryo-profile ' "$w/t"
+  cargo build --manifest-path "$tools" --offline --locked -p idiomatic-sh-ryo-profiler --release --bins
+  cargo test --manifest-path "$tools" --offline --locked -p idiomatic-sh-ryo-profiler --release --test profile
+)
+```
+
+Expect only bin/ryo installed, no forbidden package compiled, profiler dependency present and real METER output in
+the pinned README integration tests.
+
+<table>
+<tr><th>Line</th><th>Catches</th></tr>
+<tr>
+<td>G1</td>
+<td>A copy that costs instructions in a crate (a column copied in a kernel shows in <code>ryo_operators</code>), and a
+lost inlining when a reader or cursor stops being static.</td>
+</tr>
+<tr><td>G2</td><td>A copy kept alive (a retained column, a hand-over unpacked twice).</td></tr>
+<tr><td>G3</td><td>A copy that allocates, even when it is cheap in instructions.</td></tr>
+<tr><td>Outside measured bars</td><td>Require source checker plants before claiming indexed-refill coverage.</td></tr>
+</table>
+
+Plant a preallocated buffer indexed write from a cursor read, directly and through a local. Require both detections
+and a passing allowed store-fill control. Counts alone cannot detect copying the once-read word. Extend b1/d until
+those controls distinguish the writes.
+
+After the prerequisites above and the gate_window definition, run the following once from TREE. Receipts retained
+in the log and referenced arm directories identify revision, workload and pass. Fail on the first missing or failed
+row. A no-verdict run withholds PASS, with all its receipts retained.
+
+```bash
+landing_nocopy() (
+  set -eu -o pipefail
+  : > "$OUTDIR/nocopy.tsv"
+  for pair in G1:price_g1 G2:gate_window G3:price_g3 G4:symbols G5:clocks G6:install_g6; do
+    row=${pair%:*}
+    fn=${pair#*:}
+    args=()
+    if [[ $row == G2 ]]; then args=("$OUTDIR" "$REV"); fi
+    set +e
+    (set -eu -o pipefail; "$fn" "${args[@]}") > "$OUTDIR/$row.log" 2>&1
+    status=$?
+    set -e
+    printf '%s\t%s\t%s\t%s\t%s\n' "$row" "$status" "$REV" "$RUN" "$image_dir" >> "$OUTDIR/nocopy.tsv"
+    if ((status)); then cat "$OUTDIR/$row.log"; exit "$status"; fi
+  done
+  test "$(wc -l < "$OUTDIR/nocopy.tsv")" -eq 6
+)
+landing_nocopy
+```
+
+Expect six zero-status records only after all checks exit zero. A missing row or nonzero exit leaves the landing
+incomplete.
 
 ## 9. Dependency injection and measurement
 
@@ -263,22 +431,53 @@ Require successful symbol extraction and a nonempty symbol table from each requi
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| a `profile` cargo feature | `ryo-profile`, in its own package in the repository's tools (`tools/profiler`), which passes a real adapter (G6) |
+| Build 139 phase-diagnostic / --timings; withdrawn draft profile feature | Separate tools/profiler package (D5). |
 
 ## 10. Decisions
 
-| # | Decision | Outcome | State | Why |
-|---|---|---|---|---|
-| 1 | Where each bench's request and findings sit | one fixed folder, `<ryo-tm-map>/price-line-request`, the same in every run and both arms, under a lock | Made | a random temporary name made two passes of build 139 differ by +0.97% in `std` |
-| 2 | CPU set | every run pinned to `PRICE_CPUS`; a pair with differing or unrecorded sets is refused | Made | 6 against 10 CPUs is +14% instructions on build 139 |
-| 3 | Passes | `PRICE_PASSES` (default 3) per arm, arms alternated, the median compared | Made | two single passes of build 139 spread 0.109% in total, half the bar |
-| 4 | Crate floor | the +0.2% bar applies only to a crate of at least 1% of build 139's total | Made | two passes of build 139 move small crates by up to 11% |
-| 5 | `std` | judged only inside the total | Made | not our crate; moves ±1.9% between passes of build 139 |
+<table>
+<tr><th>#</th><th>Decision</th><th>Outcome</th><th>State</th><th>Why</th></tr>
+<tr>
+<td>1</td>
+<td>Where each bench's request and findings sit</td>
+<td>one fixed folder, <code>&lt;ryo-tm-map&gt;/price-line-request</code>, the same in every run and both arms, under a
+lock</td>
+<td>Made</td>
+<td>a random temporary name made two passes of build 139 differ by +0.97% in <code>std</code></td>
+</tr>
+<tr>
+<td>2</td>
+<td>CPU set</td>
+<td>every run pinned to <code>PRICE_CPUS</code>; a pair with differing or unrecorded sets is refused</td>
+<td>Made</td>
+<td>6 against 10 CPUs is +14% instructions on build 139</td>
+</tr>
+<tr>
+<td>3</td>
+<td>Passes</td>
+<td><code>PRICE_PASSES</code> (default 3) per arm, arms alternated, the median compared</td>
+<td>Made</td>
+<td>two single passes of build 139 spread 0.109% in total (nc117pin/fastapi/CRATE-SPLIT.md:43)</td>
+</tr>
+<tr>
+<td>4</td>
+<td>Crate floor</td>
+<td>the +0.2% bar applies only to a crate of at least 1% of build 139's total</td>
+<td>Made</td>
+<td>two passes of build 139 move small crates by up to 11%</td>
+</tr>
+<tr>
+<td>5</td>
+<td><code>std</code></td>
+<td>judged only inside the total</td>
+<td>Made</td>
+<td>not our crate; moves ±1.9% between passes of build 139</td>
+</tr>
+</table>
 
 ## 11. Open items and not checked
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Layer 2 (`cargo public-api` listing equality) | PM | no script yet |
-| G2 on root (Tastemaker on this repository) | PM | `tm-int/scripts/full.py`'s `heap` mode runs once its paths move to `gate-paths.conf` (gate-repair.md, Known limits) |
-| A copy that neither allocates nor costs +0.2% | Tastemaker rules | no gate line catches it; `no-cell-copies` and the crossing counters do |
+| Indexed refill | Tastemaker | Both indexed-write plants and allowed store fill must pass their respective checks. |
+| Root replay | benchmarks | Runner repairs, reference receipts and replay self-floors precede G1–G3. |

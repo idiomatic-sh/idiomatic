@@ -1,17 +1,16 @@
 // Compile probes of application/screen: its listed interface used the way the moved code uses it.
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex};
 
-use ryo_language::{ByteSlice, LanguageNumber, SourcePath};
-use ryo_measure::InstrumentsOff;
+use ryo_language::{ByteSlice, SourcePath};
 use ryo_operators::{
-    BoundComparison, Compare, CompareService, OperatorFault, PlanNodeId, PredicateOutcome,
-    PreparedProgram, RuleOrdinal, StepNumber,
+    BoundComparison, Compare, OperatorFault, PredicateOutcome,
+    RuleOrdinal,
 };
-use ryo_plan::{BindingNumber, Crossing, CrossingBound, NodeDemand, RuleCut};
-use ryo_programs::{Admission, BoundPrograms, HostFiles, Programs};
+use ryo_plan::BindingNumber;
+use ryo_programs::{BoundPrograms, Programs};
 use ryo_relations::{
-    Catalog, CatalogService, Class, Description, DescriptionService, Relation, TreeReading,
+    Catalog, Class, Description, Relation, TreeReading,
 };
 use ryo_screen::domain::price::service::PriceService;
 use ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase;
@@ -24,21 +23,22 @@ use ryo_screen::{
     WordMatch, WordScan,
 };
 use ryo_symbols::Intern;
-use ryo_symbols::{Lookup, TextBytes, TextId};
+use ryo_symbols::{TextBytes, TextId};
 use ryo_table::{
-    ByteSpan, CellWord, ColumnNumber, ColumnRead, Position, RowNumber, TableRead, Tables,
+    CellWord, ColumnNumber, ColumnRead, RowNumber, StoredRead, TableRead,
+    Tables,
 };
-use ryo_tree::{FileTree, KindsPresent, TreeRead};
+use ryo_tree::TreeRead;
 
 /// What execute's per-file view holds to implement `ScreenFile` over a store `S` (finding 1, L47): the filled
 /// relations in slots that never move, the worker's word texts, and the cells whose word has no run id with their text
 /// (mirrors `let FactSource::Catalog(rel) = source else { return None };`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:243).
-struct WorkerFile<'w, S: Tables> {
+struct WorkerFile<'w, S: Tables, T: TreeRead, W: Intern> {
     /// The worker's store, which lends each filled relation in place.
-    store: &'w S,
+    store: &'w std::cell::RefCell<ryo_operators::FileBuffers<S>>,
     /// The file's tree.
-    tree: &'w FileTree,
+    tree: &'w T,
     /// The file's bytes.
     source: &'w [u8],
     /// The file's path.
@@ -46,7 +46,7 @@ struct WorkerFile<'w, S: Tables> {
     /// One word per tree position.
     words: &'w [TextId],
     /// The worker's dictionary texts, indexed by `TextId`.
-    dictionary: &'w ryo_symbols::Dictionary,
+    dictionary: &'w std::cell::RefCell<W>,
     /// Code-indexed field vocabulary for the active file.
     fields: &'w [CellWord],
     /// Actual installed projections requiring a domain.
@@ -60,7 +60,11 @@ struct WorkerFile<'w, S: Tables> {
     /// Counts actual first fills behind facts.
     fills: std::cell::Cell<usize>,
     /// The worker's first-fill operation for a relation.
-    fill: &'w dyn Fn(Relation) -> Option<S::Table>,
+    fill: &'w dyn Fn(
+        Relation,
+        &mut ryo_operators::FileBuffers<S>,
+        &mut W,
+    ) -> Option<S::Table>,
     /// The cells whose word has no number in the worker's dictionary, with their text.
     unnumbered: HashMap<CellWord, Box<[u8]>>,
 }
@@ -68,13 +72,13 @@ struct WorkerFile<'w, S: Tables> {
 /// Finding 1 and L47 (proof): the fixture exercises first-fill and word routing; `text` reads the worker's dictionary and
 /// `any_word` hands an unnumbered cell as its text (mirrors `None => pattern.is_match(subject),`
 /// @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:251).
-impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
-    type Tree = FileTree;
+impl<'w, S: Tables, T: TreeRead, W: Intern> ScreenFile for WorkerFile<'w, S, T, W> {
+    type Tree = T;
     type Reader<'r>
         = S::Reader<'r>
     where
         Self: 'r;
-    fn tree(&self) -> &FileTree {
+    fn tree(&self) -> &T {
         self.tree
     }
     fn source(&self) -> ByteSlice<'_> {
@@ -100,26 +104,38 @@ impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
         &self.partial
     }
     fn rows_known(&self, relation: Relation) -> RowsKnown {
+        if self.partial.contains(&relation) {
+            return RowsKnown::Unknown;
+        }
         match self
             .filled
             .get(&relation)
             .and_then(|slot| slot.get())
             .and_then(Option::as_ref)
         {
-            Some(table) if usize::from(self.store.read(table).rows()) == 0 => RowsKnown::NoRows,
+            Some(table) if usize::from(self.store.borrow_mut().read(table).rows()) == 0 => {
+                RowsKnown::NoRows
+            }
             Some(_) => RowsKnown::Rows,
             None => RowsKnown::Unknown,
         }
     }
     fn facts(&self, relation: Relation) -> Facts<Self::Reader<'_>> {
+        if self.partial.contains(&relation) {
+            return Facts::Unknown;
+        }
         match self.filled.get(&relation).and_then(|slot| {
             slot.get_or_init(|| {
                 self.fills.set(self.fills.get() + 1);
-                (self.fill)(relation)
+                (self.fill)(
+                    relation,
+                    &mut self.store.borrow_mut(),
+                    &mut self.dictionary.borrow_mut(),
+                )
             })
             .as_ref()
         }) {
-            Some(table) => Facts::Rows(self.store.read(table)),
+            Some(table) => Facts::Rows(self.store.borrow_mut().read(table)),
             None => Facts::Unknown,
         }
     }
@@ -129,6 +145,9 @@ impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
         column: ColumnNumber,
         mut test: impl FnMut(ScreenWord<'_>) -> WordMatch,
     ) -> WordScan {
+        if self.partial.contains(&relation) {
+            return WordScan::Unknown;
+        }
         let Some(table) = self
             .filled
             .get(&relation)
@@ -137,7 +156,7 @@ impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
         else {
             return WordScan::Unknown;
         };
-        let reader = self.store.read(table);
+        let reader = self.store.borrow_mut().read(table);
         let cursor = reader.column(column);
         for index in 0..usize::from(reader.rows()) {
             let Ok(row) = u32::try_from(index) else {
@@ -145,7 +164,13 @@ impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
             };
             let cell = cursor.at(RowNumber::from(row));
             let word = match self.unnumbered.get(&cell) {
-                Some(text) => ScreenWord::Text(TextBytes::from(text.as_ref())),
+                Some(bytes) => {
+                    let text = TextBytes::from(bytes.as_ref());
+                    match self.find(text) {
+                        ryo_symbols::TextLookup::Found(id) => ScreenWord::Known(id),
+                        ryo_symbols::TextLookup::Missing => ScreenWord::Text(text),
+                    }
+                }
                 None => match u32::try_from(u64::from(cell)) {
                     Ok(raw) => ScreenWord::Known(TextId::from(raw)),
                     Err(_) => return WordScan::Unknown,
@@ -157,14 +182,18 @@ impl<'w, S: Tables> ScreenFile for WorkerFile<'w, S> {
         }
         WordScan::NoneMatched
     }
-    fn text(&self, id: TextId) -> TextBytes<'_> {
-        self.dictionary.text(id)
+    fn test_text(
+        &self,
+        id: TextId,
+        test: impl for<'a> FnOnce(TextBytes<'a>) -> WordMatch,
+    ) -> WordMatch {
+        test(self.dictionary.borrow().text(id))
     }
     fn field_words(&self) -> &[CellWord] {
         self.fields
     }
     fn find(&self, spelling: TextBytes<'_>) -> ryo_symbols::TextLookup {
-        self.dictionary.find(spelling)
+        self.dictionary.borrow().find(spelling)
     }
     fn projection_domain(
         &self,
@@ -193,6 +222,13 @@ fn column_matches<F: ScreenFile>(
     predicate: usize,
     slots: &mut [Option<(u32, u32, TextId, PredicateOutcome)>; 4096],
 ) -> WordScan {
+    let scoped = |id| match file.test_text(id, |text| match pattern.holds(text) {
+        PredicateOutcome::Holds => WordMatch::Matches,
+        PredicateOutcome::Fails => WordMatch::Misses,
+    }) {
+        WordMatch::Matches => PredicateOutcome::Holds,
+        WordMatch::Misses => PredicateOutcome::Fails,
+    };
     file.any_word(relation, column, |word| {
         let outcome = match word {
             ScreenWord::Text(text) => pattern.holds(text),
@@ -205,13 +241,13 @@ fn column_matches<F: ScreenFile>(
                     match *slot {
                         Some((a, b, c, result)) if (a, b, c) == (s, p, id) => result,
                         _ => {
-                            let result = pattern.holds(file.text(id));
+                            let result = scoped(id);
                             *slot = Some((s, p, id, result));
                             result
                         }
                     }
                 }
-                _ => pattern.holds(file.text(id)),
+                _ => scoped(id),
             },
         };
         match outcome {
@@ -219,128 +255,6 @@ fn column_matches<F: ScreenFile>(
             PredicateOutcome::Fails => WordMatch::Misses,
         }
     })
-}
-
-/// A distinct prepared comparison shared across calls (regexes.rs:83,109).
-#[derive(Clone, PartialEq, Eq, Hash)]
-enum PatternKey {
-    /// Preserve the complete list when compiling a glob disjunction.
-    Globs(Vec<ryo_operators::LiteralText>),
-    /// Keep regex bytes distinct from the glob keys.
-    Regex(Box<[u8]>),
-}
-
-/// Each key publishes one compiled result without holding the map lock during initialization.
-type Slot = Arc<OnceLock<Result<BoundComparison, OperatorFault>>>;
-#[derive(Default)]
-struct PatternMemo {
-    /// Entries shared across successive preparations.
-    slots: Mutex<HashMap<PatternKey, Slot>>,
-}
-impl PatternMemo {
-    /// Initialize the list once outside the directory lock; two owners can initialize independent lists.
-    fn bind<C: Compare>(&self, compare: &C, key: PatternKey) -> Slot {
-        let entry = self
-            .slots
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .entry(key.clone())
-            .or_default()
-            .clone();
-        entry.get_or_init(|| match &key {
-            PatternKey::Globs(patterns) => compare.bind_globs(patterns),
-            PatternKey::Regex(bytes) => compare.bind(
-                ryo_operators::Function::Matches,
-                TextBytes::from(bytes.as_ref()),
-            ),
-        });
-        entry
-    }
-}
-
-/// After the literal gate, a bind refusal keeps both polarities possible (pair_checks.rs:503).
-fn may_match(result: Option<&BoundComparison>, text: TextBytes<'_>, positive: bool) -> bool {
-    result.is_none_or(|test| (test.holds(text) == PredicateOutcome::Holds) == positive)
-}
-
-/// The InvalidPattern guard simplifies to ANY on failure and EMPTY on success (compact.rs:42-49).
-#[derive(PartialEq, Debug)]
-enum InvalidPatternGuard {
-    /// Every file may reach the invalid case; the dependent certificate is unusable.
-    Any,
-    /// No file reaches the invalid case.
-    Empty,
-}
-
-fn invalid_guard(comparison: Option<&BoundComparison>) -> InvalidPatternGuard {
-    match comparison {
-        Some(_) => InvalidPatternGuard::Empty,
-        None => InvalidPatternGuard::Any,
-    }
-}
-
-/// Success shares the memo slot. A refused list keeps either polarity possible and blocks an exact proof.
-fn pattern_cases<C: Compare>(
-    memo: &PatternMemo,
-    compare: &C,
-    list: &[ryo_operators::LiteralText],
-    text: TextBytes<'_>,
-) {
-    let first = memo.bind(compare, PatternKey::Globs(list.to_vec()));
-    let second = memo.bind(compare, PatternKey::Globs(list.to_vec()));
-    assert!(Arc::ptr_eq(&first, &second));
-    let valid = first.get().and_then(|r| r.as_ref().ok());
-    if valid.is_none() {
-        assert!(may_match(valid, text, true) && may_match(valid, text, false));
-        assert_eq!(invalid_guard(valid), InvalidPatternGuard::Any);
-    } else {
-        assert_eq!(invalid_guard(valid), InvalidPatternGuard::Empty);
-    }
-}
-
-/// The target a rule's file requirements are kept for: a language, or the files no language claims.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RequirementTarget {
-    /// One language's files.
-    Claimed(LanguageNumber),
-    /// The files no language claims.
-    Unclaimed,
-}
-
-/// One rule's file requirements (build 139's `Requirements`, the content clauses), shared by every worker.
-struct RuleRequirements {
-    /// The clause words, as text, before the call owner binds them.
-    clauses: Vec<Box<[u8]>>,
-}
-
-/// The requirement cache `ScreenRequirements` holds: one per loaded `Programs`, with an independent lock for each program.
-#[derive(Default)]
-struct RequirementCache {
-    /// Each rule's requirements made so far, by rule and target.
-    held: Vec<Mutex<Vec<(RequirementTarget, Arc<RuleRequirements>)>>>,
-}
-
-impl RequirementCache {
-    /// R-SCR-1, decision 9: a rule's requirements are made once per rule and language for the loaded rules and shared
-    /// by every worker; the answer says whether this call made them (mirrors
-    /// `let mut held = self.requirements.lock().unwrap_or_else(std::sync::PoisonError::into_inner);`
-    /// @2a207464c:crates/ryo/crates/executor/src/check_session.rs:135).
-    fn find_or_make(
-        &self,
-        rule: usize,
-        target: RequirementTarget,
-        make: impl FnOnce() -> RuleRequirements,
-    ) -> (Arc<RuleRequirements>, bool) {
-        let mut held = self.held[rule]
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if let Some((_, found)) = held.iter().find(|(t, _)| *t == target) {
-            return (Arc::clone(found), false);
-        }
-        let made = Arc::new(make());
-        held.push((target, Arc::clone(&made)));
-        (made, true)
-    }
 }
 
 /// R-SCR-1 (decision 9): the caller hands the requirement cache kept beside the loaded `Programs`, and a language
@@ -393,123 +307,129 @@ fn sent<T: Send>() {}
 /// @2a207464c:crates/ryo/crates/executor/src/pair_summary/regexes.rs:14, which they replace).
 fn screens_cross_workers() {
     shared::<Screens>();
-    shared::<PatternMemo>();
     shared::<ScreenRequirements>();
-    shared::<RequirementCache>();
     sent::<ScreenScratch>();
 }
 
-/// The concrete environment used at the edge (pairs.rs:78-113).
+/// Factory-local comparison results, consumed in preparation order for both pattern forms.
+struct LocalCompare(Mutex<std::collections::VecDeque<Result<BoundComparison, OperatorFault>>>);
+impl LocalCompare {
+    fn next(&self) -> Result<BoundComparison, OperatorFault> {
+        self.0.lock().unwrap().pop_front().expect("one comparison per scripted bind")
+    }
+}
+impl Compare for LocalCompare {
+    fn bind(&self, _: ryo_operators::Function, _: TextBytes<'_>) -> Result<BoundComparison, OperatorFault> {
+        self.next()
+    }
+    fn bind_globs(&self, _: &[ryo_operators::LiteralText]) -> Result<BoundComparison, OperatorFault> {
+        self.next()
+    }
+}
+
+/// Empty relation catalog used for the unclaimed target. A column lookup cannot produce a column.
+struct LocalCatalog;
+impl Catalog for LocalCatalog {
+    fn column_name(&self, _: ryo_relations::Column) -> ryo_relations::NameRef<'static> {
+        panic!("empty catalog has no such item")
+    }
+    fn column_named(&self, _: ryo_relations::Relation, _: ryo_relations::NameRef<'_>) -> ryo_relations::ColumnLookup {
+        ryo_relations::ColumnLookup::NotAColumn
+    }
+    fn columns(&self, _: ryo_relations::Relation) -> &'static [ryo_relations::Column] {
+        &[]
+    }
+    fn covers_own_tree_for(&self, _: ryo_relations::Relation, _: ryo_relations::Expansions) -> ryo_relations::TreeCoverage {
+        ryo_relations::TreeCoverage::NotOwnTree
+    }
+    fn effective_extent(&self, extent: ryo_relations::NodeExtent, _: ryo_relations::Expansions) -> ryo_relations::NodeExtent {
+        extent
+    }
+    fn fact_form(&self, _: ryo_relations::Relation) -> ryo_relations::FactForm {
+        ryo_relations::FactForm::NodeTable(ryo_relations::NodeExtent::Own)
+    }
+    fn host_cell_kind(&self, _: ryo_relations::HostKind) -> ryo_table::CellKind {
+        ryo_table::CellKind::Number
+    }
+    fn is_key(&self, _: ryo_relations::Column) -> ryo_relations::ColumnKeyness {
+        panic!("empty catalog has no such item")
+    }
+    fn key_columns(&self, _: ryo_relations::Relation) -> &'static [ryo_relations::Column] {
+        &[]
+    }
+    fn kind(&self, _: ryo_relations::Column) -> ryo_table::CellKind {
+        panic!("empty catalog has no such item")
+    }
+    fn kinds(&self, _: ryo_relations::Relation) -> &'static [ryo_table::CellKind] {
+        &[]
+    }
+    fn name(&self, _: ryo_relations::Relation) -> ryo_relations::NameRef<'static> {
+        panic!("empty catalog has no such item")
+    }
+    fn number_of(&self, _: ryo_relations::Relation) -> ryo_table::Count {
+        0_usize.into()
+    }
+    fn relation_named(&self, _: ryo_relations::NameRef<'_>) -> ryo_relations::RelationLookup {
+        ryo_relations::RelationLookup::NotARelation
+    }
+    fn relation_of(&self, _: ryo_relations::Column) -> ryo_relations::Relation {
+        panic!("empty catalog has no such item")
+    }
+    fn scope_of(&self, _: ryo_relations::Relation) -> ryo_relations::RowScope {
+        ryo_relations::RowScope::File
+    }
+    fn tree_reading(&self, _: ryo_relations::Relation) -> ryo_relations::TreeReading {
+        TreeReading::Filled
+    }
+    fn all(&self) -> &'static [ryo_relations::Relation] {
+        &[]
+    }
+}
+
+/// Relation metadata for the engine-only description case.
+struct LocalDescription;
+impl Description for LocalDescription {
+    fn class_of(&self, _: ryo_relations::Relation) -> ryo_relations::Class {
+        Class::Engine
+    }
+    fn folder_of(&self, _: ryo_relations::Relation) -> ryo_relations::Folder {
+        "test".into()
+    }
+    fn needs_notes(&self, _: ryo_relations::Relation) -> ryo_relations::RelationNotes {
+        ryo_relations::RelationNotes::Unneeded
+    }
+    fn promise_of(&self, _: ryo_relations::Relation) -> ryo_relations::RelationPromise {
+        ryo_relations::RelationPromise::Baseline
+    }
+    fn provenance_of(&self, _: ryo_relations::Relation) -> ryo_relations::Provenance {
+        ryo_relations::Provenance::Engine
+    }
+    fn vocabulary_of(&self, _: ryo_relations::Column) -> ryo_relations::Vocabulary {
+        ryo_relations::Vocabulary::Open
+    }
+}
+
+/// The five factory inputs belong to this probe or to screen itself.
 struct Env;
 impl PrepareScreensEnv for Env {
-    type Price = PriceService<InstrumentsOff>;
-    type Compare = CompareService<InstrumentsOff>;
-    type Catalog = CatalogService;
-    type Description = DescriptionService;
-    type Instruments = InstrumentsOff;
+    type Price = PriceService<PointLog>;
+    type Compare = LocalCompare;
+    type Catalog = LocalCatalog;
+    type Description = LocalDescription;
+    type Instruments = PointLog;
 }
 
-/// Exercise the five factory inputs; the result must implement the preparation interface.
-fn composed() -> impl PrepareScreensUseCase {
-    PrepareScreensUseCaseImpl::<Env>::new(
-        PriceService::new(InstrumentsOff::new()),
-        CompareService::new(InstrumentsOff::new()),
-        CatalogService::default(),
-        DescriptionService::default(),
-        InstrumentsOff::new(),
-    )
-}
-
-/// Finding 4, L47, L72: a cut rule's roots are its crossing steps in the rule's own numbering, mapped to the call's
-/// merged plan through `BoundPrograms::node`; a rule with no cut is rooted at its emit (mirrors
-/// `Some(cut) => cut.inputs.clone(),` @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:419).
-fn target_nodes(
-    programs: &Programs,
-    bound: &BoundPrograms,
-    rule: RuleOrdinal,
-    out: &mut Vec<PlanNodeId>,
-) {
-    for &binding in bound.bindings(rule) {
-        if bound.reads(binding).is_err() {
-            continue;
-        }
-        match programs.cut(rule) {
-            RuleCut::Split(cut) => out.extend(
-                cut.crossing
-                    .iter()
-                    .map(|crossing| bound.node(binding, crossing.step)),
-            ),
-            RuleCut::FileLocal | RuleCut::ProjectOnly => out.push(bound.emit(binding).node),
-        }
-    }
-}
-
-/// The file-local steps a node demand reads (mirrors `Self::Column { step, .. } => out.push(*step),`
-/// @2a207464c:crates/ryo/crates/executor/src/finish/session/demand.rs:174).
-fn demand_steps(demand: &NodeDemand, out: &mut Vec<StepNumber>) {
-    match demand {
-        NodeDemand::Column { step, .. } => out.push(*step),
-        NodeDemand::Children(inner, _)
-        | NodeDemand::Below(inner, _)
-        | NodeDemand::Above(inner, _) => {
-            demand_steps(inner, out);
-        }
-        NodeDemand::Union(parts) => parts.iter().for_each(|part| demand_steps(part, out)),
-    }
-}
-
-/// Finding 4 (`domain_steps`): a crossing input whose rows come from exactly one file-local step, read from plan's
-/// `Crossing.bound` where build 139 read `Partition.domains` or `reach` (mirrors
-/// `let nodes = c.domains.get(n).map(|(_, nodes)| nodes).or_else(|| c.reach.get(n))?;`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:410).
-fn domain_step(crossing: &Crossing, steps: &mut Vec<StepNumber>) -> usize {
-    steps.clear();
-    match &crossing.bound {
-        CrossingBound::KeyedBy { nodes, .. } | CrossingBound::Reachable(nodes) => {
-            demand_steps(nodes, steps)
-        }
-        CrossingBound::All | CrossingBound::BelowAncestorDomain(_) => {}
-    }
-    steps.sort_unstable();
-    steps.dedup();
-    steps.len()
-}
-
-/// Finding 8, L13: a node's own byte span is `TreeRead::span_of` (mirrors
-/// `pub fn span_bytes(table: &crate::languages::NodeTable, i: usize) -> std::ops::Range<usize> {`
-/// @2a207464c:crates/ryo/crates/executor/src/first.rs:48).
-fn span_bytes<T: TreeRead>(tree: &T, at: Position) -> ByteSpan {
-    tree.span_of(at)
-}
-
-/// N9, L60: injected relation services answer both preparation questions (mirrors
-/// `|| relations::service::class_of(rel) == relations::types::Class::Engine`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/pairs.rs:87).
-fn engine_class(
-    catalog: &impl Catalog,
-    description: &impl Description,
-    relation: Relation,
-) -> (Class, TreeReading) {
-    (
-        description.class_of(relation),
-        catalog.tree_reading(relation),
-    )
-}
-
-/// L11 (proof): the kind walk reads the kinds present in the file (mirrors
-/// `for (group, kinds) in node_table::kinds_present(tree).0.iter().enumerate() {`
-/// @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:390).
-fn kinds_seen(kinds: &KindsPresent) -> usize {
-    kinds.kinds().count()
-}
-
-/// L17 (proof): an id at or above the dictionary's count answers the empty text, so the regex tests over Symbol cells
-/// need no guard (mirrors `return apply(&mut |id| regex.is_match(&symbols[id as usize]));`
-/// @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:99).
-fn text_past_the_end<L: Lookup>(words: &L) -> usize {
-    let bytes: &[u8] = words.text(TextId::from(u32::MAX)).into();
-    assert!(bytes.is_empty());
-    bytes.len()
+/// Prepare an unclaimed empty target and verify that no relation or requirement was scheduled.
+fn composed(programs: &Programs, bound: &BoundPrograms, words: &mut impl Intern) {
+    let kit = PointLog::default();
+    let service = PrepareScreensUseCaseImpl::<Env>::new(
+        PriceService::new(kit.clone()), LocalCompare(Mutex::default()), LocalCatalog, LocalDescription, kit,
+    );
+    let screens = service.prepare_screens(
+        programs, &ScreenRequirements::default(), bound, &[], ScreenTarget::Unclaimed, words,
+    );
+    assert!(screens.asked_first().is_empty());
+    assert_eq!(usize::from(screens.requirement_programs()), 0);
 }
 
 /// Resolve a field code through the actual file and find a literal through its dictionary (pair_skip.rs:402).
@@ -528,36 +448,16 @@ fn one_presence() -> ryo_screen::Presence {
     ryo_tree::Presence::Present
 }
 
-/// L72 (proof): the admission carries whether a host table is keyed by file, and a default preparation has no input demands in its
-/// program (mirrors `let numbered_host = hosted.iter().any(has_files);`
-/// @2a207464c:crates/ryo/crates/executor/src/check_session/replay/batch.rs:165).
-fn admission_files(admission: &Admission) -> HostFiles {
-    assert!(PreparedProgram::default().demands().is_empty());
-    admission.file_cells
-}
-
 /// L47 (proof): the screen reads a word's text through the file port (mirrors
 /// `return apply(&mut |id| regex.is_match(&symbols[id as usize]));`
 /// @2a207464c:crates/ryo/crates/executor/src/pair_checks.rs:102).
 fn word_length<F: ScreenFile>(file: &F, word: TextId) -> usize {
-    <&[u8]>::from(file.text(word)).len()
-}
-
-/// M3.48, check_session.rs:965. Count the maker's insertion and preserve the same cached value on reuse.
-fn requirement_count() {
-    let cache = RequirementCache {
-        held: vec![Mutex::default()],
-    };
-    let mut total = 0;
-    let make = || RuleRequirements {
-        clauses: Vec::new(),
-    };
-    let (first, inserted) = cache.find_or_make(0, RequirementTarget::Unclaimed, make);
-    total += usize::from(inserted);
-    let (second, inserted) = cache.find_or_make(0, RequirementTarget::Unclaimed, make);
-    total += usize::from(inserted);
-    assert_eq!(total, 1);
-    assert!(Arc::ptr_eq(&first, &second));
+    let mut len = 0;
+    file.test_text(word, |text| {
+        len = <&[u8]>::from(text).len();
+        WordMatch::Matches
+    });
+    len
 }
 
 /// M2.31 and M2.93, pairs.rs:341-344. A shared static origin changes the mask only for a demanded projection.
@@ -591,65 +491,39 @@ fn tree_needs(
         .collect()
 }
 
-/// M1.34, check_session.rs:1136. Execute can implement the file lend from either actual PlanInputs vocabulary.
-fn active_fields<S: Tables, P: ryo_operators::PlanInputs<S>>(inputs: &P) -> &[CellWord] {
-    match inputs.field_words() {
-        ryo_operators::FieldWords::Fixed(words) | ryo_operators::FieldWords::File(words) => words,
+/// Local event log for observing the preparation service through its injected Instruments.
+#[derive(Clone, Default)]
+struct PointLog(Arc<Mutex<Vec<PointEvent>>>);
+
+/// Distinguish phase boundaries from outcomes so the tests can count each pass independently.
+#[derive(Debug, PartialEq)]
+enum PointEvent {
+    Enter(ryo_measure::PointName),
+    Leave(ryo_measure::PointName),
+    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+}
+
+impl ryo_measure::Instruments for PointLog {
+    type Start = ryo_measure::PointName;
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        self.0.lock().unwrap().push(PointEvent::Enter(point));
+        point
+    }
+    fn leave(&self, point: Self::Start, _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {
+        self.0.lock().unwrap().push(PointEvent::Leave(point));
+    }
+    fn outcome(&self, point: Self::Start, name: ryo_measure::OutcomeName) {
+        self.0.lock().unwrap().push(PointEvent::Outcome(point, name));
     }
 }
 
-/// M1.31, pair_summary.rs:1347-1442. Typed operator payloads lend all three witness compiler inputs.
-fn payloads<'a>(
-    items: &'a ryo_operators::SharedItems,
-    expr: &'a ryo_operators::SharedExpression,
-    rows: &'a ryo_operators::SharedRows,
-) -> (
-    &'a [ryo_operators::SelectItem],
-    &'a ryo_operators::PlanExpression,
-    &'a ryo_operators::RowsArguments,
-) {
-    (items.items(), expr.expression(), rows.arguments())
-}
-
-/// M1.37, pair_summary.rs:1389-1442. Preserve operand roles when following either union or antijoin.
-fn witness_inputs(plan: &PreparedProgram, node: PlanNodeId) -> Option<(StepNumber, StepNumber)> {
-    match plan.call(node) {
-        ryo_operators::OperatorCall::Union(args) => Some((args.left, args.right)),
-        ryo_operators::OperatorCall::Antijoin(args) => Some((args.left, args.right)),
-        _ => None,
-    }
-}
-
-/// M1.38, check_session/shared.rs:43-52. The step map survives the callback and addresses a binding.
-fn mapped_step<L: ryo_plan::Lower>(
-    lower: &L,
-    plan: &ryo_plan::Plan,
-    bindings: &[ryo_plan::WorkerRule],
-    binding: BindingNumber,
-    step: StepNumber,
-) -> PlanNodeId {
-    let owned = lower.logical(plan, bindings, |_, slots| slots);
-    owned.node(binding, step)
-}
-
-/// M1.6-8. Named values on the file, tree and operator interfaces round-trip through their specified representations.
-fn word_and_position(raw: u32) -> (u32, u32, u32) {
-    (
-        u32::from(ryo_table::Half::from(raw)),
-        u32::from(TextId::from(raw)),
-        u32::from(PlanNodeId::from(raw)),
-    )
-}
-
-/// M1.3. The recording kit observes the screen point and its matching leave.
-fn point_pair() {
-    use ryo_measure::Instruments;
-    use ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments;
-    let kit = RecordingInstruments::new();
-    let point = ryo_measure::PointName::literal(b"screen.prepare_screens");
-    let start = kit.enter(point);
-    kit.leave(start, 0_u64.into(), 0_u64.into());
-    ryo_measure::reports_every_point(&kit.events(), &[point]);
+/// M1.3. The pricing service enters and leaves its named point around arrangement.
+fn point_pair(program: &mut ryo_screen::WitnessProgram) {
+    use ryo_screen::domain::price::interface::Price;
+    let kit = PointLog::default();
+    let point = ryo_measure::PointName::literal(b"screen.prepare.arrange");
+    PriceService::new(kit.clone()).arrange(program);
+    assert_eq!(*kit.0.lock().unwrap(), [PointEvent::Enter(point), PointEvent::Leave(point)]);
 }
 
 /// Finding 15, pairs.rs:376-392. Both prepared columns and scratch positions remain borrowed by the iterator.
@@ -661,49 +535,72 @@ fn locations<'a>(
     scratch.located(screens, binding)
 }
 
-/// Finding 7, pair_checks.rs:620. Reserved spelling and ordinary literal identity have distinct lookup routes.
-fn reserved_identity<W: Intern>(words: &mut W, spelling: TextBytes<'_>) {
-    let reserved = words.reserve(spelling);
-    assert_eq!(words.text(reserved), spelling);
-    assert_ne!(
-        words.find(spelling),
-        ryo_symbols::TextLookup::Found(reserved)
-    );
-    let ordinary = words.intern(spelling);
-    assert_eq!(
-        words.find(spelling),
-        ryo_symbols::TextLookup::Found(ordinary)
-    );
-    assert_ne!(ordinary, reserved);
+/// P2.41/42, cost.rs:207. Price real populated programs with an external family schedule and the default service.
+struct LocalPrice;
+impl ryo_screen::domain::price::interface::Price for LocalPrice {
+    fn arrange(&self, program: &mut ryo_screen::WitnessProgram) {
+        program.arrange_by(|f| usize::from(f == ryo_screen::WitnessFamily::Fact).into());
+        point_pair(program);
+    }
 }
 
-/// Finding 18, pairs.rs:281-297. Read one initially empty slot twice; both readers coexist across the second fill ask.
-fn first_fill<S: Tables>(file: &WorkerFile<'_, S>, relation: Relation) {
-    assert!(
-        file.filled
-            .get(&relation)
-            .is_some_and(|slot| slot.get().is_none())
-    );
-    let before = file.fills.get();
-    let Facts::Rows(first) = file.facts(relation) else {
-        panic!("fixture supplies this relation")
+/// P2.37/38/42, check_session.rs:1280-1310. Delegate both passes and read proof data only for exact candidates.
+fn prepared_pass<F: ScreenFile>(
+    screens: &Screens,
+    binding: BindingNumber,
+    file: &F,
+    scratch: &mut ScreenScratch,
+) -> (usize, usize, usize) {
+    let mut verdict = [ryo_screen::Verdict::Run];
+    screens.contents(&[binding], file, scratch, &mut verdict);
+    screens.checks(&[binding], file, scratch, &mut verdict);
+    let nodes = if verdict[0] == ryo_screen::Verdict::ExactCandidate {
+        scratch
+            .located(screens, binding)
+            .map(|emit| emit.nodes.iter().count())
+            .sum()
+    } else {
+        0
     };
-    let Facts::Rows(second) = file.facts(relation) else {
-        panic!("second ask must return the filled reader")
-    };
-    assert_eq!(first.rows(), second.rows());
-    assert_eq!(file.fills.get() - before, 1);
+    (
+        nodes,
+        usize::from(scratch.distinct_pairs()),
+        usize::from(scratch.literal_positions()),
+    )
 }
 
-/// A regex compiled in one preparation is available to the next one (regexes.rs:109-117).
-fn regex_reuse<C: Compare>(
-    memo: &PatternMemo,
-    compare: &C,
-    pattern: &[u8],
-    subject: TextBytes<'_>,
-) -> bool {
-    let first = memo.bind(compare, PatternKey::Regex(pattern.into()));
-    let reused = memo.bind(compare, PatternKey::Regex(pattern.into()));
-    assert!(Arc::ptr_eq(&first, &reused));
-    may_match(reused.get().and_then(|r| r.as_ref().ok()), subject, true)
+/// P2.41, check_session/pairs.rs:34. A preparation fake can supply an empty prepared set without building an engine.
+struct EmptyPrep;
+impl PrepareScreensUseCase for EmptyPrep {
+    fn prepare_screens(
+        &self,
+        _: &Programs,
+        _: &ScreenRequirements,
+        _: &BoundPrograms,
+        _: &[RuleOrdinal],
+        _: ScreenTarget<'_>,
+        _: &mut impl Intern,
+    ) -> Screens {
+        Screens::empty()
+    }
+}
+
+/// The replacement preparation produces its own empty response independently on every call.
+fn independent_preparation(programs: &Programs, bound: &BoundPrograms, words: &mut impl Intern) {
+    let screens = EmptyPrep.prepare_screens(
+        programs, &ScreenRequirements::default(), bound, &[], ScreenTarget::Unclaimed, words,
+    );
+    assert!(screens.asked_first().is_empty());
+    assert_eq!(usize::from(screens.requirement_programs()), 0);
+}
+
+/// A caller can retain the first borrowed file reader across a second relation ask.
+fn borrowed_readers<F: ScreenFile>(
+    file: &F,
+    first: Relation,
+    next: Relation,
+) -> (Facts<F::Reader<'_>>, Facts<F::Reader<'_>>) {
+    let first = file.facts(first);
+    let next = file.facts(next);
+    (first, next)
 }

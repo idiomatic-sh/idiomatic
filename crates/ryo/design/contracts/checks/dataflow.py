@@ -64,13 +64,28 @@ for c in crates:
 def sections(listing):
     """line number -> section name (USE CASES, PORTS, FACTORIES), or None outside them"""
     out, cur = {}, None
+    found = []
     for n, raw in enumerate(open(listing, errors="replace"), 1):
+        if re.fullmatch(r"# [A-Z][A-Z ]+\n?", raw) and raw[2:].strip() not in {
+                "USE CASES", "PORTS", "FACTORIES", "NO LONGER PUBLIC"}:
+            raise ValueError(f"{listing}:{n}: unexpected public heading {raw.strip()}")
         if raw.startswith("# USE CASES"): cur = "USE CASES"
         elif raw.startswith("# PORTS"): cur = "PORTS"
         elif raw.startswith("# FACTORIES"): cur = "FACTORIES"
         elif raw.startswith("# NO LONGER PUBLIC"): cur = None
+        if re.match(r"^# (?:USE CASES|PORTS|FACTORIES|NO LONGER PUBLIC)(?:$| \()", raw):
+            found.append(raw[2:].split(" (")[0].strip())
         out[n] = cur
+    if found != ["USE CASES", "PORTS", "FACTORIES", "NO LONGER PUBLIC"]:
+        raise ValueError(f"{listing}: missing, duplicate or misplaced public headings: {found}")
     return out
+
+bench_listing = os.path.join(ROOT, "benchmarks", "api.txt")
+with open(bench_listing) as source:
+    headings = set(source.read().splitlines())
+for heading in ("# Benchmark process and tool contracts", "# tools/profile_tools", "# lint_images"):
+    if heading not in headings:
+        raise ValueError(f"{bench_listing}: missing {heading}")
 
 SECTION = {c.listing: sections(c.listing) for c in crates}
 def sec(c, n): return SECTION[c.listing].get(n)
@@ -158,20 +173,32 @@ PRIVATE_IMPLS = collections.defaultdict(set)
 PRIVATE_CALLS = collections.defaultdict(set)
 for c in crates:
     lines = open(c.listing, errors="replace").read().split("\n")
-    libs = [c.lib]
     for i, raw in enumerate(lines):
+        if raw.startswith("# NO LONGER PUBLIC"):
+            break
+        subject = re.match(r"^# (ryo_\w+) (?:CALLS|IMPLEMENTS)\b", raw)
+        if subject and subject[1] != c.lib:
+            continue
         if not raw.startswith("#"): continue
         for word, store in (("IMPLEMENTS", PRIVATE_IMPLS), ("CALLS", PRIVATE_CALLS)):
             if word not in raw: continue
             # the paragraph: this line, the next comment line, and the indented (`#   `) lines after it (DATAFLOW 29 Nov:
             # was the next line only, so the languages' five-line CALLS paragraph lost its last three lines)
             text, j = raw, i + 1
-            while j < len(lines) and lines[j].startswith("#") and word not in lines[j] and (j == i + 1 or re.match(r"^#\s{2,}\S", lines[j])):
+            while j < len(lines) and lines[j].startswith("#") and not re.search(r"\b(?:CALLS|IMPLEMENTS)\b", lines[j]) and (j == i + 1 or re.match(r"^#\s{2,}\S", lines[j])):
                 text += " " + lines[j]; j += 1
-            text = text.split(word, 1)[1]
+            text = re.split(r"\b" + ("IMPLEMENTS" if word == "CALLS" else "CALLS") + r"\b", text.split(word, 1)[1])[0]
+            if word == "IMPLEMENTS" and c.lib in EDGES:
+                for interface, marker in re.findall(r"`([\w:]+)`\s*\(`?([A-Z]\w*)<", text):
+                    target = is_interface(interface)
+                    if target:
+                        src = f"{c.lib}::{marker}"
+                        node(src, "adapter", c, marker, i + 1)
+                        edge(src, target, "implements")
             for m in re.finditer(r"`([^`]+)`", text):
                 for cc, d in traits_in(m.group(1).replace("<language>", c.lib[4:])):
-                    if d.path in NODES and cc.lib != c.lib or (word == "IMPLEMENTS" and d.path in NODES): store[c.lib].add(d.path)
+                    if d.path in NODES:
+                        store[c.lib].add(d.path)
         um = re.match(r"^#\s+(ryo_[a-z_]+)::(\{[^}]*\}|[A-Za-z_:]+)", raw)
         if um and um.group(1) != c.lib and um.group(1) in bylib:
             body = um.group(2).strip("{}")
@@ -229,6 +256,13 @@ for c in crates:
     for d in c.defs.values():
         for m in d.inherent:
             s = sec(c, m.line)
+            receiver = m.params and re.match(r"^(?:&(?:'\w+\s+)?(?:mut\s+)?|mut\s+)?self(?:$|\s*:)", m.params[0].strip())
+            if s == "FACTORIES" and receiver:
+                fid = f"{d.path}::{m.name}"
+                node(fid, "method", c, f"{d.name}::{m.name}()", m.line)
+                if d.path in NODES:
+                    edge(d.path, fid, "calls", ["receiver"])
+                continue
             if s == "FACTORIES" or (m.name == "new" and d.path in NODES and NODES[d.path].kind == "adapter"):
                 fid = f"{d.path}::{m.name}"
                 node(fid, "factory", c, f"{d.name}::{m.name}()", m.line); FACTORY[fid] = (c, m, d)
@@ -281,10 +315,17 @@ for tp, (c, d) in TRAIT_DEF.items():
             r = resolve(c.lib, sup.strip())
             if r and r[1].path in NODES: edge(tp, r[1].path, "extends")
 
-# adapter -> trait: what an impl's generics and where clause bound (the collaborators it holds)
+# An implementation can quantify a caller's store as well as the collaborators held by its receiver.
+pool = "ryo_store::domain::column_pool::interface::ColumnPool"
 for c, im, t, a in IMPLS:
-    for x in held_traits(c, (im.gen or "") + " " + (im.where or "") + " " + im.self_ty):
-        if x != t: edge(a, x, "calls", ["held"])
+    bounds = sw.split_top(im.gen[1:-1] if im.gen else "") + sw.split_top(im.where or "")
+    for bound in bounds:
+        parameter = bound.partition(":")[0].strip()
+        if not re.fullmatch(r"\w+", parameter) or not re.search(r"\b" + parameter + r"\b", im.self_ty):
+            continue
+        for x in held_traits(c, bound):
+            if x != pool and (x != t or a == "ryo_operators::kernels::swapped::value::Swapped"):
+                edge(a, x, "calls", ["held"])
 
 # factory -> adapter (builds) and factory -> trait (implements, for `-> impl Trait`); the built adapter holds what
 # the factory takes
@@ -306,11 +347,29 @@ for fid, (c, m, owner) in FACTORY.items():
         for b in sw.split_top(imp.group(1), "+"):
             t = is_interface(b.strip())
             if t: edge(fid, t, "implements")
+    # A port factory may hide the listed private adapter in its sibling adapters module.
+    if imp and "::factory::" in fid:
+        parent, selected = fid.rsplit("::factory::", 1)
+        adapter_mod = parent + "::adapters::" + selected + "::adapter::"
+        adapters = [d for d in c.defs.values() if d.private and d.kind == "struct" and d.path.startswith(adapter_mod)]
+        if len(adapters) == 1:
+            adapter = adapters[0]
+            built = adapter.path
+            node(built, "adapter", c, adapter.name, adapter.line)
+            for _, trait in traits_in(imp[1]):
+                if trait.path in TRAIT_DEF:
+                    edge(built, trait.path, "implements")
     if built and built in NODES:
         edge(fid, built, "builds")
     holder = built if built in NODES else fid
     for x in held_traits(c, param_text(m)):
         edge(holder, x, "calls", own_types(param_text(m)) or ["held"])
+    for parameter, env_path in re.findall(r"\b(\w+):\s*([\w:]+Env)\b", m.where or ""):
+        for _, env in traits_in(env_path):
+            for name, _, bounds, _ in env.assoc:
+                if f"{parameter}::{name}" in m.params:
+                    for x in held_traits(c, bounds):
+                        edge(holder, x, "calls", [name])
     if owner is not None:
         # a held field of the built struct (LintPorts, ValidatePorts) names the ports the adapter calls
         for cc, d in types_in(" ".join(m.params)):
@@ -331,13 +390,51 @@ for entry, used in paths.COMPOSITIONS.items():
         COMPOSED_CALLS.append(("missing entry", entry)); continue
     for u in used:
         if u in NODES:
-            edge(entry, u, "builds" if NODES[u].kind == "factory" else "calls", ["composition"])
+            concrete = NODES[u].kind in ("factory", "adapter", "value")
+            edge(entry, u, "builds" if concrete else "calls", ["composition"])
         else:
             COMPOSED_CALLS.append((entry, u))
 
 # ------------------------------------------------------------------ checks
 FAILS = []
 def fail(kind, text): FAILS.append((kind, text))
+
+# The store listing and its section 5 describe the pool calls hidden inside these methods.
+store = bylib["ryo_store"]
+pool_methods = {m.name: m for m in TRAIT_DEF[pool][1].methods} if pool in TRAIT_DEF else {}
+pool_calls = {
+    ("Stores", "worker"): ("share",),
+    ("Store", "write"): ("list", "take"),
+    ("Store", "write_prefix"): ("list", "take"),
+    ("WorkerTable", "drop"): ("give",),
+    ("WorkerWriter", "drop"): ("give",),
+}
+pool_types = "ryo_store::domain::column_pool::types::PoolColumns"
+pool_arguments = {"share": ["ryo_table::WorkerShare"], "list": ["ryo_table::Count"],
+                  "take": ["ryo_table::RowCount", "ryo_table::Count", "&mut " + pool_types], "give": [pool_types]}
+for (owner, method), calls in pool_calls.items():
+    source = "ryo_store::" + owner
+    caller = next((m for im in store.impls if adapter_id(store, im.self_ty) == source for m in im.methods
+                   if m.name == method), None)
+    definition = store.defs.get(source)
+    if not caller and definition:
+        caller = next((m for m in definition.inherent if m.name == method), None)
+    if not caller or not definition:
+        fail("pool", f"missing listed {owner}::{method}")
+        continue
+    node(source, "value", store, owner, definition.line)
+    src = source + "::" + method
+    node(src, "method", store, owner + "::" + method, caller.line)
+    edge(source, src, "calls")
+    for name in calls:
+        target = pool_methods.get(name)
+        if not target or target.params != ["&self", *pool_arguments[name]]:
+            fail("pool", f"{owner}::{method} requires ColumnPool::{name}({', '.join(pool_arguments[name])})")
+            continue
+        dst = pool + "::" + name
+        node(dst, "method", store, "ColumnPool::" + name, target.line)
+        edge(src, dst, "calls", pool_arguments[name])
+        edge(dst, pool, "calls")
 
 for entry, u in COMPOSED_CALLS:
     fail("composition", f"{entry}: composes `{u}`, which no listing offers as a factory or interface")
@@ -491,7 +588,43 @@ HOT_NAMES = {"CellWord", "TableRead", "ColumnRead", "TableWrite", "TableFill", "
              "WorkerReader", "WorkerColumn", "WorkerWriter", "PackedTable", "Store", "FileTree", "FileTreeWriter",
              "TreeRead", "TreeWrite"}
 HANDLE_RE = re.compile(r"(?<![\w:])[A-Z]\w*(?:::[A-Z]\w*)*::Table\b|<[^<>]*as\s+ryo_table::(?:Tables|StoreFactory)>::Table\b|\bryo_store::WorkerTable\b")
-OWNED_CELLS_RE = re.compile(r"(?:Vec|Box)<\s*\[?\s*ryo_table::(?:tables::types::)?CellWord")
+def cell_element(ty, aliases, seen=frozenset()):
+    """Follow owning element types. A reference points at storage owned elsewhere."""
+    ty = ty.strip()
+    if ty.startswith(("&", "*")):
+        return False
+    if ty in aliases and ty not in seen:
+        return cell_element(aliases[ty], aliases, seen | {ty})
+    if re.fullmatch(r"(?:[\w:]+::)?CellWord", ty):
+        return True
+    if ty.startswith("[") and ty.endswith("]"):
+        return cell_element(ty[1:-1].split(";", 1)[0], aliases, seen)
+    if ty.startswith("(") and ty.endswith(")"):
+        return any(cell_element(arg, aliases, seen) for arg in sw.split_top(ty[1:-1]))
+    if "<" in ty and ty.endswith(">"):
+        return any(cell_element(arg, aliases, seen) for arg in sw.split_top(ty.split("<", 1)[1][:-1]))
+    return False
+
+
+def owns_cells(text, aliases, visited=frozenset()):
+    for alias in aliases.keys() - visited:
+        expanded, count = re.subn(r"(?<![\w:])" + re.escape(alias) + r"\b", lambda _: aliases[alias], text)
+        if count and owns_cells(expanded, aliases, visited | {alias}):
+            return True
+    for match in re.finditer(r"\b(?:Vec|Box|Arc|Rc|VecDeque|HashSet|HashMap|BTreeSet|BTreeMap)\s*<", text):
+        end = sw.balanced(text, match.end() - 1)
+        if cell_element(text[match.start():end], aliases):
+            return True
+    return False
+
+
+cell_aliases = {}
+for crate in crates:
+    for _, line in crate.lines:
+        alias = re.match(r"pub type ([\w:]+) = (.+)", line)
+        if alias:
+            cell_aliases[alias[1]] = alias[2]
+
 # D2: the selected PlanInput is read on the worker whose Run holds both the inputs and the store.
 operators = bylib["ryo_operators"]
 run = resolve(operators.lib, "Run")
@@ -545,12 +678,96 @@ def every_signature():
             for m in im.methods:
                 if sec(c, m.line) is not None: yield c, f"{im.self_ty.split('::')[-1]}::{m.name}", m, None
 
+def listed_fields(d):
+    """Return named fields and the remaining declaration for hot-data checks."""
+    fields = list(d.fields)
+    body = d.body.strip()
+    if d.kind == "struct" and body.startswith("{") and body.endswith("}"):
+        remaining = []
+        for item in sw.split_top(body[1:-1]):
+            field = re.fullmatch(r"(?:pub\s+)?(\w+):\s*(.+)", item)
+            if field:
+                fields.append(field.groups())
+            else:
+                remaining.append(item)
+        body = " ".join(remaining)
+    elif d.kind == "struct" and body.startswith("(") and body.endswith(")"):
+        for index, ty in enumerate(sw.split_top(body[1:-1])):
+            fields.append((str(index), ty.removeprefix("pub ")))
+        body = ""
+    return fields, " ".join([body, d.gen, *(p for _, p in d.variants)])
+
+
+def local_word_loan(ty, crossing):
+    borrow = re.fullmatch(r"&\s*(?:'\w+\s+)?(.+)", ty.strip())
+    if not borrow:
+        return False
+    target = borrow[1].strip()
+    if crossing:
+        target = target.removeprefix("mut ")
+    sliced = target.startswith("[") and target.endswith("]")
+    if sliced:
+        target = target[1:-1].strip()
+    if not TYPE_RE.fullmatch(target):
+        return False
+    for owner, definition in names_in(target):
+        if sliced and (owner.lib, definition.name) == ("ryo_table", "CellWord"):
+            return True
+        if not sliced and (owner.lib, definition.name) == ("ryo_symbols", "Dictionary"):
+            return True
+    return False
+
+
+# Only payloads carried between workers count. CrossFileSink::numbers borrows the source on the sending worker.
+worker_calls = {
+    "ryo_execute": {"ScanWorkers::open", "CrossFileSink::rows", "CrossFileSink::frontier",
+                    "CrossFileSink::notes", "CrossFileSink::manifest"},
+    "ryo_cross_file": {"ReceiveUseCase::receive", "CrossFileUseCase::cross_file"},
+    "ryo_scheduler": {"SchedulerPort::run", "SpreadUseCase::spread", "spread"},
+}
+crossing = set()
+pending = []
+for c, where, m, _ in every_signature():
+    if m and where in worker_calls.get(c.lib, ()):
+        pending.extend(m.params)
+        if where != "ScanWorkers::open":  # open constructs its return value on the receiving worker
+            pending.append(m.ret or "")
+    # The owner consumes these calls' inputs locally and shares their results through FrozenScan.
+    if m and (c.lib, where) in {("ryo_execute", "ScanWorkers::share"), ("ryo_programs", "Bind::bind"),
+                                ("ryo_screen", "PrepareScreensUseCase::prepare_screens")}:
+        pending.append(m.ret or "")
+for impl in bylib["ryo_execute"].impls:
+    if impl.trait and impl.trait.split("::")[-1] == "ScanWorkers":
+        pending.extend(ty for name, _, ty in impl.assoc if name == "Shared")
+while pending:
+    payload = pending.pop()
+    for alias, target in cell_aliases.items():
+        if alias not in crossing and re.search(r"(?<![\w:])" + re.escape(alias) + r"\b", payload):
+            crossing.add(alias)
+            pending.append(target)
+    for _, record in types_in(payload):
+        if record.path not in crossing:
+            crossing.add(record.path)
+            fields, rest = listed_fields(record)
+            pending.extend([rest, *(ty for _, ty in fields)])
+
+
 for c, where, m, d in every_signature():
     text = sig_text(m) if m is not None else (d.body + " " + " ".join(t for _, t in d.fields) + " " + " ".join(p for _, p in d.variants) + " " + d.gen)
-    if c.lib not in {"ryo_table", "ryo_store"} and OWNED_CELLS_RE.search(text):
+    if c.lib not in {"ryo_table", "ryo_store"} and owns_cells(text, cell_aliases):
         fail("hot data", f"{SHORT[c.lib]}: `{where}` names an owned list of cells outside table and store")
+    checked = text
+    if m is None and d.kind == "struct":
+        fields, rest = listed_fields(d)
+        checked = rest
+        for name, ty in fields:
+            if local_word_loan(ty, d.path in crossing):
+                if d.path in crossing:
+                    fail("hot data", f"{SHORT[c.lib]}: `{where}.{name}` carries a borrowed {ty} across workers")
+            else:
+                checked += " " + ty
     if c.lib not in WORKER:
-        h = hot_in(text)
+        h = hot_in(checked)
         if h: fail("hot data", f"{SHORT[c.lib]}: `{where}` names {', '.join(h)}: hot data outside the worker's crates (only the store, table and tree own it; the worker's crates borrow it)")
     if m is not None and c.lib not in HOT_HOME:
         for what, signature in (("answers", m.ret or ""), ("takes", " ".join(m.params))):
@@ -599,13 +816,34 @@ def method_index():
 MIDX = method_index()
 IMPL_OF = collections.defaultdict(set)   # a type's short name -> the interfaces it implements (a concrete in a generic's place)
 for c, im, t, a in IMPLS: IMPL_OF[a.split("::")[-1]].add(t.split("::")[-1])
+probe_code = re.sub(r"//[^\n]*|/\*.*?\*/", "", paths.PROBE, flags=re.S)
+probe_functions = {match[1]: match[0] for match in re.finditer(
+    r"^pub fn (\w+)\b.*?^\}", probe_code, re.M | re.S)}
 STEP_FAILS = 0
 for pname, p in paths.PATHS.items():
+    calls = [step["call"] for step in p["steps"]]
+    if "ScanWorkers::share" in calls:
+        order = ["ScanWorkers::share", "Bind::bind", "PrepareScreensUseCase::prepare_screens", "SchedulerPort::run",
+                 "ScanWorkers::open", "FileBuffers::open", "ScanUseCase::scan", "Run::run",
+                 "ReceiveUseCase::receive", "ScanScratch::close"]
+        if [call for call in calls if call in order] != order:
+            fail("path", f"path {pname}: shared preparation, worker scan or close is out of order")
+        handoff = p["steps"][calls.index("ScanWorkers::share")]["type"]
+        fields = set(re.search(r"ScanInputs \{([^}]*)", handoff)[1].replace(",", " ").split())
+        actual = set(re.findall(r"\bpub (\w+):", bylib["ryo_execute"].byname["ScanInputs"][0].body))
+        if fields != actual:
+            fail("path", f"path {pname}: ScanInputs fields {fields} differ from listing {actual}")
     for i, st in enumerate(p["steps"], 1):
         call = st["call"]
         if call.startswith("(") or call == "-": continue
         key = re.sub(r"\(.*$", "", call).strip()
-        if key.split("::")[-1] not in paths.PROBE:
+        body = probe_code
+        if call == "Linter::instrumented":
+            body = probe_functions.get("b_bench", "")
+        elif pname == "c" and call in {"Linter::new", "Linter::lint", "RuleId::try_from", "Glob::try_from"}:
+            body = probe_functions.get("c_tm_check", "")
+        method = key.split("::")[-1]
+        if not re.search(r"(?:\.|::)" + re.escape(method) + r"\s*\(", body):
             fail("path", f"path {pname} step {i}: `{call}` is not called in the composition probe (checks/dataflow_paths.py PROBE)")
         hits = MIDX.get(key, [])
         if not hits:
@@ -622,6 +860,91 @@ for pname, p in paths.PATHS.items():
             if ident in named or ident == key.split("::")[0] or IMPL_OF.get(ident, set()) & named: continue
             if not re.search(r"\b" + re.escape(ident) + r"\b", texts):
                 fail("path", f"path {pname} step {i}: `{call}` does not carry `{ident}` on its listing")
+
+# Unit services have no constructor function. The composing entries select their Default implementations.
+for entry in ("ryo::linter::Linter::instrumented", "ryo_cli::resources::run"):
+    for concept in ("Catalog", "Description", "Terms", "Cells"):
+        service = resolve("ryo_relations", concept + "Service")
+        interface = resolve("ryo_relations", concept)
+        if (entry not in NODES or not service or not interface or
+                (service[1].path, interface[1].path, "implements", ()) not in EDGE_LIST):
+            fail("composition", f"{entry} needs the listed {concept}Service implementation")
+        else:
+            edge(entry, service[1].path, "builds", ["unit service"])
+
+# Require both private implementations supplied by the CLI's rows composition.
+for contract in ("ryo_lint::QueryHeadingsPort", "ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv"):
+    if contract not in PRIVATE_IMPLS["ryo_cli"]:
+        fail("composition", f"CLI rows composition lacks its implementation of {contract}")
+
+# SDK marker types are private. Use the listing's composition declaration and its compiled fit witness.
+sdk = bylib["ryo"]
+sdk_fit = open(os.path.join(ROOT, sdk.folder, "fit.rs")).read()
+for n, line in enumerate(open(sdk.listing), 1):
+    if not line.startswith("#") or sec(sdk, n) is None:
+        continue
+    for marker, env in re.findall(r"\b(Sdk\w+) implements (\w+Env)\b", line):
+        impl = re.search(r"\bimpl<[^\n]+?>\s+(ryo_\w+::[\w:]+::" + env + r") for " + marker + r"<", sdk_fit)
+        if not impl or impl[1] not in TRAIT_DEF:
+            fail("composition", f"{marker} implements {env} in the listing but lacks its fit witness")
+            continue
+        src = f"ryo::{marker}"
+        node(src, "adapter", sdk, marker, n)
+        edge(src, impl[1], "implements")
+
+# Image and profiler mains have move rows rather than public Rust signatures.
+GraphOwner = collections.namedtuple("GraphOwner", "lib folder")
+image_owner = GraphOwner("lint_images", "benchmarks")
+profiler_owner = GraphOwner("profiler", "tools/profiler")
+graph_crates = [*crates, image_owner, profiler_owner]
+profile_bins = {
+    "ryo-profile": ("tools/profiler/src/main.rs", ("clock", "counts", "trace", "hardware", "instructions",
+                                                   "samples", "run_counters", "on")),
+    "ryo-profile-alloc": ("tools/profiler/src/bin/ryo_profile_alloc/composition.rs", ("allocations", "heap_snapshot")),
+}
+for binary in ("vec_metered", "vec_ts_metered", "vec_rust_metered"):
+    profile_bins[binary] = (f"crates/ryo/benchmarks/lint_images/bin/{binary}.rs", ("on",))
+for binary, (dest, factories) in profile_bins.items():
+    image = binary.startswith("vec")
+    owner = image_owner if image else profiler_owner
+    SHORT[owner.lib] = owner.lib
+    moves = "benchmarks" if image else "outbound/profile"
+    rows = [line.rstrip().split("\t") for line in open(os.path.join(ROOT, moves, "moves.tsv"))]
+    evidence = " ".join(row[5] for row in rows if len(row) == 6 and row[3] == dest)
+    src = owner.lib + "::" + binary
+    node(src, "entry", owner, binary)
+    for name in factories:
+        dst = "ryo_profile::outbound::instruments::factory::" + name
+        if dst not in FACTORY or not re.search(r"\b" + name + r"\b", evidence):
+            fail("composition", f"{binary}: {dest} or its listed factory::{name} is missing")
+        else:
+            edge(src, dst, "builds")
+
+# Compare the graph that will be rendered with the listing-backed hand-offs.
+connections = {(src, dst, kind) for src, dst, kind, _ in EDGE_LIST}
+required = {("ryo_cli::resources::run", "ryo_python::linked", "builds")}
+if ("ryo_language (private)", "ryo_language::ExpectedRow", "calls") in connections:
+    fail("composition", "language production wiring reaches the removed test helper ExpectedRow")
+for marker, concept in (("SdkSyntax", "Syntax"), ("SdkCheck", "Check")):
+    required.add(("ryo::" + marker, f"ryo_ryoql::{concept.lower()}::service::{concept}Env", "implements"))
+for lib in LANG_LIBS:
+    required.add((lib + " (private)", "ryo_language::LanguageRegistration", "calls"))
+for lib in EDGES:
+    if not any(kind == "implements" and NODES[src].crate.lib == lib and dst == "ryo_language::LanguageRegistration"
+               for src, dst, kind in connections):
+        fail("composition", f"{lib}: no listed LanguageRegistration implementation for the production link entry")
+for (owner, method), calls in pool_calls.items():
+    for name in calls:
+        required.add((f"ryo_store::{owner}::{method}", pool + "::" + name, "calls"))
+population = "ryo_cross_file::inbound::use_cases::project_population::use_case::ProjectPopulationUseCaseImpl"
+for name in ("Catalog", "Description"):
+    required.add((population, f"ryo_relations::{name.lower()}::interface::{name}", "calls"))
+for src, dst, kind in sorted(required - connections):
+    fail("composition", f"missing {kind} edge from {src} to {dst}")
+for src, dst, kind in connections:
+    if kind == "calls" and ((src == "ryo_store::WorkerReader" and (dst == pool or dst.startswith(pool + "::")))
+                            or (src.endswith("::ReceiveUseCaseImpl") and dst == "ryo_table::tables::interface::Tables")):
+        fail("composition", f"unwarranted {src} call to {dst}")
 
 # ------------------------------------------------------------------ outputs
 def dedup_edges():
@@ -646,15 +969,15 @@ def passes_of(dst):
         return ts
     return []
 
-NS_ORDER = ["edges", "inbound", "application", "outbound", "languages", "domain"]
+NS_ORDER = ["benchmarks", "tools", "edges", "inbound", "application", "outbound", "languages", "domain"]
 def mid(nid): return "n" + format(abs(hash(nid)) % (10 ** 10), "d")
 IDS = {nid: f"n{i}" for i, nid in enumerate(sorted(NODES))}
 SHAPE = {"use case": "box", "interface": "box", "port": "component", "env": "hexagon", "factory": "ellipse",
-         "entry": "doubleoctagon", "adapter": "note", "value": "note"}
+         "method": "box", "entry": "doubleoctagon", "adapter": "note", "value": "note"}
 def write_dot(path):
     out = ["digraph dataflow {", '  rankdir=LR; node [fontname="Helvetica", fontsize=10]; edge [fontname="Helvetica", fontsize=8];']
     for ns in NS_ORDER:
-        libs = [c.lib for c in crates if NAMESPACE(c) == ns]
+        libs = [c.lib for c in graph_crates if NAMESPACE(c) == ns]
         out.append(f'  subgraph "cluster_{ns}" {{ label="{ns}";')
         for lib in libs:
             members = [n for n in NODES.values() if n.crate.lib == lib]
@@ -682,7 +1005,7 @@ def mermaid(keep=None, crate_level=False):
             a, b = NODES[s].crate.lib, NODES[d].crate.lib
             if a != b and k in ("calls", "implements", "builds"): cedges[(a, b, k)] += 1
         for ns in NS_ORDER:
-            libs = [c.lib for c in crates if NAMESPACE(c) == ns and (ns != "languages" or c.lib == "ryo_python")]
+            libs = [c.lib for c in graph_crates if NAMESPACE(c) == ns and (ns != "languages" or c.lib == "ryo_python")]
             lines.append(f"  subgraph {ns}")
             for lib in libs:
                 lab = SHORT[lib] if lib != "ryo_python" else "python (one of nine)"
@@ -695,7 +1018,7 @@ def mermaid(keep=None, crate_level=False):
         return "\n".join(lines)
     shown = {nid for nid in NODES if keep is None or keep(NODES[nid])}
     for ns in NS_ORDER:
-        libs = [c.lib for c in crates if NAMESPACE(c) == ns]
+        libs = [c.lib for c in graph_crates if NAMESPACE(c) == ns]
         body = []
         for lib in libs:
             members = [n for n in NODES.values() if n.crate.lib == lib and n.id in shown]
@@ -703,7 +1026,7 @@ def mermaid(keep=None, crate_level=False):
             body.append(f'    subgraph {lib}["{SHORT[lib]}"]')
             for n in sorted(members, key=lambda x: x.id):
                 l, r = {"use case": ("[", "]"), "interface": ("[", "]"), "port": ("[/", "/]"), "env": ("{{", "}}"),
-                        "factory": ("([", "])"), "entry": ("[[", "]]"), "adapter": ("[(", ")]"), "value": ("[(", ")]")}[n.kind]
+                        "method": ("[", "]"), "factory": ("([", "])"), "entry": ("[[", "]]"), "adapter": ("[(", ")]"), "value": ("[(", ")]")}[n.kind]
                 body.append(f'      {IDS[n.id]}{l}"{n.label}"{r}')
             body.append("    end")
         if body:
@@ -727,7 +1050,7 @@ def path_table(p):
 def write_md(path, counts):
     """dataflow.md in templates/spec.md's sections (0 Beads .. 11 Open); sections 0 to 4 are paths.MD_HEAD."""
     keep = lambda n: n.kind in ("use case", "port", "env", "entry") and n.crate.lib not in LANG_LIBS
-    kinds = ["composition", "cycle", "unimplemented", "unreached", "no producer", "hot data", "path"]
+    kinds = ["pool", "composition", "cycle", "unimplemented", "unreached", "no producer", "hot data", "path"]
     parts = [paths.MD_HEAD.strip(), "",
              "## 5. Contract", "",
              "### 5.1 Use cases (what the crate offers)", "", "None: the DAG below shows every crate's.", "",

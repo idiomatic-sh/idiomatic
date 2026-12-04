@@ -14,7 +14,7 @@ listings = {}
 
 def cases(target):
     if target not in listings:
-        args = ["cargo", "test", "-p", PACKAGE, *target, "--all-features", "--", "--list"]
+        args = ["cargo", "test", "--manifest-path", str(CRATE / "Cargo.toml"), "-p", PACKAGE, *target, "--all-features", "--", "--list"]
         output = subprocess.check_output(args, cwd=ROOT, text=True)
         listings[target] = {line.removesuffix(": test") for line in output.splitlines() if line.endswith(": test")}
     return listings[target]
@@ -38,19 +38,6 @@ def check(row):
         if not any(str(local) in test and test.endswith(suffix) for test in cases(("--doc",))):
             raise ValueError(f"{dest}:{line_no}: missing rustdoc registration")
         return
-    suites = {
-        "project_tables_contract": "project_tables_contract(&population)",
-        "cross_file_sink_contract": "cross_file_sink_contract(&mut handover.file(), packed)",
-        "cross_file_contract": "contract::cross_file_contract(&service)",
-    }
-    if name in suites:
-        wrapper = name + "_registered"
-        compact = "".join(path.read_text().split())
-        start = compact.find(f"fn{wrapper}()")
-        body = compact[start:].split("fn", 2)[1] if start >= 0 else ""
-        if "".join(suites[name].split()) not in body:
-            raise ValueError(f"{dest}: missing invocation of {suites[name]}")
-        name += "_registered"
     if name.startswith("Scenario: "):
         if [line.strip() for line in path.read_text().splitlines()].count(name) != 1:
             raise ValueError(f"{dest}: missing or duplicate {name}")

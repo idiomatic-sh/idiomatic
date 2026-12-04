@@ -1,3 +1,4 @@
+// All probe helpers and test inputs are local to this test binary.
 // Compile consumers against the same nine root names that the built crate exports.
 use ryo_symbols::{
     BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
@@ -5,151 +6,16 @@ use ryo_symbols::{
 };
 use std::collections::HashMap;
 
-/// Finding 20, facts/service.rs:257. This checks only the file-read signature. Tests exercise the empty fallback.
-fn file_read_signature<L: Lookup>(words: &L) -> &[u8] {
-    words.text(TextId::from(u32::MAX)).into()
-}
-
-/// Findings 3 and 17, facts/service.rs:58-77. Intern empty first, then fixed names, before sharing the vocabulary.
-fn vocabulary(names: &[&[u8]]) -> FrozenDictionary {
-    let mut words = FrozenDictionary::default().layer();
-    words.intern(TextBytes::from(b"".as_slice()));
-    for name in names {
-        words.intern(TextBytes::from(*name));
-    }
-    words.freeze()
-}
-
-/// Finding 9, pair_checks.rs:159-165. Display matching can read a reserved id independently of ordinary membership.
-fn screen_cell_text<L: Lookup>(words: &L, cell: TextId, test: impl Fn(&[u8]) -> bool) -> bool {
-    test(words.text(cell).into())
-}
-
-/// Findings 4 and 21, reader_run/packet.rs:82-119. Keep base translations between files and own ids between binds.
-#[derive(Default)]
-struct WordCache {
-    /// Identifies the base whose translations remain valid for this worker.
-    previous: Option<FrozenDictionary>,
-    /// Run ids in frozen-base order.
-    base_ids: Vec<TextId>,
-    /// Translated additions of the active file.
-    own_ids: Vec<TextId>,
-}
-
-/// Finding 4, packet.rs:103-119. Keep a snapshot per qualifying slot; intern only unseen ordinary file ids.
-fn translate<'a>(
-    slot: &'a mut std::cell::OnceCell<Vec<TextId>>,
-    cache: &mut WordCache,
-    words: &Dictionary,
-    run: &mut Dictionary,
-    reserved: &HashMap<TextId, TextId>,
-) -> &'a [TextId] {
-    slot.get_or_init(|| {
-        let base = words.base();
-        let base_end = u32::from(base.count());
-        let mut translated = |raw| {
-            let id = TextId::from(raw);
-            reserved
-                .get(&id)
-                .copied()
-                .unwrap_or_else(|| run.intern(words.text(id)))
-        };
-        if cache
-            .previous
-            .as_ref()
-            .is_none_or(|kept| kept.same(base) == BodyMatch::Separate)
-        {
-            cache.previous = Some(base.clone());
-            cache.base_ids = (0..base_end).map(&mut translated).collect();
-            cache.own_ids.clear();
-        }
-        let next = base_end + u32::try_from(cache.own_ids.len()).expect("file ids fit count");
-        cache
-            .own_ids
-            .extend((next..u32::from(words.count())).map(translated));
-        [cache.base_ids.as_slice(), &cache.own_ids].concat()
-    })
-}
-
-/// Finding 21, packet.rs:82. Drop file slots and own-prefix translations together, retaining the worker's base ids.
-fn next_file(cache: &mut WordCache, slots: &mut Vec<std::cell::OnceCell<Vec<TextId>>>) {
-    slots.clear();
-    cache.own_ids.clear();
-}
-
-/// Finding 22, finish.rs:374-375. Lower lossy UTF-8 with Unicode casing before interning into the same dictionary.
-fn lower_symbol(run: &mut Dictionary, symbol: TextId) -> TextId {
-    assert!(u32::from(symbol) < u32::from(run.count()));
-    let lower = String::from_utf8_lossy(run.text(symbol).into()).to_lowercase();
-    run.intern(TextBytes::from(lower.as_bytes()))
-}
-
-/// Findings 2 and 8, capture.rs:185-205. Check width and bounds and hold a stable subject across capture assignments.
-fn capture(run: &mut Dictionary, raw: u64, null: u64, absent: TextId) -> Result<(), &'static str> {
-    if raw == null {
-        return Ok(());
-    }
-    let id = TextId::from(u32::try_from(raw).map_err(|_| "unbound capture text")?);
-    if id == absent {
-        return Ok(());
-    }
-    if u32::from(id) >= u32::from(run.count()) {
-        return Err("unbound capture text");
-    }
-    let held = run.share();
-    let Ok(subject) = std::str::from_utf8(held.text(id).into()) else {
-        return Ok(());
-    };
-    run.intern_all(subject.split('/').map(|part| Ok(part.as_bytes())), |_| {})
-}
-
-/// Finding 8, finish.rs:2358-2362. Independent computed words are assigned in stream order into caller-owned output.
-fn stream<B: AsRef<[u8]>, E>(
-    dict: &mut Dictionary,
-    words: impl IntoIterator<Item = Result<B, E>>,
-    output: &mut Vec<TextId>,
-) -> Result<(), E> {
-    dict.intern_all(words, |id| output.push(id))?;
-    Ok(())
-}
-
-/// Finding 5 and M1.48, population.rs:12-35. A closed worker seeds from a snapshot and keeps the absent ordinal.
-fn closed_workers(coordinator: &mut Dictionary) -> TextId {
-    let empty = TextBytes::from(b"".as_slice());
-    let ordinary = coordinator.intern(empty);
-    let absent = coordinator.reserve(empty);
-    let shared = coordinator.share();
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let mut own = Dictionary::seeded(&shared);
-                assert_eq!(own.intern(empty), ordinary);
-                assert_ne!(ordinary, absent);
-                assert_eq!(own.text(absent), empty);
-                absent
-            })
-            .join()
-            .expect("worker")
-    })
-}
-
-/// Finding 17, numbered.rs:82-83,128-129. The worker lends and clears independent fact and named layers.
-fn per_worker_layers(base: &FrozenDictionary, files: &[&[u8]]) {
-    std::thread::scope(|scope| {
-        scope
-            .spawn(|| {
-                let mut fact = base.layer();
-                let mut named = base.layer();
-                for &text in files {
-                    fact.clear();
-                    named.clear();
-                    fact.intern(TextBytes::from(text));
-                    named.intern(TextBytes::from(b"named".as_slice()));
-                }
-            })
-            .join()
-            .expect("reader")
-    });
+/// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
+fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
+    let id = words.intern(text);
+    let frozen = words.share();
+    let mut layer = frozen.layer();
+    let _: BodyMatch = layer.base().same(&frozen);
+    let mut seeded = Dictionary::seeded(&frozen);
+    let _: TextId = seeded.intern(layer.text(id));
+    layer.clear();
+    let _: FrozenDictionary = layer.freeze();
 }
 
 /// Findings 11 and 19, facts/types.rs:192 and finish.rs:360. Exercise conversions, derives and both read impls.
@@ -162,10 +28,12 @@ fn root_contract(raw: u32, bytes: &[u8]) {
     }
     let frozen = FrozenDictionary::default();
     let mut words = frozen.layer();
-    let id = ordered(copied(TextId::from_le_bytes(raw.to_le_bytes())));
-    let count = ordered(copied(TextCount::from_le_bytes(raw.to_le_bytes())));
+    let id = ordered(copied(TextId::from(raw)));
+    let count = ordered(copied(TextCount::from_le_bytes(
+        u64::from(raw).to_le_bytes(),
+    )));
     assert_eq!(u32::from(id), u32::from(TextId::from(raw)));
-    assert_eq!(u32::from(count), u32::from(TextCount::from(raw)));
+    assert_eq!(u64::from(count), u64::from(TextCount::from(u64::from(raw))));
     let text = copied(TextBytes::from(bytes));
     let _: &[u8] = text.into();
     let _ = (
@@ -195,7 +63,7 @@ struct LocalWords {
 
 impl Lookup for LocalWords {
     fn count(&self) -> TextCount {
-        TextCount::from(u32::try_from(self.slots.len()).expect("bounded slots"))
+        TextCount::from(u64::try_from(self.slots.len()).expect("bounded slots"))
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
         let bytes: &[u8] = text.into();
@@ -219,14 +87,14 @@ impl Intern for LocalWords {
         if let TextLookup::Found(id) = self.find(text) {
             return id;
         }
-        let id = self.reserve(text);
+        let id = TextId::from(ordinary_slot(u64::from(self.count())));
         let bytes: &[u8] = text.into();
+        self.slots.push(bytes.into());
         self.ids.insert(bytes.into(), id);
         id
     }
     fn reserve(&mut self, text: TextBytes<'_>) -> TextId {
-        let raw = u32::from(self.count());
-        assert!(raw < u32::MAX);
+        let raw = reserved_slot(u64::from(self.count()));
         let bytes: &[u8] = text.into();
         self.slots.push(bytes.into());
         TextId::from(raw)
@@ -243,5 +111,62 @@ impl Intern for LocalWords {
             emit(self.intern(TextBytes::from(word?.as_ref())));
         }
         Ok(())
+    }
+}
+
+/// finish.rs:2358-2362. The same caller records poll/emit order on LocalWords and the real backend.
+#[test]
+fn generic_dictionary_contract() {
+    fn exercise(words: &mut impl Intern) {
+        let x = TextBytes::from(&b"x"[..]);
+        let reserved = words.reserve(x);
+        assert_eq!(words.find(x), TextLookup::Missing);
+        let events = std::cell::RefCell::new(Vec::new());
+        let mut ids = Vec::new();
+        let input = [Ok(&b"x"[..]), Ok(&b"x"[..]), Err("stop"), Ok(&b"tail"[..])];
+        let result = words.intern_all(
+            input
+                .into_iter()
+                .inspect(|_| events.borrow_mut().push("poll")),
+            |id| {
+                events.borrow_mut().push("emit");
+                ids.push(id);
+            },
+        );
+        assert_eq!(result, Err("stop"));
+        assert_eq!(*events.borrow(), ["poll", "emit", "poll", "emit", "poll"]);
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids[0], ids[1]);
+        assert_ne!(ids[0], reserved);
+        assert_eq!(words.find(x), TextLookup::Found(ids[0]));
+    }
+    exercise(&mut LocalWords::default());
+    exercise(&mut FrozenDictionary::default().layer());
+}
+
+/// U6, packed vec/finish.rs:471. Ordinary IDs use the combined old length after a membership miss.
+fn ordinary_slot(old_length: u64) -> u32 {
+    u32::try_from(old_length).expect("word ID")
+}
+
+/// U6, reader.rs:34,39. Reserved IDs retain the checked conversion and its distinct panic context.
+fn reserved_slot(old_length: u64) -> u32 {
+    u32::try_from(old_length).expect("word id")
+}
+
+/// U6, finding 5. Exercise both last-slot conversions and the first overflow without allocating a dictionary.
+#[test]
+fn compact_capacity() {
+    let last = u64::from(u32::MAX);
+    for (append, context) in [
+        (ordinary_slot as fn(u64) -> u32, "word ID"),
+        (reserved_slot, "word id"),
+    ] {
+        assert_eq!(u64::from(append(last - 1)), last - 1);
+        assert_eq!(append(last), u32::MAX);
+        let panic = std::panic::catch_unwind(|| append(last + 1)).unwrap_err();
+        let message = panic.downcast_ref::<String>().unwrap();
+        let conversion = u32::try_from(last + 1).unwrap_err();
+        assert_eq!(message, &format!("{context}: {conversion:?}"));
     }
 }

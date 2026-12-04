@@ -16,10 +16,34 @@ concept. They are kept apart from Ryo so that they call it only through the fron
 engine crate, so moving engine code can never break
 a measurement, and the same measurements judge the rebuild against build 139. At build 139 the work is the shared
 harness `benchmark` (72,000 lines, 292 tests, plus `profile_tools` and `benchmark_contracts`), three linter benches
-(Ruff 418, Oxlint 96 and Clippy 70 rules, 16,888 pack cases), four whole-run images (`vec`, `vec_ts`, `vec_rust`
+(Ruff 418, Oxlint 96 and Clippy 70 rules, 16,888 pack entries for 16,869 scored cases), four whole-run images
+(`vec`, `vec_ts`, `vec_rust`
 beside the executor, `tm` in
 Tastemaker), the Asymptote locks and about twenty gate scripts in the evidence repository; eight internal Ryo names are
 reached by benchmarks there, and none after the rebuild.
+
+The scored population is Ruff 13,167, Oxlint 2,687 and Clippy 1,015. A multiset comparison by (rule, case name)
+against the frozen Ruff cases.json leaves exactly these 19 pack-only identities and zero scored-only identities.
+
+- I001/namespace-directory-from-import-firstparty-clean
+- I001/namespace-directory-from-import-firstparty-misordered
+- I001/namespace-directory-import-firstparty-clean
+- I001/namespace-directory-missing-child-import-external-misordered
+- I001/namespace-directory-missing-child-import-external-clean
+- I001/namespace-directory-missing-child-from-import-external-clean
+- I001/trailing-comment-passes-line-from-import-wraps
+- I001/trailing-comment-reaches-line-from-import-fits
+- I001/trailing-comment-passes-line-single-from-import
+- I001/trailing-comment-passes-line-plain-import-stays
+- I001/trailing-comment-passes-line-two-members
+- I001/trailing-noqa-comment-passes-line
+- I001/trailing-comment-passes-line-aliased-member
+- I001/long-trailing-comment-short-from-import
+- PYI047/stub_forward_reference_in_annotation
+- PYI047/future_forward_reference_in_annotation
+- PYI047/stub_forward_reference_in_nested_annotation
+- PYI047/stub_noqa_flake8_pyi_code
+- PYI047/stub_unused_private_alias
 
 ## 2. Scope
 
@@ -29,7 +53,7 @@ reached by benchmarks there, and none after the rebuild.
 | the lint images `vec`, `vec_ts`, `vec_rust` and their `*_metered` twins, in `crates/ryo/benchmarks/lint_images` | the Tastemaker product: it stays pinned to build 139's Ryo |
 | the three linter benches under each language's `benchmarks/linters/` | the python and go provider benches (the languages work order) |
 | the replay image `crates/tastemaker/benchmarks/project/live`: Tastemaker's captured calls replayed as one SDK `lint` call | judging a bar cell on a `*_metered` image |
-| the Asymptote run templates and locks; the moved Ryo tests that read benchmark packs or Tastemaker rules | the 294 frozen Tastemaker cases (they stay with Tastemaker) |
+| the Asymptote run templates and locks; the replay image and its receipt checks | the 294 frozen Tastemaker cases (they stay with Tastemaker) |
 | the gate's bar table and the scripts that measure it (evidence repository) | a measuring point of its own inside Ryo |
 | the profile runs, through the tools' profiler package `tools/profiler` (`ryo-profile`, `ryo-profile-alloc`) | the profiler package itself (outbound/profile's pages, ledger L77) |
 
@@ -54,7 +78,7 @@ reached by benchmarks there, and none after the rebuild.
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| sdk, python, typescript, rust (the replay image and the harness's moved Ryo tests: all nine languages), measure (the `Instruments` bound of the lint images' `run`), profile (the `*_metered` images' real kit) | build 139's lock, unchanged; divan for the harness bench | Asymptote, the gate scripts (`short-check.sh`, `landing-gate.sh`, `window-nine.sh`, `gate-window.py`, `price-line-run.py`, `three-scores.py`) | request (one `lint` call); the images once per process |
+| sdk, python, typescript, rust (all nine languages for the replay image), measure (the `Instruments` bound of the lint images' `run`), profile (the `*_metered` images' real kit) | build 139's lock, unchanged; divan for the harness bench | Asymptote, the gate scripts (`short-check.sh`, `landing-gate.sh`, `window-nine.sh`, `gate-window.py`, `price-line-run.py`, `three-scores.py`) | request (one `lint` call); the images once per process |
 
 ## 5. Contract
 
@@ -77,7 +101,7 @@ reached by benchmarks there, and none after the rebuild.
 | tracing target `ryo::node_counters`, event `run`, fields runs, nodes (in the harness's process, from `report::node_counters_event()`) | profile_evidence.rs, writer.rs |
 | `benchmark-collector bench <pack>` and `benchmark-collector profile <target>` | Asymptote |
 
-Pass --inventories PATH and --projects PATH explicitly from each capture script; omitted indices are empty. Request
+Use the replay wrapper below. Omitted and supplied-empty indices have distinct identities. Request
 repository overrides root-specific then default authority; Given and Disk(path) map directly, Scoped maps disk or
 Given plus Declared roots. Explicit closed list (including empty) overrides the root index. Intern canonical ordered
 paths by content in Arc<[FilePath]> across distinct keys, cache index reads by path. Put selected corpus and
@@ -105,7 +129,7 @@ library/point/tool METER row.
 /// Builds a linter that also takes a measuring adapter and a session-report adapter; every image and the harness's
 /// local engine adapter call it, with the store build 139's cache maps to (decision 10) and the SDK's
 /// `InstrumentsOff` (the `*_metered` images: `ryo_profile`'s `factory::on(TraceFile)`).
-pub fn ryo::linter::Linter::instrumented<C: KeptRun + 'static, K: Instruments, R: SessionReportPort + 'static>(languages: Languages, pool: WorkerPool, cache: C, kit: K, report: R) -> Linter;
+pub fn ryo::linter::Linter::instrumented<C: KeptRun + 'static, K: Instruments, R: SessionReportPort + 'static>(languages: LanguageRegistrations<K>, pool: WorkerPool, cache: C, kit: K, report: R) -> Linter;
 
 /// Lints a batch of requests, one report or error per request, in order; a lint image makes one call per process,
 /// the replay image one batch over the manifest's successfully registered distinct requests (decision 1).
@@ -122,14 +146,18 @@ pub fn ryo::linter::cache::at(directory: PathBuf) -> impl KeptRun;
 
 /// The report that writes build 139's `CHECK_SESSION live` lines; its clones share one tally, so an image keeps a
 /// clone and calls `write(&mut dyn Write)` after `lint`.
-pub fn ryo::linter::report::check_session_line() -> CheckSessionLineAdapter;
+pub fn ryo::linter::report::check_session_line() -> CheckSessionLineAdapter<InstrumentsOff>;
+/// A diagnostic line report observes the composing kit across all worker joins.
+pub fn ryo::linter::report::check_session_line_with<I: Instruments>(I) -> CheckSessionLineAdapter<I>;
+/// The metered harness reports node counters through its own kit.
+pub fn ryo::linter::report::node_counters_event_with<I: Instruments>(I) -> impl SessionReportPort;
 /// The report that emits the `ryo::node_counters` `run` event the harness reads.
 pub fn ryo::linter::report::node_counters_event() -> impl SessionReportPort;
 
 /// A pool of `n` workers; explicitly sized images use a NonZeroUsize (decision 13).
 impl From<Workers> for ryo::linter::WorkerPool;
 
-/// Each language's connection, linked with the kit injected into the image; a fixed word stated twice or empty
+/// Links metadata for schema readers; a fixed word stated twice or empty
 /// is refused, printed through its `Display` (ledger L53).
 pub fn ryo_<language>::linked<I: Instruments>(kit: I) -> Result<LanguageConnection, FixedNamesError>;
 /// Python with parser settings, where a bench sets the target version.
@@ -154,27 +182,70 @@ fn main();
 /// module, no `include!`; passes `run` the kit `factory::on(TraceFile(..))` and a `written` that prints the kit's
 /// clocks and per-tool rows after the report, then calls kit.finish() before returning.
 fn main();
-/// The replay image (`tm`): `--tm-batch` over `cache::memory_with(kit.clone())`, `--tm-batch-retained` over `cache::at_with(root, kit.clone())`,
+/// The replay image (`tm`): `--tm-batch` over `cache::memory_with(kit.clone())`, `--tm-batch-retained` over `cache::at_with(namespace, kit.clone())`,
 /// `--mixed` over `cache::off()`, each with `InstrumentsOff` and a `report::check_session_line()` clone (decision 1).
 fn main();
 ```
 
 ### 5.4 Key types
 
+Production lint, replay and validation build sdk::LanguageRegistrations::default() and pass the same mutable bundle to
+each provider’s register(kit.clone(), &mut languages) in caller order. Configured Python calls register_with_settings.
+The SDK records each checked connection and its typed worker at the same ordinal. Linter::instrumented consumes
+LanguageRegistrations<K> with the matching kit. Direct connection metadata reads can still call linked.
+
+ReportTitle and ProviderSetting own opaque text with both String conversions and AsRef<str>. WorkerCommand returns
+its original borrowed argument through the inverse conversion. The heap formatter reads u64::from(&heap.allocations)
+and u128::from(&heap.bytes) from the same borrowed totals in both ordinary and companion image branches.
+
+The product query-run and zero-file registrations use command_test.rs FUNCTIONS over sample and empty roots.
+Run `ryo query run --root ROOT --text FUNCTIONS` from the command fixture; zero-file uses a fresh empty directory.
+Record the actual root-relative file paths and SHA-256 digests in input-files.json: the pinned sample has only
+lib.rs and the zero-file map is empty. Each capture saves its query bytes in query.ryoql.
+Capture the launched product PID in work/product.pid and keep
+perf script headers with comm and pid/tid. Attribute CLI samples to that PID, P12 to zero-file, P39 to the linked
+release ryo image and P40 to the actual compilation unit.
+
 ```rust
 // The benchmarks define no type in Ryo's tree. The harness's own types (its contracts in tools/benchmark_contracts)
-// keep their build 139 shapes, renamed only where the SDK renamed what they wrap (sheet part 5 (e)).
+// use PhaseObservation for the optional worker intervals and WorkerProtocol for command dispatch (api.txt).
 ```
+
+The wrapper takes subcommand, retained root if used, manifest, output, workers and independently optional index
+paths. Clear both TM_CORPUS_INVENTORIES and TM_CORPUS_PROJECTS; export only supplied paths for the 139 child with
+historical argv. Candidate receives --inventories PATH and/or --projects PATH only when supplied, neither
+environment variable. Verify actual argv and child environment against each layout, compare logical inputs, digests,
+workers, receipts and ordered REFUSAL lines at one and ten workers. Plant one changed authority.
+Select namespace under the supplied root using framed index presence and content digests plus inherited inventory
+content. Hash once per distinct input, distinguish omitted and present-empty, preserve per-request differences and
+existing namespaces. Change index bytes with identical resolved paths and verify a miss under the same root.
+In inline_skipped join by file and start_line and retain byte order. Restrict that binding’s skip-line regex to
+comments whose (file,start_line) occurs in import_positions. Keep skip_positions for other consumers, scan all
+comments for skip_file and off/on, preserve multiline, final-line and suppression semantics.
+
+The shared image converts a provider refusal to its Display text before propagation through main. All six mains
+therefore retain the rejected spelling on stderr before creating the requested output.
+
+Only profile_tools::observe and collect call observe_before. Keep that helper and its Deadline private.
+The sheet identifies each retained entry point and its moved caller or public contract bound.
+
+All benchmark packages have zero Cargo features and export only production items. Unit tests own their mocks.
+The BDD, performance and collector targets keep their own setup. Each package tests the adapters it implements.
+Its tests construct local inputs and assert results, errors and side effects directly. tests.tsv records the behaviors.
+Ruff, Clippy and Oxlint each test their own preparation directory, operational errors, rule configuration,
+canonical identity texts, deterministic settings and pinned version. No test imports another package’s test code.
+The image probe passes a local provider, kit, findings finalizer and completion callback to the listed run function.
+The replay process test compares the benchmark’s receipt order, refusal records and output bytes.
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-BENCHMARKS-1 | Parity MUST be each rule's findings against its cases and against the pinned reference linter, scored the same way (Ruff from its frozen case file, Oxlint and Clippy from the packs' own cases). | scenarios `Finding order does not change agreement`, `A duplicate finding is significant`, `Both contestants agree`, `A language bench passes when every default passes and writes only the deterministic measures of the worker's document` |
-| REQ-BENCHMARKS-2 | Each workload-specific cell (the eight corpus sets and six replay cells in section 8) MUST be measured by `gate-window.py`, which runs build 139's images and the new images through the same command per cell in one window, and judged by `gate-compare.py`. | `gate-compare.py` exits 1 on missing/extra cells, changed normalized argv, inputs or workers, failed producer, an unequal answer, an arm without three passes or on another CPU set (test `gate_G13_planted_failure`, plant-9-gate-compare.sh, 12 cases) |
+| REQ-BENCHMARKS-2 | Each workload-specific cell (the eight corpus sets and six replay cells in section 8) MUST be measured by `gate-window.py`, which runs build 139's images and the new images through each layout’s physical command for the same logical input in one window, and judged by `gate-compare.py`. | `gate-compare.py` exits 1 on missing/extra cells, incorrect physical invocation or changed logical arguments, inputs or workers, failed producer, an unequal answer, an arm without three passes or on another CPU set (test `gate_G13_planted_failure`, plant-9-gate-compare.sh) |
 | REQ-BENCHMARKS-3 | Benchmark execution MUST use the SDK and language connections linked with the injected kit, crossing once per batch (the verification linter serves successive cases); none MAY name an engine crate. | `internal-package-allowlist` on every benchmark manifest; the front-door greps (brief section 5) |
 | REQ-BENCHMARKS-4 | Measuring MUST cost no more than at build 139: every judged image passes the SDK's `InstrumentsOff`, so it reads no clock in Ryo's code; the harness keeps build 139's five process-time samples bounding four worker intervals (measurement/phases.rs, `samples: [Duration; 4]`); the replay computes its digest in its own process, as build 139. | gate-nocopy.md G1 (instructions +0.2% or less) and G5 (no real-tool symbol in `tm`, `vec`, `vec_ts`, `vec_rust`), four_worker_intervals (complete and incomplete worker records), brief S8 and S12 |
-| REQ-BENCHMARKS-6 | Rewrite I001 over general relations from the start. Keep cases, Ruff parity and 587 byte-equal fastapi findings. | 413 M finishing Ir, 0.22 s isolated fastapi, fastapi and dagster CPU1 better beyond NF; record remainder under upgrades section 7.6. |
+| REQ-BENCHMARKS-6 | Rewrite I001 over general relations from the start. Keep cases, Ruff parity and 587 byte-equal fastapi findings. | 413 M finishing Ir, 0.22 s isolated fastapi, fastapi and dagster CPU1 better beyond NF (i001_fastapi); record remainder under upgrades section 7.6. |
 | REQ-BENCHMARKS-5 | The reference findings, pinned images and frozen pack MUST be checked by digest before any comparison, and the gate MUST fail, never warn, on a changed answer or a cell worse than build 139 beyond its noise floor. | scenarios `Mutated workload loses certification`, `Certified workload changed`; tests `gate_G2_planted_failure`, `gate_G13_planted_failure` |
 
 ## 7. Behaviour
@@ -267,7 +338,8 @@ are cpu1, wall1, wall10, heap1, heap10 and startup_wall. Use the same keys for s
 | gate-nocopy.md G3 allocator calls | `price-malloc-calls.py` | +0.5% or less |
 | parity scores | Ruff 12,770 of 13,167; Oxlint 2,644 of 2,687; Clippy 1,015 of 1,015 | unchanged |
 
-Compare actual normalized argv, input identity and worker count per arm. Replay judges CPU1, wall1, wall10, peak1,
+Check physical argv and child environment per layout; require equal logical inputs, digests and workers. Replay
+judges CPU1, wall1, wall10, peak1,
 peak10 and empty-manifest startup only; ordinary workloads keep warm/edit/store. Generate floors from identical
 build-139 replay arms. Fail for missing, extra or regressed cells or unsuccessful child; plant all four and changed
 workers/argv in real two-arm commands. Include root in G1/G3; G1 counts sub-1% shares in total only. Store uses
@@ -282,8 +354,8 @@ three. Restored harness runs against the pinned implementation too.
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
 | `Linter::instrumented` | languages, `WorkerPool::from(Workers(n))`, `cache::off()` or `cache::at_with(root.join(".ryo_cache"), kit.clone())`, `InstrumentsOff::new()`, `report::check_session_line()` | the shared `run` of each plain image |
-| `Linter::instrumented` | the same, with `ryo_profile::outbound::instruments::factory::on(TraceFile(..))` as the kit | the shared `run` of each `*_metered` image |
-| `Linter::instrumented` | languages, current_thread(kit.clone()) at one worker or from(Workers(nonzero)), `cache::memory_with(kit.clone())` (`--tm-batch`), `cache::at_with(root, kit.clone())` (`--tm-batch-retained`) or `cache::off()` (`--mixed`), `InstrumentsOff::new()`, `report::check_session_line()` | the replay image, once per process |
+| `Linter::instrumented` | the diagnostic kit from `factory::on(TraceFile(..))`, its `check_session_line_with(kit.clone())` report, the same languages, pool and store | the shared `run` of each `*_metered` image |
+| `Linter::instrumented` | languages, current_thread(kit.clone()) at one worker or from(Workers(nonzero)), `cache::memory_with(kit.clone())` (`--tm-batch`), `cache::at_with(namespace, kit.clone())` (`--tm-batch-retained`) or `cache::off()` (`--mixed`), `InstrumentsOff::new()`, `report::check_session_line()` | the replay image, once per process |
 | `Linter::instrumented` | languages, `WorkerPool::try_default(kit.clone())?`, `cache::memory_with(kit.clone())` (the per-verification linter), `cache::off()` (a fresh run) or `cache::at_with(path, kit.clone())` (a retained run), `InstrumentsOff::new()`, `report::node_counters_event()` | the harness's local engine adapter |
 | `ryo-profile`, `ryo-profile-alloc` | the tools' profiler package `tools/profiler`, built with the tools' manifest (ledger L77, L86) | the collector's profile runs |
 
@@ -297,7 +369,7 @@ three. Restored harness runs against the pinned implementation too.
 | F1 the lint images' `bench-hooks` feature and `sdk::print_measurement()` | the `report::check_session_line()` adapter, written where build 139 called `print_measurement()` |
 | F5 kept-run storage | Pass at_with for retained, memory_with for reusable, off for one-call. Each constructor receives the report and selected kit. |
 | F13 the collector's `heap-profile` cargo feature | one separately linked system-allocator worker per linter, selected before sealing |
-| F16 the harness's `fixtures = ["ryo/fixtures"]` | gone; the harness keeps its own `fixtures = []` |
+| F16 the harness's `fixtures = ["ryo/fixtures"]` | the harness declares no features and has no self dev-dependency |
 | the lint images' `metered` feature and `RYO_INSTRUMENTS` | the `*_metered` images are their own `[[bin]]`s with their own `main`; each passes `factory::on(TraceFile(..))` |
 
 | Measuring point | Where | Rows in / out |
@@ -312,15 +384,18 @@ report.clone(); return the common Linter. Use cache::at_with(path, kit.clone()) 
 cache::memory_with(kit.clone()) for reusable and cache::off() for fresh. Open/build errors are per-request
 Execution; failed publication preserves answers.
 
-Pass ProviderTarget::Default or Explicit(view) and kit.clone() to the fallible provider. Inject a finalizer once on
+Create one LanguageRegistrations<K> in run. Pass target, kit.clone() and &mut registrations to the callback.
+Use its returned LanguageName for SourceLanguage::Named and move the populated bundle into Linter::instrumented.
+Default registers the image’s provider. Python also registers Py310 for python-target=3.10. Each callback returns
+its canonical name (python, typescript or rust) after registration succeeds. Any other explicit target returns
+ProviderError::Unsupported with the original spelling before opening output.
+Inject a finalizer once on
 sorted findings: Python deduplicates locations; Rust and TypeScript keep them. Preserve newline, flush and status.
 Plain mains exit before session teardown; metered mains write report, clocks and METER after join, call
 InstrumentsPort::finish on the kit, then return.
 
-A kept read failure refuses the batch before admission. A successful lookup supplies the call snapshot; one keep
-publishes the completed round. The off adapter performs zero underlying store reads or writes. A publication failure
-preserves findings. Test two nonempty epochs: add result counts and per-reason refusals once per invocation, replace
-session snapshot totals, retain work from late refusals, and publish cumulative bound_proofs for the same session.
+The replay image writes one record per input in manifest order, including repeated IDs and per-request refusals.
+The process check compares those bytes with the captured output.
 Controlled observers share one session per FIFO, with per-thread Callgrind transitions. The combined kit uses five
 in-process tools. Keep raw calls, cycles, instructions, cache_misses and branch_misses and derive IPC only when
 instructions and cycles are supported and cycles are nonzero.
@@ -329,11 +404,11 @@ instructions and cycles are supported and cycles are nonzero.
 
 | # | Decision | Outcome | State | Why |
 |---|---|---|---|---|
-| 1 | How the `tm` image replays once the executor goes | as build 139's `batch_mode_with_workers` through the SDK: one result slot (registration refusal or SDK result) per distinct (pack, request, inventory) key in first-line order and ONE `lint` over valid requests; per manifest line `{id}\t{exact\|different}\t{digest}` with `\t` and the unknowns' JSON (each [file path, reason]) when there are any, or `{id}\trefused\t`, then `REFUSAL\t{n}\t{reason}` on stdout; the digest is sha256 over `write_finding`'s byte form, lines sorted, `\n` for none, computed once per distinct answer before fan-out in the process; the `--tm-batch` flags and output kept; both paths run on build 139 first with byte-equal receipts, else the receipts are re-taken once as one recorded change | Accepted | the owner accepted the replay through the SDK; the batching, the receipt line and the unknowns' form are the code's (2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:122-140, :175-221, :250-277; check_session.rs:1521) |
+| 1 | How the `tm` image replays once the executor goes | as build 139's `batch_mode_with_workers` through the SDK: one result slot (registration refusal or SDK result) per distinct (pack, request, inventory) key in first-line order and ONE `lint` over valid requests; per manifest line `{id}\t{exact\|different}\t{digest}` with `\t` and the unknowns' JSON (each [file path, reason]) when there are any, or `{id}\trefused\t`, then `REFUSAL\t{n}\t{reason}` on stdout; the digest is sha256 over `write_finding`'s byte form, lines sorted, `\n` for none, computed once per distinct answer before fan-out in the process; the `--tm-batch` flags and output kept; both paths run on build 139 first with byte-equal receipts, otherwise stop and send both receipts to the owner before any rebaseline | Accepted | the owner accepted the replay through the SDK; the batching, the receipt line and the unknowns' form are the code's (2a207464c:crates/ryo/crates/executor/src/check_session/replay.rs:122-140, :175-221, :250-277; check_session.rs:1521) |
 | 2 | Where the three lint images go | `crates/ryo/benchmarks/lint_images`, its own workspace beside `retention`; the build script reads the path from one place | Accepted | their crate is deleted; one place keeps the image build stable |
 | 3 | The harness's three `values` strings | the harness owns the inactive execution and resource-route compatibility targets; its node-counters target has a live emitter | Accepted | it already holds its own ten; `values` goes |
 | 4 | `ProfileUseCase` and `ProfileToolsPort` | restored as main had them (main's `linux` adapter, jeprof and perf, called by the three linters' `composition/profile.rs`); `profile_tools` stays the collector's `profile` library and implements no port | Accepted | a designed contract is never dropped; an adapter over `profile_tools` would change what the port measures |
-| 5 | Repair the gate before the build | landed (build/ports/stage2/gate-repair.md, plants 1 to 9): sheet defect rows G1, G2, G3, G4, G5, G6, G7, G12, G13 and G16 (nf139); before bead .26 builds its first image, the script changes for this build, each with a plant: the identity steps check receipts through `--tm-batch` and `--mixed` (and check_scope) only; gate-window.py's `check` part becomes a `replay` part (`tm --tm-batch` at one and ten workers, under the heap observer, and empty-manifest start-up) and `gate_rule.BENCHES` names `replay` for `check`; price-line-run.py's `root` workload becomes the replay over the ryo manifest; landing-pairs.sh runs `--tm-batch`; tip-pack.sh and images.sh read the pack paths and the replay package's lock by revision (build 139's layout, or the new tree's with the replay package's own checked-in lock), with a plant that runs a build 139 arm and a new-layout arm in one window; known-test-failures.txt is emptied once bead .2 lands; Compare actual normalized argv, input identity and worker count per arm. Replay judges CPU1, wall1, wall10, peak1, peak10 and empty-manifest startup only; ordinary workloads keep warm/edit/store. Generate floors from identical build-139 replay arms. Fail for missing, extra or regressed cells or unsuccessful child; plant all four and changed workers/argv in real two-arm commands. Include root in G1/G3; G1 counts sub-1% shares in total only. Store uses additive byte floor. G10 and G11 are integration gates: G10 is this work order's `crates/ryo/asymptote.toml` row, run by bead .26 once lint joins, and G11 is the languages work order's `fillers` registration, benchmarks registers and compares its operation lock at integration | Precondition | the gate judges aims 1 and 2 and could pass a broken tree; on the new tree `tm` has no `check` |
+| 5 | Repair the gate before the build | Price the candidate-linked live product independently at its original worker count, equal Root SARIF and at most 35,393,101,848 Ir; warm/edit/store remain due at migration (gate-outcome §8.3).  landed (build/ports/stage2/gate-repair.md, plants 1 to 9): sheet defect rows G1, G2, G3, G4, G5, G6, G7, G12, G13 and G16 (nf139); before bead .26 builds its first image, the script changes for this build, each with a plant: the identity steps check receipts through `--tm-batch` and `--mixed` (and check_scope) only; gate-window.py's `check` part becomes a `replay` part (`tm --tm-batch` at one and ten workers, under the heap observer, and empty-manifest start-up) and `gate_rule.BENCHES` names `replay` for `check`; price-line-run.py's `root` workload becomes the replay over the ryo manifest; landing-pairs.sh runs `--tm-batch`; tip-pack.sh and images.sh read the pack paths and the replay package's lock by revision (build 139's layout, or the new tree's with the replay package's own checked-in lock), with a plant that runs a build 139 arm and a new-layout arm in one window; known-test-failures.txt is emptied once bead .2 lands; Check physical argv and child environment per layout; require equal logical inputs, digests and workers. Replay judges CPU1, wall1, wall10, peak1, peak10 and empty-manifest startup only; ordinary workloads keep warm/edit/store. Generate floors from identical build-139 replay arms. Fail for missing, extra or regressed cells or unsuccessful child; plant all four and changed workers/argv in real two-arm commands. Include root in G1/G3; G1 counts sub-1% shares in total only. Store uses additive byte floor. G10 and G11 are integration gates: G10 is this work order's `crates/ryo/asymptote.toml` row, run by bead .26 once lint joins, and G11 is the languages work order's `fillers` registration, benchmarks registers and compares its operation lock at integration | Precondition | the gate judges aims 1 and 2 and could pass a broken tree; on the new tree `tm` has no `check` |
 | 6 | The four pre-build failures (three benchmark cases plus a_fresh_language_compiles_and_lacks_no_part) | fixed before the build; one whose behaviour is gone on purpose is ruled on by name and the test changes, never skipped | Accepted | no record-as-known |
 | 7 | The harness's `EnginePort` | carried unchanged in `tools/benchmark` | Accepted | it is the harness's one door to the SDK |
 | 8 | The live counters and independent nine-key clock record | the names and meanings are kept: every image's `CHECK_SESSION live` line carries build 139's keys with the clock keys `0`, so full.py's presence check holds; the `*_metered` images print the readings as one `CHECK_SESSION clocks` line from their kit's `RunClocksPort::clocks` (ledger L86) | Accepted | the per-phase comparison with build 139 survives on the measuring images |
@@ -343,6 +418,8 @@ instructions and cycles are supported and cycles are nonzero.
 | 12 | Where the profile runs get `ryo-profile` | from the tools' profiler package `tools/profiler` (`idiomatic-sh-ryo-profiler`, binaries `ryo-profile` and `ryo-profile-alloc`), a member of `tools/Cargo.toml` built with the tools' manifest; never from the `ryo` package | Accepted | owner (D5): "5. agreed shouldbnt be part of ryo" (ledger L48, L77, L86) |
 | 13 | The harness and replay pools | WorkerPool::try_default(kit.clone())? creates one default pool and uses its actual count. The outer scoped task scheduler remains independent. Single-worker replay runs inline on main; explicit counts use Workers(nonzero). | Made | reading of adapter.rs:80-87 and tm_main.rs:50-59 |
 | 14 | Which I001 implementation enters the build | Rewrite the general query first; retain its findings and price evaluation. | Accepted | owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat"; upgrades.md section 7 |
+| 15 | Who registers the lint-image worker? | Each provider registers in the bundle owned by run and returns the name for the request. | Made | U10 and build 139 lint_image/main.rs:55–58,141–145. |
+| 16 | Where do tests obtain doubles? | Each target owns its mocks. All test code stays private. Each implementation has its own direct tests. | Accepted | D8, owner: "crates should be self contained" / "you can just mock the fixutr". |
 
 ## 11. Open items and not checked
 

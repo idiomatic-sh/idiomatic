@@ -1,4 +1,6 @@
-# Review prechecks: C2, D2, I1 (29 Nov, bead ryo-fmx3.1.13.23.4.133)
+# Review prechecks: C2, D2, I1 (29 Nov, bead ryo-fmx3.1.13.23.4.133) (historical snapshot)
+
+Run the named checks against the current contracts for the current findings.
 
 The three read checks the PM chose, made scripts in `checks/` (REVIEW-CHECKLIST.md C2, D2, I1). Each prints one line per
 failure and nothing when clean. This page lists what each found across all crates on 29 Nov, for the re-review. Nothing

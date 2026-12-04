@@ -2,7 +2,6 @@
 from pathlib import Path
 import json
 import re
-import runpy
 import subprocess
 import sys
 import tempfile
@@ -12,41 +11,18 @@ CONTRACTS = HERE.parents[1]
 CHECKS = CONTRACTS / "checks"
 
 
-def declarations():
-    """Field names, column variants and Rust types from the 78 admitted build-139 item macros."""
-    rows = []
-    for line in (HERE / "catalog-fields.tsv").read_text().splitlines()[1:]:
-        module, item, promise, columns = line.split("\t")
-        fields = [field.split(":") for field in columns.split()]
-        rows.append((module, item, promise, fields))
-    if len({row[0] for row in rows}) != 78 or sum(row[2] == "optional" for row in rows) != 41:
-        raise ValueError("expected 78 distinct catalog modules and 41 optional relations")
-    return rows
+def check_manifest():
+    """Check the whole public manifest against the same pinned declarations the comparator expands."""
+    sys.path.insert(0, str(CHECKS))
+    import relation_schemas
 
-
-def catalog_templates(crate, number, line):
-    if crate.lib != "ryo_relations":
-        return sample_templates(crate, number, line)
-    if "Rows<Row> for every row type" in line:
-        bounds = " + ".join(f"Rows<ryo_relations::{module}::{item}Row>" for module, item, _, _ in catalog)
-        return [(number, line.replace("Rows<Row> for every row type of the catalog", bounds))]
-    if not re.search(r"<(module|Relation|relation|Variant|Column)>", line):
-        return [(number, line)]
-    expanded = []
-    for module, item, promise, fields in catalog:
-        if "::OptionalCapability::" in line and promise != "optional":
-            continue
-        member = line.replace("<module>", module).replace("<relation>", module)
-        member = member.replace("<Relation>", item).replace("<Variant>", item)
-        if "<Column>" in member:
-            expanded.extend((number, member.replace("<Column>", variant)) for _, variant, _ in fields)
-        else:
-            columns = []
-            for field, _, ty in fields:
-                payload = "ryo_table::ByteSpan" if ty == "Span" else f"ryo_relations::{ty}"
-                columns.append(f"pub {field}: {payload}")
-            expanded.append((number, member.replace("one pub field per column", ", ".join(columns))))
-    return expanded
+    rows = ["module\titem\tpromise\tcolumns"]
+    for module, (item, _, capability) in relation_schemas.declarations().items():
+        columns = " ".join(":".join(field) for field in relation_schemas.columns(module))
+        promise = "optional" if capability == "optional" else "required"
+        rows.append("\t".join([module, item, promise, columns]))
+    if rows != (HERE / "catalog-fields.tsv").read_text().splitlines():
+        raise ValueError("catalog manifest differs from the pinned declarations")
 
 
 def comparison_input(source, directory):
@@ -54,6 +30,26 @@ def comparison_input(source, directory):
     if source.suffix != ".json":
         return source
     document = json.loads(source.read_text())
+    required = {name: {"Clone", "Copy", "Default"}
+                for name in ("CatalogService", "DescriptionService", "TermsService", "CellsService")}
+    required["TreeReading"] = {"Clone", "Copy", "PartialEq", "Eq"}
+    for item in document["index"].values():
+        if item.get("crate_id") != 0 or item["name"] not in required:
+            continue
+        kind = item["inner"].get("enum") or item["inner"].get("struct")
+        if kind is None:
+            continue
+        traits = set()
+        for impl_id in kind["impls"]:
+            impl = document["index"][str(impl_id)]["inner"]["impl"]
+            trait = impl.get("trait")
+            if trait and not impl.get("is_negative") and impl.get("blanket_impl") is None:
+                traits.add(trait["path"].rsplit("::", 1)[-1])
+        absent = required.pop(item["name"]) - traits
+        if absent:
+            raise ValueError(f"{item['name']}: missing traits {sorted(absent)}")
+    if required:
+        raise ValueError(f"missing required types: {sorted(required)}")
     sets = {"DeclarationKind", "DependencyKind", "DependencyOrigin", "MappingKind", "ParameterKind", "ValueKind"}
     for item in document["index"].values():
         implementation = item["inner"].get("impl")
@@ -74,21 +70,36 @@ def comparison_input(source, directory):
     return result
 
 
+def field_control(directory):
+    """Expand the actual listing and delete just SyntaxErrorRow.message as a comparison control."""
+    import relation_schemas as schemas
+
+    source = (HERE / "api.txt").read_text()
+    line = next(line for line in source.splitlines() if "{ one pub field per column }" in line)
+    parts = []
+    for module, (item, _, _) in schemas.declarations().items():
+        fields = []
+        for name, _, ty in schemas.columns(module):
+            if module == "syntax_error" and name == "message":
+                continue
+            path = "ryo_table::ByteSpan" if ty == "Span" else f"ryo_relations::{ty}"
+            fields.append(f"pub {name}: {path}")
+        parts.append(line.replace("<module>", module).replace("<Relation>", item)
+                     .replace("one pub field per column", ", ".join(fields)))
+    plant = directory / "field-control.txt"
+    plant.write_text(source.replace(line, "\n".join(parts)))
+    run = subprocess.run([sys.executable, str(CHECKS / "listing-diff.py"), "ryo_relations", str(plant),
+                          str(CONTRACTS)], text=True, stdout=subprocess.PIPE)
+    if run.returncode != 1 or not re.fullmatch(r"- field [^\n]*SyntaxErrorRow::message: [^\n]*Symbol\n", run.stdout):
+        raise ValueError(f"expected exactly the omitted SyntaxErrorRow.message: {run.stdout}")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         raise SystemExit("usage: catalog_diff.py built-rustdoc.json")
-    # The comparator loads the parser beside its own entry point. Select a full-catalog parser for B2 only.
+    check_manifest()
     with tempfile.TemporaryDirectory() as directory:
-        check = Path(directory) / "listing-diff.py"
-        check.symlink_to(CHECKS / check.name)
-        (check.parent / "stub-workspace.py").symlink_to(Path(__file__).resolve())
+        field_control(Path(directory))
         built = comparison_input(Path(sys.argv[1]), Path(directory))
-        result = subprocess.run([sys.executable, str(check), "ryo_relations", str(built), str(CONTRACTS)])
-        sys.exit(result.returncode)
-elif __name__ == "stub_workspace":
-    parser = runpy.run_path(str(CHECKS / "stub-workspace.py"))
-    catalog = declarations()
-    sample_templates = parser["expand_templates"]
-    parser["first_pass"].__globals__["expand_templates"] = catalog_templates
-    globals().update({key: value for key, value in parser.items() if not key.startswith("__")})
-    SAMPLES = [(module, item) for module, item, _, _ in catalog]
+        sys.exit(subprocess.call([sys.executable, str(CHECKS / "listing-diff.py"), "ryo_relations",
+                                  str(built), str(CONTRACTS)]))

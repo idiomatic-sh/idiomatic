@@ -29,7 +29,7 @@ concept, `form/`, holds the form, key and extent code so no file passes 400 line
 | the shared names (`RelationName`, `LanguageName`, `KindWord`, `KindVocabulary`, `KindVocabularies`, `FieldWord`, `FixedName`, `HostedRelation`, `HostedColumn`, `HostKind`, `HostRelationName`, `HostColumnName`) | storing rows (the store; `Words` is the store's private packed form) |
 | what a `Symbol` cell stands for (`Terms`) and the closed word sets | the run's name dictionary (`TextId`, domain/symbols) |
 | the typed cells and node ids (`Cells`, `Value`, `NodeId`, `FileId`, the cross-file `Name`) | a request's identity (the kept cache's `KeyWriter`) |
-| the `RowWriter` contract and its contract cases | writing rows: outbound/language implements `RowWriter` |
+| the `RowWriter` contract | writing rows: outbound/language implements `RowWriter` |
 | `Description::summary`, `Holds` and each item's `summary()` are not built | their one reader, the describe crate, is dropped |
 
 ## 3. Definitions
@@ -85,8 +85,6 @@ pub trait Catalog {
     fn kind(&self, c: Column) -> ryo_table::CellKind;
     /// The cell kinds of the relation's columns, in row order.
     fn kinds(&self, r: Relation) -> &'static [ryo_table::CellKind];
-    /// The column saying what kind of thing a row is, or `Unkinded`.
-    fn kind_column(&self, r: Relation) -> KindColumn;
     /// How the relation's rows come about: read from the tree with its extent, or filled with its key and size.
     fn fact_form(&self, r: Relation) -> FactForm;
     /// Whether the relation's rows are per file or need the whole project.
@@ -141,16 +139,10 @@ pub trait Description {
     fn provenance_of(&self, r: Relation) -> Provenance;
     /// Whether every language must fill the relation (`Baseline`) or only one that claims its capability.
     fn promise_of(&self, r: Relation) -> RelationPromise;
-    /// The relation an optional capability stands for; the inverse of `promise_of` over the optional set.
-    fn capability_relation(&self, c: OptionalCapability) -> Relation;
-    /// Whether the relation's rows declare something (`Declares`) or not (`Silent`).
-    fn is_declaring(&self, r: Relation) -> RelationDeclaring;
     /// Whether filling the relation needs the reader's notes.
     fn needs_notes(&self, r: Relation) -> RelationNotes;
     /// Whether the column's symbols are open names or words of a closed block.
     fn vocabulary_of(&self, c: Column) -> Vocabulary;
-    /// The word a cell kind is reported by.
-    fn kind_name(&self, k: ryo_table::CellKind) -> NameRef<'static>;
 }
 
 // ryo_relations::terms::interface
@@ -165,9 +157,9 @@ pub trait Terms {
     fn term_symbol<T: Term>(&self, term: T) -> Symbol;
     /// The symbol a language writes when it cannot resolve a value, carrying why.
     fn unknown_symbol(&self, reason: UnknownReason) -> Symbol;
-    /// Every declared word with its symbol and text; walked once per run by the caller that holds the instruments.
+    /// Every declared word with its symbol and text; walked at load seeding by the caller that holds the instruments.
     fn declared_terms(&self) -> impl Iterator<Item = DeclaredTerm>;
-    /// The texts of one word block, in order; once per word block.
+    /// The texts of one word block, in order; Judge traverses this block for each eligible comparison.
     fn words_of(&self, block: WordBlock) -> Vec<ryo_table::NameText<'static>>;
     /// The name of the block's owner, as reports write it.
     fn owner_of(&self, block: WordBlock) -> ryo_table::NameText<'static>;
@@ -178,9 +170,9 @@ pub trait Terms {
 // ryo_relations::cells::interface
 /// A typed cell as a table word and back, and node ids. Per cell, inlined: a shift or a `match` per call.
 pub trait Cells {
-    /// The table word that stores a typed cell.
+    /// Encode a typed cell. Value::Name stores only its hash, discarding the place.
     fn to_bits(&self, v: Value) -> ryo_table::CellWord;
-    /// The typed cell a word of kind `k` stores; the inverse of `to_bits`.
+    /// Decode by the supplied one of six stored kinds. The word cannot recover a name’s place.
     fn from_bits(&self, k: ryo_table::CellKind, w: ryo_table::CellWord) -> Value;
     /// The node id of the node at `at` in file `f` (file and position, 32/32).
     fn node_id(&self, f: FileId, at: ryo_table::Position) -> NodeId;
@@ -318,6 +310,16 @@ Callers reach the services as methods: outbound/language re-exports `Catalog`, `
 `CellsService`, `Terms`, `TermsService`; the command line calls `Cells::location`; plan calls `Catalog::scope_of`; the
 SDK's `ryo::languages` re-exports follow.
 
+The inherent helpers kind_column, kind_name, capability_relation and is_declaring belong to their services.
+Only crate code can name them or their private result enums.
+
+The private unit test exercises the blanket RowWriter implementation using local sinks for all admitted row types.
+Write SyntaxChild parent/child pairs (10, 11) and (20, 21), each with ordinal 0, field 0 and file 1.
+Between writes, report Any with reason "first", then Kind("token") with reason "second" for the current file.
+Report Any on file 2 with reason "third" and Kind("token") on file 3 with reason "fourth".
+The test compares the local writer's row order and all four reports with the expected sequence.
+Check relation SyntaxChild, file, reason, missing kind and exact multiplicity. Inspect cells in place.
+
 ### 5.4 Key types
 
 ```rust
@@ -427,7 +429,7 @@ pub enum ColumnLookup {
     NotAColumn,
 }
 /// What `kind_column` answers.
-pub enum KindColumn {
+pub(crate) enum KindColumn {
     /// The column saying what kind of thing a row is.
     Kinded(Column),
     /// The relation has no such column.
@@ -447,19 +449,20 @@ pub enum Class { /* the eight classes */ }
 /// Where rows come from (`Engine`, `Manifests`, `Trees`).
 pub enum Provenance { /* the three sources */ }
 /// Whether rows declare something (`Declares`, `Silent`).
-pub enum RelationDeclaring { /* the two answers */ }
+pub(crate) enum RelationDeclaring { /* the two answers */ }
 /// The folder an item lives in.
 pub struct Folder(&'static str);
 /// A borrowed name as rule text writes it.
 pub struct NameRef<'a>(&'a str);
 
+// The seven owned names retain private boxed spellings, reciprocal String conversions and AsRef<str>.
 // description/types.rs: the names a relation and its kinds are known by beyond the catalog
 /// The name of a relation Ryo owns or a host declares; one definition for values', the SDK's and plan's.
-pub struct RelationName(pub Box<str>);
+pub struct RelationName(Box<str>);
 /// A language's name; here so plan (domain) can name it.
-pub struct LanguageName(pub Box<str>);
+pub struct LanguageName(Box<str>);
 /// One node kind a language declares.
-pub struct KindWord(pub Box<str>);
+pub struct KindWord(Box<str>);
 /// One language's words, the item of `KindVocabularies`.
 pub struct KindVocabulary {
     /// The language.
@@ -591,6 +594,8 @@ item module as `<module>` (`ryo_relations::syntax_error::SyntaxErrorRow`).
 Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
 The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
 text constants use literal. Runtime callers use From in each direction.
+Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
+PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
 Opaque integer and text values use reciprocal From conversions. Const integer constructors preserve all bits.
 Text literal constructors validate UTF-8 during const evaluation. Private const helpers work on raw representations
 inside the defining module. Table and tree values use their listed conversions. The six term sets keep their
@@ -608,7 +613,8 @@ past the last variant. Term::number and Term::text preserve the declared ordinal
 | REQ-RELATIONS-5 | Optional relations and optional capabilities MUST be one set, proved by a round trip both ways. | test `optional capability identities round trip without weakening baseline` |
 
 The catalog MUST retain the general relations used by the upgrade §7 query. Benchmarks owns its query move.
-No relation move or listing line is added for that upgrade. The section 8 cells check answers and cost.
+Keep whole fills. M49 defers demand narrowing. No relation move or listing change is due for the query. The section
+8 cells check answers and cost.
 
 ## 7. Behaviour
 
@@ -654,7 +660,6 @@ Feature: tree reading
     When tree_reading is asked for every relation
     Then syntax_tree and semantic_syntax answer Nodes, syntax_child and semantic_child answer Edges, source_location answers Places, token_link answers TokenLinks
     And every other relation answers Filled
-    And a reader table wins for each eligible schema; without token order token-link uses its table fallback
 
 Feature: the seal
 
@@ -684,17 +689,19 @@ Feature: a name that left its file
     Given two Names with the same hash and different places
     When they are compared, ordered and hashed
     Then they are equal, compare Equal and hash alike
-    And a clear place indexes the logged arena while a set place identifies a derived symbol
+    And encoding each Value::Name yields the identical hash word
+    And decoding uses the supplied stored kind and cannot recover the place
+    And names with different hashes compare unequal
 
 Feature: the RowWriter contract
 
-  Scenario: a written row reads back
-    Given Written, a RowWriter over the table's fixture CountingStore
+  Scenario: a writer receives the declared row
+    Given a private test writer expecting the declared cells
     When a relation's row is written through Rows::write
-    Then Written::read lends the store's reader and each cell reads back equal to the row's field
+    Then its local TableWrite mock compares each borrowed cell in order and accepts exactly one row
     And partial reports for Missing::Any and Missing::Kind in this file survive further writes
     And partial_at for two project files preserves each relation, file, kind and reason exactly once
-    And the expected reports equal the adapter's retained reports, including their count
+    And the expected reports equal the local sink's retained reports, including their count
 ```
 
 ## 8. Performance
@@ -716,7 +723,7 @@ No perf gain's code lives here; the catalog holds the declarations these perf-ga
 
 | Mechanism it must not change | Why |
 |---|---|
-| M8: `Relation` values resolved at each worker's binding (execute's `open`), as build 139's `Run::catalog` caches them per run | the binding cost build 139 pays; resolving once at load is a later perf iteration |
+| M8 | The owner binds selected Relation inputs once per compatible load and language before spread. Workers read BoundPrograms. D1 retains worker-local first-ask records. |
 
 | Gate cell it answers for | Build 139 | Pass rule |
 |---|---|---|
@@ -755,9 +762,14 @@ inspect all 78 relations or every column in the selected relation, returning Not
 | none | callers measure ordered name scans and word-list traversal. Per-cell operations inline. | no |
 
 Places with deliberately no point: every `Catalog`, `Description`, `Terms` and `Cells` method (per element or per cell),
-`RowWriter` and `Rows<Row>` (per row), `RelationsItem` and `Term` (per element). The two calls that walk a list
-(`declared_terms`, `words_of`) run once per run or per word block, inside a caller that holds the instruments and places
-the point. `ryo_relations` is measured out of process by crate (Callgrind `CRATE ryo_relations`) and by its bench.
+`RowWriter` and `Rows<Row>` (per row), `RelationsItem` and `Term` (per element). Programs walks the vocabulary when
+seeding a load. Judge calls Terms::words_of for each eligible comparison,
+including repeated blocks. On an unknown word it retains the owner, ordered choices and filter span. Each caller
+measures its own traversal. `ryo_relations` is measured out of process by crate (Callgrind `CRATE ryo_relations`)
+and by its bench.
+
+ProjectPopulationEnv receives the edge-selected Catalog and Description through new. Population asks needs_notes.
+Reject a supplied named schema colliding with the catalog before use.
 
 ## 10. Decisions
 
@@ -765,16 +777,18 @@ the point. `ryo_relations` is measured out of process by crate (Callgrind `CRATE
 |---|---|---|---|---|
 | 1 | Cell layout words (`CellKind`, `CellWord`, `ByteSpan`, `Position`, ..) and `NameText` are defined in three places: where do they live? | The 12 move down to `table` (`KindBits`, `FieldCode`, `PropertyId` to `tree`); `Symbol`, `NO_SYMBOL`, `TextHash`, `Rows` and `RowWriter` stay here | Accepted | one definition each, and this crate imports `table`, below it |
 | 2 | How rows come about (form, extent, size, keys) is catalog knowledge a plan needs when rules load: where does it live, and what is a key? | All of it stays here; `is_key` is derived from the form, never from `KEYS` (that would mark 11 shared columns unique); the typed cells and the cross-file name stay here | Accepted | the plan reads them at load without importing an outbound crate; one definition for each of the two key concepts |
-| 3 | One sealed trait plus `all()`, or a second way in for each caller? | The three ways callers use today (the sealed item, the by-value lookups, the generated macros) are the contract; the engine resolves `Relation` values at each worker's binding, as build 139 (mechanisms.md M8) | Accepted | RyoQL uses Catalog directly for the by-value access pattern |
-| 4 | `capability_relation` and `is_declaring` were deleted at the tip because nothing called them: restore? | Restore both from main, with the round-trip test | Accepted | the check that capabilities and optional relations are one set; no orphan public type |
+| 3 | One sealed trait plus `all()`, or a second way in for each caller? | The three ways callers use today (the sealed item, the by-value lookups, the generated macros) are the contract; The owner binds selected Relation inputs once per compatible load and language before spread. Workers read BoundPrograms. | Accepted | RyoQL uses Catalog directly for the by-value access pattern |
+| 4 | `capability_relation` and `is_declaring` were deleted at the tip because nothing called them: restore? | Keep both as private helpers with the round-trip test | Accepted | the check that capabilities and optional relations are one set; no orphan public type |
 | 5 | Sixteen tree words and macros sat in this crate with no home: where do they go? | The tree words to `domain/tree`; `Half` to the table; `kinds!`, `Bytes`, `NameNote` to outbound/language; `Words` is the store's private form | Made | a catalog that owns one thing; owner: "make it now" |
 | 6 | A test of a catalog refusal that cannot happen with a static catalog (the catalog adapter's `fails`)? | The compiler proves it: the row stays restated as out of reach by type | Accepted | the static `Catalog` cannot fail |
 | 7 | `Description` lost its only caller with describe: keep it? | Keep it; it has callers again (screen's `class_of`, project's `needs_notes`) | Accepted | a designed contract is not removed on dead-code evidence |
 | 8 | `indent-region` and `mention` (each filled by one language; every other answers a `Not*` absence): keep them in the catalog? | They leave the catalog in this build: python declares `indent-region` and rust `mention` as named relations, read on build 139's named path (`supplier.named(schemas, ..)`, partials kept apart); 78 relations, 12 key columns, 74 filled; mechanisms.md row for the move; gate-outcome.md cells for Ruff suppression and the `mention` rules | Accepted | owner (D2): "2. no fix it right now"; the leak rule (languages/sheet.md 5L): "we also need to prove that language concepts and benchmark rules have no leaked into any of the ryo crates" |
-| 9 | `columns(relation)` and `RelationsItem::columns()` built a `Vec` per call at build 139: keep the static slice? | Kept: `&'static [Column]`, the same columns in the same order | Made | structure: a return type; no answer and no cost changes (PM ruling R4) |
+| 9 | `columns(relation)` and `RelationsItem::columns()` built a `Vec` per call at build 139: keep the static slice? | Kept: `&'static [Column]`, the same columns in the same order | Settled | R4 and U2 select static storage. Repeated lookup allocates zero item or erased catalog vectors. |
 | 10 | How does the catalog admit an item? | Each admitted item supplies From<[Item; 0]> for the opaque CatalogMembership. Generic callers repeat the bound. | Made | structure, coherence prevents downstream membership |
 | 11 | Build 139 numbers a relation and a closed word with `as` under `#[expect]` and `#![allow]`: how without them? | `number_of`: one generated `match` of positions; `Term::number`: one `match` that `term!` generates from the set's variants; `unknown_symbol`: `u32::from_le_bytes([raw_reason, 0, 0, 0])` (still `const`); `declared_terms`: `(first..).zip(words)` | Made | a reading of the code: the same numbers, no cast, nothing silenced |
 | 12 | How do callers read a Folder or NameRef? | Reciprocal From conversions preserve the borrowed text. Display and Folder’s AsRef<Path> are retained. | Made | structure, opaque text values |
+| 13 | Where do tests obtain a writer? | Test this crate directly with local mocks. All test code is private and the crate declares no Cargo features. | Accepted | Owner D8: "crates should be self contained" / "we should just assume that contract is correct and we're just running that crate" |
+| 14 | When do measured upgrades land? | Apply upgrades.md from the first implementation. Section 4 shares the prepared subset; relations supplies catalog inputs. Section 7 keeps whole fills over the general catalog; benchmarks lands the I001 rewrite and proves the §7.4 targets in this build. | Accepted | Owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat" |
 
 ## 11. Open items and not checked
 

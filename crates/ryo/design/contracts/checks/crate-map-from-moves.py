@@ -235,14 +235,15 @@ def main():
               f"# file: a build-139 ({REF[:9]}) source path, its lines (- every line no range row of the file names), the new library, the old "
               "library, the moves.tsv rows. tree: a new crate's folder and its library. No two rows of one file cover one line.",
               "kind\tpath\tlines\tnew_library\told_library\torigin"]
-    OUT.write_text("\n".join(header + ["\t".join(r) for r in out]) + "\n")
     rs_conflicts = [c for c in conflicts if c[0].endswith(".rs")]
     print(f"crate-map-from-moves: {len(moves_files())} moves.tsv, {len(lines_of)} build-139 files in {sum(1 for r in out if r[0] == 'file')} "
           f"rows, {len(roots)} new crates; rows of another revision whose file differs at build 139 (skipped): {dict(skipped) or 0}; "
           f"rows whose file is not at build 139: {dict(absent) or 0}; patterns not expanded: {patterns}; destination in no crate: {len(unplaced)}; conflicts: {len(conflicts)} ({len(rs_conflicts)} in .rs) -> {OUT}")
     for src, where, libs in conflicts[:40]:
         print(f"CONFLICT {src}:{where} -> {'; '.join(libs)}")
-    sys.exit(1 if rs_conflicts else 0)
+    if conflicts:
+        sys.exit(1)
+    OUT.write_text("\n".join(header + ["\t".join(r) for r in out]) + "\n")
 
 if __name__ == "__main__":
     main()

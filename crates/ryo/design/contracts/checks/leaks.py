@@ -2,7 +2,7 @@
 """leaks.py [CONTRACTS_DIR] [--plant] [--vocab]: checklist section L (owner, 29 Nov: "we also need to prove that language
 concepts and benchmark rules have no leaked into any of the ryo crates"). Prints one line per leak; nothing when clean.
 
-Scanned, for every crate that is not `languages/` or `benchmarks/` and not DROPPED:
+Scanned in active product folders (L2 and L4 in language packages):
   (a) its listing and pages: every item line of api.txt up to `# NO LONGER PUBLIC` (the tag after two spaces is the
       record, not the item); every fenced code block of sheet.md and spec.md (prose, tables and `//` comments explain;
       a line quoting a language's or a benchmark's code, `@rev:languages/..`, shows another crate); every line of
@@ -57,12 +57,6 @@ ALLOW = [
      "a Tastemaker rule, spec or template over Ryo's own sources, which are Rust: a host's query asset, not engine code"),
     ("L1 L2 L3 L4", r".", r".", r"^crates/ryo/docs/", r".",
      "the product's documentation (the language contract's guide, RyoQL's reference): prose that names the languages as worked cases"),
-    ("L2", r".", r".", r".", r"clippy::|^\s*\[lints\.clippy\]",
-     "a `clippy::` lint path (`#[expect(clippy::too_many_arguments)]`) or a Clippy lint table: the compiler's lints on Ryo's "
-     "own code, not a benchmark rule, even where the pack has a rule of the same id"),
-    ("L1", r"^(json|toml)$", r".", r".", r"serde_json|\btoml(_edit)?::|^\s*(toml|toml_edit)(\.workspace)?\s*=",
-     "the `serde_json` and `toml` crates Ryo reads and writes its own files with (cache, reports, configuration): file formats "
-     "of Ryo's, not the JSON or TOML language crates"),
     ("L1", r"^rust$", r".", r"\.stderr$", r"\$RUST/",
      "a compile-fail fixture's expected compiler output: `$RUST` is the toolchain's own source path"),
     ("L1 L2", rf"^(rust|html|clippy|{'|'.join(['blanket_clippy_restriction_lints'])})$", r".", r"/Cargo\.toml$", r".",
@@ -74,11 +68,7 @@ ALLOW = [
      r"^edges/(cli|sdk)$",
      r"/Cargo\.toml$|/src/languages\.rs$|/build\.rs$|/tests/|_test\.rs$|/frozen/|/fixtures/", r".",
      "an edge links the languages (check-graph: edges may import languages; Tastemaker's one exception is "
-     "`cli/src/languages.rs`): its manifest's features, the generated list, and the end-to-end tests that run linked languages"),
-    ("L1", rf"^({NAMED})$", r"^edges/cli$", r".", r'feature = "',
-     "the command line's `#[cfg(feature = \"<language>\")]`: which linked language a build has, decided only at the edge"),
-    ("L1", r"^(json|markdown)$", r"^edges/cli$", r".", r".",
-     "the command's `--format json|markdown` outputs: formats the command writes, not the JSON or Markdown language crates"),
+     "`cli/src/languages.rs`): its declared dependencies, the generated list, and the end-to-end tests that run linked languages"),
     ("L1", r"extension or glob\)$", r".", r"sheet\.md$", r"include = \[",
      "a sheet's Tastemaker placement whose `include` globs Ryo's own Rust sources"),
 ]
@@ -175,7 +165,9 @@ COMMENT = re.compile(r"^\s*(//|#(?!\[)|\*|--)")
 def scan_line(line, v, test=False, catalog=False, brief=False, moved=False, manifest=False):
     """(check, term) for one line: its identifiers, literals and comments."""
     hits = []
-    for tok in TOKEN.findall(line):
+    tokens = re.sub(r'(#\[\s*(?:allow|warn|deny|forbid|expect)\([^)]*)clippy::[a-z0-9_]+', r'\1', line)
+    tokens = re.sub(r"\[lints\.clippy\]|\bserde_json(?=::)|\btoml(?:_edit)?::", " ", tokens)
+    for tok in TOKEN.findall(tokens):
         tok = tok.strip(".-/{}")
         if not tok: continue
         if not brief and BENCH.search(tok.lower()): hits.append(("L4", tok))
@@ -216,14 +208,27 @@ def scan_line(line, v, test=False, catalog=False, brief=False, moved=False, mani
                 hits.append(("L1", f'"{k}" (extension or glob)'))
             elif ext in SOURCE_EXT and not re.fullmatch(r"[\w-]+_test\.rs", k):
                 hits.append(("L1", f'"{k}" ({ext} source file)'))
-        if not test and not catalog and not comment and not manifest and re.fullmatch(r"[a-z][a-z0-9_-]*", k):
-            if k.replace("-", "_") in v["relations"] and ("-" in k or "_" in k):
+        if not test and not comment and not manifest and re.fullmatch(r"[a-z][a-z0-9_-]*", k):
+            if k in ("mention", "indent-region", "indent_region") or (not catalog and k.replace("-", "_") in v["relations"] and ("-" in k or "_" in k)):
                 hits.append(("L3", f'"{k}" (relation literal)'))
             elif k in v["kinds"] and "-" in k:
                 hits.append(("L3", f'"{k}" (kind literal: {",".join(sorted(v["kinds"][k]))})'))
     return hits
 
+def language_feature_lines(lines):
+    found = set()
+    features = False
+    for number, line in enumerate(lines, 1):
+        if line.lstrip().startswith("["):
+            features = line.partition("#")[0].strip() == "[features]"
+        elif features and re.search(r"(?<![a-z])(?:" + NAMED + r")(?![a-z])", line.partition("#")[0], re.I):
+            found.add(number)
+    return found
+
+
 def allowed(check, term, crate, place, line):
+    if check == "L1" and place.endswith("Cargo.toml") and re.search(r"\blanguage[-_]feature|^\s*lang[-_]", line):
+        return False
     for checks, term_re, crate_re, place_re, line_re, _ in ALLOW:
         if check not in checks.split(): continue
         if not (re.search(term_re, term.split(" (")[0].strip('"')) or re.search(term_re, term)): continue
@@ -235,7 +240,7 @@ def crates(root):
     for dirpath, dirs, files in os.walk(root):
         dirs.sort()
         rel = os.path.relpath(dirpath, root)
-        if "sheet.md" not in files or rel.startswith(("languages", "benchmarks", "checks", "di-prototype")): continue
+        if "sheet.md" not in files or rel.startswith(("benchmarks", "checks", "di-prototype")): continue
         if open(os.path.join(dirpath, "sheet.md"), errors="replace").readline().startswith("DROPPED"): continue
         yield rel, dirpath
 
@@ -273,7 +278,8 @@ def moves(crate_dir):
         c = raw.rstrip("\n").split("\t")
         if len(c) < 5 or not re.fullmatch(r"[0-9a-f]{7,40}", c[0]): continue
         if c[4] in ("left-behind", "dropped") or c[3] in ("", "-"): continue
-        if c[3].startswith(("crates/ryo/crates/languages/", "tools/", "crates/ryo/benchmarks/")): continue
+        if c[3].startswith(("tools/", "crates/ryo/benchmarks/")): continue
+        if c[3].startswith("crates/ryo/crates/languages/") and os.path.basename(crate_dir) != "languages": continue
         yield n, c[0], c[1], c[2], c[3], c[4], (c[5] if len(c) > 5 else "")
 
 def expand(rev, src):
@@ -319,6 +325,8 @@ def main():
         nonlocal lines_seen
         lines_seen += 1
         for check, term in scan_line(text, v, brief=place == "brief.md", **kw):
+            if crate == "languages" and check not in ("L2", "L4"):
+                continue
             if not allowed(check, term, crate, place, text):
                 found.append(f"{crate}: {check} {term}  at {origin}:{n}  | {text.strip()[:150]}")
 
@@ -348,6 +356,7 @@ def main():
                             and path.endswith(".rs") and (pdest is None or pdest in dest):
                         lines = lines[:rows[0] - 1] + [ptext] + lines[rows[0] - 1:]
                         planted_at[what] = f"@{rev}:{path}:{rows[0]}"
+                feature_lines = language_feature_lines(lines) if dest.endswith("Cargo.toml") else set()
                 kw = dict(test=test, moved=True, catalog="/idiomatic-sh-ryo-relations/" in dest, manifest=dest.endswith("Cargo.toml"))
                 for n in rows:
                     line, dropped = lines[n - 1], False
@@ -356,6 +365,8 @@ def main():
                         if new is None: dropped = True; used.add(k)
                         elif old and old in line: line = line.replace(old, new); used.add(k)
                     if dropped: continue
+                    if n in feature_lines:
+                        found.append(f"{crate}: L1 language-selecting feature at {rev}:{path}:{n} (moves.tsv:{mn})")
                     report(crate, dest, n, line, f"@{rev}:{path} (moves.tsv:{mn} {change})", **kw)
             for k, (a, b, old, new) in enumerate(edits):
                 if k not in used:

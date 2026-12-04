@@ -1,0 +1,54 @@
+Inputs and results
+
+Pinned binary: /workspaces/ryo-reference-images/2a207464c/tm (0.1.3).
+Inputs: the two manifests and two locks beside the release trees in tm-assets; 31 generated package stubs.
+prepare.py reads build 139 and the named main releases and includes the build-139 replay/roles fixtures.
+check-packages.py verifies byte-for-byte reproduction of the two supplied locks.
+Validation of the unfiltered package inventory stops because some superseded versions have no consumer in the two workspace locks.
+The scenario snapshot retains each latest version and every version used by a resolved lock. It omits the
+unselected versions. Nothing is removed from a product tree. This run does not certify a merged prep checkout.
+
+Scenario validation: repository root, 292 versions hold, 0 fail. Ryo, 279 hold, 0 fail.
+The CLI condition recognizes the product package. It forbids the old timings and dry-run files in that shell.
+The static sink scenarios admit a borrowed project writer and reject a per-file writer and a boxed writer.
+The language contract scenarios render distinct Rust, Python and empty named_declarations. The named-fill scenarios
+check owner-specific dispatch and refusal of an unknown name. The profile scenarios check the three tool roles.
+The benchmark-linter places composition/profile.rs. The feature scenarios refuse normal and weak alias forwarding.
+
+Placement controls, exact manifests
+plant-language.py: engine test naming python, 1; after removal, 0. Provider test with and without python, 0.
+plant-placements.py: engine dependency on profile through alias, 1; after removal, 0. Clock in an outbound role, 1;
+after removal, 0. Rayon in an engine test, 1; after removal, 0. Owned cells in an execute bench and fixture, 1 each;
+after removal, 0 each. Rust Rayon adapter caller-pool import, 0; pool construction, 1.
+An unused fixtures declaration in table, 1; after removal, 0. Controls count only the named rule and path. Their other closed-placement findings remain.
+
+Closed checks on the generated source: root, 37 findings; Ryo, 11,804 findings. Both exit 1.
+3,955 Ryo findings are unfinished-macros. checks/stub-workspace.py:976 emits "fn stand_in<T>() -> T { todo!() }".
+Installed tools and process output require the built tree. The closed gate on real code still requires zero.
+
+Measure and provider placement proof
+
+Domain 0.1.3 selects concept 0.2.4. Contracts with local implementations require the interface, service and
+service test. Every concept can keep private cases. Each implementing crate owns its tests.
+No-normal-dependencies 0.1.1 reports ordinary, renamed,
+workspace-inherited and target-specific declarations, including two aliases of the same package at distinct paths.
+A dev-only dependency passes. plant-measure.py on the resolved Ryo workspace reports declaration lines 14 and 17,
+then zero findings for measure after restoring its manifest.
+CLI 0.14.2 renders the four-argument product runner. All nine generated providers are present. The full Ryo
+check reports zero provider double placements and zero workspace member mismatches. The closed provider-package
+spec keeps the shared package checks and bench templates. Language owns the manifest, crate root and case harness.
+Derived-view-acquisition 0.3.1 checks scanning's input owners, runtime-authority 0.3.1 checks the declared
+BoundPrograms and PreparedProgram paths and field visibility, and program-implementation-boundary 0.5.1 checks
+the programs crate's load/bind service boundary. Each rejects a foreign use and admits an owner or contract use.
+
+Open placement findings
+- The source generator supplies no complete tools workspace or implementation files for every rule include.
+  Positive coverage for all includes, including compiler-ui, requires those inputs.
+- The 24-folder audit records the listed design and the gate for the implementation. Per-folder rule evidence on
+  the merged tree is outstanding. Full real-code measurements and both clean closed checks remain builder gates.
+
+Contracts directory checks
+decisions.py and markdownlint on the TM pages pass. Asymptote reports prose, lint and contract failures.
+Markdown diagnostics name application/execute/{brief,sheet}.md, domain/measure/sheet.md, domain/ryoql/{brief,sheet,spec}.md,
+edges/cli/sheet.md, outbound/{corpus,scheduler}/sheet.md and outbound/store/{brief,sheet}.md.
+The semantic checklist requires Cargo and the tools group's probe environment.

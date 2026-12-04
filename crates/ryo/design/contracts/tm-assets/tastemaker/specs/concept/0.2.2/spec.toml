@@ -1,0 +1,1313 @@
+description = "One domain concept: one interface and its implementation, with its types, values, constants, errors and collections."
+why = "A domain concept is a directory holding one interface (`interface.rs`, one trait named for the directory) and its implementation (`service.rs`), so a caller takes the concept as a generic parameter bounded by the trait, a fixture implements the same trait for a test, and a second backend replaces the first without changing a caller (PATTERN.md). Its plain data is `types.rs`, its failure one enum in `errors.rs`, its constants `constants.rs`; a value with behaviour is a directory of the concept, `<value>/value.rs` with its proof and its module file `<value>.rs`; it may hold collections of items sharing one trait. A concept whose interface another crate implements is a contract (`contracts`): its interface and its optional local tests, with a service when it also belongs to local-contracts. A nested concept is a sibling concept, never a part below this one. The domain spec places it at `src/{concept}`, the nu-hex at `src/domain/{concept}`; the product's tastemaker.toml names only the crate."
+conditions = { contract-only = { description = "An external contract without a local implementation.", rule = { rule = "contract-only", include = ["interface.rs", "service.rs", "service_test.rs", "fixtures.rs", "fixtures/contract.rs"], params = { contracts = { param = "contracts" }, local-contracts = { param = "local-contracts" } } } }, has-service = { description = "The concept has a service.rs, and so a test of it.", rule = { rule = "service-present", include = ["service.rs"] } }, implements-foreign = { description = "The placing spec lists the concept in `implements`: it implements another crate's interface and has none of its own.", rule = { rule = "concept-implements", include = ["service.rs"], params = { implements = { param = "implements" } } } }, is-contract = { description = "The placing spec lists the concept in `contracts`: another crate implements its interface.", rule = { rule = "concept-is-contract", include = ["interface.rs", "service.rs", "service_test.rs", "fixtures.rs", "fixtures/contract.rs"], params = { contracts = { param = "contracts" } } } } }
+specs = [
+  { spec = "idiomatic.arch/collection@0.1.2", include = ["collections/{collection}"], count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The collections of this concept: each a collection of items sharing one trait." },
+]
+templates = [
+  { template = "concept-interface", file = "interface.rs", count = { when = { condition = "implements-foreign" }, then = 0, else = 1 }, description = "The concept's interface: one trait named for its directory, and the handles it names; a concept that implements another crate's interface has none." },
+  { template = "service", file = "service.rs", count = { when = { condition = "contract-only" }, then = 0, else = 1 }, description = "The implementation of the interface, for the concept's `<Concept>Service` or a value of it; an exclusively external contract has none." },
+  { alias = "unit-test", template = "idiomatic.arch/service-test@0.1.0", file = "service_test.rs", params = { kind = "concept" }, count = { when = { condition = "contract-only" }, then = 0, else = 1 }, description = "The proof of the concept's service, on values alone." },
+  { alias = "flat-group-test", template = "idiomatic.arch/unit-test@0.1.0", file = "service_test/{group}_test.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A declared behavioral group of the service's cases, with its own case rows and runners." },
+  { alias = "group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{group:dir}.rs", exclude = ["service_test/*_test.rs"], count = { min = 0 }, description = "The module file of one group of the service's cases." },
+  { alias = "nested-group-module", template = "idiomatic.arch/test-group-module@0.2.0", file = "service_test/{*outer}/{group:dir}.rs", count = { min = 0 }, description = "The module file of one group of the service's cases, at any depth below the first." },
+  { alias = "group-test", template = "idiomatic.arch/unit-test@0.1.0", file = "service_test/{*group}/test.rs", count = { min = 0 }, params = { kind = "concept" }, description = "One group of the service's cases, with its own case rows and runners." },
+  { alias = "group-fixtures", template = "concept-fixtures", file = "service_test/{*group}/fixtures.rs", count = { min = 0 }, description = "The test support of one group of the service's cases." },
+  { template = "concept-fixtures", file = "fixtures.rs", count = { min = 0 }, description = "The concept's test support (a fixture implementing its interface; for a contract, the module of its cases), declared by the module file under the `fixtures` gate." },
+  { alias = "contract-cases", template = "concept-fixtures", file = "fixtures/contract.rs", count = { min = 0 }, description = "Optional private test cases for this crate alone." },
+  { alias = "fixture-files", template = "concept-fixtures", file = "fixtures/{*fixture}", exclude = ["fixtures/contract.rs"], count = { min = 0 }, description = "A file of the concept's test support beneath `fixtures/`." },
+  { template = "idiomatic.arch/types@0.1.0", file = "types.rs", count = { min = 0 }, params = { kind = "concept" }, description = "The concept's plain data." },
+  { template = "idiomatic.arch/errors@0.1.0", file = "errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "The concept's failure, one enum." },
+  { template = "idiomatic.arch/constants@0.1.0", file = "constants.rs", count = { min = 0 }, description = "The constants the concept's code uses: no literal sits in code." },
+  { template = "idiomatic.arch/collections@0.1.0", file = "collections.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "The list of the concept's collections, one module each." },
+  { alias = "collection-module", template = "idiomatic.arch/collection@0.1.0", file = "collections/{collection}.rs", count = { min = 0 }, params = { item-trait = { param = "item-trait" } }, description = "One collection of the concept: its interface and its items in order." },
+  { alias = "value-module", template = "idiomatic.arch/value-module@0.2.0", file = "{value:dir}.rs", exclude = ["collections.rs", "service_test.rs", "fixtures.rs"], count = { min = 0 }, description = "A value's module file, beside its directory: its `value` and its `value_test`." },
+  { alias = "value", template = "idiomatic.arch/value@0.1.0", file = "{value}/value.rs", count = { min = 0 }, description = "A value owns private representation and pure behaviour, including checked construction." },
+  { alias = "value-test", template = "idiomatic.arch/value-test@0.1.0", file = "{value}/value_test.rs", count = { min = 0 }, description = "Every behaviour-owning value has its independent adjacent proof." },
+  { alias = "value-errors", template = "idiomatic.arch/errors@0.1.0", file = "{value}/errors.rs", count = { min = 0 }, params = { kind = "concept" }, description = "A value's failure at its checked construction, one enum." },
+]
+rules = [
+  { rule = "idiomatic.arch/kind-suffix@0.2.0", include = ["interface.rs"], params = { kind = "concept", exposed = [] }, description = "The interface is one trait named for the directory, with no kind suffix." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["interface.rs"], description = "The interface file holds one trait plus the handles it names, no free function and no default body." },
+  { rule = "service-shape", include = ["service.rs"], description = "The service holds its interface's implementation, its struct and its environment, nothing else." },
+  { rule = "fns-only-in-service", include = ["types.rs", "errors.rs"], description = "A concept declares its functions in service.rs or a value's value.rs, never in its data." },
+  { rule = "idiomatic.arch/value-companions@0.2.0", include = ["*/value.rs", "*/value_test.rs"], description = "Every behaviour value has its module, implementation and adjacent proof." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "Every Rust file of the concept is a module the crate reaches." },
+  { rule = "idiomatic.arch/no-vacuous-tests@0.1.0", include = ["*_test.rs", "*/value_test.rs", { placed-by = "group-test" }], description = "Proofs execute a real subject over nonempty cases." },
+  { rule = "idiomatic.arch/no-inherent-impls@0.1.0", include = ["types.rs"], description = "The concept's types.rs is its data and its trait impls: no `impl Type { }` block." },
+  { rule = "idiomatic.arch/hollow-types@0.1.0", include = ["types.rs", "*/value.rs"], description = "The concept owns a nominal type directly or through a value." },
+  { rule = "idiomatic.arch/public-fields@0.3.0", include = ["types.rs"], description = "Every field of a struct in a types.rs is public: a type is its data." },
+  { rule = "idiomatic.arch/no-domain-aliases@0.1.0", include = ["types.rs", "errors.rs"], description = "The concept's types and errors are nominal types, never type aliases." },
+  { rule = "idiomatic.arch/error-name@0.1.0", include = ["errors.rs", "*/errors.rs"], description = "An errors.rs, the concept's or a value's, declares exactly one enum named <Name>Error and no other type." },
+  { rule = "idiomatic.arch/unit-cases@0.2.0", include = ["*.rs", "*_test/**/*.rs"], description = "The concept's test has a `succeeds` row, and a `refuses` row where its errors.rs has a variant of its own." },
+  { rule = "idiomatic.arch/hollow-artifacts@0.1.0", include = ["*.rs"], description = "No file of the concept is only comments and imports." },
+  { rule = "idiomatic.arch/validation-at-edges@0.1.0", include = ["*.rs"], exclude = ["schemas.rs", "*_test.rs"], description = "A `TryFrom`, an `impl FromStr` or a fallible constructor is never written in the concept's own files; a value's checked construction is its value.rs." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["*.rs", "*/value.rs"], exclude = ["*_test.rs", "fixtures.rs"], description = "Nothing in the concept but its tests and its fixtures reads a `fixtures` module." },
+  { rule = "idiomatic.arch/factory-calls@0.1.0", include = ["*.rs"], exclude = ["fixtures.rs", "*_test.rs"], description = "A concept names no `factory` module: only an edge builds an adapter." },
+  { rule = "idiomatic.arch/test-shape@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "Every test of the concept is a runner named for a case word over a `CASES` table." },
+  { rule = "idiomatic.arch/test-runners-match-rows@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A test file has a runner for each case word its `CASES` table has rows of." },
+  { rule = "idiomatic.arch/case-expectation@0.1.0", include = ["*_test.rs", { placed-by = "flat-group-test" }, { placed-by = "group-test" }], description = "A row expects a value or an error variant, never any success." },
+  { alias = "group-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "group-module" }, { placed-by = "nested-group-module" }], description = "A group's module file declares the group's modules only." },
+  { alias = "value-namespace", rule = "idiomatic.arch/test-group-namespace@0.1.0", params = { case-table = "refused" }, include = [{ placed-by = "value-module" }], description = "A value's module file declares its `value` and `value_test` only." },
+  { alias = "service-test-form", rule = "idiomatic.arch/test-group-namespace@0.1.0", include = ["service_test.rs"], params = { case-table = "exempt" }, description = "The service's proof is a case table, or the namespace of its groups." },
+]
+
+[params]
+local-contracts = { type = "list<string>", description = "Externally implemented concepts that also supply a local service." }
+item-trait = { type = "list<string>", description = "The collection spec's `item-trait` for the collections of this concept: `<collection>=<trait path>` pairs; a collection with none declares its own `<Collection>Item`. Passed by the spec that places the concept." }
+implements = { type = "list<table>", description = "The concepts that implement another crate's interface, each `{ concept, crate, interface }` (the store's `{ concept = \"tables\", crate = \"ryo_table\", interface = \"Tables\" }`): such a concept has no interface.rs, and its service holds `impl <crate>::<interface> for` its values. Passed by the spec that places the concept (`[]` from the domain spec, nu-hex 0.4.0's `concept-implements`)." }
+contracts = { type = "list<string>", description = "The concept directories whose interface another crate implements: such a concept has `interface.rs` and may keep private local cases, and a local service when listed in local-contracts. Passed by the spec that places the concept (`[]` from nu-hex 0.4.0)." }
+
+[given]
+at = 'src/domain/{concept}'
+params = { item-trait = [], local-contracts = [], contracts = [], implements = [] }
+files.'Cargo.toml' = '''
+[package]
+name = "demo-greeting"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+thiserror = "2"
+'''
+files.'src/cases.rs' = '''
+//! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
+
+use std::fmt::Debug;
+
+/// The case word of a row: the four a part's cases are named with.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Word {
+    /// The operation completes and answers the expected value.
+    Succeeds,
+    /// The input is refused with the expected error variant.
+    Refuses,
+    /// A dependency fails and its failure becomes the expected error variant.
+    Fails,
+    /// A weaker implementation is supplied and the expected error variant rejects it.
+    Rejects,
+}
+
+/// What a row expects: a value or a full error.
+#[derive(Debug)]
+pub enum Expect<V, E> {
+    /// The value the subject answers, compared by equality.
+    Value(V),
+    /// The error the subject fails with, compared in full by equality.
+    Error(E),
+}
+
+/// What a case shows, in the product's nouns.
+#[derive(Clone, Copy, Debug)]
+pub struct CaseName(pub &'static str);
+
+/// One row of a part's cases.
+#[derive(Debug)]
+pub struct Case<I, V, E> {
+    /// What the case shows.
+    pub name: CaseName,
+    /// The row's one case word.
+    pub word: Word,
+    /// Builds the row's input from the fixtures or a constructor.
+    pub input: fn() -> I,
+    /// The expected value or error.
+    pub expect: Expect<V, E>,
+}
+
+/// Runs every row of `cases` whose word is `word` through `subject` and asserts its expectation.
+///
+/// A `Succeeds` row expects a `Value` and every other word expects an `Error`; a row that names
+/// the other kind is a failure of the table, reported with the row's name. An `Error` is compared by value, in full. A word no row has
+/// is a failure too: a runner with nothing to run proves nothing.
+///
+/// # Panics
+///
+/// When a row's expectation is not met, or its kind does not match its word.
+pub fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
+    cases: &[Case<I, V, E>],
+    word: Word,
+    subject: impl Fn(I) -> Result<V, E>,
+) {
+    assert!(
+        cases.iter().any(|case| case.word == word),
+        "no row has the case word {word:?}: a runner with nothing to run proves nothing"
+    );
+    for case in cases.iter().filter(|case| case.word == word) {
+        let kind_matches = matches!(
+            (case.word, &case.expect),
+            (Word::Succeeds, Expect::Value(_))
+                | (Word::Refuses | Word::Fails | Word::Rejects, Expect::Error(_))
+        );
+        assert!(
+            kind_matches,
+            "{}: a {:?} row expects the wrong kind",
+            case.name.0, case.word
+        );
+        let answer = subject((case.input)());
+        let met = match (&case.expect, &answer) {
+            (Expect::Value(expected), Ok(actual)) => expected == actual,
+            (Expect::Error(expected), Err(actual)) => expected == actual,
+            _ => false,
+        };
+        assert!(
+            met,
+            "{}: expected {:?}, answered {:?}",
+            case.name.0, case.expect, answer
+        );
+    }
+}
+'''
+files.'src/domain.rs' = '''
+//! The greeting domain's concepts, one module each.
+
+pub mod polite;
+'''
+files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+'''
+files.'src/lib.rs' = '''
+pub mod domain;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub mod cases;
+'''
+
+
+[[scenarios]]
+id = 'concept-complete'
+scenario = 'A concept with its interface, its service implementing it, and the proof of the service.'
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+
+[[scenarios]]
+id = 'contract-concept'
+scenario = 'A listed contract concept: its interface and its optional private cases, no service.'
+given.params = { item-trait = [], local-contracts = [], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+
+[[scenarios]]
+id = 'contract-not-listed'
+scenario = 'The same concept not listed in `contracts`: it needs a service, and its private cases are permitted.'
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/service-test(unit-test)#count", path = "src/domain/polite" },
+  { rule = 'idiomatic.arch/concept/service#count', path = 'src/domain/polite' },
+]
+
+[[scenarios]]
+id = 'contract-with-a-service'
+scenario = 'A listed contract concept that also has a service.'
+given.params = { item-trait = [], local-contracts = [], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+then.findings = [
+  { rule = "idiomatic.arch/service-test(unit-test)#count", path = "src/domain/polite" },
+  { rule = 'idiomatic.arch/concept/service#count', path = 'src/domain/polite' },
+]
+
+[[scenarios]]
+id = 'concept-without-interface'
+scenario = 'A concept with a service and no interface.'
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ['idiomatic.arch/concept/concept-interface#count']
+then.findings = [
+  { rule = 'idiomatic.arch/concept/concept-interface#count', path = 'src/domain/polite' },
+]
+
+[[scenarios]]
+id = 'interface-misnamed-and-suffixed'
+scenario = "The concept's interface carries a port's name."
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait PolitePort {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::PolitePort;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl PolitePort for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::PolitePort;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ['idiomatic.arch/kind-suffix', 'idiomatic.arch/concept/concept-interface#template']
+then.findings = [
+  { rule = 'idiomatic.arch/kind-suffix', path = 'src/domain/polite/interface.rs', line = 4 },
+  { rule = 'idiomatic.arch/concept/concept-interface#template', path = 'src/domain/polite/interface.rs' },
+]
+
+[[scenarios]]
+id = 'service-free-function'
+scenario = "A `pub fn` in the service beside the interface's impl."
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+
+/// Counts the polite phrases.
+pub fn count(phrases: &[&str]) -> usize {
+    phrases.len()
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+then.only = ['idiomatic.arch/concept/service-shape']
+then.findings = [
+  { rule = 'idiomatic.arch/concept/service-shape', path = 'src/domain/polite/service.rs', line = 15 },
+]
+
+[[scenarios]]
+id = 'nested-part-is-closed'
+scenario = 'A nested part with a service of its own: a nested concept is a sibling concept.'
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite/greeting/service.rs' = '''
+//! The `greeting` service.
+
+/// Greets.
+pub struct GreetingService;
+'''
+then.only = ['idiomatic.arch/concept#closed']
+then.findings = [
+  { rule = 'idiomatic.arch/concept#closed', path = 'src/domain/polite/greeting/service.rs' },
+]
+
+[[scenarios]]
+id = 'value-without-proof'
+scenario = 'A value directory of the concept without its proof.'
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite/phrase.rs' = '''
+//! One value with behaviour: its declaration and impls, and its proof.
+
+mod value;
+'''
+given.files.'src/domain/polite/phrase/value.rs' = '''
+//! The `phrase` value.
+
+/// A phrase.
+pub struct Phrase {
+    text: String,
+}
+'''
+then.only = ['idiomatic.arch/value-companions']
+then.findings = [
+  { rule = 'idiomatic.arch/value-companions', path = 'src/domain/polite/phrase/value.rs' },
+]
+
+[[scenarios]]
+id = 'implements-another-crates-interface'
+scenario = "A concept listed in `implements`: its service implements another crate's interface, and it has no interface.rs."
+given.params = { item-trait = [], local-contracts = [], contracts = [], implements = [{ concept = 'polite', crate = 'demo_rules', interface = 'Polite' }] }
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl demo_rules::Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use demo_rules::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+'''
+
+[[scenarios]]
+id = 'local-contract-complete'
+scenario = 'The concept owns the interface and its local implementation.'
+given.params = { item-trait = [], local-contracts = ['polite'], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+
+[[scenarios]]
+id = 'local-contract-fixtures-contract'
+scenario = 'The concept owns the interface and its local implementation.'
+given.params = { item-trait = [], local-contracts = ['polite'], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+then.findings = [{ rule = "idiomatic.arch/orphan-rust-files#unknown", path = "src/domain/polite/fixtures.rs" }]
+
+[[scenarios]]
+id = 'local-contract-service'
+scenario = 'The concept owns the interface and its local implementation.'
+given.params = { item-trait = [], local-contracts = ['polite'], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+then.findings = [{ rule = 'idiomatic.arch/concept/service#count', path = 'src/domain/polite' }]
+
+[[scenarios]]
+id = 'local-contract-service-test'
+scenario = 'The concept owns the interface and its local implementation.'
+given.params = { item-trait = [], local-contracts = ['polite'], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+then.findings = [{ rule = 'idiomatic.arch/service-test(unit-test)#count', path = 'src/domain/polite' }]
+
+[[scenarios]]
+id = 'local-contract-missing-interface'
+scenario = 'The concept owns the interface and its local implementation.'
+given.params = { item-trait = [], local-contracts = ['polite'], contracts = ['polite'], implements = [] }
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''
+
+then.findings = [{ rule = 'idiomatic.arch/concept/concept-interface#count', path = 'src/domain/polite' }]
+
+[[scenarios]]
+id = 'unlisted-concept-private-suite'
+scenario = 'An ordinary domain concept has its service, service test and private suite.'
+given.params = { item-trait = [], local-contracts = [], contracts = [], implements = [] }
+given.files.'src/domain/polite/interface.rs' = '''
+//! What the `polite` concept offers.
+
+/// Whether a phrase is polite.
+pub trait Polite {
+    /// Whether the phrase opens politely.
+    fn is_polite(&self, phrase: &str) -> bool;
+}
+'''
+given.files.'src/domain/polite/service.rs' = '''
+//! The `polite` service: the implementation of the concept's interface, with no IO and no ports.
+
+use super::interface::Polite;
+
+/// The `polite` concept's implementation.
+pub struct PoliteService;
+
+impl Polite for PoliteService {
+    fn is_polite(&self, phrase: &str) -> bool {
+        phrase.starts_with("good day")
+    }
+}
+'''
+given.files.'src/domain/polite/service_test.rs' = '''
+//! What the `polite` service promises, on values alone.
+
+use super::interface::Polite;
+use super::service::PoliteService;
+use crate::cases::{Case, Expect, Word, run};
+
+type Input = &'static str;
+type Value = bool;
+type Failure = std::convert::Infallible;
+
+/// The rows of this part's cases: a name, one case word, an input from the fixtures or a constructor, and the expected value or error variant.
+const CASES: &[Case<Input, Value, Failure>] = &[
+    Case {
+        name: "accepts a phrase that opens politely",
+        word: Word::Succeeds,
+        input: || "good day, Ada",
+        expect: Expect::Value(true),
+    },
+    Case {
+        name: "recognizes a phrase that does not",
+        word: Word::Succeeds,
+        input: || "hey Ada",
+        expect: Expect::Value(false),
+    },
+];
+
+/// Calls the part on one input; the author states it.
+fn subject(phrase: Input) -> Result<Value, Failure> {
+    Ok(PoliteService.is_polite(phrase))
+}
+
+#[test]
+fn succeeds() {
+    run(CASES, Word::Succeeds, subject);
+}
+'''
+given.files.'src/domain/polite.rs' = '''
+//! The `polite` concept.
+
+pub mod interface;
+pub mod service;
+
+#[cfg(test)]
+mod service_test;
+
+#[cfg(any(test, feature = "fixtures"))]
+pub(crate) mod fixtures;
+'''
+given.files.'src/domain/polite/fixtures.rs' = '''
+//! The test support of the `polite` concept.
+
+pub(crate) mod contract;
+'''
+given.files.'src/domain/polite/fixtures/contract.rs' = '''
+//! The test support of the `fixtures` concept: the local cases for `Polite`.
+
+use super::super::interface::Polite;
+
+/// Checks the local rows in this crate.
+pub(crate) fn check(subject: &impl Polite) {
+    assert!(subject.is_polite("good day"));
+}
+'''

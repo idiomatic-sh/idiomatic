@@ -12,7 +12,8 @@ The old form (indented `BUILDER (..):` and `INTEGRATOR (..):` lists) is read by 
 - parse(text): None when the brief has neither `### ... checks` heading (the old form); else a Table;
 - problems(table, stubless): (line, message) for every row or block that breaks the table form;
 - command_text(table, row): the row's command, its fenced block's lines when it says `see <ID> below`;
-- sample_brief(form): templates/brief.md filled with a sample crate, its comments removed (the plants' known-good brief)."""
+- sample_brief(): independent table-form fixture for the work-order and profiling controls."""
+from pathlib import Path
 import re
 
 COMMANDS = {"cargo", "git", "tm", "bash", "sh", "python3", "python", "tail", "head", "grep", "rg", "find", "ls", "nm",
@@ -178,14 +179,9 @@ def problems(t, stubless):
     return out
 
 
-def sample_brief(form):
-    """The blank form filled for a sample crate `table`, comments removed, its PROFILE naming I3 and I4."""
-    text = re.sub(r"<!--.*?-->\n*", "", form, flags=re.S)
-    text = re.sub(r"(DONE WHEN: )<[^\n]*>", r"\1I3, I4", text)
-    profile_rows = ("| I3 | the crate's profile is written | `benchmark-collector profile crate:ryo_table --by-crate "
-                    "--observers all --out /tmp/ryo_table-profile` | exits 0 and writes by-crate.json |\n"
-                    "| I4 | the crate is in every per-crate measure | see I4 below | prints nothing |\n")
-    text = text.replace("prints the crate within +0.2% |\n", "prints the crate within +0.2% |\n" + profile_rows, 1)
-    text = text.replace("done\n```\n", "done\n```\n\n```bash\n# I4: every per-crate measure has the crate.\n"
-                        "python3 $C/checks/profiling.py outputs /tmp/ryo_table-profile --crate ryo_table\n```\n", 1)
-    return re.sub(r"<([^<>\n]+)>", lambda m: re.sub(r"\W+", "_", m.group(1)).strip("_") or "x", text)
+def sample_brief():
+    """Use the live form's PROFILE item and done-when tables for mutation controls."""
+    form = (Path(__file__).resolve().parents[1] / "templates/brief.md").read_text()
+    profile = form[form.index("6. PROFILE\n"):form.index("\n7.", form.index("6. PROFILE\n"))]
+    tables = form[form.index("9. DONE WHEN:"):].split("\n## 6.", 1)[0]
+    return profile + "\n" + tables

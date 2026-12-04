@@ -61,9 +61,7 @@ not counted).
   typescript 35, rust 26, go 23, html 12, markdown 12, json 11, toml 11, css 10 relation fixtures) and
   `tests/allocation.rs` (reading a file allocates no more than the parser library alone):
 
-  ```text
-      ryo::languages::contract::allocations_of_linked(  @f4ae3bd802:crates/ryo/languages/go/tests/allocation.rs:9
-  ```
+  The paired allocation input is recorded at f4ae3bd802:crates/ryo/languages/go/tests/allocation.rs:9.
 
   Per-relation item tests and per-module case tables under `src/domain/*`; a provider bench in all nine
   (`benchmarks/provider/bench.rs`, Divan, `generated_every_relation`), plus python `manifest_reading` and typescript
@@ -142,15 +140,13 @@ not counted).
 
   ```text
   ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../crates/relations", optional = true }  @2a207464c:crates/ryo/languages/python/Cargo.toml:35
-  { rule = "idiomatic.arch/internal-package-allowlist", include = ["languages/*/Cargo.toml"], params = { internal-packages = { variable = "internal-packages" }, allowed-packages = ["idiomatic-sh-ryo-sdk"] },  @2a207464c:crates/ryo/tastemaker.toml:22
+  …allowed-packages = ["idiomatic-sh-ryo-sdk"]…  @2a207464c:crates/ryo/tastemaker.toml:22
   ```
 
   That dependency is named by no source file (`git grep ryo_relations` over `LG/python` finds only `Cargo.toml` lines 35
   and 60); it goes in the landing:
 
-  ```text
-  fixtures = ["ryo/fixtures", "dep:serde_json", "dep:ryo_relations"]  @2a207464c:crates/ryo/languages/python/Cargo.toml:60
-  ```
+  The build-139 manifest records the optional dependencies at crates/ryo/languages/python/Cargo.toml:60.
 
   What a language names of the SDK (in `src/` and `tests/`): only `ryo::languages::*` (python 449 sites, rust 243,
   typescript 207, go 186, markdown 95, html 74, css 72, json 66, toml 64), the macros `ryo::fills!`, `ryo::reads!`,
@@ -234,10 +230,13 @@ order, keep the latest event of each (namespace, name),`
 
 ## 5. The drafted public interface
 
-The listing is `languages/api.txt` beside this sheet. **Product surface: 15 items** (main 15, tip 19), **test support:
-120 items** behind the `fixtures` feature (main 111, tip 115; 60 of them the per-crate case harness `cases`, unchanged;
-python's walk and grown fixtures 20; typescript's restored `fixtures::contracts` 7). Counted by `pub` lines, enum
-variants not counted.
+The product inventory is in api.txt. The CLI calls linked and register on all nine. Benchmarks use those
+factories, the configured Python variants, their settings and the Python, Rust and TypeScript point enums.
+CSS, Go, HTML, JSON, Markdown and TOML keep their point enums private. The From conversions stay at the emitter.
+No importing package uses allocation_samples, expected, the per-provider test walk factories or the
+Python settings selector. The Python provider target owns its grown and walking helpers and five manifest readers.
+Rust and TypeScript keep their project fixtures and the two embedded walks in their own targets.
+The NO LONGER PUBLIC inventory gives each withdrawn declaration, including the modules and reachable types.
 
 **The claim it starts from.** The plan's first draft: `pub fn linked() -> LanguageConnection` (today `->
 ryo::languages::Language`); `walk()` on python, typescript and rust "stays or goes on the owner's word". Checked: true,
@@ -272,7 +271,7 @@ json, markdown, toml `SourceWords::Undeclared`, where they inherit `None` today;
 `SourceWords::Declared`; no Option, reconcile, the language listing's `source_words -> SourceWords`). The two copies
 drift in more than `uses_project`: css, json, markdown and toml's walks read a path named explicitly where their
 `ParseContract` declines it, and python's and rust's `capabilities` lists differ. The engine reads the parse copy only
-for a non-explicit path and never its `capabilities`, and the conformance kit walks with `explicit: true`, so the walk's
+for a non-explicit path and never its `capabilities`, and the provider test walks with `explicit: true`, so the walk's
 answers are the ones kept:
 
 ```text
@@ -328,7 +327,7 @@ fate: carried).
   ```
 
 - **Fixed names and texts.** `facts::fixed(words, handle)` (python `model/names`) becomes `ConnectionService.fixed(..)`
-  (`use ryo_language::Connection`) over the per-file `Dictionary`, where `fixed` is the place plus one in those words;
+  (`use ryo_language::Connection`) over the reader’s checked FixedNames, mapping a valid handle to place plus one;
   python's `PythonFile` keeps the dictionary. `facts::text` becomes `Lookup::text`, which answers bytes: typescript's
   `Interner::text_of`/`push_name` and python's `name_word` and `keyed_rows` compare and build names as bytes; a
   `from_utf8` per name would be a per-cell cost today's code does not pay:
@@ -339,26 +338,16 @@ fate: carried).
           && facts::text(words, CellWord(u64::from(found.0))) == text  @2a207464c:crates/ryo/languages/python/src/domain/model/names/service.rs:183
   ```
 
-**5d. Test support** (behind `fixtures`, same in all nine, decision 2): `cases` as today; `fixtures::expected() ->
-ryo_language::contract::Fixtures` (the kit moves from the SDK's `languages::contract` to the language crate,
-outbound/language 5c); `fixtures::walk() -> impl ryo_language::WalkUseCase` in every language, which replaces the three
-public `walk()` and the `fixtures::contracts::parse() -> impl languages::Parse` of go, rust and python. Python's walk
-fixtures keep their names; the four that take `&NodeTable` take the tree (`ryo_tree::FileTree`). A `Dictionary` is made
-by interning empty text then checked names with ordinary intern, freezing and layering. The walked or structured
-visitor captures the disposable file layer; `walked_rows` asks with `Demand::Columns` of every catalog column (there
-is no `Whole`) into the
-kit's `contract::Collect` (`Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), read
-back through `Collect::read` (`TableRead::cell`) and decoded into `Seen` (no-cell-copies excuses no fixture;
-owner: "No, no exception"). Every name they write is a `ryo_language` re-export (`FrozenDictionary`, `ColumnSet`,
-`ColumnNumber`, ledger L52, L59) or a tree call on domain/tree's listing (`ordinal_of`, `own_end`, `kinds_present`).
-`select`, `grown::{GrownShape, SHAPES, grown_source, GrownSource}` and `walking::{declared_keys, DeclaredKey,
-walk_words, WalkWords, walked}` are public behind `fixtures`: `tests/conformance.rs` and the fillers bench are other
-crates and reach only public items (decision 10):
+**5d. Test support.** Each test target owns its PointLog, LocalColumns and typed manifest row sink.
+The point test compares only events for points declared by its provider.
+Walk and project tests call the provider directly. Each owns its inputs, expected rows, scratch and assertions.
+The provider's snapshot recorder owns its format and inputs. The allocation test retains its isolated allocator.
+The Python provider bench compiles its grown inputs, schema metadata and visit helpers as private modules.
 
 ```text
 /// Python's fixture that interns empty text then checked names before freezing the base and returning its layer; it now answers WalkWords over the file's Dictionary.
 pub fn walk_words<W: Walk>(_walk: &W) -> Result<languages::FileWords, languages::FixedNamesError> {  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:354
-            /// The fixture walks with explicit false; the conformance kit walks with true, so the walk's answers are the ones kept.
+            /// The fixture walks with explicit false; the provider test walks with true, so the walk's answers are the ones kept.
             explicit: false,  @2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:414
 ```
 
@@ -387,7 +376,8 @@ crate takes (`LintParts.languages: ryo_language::Languages`, inbound/lint api.tx
 - A1 settled: all 14 calls are listed. `syntax_error_count`, `property_of`, `is_token`, `decoded_of`, `own_end`,
   `kinds_present`, `diagnostics` (read) and `diagnose_with_metadata`, `set_syntax_acceptance`, `embed`, `decoded_token`,
   `node_property_fmt`, `enter_unlocated_node` (write) are on `TreeRead`/`TreeWrite` (`domain/tree`) and inherent on
-  `FileTree`/`FileTreeWriter`; `ordinal_of`, `classify_written_fields` and `kind_codes` are inherent only. Row 33's
+  `FileTree`/`FileTreeWriter`; `ordinal_of` is a TreeRead method with an inherent FileTree spelling; the concrete
+  writer performs `classify_written_fields`. Row 33's
   walker (python walk.rs:32, :53, :114, embedded.rs:121) is writable.
 - A2 settled: `domain/tree` declares `FileTree: Send + Sync`, so `Fillers::File<'f>: Send` holds for a view holding
   `&FileTree`.
@@ -401,7 +391,7 @@ Every line obeys the rules of tm-entries.md section 5.14 that reach the nine cra
 `language` spec per crate, `provider-imports`, `idiomatic-rust`; the new lines are in tm-entries.md): rows V89-V92 in
 tm-entries.md.
 
-- **One dependency** (V89): every fixture line names its words through `ryo_language::` (the language crate's re-exports
+- **One dependency** (V89): each fixture uses the public product types from `ryo_language::` (the language crate's re-exports
   of `Relation`, `Column`, `CellKind`, `Count`, `Dictionary`, `FileTree`, `KindSet`, ..), so a language names no other
   Ryo crate; the allowlist entry and a new version of `language-depends-on-ryo-only` name `idiomatic-sh-ryo-language`
   (tm-entries.md).
@@ -412,20 +402,27 @@ tm-entries.md.
   _>`; `walked`/`walked_structured` take `SourcePath` and `ByteSlice`; `walked_own_count -> Count`; `walked_rows ->
   WalkedRows`; rust's `cases::Matched { Matches, Misses }`.
 - **Identifier tests** (language V71): python, rust and typescript implement `ryo_language::IdentifierTest` on a
-  unit type in their walk adapter, over the same library calls as today; the other six declare no source words.
+  unit type in their walk adapter. classify takes &[NameText] and &mut [WordForm] of equal length and writes one
+  lexical verdict per slot; the other six declare no source words.
 
 **Files, per language crate (`crates/languages/<lang>`; the new `language`/`contract` spec versions place them):**
 
-- `src/lib.rs`: `pub fn linked<I>(I)` (and python's `linked_with_settings`, `settings`), `#[cfg(any(test, feature =
-  "fixtures"))] pub mod fixtures;`, `#[cfg(test)] mod cases;`, `#[cfg(test)] mod lib_test;`.
-- `src/inbound/use_cases.rs` (`mod project; mod walk;`), `src/inbound/use_cases/walk.rs`, `walk/use_case.rs`: the
+- `src/lib.rs` exposes linked and register. Python also exposes configured factories and settings.
+  The fixtures, cases and lib_test modules compile under cfg(test).
+- `src/inbound/use_cases.rs` (`mod project; mod walk;`), `src/inbound/use_cases/walk.rs` (mod lines only),
+  `walk/use_case.rs`: the
   language's `WalkUseCase` impl (with the `IdentifierTest` unit type); `walk/service.rs`: its `Fillers` impl (the tip's
   fillers file); `walk/readers/<concept>/composition.rs`: a reader (python's six, its `model` and the `source_location`
-  of python, typescript and rust), each beside its module file `walk/readers/<concept>.rs`; `walk/fixtures/contract.rs`
-  runs `ryo_language`'s walk contract; `src/inbound/use_cases/project.rs`, `project/use_case.rs` (python also
+  of python, typescript and rust), each beside its module file `walk/readers/<concept>.rs` (mod lines only);
+  `walk/fixtures/behavior_test.rs`
+  tests the provider’s recognition, coverage, visits and fills directly. The project module declares
+  `project/use_case.rs`
+  (python also
   `project/service.rs`, R2) for the four languages with manifests.
-- `src/domain/<concept>/service.rs` (and `types.rs`, `constants.rs`, `<concept>/<part>/service.rs`): the language's own
-  concepts, each beside its module file `src/domain/<concept>.rs`; go's `domain/walked/<part>/service.rs` (14),
+- `src/domain/<concept>/{interface,service}.rs` (and `types.rs`, `constants.rs`, `<concept>/<part>/service.rs`): the
+  language's own
+  concepts with a private trait and static service impl for each behavior listed in moves.tsv, each beside its
+  module file `src/domain/<concept>.rs` (mod lines only); go's `domain/walked/<part>/service.rs` (14),
   typescript's `domain/syntax/reading/service.rs` and `domain/fields/numbered/{service.rs, holding/service.rs,
   placing/service.rs}`, rust's `domain/file_view/fills_rows/service.rs`; python's `domain/indent_region/{constants.rs,
   service.rs, service_test.rs}` and rust's `domain/mention/{constants.rs, service.rs, service_test.rs}` (5L).
@@ -438,10 +435,718 @@ tm-entries.md.
   `declaration`, `embedded`, `future`, `lexical`, `options`, `scopes`, `walk`), rust's
   `adapters/ra_ap_syntax/arguments/service.rs` (R2).
 - `src/settings.rs` (python: `mod constants; pub mod parser_settings; pub mod types;`), `src/settings/types.rs`,
-  `src/settings/parser_settings.rs`, `src/settings/parser_settings/value.rs`.
-- `src/fixtures.rs`, `src/fixtures/*.rs` (feature `fixtures`): the test support above; `src/cases.rs`: the case-table
+  `src/settings/parser_settings.rs` (mod lines only), `src/settings/parser_settings/value.rs`.
+- `src/fixtures.rs`, `src/fixtures/*.rs` (private target support): the test support above; `src/cases.rs`: the case-table
   harness.
-- Every `<dir>.rs` beside its directory holds only `mod` lines, given on its moves.tsv row.
+- Every `<dir>.rs` (mod lines only) beside its directory holds only `mod` lines, given on its moves.tsv row.
+
+Module declarations for each provider follow. Each sibling directory holds the roles listed in moves.tsv.
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-css/src/
+├── domain.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/static_import.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/targets.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked_targets.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/cssparser.rs  # mod lines only
+├── outbound/syntax/adapters/cssparser/walk.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-go/src/
+├── domain.rs  # mod lines only
+├── domain/assignments.rs  # mod lines only
+├── domain/constraints.rs  # mod lines only
+├── domain/declarations.rs  # mod lines only
+├── domain/definitions.rs  # mod lines only
+├── domain/expressions.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/fact_notes.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/grammar.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/links.rs  # mod lines only
+├── domain/literals.rs  # mod lines only
+├── domain/manifests.rs  # mod lines only
+├── domain/manifests/collections.rs  # mod lines only
+├── domain/manifests/collections/manifests.rs  # mod lines only
+├── domain/manifests/collections/manifests/analyzed_source.rs  # mod lines only
+├── domain/manifests/collections/manifests/file_package.rs  # mod lines only
+├── domain/manifests/collections/manifests/manifest_diagnostic.rs  # mod lines only
+├── domain/manifests/collections/manifests/package_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/source_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/workspace_member.rs  # mod lines only
+├── domain/modfile.rs  # mod lines only
+├── domain/modules.rs  # mod lines only
+├── domain/names.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/pieces.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/annotates.rs  # mod lines only
+├── domain/relations/collections/relations/assigns.rs  # mod lines only
+├── domain/relations/collections/relations/call_argument.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/directive.rs  # mod lines only
+├── domain/relations/collections/relations/entry.rs  # mod lines only
+├── domain/relations/collections/relations/function.rs  # mod lines only
+├── domain/relations/collections/relations/inherits.rs  # mod lines only
+├── domain/relations/collections/relations/mapping.rs  # mod lines only
+├── domain/relations/collections/relations/parameter.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/resolves.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/static_call.rs  # mod lines only
+├── domain/relations/collections/relations/static_import.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/roles.rs  # mod lines only
+├── domain/scopes.rs  # mod lines only
+├── domain/shapes.rs  # mod lines only
+├── domain/siblings.rs  # mod lines only
+├── domain/signatures.rs  # mod lines only
+├── domain/slots.rs  # mod lines only
+├── domain/specs.rs  # mod lines only
+├── domain/statements.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked.rs  # mod lines only
+├── domain/walked/assignments.rs  # mod lines only
+├── domain/walked/constraints.rs  # mod lines only
+├── domain/walked/definitions.rs  # mod lines only
+├── domain/walked/fact_notes.rs  # mod lines only
+├── domain/walked/fields.rs  # mod lines only
+├── domain/walked/modules.rs  # mod lines only
+├── domain/walked/names.rs  # mod lines only
+├── domain/walked/roles.rs  # mod lines only
+├── domain/walked/scopes.rs  # mod lines only
+├── domain/walked/siblings.rs  # mod lines only
+├── domain/walked/signatures.rs  # mod lines only
+├── domain/walked/slots.rs  # mod lines only
+├── domain/walked/specs.rs  # mod lines only
+├── domain/walked/syntax.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/manifest_reading.rs  # mod lines only
+├── outbound/manifest_reading/adapters.rs  # mod lines only
+├── outbound/manifest_reading/adapters/gomod.rs  # mod lines only
+├── outbound/notes.rs  # mod lines only
+├── outbound/notes/adapters.rs  # mod lines only
+├── outbound/notes/adapters/postcard.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/tree_sitter_go.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-html/src/
+├── domain.rs  # mod lines only
+├── domain/bases.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/prose.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/runs.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked_values.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/swc_html_parser.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-json/src/
+├── domain.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/entry.rs  # mod lines only
+├── domain/relations/collections/relations/mapping.rs  # mod lines only
+├── domain/relations/collections/relations/sequence_element.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked_values.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/jsonc_parser.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-markdown/src/
+├── domain.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/labels.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/prose.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/prose.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked_model.rs  # mod lines only
+├── domain/walked_prose.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/pulldown_cmark.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-python/src/
+├── domain.rs  # mod lines only
+├── domain/annotation_evaluation.rs  # mod lines only
+├── domain/binding_facts.rs  # mod lines only
+├── domain/binding_facts/resolution.rs  # mod lines only
+├── domain/binding_results.rs  # mod lines only
+├── domain/binding_schedule.rs  # mod lines only
+├── domain/brace_format.rs  # mod lines only
+├── domain/constant_keys.rs  # mod lines only
+├── domain/constant_numbers.rs  # mod lines only
+├── domain/definitions.rs  # mod lines only
+├── domain/dependencies.rs  # mod lines only
+├── domain/expression_fields.rs  # mod lines only
+├── domain/expression_shapes.rs  # mod lines only
+├── domain/expression_types.rs  # mod lines only
+├── domain/expression_types/inclusion.rs  # mod lines only
+├── domain/expression_types/operators.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/fact_notes.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/format_parsing.rs  # mod lines only
+├── domain/format_specification.rs  # mod lines only
+├── domain/format_syntax.rs  # mod lines only
+├── domain/grammar_cache.rs  # mod lines only
+├── domain/indent_region.rs  # mod lines only
+├── domain/indentation.rs  # mod lines only
+├── domain/key_facts.rs  # mod lines only
+├── domain/keyed_rows.rs  # mod lines only
+├── domain/labels.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/layout_facts.rs  # mod lines only
+├── domain/lexical_facts.rs  # mod lines only
+├── domain/lexical_facts/qualified_names.rs  # mod lines only
+├── domain/links.rs  # mod lines only
+├── domain/literal_expression_parsing.rs  # mod lines only
+├── domain/literal_facts.rs  # mod lines only
+├── domain/literal_properties.rs  # mod lines only
+├── domain/lookup_path.rs  # mod lines only
+├── domain/manifest_validation.rs  # mod lines only
+├── domain/manifests.rs  # mod lines only
+├── domain/manifests/collections.rs  # mod lines only
+├── domain/manifests/collections/manifests.rs  # mod lines only
+├── domain/manifests/collections/manifests/analyzed_source.rs  # mod lines only
+├── domain/manifests/collections/manifests/file_package.rs  # mod lines only
+├── domain/manifests/collections/manifests/manifest_diagnostic.rs  # mod lines only
+├── domain/manifests/collections/manifests/module_identity.rs  # mod lines only
+├── domain/manifests/collections/manifests/package_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/project_namespace_membership.rs  # mod lines only
+├── domain/manifests/collections/manifests/source_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/workspace_member.rs  # mod lines only
+├── domain/merging.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/model/declarations.rs  # mod lines only
+├── domain/model/definitions.rs  # mod lines only
+├── domain/model/flow.rs  # mod lines only
+├── domain/model/frames.rs  # mod lines only
+├── domain/model/lexical.rs  # mod lines only
+├── domain/model/names.rs  # mod lines only
+├── domain/model/reaching.rs  # mod lines only
+├── domain/model/resolution.rs  # mod lines only
+├── domain/model/schedule.rs  # mod lines only
+├── domain/model/schedule/phases.rs  # mod lines only
+├── domain/model/view.rs  # mod lines only
+├── domain/module_context.rs  # mod lines only
+├── domain/module_context/service_test/decisions.rs  # mod lines only
+├── domain/name_facts.rs  # mod lines only
+├── domain/names.rs  # mod lines only
+├── domain/node.rs  # mod lines only
+├── domain/node_fields.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/numeric_literals.rs  # mod lines only
+├── domain/packages.rs  # mod lines only
+├── domain/patterns.rs  # mod lines only
+├── domain/project_namespace.rs  # mod lines only
+├── domain/project_namespace/service_test/membership.rs  # mod lines only
+├── domain/qualification.rs  # mod lines only
+├── domain/qualification/builtins.rs  # mod lines only
+├── domain/raw_format.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/annotates.rs  # mod lines only
+├── domain/relations/collections/relations/annotation_evaluation.rs  # mod lines only
+├── domain/relations/collections/relations/assigns.rs  # mod lines only
+├── domain/relations/collections/relations/binding_event.rs  # mod lines only
+├── domain/relations/collections/relations/binding_read.rs  # mod lines only
+├── domain/relations/collections/relations/binding_resolution.rs  # mod lines only
+├── domain/relations/collections/relations/binding_shadow.rs  # mod lines only
+├── domain/relations/collections/relations/binding_use.rs  # mod lines only
+├── domain/relations/collections/relations/bytes_literal.rs  # mod lines only
+├── domain/relations/collections/relations/call_argument.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/compiler_feature.rs  # mod lines only
+├── domain/relations/collections/relations/constant_key.rs  # mod lines only
+├── domain/relations/collections/relations/decorates.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/embedded_expression.rs  # mod lines only
+├── domain/relations/collections/relations/expression_shape.rs  # mod lines only
+├── domain/relations/collections/relations/expression_type.rs  # mod lines only
+├── domain/relations/collections/relations/function.rs  # mod lines only
+├── domain/relations/collections/relations/function_terminal.rs  # mod lines only
+├── domain/relations/collections/relations/identifier.rs  # mod lines only
+├── domain/relations/collections/relations/implicit_symbol.rs  # mod lines only
+├── domain/relations/collections/relations/indent_region.rs  # mod lines only
+├── domain/relations/collections/relations/inherits.rs  # mod lines only
+├── domain/relations/collections/relations/interpolated_string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/language_target.rs  # mod lines only
+├── domain/relations/collections/relations/literal_properties.rs  # mod lines only
+├── domain/relations/collections/relations/lookup_scope.rs  # mod lines only
+├── domain/relations/collections/relations/numeric_literal.rs  # mod lines only
+├── domain/relations/collections/relations/parameter.rs  # mod lines only
+├── domain/relations/collections/relations/qualified_name.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/resolves.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/semantic_child.rs  # mod lines only
+├── domain/relations/collections/relations/semantic_syntax.rs  # mod lines only
+├── domain/relations/collections/relations/standard_library_import.rs  # mod lines only
+├── domain/relations/collections/relations/static_call.rs  # mod lines only
+├── domain/relations/collections/relations/static_import.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_child.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_tree.rs  # mod lines only
+├── domain/rendering.rs  # mod lines only
+├── domain/semantic_syntax.rs  # mod lines only
+├── domain/semantic_syntax/generic_subscription.rs  # mod lines only
+├── domain/shape_facts.rs  # mod lines only
+├── domain/spec_facts.rs  # mod lines only
+├── domain/standard_format_spec.rs  # mod lines only
+├── domain/standard_format_spec/service_test/recognition.rs  # mod lines only
+├── domain/standard_library.rs  # mod lines only
+├── domain/string_annotations.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/terminal_facts.rs  # mod lines only
+├── domain/terminal_flow.rs  # mod lines only
+├── domain/token_links.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/type_facts.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── inbound/use_cases/walk/named.rs  # mod lines only
+├── inbound/use_cases/walk/readers.rs  # mod lines only
+├── inbound/use_cases/walk/readers/brace_format.rs  # mod lines only
+├── inbound/use_cases/walk/readers/format.rs  # mod lines only
+├── inbound/use_cases/walk/readers/format_specification.rs  # mod lines only
+├── inbound/use_cases/walk/readers/literal_expression.rs  # mod lines only
+├── inbound/use_cases/walk/readers/model.rs  # mod lines only
+├── inbound/use_cases/walk/readers/raw_format.rs  # mod lines only
+├── inbound/use_cases/walk/readers/source_location.rs  # mod lines only
+├── inbound/use_cases/walk/readers/token_link.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/brace_format.rs  # mod lines only
+├── outbound/brace_format/adapters.rs  # mod lines only
+├── outbound/brace_format/adapters/ruff_literal_braceformat.rs  # mod lines only
+├── outbound/brace_format/adapters/ruff_literal_braceformat/grammar.rs  # mod lines only
+├── outbound/format_syntax.rs  # mod lines only
+├── outbound/format_syntax/adapters.rs  # mod lines only
+├── outbound/format_syntax/adapters/ruff_literal_cformat.rs  # mod lines only
+├── outbound/format_syntax/adapters/ruff_literal_cformat/grammar.rs  # mod lines only
+├── outbound/literal_expression.rs  # mod lines only
+├── outbound/literal_expression/adapters.rs  # mod lines only
+├── outbound/literal_expression/adapters/ruff_string_annotation.rs  # mod lines only
+├── outbound/literal_expression/adapters/ruff_string_annotation/grammar.rs  # mod lines only
+├── outbound/manifest_reading.rs  # mod lines only
+├── outbound/manifest_reading/adapters.rs  # mod lines only
+├── outbound/manifest_reading/adapters/pep621.rs  # mod lines only
+├── outbound/manifest_reading/adapters/pip.rs  # mod lines only
+├── outbound/manifest_reading/adapters/pipenv.rs  # mod lines only
+├── outbound/manifest_reading/adapters/poetry.rs  # mod lines only
+├── outbound/manifest_reading/adapters/uv.rs  # mod lines only
+├── outbound/module_context.rs  # mod lines only
+├── outbound/module_context/adapters.rs  # mod lines only
+├── outbound/module_context/adapters/filesystem.rs  # mod lines only
+├── outbound/notes.rs  # mod lines only
+├── outbound/notes/adapters.rs  # mod lines only
+├── outbound/notes/adapters/postcard.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/annotation.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/declaration.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/embedded.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/future.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/lexical.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/options.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/scopes.rs  # mod lines only
+├── outbound/syntax/adapters/ruff_python_parser/walk.rs  # mod lines only
+├── settings/parser_settings.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-rust/src/
+├── domain.rs  # mod lines only
+├── domain/attribute_paths.rs  # mod lines only
+├── domain/bindings.rs  # mod lines only
+├── domain/conditions.rs  # mod lines only
+├── domain/declarations.rs  # mod lines only
+├── domain/dependencies.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/fact_extraction.rs  # mod lines only
+├── domain/fact_notes.rs  # mod lines only
+├── domain/fields.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/file_view/fills_rows.rs  # mod lines only
+├── domain/implementations.rs  # mod lines only
+├── domain/imports.rs  # mod lines only
+├── domain/labels.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/link_state.rs  # mod lines only
+├── domain/links.rs  # mod lines only
+├── domain/links/collections.rs  # mod lines only
+├── domain/links/collections/links.rs  # mod lines only
+├── domain/links/collections/links/analyzed_source.rs  # mod lines only
+├── domain/links/collections/links/file_package.rs  # mod lines only
+├── domain/links/collections/links/source_dependency.rs  # mod lines only
+├── domain/links/service_test/aliases.rs  # mod lines only
+├── domain/links/service_test/external.rs  # mod lines only
+├── domain/manifests.rs  # mod lines only
+├── domain/manifests/collections.rs  # mod lines only
+├── domain/manifests/collections/manifests.rs  # mod lines only
+├── domain/manifests/collections/manifests/manifest_diagnostic.rs  # mod lines only
+├── domain/manifests/collections/manifests/package_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/workspace_member.rs  # mod lines only
+├── domain/mention.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/module_tree.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/numeric_literals.rs  # mod lines only
+├── domain/package_index.rs  # mod lines only
+├── domain/packages.rs  # mod lines only
+├── domain/paths.rs  # mod lines only
+├── domain/references.rs  # mod lines only
+├── domain/refinements.rs  # mod lines only
+├── domain/refinements/collections.rs  # mod lines only
+├── domain/refinements/collections/refinements.rs  # mod lines only
+├── domain/refinements/collections/refinements/associated_function.rs  # mod lines only
+├── domain/refinements/collections/refinements/const_.rs  # mod lines only
+├── domain/refinements/collections/refinements/const_parameter.rs  # mod lines only
+├── domain/refinements/collections/refinements/enum_.rs  # mod lines only
+├── domain/refinements/collections/refinements/extern_crate.rs  # mod lines only
+├── domain/refinements/collections/refinements/field.rs  # mod lines only
+├── domain/refinements/collections/refinements/function.rs  # mod lines only
+├── domain/refinements/collections/refinements/impl_.rs  # mod lines only
+├── domain/refinements/collections/refinements/label.rs  # mod lines only
+├── domain/refinements/collections/refinements/lifetime_parameter.rs  # mod lines only
+├── domain/refinements/collections/refinements/macro_.rs  # mod lines only
+├── domain/refinements/collections/refinements/macro_rules.rs  # mod lines only
+├── domain/refinements/collections/refinements/method.rs  # mod lines only
+├── domain/refinements/collections/refinements/module.rs  # mod lines only
+├── domain/refinements/collections/refinements/positional.rs  # mod lines only
+├── domain/refinements/collections/refinements/receiver.rs  # mod lines only
+├── domain/refinements/collections/refinements/static_.rs  # mod lines only
+├── domain/refinements/collections/refinements/struct_.rs  # mod lines only
+├── domain/refinements/collections/refinements/trait_.rs  # mod lines only
+├── domain/refinements/collections/refinements/tuple_field.rs  # mod lines only
+├── domain/refinements/collections/refinements/type_alias.rs  # mod lines only
+├── domain/refinements/collections/refinements/type_parameter.rs  # mod lines only
+├── domain/refinements/collections/refinements/union.rs  # mod lines only
+├── domain/refinements/collections/refinements/use_.rs  # mod lines only
+├── domain/refinements/collections/refinements/variable.rs  # mod lines only
+├── domain/refinements/collections/refinements/variadic.rs  # mod lines only
+├── domain/refinements/collections/refinements/variant.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/annotates.rs  # mod lines only
+├── domain/relations/collections/relations/assigns.rs  # mod lines only
+├── domain/relations/collections/relations/attribute_path.rs  # mod lines only
+├── domain/relations/collections/relations/call_argument.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/decorates.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/expression_shape.rs  # mod lines only
+├── domain/relations/collections/relations/function.rs  # mod lines only
+├── domain/relations/collections/relations/inherits.rs  # mod lines only
+├── domain/relations/collections/relations/mention.rs  # mod lines only
+├── domain/relations/collections/relations/numeric_literal.rs  # mod lines only
+├── domain/relations/collections/relations/parameter.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/resolves.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/static_call.rs  # mod lines only
+├── domain/relations/collections/relations/static_import.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/relations/collections/relations/visibility.rs  # mod lines only
+├── domain/resolutions.rs  # mod lines only
+├── domain/scopes.rs  # mod lines only
+├── domain/shapes.rs  # mod lines only
+├── domain/string_literals.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/targets.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/visibilities.rs  # mod lines only
+├── domain/workspaces.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── inbound/use_cases/walk/readers.rs  # mod lines only
+├── inbound/use_cases/walk/readers/source_location.rs  # mod lines only
+├── inbound/use_cases/walk/tape.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/conditions.rs  # mod lines only
+├── outbound/conditions/adapters.rs  # mod lines only
+├── outbound/conditions/adapters/cargo_platform.rs  # mod lines only
+├── outbound/job_scheduling.rs  # mod lines only
+├── outbound/job_scheduling/adapters.rs  # mod lines only
+├── outbound/job_scheduling/adapters/rayon.rs  # mod lines only
+├── outbound/manifest.rs  # mod lines only
+├── outbound/manifest/adapters.rs  # mod lines only
+├── outbound/manifest/adapters/toml.rs  # mod lines only
+├── outbound/manifest/adapters/toml/dependencies.rs  # mod lines only
+├── outbound/notes.rs  # mod lines only
+├── outbound/notes/adapters.rs  # mod lines only
+├── outbound/notes/adapters/postcard.rs  # mod lines only
+├── outbound/pattern_matching.rs  # mod lines only
+├── outbound/pattern_matching/adapters.rs  # mod lines only
+├── outbound/pattern_matching/adapters/globset.rs  # mod lines only
+├── outbound/repository.rs  # mod lines only
+├── outbound/repository/adapters.rs  # mod lines only
+├── outbound/repository/adapters/native.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/ra_ap_syntax.rs  # mod lines only
+├── outbound/syntax/adapters/ra_ap_syntax/arguments.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-toml/src/
+├── domain.rs  # mod lines only
+├── domain/documents.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/keys.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/entry.rs  # mod lines only
+├── domain/relations/collections/relations/mapping.rs  # mod lines only
+├── domain/relations/collections/relations/sequence_element.rs  # mod lines only
+├── domain/relations/collections/relations/source_location.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/walked_documents.rs  # mod lines only
+├── domain/walked_values.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/toml_parser.rs  # mod lines only
+├── outbound/syntax/adapters/toml_parser/walk.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+```text
+crates/ryo/crates/languages/idiomatic-sh-ryo-typescript/src/
+├── domain.rs  # mod lines only
+├── domain/arguments.rs  # mod lines only
+├── domain/bindings.rs  # mod lines only
+├── domain/catalogs.rs  # mod lines only
+├── domain/decorations.rs  # mod lines only
+├── domain/extras.rs  # mod lines only
+├── domain/fact_notes.rs  # mod lines only
+├── domain/fields.rs  # mod lines only
+├── domain/fields/numbered.rs  # mod lines only
+├── domain/fields/numbered/holding.rs  # mod lines only
+├── domain/fields/numbered/placing.rs  # mod lines only
+├── domain/file_view.rs  # mod lines only
+├── domain/imports.rs  # mod lines only
+├── domain/language.rs  # mod lines only
+├── domain/links.rs  # mod lines only
+├── domain/manifests.rs  # mod lines only
+├── domain/manifests/collections.rs  # mod lines only
+├── domain/manifests/collections/manifests.rs  # mod lines only
+├── domain/manifests/collections/manifests/analyzed_source.rs  # mod lines only
+├── domain/manifests/collections/manifests/file_package.rs  # mod lines only
+├── domain/manifests/collections/manifests/manifest_diagnostic.rs  # mod lines only
+├── domain/manifests/collections/manifests/package_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/source_dependency.rs  # mod lines only
+├── domain/manifests/collections/manifests/workspace_member.rs  # mod lines only
+├── domain/model.rs  # mod lines only
+├── domain/names.rs  # mod lines only
+├── domain/nodes.rs  # mod lines only
+├── domain/packages.rs  # mod lines only
+├── domain/patterns.rs  # mod lines only
+├── domain/prologues.rs  # mod lines only
+├── domain/relations.rs  # mod lines only
+├── domain/relations/collections.rs  # mod lines only
+├── domain/relations/collections/relations.rs  # mod lines only
+├── domain/relations/collections/relations/annotates.rs  # mod lines only
+├── domain/relations/collections/relations/assigns.rs  # mod lines only
+├── domain/relations/collections/relations/binding_read.rs  # mod lines only
+├── domain/relations/collections/relations/binding_use.rs  # mod lines only
+├── domain/relations/collections/relations/call_argument.rs  # mod lines only
+├── domain/relations/collections/relations/comment.rs  # mod lines only
+├── domain/relations/collections/relations/compiler_feature.rs  # mod lines only
+├── domain/relations/collections/relations/decorates.rs  # mod lines only
+├── domain/relations/collections/relations/defines.rs  # mod lines only
+├── domain/relations/collections/relations/directive.rs  # mod lines only
+├── domain/relations/collections/relations/expression_shape.rs  # mod lines only
+├── domain/relations/collections/relations/flow_block.rs  # mod lines only
+├── domain/relations/collections/relations/flow_edge.rs  # mod lines only
+├── domain/relations/collections/relations/flow_member.rs  # mod lines only
+├── domain/relations/collections/relations/flow_step.rs  # mod lines only
+├── domain/relations/collections/relations/function.rs  # mod lines only
+├── domain/relations/collections/relations/inherits.rs  # mod lines only
+├── domain/relations/collections/relations/numeric_literal.rs  # mod lines only
+├── domain/relations/collections/relations/parameter.rs  # mod lines only
+├── domain/relations/collections/relations/pattern_child.rs  # mod lines only
+├── domain/relations/collections/relations/pattern_parse.rs  # mod lines only
+├── domain/relations/collections/relations/pattern_syntax.rs  # mod lines only
+├── domain/relations/collections/relations/reference.rs  # mod lines only
+├── domain/relations/collections/relations/resolves.rs  # mod lines only
+├── domain/relations/collections/relations/scope.rs  # mod lines only
+├── domain/relations/collections/relations/static_call.rs  # mod lines only
+├── domain/relations/collections/relations/static_import.rs  # mod lines only
+├── domain/relations/collections/relations/string_literal.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_child.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_error.rs  # mod lines only
+├── domain/relations/collections/relations/syntax_tree.rs  # mod lines only
+├── domain/relations/collections/relations/visibility.rs  # mod lines only
+├── domain/resolutions.rs  # mod lines only
+├── domain/scopes.rs  # mod lines only
+├── domain/shapes.rs  # mod lines only
+├── domain/syntax.rs  # mod lines only
+├── domain/syntax/reading.rs  # mod lines only
+├── domain/tokens.rs  # mod lines only
+├── domain/visibilities.rs  # mod lines only
+├── inbound.rs  # mod lines only
+├── inbound/use_cases/project.rs  # mod lines only
+├── inbound/use_cases/walk.rs  # mod lines only
+├── inbound/use_cases/walk/readers.rs  # mod lines only
+├── inbound/use_cases/walk/readers/source_location.rs  # mod lines only
+├── outbound.rs  # mod lines only
+├── outbound/embedded.rs  # mod lines only
+├── outbound/embedded/adapters.rs  # mod lines only
+├── outbound/embedded/adapters/svelte.rs  # mod lines only
+├── outbound/embedded/adapters/vue.rs  # mod lines only
+├── outbound/manifest_reading.rs  # mod lines only
+├── outbound/manifest_reading/adapters.rs  # mod lines only
+├── outbound/manifest_reading/adapters/bun.rs  # mod lines only
+├── outbound/manifest_reading/adapters/npm.rs  # mod lines only
+├── outbound/manifest_reading/adapters/pnpm.rs  # mod lines only
+├── outbound/manifest_reading/adapters/tsconfig.rs  # mod lines only
+├── outbound/notes.rs  # mod lines only
+├── outbound/notes/adapters.rs  # mod lines only
+├── outbound/notes/adapters/postcard.rs  # mod lines only
+├── outbound/syntax.rs  # mod lines only
+├── outbound/syntax/adapters.rs  # mod lines only
+├── outbound/syntax/adapters/oxc_parser.rs  # mod lines only
+├── outbound/syntax/adapters/oxc_parser/flow.rs  # mod lines only
+├── outbound/syntax/adapters/oxc_parser/patterns.rs  # mod lines only
+├── outbound/syntax/adapters/oxc_parser/projection.rs  # mod lines only
+└── lib.rs  # provider composition and root exports
+```
+
+Each Python or Rust ProjectContract holds one private generic ProjectEnv supplied to new. Python supplies associated
+types and borrowed accessors for the reader factory, module context, notes codec and instruments. Build readers
+from the current request’s manifests inside resolve. Rust supplies manifest, repository factory, glob, scheduler,
+conditions, notes and instruments through its environment. Schedule project jobs on the caller’s pool.
+The SDK and CLI call register (Python also register_with_settings) with their typed scan registrar. The registration
+arm of link! checks fixed names once and gives the concrete NumberedWalk and linked project to that registrar.
+Each worker opens its typed reader once. FileVisit::visit and NumberedConsumer::consume preserve the concrete F
+through the render loop. linked selects the ordinary connection registrar for fixture and metadata callers.
+Named reads take the ordered schema slice and matching sinks, intern into named_words and return a status per schema.
+Check fixed handles against vocabulary.fixed. Use Dictionary::intern and Lookup::text with TextId on the file layer.
+Project readers return each consulted path with its original read fingerprint or Missing and retain entry kinds
+separately.
+Rust SyntaxWalk accepts SourceText and a mutable concrete Tee holding the tape and TableBuilder at its one erased entry.
+The fake and parser use that same port. Traverse through the concrete Tee and replay the tape into FileTreeWriter.
 
 ### 5v. Callers of the author library's named answers
 
@@ -464,39 +1169,11 @@ languages' call sites at the tip, by `git grep` at 2a207464c, change at the buil
   (`fixtures/projects.rs`, `file_rows_test.rs`): `SymbolText::{Text, NoBytes, NotUtf8}`. No listing line of the nine
   changes for this (their listings name none of these calls).
 
-**Kit call sites (outbound/language decision 11).** Every primitive and `Option` of the test kit
-`ryo_language::contract` is named (outbound/language api.txt), so the nine languages' fixtures and contract tests write
-(no test-only exception; a builder applies these rewrites mechanically in each moved fixture file, nothing else
-changes):
-
-- `node(3)` -> `node(NodePlace::from_le_bytes(3u32.to_le_bytes()))`; `want_node(3)` ->
-  `want_node(NodePlace::from_le_bytes(3u32.to_le_bytes()))`.
-- `name("x")` -> `name(ExpectedName::literal(b"x"))`; `unknown("r")` -> `unknown(ExpectedReason::literal(b"r"))`;
-  `want_name`/`want_unknown`
-  likewise.
-- `file("p")` -> `file(ExpectedPath::literal(b"p"))`; `want_file` likewise.
-- Construct both ExpectedSpan endpoints with Line::from_le_bytes and LineColumn::from_le_bytes; pass the result
-  to span or want_span.
-- `number(n)` -> `number(Integer::from_le_bytes(n.to_le_bytes()))`; `want_number(n)` ->
-  `want_number(Integer::from_le_bytes(n.to_le_bytes()))`; `want_flag(b)` ->
-  `want_flag(ExpectedFlag::from(b))`.
-- `Fixtures { shape: Some(s), .. }` -> `shape: FixtureShape::Walked(s)`, `None` -> `FixtureShape::Unwalked`;
-  `oracle: Some(o)` -> `FixtureOracle::Checked(o)`, `None` -> `FixtureOracle::Unchecked`.
-- `Shape::{Walk, Standard, Reference}` -> `ExpectedShape::{..}`; a `LibraryWalk` or `Oracle` function takes
-  `WalkSource<'_>` (was `&str`) and an oracle answers `Vec<OracleFinding>` (was `Vec<String>`).
-- `Cell` -> `ExpectedCell` (its `Name`/`Unknown`/`File` hold `CellText`, `Node` a `Position`, `Flag` an `ExpectedFlag`);
-  `Count` -> `ExpectedNumber`; `Point` -> `ExpectedPoint`; `Stretch` -> `ExpectedStretch` (`located: Locating`);
-  `FileName` -> `ExpectedFileName`; `Text` -> `ExpectedText`.
-- `Expected { relation, rows }` holds `ExpectedFolder` and `Vec<ExpectedCells>`;
-  `ManifestExpected::of(ManifestCase::literal(b"c"))`; `Unfilled` holds `ExpectedFolder`, `ExpectedColumnName`,
-  `Unshown::Word(ExpectedWord(..))`.
-- `written(out, symbols, (files, text), (shown, relation), unknowns)` -> `written(out, symbols, WrittenFiles { files,
-  text }, WrittenRelation { shown, relation }, unknowns)`; `point_of(text, offset)` takes `ByteSlice` and `Offset`.
-- `languages::contract::Collect::default()` is
-  `ryo_language::contract::Collect::new(ryo_language::CountingStore::new())`; a test reads its rows
-  through `out.read(relation)` (`TableRead::cell`/`column`, `rows`, re-exported by `ryo_language`), never `out.words`
-  (python `file_rows_test.rs:103`). The kit holds no cells; its rows sit in ryo_table's fixture `CountingStore`
-  (outbound/language api.txt).
+**Provider fixture data.** Each package’s private tests decode its own expected names, paths, byte spans,
+flags, missing words and ordered cells. Compare the collected cells in schema order. Match source endpoints by
+line and column and compare manifest rows, partial causes and file identity through a local typed row sink.
+The isolated allocation target owns its paired counters. Compare each sample’s provider and reference traversals
+after three paired warmups, in separate windows of twenty reads on identical inputs.
 
 ### 5w. Enum variants listed
 
@@ -506,15 +1183,9 @@ with named payloads where the tip had bare ones: `Other(NodeId)` (was `u64`), `T
 String)`), `Unknown(UnknownReason)` (was `u8`), `Span(ByteSpan)` (was `(Offset, Offset)`), `Number(Integer)` (was
 `i64`), `Flag(Flag)` (was `bool`), all through `ryo_language`'s re-exports.
 
-**Surface.** Owner: "the ONLY contracts that we should see are the use cases". api.txt has three sections. Public lines:
-83 (0 USE CASES, 0 PORTS, 83 FACTORIES: python 34, typescript 12, rust 7, the other six 5 each). FACTORIES only: each
-language's `linked(I)` (python's `linked_with_settings` and its settings), and the test fixtures that implement the
-language contract or that a test or bench outside the crate calls, behind `fixtures` (`fixtures::walk`, `expected`,
-python's `walk_with_settings`, `fixtures::contracts::*`, `configuration::select` and the grown and walking items the
-fillers bench calls; typescript's `fixtures::contracts::*`), as the owner asked (fixtures that implement a use case or
-port stay public). Each language implements the walk and project use cases privately. Private, each with its reason:
-each crate's own case harness (`cases`, its unit tests only) and python's other `grown`, `walking` and `table_laws`
-helpers.
+**Surface.** Section 5a and api.txt give the linked and typed-registration routes. The only cross-package
+point conversions are those the benchmark harness uses. Each provider's tests supply PointLog, LocalColumns
+and a typed row writer privately. Each provider tests its walk and project implementations directly.
 
 ### 5L. Leaks (checks/leaks.py)
 
@@ -543,7 +1214,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   body, `Err(WalkError::Unsupported)`; `fixtures/relations.rs` drops the relation's conformance entry and its
   `expected.rs` becomes the service test's rows; `fixtures/walking.rs` drops `IndentRegion` from its list; the frozen
   tables re-key `IndentRegion` (83 lines in python's `rows.digests`, one in `metadata.tsv`) and `Mention` (32, one) to
-  the declared names, counts and digests unchanged, which needs the kit's `routes_frozen` to digest named relations
+  the declared names, counts and digests unchanged, which needs the provider’s frozen-route test to digest named relations
   (5r).
 
 ### 5x. Lint silencers in the moved code
@@ -646,10 +1317,6 @@ attribute at 2a207464c; one attribute may name several lints):
 For the reconcile pass; nothing here edits them:
 
 1. **benchmarks** owns the eight Ruff calls enumerated in moves.tsv and their test-helper Result boundaries.
-2. **outbound/language** (the conformance kit): `contract::routes_frozen` digests each relation of the language's
-   `named_declarations()` beside the catalog's, under its declared name (`indent-region`, `mention`), with the same
-   count and digest it computes for a catalog relation's rows; without it the two languages' frozen tables cannot prove
-   the LEAK move kept the rows.
 3. **tm-entries.md** (languages section): the nine `crate-<lang>` entries the language spec stands beside (its
    description: "applied beside its `crate` and `nu-hex` entries"), which no line drafts (E2): `{ alias =
    "crate-{lang}", spec = "idiomatic.arch/crate", include = ["crates/languages/idiomatic-sh-ryo-{lang}"], params = {
@@ -663,15 +1330,15 @@ For the reconcile pass; nothing here edits them:
 
 | Proof | Source | Fate |
 |---|---|---|
-| conformance (catalog against `expected.rs`: 52 / 35 / 25 / 23 / 12 / 12 / 11 / 11 / 10 fixtures, python's `indent_region` and rust's `mention` held by their service tests) | `LG/*/tests/conformance.rs`, tip | carried; `ryo::languages::contract::conformance(` becomes `ryo_language::contract::conformance(` with the kit followed by the collector (`&InstrumentsOff::new()`, outbound/language decision 20) (`ryo::languages::contract::conformance(`  `@2a207464c:crates/ryo/languages/go/tests/conformance.rs:4`) |
+| conformance (catalog against `expected.rs`: 52 / 35 / 25 / 23 / 12 / 12 / 11 / 11 / 10 fixtures, python's `indent_region` and rust's `mention` held by their service tests) | `LG/*/tests/conformance.rs`, tip | Each provider reads its own expected rows, drives its own walk and compares all decoded cells. |
 | frozen routes, numbered visit | `LG/*/tests/{routes,numbered}.rs`, tip | carried |
 | per-module case tables that test kept code (rust's 59 scenarios, manifests, project contracts) | tip | carried as they are |
 | python growth harness | `LG/python/src/inbound/contracts/walk/contract_test/growth_test.rs` | carried; **missing** for the other eight |
-| allocation row, all nine | allocations_of_linked(link, dir, reference, collector) | Three paired warmups precede two serial windows of twenty traversals of the same SourceFile. Compare walked <= parser in dhat blocks. Both use the sample path and bytes, file zero and unwanted notes and fields. |
+| allocation row, all nine | provider-local paired measurement | Three paired warmups precede two serial windows of twenty traversals of the same SourceFile. Compare walked <= parser in dhat blocks. Both use the sample path and bytes, file zero and unwanted notes and fields. |
 | syntax adapter tests (python 10, rust 2 and 18 scenarios, toml 4, go 2, typescript 2) | B133 | **restated** against the walk's tree where the adapter code still exists; which of them carry over: not sorted |
 | rust conformance on token kinds | bdb7371617 "Known open" | not checked |
 | per-relation item tests of the old reader | B133 | not restored (their code is gone; conformance holds the relations) |
-| what the rows above call | the SDK's `languages::contract` kit, moving to `ryo_language::contract` | listed on outbound/language's listing behind `fixtures`: `conformance`, `conformance_with`, `routes_frozen` (each with the kit followed by the collector), `ManifestDir`, `allocations_of_linked` and `WalkAllocations`, `walk` (the walk cases), `project`, `grown` and the names the nine's fixtures import (`Expected`, `expected_rows`, `file`, `span`, `node`, `name`, `number`, `Unfilled`, `Unshown`, `ManifestExpected`, `Walked`, `Collect`, `Oracle`, the `<Relation>ExpectedRow` family, `GrowthReport`, `GrowthFault`); `fit.rs` compiles the calls against the stubs |
+| Local behavior checks | Each provider’s fixtures | Directly check recognition, whole/keyed fills, project rows, allocation pairs and frozen digests. |
 
 ## 7. Perf gains it carries
 
@@ -714,7 +1381,7 @@ and record the remainder. A run-lived dotted-path memo is open (upgrades §5).
 | lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | `provider::linked(InstrumentsOff::new())`, the `Result` handled by the image (ledger L53; benchmarks work order) |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | `ryo_<language>::linked(instruments)?`, the edge building `Languages` and handling the `Result` (ledger L53) |
 | go provider bench | numbered visit | linked.walk().open(); consume the numbered file’s fact_words in the visitor. The request carries path, file, bytes, naming, notes and fields. |
-| python `fillers` and `manifest_reading` (not built at the tip) | `ryo_python::walk()`, `NodeTable`, `FilledColumns`, `Wanted` | built again under a `[[bench]]`, through `fixtures::walk()`; `NodeTable` -> the tree (`ryo_tree::FileTree`), `FilledColumns` -> the kit (`ryo_language::contract::Collect::fill(relation)`, its `CountingStore` writer lent as `&mut dyn TableFill`), the rows read back through `Collect::read` (`TableRead::cell`, `column`), `Wanted` -> `Demand` (outbound/language 8); no-cell-copies excuses no fixture or test (owner: "No, no exception"); a language depends on `ryo_language` alone |
+| Python fillers and manifest readers | walk, fill and project the selected fixture | The provider bench owns the fixture walk and LocalColumns, fills each demand and reads submitted columns in place. Project each manifest through its linked reader into a local row sink. |
 | the provider bench of the other eight (deleted) | (main: `linked().parse_engine()`) | restored as go's is, one per language through `linked().walk()` (decision 3) |
 
 The rule packs and cases belong to benchmarks. Upgrades §7 rewrites I001 over general relations with the same cases.
@@ -746,7 +1413,7 @@ CROSSED: per file
   (185) a new version allowing `ryo_language::*`. Python's unused `ryo_relations` dependency goes (section 3), and the
   language listing re-exports what the fixtures, tests and benches name (`FrozenDictionary`, `ColumnSet`,
   `ColumnNumber`, `RenderReason`, `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn`; ledger L52, L59; `Presence`,
-  ledger L11); `fit.rs` compiles each through `ryo_language` alone.
+  ledger L11). Each provider’s fit target calls its public factories with a local kit and registrar.
 - **No layout word in a signature.** The product surface names only `LanguageConnection` and python's settings. Python's
   walk fixtures name the tree as `domain/tree`'s opaque type.
 - **How often crossed.** Per request: `linked()` once per edge start; bind metadata once per compatible load and
@@ -823,12 +1490,17 @@ in order; the context text read once into python's `RenderRole`; the text intern
 text and reason
 (ledger L81).
 
-**10. Test support another crate calls is public behind `fixtures`.** Example: `tests/conformance.rs:9` calls
-`ryo_python::fixtures::configuration::select`, and the fillers bench calls `fixtures::grown` and `fixtures::walking`
-(bench.rs:16-17). Made: those items are public behind `fixtures`, and typescript's `fixtures::contracts` is restored
-from main for its two bench workloads; an integration test or bench reaches only public items.
+**10. Test support.** Each provider’s own targets compile the private fixtures they use, including Python's
+configuration and walking support and TypeScript's embedded and manifest compositions. D8 is accepted.
+The owner requires "crates should be self contained" and "you can just mock the fixutr".
+Each provider uses a local QuietKit or PointLog. Its normal language dependency is plain.
+Each package has no Cargo features and uses only external dev dependencies. All nine test their walk and project.
+Four exercise their own manifest readers. Five check their declared absence reasons and empty project answers. See 5d.
 
 **11. The allocation baseline.** Each fixture calls the original read_tree traversal with a discard builder.
+The Python read_file passes complete bytes and the exact lowercase pyi classifier to the configured Ruff adapter.
+The local discard writer receives diagnostics, lends logical source to each annotation visitor and drops the
+boxed parse inside the measured callback.
 Three paired warmups precede two serial windows of twenty traversals of the same SourceFile.
 Compare walked <= parser in dhat blocks. Both use the sample path and bytes, file zero and unwanted notes and fields.
 
@@ -863,14 +1535,13 @@ in right off the bat". Apply the per-root skip in upgrades section 5 and measure
 - Whether python's `settings` dir (43 lines) holds public items (only `settings.rs` was counted). The dir holds one
   file, `languages/python/src/settings/constants.rs`, beside `settings.rs` (`git ls-tree` at 2a207464c); its 10 items
   are all `pub(super) const` (parse configuration identities), so no public item.
-- What `ryo_language` must re-export: enumerated on its listing (103 lines, the 78-relation family as one), from the
+- What `ryo_language` must re-export: enumerated on its listing (including the active relation family), from the
   names this listing and the nine languages' imports use; whether the nine name anything else of the SDK's 195
   re-exports: checked: of the 324 distinct names the nine languages take through `ryo::languages` at 2a207464c (`git
-  grep -o`), every one is on the language listing, under its 78-relation family line (`<Relation>`, `<Relation>Row`,
+  grep -o`), every one is on the language listing, under its active relation family line (`<Relation>`, `<Relation>Row`,
   `<Relation>Column`, api.txt:361), or on domain/tree (`DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`,
   `TreeImpact`, tree api.txt:136-179), re-exported by ryo_language.
-- Closed: `KindSet` is defined on `domain/tree` with the tree it configures; the conformance kit (`Fixtures`,
-  `ConfiguredFixture`, `conformance`) has its lines on the language listing.
+- Closed: `KindSet` is defined on `domain/tree` with the tree it configures; the provider owns its expected fixture data.
 - Ledger (the contract review section D, "named ... to confirm"): these crate-internal traits are this sheet's, not the
   sheets the ledger names, fate carried: the four syntax adapters' `Output` writers, markdown's `Tree`, python's
   `Shape`, rust's `Cell`, rust's `JobSchedulingPort` (the scheduler sheet's decision 5 leaves it in rust); rust's
@@ -914,7 +1585,8 @@ Takes the kit: `ryo_css::linked`, `ryo_go::linked`, `ryo_html::linked`, `ryo_jso
 `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked` (api.txt). Each emitting
 language supplies static point literals:
 
-- none of its own type; each language enters its own prefixed points in its own walk and project reader:
+- each language defines its own point enum in types.rs and enters its own prefixed points in its own walk and
+  project reader:
   python `WalkSyntax`, `WalkModel`, `ProjectManifest`, `ProjectContext`; typescript `WalkRecognize`, `WalkSyntax`; rust
   `WalkSyntax`, `WalkTree`, `ProjectSpread`; go `WalkSyntax`, `WalkTree`; html, css, markdown, json, toml `WalkSyntax`;
   all nine `WalkFinished` around `FileTreeWriter::finished` (spec.md section 9)
@@ -928,8 +1600,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - rust: one project job: none: per-element
 
 Swappable parts injected through `new`: all nine: the parser library (syntax port); python: module context, manifest
-readers, notes codec (`ProjectContract::new(.., instruments)`); rust: the job scheduler (`ProjectContract::new(..,
-scheduler, instruments)`).
+readers, notes codec (`ProjectContract::new(env)`); rust: the job scheduler (`ProjectContract::new(env)`).
 
 Landing-gate lines (per-step points):
 

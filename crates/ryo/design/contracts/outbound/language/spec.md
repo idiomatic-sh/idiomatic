@@ -1,5 +1,7 @@
 # outbound/language: Technical Requirements
 
+Tests cover this crate through its production API with private mocks. The manifest declares zero features.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -14,13 +16,12 @@ interface between a language and the engine. A language links two engines, the p
 `Fillers`) and the project read (`ProjectUseCase`); the crate wraps the walk once in `NumberedWalk`, so every file is
 one numbered visit that writes the caller's `ryo_tree::FileTree` and lends a `FactSource` whose `fill` writes whole
 columns into the store's `TableFill`. Every other part of the crate is one side of that same contract: the author
-library (14 concepts) and the macros (`link!`, `fills!`, `reads!`) are what a language writes the contract with, the
-conformance kit `ryo_language::contract` (behind `fixtures`) is the contract's own cases, and the outbound port
+library (14 concepts) and macros implement the author interface, and the outbound port
 `LanguagePort`, built by `factory::linked(Languages, I)`, is the engine's read of the linked contracts. At build 139
 the contract is spread
 over four homes (the language crate, core's `LanguagePort` and `LanguageConnection`, the SDK's `Language` and macros,
 the executor's `Linked`), and the engine reads each walk through a second copy. It is its own crate because the nine
-languages, the engine and the conformance kit must read one contract and one linked value.
+languages and engine use one linked value.
 
 ## 2. Scope
 
@@ -32,7 +33,6 @@ languages, the engine and the conformance kit must read one contract and one lin
 | the outbound port `LanguagePort` and its one adapter `factory::linked` | the catalog of relations, columns, kinds (domain/relations) |
 | the author library (14 concepts, made by `Default`) and the `Connection` service | `Demand` and the render types (domain/operators; named here, never redefined) |
 | the macros `link!`, `fills!`, `reads!` | the store and its columns (outbound/store, behind `ryo_table::TableFill`) |
-| the conformance kit `ryo_language::contract`, behind the test-only `fixtures` feature | the disk: the project is seen through `FileProject` (inbound/lint implements it, privately, over outbound/corpus's memo) |
 | its measuring points | the tools that read them (outbound/profile, chosen at the edge) |
 
 ## 3. Definitions
@@ -50,7 +50,6 @@ languages, the engine and the conformance kit must read one contract and one lin
 | file's own words | the reader's per-file `Dictionary` (`NumberedFile.fact_words`), cleared per file and lent with the file (mechanisms.md M13). |
 | fixed name | a word every file of a language has; its id is its place after the empty text in the file's own words (`Connection::fixed`). |
 | author library | the 14 concepts the nine languages call to build trees and read elements (`Builders`, `ElementReads`, `Keys`, `Shapes`, ...). |
-| conformance kit | `ryo_language::contract`, the shared cases every language runs (routes against frozen rows, the growth harness). |
 | the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
@@ -58,7 +57,7 @@ languages, the engine and the conformance kit must read one contract and one lin
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 and dhat =0.3.3 (`fixtures` only) | the nine languages (through its re-exports; they import this crate alone); application/execute (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`); application/screen, outbound/corpus (the walk's answers and the project's words); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
+| table, tree, symbols, relations, operators, measure | thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3, sha2 =0.10.9 and dhat =0.3.3 (dev dependencies) | the nine languages (through its re-exports; they import this crate alone); application/execute (the per-file crossing: `WalkEngine::open`, `NumberedReader::visit`, `FactSource::fill`); application/screen, outbound/corpus (the walk's answers and the project's words); application/project, inbound/lint, inbound/validate (through `LanguagePort`); the edges compose `factory::linked` | file |
 
 No `store` import: the tree is a domain crate (decision 2), so this crate has no outbound-to-outbound edge (decision 7).
 Callers read: inbound/lint maps `coverage` (`Absent(_)` absent, `Absent(NotYetRead)` not available) and `SourceWords`;
@@ -75,7 +74,7 @@ Terms, TermsService}` for the nine.
 
 ```rust
 /// What a language implements per file, linked through `link!`; named by its full path
-/// (`ryo_language::inbound::use_cases::walk::interface`), with a fixtures/contract.rs beside it.
+/// (`ryo_language::inbound::use_cases::walk::interface`).
 pub trait WalkUseCase: Fillers {
     /// The walk's own scratch, made once per worker and reused across files so a walk allocates as its parser does.
     type Scratch: Default + Send + 'static;
@@ -102,7 +101,7 @@ pub trait WalkUseCase: Fillers {
     /// Parses one file, writes its tree into `tree` in one pass and lends the walked file to `visit` as `FileFacts`,
     /// whose `facts` it makes with `Connection::file_source`. Returns `WalkError::Library` when the parser fails,
     /// `Unsupported` when it cannot read the file. Called once per file.
-    fn walk(&self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, tree: &mut ryo_tree::FileTreeWriter<'_>, scratch: &mut Self::Scratch, visit: &mut dyn FileVisit) -> Result<(), WalkError>;
+    fn walk(&self, request: WalkRequest<'_>, needs: RelationNeeds<'_>, tree: &mut ryo_tree::FileTreeWriter<'_>, scratch: &mut Self::Scratch, visit: &mut impl FileVisit) -> Result<(), WalkError>;
 }
 /// The per-relation fills of a language: one function per `Filled` relation of the catalog, generated, so a fact the
 /// language holds is a relation it fills and nothing language-specific enters the contract.
@@ -123,8 +122,9 @@ pub trait Fillers: Send + Sync + 'static {
     fn completeness(file: &Self::File<'_>) -> FileCompleteness;
     /// Whether every fill of this file was complete.
     fn fills_are_complete(file: &mut Self::File<'_>) -> FillCompleteness;
-    /// Writes a named file-scope relation into `out`; returns `Complete` or `Partial(message)`, or a walk error.
-    fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut dyn ryo_table::TableFill) -> Result<FileRows, WalkError>;
+    /// Writes each ordered schema into its own sink; returns `Complete` or `Partial(message)`, or a walk error.
+    fn named(file: &mut Self::File<'_>, request: NamedRequest<'_, '_>, out: &mut [&mut dyn ryo_table::TableFill])
+        -> Vec<Result<FileRows, WalkError>>;
     /// Writes the file's notes (what other files need of it) into `out`.
     fn notes(file: &mut Self::File<'_>, tree: &ryo_tree::FileTree, bytes: ByteSlice<'_>, out: &mut Bytes);
     /// Renders one requested finding into the supplied file dictionary. A node whose text the language
@@ -135,10 +135,10 @@ pub trait Fillers: Send + Sync + 'static {
 /// What a walk hands the visit: one walked file, lent while the language's parse lives.
 pub trait FileVisit {
     /// Receives the walked file; called once per file by the walk, inside `WalkUseCase::walk`.
-    fn visit(&mut self, file: FileFacts<'_>);
+    fn visit<F: FactSource>(&mut self, file: FileFacts<'_, F>);
 }
 /// One walked file as the walk lends it.
-pub struct FileFacts<'f> {
+pub struct FileFacts<'f, F: FactSource + ?Sized = dyn FactSource + 'f> {
     /// The file's tree, written by the walk.
     pub tree: &'f ryo_tree::FileTree,
     /// The file's bytes.
@@ -148,10 +148,10 @@ pub struct FileFacts<'f> {
     /// The file's path.
     pub path: SourcePath<'f>,
     /// The fills of the file, made by `Connection::file_source` over the language's `Fillers::File`.
-    pub facts: &'f mut dyn FactSource,
+    pub facts: &'f mut F,
 }
 /// What a language with manifests implements: reading the repository's project files.
-/// At `ryo_language::inbound::use_cases::project::interface`, with a fixtures/contract.rs beside it.
+/// At `ryo_language::inbound::use_cases::project::interface`.
 pub trait ProjectUseCase: Send + Sync {
     /// What the language derives from its manifests, kept for the run.
     type Derived: Send + Sync + 'static;
@@ -218,8 +218,9 @@ pub trait FactSource {
     /// body for), each column handed whole to `out` from its pooled spare; returns `Answered(extent)`,
     /// `Partial(rows)` or `Refused(cause)`. At most once per relation per file.
     fn fill(&mut self, relation: ryo_relations::Relation, demand: &ryo_operators::Demand, words: &mut ryo_symbols::Dictionary, out: &mut dyn ryo_table::TableFill) -> FactAnswer;
-    /// Writes a named file-scope relation into `out`.
-    fn named(&mut self, request: NamedRequest<'_, '_>, out: &mut dyn ryo_table::TableFill) -> Result<FileRows, WalkError>;
+    /// Writes each ordered schema into its own sink.
+    fn named(&mut self, request: NamedRequest<'_, '_>, out: &mut [&mut dyn ryo_table::TableFill])
+        -> Vec<Result<FileRows, WalkError>>;
     /// Renders one requested finding into the supplied file dictionary.
     fn render(&mut self, request: ryo_operators::RenderRequest<'_>, words: &mut ryo_symbols::Dictionary) -> Result<ryo_operators::RenderOutcome, WalkError>;
     /// Writes the file's notes into `out`.
@@ -278,7 +279,7 @@ pub trait KeyedFillItem: FillItem {
     /// The columns this item has a key body for, written by `fills!` from its key clauses, each checked against the
     /// catalog item's `RelationsItem::KEYS` when the language compiles; `filled_keyed` runs a body only for these.
     const KEYS: &'static [ryo_relations::Column];
-    /// Writes the rows whose `column` holds `key`, and no other row; asked only by the conformance kit's growth
+    /// Writes the rows whose `column` holds `key`, and no other row; asked only by the private growth test's
     /// harness (the engine asks every fill whole).
     fn fill_key(file: &mut <Self::Walk as Fillers>::File<'_>, words: &mut ryo_symbols::Dictionary, column: ryo_relations::Column, key: ryo_table::CellWord, rows: &mut impl ryo_relations::Rows<<Self::Relation as RelationsItem>::Row>);
 }
@@ -342,7 +343,7 @@ The macros a language writes, each with one arm:
 
 | Macro | Arm | Expands to |
 |---|---|---|
-| `link!` | `link!(name, walk: W, project: P, instruments: I)` | `NumberedWalk::new(walk, instruments.clone()).map(\|walk\| LanguageConnection::new(LanguageName((name).into()), LanguageBuild(language_crate_version!().into()), walk, LinkedProject::new(project, instruments)))`: a `Result<LanguageConnection, FixedNamesError>` (decision 13) |
+| `link!` | `link!(name, walk: W, project: P, instruments: I)` | `NumberedWalk::new(walk, instruments.clone()).map(\|walk\| LanguageConnection::new(LanguageName::from((name).to_string()), LanguageBuild::from(language_crate_version!().to_string()), walk, LinkedProject::new(project, instruments)))`: a `Result<LanguageConnection, FixedNamesError>` (decision 13) |
 | `fills!` | `Item => Relation, walk(W) \|file, words, rows\| { .. }`, then `key(column) \|file, words, key, rows\| { .. }` per key body, as build 139 | `impl FillItem` (and `impl KeyedFillItem` with key bodies, its `KEYS` the clauses' columns); no demand reaches a body (decision 12); each key column checked against `RelationsItem::KEYS` |
 | `reads!` | `Item => Relation, manifests(D) \|input, symbols\| model m: M = (source) { .. }` | `impl ManifestItem` with `READER: ManifestReader { read, relation }` |
 
@@ -362,19 +363,24 @@ impl LanguageConnection {
     pub fn project(&self) -> &dyn ProjectEngine;
 }
 /// One walked file, lent to `consume`.
-pub struct NumberedFile<'a> {
+pub struct NumberedFile<'a, F: FactSource + ?Sized = dyn FactSource + 'a> {
     /// The file's tree, written by the walk.
     pub tree: &'a ryo_tree::FileTree,
     /// The text symbol of each tree position (`NO_SYMBOL` where the kind is not spelled or the element is no leaf);
     /// empty unless `needs` names the syntax tree.
     pub words: &'a [ryo_relations::Symbol],
-    /// The file's own words, cleared per file by the reader (M13); handed to `fill`, `named` and `render`.
+    /// The file's own words, cleared per file by the reader (M13); handed to ordinary fills and concrete renders.
     pub fact_words: &'a mut ryo_symbols::Dictionary,
+    /// Independent layer for named rows, cleared before each file.
+    pub named_words: &'a mut ryo_symbols::Dictionary,
     /// The field names of its tree.
     pub fields: &'a FieldNames,
     /// Whether the walk read the whole file.
     pub completeness: FileCompleteness,
-    // notes and facts (`&'a mut dyn FactSource`) as api.txt lists them
+    /// Notes for this file are lent until the visit ends.
+    pub notes: &'a Bytes,
+    /// The concrete file source keeps render dispatch static in the consumer.
+    pub facts: &'a mut F,
 }
 /// Whether a language answers a relation.
 pub enum Coverage {
@@ -443,9 +449,9 @@ pub enum WalkError {
     /// answers for any walk failure, as build 139 (numbered.rs:141).
     Unsupported,
 }
-/// The crate’s measuring points, each with a stable name through `From<LanguagePoint> for PointName`; public,
-/// because a language enters eight of them through the kit it holds (section 9).
-pub enum LanguagePoint {
+/// The crate’s measuring points, each with a stable name through `From<LanguagePoint> for PointName`.
+/// The instruments receive the stable names consumed by fixture assertions.
+pub(crate) enum LanguagePoint {
     /// `language.walk`: one file's walk.
     Walk,
     /// `language.fill.<relation>`: one relation's fill.
@@ -474,29 +480,7 @@ pub struct LanguageNumber(pub u32);
 Every two-way answer is a two-variant enum (`Expansions`, `LanguageNaming`, `ProjectUse`, `FillCompleteness`,
 `TextCarriage`, `WordForm`); no public line carries `Option`. The author library's former `Option` answers are named
 enums (`DecodedText`, `FirstToken`, `KeyWordPush`, `ShapeClass`, `PreparedShapes`, `PlaceLookup`, `SymbolText`).
-The conformance kit is listed whole behind `fixtures`, every primitive and `Option` given a named type (`NodePlace`,
-`ExpectedName`, `ExpectedReason`, `ExpectedPath`, `ExpectedSpan`, `ExpectedFlag`, `WalkSource`, `FixtureShape`,
-`FixtureOracle`, ...); the kit holds no cells: `contract::Collect` is handed ryo_table's fixture `CountingStore`
-(`Collect::new`, the store re-exported as `ryo_language::CountingStore`), writes through it and reads back through
-`Collect::read` (`CollectedReader`: `TableRead`, `ColumnRead`), and `TableRead`, `ColumnRead`, `RowNumber`,
-`ColumnNumber` are re-exported for the nine.
-
-```rust
-/// The kit's entries that project the tree take the caller's kit and enter `language.projection.<relation>` around
-/// each projection, so a test's `RecordingInstruments` sees the point (review finding 3; ledger L59).
-pub fn contract::conformance(link: &LanguageConnection, dir: ManifestDir, fixtures: &Fixtures, kit: &impl Instruments, collect: &mut contract::Collect);
-// conformance_with takes the same collector. All four route entries take the recording kit and a final mutable collector.
-/// A language's walk cases, as `contract::project` is its project cases (ledger L59).
-pub fn contract::walk(walk: &impl WalkUseCase);
-/// What a walk of each allocation sample of the language's fixtures allocates after the warm-up, counted through
-/// `dhat::HeapStats` (the test binary installs `dhat::Alloc` and runs alone); the language's test compares each
-/// sample's `walked` against its parser library alone on the same sample (main's row, sdk contract.rs:217; L59).
-pub fn contract::allocations_of_linked(linked: &LanguageConnection, dir: ManifestDir, library: &mut impl FnMut(&SourceFile) -> Result<(), WalkError>, collect: &mut contract::Collect) -> WalkAllocations;
-/// The crate's fixture language (build 139's public-under-`fixtures` `Walking` and its project), linked as a
-/// language links, for the crate's own integration targets: tests/allocation.rs, tests/points.rs and
-/// benches/performance.rs (review finding 5).
-pub fn inbound::use_cases::walk::fixtures::linked<I: Instruments>(instruments: I) -> Result<LanguageConnection, FixedNamesError>;
-```
+Each integration target compiles private test support. The library exports only its production API.
 
 `FixedNamesError`, `WalkError`, `ProjectError` and `LanguageError` print build 139's texts (`Display` and `Error`):
 "the fixed name at place {place} is the empty text", "the fixed name at place {again} is stated before, at place
@@ -509,40 +493,63 @@ The inbound walk imports that vocabulary and defines NumberedWalk and its WalkEn
 The numbered.rs module contains declarations only. The crate root re-exports NumberedWalk.
 The link factory passes walk and instruments to its fallible constructor.
 
-The four route entries take a final mutable Collect. In sorted traversal, finish the syntax digest and canonical IDs
+The growth case owns distinct whole and keyed column sinks. Clear both for each comparison in the same visit.
+collect_file clears once, projects tree relations, runs each real fill, keeps partials and propagates refusals.
+The route cases own their private column sinks. In sorted traversal, finish the syntax digest and canonical IDs
 before clearing and reborrowing the collector for semantic rows. Recorder and verifier use identical digest boundaries.
 Project supplies ProjectFileRows to the erased per-file entry. Its generic provider writes directly into the concrete
 sink. On success drain_into forwards typed rows in emission order and preserves relation, file, cause and missing kind
 for partial reports. Discard the sink on failure. SourcePath and inventory FilePath lend their spelling through AsRef.
-ProjectAnswer.consulted carries paths. Replay probes their state when it constructs the population proof.
+ProjectAnswer.consulted carries the original ProjectDependency for each read: its path and the digest of the bytes
+actually used or Missing. ObservedEntries::as_slice lends the ordered observations.
+Capture entry kinds separately. Preserve the fork digest bytes through the opaque DependencyFingerprint.
+Convert its 16 bytes with u128::from_le_bytes and recover them with to_le_bytes for publication and replay.
+Bytes::as_slice lends a ByteSlice from the owned buffer. The paired Vec conversions transfer ownership.
 
-Language fixtures build typed rows supplied by the kit. expected_rows and ManifestExpected::rows read ExpectedRow::RELATION
-and call cells on each row in order. Conformance consumes the resulting Fixtures.relations and Fixtures.manifests.
+Local tests compare emitted rows, relation identity and manifest results against private sample data.
 
-Conformance, conformance_with and project take a final mutable Collect built with the caller’s CountingStore.
+Private walk and project tests allocate their own column sinks.
 Nested reads clear and reborrow it, checking rows through read/read_named. The project_rows helper runs resolution and
 manifest readers even for an empty file list. The named corpus recorder writes the verifier’s sorted traversal.
+
+The link macro's registration arm calls LanguageRegistration::register(name, build, numbered, project).
+Return the registrar's associated Registered value. The ordinary link uses a registrar that builds LanguageConnection.
+The execution registrar keeps the same provider with its file consumer and erases the composed whole-file entry.
+Its worker opens open_typed once. TypedReader::visit forwards the numbered file to NumberedConsumer::consume
+with a sized FactSource over the real Fillers state. The erased fixture reader delegates to the same worker visit.
+Enter one render extent per operator step. Pull each reached input, render through the concrete source, intern
+the file spelling in the same worker dictionary and emit immediately. Skip NotApplicable; stop at the first
+Unsupported, provider error or sink refusal, retaining previous assignments. Allocate no request or result vector.
 
 File fills use the lent fact dictionary. NumberedWalk interns the empty spelling, then the checked fixed names in
 order and freezes the base. Each worker opens independent fact and named layers and clears both before a visit.
 Bind the needed symbol suffix after filling the columns. For C columns count C takes and C submissions.
 Construct text kinds from the walk’s spells. TokenLinks enumerates the provider’s actual ordered links.
 Supply current reader presence and token-order availability. A reader override wins before native schema selection.
-A named read uses the owning declaration for surviving programs, with partials kept by relation, file and kind.
+Use one NamedRequest over the surviving schemas in name order, with file.named_words and the lent Symbols.
+Validate reply length before adopting any sink. Refuse every schema on mismatch with
+`provider returned the wrong number of named tables`. Keep a named partial message by schema in this file.
+Ordinary catalog and project partials retain typed Missing evidence.
 Supply the vocabulary width to FileTreeWriter. Preserve no-fill on invalid coordinates. Decode embedded logical text
 including WholeHost.
 A generic traversal helper may use a recording writer. Complete walks classify fields and finish on the real writer.
 Keep the 41 optional capability mappings and the separate baseline answer. Number fixed terms in DeclarationKind
 iteration order with IntoEnumIterator in scope. Use the shared catalog membership bound on generic relation items.
 
-The FileProject supplied per visit carries the caller’s lookup scope. Upgrades section 5 changes no language API
-or move row. The Python one-worker CPU cell must improve beyond noise with identical membership rows. The gate
+The caller lends FileProject per visit. Keep scalar entry for single paths; entries observes an ordered batch
+through the concrete bridge once per project phase. Section 5 keeps cross-file lookup reuse behind that bridge. The
+Python one-worker CPU cell must improve beyond noise with identical membership rows. The gate
 records remaining fastapi observe_entry instructions against 693.3 M. Cross-file dotted-path reuse remains open.
 Section 7 uses whole general-relation fills. The I001 rewrite belongs to benchmarks; its fastapi one-worker target
-is 0.22 s with identical findings. A narrower import relation or an extra language fill path has no agreed design.
+is 0.22 s with 587 identical findings and 413 M Ir after subtracting F631 (control 1,354 M). A narrower import
+relation or an extra language fill path has no agreed design.
 
-Pass the parser closure and collector into allocations_of_linked once for the suite. Read walked and parser from each
-SampleAllocation before comparing block counts. Run the cases serially in an isolated executable with dhat as its
+The private allocation test runs its local reference parser on the same path and bytes. The test owns
+its no-output writer and parser callback. Prepare storage before the measured window. Inside the window parse
+the complete sample, record syntax acceptance, traverse implied nodes and diagnostics, visit each embedded
+annotation once for either mapping, then box and drop the retained parse. The discard path keeps the position
+stable and deposits no elements, names or diagnostic rows. Compare walked and parser blocks per sample.
+Run the cases serially in an isolated executable with dhat as its
 global allocator. Prepare inputs outside both windows.
 For each sample pair three warmups, then measure 20 walked reads followed by 20 parser-only read_tree
 traversals with the no-output builder in separate block-delta windows. Use identical path, bytes, file id and unwanted notes
@@ -553,18 +560,18 @@ per-element reader fails.
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-LANGUAGE-1 | The crate MUST offer one contract and one value: two traits and one `link!`; the engine and the conformance kit MUST read the same `LanguageConnection`. | tests `a_connection_clones_and_answers_both_engines`, `the_language_port_contract` |
+| REQ-LANGUAGE-1 | The crate MUST offer one contract and one value: two traits and one `link!`; the engine and the local walk test MUST read the same `LanguageConnection`. | tests `a_connection_clones_and_answers_both_engines`, `linked_adapter_reports_connections_and_refusals` |
 | REQ-LANGUAGE-2 | `visit` MUST walk a file once into the caller's tree, and every relation the language fills for that file MUST be filled from that one walk's file state (`Fillers::File`). | test `visit_parses_once_per_file` |
 | REQ-LANGUAGE-3 | Columns, never rows, MUST cross: at most one fill per relation per file, each column whole, its buffer pooled (`TableFill::take`). | tests `a_fill_crosses_once_per_column`, `a_second_files_fill_allocates_no_column` |
 | REQ-LANGUAGE-4 | A fill MUST be whole, as build 139 fills: every column of every row whatever the `Demand`, and a key body only where the demand names a key the item has a body for. | test `a_fill_writes_every_column_of_every_row` |
 | REQ-LANGUAGE-5 | Every relation MUST have an answer: `coverage` is known before any file; a parser failure MUST be the walk's `WalkError::Library`, and the numbered visit MUST answer `WalkError::Unsupported` for any walk failure, as build 139 (numbered.rs:141), so a refused rule prints build 139's text. | tests `fails` (walk/use_case_test.rs, row `a_parser_that_fails_is_the_languages_failure`), `succeeds` (row `a_relation_a_language_never_answers_has_its_cause_before_any_file_is_walked`) |
-| REQ-LANGUAGE-6 | The language MUST NOT own a tree layout, and MUST keep each file's own words as build 139 does: cleared per file, lent with the file; a fixed name is its place in them; the store translates a lent column of words once per column. | test `a_fixed_word_is_its_place_in_each_languages_own_words` |
-| REQ-LANGUAGE-7 | A named relation MUST be read as build 139's named path reads it, with no new mechanism: the caller hands `visit` the named relations of the programs that survived the screen and reads each eagerly in that visit (build 139's `supplier.named(schemas, ..)`, check_session.rs:1320-1350); `named` MUST write one `take`/`column` pair per `FileRelation.columns` entry, in that order, at most once per named relation per file, its Symbol cells in the file's own words, and answer `Partial(message)` when rows are missing, which the caller keeps apart from the fills' partials (build 139's `named_partials`). `indent-region` (python) and `mention` (rust) are named relations of the language that owns each (owner D2). | test `a_named_relation_writes_its_declared_columns_in_order` |
+| REQ-LANGUAGE-6 | The language MUST NOT own a tree layout, and MUST keep each file's own words as build 139 does: cleared per file, lent with the file; a fixed name is its place in the file dictionary. | test `a_fixed_word_is_its_place_in_each_languages_own_words` |
+| REQ-LANGUAGE-7 | A named relation MUST be read as build 139's named path reads it, with no new mechanism: the caller hands `visit` the named relations of the programs that survived the screen and reads all surviving unique schemas in name order in one call (build 139's `supplier.named(schemas, ..)`, check_session.rs:1320-1350); `named` MUST write one `take`/`column` pair per `FileRelation.columns` entry, in that order, at most once per named relation per file, its Symbol cells in the named dictionary, and answer `Partial(message)` when rows are missing, which the caller keeps apart from the fills' partials (build 139's `named_partials`). `indent-region` (python) and `mention` (rust) are named relations of the language that owns each (owner D2). | test `a_named_relation_writes_its_declared_columns_in_order` |
 | REQ-LANGUAGE-8 | The port MUST append every individually refused manifest with its author, keep readable rows and continue after a successful reply. Its project read MUST ask every linked language, give each only the notes it wrote (an empty `Bytes` for every other file), and MUST answer `LanguageError::Manifest` for a failed project operation, for observations a language hands back that differ from those it was given, and for two languages that name different unlisted manifests, with build 139's texts. | tests `each_language_reads_only_its_own_notes`, `the_port_refuses_two_languages_that_name_different_unlisted_manifests`, `the_port_refuses_a_changed_observation_receipt`, `succeeds`, `refuses` (project/use_case_test.rs) |
-| REQ-LANGUAGE-9 | A language whose fixed names repeat or hold an empty name MUST be refused at link with its `FixedNamesError`, which prints build 139's text naming the places. | tests `a_language_whose_fixed_names_repeat_is_refused_at_link`, `Scenario: a vocabulary that states a fixed name twice is refused, naming it` (numbered_walk/value_test.rs) |
+| REQ-LANGUAGE-9 | A language whose fixed names repeat or hold an empty name MUST be refused at link with its `FixedNamesError`, which prints build 139's text naming the places. | tests `a_language_whose_fixed_names_repeat_is_refused_at_link`, `Scenario: a vocabulary that states a fixed name twice is refused, naming it` (walk/numbered/value_test.rs) |
 
 A named corpus recorder and verifier MUST share the sorted traversal of files and relations. Record into an empty
-directory, verify, then change a row and require verification to fail. The conformance kit accepts each catalog
+directory, verify, then change a row and require verification to fail. The local test accepts each catalog
 folder and each owning walk declaration with dashes mapped to underscores. Reject unknown folders and require a
 positive sample for each kind whose spells returns Carries. Inherit borrows the caller’s linked configuration.
 
@@ -627,8 +634,8 @@ Feature: one language contract
     Then the answer is WalkError::Unsupported and nothing is lent
 
   Scenario: a named relation writes its declared columns
-    Given the fixture language declaring one named relation of three columns
-    When the engine reads it through FactSource::named
+    Given two surviving declarations with separate sinks and independent named and ordinary words
+    When the engine requests both schemas once through FactSource::named in each of two visited files
     Then the sink sees three take calls and three column calls, in the declared order
     And a file with rows missing answers FileRows::Partial with the tool's message
 
@@ -676,7 +683,7 @@ Feature: one language contract
 | perf row 3: general relations with columns decided at load, a loss build 139 carries (fastapi +12%, dagster +16 to +27%; M49; I001 evaluation is priced in upgrades.md section 7) | every fill whole, as build 139: the contract neither narrows nor widens the loss | `FactSource::fill(.., &Demand, ..)` |
 | perf row 4: the project environment only for languages that use it (+25% CPU, +70 MiB without) | `WalkEngine::uses_project()`, declared once at link, read before any file | `ProjectUse` |
 | perf row 5: one numbered column visit for all nine (15.78 to 14.40; hono 1.38 to 1.29) | `NumberedReader::visit` once per file, one hand-off shape for all nine | `NumberedReader::visit`, `TableFill::column` |
-| perf row 12: fill on first use | `NumberedFile.facts: &mut dyn FactSource` lent for the whole visit; `fill` per relation when a step first reads it | `FactSource::fill`, `fills_are_complete` |
+| perf row 12: fill on first use | `NumberedFile<F>.facts: &mut F` lent for the whole visit; `fill` per relation when a step first reads it | `FactSource::fill`, `fills_are_complete` |
 | perf row 24: one provider call per file (dagster 13.18 to 12.33) | one `visit` per file; every relation filled from the same lent view; columns taken from the store's spare | `Fillers::File`, `TableFill::take` |
 | perf row 31: provider facts read by binding and import rules (nine rules 1.82 to 0.87 s) | one fill function per `Filled` relation of the catalog, generated | `Fillers::<relation>` |
 | perf row 33: child ids placed by parent; model and fact columns deferred (1.83 to 0.70) | the walk writes the tree in one pass through `TreeWrite`; fact and model columns built only inside a fill | `WalkUseCase::walk(.., &mut FileTreeWriter, ..)` |
@@ -701,7 +708,7 @@ Feature: one language contract
 | Tastemaker check CPU | 21.476 CPU-s (1.11%) | no worse beyond the noise floor |
 | warm rerun and one edit (decision 6) | Django 85.8 ms (6.67%), 2,313.2 ms (6.05%); the same for pandas, fastapi, dagster, hono, vite, ripgrep, clap, check | no worse beyond the noise floor, build 139 re-measured in the same window |
 | the fill share of CPU | 13% | no worse; rides in the CPU cells |
-| each per-step point but `language.projection.<relation>` (entered by the kit's projecting entries alone, which no lint path calls), with `InstrumentsOff` | measured beside the new tree on fastapi and dagster (and hono, ripgrep for the per-file walk points) | +0.2% instructions or less |
+| each per-step point but `language.projection.<relation>` (entered by the private projection driver alone, which no lint path calls), with `InstrumentsOff` | measured beside the new tree on fastapi and dagster (and hono, ripgrep for the per-file walk points) | +0.2% instructions or less |
 | findings on the twelve workloads | build 139's findings | identical |
 
 ## 9. Dependency injection and measurement
@@ -714,9 +721,8 @@ Feature: one language contract
 | `LinkedProject::new` | `P: ProjectUseCase`, `I: Instruments` | `link!`, in each language |
 | `LanguageConnection::new` | `LanguageName`, `LanguageBuild`, `W: WalkEngine`, `P: ProjectEngine` | `link!` |
 | `ConnectionService`, the 14 author services | nothing; made by `Default` (no state) | the nine languages and the `fills!` expansion |
-| the kit's projecting entries (a call each) | `&impl Instruments`, the caller's kit | each language's conformance test; this crate's points test |
-| `contract::Collect::new` | ryo_table's fixture `CountingStore` | the kit's callers |
-| `walk::fixtures::linked` (behind `fixtures`) | `I: Instruments` | this crate's tests/allocation.rs, tests/points.rs, benches/performance.rs |
+| the private projection driver (a call each) | `&impl Instruments`, the caller's kit | this crate’s points test |
+| Private test language | test-local engines and instruments | allocation, points and benchmark targets |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -728,7 +734,7 @@ Feature: one language contract
 
 | No flags: build 139 behaviour switch | Replaced by |
 |---|---|
-| the kit's `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` env reads (F11) | `routes_frozen` verifies only; `record_routes(link, dir, name, reason, kit, collect)` rewrites and `record_routes_corpus(link, dir, name, roots, corpus, reason, kit, collect)` writes what `routes_corpus_frozen` verifies and adds a corpus; `routes-rerecord.sh` calls the tools binary `tools/routes_record` |
+| the kit's `RYO_ROUTES_RECORD`, `RYO_ROUTES_CORPUS`, `RYO_ROUTES_CORPUS_NAME` env reads (F11) | The snapshot binary owns regeneration; frozen cases verify both fixture and named-corpus inputs. |
 | `RYO_X_FILLS` (the spike fill counters) | left behind |
 | `WalkRequest.explicit: bool` and the other bools | named types (`LanguageNaming`, ...) set from data |
 
@@ -742,13 +748,13 @@ Feature: one language contract
 | `language.walk.clear` | `visit`: `Dictionary::clear` of the file's own words | no |
 | `language.walk.writer` | `visit`: `FileTree::writer(KIND_COUNT)` | no |
 | `language.consume`, `language.token_words`, `language.notes` | `visit`, per file | out |
-| `language.walk.syntax`, `language.walk.tree`, `language.walk.model`, `language.walk.recognize`, `language.walk.finished` | entered by the language, inside its walk, through the kit its walk holds (`.finished` around `FileTreeWriter::finished`); by the fixture language in this crate's points test | out |
+| `language.walk.syntax`, `language.walk.tree`, `language.walk.model`, `language.walk.recognize`, `language.walk.finished` | entered by the neutral fixture, inside its walk, through the kit its walk holds (`.finished` around `FileTreeWriter::finished`); by the fixture language in this crate's points test | out |
 | `language.fill.<relation>` | the `FactSource` made by `Connection::file_source`, around each fill; outcomes `Fill::Written`, `Fill::Absent` | out: rows |
-| `language.named` | the lent `FactSource`, per demanded relation | out |
-| `language.projection.<relation>` | the crate's projection of the tree, inside the kit's projecting entries (`conformance`, `conformance_with`, `routes_frozen`, `record_routes`, `record_routes_corpus`, `routes_corpus_frozen`), through the `&impl Instruments` each takes | out |
+| `language.named` | the lent `FactSource`, per surviving named batch | out |
+| `language.projection.<relation>` | The private point test projects each declared relation and checks its recorded extent. | out |
 | `language.project`, `language.project_entries` | `LanguagePort::project`, `project_entries` | out |
 | `language.project.resolve`, `language.project.file_rows`, `language.project.file_entries` | `LinkedProject`, around the project use case's calls | out |
-| `language.project.context`, `language.project.manifest`, `language.project.spread` | entered by the language, inside its project read, through the kit its project contract holds; by the fixture language in this crate's points test | out |
+| `language.project.context`, `language.project.manifest`, `language.project.spread` | entered by the neutral fixture, inside its project read, through the kit its project contract holds; by the fixture language in this crate's points test | out |
 
 Places with deliberately no point (per cell, row, element or token; measured out of process by crate): one token word
 inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `reads_manifest` of one path;
@@ -768,16 +774,16 @@ inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `r
 | 8 | The nine languages import this crate alone, through its re-exports | yes | Accepted | one import per language; no SDK re-export |
 | 9 | `walk_file`, `buffers`, `project_structure` serve only the kit and tests | replaced by `open` then `visit` | Accepted | one execution path for engine and kit |
 | 10 | What the project's population hands the language | `ProjectToRead.notes` holds each file's `FileNote` (its writer by `LanguageNumber`, as build 139's `FileNotes`); the linked adapter makes one `ProjectRequest` per language with that language's notes alone and an empty `Bytes` for every other file | Made | a language refuses another language's notes, so it must be given its own only, as build 139's adapter does (core adapter.rs:26-51) |
-| 11 | The conformance kit's public items | listed whole behind `fixtures`, every primitive and `Option` given a named type; check-plain.py is unchanged; the kit holds no cells (`Collect` reads back through `CountingStore`) | Accepted | more types make the work faster; no test-only exception |
-| 12 | What a fill writes | every column of every row, as build 139 (`packet.rs:210`, `:251`); the engine asks every fill whole; `Demand` still reaches `Fillers::<relation>` and `filled`, and a key body runs only for a key the conformance kit's growth harness asks; a `FillItem` body takes no demand (M49) | Made | a narrowed fill changed the hottest loop with no measurement and no owner ask; perf upgrades.md section 7 targets I001 evaluation |
+| 11 | Test visibility | Zero Cargo features and zero test exports. | Settled | Owner D8 |
+| 12 | What a fill writes | every column of every row, as build 139 (`packet.rs:210`, `:251`); the engine asks every fill whole; `Demand` still reaches `Fillers::<relation>` and `filled`, and a key body runs only for a key the private growth test's harness asks; a `FillItem` body takes no demand (M49) | Made | a narrowed fill changed the hottest loop with no measurement and no owner ask; perf upgrades.md section 7 targets I001 evaluation |
 | 13 | Moved code that stopped on an invalid state | a typed outcome: `NumberedWalk::new`, `link!` and the nine `linked` answer `Result<_, FixedNamesError>`, which prints build 139's texts (5.4); the private reads named in moves.tsv rows of decoded, elements and the project steps answer a value | Made | build 139 stopped with `expect`, which the workspace denies (`expect_used`), and `panic` and `indexing_slicing` fail under `-D warnings`; no waiver is allowed |
 | 14 | A parser failure through the numbered walk | the walk answers `WalkError::Library`; the numbered visit answers `WalkError::Unsupported` for any walk failure, as build 139 (numbered.rs:141), so a refused rule prints "the language does not read this file" | Made | the code's way: any other text changes the answer of every rule refused in that file |
-| 15 | How findings’ texts are rendered | One scalar request and outcome per row in file numbering. Execute interns the returned spelling in the run dictionary in row order. Operators measures the outer step once and retains row counts. | Made | packet.rs:477-484 and finish.rs:2359-2362 preserve first error and word assignments |
+| 15 | How findings’ texts are rendered | Compose the execution consumer with the concrete numbered walk before erasing the linked entry. Enter one measured step. Render, intern and emit each reached row immediately; skip NotApplicable and stop on the first provider or sink refusal. | Made | packet.rs:477-484 and finish.rs:2359-2362 preserve first error and word assignments |
 | 16 | How a walk makes the `FactSource` it lends | `Connection::file_source(file, &I)`, public, taking the kit the walk holds | Made | all nine walks call it (build 139's public `fillers::file_source`), and only it sees a fill's rows and answer |
-| 17 | How the crate's own integration targets reach its fixture language | `walk::fixtures::linked<I>(I) -> Result<LanguageConnection, FixedNamesError>`, public behind `fixtures`, as build 139's `walk::fixtures` is public behind `fixtures` (walk.rs:9-10) | Made | tests/allocation.rs, tests/points.rs and the bench see only the public interface |
-| 18 | Who makes the kit's store | `contract::Collect::new(CountingStore)`: the caller hands ryo_table's fixture store in (re-exported as `ryo_language::CountingStore`) | Made | everything a crate uses is handed in through `new`, test support too |
-| 19 | What the allocation row and the walk cases are | `contract::allocations_of_linked(link, dir, library, collect) -> WalkAllocations` (per sample, walked and parser block deltas after paired warmups, through `dhat::HeapStats`); each language's test compares them with its parser library alone on the same sample; `contract::walk(&impl WalkUseCase)` holds the walk cases | Made | main's kit entries (sdk contract.rs:217) moved here, so a language imports `ryo_language` alone (ledger L59) |
-| 20 | How a test sees `language.projection.<relation>` | the kit's six projecting entries take `&impl Instruments` and enter the point around each projection | Made | a test reaches the point only through the public kit (ledger L59) |
+| 17 | Test scope | Local mocks exercise only this crate. Probes compose the language listing. Tests assert language behavior with locally defined doubles for dependencies. | Settled | D8: “Every single crate needs to be self-contained.” |
+| 18 | Case storage | Each case owns its local column mock. Growth uses separate whole and keyed sinks. | Settled | D8 |
+| 19 | Allocation comparison | A private test compares the numbered walk against its local parser on identical samples. | Settled | D8 |
+| 20 | Projection points | Private projection tests inject a local point log. | Settled | D8 |
 
 ## 11. Open items and not checked
 
@@ -787,3 +793,4 @@ inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `r
 | `tm check` at the tip given the ui-case minimum, the allocation-test template, the collection-members item trait and the default-method rule | build bead ryo-fmx3.1.13.23.5.15 | all four contradict build 139's files |
 | `check-types.py` reports `ryo_language::UNAVAILABLE_CAPABILITY` as defined nowhere | checks | it is a `pub const`, which the script's definition pattern does not take |
 | Cross-file memo keyed by dotted path | Python CPU gate at one worker | FileProject is lent per visit; record remaining fastapi instructions against 693.3 M Ir at observe_entry (upgrades.md 5.6). |
+| I001 evaluation residual | Benchmark gate, upgrades.md §7.6 | Price excess over 413 M Ir on fastapi; keep general fills and record the excess as OWED. |

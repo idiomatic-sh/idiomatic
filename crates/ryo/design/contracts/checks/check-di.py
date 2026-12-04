@@ -119,11 +119,12 @@ def check(path, rel, out):
     section = None
     lines = open(path).read().split("\n")
     bound = store_params(lines)
+    values = {m[1] for line in lines if (m := re.match(r"^pub struct (?:\w+::)*(\w+)", line))}
     for n, line in enumerate(lines, 1):
         if line.startswith("# "):
             head = line[2:].strip()
-            if head in ("USE CASES", "PORTS", "NO LONGER PUBLIC") or head.startswith("FACTORIES"):
-                section = head
+            if head in ("USE CASES", "NO LONGER PUBLIC") or head.startswith(("PORTS", "FACTORIES")):
+                section = head.split(" (", 1)[0]
             continue
         if section is None or section == "NO LONGER PUBLIC":
             continue
@@ -138,16 +139,17 @@ def check(path, rel, out):
         name = f"{owner}::{method}"
         # the owner's own `Tables`-bound parameters, else the listing's (lines of a value or trait not declared here)
         params_s = bound.get(owner, bound["*"]) | set(re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*:\s*(?:[A-Za-z_:]+::)?Tables\b", generics))
-        if not receiver:
+        value_constructor = owner in values and method == "open" and ret == "Self"
+        if not receiver and (method == "new" or value_constructor or (section == "FACTORIES" and owner[:1].islower())):
             for p in params:
                 if is_store(p, params_s) and not FACTORY.search(p):
                     out.append(f"{rel}:{n}: constructor {name} takes a worker store ({p}), not a store factory")
             continue
-        if section not in SECTIONS:
+        if receiver and section not in SECTIONS:
             continue
-        if GENERIC_STORE.search(generics) or GENERIC_STORE.search(where) or re.search(r"impl\s+(?:ryo_table::)?Tables\b", generics):
+        if (receiver or owner[:1].isupper()) and (GENERIC_STORE.search(generics) or GENERIC_STORE.search(where) or re.search(r"impl\s+(?:ryo_table::)?Tables\b", generics)):
             out.append(f"{rel}:{n}: {name} declares a store type parameter (<{generics}>{' where ' + where if where else ''})")
-        for p in params[1:]:
+        for p in (params[1:] if receiver else params):
             if is_store(p, params_s):
                 out.append(f"{rel}:{n}: {name} takes the worker's store ({p})")
             elif FACTORY.search(p):

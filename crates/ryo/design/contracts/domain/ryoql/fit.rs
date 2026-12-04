@@ -2,19 +2,18 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use ryo_measure::InstrumentsOff;
-use ryo_operators::{OperatorCatalog, OperatorCatalogService, OperatorLookup, OperatorWord, ParameterName};
-use ryo_relations::{Catalog, CatalogService, NameRef, RelationLookup};
+use ryo_operators as ops;
+use ryo_relations as rel;
+use ryo_operators::{OperatorCatalog, OperatorLookup, OperatorWord, ParameterName};
+use ryo_relations::{Catalog, NameRef, RelationLookup};
 use ryo_ryoql::{
-    ArgumentValue, Attribution, ByteOffset, CheckEnv, CheckError, CheckService, FragmentProgram, ParameterType, Parse,
+    Attribution, ByteOffset, CheckEnv, CheckError, CheckService, FragmentProgram, ParameterType, Parse,
     ParsedModules, ParsedQueryBundle, PlanParameter, QueryModuleCatalog, QuerySourceId, QuerySpan, QueryView,
     RefusalMessage, RefusedQuery, RuleProgram, RuleText, RyoQlQuery, Syntax, SyntaxEnv, SyntaxError, SyntaxService,
     UnreadFragment, UnreadQuery, WrittenProgram,
 };
 
-/// A second `Syntax` implementer outside the crate (checklist A4; mirrors the counting fake of
-/// `pub struct SyntaxFake {` @2a207464c:crates/ryo/crates/query_language/src/outbound/syntax/fixtures/fake.rs):
-/// canned programs in an `Arc<Mutex<HashMap>>` and a read count meet `Syntax: Send + Sync`.
+/// A4, query_language/src/outbound/syntax/fixtures/fake.rs:18. Supply roots, fragments and located failures.
 struct CountingSyntax {
     /// The program each text answers, keyed by the text as written.
     programs: Arc<Mutex<HashMap<Box<str>, WrittenProgram>>>,
@@ -109,67 +108,93 @@ impl<S: Syntax> Parse for FixtureParse<S> {
         rules
             .iter()
             .map(|rule| match rule {
-                RuleText::Missing => RuleProgram::Unread(UnreadQuery("no query".into())),
-                RuleText::Written(text) => match self.0.read(text.0.as_ref().into()) {
+                RuleText::Missing => RuleProgram::Unread(UnreadQuery::from(String::from("no query"))),
+                RuleText::Written(text) => match self.0.read(text.text()) {
                     Ok(program) => RuleProgram::Parsed(program.into()),
-                    Err(error) => RuleProgram::Unread(UnreadQuery(error.to_string().into())),
+                    Err(error) => RuleProgram::Unread(UnreadQuery::from(error.to_string())),
                 },
             })
             .collect()
     }
 }
 
-/// The parser's environment as an edge writes it (review finding 1, ledger L29; mirrors
-/// `pub fn winnow() -> impl SyntaxPort {` @2a207464c:crates/ryo/crates/query_language/src/outbound/syntax/factory.rs):
-/// the parser takes only the kit, no operator catalog.
-struct ParserKit;
+/// Empty relation catalog for a request that declares its own named schema.
+struct LocalCatalog;
 
-impl SyntaxEnv for ParserKit {
-    type Instruments = InstrumentsOff;
+impl Catalog for LocalCatalog {
+    fn all(&self) -> &'static [rel::Relation] { &[] }
+    fn relation_named(&self, _: NameRef<'_>) -> RelationLookup { RelationLookup::NotARelation }
+    fn column_named(&self, _: rel::Relation, _: NameRef<'_>) -> rel::ColumnLookup { rel::ColumnLookup::NotAColumn }
+    fn columns(&self, _: rel::Relation) -> &'static [rel::Column] { &[] }
+    fn key_columns(&self, _: rel::Relation) -> &'static [rel::Column] { &[] }
+    fn kinds(&self, _: rel::Relation) -> &'static [ryo_table::CellKind] { &[] }
+    fn covers_own_tree_for(&self, _: rel::Relation, _: rel::Expansions) -> rel::TreeCoverage {
+        rel::TreeCoverage::NotOwnTree
+    }
+    fn effective_extent(&self, extent: rel::NodeExtent, _: rel::Expansions) -> rel::NodeExtent { extent }
+    fn host_cell_kind(&self, _: rel::HostKind) -> ryo_table::CellKind { panic!("unexpected hosted input") }
+    fn column_name(&self, _: rel::Column) -> NameRef<'static> { panic!("empty catalog has no column") }
+    fn kind(&self, _: rel::Column) -> ryo_table::CellKind { panic!("empty catalog has no column") }
+    fn is_key(&self, _: rel::Column) -> rel::ColumnKeyness { panic!("empty catalog has no column") }
+    fn relation_of(&self, _: rel::Column) -> rel::Relation { panic!("empty catalog has no column") }
+    fn fact_form(&self, _: rel::Relation) -> rel::FactForm { panic!("empty catalog has no relation") }
+    fn name(&self, _: rel::Relation) -> NameRef<'static> { panic!("empty catalog has no relation") }
+    fn number_of(&self, _: rel::Relation) -> ryo_table::Count { panic!("empty catalog has no relation") }
+    fn scope_of(&self, _: rel::Relation) -> rel::RowScope { panic!("empty catalog has no relation") }
+    fn tree_reading(&self, _: rel::Relation) -> rel::TreeReading { panic!("empty catalog has no relation") }
 }
 
-/// The checks' environment as an edge writes it (review finding 1, ledger L29; mirrors
-/// validation/service.rs:256 at 2a207464c):
-/// relations' and operators' catalogs both reach `CheckService` through `new`.
+/// The select-only request uses no operator calls. Any lookup misses.
+struct LocalOperators;
+
+impl OperatorCatalog for LocalOperators {
+    fn operators(&self) -> &'static [ops::OperatorName] { &[] }
+    fn find(&self, _: OperatorWord<'_>) -> OperatorLookup { OperatorLookup::Unknown }
+    fn shape(&self, _: &ops::OperatorCall, _: &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ops::OperatorFault> {
+        panic!("unexpected operator call")
+    }
+    fn name(&self, _: &ops::OperatorCall) -> ops::OperatorName { panic!("unexpected operator call") }
+    fn inputs(&self, _: &ops::OperatorCall) -> ops::StepInputs { panic!("unexpected operator call") }
+    fn word(&self, _: ops::OperatorName) -> OperatorWord<'static> { panic!("empty operator catalog") }
+}
+
+/// L29, query_language/src/domain/validation/service.rs:256. Inject both local catalogs into the checker.
 struct CheckKit;
 
 impl CheckEnv for CheckKit {
-    type Syntax = SyntaxService<ParserKit>;
-    type Catalog = CatalogService;
-    type Operators = OperatorCatalogService<InstrumentsOff>;
-    type Instruments = InstrumentsOff;
+    type Syntax = SyntaxService<ObservedParser>;
+    type Catalog = LocalCatalog;
+    type Operators = LocalOperators;
+    type Instruments = LocalInstruments;
 }
 
-/// The edge's composition after L29: `SyntaxService::new(kit)` and
-/// `CheckService::new(syntax, catalog, operators, kit)` (mirrors
-/// the typecheck composition in sdk/resources/query/validate/schemas.rs at 2a207464c).
-fn compose() -> CheckService<CheckKit> {
-    let syntax = SyntaxService::<ParserKit>::new(InstrumentsOff::new());
-    let operators = OperatorCatalogService::new(InstrumentsOff::new());
-    CheckService::<CheckKit>::new(syntax, CatalogService::default(), operators, InstrumentsOff::new())
+/// L29, sdk/src/resources/query/validate/composition.rs:39. The parser and checker share the probe's event log.
+fn compose(kit: LocalInstruments) -> CheckService<CheckKit> {
+    let syntax = SyntaxService::<ObservedParser>::new(kit.clone());
+    CheckService::<CheckKit>::new(syntax, LocalCatalog, LocalOperators, kit)
 }
 
 /// Finding 24, syntax/service.rs:344. Look up one written call in the injected operator catalog.
 fn operators_used<E: CheckEnv>(operators: &E::Operators, call: &ryo_ryoql::Call) -> OperatorLookup {
-    operators.find(OperatorWord::from(call.name.0.as_ref()))
+    operators.find(OperatorWord::from(<&str>::from(call.name.text())))
 }
 
 /// Finding 24, syntax/service.rs:293. Probe just the catalog lookup for a written relation.
 fn relation_read<E: CheckEnv>(catalog: &E::Catalog, written: &ryo_ryoql::WrittenRelation) -> RelationLookup {
-    catalog.relation_named(NameRef::from(written.0.as_ref()))
+    catalog.relation_named(NameRef::from(<&str>::from(written.text())))
 }
 
 /// Finding 24, assembling/service.rs:46. Pair a declared name with its already resolved root kind.
 fn parameters(declared: &ryo_ryoql::ParameterDeclaration, kind: ParameterType) -> PlanParameter {
     PlanParameter {
-        name: ParameterName(declared.parameter.0.clone()),
+        name: ParameterName::from(String::from(declared.parameter.clone())),
         kind,
     }
 }
 
 /// Finding 24, checking/service.rs:73. Lend the written type of each fragment parameter for signature checking.
 fn fragment_parameters(fragment: &FragmentProgram) -> impl Iterator<Item = &str> {
-    fragment.parameters.iter().map(|declared| declared.kind.0.as_ref())
+    fragment.parameters.iter().map(|declared| <&str>::from(declared.kind.text()))
 }
 
 /// Finding 26, typecheck/use_case.rs:83. Retain a root clone while passing the entire bundle into linking.
@@ -178,9 +203,7 @@ fn keep_root<T>(parsed: ParsedQueryBundle, link: impl FnOnce(ParsedQueryBundle) 
     (root, link(parsed))
 }
 
-/// A selected step's origin is copied and its comparison span substituted (ledger L32; mirrors
-/// `.and_then(|identity| program.step_origins.get(&identity)).cloned();`
-/// @2a207464c:crates/ryo/crates/query_language/src/domain/kind_check/location.rs:42): root steps carry an origin too.
+/// L32, query_language/src/domain/kind_check/location.rs:42. Keep the step origin with the comparison span.
 fn placed(program: &WrittenProgram, at: usize, span: QuerySpan) -> Attribution {
     let Some(step) = program.steps.get(at) else {
         return Attribution::Unlocated;
@@ -203,9 +226,7 @@ fn d(r: &ryo_ryoql::RefusedQuery) -> String {
     r.to_string()
 }
 
-/// A check error printed through the conversion, its message alone through `RefusalMessage`'s Display (ledger L28;
-/// mirrors `RefusedKind::Type | RefusedKind::Invalid => write!(f, "{message}"),`
-/// @2a207464c:crates/ryo/crates/values/src/domain/program/types.rs:237).
+/// L28, values/src/domain/program/types.rs:237. Print a converted refusal and its underlying message.
 fn printed(error: CheckError) -> String {
     let refused = RefusedQuery::from(error);
     format!("{} / {}", d(&refused), refused.message)
@@ -226,19 +247,14 @@ fn underlying_refusal(error: &CheckError) -> &CheckError {
     }
 }
 
-/// Plan's `PlanError::Refused(CheckError)` is `Clone + Debug` (ledger L76 (a), L27): `CheckError` and the
-/// `RefusalMessage` its variants hold are cloned and debug-printed (mirrors
-/// `#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]` above `pub enum TypecheckError {`
-/// @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/errors.rs).
+/// L76, query_language/src/inbound/use_cases/typecheck/errors.rs:7. Retain and print the refusal and message.
 fn kept_check_error(error: &CheckError) -> String {
     let kept: CheckError = error.clone();
     let message = RefusalMessage::from(String::from("kept")).clone();
     format!("{kept:?} {message:?}")
 }
 
-/// Request and answer types support comparison and debug formatting for the equivalence contract
-/// (decision row 13; mirrors `#[derive(Clone, Debug, PartialEq)]` above `pub struct QueryRequest {`
-/// @2a207464c:crates/ryo/crates/values/src/domain/query_requests/types.rs).
+/// Decision 13, values/src/domain/query_requests/types.rs:21. Compare request and answer values in the contract.
 fn same_answer(
     request: &ryo_ryoql::QueryRequest,
     first: &ryo_ryoql::CheckedQuery,
@@ -250,49 +266,10 @@ fn same_answer(
     )
 }
 
-/// Programs keeps a load's refusal and prints it again (ledger L27, consumed; mirrors
-/// `.map_err(|e| format!("module {name}: {e}"))` @2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:93):
-/// `UnreadFragment` is `Clone` and `Debug` beside its `Display`.
+/// L27, executor/src/check_session/query.rs:93. Retain the module error and its printed diagnostic.
 fn kept_refusal(unread: &UnreadFragment) -> String {
     let kept: UnreadFragment = unread.clone();
     format!("{kept:?} {kept}")
-}
-
-/// The relations constants moved callers name stay public (ledger L20 proof, consumed; mirrors
-/// `use ryo_relations::domain::relations::constants::{CONTEXT, PARENT, SOURCE};`
-/// @2a207464c:crates/ryo/crates/query_language/src/domain/syntax/constants.rs).
-fn relations_constants() {
-    let _ = (
-        ryo_relations::CONTEXT,
-        ryo_relations::SOURCE,
-        ryo_relations::PARENT,
-        ryo_relations::NUMBER,
-    );
-}
-
-/// Every probe named once, so the compiler checks each signature against the listing.
-#[test]
-fn probes_type_check() {
-    let _ = compose;
-    let _ = operators_used::<CheckKit>;
-    let _ = relation_read::<CheckKit>;
-    let _ = parameters;
-    let _ = fragment_parameters;
-    let _ = |bundle| keep_root(bundle, |input| input.root);
-    let _ = placed;
-    let _ = printed;
-    let _ = kept_check_error;
-    let _ = underlying_refusal;
-    let _ = same_answer;
-    let _ = kept_refusal;
-    let _ = relations_constants;
-    let _ = |v: &ArgumentValue| matches!(v, ArgumentValue::Step(_));
-    let syntax = CountingSyntax {
-        programs: Arc::default(),
-        fragments: HashMap::new(),
-        reads: Mutex::new(0),
-    };
-    let _ = FixtureParse(syntax);
 }
 
 /// Findings 1, 2, 4 and 16. Winnow adapter.rs:92,136 reads a named root first and iterates supplied modules.
@@ -315,6 +292,10 @@ fn bundle_contract(
     );
     let query = RyoQlQuery::with_modules("named".into(), valid_root, &catalog)?;
     let bundle = syntax.read_bundle(&query)?;
+    let source = catalog.sources().next().expect("fixture catalog has a source");
+    assert_eq!(syntax.read_fragment(source.name, source.text)?, bundle.fragments[source.name]);
+    assert!(matches!(syntax.read_fragment(source.name, "bad".into()), Err(SyntaxError::Located { origin, .. })
+        if origin.source_id == *source.name));
     let parse = FixtureParse(syntax);
     assert_eq!(
         parse
@@ -323,21 +304,18 @@ fn bundle_contract(
             .fragments(),
         &bundle.fragments
     );
-    let rule = RuleText::Written(ryo_ryoql::QueryText(<&str>::from(valid_root).into()));
+    let rule = RuleText::Written(ryo_ryoql::QueryText::from(String::from(<&str>::from(valid_root))));
     assert!(matches!(parse.rules(&[&rule]).as_slice(), [RuleProgram::Parsed(p)] if p.program() == &bundle.root));
     Ok(())
 }
 
-/// M1.67, kept.rs:349. Borrow root and ordered source triples while distinguishing shared catalog backing.
-fn identity(query: &RyoQlQuery, other: &QueryModuleCatalog, mut hash: impl FnMut(&str)) -> ryo_ryoql::CatalogMatch {
-    hash(query.root_id().text().into());
-    hash(query.root().into());
-    for source in query.modules().sources() {
-        hash(source.name.text().into());
-        hash(source.id.text().into());
-        hash(source.text.into());
+/// M1.67, sdk/src/resources/linter/lint/session/call_cache.rs:231. Feed one backing's ordered content to the digest.
+fn catalog_fields(catalog: &QueryModuleCatalog, mut frame_text: impl FnMut(&str)) {
+    for source in catalog.sources() {
+        frame_text(source.name.text().into());
+        frame_text(source.id.text().into());
+        frame_text(source.text.into());
     }
-    query.modules().same(other)
 }
 
 /// M1.54 and finding 10, schemas.rs:30. Borrowed standalone conversion has the named constructor error.
@@ -352,7 +330,8 @@ fn after_judge<C: ryo_ryoql::Check, E>(
     judge: impl FnOnce(&ryo_ryoql::CheckedQuery) -> Result<(), E>,
 ) -> Result<ryo_ryoql::QuerySummary, E> {
     judge(checked)?;
-    Ok(check.summary(checked))
+    let summary: ryo_ryoql::QuerySummary = check.summary(checked);
+    Ok(summary)
 }
 
 /// Finding 13, validation/service.rs:86. Validation inserts export names in an ordered set.
@@ -361,13 +340,69 @@ fn ordered(name: ryo_ryoql::ObservationName) -> bool {
     exports.insert(name.clone()) && !exports.insert(name)
 }
 
-/// M1.3 and M1.5, finding 5. Enter and leave a listed point, then verify the recorder events with measure's contract.
-fn points(kit: ryo_measure::instruments::fixtures::recording_instruments::service::RecordingInstruments) {
-    use ryo_measure::Instruments;
-    let point = ryo_measure::PointName::literal(b"ryoql.check");
-    let start = kit.enter(point);
-    kit.leave(start, 1u64.into(), 1u64.into());
-    ryo_measure::reports_every_point(&kit.events(), &[point]);
+/// Private event log shared with the injected parser so the probe can inspect its observations.
+#[derive(Clone, Default)]
+struct LocalInstruments(Arc<Mutex<Vec<Event>>>);
+
+/// Preserve event order and payloads to detect missing leaves and wrong outcomes.
+#[derive(Debug, PartialEq)]
+enum Event {
+    /// A service began measuring the named operation.
+    Enter(ryo_measure::PointName),
+    /// The operation ended with its input and output counts.
+    Leave(ryo_measure::PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    /// The service reported a named result at this point.
+    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+}
+
+impl ryo_measure::Instruments for LocalInstruments {
+    type Start = ryo_measure::PointName;
+
+    fn enter(&self, point: Self::Start) -> Self::Start {
+        self.0.lock().unwrap().push(Event::Enter(point));
+        point
+    }
+
+    fn leave(&self, point: Self::Start, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
+        self.0.lock().unwrap().push(Event::Leave(point, input, output));
+    }
+
+    fn outcome(&self, point: Self::Start, outcome: ryo_measure::OutcomeName) {
+        self.0.lock().unwrap().push(Event::Outcome(point, outcome));
+    }
+}
+
+/// Inject the test's event log through the parser's production constructor.
+struct ObservedParser;
+
+impl SyntaxEnv for ObservedParser {
+    type Instruments = LocalInstruments;
+}
+
+/// REQ-RYOQL measurement, typecheck/use_case.rs:68. A real parser call enters and leaves the public point name.
+fn points(valid_named_select: ryo_ryoql::QueryRequest) {
+    let kit = LocalInstruments::default();
+    let parser = SyntaxService::<ObservedParser>::new(kit.clone());
+    let text = QueryView::from("let f = select * from \"function\"; emit f subject \"file\" key(\"span\");");
+    assert!(parser.read(text).is_ok());
+    let point = ryo_measure::PointName::from("ryoql.syntax.read");
+    let events = kit.0.lock().unwrap();
+    assert_eq!(events.iter().filter(|e| **e == Event::Enter(point)).count(), 1);
+    assert_eq!(events.iter().filter(|e| matches!(e, Event::Leave(p, _, _) if *p == point)).count(), 1);
+    assert!(matches!(events.first(), Some(Event::Enter(p)) if *p == point));
+    assert!(matches!(events.last(), Some(Event::Leave(p, _, _)) if *p == point));
+    drop(events);
+
+    let check = compose(kit.clone());
+    assert!(ryo_ryoql::Check::check(&check, valid_named_select).is_ok());
+    let point = ryo_measure::PointName::from("ryoql.check");
+    let accepted = ryo_measure::OutcomeName::literal(b"accepted");
+    let events = kit.0.lock().unwrap();
+    let at_check = events.iter().filter(|e| match e {
+        Event::Enter(p) | Event::Leave(p, _, _) | Event::Outcome(p, _) => *p == point,
+    }).collect::<Vec<_>>();
+    assert!(matches!(at_check.as_slice(), [Event::Enter(_), Event::Outcome(_, result), Event::Leave(_, _, _)]
+        if *result == accepted));
 }
 
 /// Finding 16, typecheck/acceptance.rs:40. Each direct diagnostic implements Error with its own Display.
@@ -381,12 +416,12 @@ fn vocabulary(parameter: ryo_ryoql::WrittenParameter, text: ryo_ryoql::QueryText
     let mut parameters = std::collections::BTreeSet::new();
     parameters.insert(parameter.clone());
     assert!(parameters.contains(&parameter));
-    let offset = ryo_ryoql::syntax::types::ByteOffset::from(text.0.len());
+    let offset = ryo_ryoql::syntax::types::ByteOffset::from(<&str>::from(text.text()).len());
     let span: ryo_ryoql::syntax::types::QuerySpan = QuerySpan {
         start: 0.into(),
         end: offset,
     };
-    assert_eq!(usize::from(span.end), text.0.len());
+    assert_eq!(usize::from(span.end), <&str>::from(text.text()).len());
     assert!(ParsedModules::default().fragments().is_empty());
 }
 
@@ -408,4 +443,37 @@ fn named<C: ryo_ryoql::Check>(
     let checked = check.check(request)?;
     assert!(checked.named.contains(&schema));
     Ok(())
+}
+
+/// P1.30, sdk/src/resources/linter/lint/session/call_cache.rs:124,231. Frame one digest per referring rule.
+fn frame_catalogs<D>(
+    queries: &[RyoQlQuery],
+    mut digest_catalog: impl FnMut(&QueryModuleCatalog) -> D,
+    mut frame: impl FnMut(QueryView<'_>, QueryView<'_>, &D),
+) {
+    let mut by_backing = HashMap::new();
+    for query in queries {
+        let catalog = query.modules();
+        let digest = by_backing.entry(catalog.identity()).or_insert_with(|| digest_catalog(catalog));
+        frame(query.root_id().text(), query.root(), digest);
+    }
+}
+
+/// Finding 20, values/src/domain/query_bindings/types.rs:57-59. Reuse a copied kind as an indexed key.
+fn parameter_count(counts: &mut HashMap<ParameterType, usize>, kind: &ParameterType) {
+    *counts.entry(*kind).or_default() += 1;
+}
+
+/// Finding 21, query_language/src/inbound/use_cases/typecheck/service.rs:89-113. Preserve the innermost query offset.
+#[cfg(target_pointer_width = "64")]
+fn query_width(inner: &ryo_ryoql::QueryOrigin, outer: ryo_ryoql::QueryOrigin) {
+    let byte = u32::MAX as usize + 1;
+    let span = QuerySpan { start: byte.into(), end: (byte + 1).into() };
+    let invalid = CheckError::Invalid { span, message: String::from("bad").into() };
+    let mut origin = inner.clone();
+    origin.span = span;
+    let located = CheckError::Located { origin, error: Box::new(invalid) };
+    let refusal = RefusedQuery::from(CheckError::Located { origin: outer, error: Box::new(located) });
+    assert_eq!(usize::from(refusal.span.start), byte);
+    assert_eq!(usize::from(refusal.span.end), byte + 1);
 }

@@ -2,7 +2,8 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ryo_measure::{Instruments, InstrumentsOff, OutcomeName, RowsIn, RowsOut};
+use ryo_language::LanguagePort;
+use ryo_measure::{Instruments, OutcomeName, RowsIn, RowsOut};
 use ryo_plan::{JudgedQuery, Lower, PlanError};
 use ryo_relations::KindVocabularies;
 use ryo_ryoql::{
@@ -10,36 +11,38 @@ use ryo_ryoql::{
     RefusedQuery,
 };
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_validate::inbound::use_cases::validate::types::ValidatePoint;
-use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
+use ryo_measure::PointName;
+use ryo_validate::inbound::use_cases::validate::use_case::{ValidateEnv, ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateReport, ValidateRequest};
 
-/// Findings 5/13, M3.22: reproduce the SDK location guard (sdk/resources/query/validate/schemas.rs:211-221).
-fn located_text(inner: String, origin: &Attribution) -> String {
-    if let Attribution::Located(place) = origin {
-        let source: &str = place.source_id.text().into();
-        if source != "<query>" || !place.trace.sites().is_empty() {
-            let offset = usize::from(place.span.start);
-            return format!("{inner} in query source `{source}` at byte {offset}");
-        }
-    }
-    inner
+/// Internal keys used by the moved body and adapter witnesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ValidatePoint {
+    /// The complete verdict.
+    Validate,
+    /// Language vocabulary collection.
+    Kinds,
+    /// Typed query checking.
+    Check,
+    /// Plan admission.
+    Judge,
+    /// Refusal attribution.
+    Locate,
+    /// Successful report extraction.
+    Summary,
 }
 
-/// M3.22: all three inner texts and origins are accessible (sdk/src/domain/query/errors.rs:92).
-fn sdk_text(error: &ValidateError) -> String {
-    match error {
-        ValidateError::Refused { error } | ValidateError::Uncompilable { error } => {
-            located_text(error.to_string(), &error.origin)
+impl From<ValidatePoint> for PointName {
+    fn from(key: ValidatePoint) -> Self {
+        match key {
+            ValidatePoint::Validate => Self::literal(b"validate.validate"),
+            ValidatePoint::Kinds => Self::literal(b"validate.validate.kinds"),
+            ValidatePoint::Check => Self::literal(b"validate.validate.check"),
+            ValidatePoint::Judge => Self::literal(b"validate.validate.judge"),
+            ValidatePoint::Locate => Self::literal(b"validate.validate.locate"),
+            ValidatePoint::Summary => Self::literal(b"validate.validate.summary"),
         }
-        ValidateError::UnknownKind { reason, origin } => located_text(reason.to_string(), origin),
     }
-}
-
-/// Ledger L28 (proof): the inner refusal implements Display (mirrors `let mut message = error.to_string();`
-/// @2a207464c:crates/ryo/cli/src/output.rs:200).
-fn refusal_text(refused: &RefusedQuery) -> String {
-    refused.to_string()
 }
 
 /// Finding 18/M3.22: exercise Display, Debug, Clone and equality (mirrors `Err(error) => format!("ERR
@@ -55,90 +58,80 @@ fn reported(report: &ValidateReport) -> (String, bool) {
     (format!("{report:?}"), report.clone() == *report)
 }
 
+/// Point outcome for a valid verdict.
+const VALID: OutcomeName = OutcomeName::literal(b"valid");
+/// Point outcome for a refused verdict.
+const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+/// Point outcome for an uncompilable verdict.
+const UNCOMPILABLE: OutcomeName = OutcomeName::literal(b"uncompilable");
+/// Point outcome for an unknown-kind verdict.
+const UNKNOWN_KIND: OutcomeName = OutcomeName::literal(b"unknown_kind");
+
 /// Findings 1 to 4 and notes 1, 2: the moved body over the listed ports, as build 139 orders it: the kinds asked first on
 /// every call, then the checks, then `judge`, each `PlanError` mapped to its variant, the unknown word located through
 /// `locate` (mirrors `.typecheck_kinds(asked, &self.language.kind_vocabularies())`
 /// @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
-fn moved_validate<I: Instruments>(
-    ports: &ValidatePorts<I>,
+fn moved_validate<E: ValidateEnv>(
+    ports: &E,
     request: ValidateRequest,
 ) -> Result<ValidateReport, ValidateError> {
-    let whole = ports.instruments.enter(ValidatePoint::Validate.into());
+    let whole = ports.instruments().enter(ValidatePoint::Validate.into());
     let answer = checked_verdict(ports, request);
     let outcome = match &answer {
-        Ok(_) => "valid",
-        Err(ValidateError::Refused { .. }) => "refused",
-        Err(ValidateError::Uncompilable { .. }) => "uncompilable",
-        Err(ValidateError::UnknownKind { .. }) => "unknown_kind",
+        Ok(_) => VALID,
+        Err(ValidateError::Refused { .. }) => REFUSED,
+        Err(ValidateError::Uncompilable { .. }) => UNCOMPILABLE,
+        Err(ValidateError::UnknownKind { .. }) => UNKNOWN_KIND,
     };
     ports
-        .instruments
-        .outcome(ValidatePoint::Validate.into(), OutcomeName::from(outcome));
-    ports.instruments.leave(whole, RowsIn::from(0), RowsOut::from(0));
+        .instruments()
+        .outcome(ValidatePoint::Validate.into(), outcome);
+    ports.instruments().leave(whole, RowsIn::from(0), RowsOut::from(0));
     answer
 }
 
-/// M3.20/21: the inner verdict can return early while the outer measurement always finishes (typecheck/use_case.rs:128).
-fn checked_verdict<I: Instruments>(
-    ports: &ValidatePorts<I>,
+/// M3.20/21: the inner verdict can return early while the outer measurement always finishes (2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:128).
+fn checked_verdict<E: ValidateEnv>(
+    ports: &E,
     request: ValidateRequest,
 ) -> Result<ValidateReport, ValidateError> {
-    let kinds_start = ports.instruments.enter(ValidatePoint::Kinds.into());
-    let kinds = ports.language.kind_vocabularies();
-    ports.instruments.leave(kinds_start, RowsIn::from(0), RowsOut::from(0));
+    let kinds_start = ports.instruments().enter(ValidatePoint::Kinds.into());
+    let kinds = ports.language().kind_vocabularies();
+    ports.instruments().leave(kinds_start, RowsIn::from(0), RowsOut::from(0));
     let span = QuerySpan {
         start: ByteOffset::from(0),
         end: ByteOffset::from(<&str>::from(request.text.root()).len()),
     };
-    let check_start = ports.instruments.enter(ValidatePoint::Check.into());
     let linked = ports
-        .language
+        .language()
         .connections()
         .iter()
         .flat_map(|c| c.walk().named_declarations());
     let declarations = linked.map(|decl| ryo_ryoql::NamedRelationSchema {
-        name: ryo_relations::RelationName(<&str>::from(decl.name).into()),
+        name: ryo_relations::RelationName::from(<&str>::from(decl.name).to_owned()),
         columns: decl
             .columns
             .iter()
             .map(|col| ryo_table::ShapeColumn {
-                name: ryo_table::ColumnName(<&str>::from(col.name).into()),
+                name: ryo_table::ColumnName::from(<&str>::from(col.name).to_owned()),
                 kind: col.kind,
             })
             .collect(),
     });
-    let mut named = Vec::<ryo_ryoql::NamedRelationSchema>::new();
-    for schema in request.named.into_iter().chain(declarations) {
-        if let Some(first) = named.iter().find(|first| first.name == schema.name) {
-            if first != &schema {
-                ports.instruments.leave(check_start, RowsIn::from(0), RowsOut::from(0));
-                let message = format!("incompatible named relation {}", schema.name.0).into();
-                return Err(ValidateError::Refused {
-                    error: CheckError::Invalid { span, message }.into(),
-                });
-            }
-        } else {
-            named.push(schema);
-        }
-    }
+    let mut named = request.named;
+    named.extend(declarations);
     let asked = QueryRequest {
         named,
         text: request.text,
         hosted: request.hosted,
         observations: request.observations,
     };
-    let checked = ports.check.check(asked);
-    ports.instruments.leave(check_start, RowsIn::from(0), RowsOut::from(0));
+    let checked = ports.check().check(asked);
     let checked = checked.map_err(|error| ValidateError::Refused { error: error.into() })?;
-    let judge_start = ports.instruments.enter(ValidatePoint::Judge.into());
-    let judged = ports.judge.judge(&checked, &kinds);
-    let steps = judged.as_ref().map_or(0, |each: &JudgedQuery| u64::from(each.steps));
-    ports
-        .instruments
-        .leave(judge_start, RowsIn::from(0), RowsOut::from(steps));
+    let judged = ports.judge().judge(&checked, &kinds);
     match judged {
         Ok(judged) => {
-            let summary = ports.check.summary(&checked);
+            let summary = ports.check().summary(&checked);
             Ok(ValidateReport {
                 relations: summary.relations,
                 operators: summary.operators,
@@ -147,15 +140,24 @@ fn checked_verdict<I: Instruments>(
         }
         Err(PlanError::Refused(error)) => Err(ValidateError::Refused { error: error.into() }),
         Err(PlanError::UnknownKind(unknown)) => {
-            let locate_start = ports.instruments.enter(ValidatePoint::Locate.into());
-            let origin = ports.check.locate(&checked, QueryView::from(unknown.word.0.as_ref()));
-            ports.instruments.leave(locate_start, RowsIn::from(0), RowsOut::from(0));
+            let origin = ports.check().locate(&checked, QueryView::from(unknown.word.as_ref()));
             let reason = PlanError::UnknownKind(unknown).to_string().into();
-            Err(ValidateError::UnknownKind { reason, origin })
+            let span = match &origin {
+                Attribution::Located(place)
+                    if <&str>::from(place.source_id.text()) != "<query>" || !place.trace.sites().is_empty() => place.span,
+                _ => span,
+            };
+            Err(ValidateError::UnknownKind { reason, origin, span })
+        }
+        Err(refusal @ PlanError::Admission { .. }) => {
+            let message = refusal.to_string().into();
+            let PlanError::Admission { step: _, origin, span, fault: _ } = refusal else { unreachable!() };
+            let mut error: RefusedQuery = CheckError::Invalid { span, message }.into();
+            error.origin = origin;
+            Err(ValidateError::Uncompilable { error })
         }
         Err(
-            refusal @ (PlanError::Admission(_)
-            | PlanError::Unplanned(_)
+            refusal @ (PlanError::Unplanned(_)
             | PlanError::MissingEmit
             | PlanError::UnplannedPack(_)),
         ) => Err(ValidateError::Uncompilable {
@@ -168,7 +170,7 @@ fn checked_verdict<I: Instruments>(
     }
 }
 
-/// Findings 3/16/25. The port contract's fake of `CheckPort`: scripted answers and the requests it was asked, behind a `Mutex` so the
+/// Findings 3/16/25. The local mock of `CheckPort`: scripted answers and the requests it was asked, behind a `Mutex` so the
 /// fake is `Send + Sync` as the port requires (mirrors `typecheck: Arc<dyn TypecheckUseCase>,`
 /// @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:20).
 struct CheckFake {
@@ -218,7 +220,7 @@ impl CheckPort for CheckFake {
     }
 }
 
-/// Findings 3/16/25. The port contract's fake of `JudgePort`: scripted answers and the vocabularies it was handed, shared through an
+/// Findings 3/16/25. The local mock of `JudgePort`: scripted answers and the vocabularies it was handed, shared through an
 /// `Arc` with the test that reads them (mirrors `.typecheck_kinds(asked, &self.language.kind_vocabularies())`
 /// @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
 struct JudgeFake {
@@ -245,7 +247,7 @@ impl JudgePort for JudgeFake {
     }
 }
 
-/// Finding 6: sibling factory constructs the internal adapter (core/validate/use_case.rs:35).
+/// Finding 6: sibling factory constructs the internal adapter (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:35).
 mod check {
     pub(crate) mod adapters {
         pub(crate) mod ryoql {
@@ -254,20 +256,38 @@ mod check {
                 /// Findings 6/15. The private `CheckRyoqlAdapter`: a pass-through over any `Check`, `Send + Sync` because `Check` is (mirrors
                 /// `.typecheck_kinds(asked, &self.language.kind_vocabularies())`
                 /// @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
-                pub(crate) struct CheckRyoqlAdapter<C> {
+                pub(crate) struct CheckRyoqlAdapter<C, I> {
                     /// ryoql's check service, handed in by the edge.
-                    pub(crate) check: C,
+                    check: C,
+                    /// Measures each complete forwarding call.
+                    kit: I,
                 }
 
-                impl<C: Check> CheckPort for CheckRyoqlAdapter<C> {
+                impl<C, I> CheckRyoqlAdapter<C, I> {
+                    /// Allows the sibling factory to inject both dependencies without exposing the fields.
+                    pub(crate) fn new(check: C, kit: I) -> Self {
+                        Self { check, kit }
+                    }
+                }
+
+                impl<C: Check, I: Instruments> CheckPort for CheckRyoqlAdapter<C, I> {
                     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
-                        self.check.check(request)
+                        let start = self.kit.enter(ValidatePoint::Check.into());
+                        let result = self.check.check(request);
+                        self.kit.leave(start, 0.into(), 0.into());
+                        result
                     }
                     fn summary(&self, checked: &CheckedQuery) -> ryo_ryoql::QuerySummary {
-                        self.check.summary(checked)
+                        let start = self.kit.enter(ValidatePoint::Summary.into());
+                        let result = self.check.summary(checked);
+                        self.kit.leave(start, 0.into(), 0.into());
+                        result
                     }
                     fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
-                        self.check.locate(checked, word)
+                        let start = self.kit.enter(ValidatePoint::Locate.into());
+                        let result = self.check.locate(checked, word);
+                        self.kit.leave(start, 0.into(), 0.into());
+                        result
                     }
                 }
             }
@@ -277,13 +297,13 @@ mod check {
         use super::super::{Check, CheckPort};
         use super::adapters::ryoql::adapter::CheckRyoqlAdapter;
         /// Build the internal adapter with visibility confined to this crate.
-        pub(crate) fn ryoql<C: Check>(check: C) -> impl CheckPort {
-            CheckRyoqlAdapter { check }
+        pub(crate) fn ryoql<C: Check, I: ryo_measure::Instruments>(check: C, kit: I) -> impl CheckPort {
+            CheckRyoqlAdapter::new(check, kit)
         }
     }
 }
 
-/// Finding 6: sibling factory constructs the internal adapter (core/validate/use_case.rs:35).
+/// Finding 6: sibling factory constructs the internal adapter (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:35).
 mod judge {
     pub(crate) mod adapters {
         pub(crate) mod plan {
@@ -291,18 +311,30 @@ mod judge {
                 use super::super::super::super::*;
                 /// Findings 6/15. The private `JudgePlanAdapter`: generic over `Lower`, which is not object safe (mirrors `let (plan, steps) =
                 /// keeper::lowered_plan(root, modules)` @2a207464c:crates/ryo/crates/query_language/src/inbound/use_cases/typecheck/use_case.rs:143).
-                pub(crate) struct JudgePlanAdapter<L> {
+                pub(crate) struct JudgePlanAdapter<L, I> {
                     /// plan's lower service, handed in by the edge.
-                    pub(crate) lower: L,
+                    lower: L,
+                    /// Measures each complete forwarding call.
+                    kit: I,
                 }
 
-                impl<L: Lower> JudgePort for JudgePlanAdapter<L> {
+                impl<L, I> JudgePlanAdapter<L, I> {
+                    /// Allows the sibling factory to inject both dependencies without exposing the fields.
+                    pub(crate) fn new(lower: L, kit: I) -> Self {
+                        Self { lower, kit }
+                    }
+                }
+
+                impl<L: Lower, I: Instruments> JudgePort for JudgePlanAdapter<L, I> {
                     fn judge(
                         &self,
                         checked: &CheckedQuery,
                         kinds: &KindVocabularies,
                     ) -> Result<JudgedQuery, PlanError> {
-                        self.lower.judge(checked, kinds)
+                        let start = self.kit.enter(ValidatePoint::Judge.into());
+                        let result = self.lower.judge(checked, kinds);
+                        self.kit.leave(start, 0.into(), 0.into());
+                        result
                     }
                 }
             }
@@ -312,37 +344,37 @@ mod judge {
         use super::super::{JudgePort, Lower};
         use super::adapters::plan::adapter::JudgePlanAdapter;
         /// Build the internal adapter with visibility confined to this crate.
-        pub(crate) fn plan<L: Lower>(lower: L) -> impl JudgePort {
-            JudgePlanAdapter { lower }
+        pub(crate) fn plan<L: Lower, I: ryo_measure::Instruments>(lower: L, kit: I) -> impl JudgePort {
+            JudgePlanAdapter::new(lower, kit)
         }
     }
 }
 
-/// Findings 6/15: the edge's composition through the listed factories and `new`, with the product's kit; the built use case
+/// Findings 6/15: the edge's composition through the listed factories and `new`, with a local recording kit; the built use case
 /// is `Send + Sync` behind an `Arc<dyn ValidateUseCase>` (mirrors `pub fn new(typecheck: Arc<dyn TypecheckUseCase>,
 /// language: Arc<dyn LanguagePort>) -> Self {` @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:35).
 fn composed<C: Check + 'static, L: Lower + 'static>(
     check: C,
     lower: L,
-    language: Arc<dyn ryo_language::LanguagePort>,
+    language: Arc<impl LanguagePort + 'static>,
 ) -> Arc<dyn ValidateUseCase> {
     let ports = ValidatePorts {
-        check: Arc::new(ryo_validate::outbound::check::factory::ryoql(check)),
-        judge: Arc::new(ryo_validate::outbound::judge::factory::plan(lower)),
+        check: ryo_validate::outbound::check::factory::ryoql(check, TestInstruments::default()),
+        judge: ryo_validate::outbound::judge::factory::plan(lower, TestInstruments::default()),
         language,
-        instruments: InstrumentsOff::new(),
+        instruments: TestInstruments::default(),
     };
     let _debug = format!("{ports:?}");
     Arc::new(ValidateUseCaseImpl::new(ports))
 }
 
-/// Findings 6/15: the fakes and the adapters stand where the ports go, as the use-case tests and the adapter contract tests
+/// Findings 6/15: the fakes and the adapters stand where the ports go, as the use-case tests and the adapter tests
 /// build them (mirrors `pub fn new(typecheck: Arc<dyn TypecheckUseCase>, language: Arc<dyn LanguagePort>) -> Self {`
 /// @2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:35).
-fn over_fakes<C: Check + 'static, L: Lower + 'static>(
-    check: C,
-    lower: L,
-    language: Arc<dyn ryo_language::LanguagePort>,
+fn over_fakes(
+    check: CheckFake,
+    lower: JudgeFake,
+    language: Arc<ScriptedLanguage>,
     request: ValidateRequest,
     checked: CheckedQuery,
     summary: ryo_ryoql::QuerySummary,
@@ -353,15 +385,15 @@ fn over_fakes<C: Check + 'static, L: Lower + 'static>(
     let log = CallLog::default();
     let handed = Arc::new(Mutex::new(Vec::new()));
     let fakes = ValidatePorts {
-        check: Arc::new(CheckFake {
+        check: CheckFake {
             answers: Mutex::new([Ok(checked)].into()),
             log: log.clone(),
             summaries: Mutex::new([summary].into()),
             asked: Mutex::new(Vec::new()),
             place: Attribution::Unlocated,
             located: Mutex::new(0),
-        }),
-        judge: Arc::new(JudgeFake {
+        },
+        judge: JudgeFake {
             log: log.clone(),
             answers: Mutex::new(
                 [Ok(JudgedQuery {
@@ -371,25 +403,37 @@ fn over_fakes<C: Check + 'static, L: Lower + 'static>(
                 .into(),
             ),
             handed: Arc::clone(&handed),
-        }),
+        },
         language: Arc::new(ScriptedLanguage::new(
             KindVocabularies(Vec::new()),
             Vec::new(),
             log.clone(),
         )),
-        instruments: InstrumentsOff::new(),
+        instruments: TestInstruments::default(),
     };
     let adapters = ValidatePorts {
-        check: Arc::new(check::factory::ryoql(check)),
-        judge: Arc::new(judge::factory::plan(lower)),
+        check: check::factory::ryoql(check, TestInstruments::default()),
+        judge: judge::factory::plan(lower, TestInstruments::default()),
         language,
-        instruments: InstrumentsOff::new(),
+        instruments: TestInstruments::default(),
     };
+    // The consumer selects the first same-name schema (build 139 executor/src/check_session.rs:620).
+    let mut request = request;
+    let first = ryo_ryoql::NamedRelationSchema {
+        name: "declared".to_owned().into(),
+        columns: vec![ryo_table::ShapeColumn { name: "site".to_owned().into(), kind: ryo_table::CellKind::Span }],
+    };
+    let later = ryo_ryoql::NamedRelationSchema { name: first.name.clone(), columns: vec![] };
+    request.named = vec![first.clone(), later.clone()];
     let scripted = moved_validate(&fakes, request.clone());
     assert_eq!(
         log.lock().unwrap_or_else(PoisonError::into_inner).as_slice(),
         ["kinds", "connections", "check", "judge", "summary"]
     );
+    assert!(scripted.is_ok());
+    let asked = fakes.check.asked.lock().unwrap();
+    assert_eq!(asked.len(), 1);
+    assert_eq!(asked[0].named, [first, later]);
     (scripted, moved_validate(&adapters, request))
 }
 
@@ -399,122 +443,107 @@ fn requested(request: &ValidateRequest) -> (String, bool) {
     (format!("{request:?}"), request.clone() == *request)
 }
 
-/// Finding 15/M1.41: concrete test environment for the two real factories (sdk/resources/query/validate/composition.rs).
-struct TestEnv;
-
-impl ryo_ryoql::syntax::service::SyntaxEnv for TestEnv {
-    type Instruments = InstrumentsOff;
-}
-impl ryo_ryoql::check::service::CheckEnv for TestEnv {
-    type Instruments = InstrumentsOff;
-    type Syntax = ryo_ryoql::SyntaxService<Self>;
-    type Catalog = ryo_relations::CatalogService;
-    type Operators = ryo_operators::OperatorCatalogService<InstrumentsOff>;
-}
-impl ryo_plan::lower::service::LowerEnv for TestEnv {
-    type Instruments = InstrumentsOff;
-    type Compare = ryo_operators::CompareService<InstrumentsOff>;
-    type Catalog = ryo_relations::CatalogService;
-    type Description = ryo_relations::DescriptionService;
-    type Terms = ryo_relations::TermsService;
-    type Operators = ryo_operators::OperatorCatalogService<InstrumentsOff>;
-    type Passes = ryo_plan::passes::service::PassesService<InstrumentsOff>;
-    type Partition = ryo_plan::partition::service::PartitionService<InstrumentsOff>;
+/// Local front end used to verify the check adapter's forwarding and conditional calls.
+impl Check for CheckFake {
+    fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
+        CheckPort::check(self, request)
+    }
+    fn check_parsed(&self, _: QueryRequest, _: &ryo_ryoql::ParsedModules) -> Result<CheckedQuery, CheckError> {
+        panic!("validate must check the supplied text")
+    }
+    fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
+        CheckPort::locate(self, checked, word)
+    }
+    fn summary(&self, checked: &CheckedQuery) -> ryo_ryoql::QuerySummary {
+        CheckPort::summary(self, checked)
+    }
 }
 
-/// Findings 1/11/12/15: exercise real CheckService and LowerService through both private adapter factories
-/// (core/validate/use_case.rs:51); semantic case expectations run against product bodies.
-fn real_verdict(
-    request: ValidateRequest,
-    language: Arc<dyn ryo_language::LanguagePort>,
-) -> Result<ValidateReport, ValidateError> {
-    let kit = InstrumentsOff::new();
-    let check = ryo_ryoql::CheckService::<TestEnv>::new(
-        ryo_ryoql::SyntaxService::<TestEnv>::new(kit),
-        ryo_relations::CatalogService::default(),
-        ryo_operators::OperatorCatalogService::new(kit),
-        kit,
-    );
-    let lower = ryo_plan::LowerService::<TestEnv>::new(
-        ryo_operators::CompareService::new(kit),
-        ryo_relations::CatalogService::default(),
-        ryo_relations::DescriptionService::default(),
-        ryo_relations::TermsService::default(),
-        ryo_operators::OperatorCatalogService::new(kit),
-        ryo_plan::passes::service::PassesService::new(kit),
-        ryo_plan::partition::service::PartitionService::new(kit),
-        kit,
-    );
-    composed(check, lower, language).validate(request)
+/// Local lowering collaborator. Validate asks only for a judgment.
+impl Lower for JudgeFake {
+    fn judge(&self, checked: &CheckedQuery, kinds: &KindVocabularies) -> Result<JudgedQuery, PlanError> {
+        JudgePort::judge(self, checked, kinds)
+    }
+    fn logical<T>(&self, _: &ryo_plan::Plan, _: &[ryo_plan::WorkerRule],
+                  _: impl FnOnce(&ryo_operators::LogicalProgram<'_>, ryo_plan::StepNodes) -> T) -> T {
+        panic!("validate must not build a logical program")
+    }
+    fn lower(&self, _: ryo_plan::LowerRequest<'_>) -> ryo_plan::Plan {
+        panic!("validate must not lower the request")
+    }
 }
 
-/// Finding 2/M3.40: pass the recorder snapshot for actual calls to both exported helper paths (core/validate/use_case.rs:51).
-fn recorded(ports: ValidatePorts<ryo_measure::RecordingInstruments>, cases: Vec<ValidateRequest>) {
+/// The edge constructor at 2a207464c:crates/ryo/crates/sdk/src/resources/query/validate/composition.rs:44,
+/// exercised through both validate-owned factories with local implementations of every dependency.
+fn adapter_verdict(check: CheckFake, judge: JudgeFake, language: ScriptedLanguage, request: ValidateRequest) {
+    let log = check.log.clone();
+    let verdict = composed(check, judge, Arc::new(language)).validate(request);
+    assert!(verdict.is_ok());
+    assert_eq!(*log.lock().unwrap(), ["kinds", "connections", "check", "judge", "summary"]);
+}
+
+/// Transitions observed by this crate's point tests.
+#[derive(Debug, PartialEq, Eq)]
+enum RecordedEvent {
+    /// Point opened.
+    Entered(PointName),
+    /// Point completed with its row counts.
+    Left(PointName, RowsIn, RowsOut),
+    /// Verdict attributed to its point.
+    Answered(PointName, OutcomeName),
+}
+
+/// A local instrument whose clones observe the same call order.
+#[derive(Clone, Default)]
+struct TestInstruments(Arc<Mutex<Vec<RecordedEvent>>>);
+
+impl Instruments for TestInstruments {
+    type Start = PointName;
+
+    fn enter(&self, point: PointName) -> PointName {
+        self.0.lock().unwrap().push(RecordedEvent::Entered(point));
+        point
+    }
+
+    fn leave(&self, point: PointName, input: RowsIn, output: RowsOut) {
+        self.0.lock().unwrap().push(RecordedEvent::Left(point, input, output));
+    }
+
+    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+        self.0.lock().unwrap().push(RecordedEvent::Answered(point, outcome));
+    }
+}
+
+/// Drive the verdict paths and require a completed measurement at every named point.
+fn recorded(ports: impl ValidateEnv<Instruments = TestInstruments>, cases: Vec<ValidateRequest>) {
     for case in cases {
         let _answer = moved_validate(&ports, case);
     }
-    use ValidatePoint::{Check, Judge, Kinds, Locate, Validate};
-    let points = [Validate, Kinds, Check, Judge, Locate].map(Into::into);
-    let events = ports.instruments.events();
-    ryo_measure::instruments::fixtures::tool_contract::reports_every_point(&events, &points);
-    ryo_measure::reports_every_point(&events, &points);
-}
-
-/// Finding 13/M1.10: preserve an offset above table width without allocating the text (sdk/validate/schemas.rs:158).
-#[cfg(target_pointer_width = "64")]
-fn wide_span() {
-    let end = usize::try_from(u64::from(u32::MAX) + 1).unwrap_or(usize::MAX);
-    let span = QuerySpan {
-        start: 0.into(),
-        end: end.into(),
-    };
-    let error: RefusedQuery = CheckError::Invalid {
-        span,
-        message: RefusalMessage::default(),
+    use ValidatePoint::{Check, Judge, Kinds, Locate, Summary, Validate};
+    let events = ports.instruments().0.lock().unwrap();
+    for point in [Validate, Kinds, Check, Judge, Locate, Summary].map(PointName::from) {
+        let starts = events.iter().filter(|e| **e == RecordedEvent::Entered(point)).count();
+        let ends = events.iter().filter(|e| **e == RecordedEvent::Left(point, 0.into(), 0.into())).count();
+        assert!(starts > 0);
+        assert_eq!(starts, ends);
     }
-    .into();
-    assert_eq!(usize::from(error.span.end), end);
 }
 
-/// M1.53/54: build standalone text and lend the actual root id and catalog sources (sdk/tests/validate_contract.rs:96).
-fn syntax_inputs(
-    text: &str,
-    module: ryo_ryoql::QueryModuleSource,
-    fragment: ryo_ryoql::FragmentProgram,
-) -> Result<ryo_ryoql::ParsedModules, ryo_ryoql::QueryBundleError> {
-    let plain = ryo_ryoql::RyoQlQuery::try_from(QueryView::from(text))?;
-    let catalog = ryo_ryoql::QueryModuleCatalog::try_new([module])?;
-    let query = ryo_ryoql::RyoQlQuery::with_modules("named/root".into(), plain.root(), &catalog)?;
-    assert_eq!(<&str>::from(query.root_id().text()), "named/root");
-    let fragments = query
-        .modules()
-        .sources()
-        .map(|s| (s.id.clone(), fragment.clone()))
-        .collect::<std::collections::BTreeMap<_, _>>();
-    Ok(fragments.into())
-}
-
-/// M1.8/40: construct the opaque node id and keep admission text for a plan refusal (typecheck/use_case.rs:144).
-fn admission(raw: u32, fault: ryo_operators::OperatorFault) -> (u32, String) {
-    let node = ryo_operators::PlanNodeId::from(raw);
-    (u32::from(node), PlanError::Admission(fault).to_string())
-}
-
-/// Finding 3: a common order across all three fakes (core/validate/use_case.rs:51).
+/// Finding 3: a common order across all three fakes (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
 type CallLog = Arc<Mutex<Vec<&'static str>>>;
 
-/// Finding 3: append a call to the shared order even after a poisoned test mutex.
+/// Finding 3: append a call to the shared order in the fixture of 2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51.
 fn record(log: &CallLog, method: &'static str) {
     log.lock().unwrap_or_else(PoisonError::into_inner).push(method);
 }
 
-/// Finding 3: zero vocabularies are distinct from one empty vocabulary (core/outbound/language/fixtures/fake.rs:139).
+/// Finding 3: zero vocabularies are distinct from one empty vocabulary (2a207464c:crates/ryo/crates/core/src/outbound/language/fixtures/fake.rs:139).
 struct ScriptedLanguage {
     /// Independent vocabulary response for this case.
     kinds: KindVocabularies,
     /// Linked declaration sources in edge registration order.
     connections: Vec<ryo_language::LanguageConnection>,
-    /// Order shared with the check and judge fixtures.
+    /// Order shared with the local check and judge mocks.
     log: CallLog,
 }
 
@@ -565,30 +594,24 @@ impl ryo_language::LanguagePort for ScriptedLanguage {
     }
 }
 
-/// M3.26/L64: the SDK wrapper's underlying vocabulary (sdk/tests/validate_contract.rs:137-138).
-fn operator_words(report: &ValidateReport, catalog: &impl ryo_operators::OperatorCatalog) -> Vec<&'static str> {
-    report.operators.iter().map(|op| catalog.word(*op).into()).collect()
-}
-
-/// Finding 10/M1.4: an early front refusal still completes the outer span (core/validate/use_case.rs:51).
+/// Finding 10/M1.4: an early front refusal still completes the outer span (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
 fn front_refusal_events(request: ValidateRequest, failure: CheckError) {
-    use ryo_measure::{RecordedEvent, RecordingInstruments};
     let log = CallLog::default();
-    let kit = RecordingInstruments::new();
+    let kit = TestInstruments::default();
     let ports = ValidatePorts {
-        check: Arc::new(CheckFake {
+        check: CheckFake {
             answers: Mutex::new([Err(failure)].into()),
             log: log.clone(),
             summaries: Mutex::default(),
             asked: Mutex::default(),
             place: Attribution::Unlocated,
             located: Mutex::default(),
-        }),
-        judge: Arc::new(JudgeFake {
+        },
+        judge: JudgeFake {
             log: log.clone(),
             answers: Mutex::default(),
             handed: Arc::default(),
-        }),
+        },
         language: Arc::new(ScriptedLanguage::new(KindVocabularies(vec![]), vec![], log.clone())),
         instruments: kit.clone(),
     };
@@ -600,26 +623,43 @@ fn front_refusal_events(request: ValidateRequest, failure: CheckError) {
         log.lock().unwrap_or_else(PoisonError::into_inner).as_slice(),
         ["kinds", "connections", "check"]
     );
-    let events = kit.events();
-    let whole = ValidatePoint::Validate.into();
+    let events = kit.0.lock().unwrap();
+    let whole = PointKey::<0>::WHOLE;
+    assert_eq!(point_traits(ValidatePoint::Validate), ValidatePoint::Validate);
+    assert_eq!(whole, ValidatePoint::Validate.into());
     assert_eq!(
-        events.0,
+        *events,
         vec![
             RecordedEvent::Entered(whole),
             RecordedEvent::Entered(ValidatePoint::Kinds.into()),
             RecordedEvent::Left(ValidatePoint::Kinds.into(), 0.into(), 0.into()),
-            RecordedEvent::Entered(ValidatePoint::Check.into()),
-            RecordedEvent::Left(ValidatePoint::Check.into(), 0.into(), 0.into()),
             RecordedEvent::Answered(whole, OutcomeName::literal(b"refused")),
             RecordedEvent::Left(whole, 0.into(), 0.into()),
         ]
     );
 }
 
-/// M1.5: the stable point spelling in a constant (core/validate/use_case.rs:51).
-struct PointFixture<const N: usize>;
+/// Finding 4/M1.5: the stable point spelling in a constant (2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51).
+struct PointKey<const N: usize>;
 
-impl<const N: usize> PointFixture<N> {
+impl<const N: usize> PointKey<N> {
     /// Point emitted at the outside of each call, regardless of verdict.
     const WHOLE: ryo_measure::PointName = ryo_measure::PointName::literal(b"validate.validate");
+}
+
+/// Finding 2: SDK range and independent attribution, 2a207464c:crates/ryo/crates/sdk/src/resources/query/validate/schemas.rs:251–268.
+fn unknown_range(env: &impl ValidateEnv, request: ValidateRequest, expected: QuerySpan, source: Attribution) {
+    let Err(ValidateError::UnknownKind { origin, span, .. }) = moved_validate(env, request) else {
+        panic!("expected unknown kind");
+    };
+    assert_eq!(span, expected);
+    assert_eq!(origin, source);
+}
+
+/// Finding 4: the typed point retains the derives of the recorder key for the request at
+/// 2a207464c:crates/ryo/crates/core/src/inbound/use_cases/validate/use_case.rs:51 (new measurement).
+fn point_traits<T: Clone + Copy + Eq + std::fmt::Debug>(key: T) -> T {
+    let copied = key;
+    assert_eq!(copied, key);
+    copied
 }

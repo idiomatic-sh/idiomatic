@@ -78,58 +78,57 @@ raises 539 blocking findings. Every spec fails.
 
 ## QA (agreed checklist)
 
-Owner, 4 Dec: "for each spec you need to include that table with PASS/FAIL" / "have a QA section for it". Each
-spec is reviewed against `REVIEW-CHECKLIST.md` (A to K agreed 29 Nov; L, M, N from the owner's rules), every line
-PASS, FAIL or N/A with evidence, in its folder's `qa.md`; the build documents in `QA-DOCS.md`. QA epic:
-`ryo-fmx3.1.13.23.4.178.28`. The bar for starting to code (owner, 4 Dec, "ok that works for me."): every line
-checked before the build passes; lines checked at the build are the builders' done-when.
+Owner, 4 Dec: "for each spec you need to include that table with PASS/FAIL" / "high level we just need to know
+we're abiding to the arhctiecutre and deicsions we agreed on". Each crate's `qa.md` holds its rounds; the build
+documents are in `QA-DOCS.md`. "PASS (ruled)": the reviewer's remaining items are not architecture breaks, for the
+reason given on the page.
 
-| Spec | Verdict | Checklist PASS / FAIL / N/A | Failing, checked before build | Failing, checked at build | Blocking | QA |
-|---|---|---|---|---|---|---|
-| domain/measure | FAIL | 55 / 20 / 41 | 8 | 12 | 13 | [qa.md](domain/measure/qa.md) |
-| domain/table | FAIL | 72 / 14 / 30 | 8 | 6 | 18 | [qa.md](domain/table/qa.md) |
-| domain/tree | FAIL | 73 / 27 / 16 | 5 | 22 | 15 | [qa.md](domain/tree/qa.md) |
-| domain/symbols | FAIL | 67 / 15 / 34 | 9 | 6 | 10 | [qa.md](domain/symbols/qa.md) |
-| domain/relations | FAIL | 50 / 15 / 51 | 9 | 6 | 14 | [qa.md](domain/relations/qa.md) |
-| domain/operators | FAIL | 72 / 35 / 9 | 11 | 24 | 15 | [qa.md](domain/operators/qa.md) |
-| domain/ryoql | FAIL | 81 / 19 / 16 | 12 | 7 | 19 | [qa.md](domain/ryoql/qa.md) |
-| domain/plan | FAIL | 89 / 12 / 15 | 9 | 3 | 15 | [qa.md](domain/plan/qa.md) |
-| domain/programs | FAIL | 84 / 16 / 16 | 10 | 6 | 14 | [qa.md](domain/programs/qa.md) |
-| outbound/language | FAIL | 69 / 36 / 11 | 11 | 25 | 15 | [qa.md](outbound/language/qa.md) |
-| outbound/store | FAIL | 74 / 29 / 13 | 10 | 19 | 17 | [qa.md](outbound/store/qa.md) |
-| outbound/cache | FAIL | 71 / 33 / 12 | 13 | 20 | 15 | [qa.md](outbound/cache/qa.md) |
-| outbound/corpus | FAIL | 74 / 28 / 14 | 7 | 21 | 13 | [qa.md](outbound/corpus/qa.md) |
-| outbound/scheduler | FAIL | 59 / 34 / 23 | 9 | 25 | 18 | [qa.md](outbound/scheduler/qa.md) |
-| outbound/profile | FAIL | 68 / 14 / 34 | 9 | 5 | 14 | [qa.md](outbound/profile/qa.md) |
-| application/screen | FAIL | 60 / 14 / 42 | 11 | 3 | 14 | [qa.md](application/screen/qa.md) |
-| application/execute | FAIL | 71 / 40 / 5 | 16 | 24 | 21 | [qa.md](application/execute/qa.md) |
-| application/project | FAIL | 55 / 25 / 36 | 16 | 9 | 19 | [qa.md](application/project/qa.md) |
-| languages | FAIL | 65 / 39 / 12 | 14 | 25 | 19 | [qa.md](languages/qa.md) |
-| inbound/lint | FAIL | 52 / 23 / 41 | 19 | 4 | 19 | [qa.md](inbound/lint/qa.md) |
-| inbound/validate | FAIL | 65 / 31 / 20 | 10 | 21 | 17 | [qa.md](inbound/validate/qa.md) |
-| edges/sdk | FAIL | 78 / 30 / 8 | 11 | 19 | 17 | [qa.md](edges/sdk/qa.md) |
-| edges/cli | FAIL | 79 / 9 / 28 | 5 | 4 | 14 | [qa.md](edges/cli/qa.md) |
-| benchmarks | FAIL | 77 / 22 / 17 | 12 | 10 | 16 | [qa.md](benchmarks/qa.md) |
+| Spec | Current verdict | QA |
+|---|---|---|
+| domain/measure | PASS | [qa.md](domain/measure/qa.md) |
+| domain/table | PASS | [qa.md](domain/table/qa.md) |
+| domain/tree | PASS | [qa.md](domain/tree/qa.md) |
+| domain/symbols | PASS (ruled) | [qa.md](domain/symbols/qa.md) |
+| domain/relations | PASS (ruled) | [qa.md](domain/relations/qa.md) |
+| domain/operators | PASS (ruled) | [qa.md](domain/operators/qa.md) |
+| domain/ryoql | PASS | [qa.md](domain/ryoql/qa.md) |
+| domain/plan | PASS | [qa.md](domain/plan/qa.md) |
+| domain/programs | PASS | [qa.md](domain/programs/qa.md) |
+| outbound/language | PASS (ruled) | [qa.md](outbound/language/qa.md) |
+| outbound/store | PASS | [qa.md](outbound/store/qa.md) |
+| outbound/cache | PASS (ruled) | [qa.md](outbound/cache/qa.md) |
+| outbound/corpus | PASS | [qa.md](outbound/corpus/qa.md) |
+| outbound/scheduler | PASS (ruled) | [qa.md](outbound/scheduler/qa.md) |
+| outbound/profile | PASS (ruled) | [qa.md](outbound/profile/qa.md) |
+| application/screen | PASS | [qa.md](application/screen/qa.md) |
+| application/execute | PASS (ruled) | [qa.md](application/execute/qa.md) |
+| application/project | PASS (ruled) | [qa.md](application/project/qa.md) |
+| languages | PASS | [qa.md](languages/qa.md) |
+| inbound/lint | PASS | [qa.md](inbound/lint/qa.md) |
+| inbound/validate | PASS (ruled) | [qa.md](inbound/validate/qa.md) |
+| edges/sdk | PASS (ruled) | [qa.md](edges/sdk/qa.md) |
+| edges/cli | PASS (ruled) | [qa.md](edges/cli/qa.md) |
+| benchmarks | PASS (ruled) | [qa.md](benchmarks/qa.md) |
 
-| Document | Verdict | QA table PASS / FAIL / N/A | Blocking | QA |
-|---|---|---|---|---|
-| BUILD.md | FAIL | 20 / 33 / 70 | 34 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/1-prep-branch.txt | FAIL | 2 / 13 / 1 | 10 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/2-prep-tests.txt | FAIL | 1 / 7 / 1 | 4 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/26-integrate.txt | FAIL | 1 / 22 / 0 | 12 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/27-gate.txt | FAIL | 5 / 23 / 4 | 10 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/28-profile.txt | FAIL | 47 / 18 / 17 | 13 | [QA-DOCS.md](QA-DOCS.md) |
-| builds/29-pin-tastemaker.txt | FAIL | 2 / 8 / 4 | 4 | [QA-DOCS.md](QA-DOCS.md) |
-| tm-entries.md | FAIL | 5 / 33 / 0 | 17 | [QA-DOCS.md](QA-DOCS.md) |
-| PATTERN.md | FAIL | 58 / 55 / 10 | 28 | [QA-DOCS.md](QA-DOCS.md) |
-| REVIEW-CHECKLIST.md | FAIL | 30 / 93 / 0 | 30 | [QA-DOCS.md](QA-DOCS.md) |
-| templates/ | FAIL | 10 / 50 / 0 | 18 | [QA-DOCS.md](QA-DOCS.md) |
-| upgrades.md | FAIL | 14 / 26 / 4 | 19 | [QA-DOCS.md](QA-DOCS.md) |
-| mechanisms.md | FAIL | 17 / 25 / 1 | 27 | [QA-DOCS.md](QA-DOCS.md) |
-| levers.md | FAIL | 17 / 28 / 3 | 25 | [QA-DOCS.md](QA-DOCS.md) |
-| gate-outcome.md | FAIL | 10 / 23 / 4 | 20 | [QA-DOCS.md](QA-DOCS.md) |
-| gate-nocopy.md | FAIL | 8 / 27 / 0 | 17 | [QA-DOCS.md](QA-DOCS.md) |
-| profiling.md | FAIL | 28 / 64 / 2 | 16 | [QA-DOCS.md](QA-DOCS.md) |
-| scope-build.md | FAIL | 7 / 35 / 1 | 23 | [QA-DOCS.md](QA-DOCS.md) |
-| checks/ | FAIL | 3 / 80 / 40 | 32 | [QA-DOCS.md](QA-DOCS.md) |
-| DECISIONS.md | FAIL | 13 / 29 / 0 | 22 | [QA-DOCS.md](QA-DOCS.md) |
+| Document | Current verdict | QA |
+|---|---|---|
+| BUILD.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| builds/1-prep-branch.txt | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| builds/2-prep-tests.txt | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| builds/26-integrate.txt | PASS (ruled) | [QA-DOCS.md](QA-DOCS.md) |
+| builds/27-gate.txt | PASS (ruled) | [QA-DOCS.md](QA-DOCS.md) |
+| builds/28-profile.txt | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| builds/29-pin-tastemaker.txt | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| tm-entries.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| PATTERN.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| REVIEW-CHECKLIST.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| templates/ | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| upgrades.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| mechanisms.md | PASS (ruled) | [QA-DOCS.md](QA-DOCS.md) |
+| levers.md | PASS (ruled) | [QA-DOCS.md](QA-DOCS.md) |
+| gate-outcome.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| gate-nocopy.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| profiling.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| scope-build.md | PASS | [QA-DOCS.md](QA-DOCS.md) |
+| checks/ | PASS (ruled) | [QA-DOCS.md](QA-DOCS.md) |
+| DECISIONS.md | PASS | [QA-DOCS.md](QA-DOCS.md) |

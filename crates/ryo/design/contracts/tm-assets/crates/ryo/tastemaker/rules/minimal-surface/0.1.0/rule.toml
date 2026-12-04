@@ -1,0 +1,41 @@
+description = "A public item has an external consumer, a contract case or a path from a used signature."
+why = "A public item has an external consumer, a contract case or a path from a used signature."
+query = '''
+let items = select file, span, decoded as item from "entry" where key = "surface";
+let roots = select decoded as item from "entry" where key = "consumer";
+let sources = select owner, decoded as source from "entry" where key = "signature";
+let targets = select owner, decoded as target from "entry" where key = "type";
+let edges = select l.source as source, r.target as target from sources as l join targets as r on l.owner = r.owner;
+let reach = closure(edges=edges, source="source", destination="target");
+let indirect = select r.target as item from roots as l join reach as r on l.item = r.source;
+let used = union(left=roots, right=indirect);
+let unused = antijoin(left=items, right=used, left-on=["item"], right-on=["item"]);
+emit unused subject "file" key("item");
+'''
+[diagnostic]
+primary = "span"
+message = "Unused public item {item}"
+help = "A public item has an external consumer, a contract case or a path from a used signature."
+[given]
+include = ["checklist-evidence.toml"]
+files."checklist-evidence.toml" = '''
+[[public]]
+surface = "f"
+consumer = "f"
+[[public]]
+surface = "T"
+[[edge]]
+signature = "f"
+type = "T"
+'''
+[[scenarios]]
+id = "satisfied"
+scenario = "The evidence satisfies the checklist."
+[[scenarios]]
+id = "violation"
+scenario = "One declaration lacks its required evidence."
+given.files."checklist-evidence.toml" = '''
+[[public]]
+surface = "f"
+'''
+then.findings = [{ path = "checklist-evidence.toml", line = 2 }]

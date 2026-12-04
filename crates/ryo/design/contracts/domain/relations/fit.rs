@@ -12,6 +12,7 @@ use ryo_relations::{
 /// Each catalog item implements RelationsItem with its declared row and column (catalog/types.rs:132-138).
 macro_rules! take_catalog {
     ($( $group:ident { $( $item:ident $module:ident $row:ident $column:ident ; )* } )+) => {
+        pub(super) const CATALOG_WIDTH: usize = 0 $( $( + { let _ = stringify!($item); 1 } )* )+;
         $( $( const _: fn() = || {
             type Item = ryo_relations::$module::$item;
             let _: fn(ryo_relations::$module::$row) -> <Item as ryo_relations::RelationsItem>::Words =
@@ -25,25 +26,27 @@ macro_rules! take_catalog {
 /// Review 7. An item's exported macro passes the item and its row declaration (syntax_child/item.rs:13-49).
 macro_rules! take_item {
     (item $item:ident, row { $(#[$doc:meta])* $row:ident }, $($rest:tt)*) => {
-        const _: fn(ryo_relations::syntax_child::$row) =
+        pub(super) const ENCODE: fn(ryo_relations::syntax_child::$row) =
             |row| { let _ = <ryo_relations::syntax_child::$item as ryo_relations::RelationsItem>::words(row); };
     };
 }
 
-/// Exercise the public entry and its hidden expansion helpers in an external crate.
+/// External generation mirrors language/src/domain/fillers/types.rs:163,197 at 2a207464c.
 mod exported_macros {
     ryo_relations::each_relation!(take_catalog);
     ryo_relations::syntax_child!(take_item);
-    // Representative callback payloads also exercise these matchers in the signature-only stub.
-    take_catalog! { syntax { SyntaxChild syntax_child SyntaxChildRow SyntaxChildColumn ; } }
-    take_item! { item SyntaxChild, row { SyntaxChildRow }, column { SyntaxChildColumn } }
+
+}
+
+/// The external callback enumerates the full catalog and provides the concrete row encoder (fillers/types.rs:163).
+fn expanded_row(row: SyntaxChildRow) {
+    const _: [(); 78] = [(); exported_macros::CATALOG_WIDTH];
+    (exported_macros::ENCODE)(row);
 }
 
 /// Ledger L12 (proof): the sentinel lives beside `ByteSpan` in the table and relations keeps the name by re-export
 /// (mirrors `pub const NO_SPAN: Span` @2a207464c:crates/ryo/crates/relations/src/domain/relations/constants.rs:181).
 const NO_SPAN_HERE: ryo_table::ByteSpan = ryo_relations::NO_SPAN;
-/// Ledger L12 (proof): the table's own name for the same sentinel.
-const NO_SPAN_THERE: ryo_table::ByteSpan = ryo_table::NO_SPAN;
 
 /// Finding 5 and ledger L20 (proof): the constants moved callers name are public (mirrors
 /// `ArgumentSlot::Context => ryo_relations::domain::relations::constants::CONTEXT,`
@@ -199,11 +202,8 @@ where
     ([] as [I; 0]).into()
 }
 
-/// M1.6 and M2.113. Construct table halves and constant expected numbers through opaque value APIs.
-fn converted(raw: u32) -> (u32, Integer) {
-    const EXPECTED: Integer = Integer::from_le_bytes(7_i64.to_le_bytes());
-    (u32::from(ryo_table::Half::from(raw)), EXPECTED)
-}
+/// Relations' Integer constructor is usable in a constant (parse/fixtures/expected.rs:231-232).
+const EXPECTED_INTEGER: Integer = Integer::from_le_bytes(7_i64.to_le_bytes());
 
 /// M1.25. The vocabulary holder supports the clone used by callers (values/descriptions/types.rs:175).
 fn copied_vocabulary() -> ryo_relations::KindVocabularies {
@@ -233,13 +233,90 @@ fn name_encodings(index: u32, symbol: Symbol) -> (Name, Name) {
     (Name { hash, place: logged }, Name { hash, place: derived })
 }
 
-/// M1.80. A term ordinal crosses the tree boundary in both directions (relations/terms/service.rs:50).
-fn ordinal_number(raw: u32) -> u32 {
-    u32::from(ryo_tree::ChildOrdinal::from(raw))
-}
-
 /// Review 17. The project entry can write a typed row and retain a file-scoped partial (relations/types.rs:287).
 fn project_write(writer: &mut dyn ryo_relations::RowWriter, row: SyntaxChildRow, file: FileId) {
     Rows::<SyntaxChildRow>::write(writer, row);
     Rows::<SyntaxChildRow>::partial_at(writer, file, ryo_relations::UNLOCATED, Missing::Any);
+}
+
+/// Edge-selected units can be copied into two caller environments (relations/service.rs:52-75).
+fn copied_units() {
+    fn copies<T: Copy + Default>() -> [T; 2] {
+        let unit = T::default();
+        [unit, unit]
+    }
+    let _ = copies::<ryo_relations::CatalogService>();
+    let _ = copies::<ryo_relations::DescriptionService>();
+    let _ = copies::<ryo_relations::TermsService>();
+    let _ = copies::<ryo_relations::CellsService>();
+    fn same<T: Copy + Eq>(value: T) -> bool { [value; 2][0] == value }
+    assert!(same(ryo_relations::TreeReading::Nodes));
+}
+
+/// A file-scoped partial retains its spelling and kind across writes (relations/types.rs:281-295).
+fn retained(sink: &SharedSink, file: FileId) -> Vec<(FileId, String, Missing)> {
+    let notes = sink.partials.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    notes.get(&u32::from(file)).into_iter().flatten()
+        .map(|note| (note.file, note.report.clone(), note.missing.clone())).collect()
+}
+
+/// Needs-notes is a method on the injected description at project population (check_session/project.rs:62).
+fn project_needs<C: Catalog, D: ryo_relations::Description>(
+    catalog: &C, description: &D, relation: Relation,
+) -> (ryo_relations::RowScope, ryo_relations::RelationNotes) {
+    (catalog.scope_of(relation), description.needs_notes(relation))
+}
+
+/// The moved owned spelling can be created, borrowed repeatedly and consumed (values/descriptions/types.rs:126).
+fn owned_spelling(raw: String) -> String {
+    let name = ryo_relations::LanguageName::from(raw);
+    let borrowed: &str = name.as_ref();
+    assert_eq!(borrowed, name.as_ref());
+    String::from(name)
+}
+
+/// The item tests compare the encoder's borrowed row during TableWrite::row (syntax_child/item_test.rs).
+struct ExpectedRow<'a> {
+    /// The case supplies an independent expectation in catalog column order.
+    expected: &'a [ryo_table::CellWord],
+    /// A missing or duplicate write fails the case.
+    writes: usize,
+}
+
+impl ryo_table::TableWrite for ExpectedRow<'_> {
+    type Table = usize;
+
+    fn row(&mut self, cells: &[ryo_table::CellWord]) {
+        assert_eq!(cells, self.expected);
+        self.writes += 1;
+    }
+
+    fn column(&mut self, _: Vec<ryo_table::CellWord>) {
+        panic!("expected a row")
+    }
+
+    fn gather(&mut self, _: &impl ryo_table::TableRead, _: &[ryo_table::RowNumber], _: &[ryo_table::ColumnNumber]) {
+        panic!("expected a row")
+    }
+
+    fn append(&mut self, _: &impl ryo_table::TableRead) {
+        panic!("expected a row")
+    }
+
+    fn finish(self) -> usize {
+        self.writes
+    }
+}
+
+/// Each relation's typed row travels through the local table writer once, without storing its cells.
+fn check_encoded_row<I>(row: I::Row, expected: &[ryo_table::CellWord])
+where
+    I: ryo_relations::RelationsItem,
+    ryo_relations::CatalogMembership: From<[I; 0]>,
+{
+    use ryo_table::TableWrite;
+
+    let mut writer = ExpectedRow { expected, writes: 0 };
+    writer.row(I::words(row).as_ref());
+    assert_eq!(writer.finish(), 1);
 }
