@@ -22,7 +22,9 @@ copy fails the test and identifies both derive sets.
 
 The coordinator approved the package-local `tests/listing/check_paths.py` helper for
 the executable listing test. The Rust test invokes it on a newly built rustdoc index.
-The benchmark's private `benches/report.rs` helper parses paired medians. Cargo runs its
+The coordinator also approved two package-local files beyond the inventory in
+`moves.tsv`. The private `src/instruments/constants.rs` shares fallback storage for
+the two const constructors. The private `benches/report.rs` helper parses paired medians. Cargo runs its
 regression cases as the `bench_report` test target. The production measure library has
 no normal dependency.
 
@@ -40,6 +42,18 @@ the owning Rust test when a package has a subordinate listing probe. Its scenari
 cover missing Usage, a missing test owner, an unrelated Rust function, and an internal
 crate with no listing. The shared crate spec contains no package-name predicate.
 The scoped benchmark template requires the report function and its regression test.
+
+The original crate spec required the runner when specified core, SDK, engine or
+command entrypoints were present. It now also requires it when a service test
+explicitly imports `crate::cases`. An isolated five-package check removed every
+`src/cases.rs` and compared both revisions. The previous interface-plus-test
+condition reported missing runners in all five packages. The corrected condition
+reported only the legacy domain entrypoint and the measure service test importing
+the runner. Minimal service tests for plan/lower, programs/bind and load, and
+symbols/intern and lookup produced no cases requirement. No downstream file changed.
+
+The reviewed snapshot contained 1,496 files. This ledger brings the contract tree to
+1,497 and the existing exact-count archive placement checks that total.
 
 ## Open I3 findings
 
@@ -60,7 +74,11 @@ lines with `unreachable pub item`. The compiler recommends `pub(crate)`.
 
 The focused command from `crates/ryo` is
 `tm check --format json crates/domain/idiomatic-sh-ryo-measure`.
-It reports the 13 findings above and no suppressions.
+It reports the 13 findings above and no suppressions. The complete workspace check
+also reports one placement specific to the benchmark helper at `crates/ryo/tastemaker.toml`.
+The `manifest-placements` rule rejects the one-file placement for `benches/report.rs`.
+The approved reporting role has one consumer. Its declarations and regression test are
+checked by the scoped template, while the manifest diagnostic remains open.
 
 The checklist evidence generator runs in a separate proof workspace. It supplies no
 reviewed contract rows to the actual product policy queries. Copying those data into
