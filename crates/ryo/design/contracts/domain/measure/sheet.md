@@ -239,7 +239,7 @@ CROSSED: per point
 
 Normal dependencies: none. Dev dependencies: divan only. Test code implements its mock locally.
 
-H4 inventory. SDK and language use the qualified Off alias. The composition graph names InstrumentsService::new.
+H4 inventory. SDK and language use the qualified Off alias. The composition graph names ryo_measure::instruments::service::off.
 Instruments, its Start and its three calls are implemented by profile. Their signatures require PointName, OutcomeName,
 RowsIn and RowsOut; Off returns Unmeasured. Clients construct typed names and pass and read row counts through From.
 Tests and probes name the const name literals. The implementation name is public at its qualified path only.

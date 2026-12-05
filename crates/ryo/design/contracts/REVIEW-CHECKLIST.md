@@ -662,7 +662,7 @@ of the measuring concept's `constants.rs`, referenced at each emission), so its 
 their respective references with identical operations and workers (profiling.md section 9.2).
 
 **N36.** Micro-bench (P37), bench: the crate registers `[[bench]]` targets covering every public use case and
-service method, through its public `new` (with `InstrumentsOff::new()`) and its own local fixtures only. Map each
+service method, through its public `new` (with `ryo_measure::instruments::service::off()`) and its own local fixtures only. Map each
 method to
 its registered target and actual fixture invocation.
 
