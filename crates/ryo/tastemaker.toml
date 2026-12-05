@@ -1595,6 +1595,11 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
+template = "idiomatic.ryo/rustdoc-listing-probe"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing/check_paths.py"
+description = "Walk the built rustdoc index from measure's public API test."
+
+[[templates]]
 alias = "measure-listing-test"
 template = "idiomatic.arch/local-test-support"
 file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing.rs"

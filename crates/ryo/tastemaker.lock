@@ -247,3 +247,6 @@ benchmark-linter = "0.2.6"
 contract = "0.8.1"
 language = "0.5.3"
 provider-imports = "0.2.0"
+
+[packages."idiomatic.ryo".templates]
+rustdoc-listing-probe = "0.1.0"
