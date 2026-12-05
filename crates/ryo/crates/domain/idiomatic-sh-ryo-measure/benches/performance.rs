@@ -1,6 +1,5 @@
 //! Benchmarks for a bare operation and the default adapter.
 
-#[path = "performance/report.rs"]
 mod report;
 
 use ryo_measure::{Instruments as _, InstrumentsOff, OutcomeName, PointName};

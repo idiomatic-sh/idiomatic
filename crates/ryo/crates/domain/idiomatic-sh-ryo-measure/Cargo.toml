@@ -21,5 +21,9 @@ name = "performance"
 path = "benches/performance.rs"
 harness = false
 
+[[test]]
+name = "bench_report"
+path = "benches/report.rs"
+
 [lints]
 workspace = true
