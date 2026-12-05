@@ -45,6 +45,8 @@ SEG = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)+([A-Za-z_][A-Za-z0-9_]*)")
 
 ALIASES = {}
 RUSTDOC_PATHS = {}
+ITERATOR_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
+                  "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
 
 
 def nty(s, owner=None):
@@ -64,11 +66,19 @@ def nty(s, owner=None):
         s = re.sub(r"\bstd::(fmt::Display|error::Error)\b", r"core::\1", s)
     if owner:
         s = re.sub(r"\bSelf\b(?!::)", owner, s)
+    # Prelude iterator bounds and their public core::iter paths identify the same traits.
+    s = re.sub(r"(?<![\w:])core::iter::(ExactSizeIterator|Iterator)\b", r"\1", s)
     s = s.replace(" ", "")
     return "" if s in ("", "()") else s
 
 
 def nfn(prefix, params, ret, owner=None, gen="", where=""):
+    # A bound on a single method type parameter can be written inline or in its WHERE clause.
+    # Preserve the complete bound and leave mixed declarations and existing predicates alone.
+    inline = re.fullmatch(r"<([A-Za-z_]\w*)\s*:(?!:)\s*([^,<>]+)>", gen)
+    if inline and not where:
+        gen = "<" + inline[1] + ">"
+        where = inline[1] + ": " + inline[2]
     ps = []
     for p in params:
         p = p.strip()
@@ -125,6 +135,15 @@ def listing_keys():
 DERIVABLE = re.compile(r"^(Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash)$")
 
 
+PRELUDE_BOUNDS = {"Clone": "core::clone::Clone", "Send": "core::marker::Send", "Sync": "core::marker::Sync"}
+
+
+def listed_bounds(bounds, crate):
+    """Resolve bare prelude trait names in the contract, preserving qualified and local names."""
+    return nty(re.sub(r"(?<![\w:])(?:Clone|Send|Sync)\b(?!::)",
+                      lambda m: m[0] if m[0] in crate.byname else PRELUDE_BOUNDS[m[0]], bounds))
+
+
 def keys_of(c, sw):
     keys = set()
     for i, (mod, target, alias) in enumerate(c.uses):
@@ -137,7 +156,7 @@ def keys_of(c, sw):
         own = d.path
         if c.flat and d.mod:
             keys.add(f"use {LIB}::{d.name} = {nty(own)}")
-        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {nty(d.bounds)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
+        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {listed_bounds(d.bounds, c)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
         if d.kind in ("struct", "union"):
             body = d.body.strip()
             if body.startswith("{"):
@@ -170,7 +189,7 @@ def keys_of(c, sw):
             for m in d.methods:
                 keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, gen=m.gen, where=m.where))
             for name, gen, bounds, where in d.assoc:
-                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {nty(bounds)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
+                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {listed_bounds(bounds, c)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
             for name, ty in d.consts:
                 keys.add(f"const {own}::{name}: {nty(ty)}")
         for m in d.inherent:
@@ -290,8 +309,9 @@ def render_poly(p):
     path = tr.get("path", tr.get("name", ""))
     canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
     # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
-    if canonical and "::".join(canonical) in ("core::clone::Clone", "core::marker::Send", "core::marker::Sync"):
-        path = "::".join(canonical)
+    if canonical and (canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
+        identity = "::".join(canonical)
+        path = ITERATOR_PATHS.get(identity, identity)
     return binder + path + render_args(tr.get("args"))
 
 
@@ -501,9 +521,7 @@ def built_keys_json(path):
         if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
             return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
         head = trait.partition("<")[0]
-        standard = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
-                    "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
-        trait = standard.get(head, head) + trait[len(head):]
+        trait = ITERATOR_PATHS.get(head, head) + trait[len(head):]
         gen, where = generic_parts(b)
         keys.add(f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else ""))
 

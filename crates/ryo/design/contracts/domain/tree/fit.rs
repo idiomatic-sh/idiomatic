@@ -74,7 +74,7 @@ impl MovedTree {
                     .map_or(u64::MAX, |at| u64::from(u32::from(*at))),
             )
         };
-        ColumnIndex::build(RowCount::from(column.len()), key, &mut spare)
+        ryo_table::row_lookup::service::build(RowCount::from(column.len()), key, &mut spare)
     }
 
     /// Finding 2, L10: `writer` takes the probes and the lazies back for the next file and hands the probes' buffers to
@@ -83,7 +83,7 @@ impl MovedTree {
     fn invalidate_indexes(&mut self) {
         let spare = self.spare.get_mut().unwrap_or_else(PoisonError::into_inner);
         for probe in [self.by_start.take(), self.by_end.take()].into_iter().flatten() {
-            probe.give_back(spare);
+            ryo_table::row_lookup::service::give_back(probe, spare);
         }
         self.attached.take();
         self.roots.take();
@@ -239,8 +239,7 @@ impl TreeRead for MovedTree {
     /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1066.
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_end.get_or_init(|| self.probe(&self.end));
-        probe
-            .get(IndexKey::from(u64::from(u32::from(at))))
+        ryo_table::row_lookup::service::get(probe, IndexKey::from(u64::from(u32::from(at))))
             .0
             .iter()
             .map(|row| Position::from(u32::from(*row)))
@@ -274,8 +273,7 @@ impl TreeRead for MovedTree {
     /// &self.by_end };` @2a207464c:crates/ryo/crates/executor/src/finish.rs:1060.
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_start.get_or_init(|| self.probe(&self.start));
-        probe
-            .get(IndexKey::from(u64::from(u32::from(at))))
+        ryo_table::row_lookup::service::get(probe, IndexKey::from(u64::from(u32::from(at))))
             .0
             .iter()
             .map(|row| Position::from(u32::from(*row)))

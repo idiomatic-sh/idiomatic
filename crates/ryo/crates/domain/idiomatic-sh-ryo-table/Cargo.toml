@@ -1,0 +1,38 @@
+[package]
+name = "idiomatic-sh-ryo-table"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Logical table operations, row keys and column indexes for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_table"
+
+[dependencies]
+rustc-hash.workspace = true
+
+[dev-dependencies]
+dhat.workspace = true
+divan.workspace = true
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "bench_report"
+path = "benches/report.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[lints]
+workspace = true

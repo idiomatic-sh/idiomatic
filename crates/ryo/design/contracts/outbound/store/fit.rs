@@ -398,9 +398,9 @@ fn bind_cases() -> Result<(), TableError> {
         ryo_table::ShapeColumn { name: "n".to_owned().into(), kind: CellKind::Node },
     ]);
     let step = store.prepare(&shape);
-    let make = || ryo_table::WordMap::new(
+    let make = || ryo_table::table::service::word_map(
         ryo_table::WordRenumbering(&[ryo_table::Half::from(17)]),
-        ryo_table::ReservedWords::new(CellWord::from(9)),
+        ryo_table::table::service::reserved_words(CellWord::from(9)),
     );
     delayed_bind(&mut store, &step, make)?;
     let mut unequal = store.write_filled(&step, RowCount::from(0));

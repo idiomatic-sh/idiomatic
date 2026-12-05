@@ -344,12 +344,18 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
-#### Measure role files
+#### Table and measure role files
 
-The measure crate uses `idiomatic.arch/domain@0.2.0`. Its `instruments` concept owns
-the measurement contract, the default service, named measurement data and constants.
-Its service and data conversions have adjacent proofs. Other reserved domain package paths
-retain the legacy release until their implementation takes the layout in 6.2.
+The table and measure packages use `idiomatic.arch/domain@0.2.0`. Each concept directory groups
+its related types, including scalar constructors and conversions, in role files.
+Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
+and worker-share data. Row lookup owns index construction and buffer retention.
+Row key owns inline storage, heap fallback, borrowing and hashing.
+Table groups the reader/writer interfaces, schemas, word mappings, logical types,
+error and constants in the corresponding files. This package declares no collections.
+The measure concept `instruments` groups its measurement interfaces, service,
+constants and scalar types in role files. The seven domain packages awaiting
+migration retain `idiomatic.arch/domain@0.1.4` through the Ryo legacy-domain spec.
 
 ### 6.4 Which namespace uses which crate spec
 

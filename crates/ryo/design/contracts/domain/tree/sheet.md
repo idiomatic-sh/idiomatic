@@ -166,7 +166,7 @@ Each finished-tree lazy is held in a `std::sync::OnceLock` (build 139's `RefCell
 form), built on the
 first ask, once per file; the probes' buffers come from and go back to an `IndexSpare` the tree keeps in a
 `std::sync::Mutex` (locked once per build; build 139 kept them in the thread-locals `IX_SCRATCH`/`IX_KEPT`), and
-`writer` takes every lazy back for the next file. `ColumnIndex::get` answers the table's `MatchedRows` of `RowNumber`,
+`writer` takes every lazy back for the next file. `ryo_table::row_lookup::service::get` answers the table's `MatchedRows` of `RowNumber`,
 so `starting_at`/`ending_at` answer `impl Iterator<Item = Position> + '_` over those rows read in place, as `child_rows`
 does (decision 12). No raw `&[u32]` column crosses (row 22). The probe by line stays with execute's file version: it
 needs the source's line starts, which are execute's,
@@ -621,7 +621,7 @@ only, for a screen) is already generic at every reader; `Locate` is injected as 
     `child_rows` and `attached_roots` keep their lists in `OnceLock`s the same way. mechanisms.md M50
     (RELOCATE), checked by G3.
 12. **What `starting_at`/`ending_at` answer.** Made (structure): `impl Iterator<Item = Position> + '_`, as `child_rows`.
-    Example: `ColumnIndex::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the
+    Example: `ryo_table::row_lookup::service::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the
     iterator reads the index's rows in place and maps each to its position, with no copy. Operators extend their list
     from it as build 139 extended from the slice (finish.rs:1065).
 13. **Self-contained tests.** Accepted (D8). Tree owns its tests and doubles. Its manifest declares no features.

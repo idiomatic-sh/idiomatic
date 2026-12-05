@@ -332,7 +332,7 @@ fn publish_answer<S: Tables, E: CrossFileEnv>(
         return Ok(RuleAnswer::Empty { partial });
     };
     let shape = plan.shape(node);
-    let key = emit.key.iter().map(|name| shape.column_number(name.as_ref().into())).collect::<Result<_, _>>()
+    let key = emit.key.iter().map(|name| ryo_table::table::schema::column_number(shape, name.as_ref().into())).collect::<Result<_, _>>()
         .map_err(ryo_execute::FileRefusal::Table)?;
     let bound = ryo_programs::BoundEmit { node, subject: emit.subject_column, key };
     let descriptor = ryo_execute::AnswerEmit { bound: &bound, rows: rule.rows,
@@ -349,7 +349,7 @@ fn publish_answer<S: Tables, E: CrossFileEnv>(
             let word = u64::from(read.cell(row, col));
             if word == u64::MAX { return None; }
             let span = ryo_table::ByteSpan { start: ((word >> 32) as u32).into(), end: (word as u32).into() };
-            (span != ryo_table::NO_SPAN).then(|| (shape.columns()[u32::from(col) as usize].name.as_ref(), span))
+            (span != ryo_table::NO_SPAN).then(|| (ryo_table::table::schema::columns(shape)[u32::from(col) as usize].name.as_ref(), span))
         });
         locating.locate_row(coordinates, files, subject_path, spans)
     };

@@ -1,0 +1,167 @@
+# Building domain/table
+
+The Ryo workspace and release-plz group include `idiomatic-sh-ryo-table`
+as a library published with the product. Its sole normal dependency is
+`rustc-hash 2.1.3`. The release group still uses the workspace version.
+This branch adds one crate above measure at `00721d23d8`.
+
+## Moves and integration
+
+`column_index/value.rs` carries build 139's ordered dense and sparse postings
+from `finish.rs:3787–3927`, with the retained key and posting buffers owned by
+the worker's `IndexSpare`. `inline_key/value.rs` carries the four-word inline
+key and borrowed-slice hashing from `finish/inline_key.rs:1–54`.
+`Shape` holds one shared column list. `WordMap` snapshots the file prefix
+and shares reserved translations. The two contracts let the eventual store
+supply readers, writers and worker-local state.
+
+The old executor still uses its current index and key until the store and
+operator callers migrate during integration. The table package exports no
+test fixtures. Its tests exercise the values and a private local store.
+
+## Public API proof
+
+A downstream Cargo package compiled the reviewed `fit.rs` against the real
+library. Its two tests passed. An additional caller exercised borrowed wide
+keys, reserved word precedence, compact IDs, error propagation, const
+construction and repeated index keys.
+
+The generic listing checker had compared the displayed trait names in rustdoc
+with fully qualified contract paths. Even the generated table stub produced
+six pairs of differences for prelude bounds. The checker now resolves trait
+IDs and handles a single method type parameter's equivalent inline or
+`where` bound. The measure and generated table comparisons both pass. An
+isolated Rust mutation provided private `shadow::Sync` and
+`shadow::CarryNumbers` traits and required an extra `Send` on the mapper.
+The checker reported each substituted trait and retained the extra bound.
+
+## Benchmarks and deferred gates
+
+The release Divan target exercises nine operations at 256 and 1,024 columns,
+words or rows. It checks both medians before it prints per-element costs at
+each size and percentage growth. `bench_report` rejects missing operations,
+duplicate or invalid sizes, zero and non-finite durations. The benchmark's
+parser is private to the crate.
+
+The S1 fastapi remeasurement, build-139 image parity, call attribution after
+upgrades 1 and 2, allocator gates and product CPU and memory gates remain open.
+The old dagster variant-C observation was −0.294% instructions. Fastapi's
+−0.068% did not clear its noise rule. This build adds no new full-image result.
+`BUILD.md` and `builds/27-gate.txt` match the owner's corrected contract
+sheets at `64e9d50a07efdc2142ef5cf561f6a931415201aa`. Those cold targets
+include startup, and each judged cell must also satisfy the paired build-139
+comparison. The workspace build alone cannot establish either result.
+
+## Derive discrepancy
+
+The independent rustdoc derive audit found one difference. In `api.txt` line
+232, append `[derives: Clone, Copy, Debug]` to `AnswerLocation`. The generic
+B2 comparison ignores derived implementations. The unchanged contract listing
+therefore still differs from the library on this separately checked point.
+
+To reproduce with rustc 1.100.0, compile this as a library. Rust reports both
+`missing_copy_implementations` and `missing_debug_implementations`. Providing
+`Copy` also requires `Clone`. The coordinator approved these three derives.
+
+```rust
+#![deny(missing_copy_implementations, missing_debug_implementations)]
+#[derive(Clone, Copy, Debug)]
+pub struct Half(u32);
+pub struct AnswerLocation { pub line: Half, pub column: Half }
+```
+
+## Verification at e57ef19a50
+
+The joined workspace passes B1 (all features and targets, warnings denied),
+B2 (public-api display checked against its matching rustdoc JSON), B4
+(three doctests, including both compile failures) and B5 (all 44 names
+appear in their specified files). The allocation target runs the private
+checks together so they share one process and one allocator. All 29 public
+aggregate derive sets were inspected, with the exception above.
+
+B3 currently passes 12 of 13 nextest cases. The failing case is
+`an_inline_key_compares_and_hashes_as_its_cells`. With `FxHasher`, an
+empty slice of transparent logical words and an empty primitive `[u64]`
+produce different hashes. The borrowed representation must also agree
+with the owned key for hash-map lookup. The workspace does not permit
+unsafe casts. An audited slice cast would introduce a second normal
+dependency and requires an owner decision. The red test remains enabled.
+
+On the joined workspace, B6 reports six inherited package-metadata
+errors. Each of `idiomatic-sh-ryo-execution`,
+`idiomatic-sh-ryo-execution-domain` and `idiomatic-sh-ryo-matching` lacks
+keywords and categories. The isolated table package with the same lints
+passed all-target Clippy with warnings denied. The Ryo and Tastemaker
+workspace builds completed with their existing warnings. Tastemaker's
+Cargo dependency still pins its own Ryo revision.
+
+Cold Tastemaker validation passed 243 repository definitions and 277
+Ryo definitions, with no cached proofs. The scoped I4 check at the
+source revision above reported 144 findings across 23 rules and zero
+suppressions. They include required scalar/public forwards, raw integer
+signatures, value-module and companion expectations, extra interface and
+service expectations for the two top-level values, private test-model
+namespace and file-length findings, and test files outside the domain
+spec's placements. Reproduce from `crates/ryo` with
+`tm check --format json crates/domain/idiomatic-sh-ryo-table`. I4 is open.
+
+## Independent review of 780905d6a9
+
+The review confirmed the FxHasher mismatch and identified two holes in the
+index tests. At `d144f791f8`, the composite-key cases pin two- and three-cell
+keys to build 139's outputs. The warm dense case checks reuse of both offsets
+and row storage. Four independent mutations of these mechanisms fail the
+corresponding tests. The private mock still opens a fresh spare when it builds
+an index. Pool reuse is exercised directly in the index tests.
+
+`ColumnIndex::build` and `from_keys` store one-past-the-end posting offsets
+as 32-bit words. The maximum supported indexed **row count** is
+`u32::MAX` (4,294,967,295), so the highest **zero-based ordinal** in
+that index is `u32::MAX - 1` (4,294,967,294). At `spec.md:489–490`,
+replace the indexed-operation limit with that bound. A `RowNumber` can
+represent `u32::MAX`, and population counts retain their `usize` bound.
+The external fit's ordinal calculation exercises that representation without
+building a column index. The spec correction and the `AnswerLocation`
+derive correction at `api.txt:232` await upstream reconciliation.
+
+The `inline_key/of` benchmark now uses the engine's `rustc_hash::FxHasher`.
+All nine operations report both sizes, and the benchmark report regression
+passes. The FxHasher compatibility test remains enabled and failing.
+
+Table's value and test-support placements now target the files that exist
+in this package. The measure benchmark report retains its original placement.
+A scratch check removed `tests/support/crossings.rs`, moved its contents to
+`tests/support/misplaced.rs` and copied them to measure's `tests/support`.
+Tastemaker reported the missing required file and rejected both stray paths.
+
+Cold validation again passed all 243 repository and 277 Ryo definitions.
+On the reviewed follow-up tests and the new placements, the scoped table
+check still reports 144 findings across 23 rules, with zero suppressions.
+A full workspace check also reports 16 table `manifest-placements` findings
+on the individual required file entries, alongside the original measure
+report placement finding. These remain visible for policy review.
+
+## Concept roles
+
+The active qualified paths and build inventories follow `api.txt`, `moves.tsv`
+and `tests.tsv`. Earlier counts and the staged proof fixtures under
+`tm-assets/` record the prior contract and its Tastemaker release. The
+`AnswerLocation` derives, indexed row-count limit, borrowed-key hash
+decision, and deferred S1 and production integration remain tracked above.
+
+At the revised role layout, the structural listing agrees with the real
+table library, including each module-level operation. Three downstream
+fit tests pass. The joined table nextest suite passes 14 of 15 tests, and
+three doctests pass. The sole failing test is
+`owned_and_borrowed_keys_match_the_raw_fx_hash`. The separate inline-key
+equality, hashing and borrowed lookup test passes. All nine benchmark
+operations report both N and 4N. Measure passes seven nextest tests and
+one doctest. Both locked offline workspace builds pass.
+
+The scoped Tastemaker check reports 88 findings across 11 rules for table
+and 11 findings across five rules for measure. Both have zero suppressions
+and zero findings from domain@0.2.0's layout and ownership rules. Strict
+Clippy reports 20 scoped-field visibility findings in table and two in
+measure, alongside the six existing workspace package-metadata findings.
+The generated interface DAG retains 231 construction edges. Two earlier
+profile reachability findings remain open for the later integrated work.

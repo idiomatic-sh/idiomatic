@@ -129,15 +129,15 @@ The store calls that carry build 139's mechanisms (M1, M3, M4, M47):
 ```rust
 /// Packs a file's carried table once per distinct registered block in the worker (M3: build 139's `World::carry`,
 /// handed the file, the cut's columns and the hand-over's numbers). The hand-over stores packed blocks.
-pub fn ryo_table::tables::interface::Tables::pack<N: ryo_table::CarryNumbers>(&mut self, &Self::Table,
+pub fn ryo_table::table::interface::Tables::pack<N: ryo_table::CarryNumbers>(&mut self, &Self::Table,
         ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<Self::Packed, ryo_table::TableError>;
 /// Re-numbers a packed block's files and words into the coordinator's numbering, once per block (M4: build 139's
 /// `CarriedBlock::receive`).
-pub fn ryo_table::tables::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>,
+pub fn ryo_table::table::interface::Tables::renumber(&mut self, Self::Packed, ryo_table::FileRenumbering<'_>,
         ryo_table::WordRenumbering<'_>) -> Self::Packed;
 /// Opens a rule's packed answer rows, once per rule per file; execute writes each typed kept row once (M1: build 139's
 /// packed answers, `typed` building `Row.words`).
-pub fn ryo_table::tables::interface::Tables::write_answers(&mut self, &Self::Prepared, ryo_table::RowCount) ->
+pub fn ryo_table::table::interface::Tables::write_answers(&mut self, &Self::Prepared, ryo_table::RowCount) ->
         Self::AnswerWriter;
 /// Opens the unpooled retained writer with the original caller's capacity, including zero before a selective reserve
 /// or replacement with collected columns (M47).

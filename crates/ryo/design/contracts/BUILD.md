@@ -61,6 +61,7 @@ G=$P/../tm-int/scripts
 - **Bar table.** Follow builds/27-gate.txt for gate-window.py and gate-compare.py, fresh self floors and both arms.
   Compare medians of three alternating passes in the same quiet window. Relative cells allow reference times
   (1 + NF). Store allows reference bytes plus the workload's byte spread. Peak heap is measured in MiB.
+  Each cell also passes only at or under its target in the table below; build 139 is the floor, not the target.
   One worker runs on CPU 4 and ten on CPUs 0-9. Reject unmatched masks; the window harness uses CPUs 4-9.
 - **Instructions and allocations.** G1 allows +0.2% total and individually for non-std crates contributing at least
   1% of that workload's reference Ir. Smaller crates count in total. G3 allows +0.5% allocator calls. Run both on
@@ -80,14 +81,16 @@ G=$P/../tm-int/scripts
 - **Tastemaker.** Run the pinned product suite including scaffold. Use the SDK replay for the six judged replay cells;
   the live product's warm, one-edit and kept-store cells require its subsequent SDK migration.
 
-Build 139 reference figures for orientation. The gate remeasures both arms in one window.
+Targets: the fastest figures on record, cold, start-up included (the owner's bar, bead ryo-fmx3.1.16; CPU, wall and
+peak from `build/workers/one-shard/runs/window-1795529141708301339.md` in the evidence repository). The gate passes a
+cell only at or under its target, as the median of three passes in its quiet window.
 
-| Workload | CPU 1 (s) | Wall 10 (s) | Peak heap MiB | Warm ms | Edit ms | Startup ms | CPU floor |
-|---|---|---|---|---|---|---|---|
-| dagster | 18.167 | 4.385 | 419.3 | 225.2 | 5,384 | 299.1 | 0.75% |
-| Django | 8.195 | 1.899 | 386.1 | 85.8 | 2,313 | 297.8 | 1.30% |
-| pandas | 10.260 | 2.142 | 361.3 | 77.5 | 2,525 | 297.8 | 1.85% |
-| fastapi | 1.990 | 0.807 | 240.0 | 33.9 | 836 | 298.5 | 1.67% |
+| Workload | CPU 1 (s) | Wall 10 (s) | Peak heap MiB | Warm ms | Edit ms | Startup ms |
+|---|---|---|---|---|---|---|
+| dagster | 9.53 | 1.73 | 288 | 50 | 228 | 74 |
+| Django | 4.61 | 0.91 | 271 | 32 | 177 | 74 |
+| pandas | 6.14 | 1.16 | 268 | 30 | 177 | 74 |
+| fastapi | 0.86 | 0.28 | 179 | 19 | 122 | 74 |
 
 ## 3. Steps
 

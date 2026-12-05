@@ -13,15 +13,10 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-table"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
 [specs.params]
-local-contracts = []
-contracts = [
-  "tables",
-  "store_factory",
-]
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -1584,8 +1579,53 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs"
+description = "The allocation target measures the public table API."
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures.rs"
+description = "The contract's unit tests share the integration target's private support modules."
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support.rs"
+description = "The allocation target declares its private support modules here."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs"
+description = "Private allocation checks read and write through the table contract."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/crossings.rs"
+description = "Counters for calls at the mock store boundary."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/packed.rs"
+description = "One part of the private store for the table allocation tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/reader.rs"
+description = "One part of the private store for the table allocation tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/writer.rs"
+description = "One part of the private store for the table allocation tests."
+
+[[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
 file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
+description = "The benchmark's table writer and the executable test for incomplete timing data."
+
+[[templates]]
+template = "idiomatic.ryo/paired-benchmark-report"
+file = "crates/domain/idiomatic-sh-ryo-table/benches/report.rs"
 description = "The benchmark's table writer and the executable test for incomplete timing data."
 
 [[templates]]
@@ -1696,8 +1736,8 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1497
-description = "The 1496-file reviewed contract snapshot and the approved domain/measure/build-notes.md ledger, including the source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
+count = 1498
+description = "The 1496-file reviewed contract snapshot and the domain/measure and domain/table build ledgers, including the source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"

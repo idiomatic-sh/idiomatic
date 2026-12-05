@@ -38,7 +38,7 @@ pool or a word slice.
 | column pool | build 139's thread-local, size-class pool of column vectors (32 MB, 20 classes, no single column above 1/16 of the pool is kept) |
 | share | the limit on new returns on this thread: the total divided by the workers active in the job, zero counting as one (`WorkerShare`) |
 | filled table | a table a language writes column by column through the `WorkerFiller` (`take`, `column`), ended by `filled`; read with no copy |
-| lent column | a filled Symbol or Node column whose words are the file's own: a Symbol cell reads base or own word, else reserved word, else the absent word (`WordMap::run_word`); a Node cell drops its file half |
+| lent column | a filled Symbol or Node column whose words are the file's own: a Symbol cell reads base or own word, else reserved word, else the absent word (`ryo_table::table::service::run_word`); a Node cell drops its file half |
 | packed table | the compact, sendable form of a table that leaves its worker (`PackedTable`: Send + Sync) |
 | renumber | the coordinator's one re-numbering of a packed block's File cells, Node cells' file half, Symbol cells and home file (`FileRenumbering`, `WordRenumbering`) |
 | population | every file's packed pieces read in place as one table |
@@ -560,7 +560,7 @@ Feature: measuring points
 | row 25: filled columns read in place (django start-up 166.1 to 77.6 ms; fastapi 0.97 to 0.86 CPU-s) | Open write_filled, lend WorkerFiller and file dictionary, validate before ordered bind | filled, raw, bind_words, bound |
 | row 32: row-id lists borrow the index (cold-list django 2.144 to 0.961 s) | kept_indexes: `rows_of` borrows the key's rows from the kept index, as build 139's `Index::get` (view_probe.rs:191-192, view_entry.rs:72-78, finish.rs:1085-1091; ledger L5) | `TableRead::rows_of` |
 | row 37: size-class pool, 32 MB, 1/16 cap (jemalloc -14 to -17%; second-half allocations -67 to -73%) | column_pool (`ColumnPoolService`); `release` and drop return columns to the worker's pools, one borrow per table | `ColumnPool::{list, take, give}`, `Stores::new(P, I)`, `Tables::release` |
-| row 39: text cells to symbol ids through a word cache (django 16.29 to 13.93 CPU-s; `native_get` 229.2 M to 12.5 M calls) | worker_reader: the lent column's threshold-triggered translation, cached in the filled table | `Tables::bind_words`, `WordMap::run_word`, `WorkerColumn::at` |
+| row 39: text cells to symbol ids through a word cache (django 16.29 to 13.93 CPU-s; `native_get` 229.2 M to 12.5 M calls) | worker_reader: the lent column's threshold-triggered translation, cached in the filled table | `Tables::bind_words`, `ryo_table::table::service::run_word`, `WorkerColumn::at` |
 | row 54: share per active worker (ten workers, peak down 7 to 10%) | store: the share set on the job's thread by `ColumnPool::share`, restored when the store drops | `StoreFactory::worker(WorkerShare)` |
 
 | Mechanism it must not change | Why |
@@ -646,7 +646,7 @@ Places with deliberately no point: `Tables::read` (a pointer copy); `WorkerReade
 `WorkerColumn::at` (per cell); `WorkerReader::matching`, `rows_of`, `find` (per key, predicate per candidate);
 `WorkerWriter::row` (per row);
 
-`WordMap::run_word` (per cell).
+`ryo_table::table::service::run_word` (per cell).
 
 For each lent Node or Symbol column share one saturating ask counter across views. Increment per cell or column ask;
 install once at asked × 8 >= rows for cell or asked × 4 >= rows for column. Before installation translate requested

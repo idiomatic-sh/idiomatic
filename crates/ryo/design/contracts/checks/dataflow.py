@@ -947,7 +947,7 @@ for src, dst, kind in sorted(required - connections):
     fail("composition", f"missing {kind} edge from {src} to {dst}")
 for src, dst, kind in connections:
     if kind == "calls" and ((src == "ryo_store::WorkerReader" and (dst == pool or dst.startswith(pool + "::")))
-                            or (src.endswith("::ReceiveUseCaseImpl") and dst == "ryo_table::tables::interface::Tables")):
+                            or (src.endswith("::ReceiveUseCaseImpl") and dst == "ryo_table::table::interface::Tables")):
         fail("composition", f"unwarranted {src} call to {dst}")
 
 # ------------------------------------------------------------------ outputs

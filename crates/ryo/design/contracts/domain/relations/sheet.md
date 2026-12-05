@@ -872,7 +872,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   puts a concept's macros (`root-declares`); `#[macro_export]` exports `each_relation!` at the root. `relation_names!`
   (defined in `catalog/service.rs`) and each relation's declaration macro (defined in its `item.rs`, where the tip's
   `crate::<relation>!(crate::relation_row)` call sits) are listed at the root path their `#[macro_export]` gives them.
-- `RelationsItem` names the table's `ryo_table::tables::types::{CellWord, CellKind}`, its concept module, which
+- `RelationsItem` names the table's `ryo_table::table::types::{CellWord, CellKind}`, its concept module, which
   `collection` 0.1.2's
   interface allowlist admits for a domain crate (0.1.1 refused the flat root name).
 
