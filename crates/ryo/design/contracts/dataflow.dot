@@ -351,7 +351,7 @@ digraph dataflow {
     subgraph "cluster_ryo_measure" { label="measure";
       n195 [label="Instruments\n<interface>", shape=box, tooltip="ryo_measure::instruments::interface::Instruments"];
       n196 [label="InstrumentsService\n<adapter>", shape=note, tooltip="ryo_measure::instruments::service::InstrumentsService"];
-      n197 [label="ryo_measure::instruments::service::off()\n<factory>", shape=ellipse, tooltip="ryo_measure::instruments::service::off"];
+      n197 [label="service::off()\n<factory>", shape=ellipse, tooltip="ryo_measure::instruments::service::off"];
     }
     subgraph "cluster_ryo_table" { label="table";
       n349 [label="StoreFactory\n<port>", shape=component, tooltip="ryo_table::store_factory::interface::StoreFactory"];
