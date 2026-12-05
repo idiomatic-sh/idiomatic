@@ -1,5 +1,6 @@
 //! Refusals from table operations.
 
+use super::constants;
 use super::shape::value::Shape;
 use super::types::{CellWord, ColumnName, Count};
 use core::fmt;
@@ -68,21 +69,19 @@ impl TableError {
     fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
         use super::types::CellKind;
         Self::names(shape, output)?;
-        output.write_str(" [")?;
-        for (ordinal, column) in shape.columns().iter().enumerate() {
-            if ordinal != 0 {
-                output.write_str(", ")?;
-            }
-            output.write_str(match column.kind {
-                CellKind::Node => "Node",
-                CellKind::Symbol => "Sym",
-                CellKind::File => "File",
-                CellKind::Span => "Span",
-                CellKind::Number => "Num",
-                CellKind::Flag => "Flag",
-            })?;
-        }
-        output.write_str("]")
+        write!(output, " ")?;
+        output
+            .debug_list()
+            .entries(shape.columns().iter().map(|column| {
+                fmt::from_fn(move |formatter| match column.kind {
+                    CellKind::Symbol => formatter.write_str(constants::SYMBOL_KIND),
+                    CellKind::Number => formatter.write_str(constants::NUMBER_KIND),
+                    CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
+                        fmt::Debug::fmt(&column.kind, formatter)
+                    }
+                })
+            }))
+            .finish()
     }
 }
 
@@ -93,20 +92,20 @@ impl fmt::Display for TableError {
                 write!(f, "no column {} in ", name.as_ref())?;
                 Self::names(shape, f)
             }
-            Self::WrongColumnCount { .. } => f.write_str("invalid column count"),
-            Self::UnequalColumnLengths => f.write_str("unequal column lengths"),
-            Self::MissingPublicNull => f.write_str("missing public null symbol"),
+            Self::WrongColumnCount { .. } => f.write_str(constants::INVALID_WIDTH),
+            Self::UnequalColumnLengths => f.write_str(constants::UNEQUAL_LENGTHS),
+            Self::MissingPublicNull => f.write_str(constants::MISSING_NULL),
             Self::ProviderShapesDiffer { existing, incoming } => {
-                f.write_str("file frontier schema differs between providers: existing ")?;
+                f.write_str(constants::CONFLICTING_PROVIDER)?;
                 Self::schema(existing, f)?;
-                f.write_str(", incoming ")?;
+                f.write_str(constants::INCOMING_PROVIDER)?;
                 Self::schema(incoming, f)
             }
-            Self::ShapesDiffer => f.write_str("frontier schema differs from its prepared step"),
-            Self::TooManyRows => f.write_str("closed population exceeds address space"),
-            Self::UnboundFile { .. } => f.write_str("unbound file on handoff"),
-            Self::UnboundNode { .. } => f.write_str("unbound node origin on file handoff"),
-            Self::UnboundWord { .. } => f.write_str("unbound symbol on handoff"),
+            Self::ShapesDiffer => f.write_str(constants::STEP_MISMATCH),
+            Self::TooManyRows => f.write_str(constants::ROW_OVERFLOW),
+            Self::UnboundFile { .. } => f.write_str(constants::UNBOUND_FILE),
+            Self::UnboundNode { .. } => f.write_str(constants::UNBOUND_NODE),
+            Self::UnboundWord { .. } => f.write_str(constants::UNBOUND_WORD),
         }
     }
 }

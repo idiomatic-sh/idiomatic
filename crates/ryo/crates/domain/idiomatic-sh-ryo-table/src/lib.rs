@@ -1,6 +1,11 @@
 #![cfg_attr(doc, doc = include_str!("../README.md"))]
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
+#[cfg(test)]
+extern crate self as ryo_table;
+#[cfg(test)]
+mod contract_test;
+
 pub mod column_index;
 pub mod inline_key;
 pub mod store_factory;

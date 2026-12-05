@@ -1,5 +1,7 @@
 //! The borrowed text of a name.
 
+use crate::tables::constants::EMPTY_NAME;
+
 /// The borrowed text of a name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NameText<'a>(&'a str);
@@ -26,7 +28,7 @@ impl<'a> NameText<'a> {
     pub const fn literal<const N: usize>(bytes: &'a [u8; N]) -> Self {
         let (name, valid) = match str::from_utf8(bytes) {
             Ok(name) => (name, true),
-            Err(_) => ("", false),
+            Err(_) => (EMPTY_NAME, false),
         };
         assert!(valid, "names must be UTF-8");
         Self(name)
