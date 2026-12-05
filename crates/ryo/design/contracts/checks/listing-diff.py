@@ -125,6 +125,15 @@ def listing_keys():
 DERIVABLE = re.compile(r"^(Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash)$")
 
 
+PRELUDE_BOUNDS = {"Clone": "core::clone::Clone", "Send": "core::marker::Send", "Sync": "core::marker::Sync"}
+
+
+def listed_bounds(bounds, crate):
+    """Resolve bare prelude trait names in the contract, preserving qualified and local names."""
+    return nty(re.sub(r"(?<![\w:])(?:Clone|Send|Sync)\b(?!::)",
+                      lambda m: m[0] if m[0] in crate.byname else PRELUDE_BOUNDS[m[0]], bounds))
+
+
 def keys_of(c, sw):
     keys = set()
     for i, (mod, target, alias) in enumerate(c.uses):
@@ -137,7 +146,7 @@ def keys_of(c, sw):
         own = d.path
         if c.flat and d.mod:
             keys.add(f"use {LIB}::{d.name} = {nty(own)}")
-        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {nty(d.bounds)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
+        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {listed_bounds(d.bounds, c)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
         if d.kind in ("struct", "union"):
             body = d.body.strip()
             if body.startswith("{"):
@@ -170,7 +179,7 @@ def keys_of(c, sw):
             for m in d.methods:
                 keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, gen=m.gen, where=m.where))
             for name, gen, bounds, where in d.assoc:
-                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {nty(bounds)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
+                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {listed_bounds(bounds, c)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
             for name, ty in d.consts:
                 keys.add(f"const {own}::{name}: {nty(ty)}")
         for m in d.inherent:
@@ -290,7 +299,7 @@ def render_poly(p):
     path = tr.get("path", tr.get("name", ""))
     canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
     # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
-    if canonical and "::".join(canonical) in ("core::clone::Clone", "core::marker::Send", "core::marker::Sync"):
+    if canonical and canonical[-1] in PRELUDE_BOUNDS:
         path = "::".join(canonical)
     return binder + path + render_args(tr.get("args"))
 
