@@ -3,11 +3,11 @@
 mod report;
 
 use divan::Bencher;
+use rustc_hash::FxHasher;
 use ryo_table::{
     CellKind, CellWord, ColumnIndex, Half, IndexKey, IndexSpare, InlineKey, NameText,
     ReservedWords, RowCount, Shape, ShapeColumn, WordMap, WordRenumbering,
 };
-use rustc_hash::FxHasher;
 use std::borrow::Borrow as _;
 use std::hash::{Hash as _, Hasher as _};
 use std::hint::black_box;
