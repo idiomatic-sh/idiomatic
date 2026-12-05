@@ -706,6 +706,7 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
+literal-files = ["crates/domain/idiomatic-sh-ryo-measure/src/instruments/{point_name,outcome_name}/value.rs"]
 public-forwards = [
   { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs", target = "InstrumentsService", binding = "InstrumentsOff" },
   { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::point_name::value::PointName", binding = "PointName" },
@@ -1592,6 +1593,12 @@ file = "crates/outbound/idiomatic-sh-ryo-language/tests/ui/pass_{accepted}.rs"
 description = "A use of the contract the compiler accepts: every relation answered, and a reader that writes the rows of its own."
 [templates.params]
 case = "{accepted}"
+
+[[templates]]
+alias = "measure-listing-test"
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing.rs"
+description = "Measure's integration test compares the reachable Rust API with its listing."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"

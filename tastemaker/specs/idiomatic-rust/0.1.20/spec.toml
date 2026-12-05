@@ -1,7 +1,7 @@
 description = "The Rust policy rules every product that writes Rust places once: how code is written, whatever its shape."
 why = "One set of rules for every product that writes Rust, placed by one entry over the product's code, so two products cannot drift apart. It has no template, so it owns nothing: its rules reach every file beneath its place, the files of the parts placed inside it too."
 closed = false
-params = { public-forwards = { type = "list<table>", description = "Exact public forwards by file, target and binding." }, unit-markers = { type = "list<table>", description = "Contract marker structs by file and name." }, test-contracts = { type = "list<table>", description = "Exact canonical public contract paths integration tests may name beyond the standard types/errors/factories; [] declares none." }, apart = { type = "string", description = "The directory (relative to the placement, `crates/languages` in Ryo) whose subdirectories place their own `client-at-adapter`, or a name no directory has: the directories that place their own `client-at-adapter` in a local tastemaker.toml, with their own libraries (a language's parser crates): the rule's general placement leaves them out, since two placements of one rule with different params may not reach a file. It also names the directory whose constants and schemas `repeated-string-literals` leaves to each of its crates. A product with none passes a name no directory has." }, cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/idiomatic-sh-ryo` in Ryo): its pager and its scratch directories reach the outside (`io-at-boundary`, `no-temp-in-use-cases`), its timings and output modules hold the functions the `cli` spec's templates write (`pub-item-unreferenced-elsewhere`), and its outcome is the one type it shares a name with (`one-type-per-name`). A product with no command line passes a name no directory has." }, allowed-paths = { type = "set<string>", description = "The paths where text, bare numbers, tuples, bool parameters and string-keyed maps may be written: the files that map an enum to its outside text, the errors, the edges and the tests." }, internal-crates = { type = "set<string>", description = "The library names of the crates the product splits its own domain or application into beneath a crate whose use-case interfaces forward their items, which only its engine crates depend on; [] declares none." }, heap-accounting-owners = { type = "set<string>", description = "The globs of the one path that owns retained-byte accounting, a ledger file and its parts; [] declares no owner." }, libraries = { type = "set<string>", description = "The client and store libraries (`name::*`) that only an adapter, a factory or a composition names." } }
+params = { literal-files = { type = "set<string>", description = "Files defining a public byte-array literal constructor." }, public-forwards = { type = "list<table>", description = "Exact public forwards by file, target and binding." }, unit-markers = { type = "list<table>", description = "Contract marker structs by file and name." }, test-contracts = { type = "list<table>", description = "Exact canonical public contract paths integration tests may name beyond the standard types/errors/factories; [] declares none." }, apart = { type = "string", description = "The directory (relative to the placement, `crates/languages` in Ryo) whose subdirectories place their own `client-at-adapter`, or a name no directory has: the directories that place their own `client-at-adapter` in a local tastemaker.toml, with their own libraries (a language's parser crates): the rule's general placement leaves them out, since two placements of one rule with different params may not reach a file. It also names the directory whose constants and schemas `repeated-string-literals` leaves to each of its crates. A product with none passes a name no directory has." }, cli = { type = "string", description = "The command line crate's directory, relative to the placement (`crates/edges/idiomatic-sh-ryo` in Ryo): its pager and its scratch directories reach the outside (`io-at-boundary`, `no-temp-in-use-cases`), its timings and output modules hold the functions the `cli` spec's templates write (`pub-item-unreferenced-elsewhere`), and its outcome is the one type it shares a name with (`one-type-per-name`). A product with no command line passes a name no directory has." }, allowed-paths = { type = "set<string>", description = "The paths where text, bare numbers, tuples, bool parameters and string-keyed maps may be written: the files that map an enum to its outside text, the errors, the edges and the tests." }, internal-crates = { type = "set<string>", description = "The library names of the crates the product splits its own domain or application into beneath a crate whose use-case interfaces forward their items, which only its engine crates depend on; [] declares none." }, heap-accounting-owners = { type = "set<string>", description = "The globs of the one path that owns retained-byte accounting, a ledger file and its parts; [] declares no owner." }, libraries = { type = "set<string>", description = "The client and store libraries (`name::*`) that only an adapter, a factory or a composition names." } }
 rules = [
   { rule = "idiomatic.arch/executable-written-in-process@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No file but an `executable.rs` child writer sets an executable mode: a file this multi-threaded process writes and then launches can fail with `Text file busy` (ETXTBSY)." },
   { rule = "idiomatic.arch/no-path-attribute@0.1.0", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], description = "No `#[path]` reaches another target or names a sibling module: only the sanctioned template conventions (a downward unit-test pair, a `bdd-runner` acceptance include, a bench workload, a replay fixture, a worker request test) use one." },
@@ -44,7 +44,7 @@ rules = [
   { rule = "hex-cohesion", include = ["**/src/inbound/use_cases.rs", "**/src/inbound/use_cases/**"], exclude = ["**/*_test.rs", "**/test.rs", "**/*_test/**", "**/acceptance.rs", "**/tests/**", "**/fixtures/**", "**/fixtures.rs", "**/benches/**", "**/benchmarks/provider/**"], params = { internal-crates = { param = "internal-crates" } }, description = "A core's use cases form one connected group through the ports, domain concepts and application services they name: groups that share nothing are more than one hex." },
   { rule = "idiomatic.arch/constants-once@0.2.0", include = ["**/*.rs"], exclude = ["**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/*_test/**", "**/test.rs", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs", "{apart}/**"], description = "A string constant is declared in one file: the same name holding the same string in two files is one concept written twice. The directories `apart` names (a language each) hold their own, since none may depend on another." },
   { rule = "idiomatic.arch/no-temp-in-use-cases@0.1.0", include = ["**/*.rs"], exclude = ["**/adapters/**", "{cli}/src/**", "**/tests/**", "**/benches/**", "**/benchmarks/provider/**", "**/*_test.rs", "**/test.rs", "**/*_test/**", "**/src/inbound/use_cases/*/acceptance.rs", "**/src/inbound/contracts/*/acceptance.rs", "**/fixtures/**", "**/fixtures.rs", "**/build.rs"], params = { libraries = ["tempfile", "tempfile::*", "*::temp_dir", "temp_dir"], methods = ["scratch", "discard"] }, description = "A temporary directory is made only in a named adapter or in test code: the use cases, the domain, the compositions and the types name no temporary-file library and call no port's scratch method." },
-  { rule = "no-bare-integers", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], params = { allowed-paths = { param = "allowed-paths" }, libraries = { param = "libraries" } }, description = "No field, parameter, return type or generic argument is a bare integer: a number is a named type." },
+  { rule = "no-bare-integers", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], params = { literal-files = { param = "literal-files" }, allowed-paths = { param = "allowed-paths" }, libraries = { param = "libraries" } }, description = "No field, parameter, return type or generic argument is a bare integer: a number is a named type." },
   { rule = "no-bare-floats", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], params = { allowed-paths = { param = "allowed-paths" }, libraries = { param = "libraries" } }, description = "No field, parameter, return type or generic argument is a bare float: a measure is a named type." },
   { rule = "no-bare-bool", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], params = { allowed-paths = { param = "allowed-paths" }, libraries = { param = "libraries" } }, description = "No field, parameter, return type or generic argument is a bare `bool`: a yes or no is a two-variant enum." },
   { rule = "no-bare-char", include = ["**/*.rs"], exclude = ["**/tests/fixtures/**"], params = { allowed-paths = { param = "allowed-paths" }, libraries = { param = "libraries" } }, description = "No field, parameter, return type or generic argument is a bare `char`: a character with a meaning is a named type." },
@@ -129,7 +129,7 @@ files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 files.'demo/src/lib.rs' = '''
@@ -264,7 +264,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -337,7 +337,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -408,7 +408,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -478,7 +478,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -551,7 +551,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -623,7 +623,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -697,7 +697,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -771,7 +771,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -845,7 +845,7 @@ workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", pa
 closed = false
 specs = [
   { spec = "idiomatic.arch/nu-hex", include = ["demo"], params = { exposed = [], plugins = [], implements = [], item-trait = [] } },
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 then.only = ['idiomatic.arch/import-directions']
@@ -918,7 +918,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/test.rs", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/test.rs", "**/*_test.rs", "**/fixtures.rs", "**/fixtures/**", "**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'demo/src/lib.rs' = '''
@@ -984,7 +984,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "cli", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "cli", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'demo/src/lib.rs' = '''
@@ -1021,7 +1021,7 @@ given.files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
 specs = [
-  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
+  { spec = "idiomatic.arch/idiomatic-rust", include = ["demo", "other"], params = { literal-files = [], public-forwards = [], unit-markers = [], test-contracts = [], apart = "nodirectory", cli = "nodirectory", allowed-paths = ["**/tests/**"], heap-accounting-owners = [], internal-crates = [], libraries = ["rayon::*"] } },
 ]
 '''
 given.files.'Cargo.toml' = '''

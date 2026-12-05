@@ -4,6 +4,7 @@ why = "A bare integer says how big a number is and nothing about what it counts:
 query = '''
 param allowed-paths: set<string>;
 param libraries: set<string>;
+param literal-files: set<string>;
 let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
 let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
 let paths = select * from tree-nodes where kind = "path";
@@ -70,9 +71,35 @@ let newtype-fields = select l."field" as "field" from in-lists as l join struct-
 let kept = antijoin(left=found, right=newtype-fields, left-on=["site"], right-on=["field"]);
 let allowed = select * from kept where glob_any(file, $allowed-paths);
 let reported = antijoin(left=kept, right=allowed, left-on=["type"], right-on=["type"]);
-let spans = project(from=reported, columns=["file", "span"]);
+let literal-methods = select id from "defines" where name = "literal" and glob_any(file, $literal-files);
+let fn-tokens = select l.id as method, r.child as token from literal-methods as l join "syntax-child" as r on l.id = r.parent;
+let const-tokens = select id from tree-tokens where kind = "const-kw";
+let const-methods = select l.method as id from fn-tokens as l join const-tokens as r on l.token = r.id;
+let literal-params = axis(from=const-methods, relation="syntax-child", direction=descendant, domain=all-params);
+let borrows = select id from tree-nodes where kind = "ref-type";
+let array-types = select id from tree-nodes where kind = "array-type";
+let parameter-children = select r.child as id from literal-params as l join "syntax-child" as r on l.related = r.parent;
+let literal-borrows = select l.id as id from borrows as l join parameter-children as r on l.id = r.id;
+let borrow-children = select l.id as borrow, r.child as id from literal-borrows as l join "syntax-child" as r on l.id = r.parent;
+let lifetimes = select id from tree-nodes where kind = "lifetime";
+let borrow-lifetimes = select l.borrow as borrow, r.id as lifetime from borrow-children as l join lifetimes as r on l.id = r.id;
+let written-lifetimes = select l.borrow as borrow, r.child as token from borrow-lifetimes as l join "syntax-child" as r on l.lifetime = r.parent;
+let static-tokens = select id from tree-tokens where kind = "lifetime-ident" and text = "'static";
+let static-borrows = select l.borrow as borrow from written-lifetimes as l join static-tokens as r on l.token = r.id;
+let static-children = select l.id as id from borrow-children as l join static-borrows as r on l.borrow = r.borrow;
+let borrowed-arrays = select r.id as id from static-children as l join array-types as r on l.id = r.id;
+let elements = select r.child as type from borrowed-arrays as l join "syntax-child" as r on l.id = r.parent;
+let byte-tokens = select id from idents where text = "u8";
+let byte-types = select l.type as type from ident-edges as l join byte-tokens as r on l.node = r.id;
+let byte-elements = select l.type as type from elements as l join byte-types as r on l.type = r.type;
+let quantities = antijoin(left=reported, right=byte-elements, left-on=["type"], right-on=["type"]);
+let spans = project(from=quantities, columns=["file", "span"]);
 emit spans subject "file" key("span");
 '''
+
+[params.literal-files]
+type = "set<string>"
+description = "Files where literal receives a borrowed byte array."
 
 [params.libraries]
 type = "set<string>"
@@ -91,7 +118,7 @@ help = "For this value, make a new named type; never reuse one that means someth
 id = 'integer-in-a-field'
 scenario = 'A bare integer in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -113,7 +140,7 @@ then.findings = [
 id = 'integer-in-a-pair'
 scenario = 'A bare integer in pair position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -134,7 +161,7 @@ then.findings = [
 id = 'integer-in-a-param'
 scenario = 'A bare integer in param position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -156,7 +183,7 @@ then.findings = [
 id = 'integer-in-a-return'
 scenario = 'A bare integer in return position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -178,7 +205,7 @@ then.findings = [
 id = 'integer-in-a-nested'
 scenario = 'A bare integer in nested position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -205,7 +232,7 @@ then.findings = [
 id = 'integer-in-a-variant'
 scenario = 'A bare integer in variant position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -229,7 +256,7 @@ then.findings = [
 id = 'isize-in-a-field'
 scenario = 'A bare isize in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -251,7 +278,7 @@ then.findings = [
 id = 'u8-in-a-field'
 scenario = 'A bare u8 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -273,7 +300,7 @@ then.findings = [
 id = 'u16-in-a-field'
 scenario = 'A bare u16 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -295,7 +322,7 @@ then.findings = [
 id = 'u32-in-a-field'
 scenario = 'A bare u32 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -317,7 +344,7 @@ then.findings = [
 id = 'u64-in-a-field'
 scenario = 'A bare u64 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -339,7 +366,7 @@ then.findings = [
 id = 'u128-in-a-field'
 scenario = 'A bare u128 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -361,7 +388,7 @@ then.findings = [
 id = 'i8-in-a-field'
 scenario = 'A bare i8 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -383,7 +410,7 @@ then.findings = [
 id = 'i16-in-a-field'
 scenario = 'A bare i16 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -405,7 +432,7 @@ then.findings = [
 id = 'i32-in-a-field'
 scenario = 'A bare i32 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -427,7 +454,7 @@ then.findings = [
 id = 'i64-in-a-field'
 scenario = 'A bare i64 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -449,7 +476,7 @@ then.findings = [
 id = 'i128-in-a-field'
 scenario = 'A bare i128 in field position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -471,7 +498,7 @@ then.findings = [
 id = 'byte-slice-in-a-param'
 scenario = 'A bare byte-slice in param position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -493,7 +520,7 @@ then.findings = [
 id = 'newtype-of-integer'
 scenario = 'The newtype that names the integer holds it and is used in every position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -519,7 +546,7 @@ pub fn put(v: Name) -> Name {
 id = 'integer-in-an-allowed-file'
 scenario = 'A bare integer in an allowed file.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -538,7 +565,7 @@ pub struct Row {
 id = 'integer-in-a-body-only'
 scenario = 'A bare integer in a local is not a position.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -558,7 +585,7 @@ pub fn run() {
 id = 'trait-impl-method-integer'
 scenario = 'A method of a trait impl whose signature the trait fixes.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -585,7 +612,7 @@ impl Iterator for W {
 id = 'closure-of-our-own'
 scenario = 'A closure of our own takes a bare usize parameter.'
 given.include = ['**/*.rs']
-given.params = { libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = [], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -610,7 +637,7 @@ then.findings = [
 id = 'closure-handed-to-a-library'
 scenario = 'A closure handed straight to a library takes the parameter the library fixes.'
 given.include = ['**/*.rs']
-given.params = { libraries = ['minijinja::*'], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
+given.params = { literal-files = [], libraries = ['minijinja::*'], allowed-paths = ['**/constants.rs', '**/errors.rs'] }
 given.files.'Cargo.toml' = '''
 [package]
 name = "fixture"
@@ -630,3 +657,16 @@ pub fn filters(environment: &mut Environment<'_>) {
     });
 }
 '''
+
+[[scenarios]]
+id = 'byte-array-literal-constructor'
+scenario = 'Only a literal constructor in a declared file accepts a borrowed byte array.'
+given.include = ['**/*.rs']
+given.params = { literal-files = ['src/value.rs'], libraries = [], allowed-paths = [] }
+given.files.'src/value.rs' = '''
+pub const fn literal<const N: usize>(input: &'static [u8; N]) {}
+pub const fn size<const N: usize>(input: &'static [u8; N]) {}
+mod nested { pub const fn literal<const N: usize>(input: &[u8; N]) {} }
+'''
+given.files.'src/other.rs' = 'pub fn literal<const N: usize>(input: &[u8; N]) {}'
+then.findings = [{path = 'src/value.rs', line = 2}, {path = 'src/value.rs', line = 3}, {path = 'src/other.rs', line = 1}]
