@@ -45,6 +45,8 @@ SEG = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)+([A-Za-z_][A-Za-z0-9_]*)")
 
 ALIASES = {}
 RUSTDOC_PATHS = {}
+ITERATOR_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
+                  "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
 
 
 def nty(s, owner=None):
@@ -64,11 +66,19 @@ def nty(s, owner=None):
         s = re.sub(r"\bstd::(fmt::Display|error::Error)\b", r"core::\1", s)
     if owner:
         s = re.sub(r"\bSelf\b(?!::)", owner, s)
+    # Prelude iterator bounds and their public core::iter paths identify the same traits.
+    s = re.sub(r"(?<![\w:])core::iter::(ExactSizeIterator|Iterator)\b", r"\1", s)
     s = s.replace(" ", "")
     return "" if s in ("", "()") else s
 
 
 def nfn(prefix, params, ret, owner=None, gen="", where=""):
+    # A bound on a single method type parameter can be written inline or in its WHERE clause.
+    # Preserve the complete bound and leave mixed declarations and existing predicates alone.
+    inline = re.fullmatch(r"<([A-Za-z_]\w*)\s*:(?!:)\s*([^,<>]+)>", gen)
+    if inline and not where:
+        gen = "<" + inline[1] + ">"
+        where = inline[1] + ": " + inline[2]
     ps = []
     for p in params:
         p = p.strip()
@@ -299,8 +309,9 @@ def render_poly(p):
     path = tr.get("path", tr.get("name", ""))
     canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
     # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
-    if canonical and canonical[-1] in PRELUDE_BOUNDS:
-        path = "::".join(canonical)
+    if canonical and (canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
+        identity = "::".join(canonical)
+        path = ITERATOR_PATHS.get(identity, identity)
     return binder + path + render_args(tr.get("args"))
 
 
@@ -510,9 +521,7 @@ def built_keys_json(path):
         if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
             return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
         head = trait.partition("<")[0]
-        standard = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
-                    "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
-        trait = standard.get(head, head) + trait[len(head):]
+        trait = ITERATOR_PATHS.get(head, head) + trait[len(head):]
         gen, where = generic_parts(b)
         keys.add(f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else ""))
 
