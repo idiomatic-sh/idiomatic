@@ -1,0 +1,106 @@
+# Building domain/table
+
+The Ryo workspace and release-plz group include `idiomatic-sh-ryo-table`
+as a library published with the product. Its sole normal dependency is
+`rustc-hash 2.1.3`. The release group still uses the workspace version.
+This branch adds one crate above measure at `00721d23d8`.
+
+## Moves and integration
+
+`column_index/value.rs` carries build 139's ordered dense and sparse postings
+from `finish.rs:3787–3927`, with the retained key and posting buffers owned by
+the worker's `IndexSpare`. `inline_key/value.rs` carries the four-word inline
+key and borrowed-slice hashing from `finish/inline_key.rs:1–54`.
+`Shape` holds one shared column list. `WordMap` snapshots the file prefix
+and shares reserved translations. The two contracts let the eventual store
+supply readers, writers and worker-local state.
+
+The old executor still uses its current index and key until the store and
+operator callers migrate during integration. The table package exports no
+test fixtures. Its tests exercise the values and a private local store.
+
+## Public API proof
+
+A downstream Cargo package compiled the reviewed `fit.rs` against the real
+library. Its two tests passed. An additional caller exercised borrowed wide
+keys, reserved word precedence, compact IDs, error propagation, const
+construction and repeated index keys.
+
+The generic listing checker had compared the displayed trait names in rustdoc
+with fully qualified contract paths. Even the generated table stub produced
+six pairs of differences for prelude bounds. The checker now resolves trait
+IDs and handles a single method type parameter's equivalent inline or
+`where` bound. The measure and generated table comparisons both pass. An
+isolated Rust mutation provided private `shadow::Sync` and
+`shadow::CarryNumbers` traits and required an extra `Send` on the mapper.
+The checker reported each substituted trait and retained the extra bound.
+
+## Benchmarks and deferred gates
+
+The release Divan target exercises nine operations at 256 and 1,024 columns,
+words or rows. It checks both medians before it prints per-element costs at
+each size and percentage growth. `bench_report` rejects missing operations,
+duplicate or invalid sizes, zero and non-finite durations. The benchmark's
+parser is private to the crate.
+
+The S1 fastapi remeasurement, build-139 image parity, call attribution after
+upgrades 1 and 2, allocator gates and product CPU and memory gates remain open.
+The old dagster variant-C observation was −0.294% instructions. Fastapi's
+−0.068% did not clear its noise rule. This build adds no new full-image result.
+`BUILD.md` and `builds/27-gate.txt` match the owner's corrected contract
+sheets at `64e9d50a07efdc2142ef5cf561f6a931415201aa`. Those cold targets
+include startup, and each judged cell must also satisfy the paired build-139
+comparison. The workspace build alone cannot establish either result.
+
+## Derive discrepancy
+
+The independent rustdoc derive audit found one difference. In `api.txt` line
+232, append `[derives: Clone, Copy, Debug]` to `AnswerLocation`. The generic
+B2 comparison ignores derived implementations. The unchanged contract listing
+therefore still differs from the library on this separately checked point.
+
+To reproduce with rustc 1.100.0, compile this as a library. Rust reports both
+`missing_copy_implementations` and `missing_debug_implementations`. Providing
+`Copy` also requires `Clone`. The coordinator approved these three derives.
+
+```rust
+#![deny(missing_copy_implementations, missing_debug_implementations)]
+#[derive(Clone, Copy, Debug)]
+pub struct Half(u32);
+pub struct AnswerLocation { pub line: Half, pub column: Half }
+```
+
+## Verification at e57ef19a50
+
+The joined workspace passes B1 (all features and targets, warnings denied),
+B2 (public-api display checked against its matching rustdoc JSON), B4
+(three doctests, including both compile failures) and B5 (all 44 names
+appear in their specified files). The allocation target runs the private
+checks together so they share one process and one allocator. All 29 public
+aggregate derive sets were inspected, with the exception above.
+
+B3 currently passes 12 of 13 nextest cases. The failing case is
+`an_inline_key_compares_and_hashes_as_its_cells`. With `FxHasher`, an
+empty slice of transparent logical words and an empty primitive `[u64]`
+produce different hashes. The borrowed representation must also agree
+with the owned key for hash-map lookup. The workspace does not permit
+unsafe casts. An audited slice cast would introduce a second normal
+dependency and requires an owner decision. The red test remains enabled.
+
+On the joined workspace, B6 reports six inherited package-metadata
+errors. Each of `idiomatic-sh-ryo-execution`,
+`idiomatic-sh-ryo-execution-domain` and `idiomatic-sh-ryo-matching` lacks
+keywords and categories. The isolated table package with the same lints
+passed all-target Clippy with warnings denied. The Ryo and Tastemaker
+workspace builds completed with their existing warnings. Tastemaker's
+Cargo dependency still pins its own Ryo revision.
+
+Cold Tastemaker validation passed 243 repository definitions and 277
+Ryo definitions, with no cached proofs. The scoped I4 check at the
+source revision above reported 144 findings across 23 rules and zero
+suppressions. They include required scalar/public forwards, raw integer
+signatures, value-module and companion expectations, extra interface and
+service expectations for the two top-level values, private test-model
+namespace and file-length findings, and test files outside the domain
+spec's placements. Reproduce from `crates/ryo` with
+`tm check --format json crates/domain/idiomatic-sh-ryo-table`. I4 is open.
