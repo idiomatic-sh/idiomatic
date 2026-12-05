@@ -37,7 +37,7 @@
 # stub generator writes each as `pub(crate)`).
 
 # USE CASES
-# `run` is generic over the instruments adapter its caller passes: `ryo`'s `main` passes `InstrumentsOff::new()` and
+# `run` is generic over the instruments adapter its caller passes: `ryo`'s `main` passes `ryo_measure::instruments::service::off()` and
 # `CommandLine(std::env::args_os().collect())`; the tools package's `ryo-profile` passes a `ryo_profile` adapter and the
 # arguments less its own `--tool <name>` (owner D5, ledger L48 and L77). `run` parses the `CommandLine` it is handed and
 # reads no `std::env::args_os()` of its own.
@@ -106,7 +106,7 @@ pub struct ryo_cli::resources::CommandLine(pub Vec<std::ffi::OsString>)  [derive
 # At the leaf BlankText prints the query text is empty and pass the query with `--text`, exit 1.
 # CliBind::Catalog = CatalogService; CliLint::Compiled = PathGlobs.
 # Lowering MissingParameter and UnknownKind bypass the refusal adapter. Both commands check texts after startup.
-# Measuring: no package features. The package ships one `[[bin]] ryo` (src/main.rs: passes `ryo_measure::InstrumentsOff::new()`
+# Measuring: no package features. The package ships one `[[bin]] ryo` (src/main.rs: passes `ryo_measure::instruments::service::off()`
 #   to `resources::run`; never names ryo_profile, so no profile code is linked: G6). `ryo-profile` is not in this package: it is the
 #   tools package `tools/profiler`, which calls `resources::run` with a `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of
 #   ryo"; ledger L48, L77). The library names only `ryo_measure::instruments::interface::Instruments`, as the bound of `run` and of

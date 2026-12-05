@@ -153,7 +153,7 @@ pub trait ryo_profile::outbound::instruments::interface::RunClocksPort: Instrume
 
 ```rust
 /// The Off adapter every default and gate composition passes; its `Start` is `Unmeasured` and every call is empty.
-pub const fn ryo_measure::instruments::service::InstrumentsOff::new() -> Self;
+pub const fn ryo_measure::instruments::service::off() -> Self;
 /// Thread CPU, wall, self CPU, off-CPU and latency histogram per point (`ryo_profile::outbound::instruments::factory`).
 pub fn clock() -> impl InstrumentsPort;
 /// dhat's allocated blocks and bytes per point with one worker, in a binary whose global allocator is `dhat::Alloc`.
@@ -182,7 +182,7 @@ pub fn on(file: TraceFile) -> impl RunClocksPort;
 <tr>
 <td>The product: the SDK's <code>Linter::new</code>, the <code>ryo</code> binary, the <code>tm</code>, <code>vec</code>,
 <code>vec_ts</code>, <code>vec_rust</code> images</td>
-<td><code>InstrumentsOff::new()</code></td>
+<td><code>ryo_measure::instruments::service::off()</code></td>
 </tr>
 <tr>
 <td><code>ryo-profile</code> (the profiler package <code>idiomatic-sh-ryo-profiler</code> in
@@ -921,7 +921,7 @@ G3 judges each workload total. The landing requires three matched trace passes p
 <td>M1</td>
 <td>The injected instruments (domain/measure): every service takes <code>I: Instruments</code> through <code>new</code>
 and calls <code>enter</code>/<code>leave</code> at its typed points; the edges compose
-<code>InstrumentsOff::new()</code> (product, gate, every default build) or the real tools of ryo_profile (metered
+<code>ryo_measure::instruments::service::off()</code> (product, gate, every default build) or the real tools of ryo_profile (metered
 images, tools/profiler, an SDK user's <code>Linter::instrumented</code>); edge prints the METER rows from lines()</td>
 <td>P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a
 point also P6 (samples markers), P13 (Callgrind collection), P17 (hardware); P15/P16 are external Cachegrind

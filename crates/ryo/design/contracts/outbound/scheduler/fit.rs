@@ -25,11 +25,11 @@ struct Extent<'a, I: Instruments> {
 
 impl<'a, I: Instruments> Extent<'a, I> {
     /// Completed the call successfully.
-    const RAN: OutcomeName = OutcomeName::literal(b"ran");
+    const RAN: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"ran");
     /// No closure supplied.
-    const NO_WORKERS: OutcomeName = OutcomeName::literal(b"no_workers");
+    const NO_WORKERS: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"no_workers");
     /// Pool refused the call.
-    const UNAVAILABLE: OutcomeName = OutcomeName::literal(b"unavailable");
+    const UNAVAILABLE: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"unavailable");
     /// Enter on this thread and close with the specified rows.
     fn enter(kit: &'a I, point: PointName, input: u64, output: u64) -> Self {
         Self { kit, token: Some(kit.enter(point)), rows: (input.into(), output.into()) }
@@ -382,17 +382,17 @@ impl Instruments for LocalLog {
 }
 
 /// Stable name observed by the probe.
-const SPREAD: PointName = PointName::literal(b"scheduler.spread");
+const SPREAD: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.spread");
 /// Stable name observed by the probe.
-const JOB: PointName = PointName::literal(b"scheduler.job");
+const JOB: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.job");
 /// Stable name observed by the probe.
-const RUN: PointName = PointName::literal(b"scheduler.run");
+const RUN: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.run");
 /// Stable name observed by the probe.
-const SIZING: PointName = PointName::literal(b"scheduler.workers_to_start");
+const SIZING: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.workers_to_start");
 /// Stable name observed by the probe.
-const ON_OWNER: PointName = PointName::literal(b"scheduler.on_owner");
+const ON_OWNER: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.on_owner");
 /// K4 M1.5: static name of the off-caller CPU point (2a207464c jobs.rs:13).
-const OFF_OWNER: PointName = PointName::literal(b"scheduler.off_owner_job");
+const OFF_OWNER: PointName = ryo_measure::instruments::service::point_literal(b"scheduler.off_owner_job");
 
 /// K4 M2.99: round-trip job and worker counts (2a207464c scheduler/types.rs:4-14).
 fn counts() {

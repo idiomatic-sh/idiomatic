@@ -309,7 +309,7 @@ Record each origin before descending. Expose only the nested result to the calle
       (api.txt:408)
    OWNS: P38 (shared with plan, programs)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
-      InstrumentsOff::new() and fixtures prepared before timing. Time each method separately at N and 4N.
+      ryo_measure::instruments::service::off() and fixtures prepared before timing. Time each method separately at N and 4N.
       Parse::modules takes a supplied catalog; rules takes ordered rule texts. Check::check takes valid requests;
       check_parsed borrows shared parsed modules. locate receives the CheckedQuery and comparison word; summary
       receives a successfully judged CheckedQuery. Syntax::read takes standalone text; read_bundle takes a root
@@ -394,7 +394,7 @@ At observation binding, compare against catalog, hosted and named sources before
 returns SourceCollision through ObservationInputs.
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-OutcomeName::literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+ryo_measure::instruments::service::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 
@@ -496,7 +496,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N33 | rows in and out | `ryoql.parse.*` counts rows carry texts in and out (`rows_in`, `rows_out`) | Integrator |
 | N34 | outcomes | P35 counts accepted/refused at each check entry and parsed/unread at each parse entry; points fixture exercises all outcomes | Integrator |
 | N35 | growth at N and 4N | BENCH line of step 6; `profiling.py static` | Integrator |
-| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `parse`, `check`, `syntax` benches | Integrator |
+| N36 | micro-bench of every use case through public `new` with `ryo_measure::instruments::service::off()` | `parse`, `check`, `syntax` benches | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (step 7) | Integrator |
 | N38 | binary size by crate | I18 P39-binary-bytes for every linked image, reconciled to its symbol sizes | Integrator |
 | N39 | compile time by crate | I18 P40-compile-s for the actual ryoql Cargo unit, matched to its timing receipt | Integrator |

@@ -546,8 +546,8 @@ fn points() {
     let kit = PointLog::default();
     let mut locate = LocateService::new(kit.clone());
     let bytes = PlaceBytes::from(&b"x"[..]);
-    let reset = PointName::literal(b"tree.locate.next_file");
-    let fill = PointName::literal(b"tree.locate.line_starts");
+    let reset = ryo_measure::instruments::service::point_literal(b"tree.locate.next_file");
+    let fill = ryo_measure::instruments::service::point_literal(b"tree.locate.line_starts");
     for file in 0..2 {
         locate.next_file();
         assert!(matches!(locate.place_of(bytes, Offset::from(2)), Place::Missing));
@@ -566,7 +566,7 @@ const DIAGNOSTIC_BASE: ChildOrdinal = ChildOrdinal::from_le_bytes(0x8000_0000u32
 /// M1.5 and M2.113: static fixture values may be constructed in a const context.
 const fn fixture_points() -> (ryo_measure::PointName, ryo_tree::Line, ryo_tree::LineColumn) {
     (
-        ryo_measure::PointName::literal(b"tree.locate.line_starts"),
+        ryo_measure::instruments::service::point_literal(b"tree.locate.line_starts"),
         ryo_tree::Line::from_le_bytes(1u32.to_le_bytes()),
         ryo_tree::LineColumn::from_le_bytes(2u32.to_le_bytes()),
     )

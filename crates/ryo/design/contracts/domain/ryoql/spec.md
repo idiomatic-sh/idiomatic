@@ -574,19 +574,19 @@ RyoQL declares no Cargo features.
 | `ryoql.check.summary` (`CheckSummary`) | `CheckService::summary` after successful judge | no |
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-OutcomeName::literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+ryo_measure::instruments::service::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 
 ```rust
 /// Count a successful check at the entry that accepted it.
-const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted");
+const ACCEPTED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"accepted");
 /// Count a refused check at the entry that returned the error.
-const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+const REFUSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused");
 /// Count the parse result a caller can hand on to lowering.
-const PARSED: OutcomeName = OutcomeName::literal(b"parsed");
+const PARSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"parsed");
 /// Count the parse result that carries a refusal to the loader.
-const UNREAD: OutcomeName = OutcomeName::literal(b"unread");
+const UNREAD: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"unread");
 ```
 
 The points are one private enum, `RyoqlPoint` (`parse/types.rs`), with `From<RyoqlPoint> for PointName`; no `PointName(`

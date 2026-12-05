@@ -338,7 +338,7 @@ Record missing expected improvements as OWED on the cache performance bead.
    OWNS: P5 `warm_cpu warm_wall edit_cpu edit_wall` (window-warm.py; Asymptote `warm-cpu-s`, `edited-cpu-s`); P31 the
       `store`
       cell (gate-window.py; Asymptote `store-bytes`, `store-files` seeded); each unchanged from build 139
-   BENCH: benches/performance.rs uses bench-local public key and record builders and InstrumentsOff::new().
+   BENCH: benches/performance.rs uses bench-local public key and record builders and ryo_measure::instruments::service::off().
       Exercise file, memory and discard through cache/read, cache/keep, cache/keep_unchanged and cache/keep_and_read.
       Keep one retained scope fixed and vary equal-size file records at N and 4N (ns per record). For discard
       vary actual calls N and 4N (ns per operation). Compare identical combined keep/read work and workers on both

@@ -245,8 +245,8 @@ fn reports<P, L, K, T>(
     assert!(events.contains(&Event::Leave(Load.into(), 3u64.into(), 2u64.into())));
     for (point, accepted, refused) in [(LoadAssemble, 2, 1), (BindRule, 1, 2)] {
         for (answer, count) in [
-            (OutcomeName::literal(b"accepted"), accepted),
-            (OutcomeName::literal(b"refused"), refused),
+            (ryo_measure::instruments::service::outcome_literal(b"accepted"), accepted),
+            (ryo_measure::instruments::service::outcome_literal(b"refused"), refused),
         ] {
             assert_eq!(
                 events
@@ -506,8 +506,8 @@ fn record_attempt(
     binding: BindingNumber,
     bound: &BoundPrograms,
 ) {
-    const ACCEPTED: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"accepted");
-    const REFUSED: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"refused");
+    const ACCEPTED: ryo_measure::OutcomeName = ryo_measure::instruments::service::outcome_literal(b"accepted");
+    const REFUSED: ryo_measure::OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused");
     let outcome = match bound.reads(binding) {
         Ok(_) => ACCEPTED,
         Err(_) => REFUSED,
