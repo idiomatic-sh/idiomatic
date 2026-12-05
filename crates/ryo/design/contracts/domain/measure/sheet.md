@@ -133,7 +133,7 @@ pub enum OperatorsPoint {
     Run,
 }
 impl From<OperatorsPoint> for PointName {
-    /// Selects a point constant declared with PointName::literal in constants.rs.
+    /// Selects a point constant declared with service::point_literal in constants.rs.
     fn from(p: OperatorsPoint) -> Self { /* .. */ }
 }
 /// A measuring service: the adapter injected like any port.
@@ -230,7 +230,7 @@ None. It must cost nothing in the product: `InstrumentsOff` compiles away, run c
 ns-per-element-4n and growth-percent (Asymptote performance/measure). Under Callgrind
 `off_probe`'s instructions equal `bare_probe`'s (brief.md I11).
 
-Construct Off through its public new.
+Construct Off with service::off().
 
 ## 9. Checks
 

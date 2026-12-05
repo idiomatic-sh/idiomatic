@@ -10,12 +10,10 @@ pub struct InstrumentsService;
 
 pub use InstrumentsService as InstrumentsOff;
 
-impl InstrumentsService {
-    /// Constructs an adapter that discards every observation.
-    #[must_use]
-    pub const fn new() -> Self {
-        Self
-    }
+/// Constructs an adapter that discards every observation.
+#[must_use]
+pub const fn off() -> InstrumentsOff {
+    InstrumentsOff
 }
 
 impl Instruments for InstrumentsService {
@@ -33,28 +31,24 @@ impl Instruments for InstrumentsService {
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {}
 }
 
-impl PointName {
-    /// Constructs a name from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the bytes are invalid UTF-8.
-    #[must_use]
-    pub const fn literal<const N: usize>(bytes: &'static [u8; N]) -> Self {
-        Self(name_literal(bytes))
-    }
+/// Constructs a name from a static UTF-8 byte literal.
+///
+/// # Panics
+///
+/// Panics if the bytes are invalid UTF-8.
+#[must_use]
+pub const fn point_literal<const N: usize>(bytes: &'static [u8; N]) -> PointName {
+    PointName(name_literal(bytes))
 }
 
-impl OutcomeName {
-    /// Constructs a name from a static UTF-8 byte literal.
-    ///
-    /// # Panics
-    ///
-    /// Panics if the bytes are invalid UTF-8.
-    #[must_use]
-    pub const fn literal<const N: usize>(bytes: &'static [u8; N]) -> Self {
-        Self(name_literal(bytes))
-    }
+/// Constructs a name from a static UTF-8 byte literal.
+///
+/// # Panics
+///
+/// Panics if the bytes are invalid UTF-8.
+#[must_use]
+pub const fn outcome_literal<const N: usize>(bytes: &'static [u8; N]) -> OutcomeName {
+    OutcomeName(name_literal(bytes))
 }
 
 /// Decodes a static measurement name in const contexts.

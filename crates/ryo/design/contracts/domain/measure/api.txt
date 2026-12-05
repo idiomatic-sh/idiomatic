@@ -20,7 +20,7 @@ pub fn ryo_measure::instruments::interface::Instruments::outcome(&self, ryo_meas
 pub struct ryo_measure::instruments::types::PointName  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
 impl core::convert::From<&'static str> for ryo_measure::instruments::types::PointName
 impl core::convert::From<ryo_measure::instruments::types::PointName> for &'static str
-pub const fn ryo_measure::instruments::types::PointName::literal<const N: usize>(&'static [u8; N]) -> Self
+pub const fn ryo_measure::instruments::service::point_literal<const N: usize>(&'static [u8; N]) -> ryo_measure::instruments::types::PointName
 pub struct ryo_measure::instruments::types::RowsIn  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl core::convert::From<u64> for ryo_measure::instruments::types::RowsIn
 impl core::convert::From<ryo_measure::instruments::types::RowsIn> for u64
@@ -30,7 +30,7 @@ impl core::convert::From<ryo_measure::instruments::types::RowsOut> for u64
 pub struct ryo_measure::instruments::types::OutcomeName  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl core::convert::From<&'static str> for ryo_measure::instruments::types::OutcomeName
 impl core::convert::From<ryo_measure::instruments::types::OutcomeName> for &'static str
-pub const fn ryo_measure::instruments::types::OutcomeName::literal<const N: usize>(&'static [u8; N]) -> Self
+pub const fn ryo_measure::instruments::service::outcome_literal<const N: usize>(&'static [u8; N]) -> ryo_measure::instruments::types::OutcomeName
 pub struct ryo_measure::instruments::types::Unmeasured;  [derives: Clone, Copy, Debug, PartialEq, Eq]
 
 pub use ryo_measure::instruments::interface::Instruments
@@ -45,7 +45,7 @@ pub use ryo_measure::instruments::types::Unmeasured
 
 # FACTORIES (not a contract)
 pub struct ryo_measure::instruments::service::InstrumentsService  [derives: Clone, Copy, Debug, Default]
-pub const fn ryo_measure::instruments::service::InstrumentsService::new() -> Self
+pub const fn ryo_measure::instruments::service::off() -> ryo_measure::instruments::service::InstrumentsOff
 impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsService
 pub type ryo_measure::instruments::service::InstrumentsService::Start = ryo_measure::instruments::types::Unmeasured
 pub use ryo_measure::instruments::service::InstrumentsService as InstrumentsOff

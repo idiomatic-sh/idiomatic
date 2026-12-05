@@ -6,16 +6,12 @@ use std::fmt::Debug;
 use std::hash::Hash;
 use std::process::Command;
 
-/// Construct the Off through both public aliases and its implementation name.
-const OFFS: [measure::InstrumentsOff; 3] = [
-    measure::InstrumentsOff::new(),
-    service::InstrumentsOff::new(),
-    service::InstrumentsService::new(),
-];
-/// Construct the point through the flat path.
-const POINT: types::PointName = measure::PointName::literal(b"example.point");
-/// Construct the outcome through the qualified path.
-const OUTCOME: measure::OutcomeName = types::OutcomeName::literal(b"refused");
+/// The factory can be used in a const context.
+const OFF: measure::InstrumentsOff = service::off();
+/// Construct the point using the service.
+const POINT: types::PointName = service::point_literal(b"example.point");
+/// Construct the outcome using the service.
+const OUTCOME: measure::OutcomeName = service::outcome_literal(b"refused");
 
 /// Example adapter with caller-owned start state.
 #[derive(Clone)]
@@ -88,13 +84,11 @@ where
 
 #[test]
 fn listing_matches() {
-    for off in OFFS {
-        span::<_, measure::Unmeasured>(&off);
-        service_value(off);
-    }
+    span::<_, measure::Unmeasured>(&OFF);
+    service_value(OFF);
     span::<_, measure::PointName>(&Local);
-    let point: types::PointName = types::PointName::literal(b"example.point");
-    let outcome: types::OutcomeName = measure::OutcomeName::literal(b"refused");
+    let point: types::PointName = service::point_literal(b"example.point");
+    let outcome: types::OutcomeName = service::outcome_literal(b"refused");
     assert_eq!(POINT, point, "point constructors agree");
     assert_eq!(OUTCOME, outcome, "outcome constructors agree");
     assert_eq!(
