@@ -706,15 +706,6 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
-literal-files = ["crates/domain/idiomatic-sh-ryo-measure/src/instruments/{point_name,outcome_name}/value.rs"]
-public-forwards = [
-  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs", target = "InstrumentsService", binding = "InstrumentsOff" },
-  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::point_name::value::PointName", binding = "PointName" },
-  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::outcome_name::value::OutcomeName", binding = "OutcomeName" },
-  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::rows_in::value::RowsIn", binding = "RowsIn" },
-  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::rows_out::value::RowsOut", binding = "RowsOut" },
-]
-unit-markers = [{ file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", name = "Unmeasured" }]
 internal-crates = []
 test-contracts = [
   { path = "ryo::linter::CaseSource" },
@@ -1595,15 +1586,14 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
+template = "idiomatic.ryo/paired-benchmark-report"
+file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
+description = "The benchmark's table writer and the executable test for incomplete timing data."
+
+[[templates]]
 template = "idiomatic.ryo/rustdoc-listing-probe"
 file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing/check_paths.py"
 description = "Walk the built rustdoc index from measure's public API test."
-
-[[templates]]
-alias = "measure-listing-test"
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing.rs"
-description = "Measure's integration test compares the reachable Rust API with its listing."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"

@@ -1,3 +1,5 @@
-# crate 0.14.3
+# 0.14.3
 
-Place local case support for a domain concept with tested service and interface. The public measurement contract documents its runnable example.
+A concept with a service and a colocated service test uses the typed case runner.
+A crate with a published API listing test documents Usage with a runnable example.
+A listing probe under `tests/listing/` requires its owning Rust test.

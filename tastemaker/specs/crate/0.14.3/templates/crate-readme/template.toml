@@ -1,5 +1,5 @@
 description = "A crate's README, the whole document: its package name, what the crate is for in one line, for an SDK crate under Usage one line on how a program uses it and one runnable Rust example, and each of its domains in one line."
-why = "Gives every crate the same README a reader can trust: its purpose and each domain in one line. Only an SDK crate is called by a program, so only its README shows Usage, with an example that is compiled and run as a doctest; every other crate is internal and a placeholder example there says nothing to its reader."
+why = "Gives every crate the same README a reader can trust: its purpose and each domain in one line. SDK crates and crates with an executable public API listing show Usage with a runnable doctest."
 match = "declarations"
 content = '''
 {%- set package = package if package != "absent" else product ~ ("-" ~ folder if folder != product else "") ~ ("-" ~ crate if crate != folder else "") -%}
@@ -7,7 +7,7 @@ content = '''
 # {{ package }}
 
 What {{ package }} is for, in one line.
-{%- if present.entries | default(false) or package == "idiomatic-sh-ryo-measure" %}
+{%- if present.entries | default(false) or present["public-api-test"] | default(false) %}
 
 ## Usage
 
@@ -156,39 +156,3 @@ given.files.'app/README.md' = '''
 
 Greets whoever asks, in one sentence.
 '''
-
-[[scenarios]]
-id = 'documented-measurement-contract'
-scenario = 'The public measurement contract includes its runnable Off example.'
-given.file = 'measure/README.md'
-given.params = { package = 'idiomatic-sh-ryo-measure', library = 'ryo_measure', product = 'ryo', folder = 'domain', crate = 'measure' }
-given.files.'measure/README.md' = '''
-# idiomatic-sh-ryo-measure
-
-Names the points where a caller measures work.
-
-## Usage
-
-Pass the default adapter to run without measurement.
-
-```rust
-use ryo_measure::InstrumentsOff;
-let _off = InstrumentsOff::new();
-```
-'''
-
-[[scenarios]]
-id = 'missing-measurement-example'
-scenario = 'A usage section needs its runnable example.'
-given.file = 'measure/README.md'
-given.params = { package = 'idiomatic-sh-ryo-measure', library = 'ryo_measure', product = 'ryo', folder = 'domain', crate = 'measure' }
-given.files.'measure/README.md' = '''
-# idiomatic-sh-ryo-measure
-
-Names the points where a caller measures work.
-
-## Usage
-
-Pass the default adapter to run without measurement.
-'''
-then.findings = [{rule = 'crate-readme#template', path = 'measure/README.md'}]

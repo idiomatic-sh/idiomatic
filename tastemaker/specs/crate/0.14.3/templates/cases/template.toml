@@ -1,14 +1,13 @@
 description = "A crate's test support: the `Case` rows, the four case words, the expectation, and the `run` every unit test calls."
 why = "Gives every test of the one shape the same table to state its rows in and the same runner to check them with, so a test file says its cases as data and a case word runs exactly its own rows. The scaffold compares complete errors by equality and refuses empty selected words. An equivalent comparator-carrying error expectation may keep opaque errors behind explicit contextual selectors without imposing PartialEq on them; its storage representation is not the contract. Both forms are exercised by the scaffold/runtime proof. It is written by the template, depends on nothing, and is compiled for the crate's tests ."
 content = '''
-{%- set visibility = "pub(crate)" if crate == "idiomatic-sh-ryo-measure" else "pub" -%}
 //! The crate's test support: the rows every `*_test.rs` states its cases in, and the one `run` that checks them.
 
 use std::fmt::Debug;
 
 /// The case word of a row: the four a part's cases are named with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-{{ visibility }} enum Word {
+pub enum Word {
     /// The operation completes and answers the expected value.
     Succeeds,
     /// The input is refused with the expected error variant.
@@ -21,7 +20,7 @@ use std::fmt::Debug;
 
 /// What a row expects: a value or a full error.
 #[derive(Debug)]
-{{ visibility }} enum Expect<V, E> {
+pub enum Expect<V, E> {
     /// The value the subject answers, compared by equality.
     Value(V),
     /// The error the subject fails with, compared in full by equality.
@@ -32,11 +31,11 @@ use std::fmt::Debug;
 
 /// What a case shows, in the product's nouns.
 #[derive(Clone, Copy, Debug)]
-{{ visibility }} struct CaseName(pub &'static str);
+pub struct CaseName(pub &'static str);
 
 /// One row of a part's cases.
 #[derive(Debug)]
-{{ visibility }} struct Case<I, V, E> {
+pub struct Case<I, V, E> {
     /// What the case shows.
     pub name: CaseName,
     /// The row's one case word.
@@ -58,7 +57,7 @@ use std::fmt::Debug;
 /// # Panics
 ///
 /// When a row's expectation is not met, or its kind does not match its word.
-{{ visibility }} fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
+pub fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
     cases: &[Case<I, V, E>],
     word: Word,
     subject: impl Fn(I) -> Result<V, E>,
@@ -517,38 +516,3 @@ pub fn run<I, V: PartialEq + Debug, E: PartialEq + Debug>(
 then.findings = [
   { rule = 'cases#template', path = 'app/src/cases.rs' },
 ]
-
-[[scenarios]]
-id = 'local-test-visibility'
-scenario = 'Private helpers satisfy the measure contract.'
-given.params = { crate = 'idiomatic-sh-ryo-measure' }
-given.files.'app/src/cases.rs' = '''
-use std::fmt::Debug;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Word { Succeeds }
-#[derive(Debug)]
-pub(crate) enum Expect<V> { Value(V) }
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CaseName(pub &'static str);
-#[derive(Debug)]
-pub(crate) struct Case<I> { pub input: I }
-pub(crate) fn run() {}
-'''
-
-[[scenarios]]
-id = 'exported-test-helper'
-scenario = 'An externally public helper breaks the private case contract.'
-given.params = { crate = 'idiomatic-sh-ryo-measure' }
-given.files.'app/src/cases.rs' = '''
-use std::fmt::Debug;
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Word { Succeeds }
-#[derive(Debug)]
-pub(crate) enum Expect<V> { Value(V) }
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct CaseName(pub &'static str);
-#[derive(Debug)]
-pub(crate) struct Case<I> { pub input: I }
-pub fn run() {}
-'''
-then.findings = [{ rule = 'cases#template', path = 'app/src/cases.rs' }]
