@@ -1686,6 +1686,37 @@ count = { min = 0 }
 description = "One of the lock files asymptote writes: the findings accepted for one operation."
 
 [[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/contracts/{*artifact}"
+count = 1496
+description = "The reviewed contract snapshot, including its source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/.ignore"
+description = "Keeps archived workspace manifests out of Tastemaker workspace discovery."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/source-revisions.bundle"
+description = "The Git objects that the contract checks read by revision."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "scripts/replay-provider-placements.py"
+description = "Replays the pinned provider placements across all nine languages."
+
+[[templates]]
+template = "idiomatic.arch/tastemaker-lock"
+file = "scripts/fixtures/main-provider-replay/tastemaker.lock"
+description = "The resolved definitions for the main provider replay."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "scripts/fixtures/main-provider-replay/tastemaker.toml.in"
+description = "The source manifest for the pinned provider replay."
+
+[[templates]]
 template = "idiomatic.arch/doc-page"
 file = "docs/{*page}"
 count = { min = 0 }
