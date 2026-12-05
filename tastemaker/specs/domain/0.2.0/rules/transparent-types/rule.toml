@@ -1,0 +1,120 @@
+description = "types.rs declares data. Handwritten methods can only construct, borrow or project its representation."
+why = "A reader of types.rs can inspect the representation without walking through storage policy or an algorithm. A conversion trait name alone makes no such promise. Check the written method body as well. A schema or service owns behavior and can implement methods on the same type. Derives remain available. These checks describe Rust syntax, not the runtime meaning of names after resolution or macro expansion."
+
+query = '''
+let nodes = select id, file, span, kind from "syntax-tree" where text = "";
+let roots = select * from nodes where kind = "source-file";
+let top-edges = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
+let top = select r.id as id, r.file as file, r.span as span, r.kind as kind from top-edges as l join nodes as r on l.id = r.id;
+let misplaced = select file, span from top where kind not in ["use", "attr", "struct", "enum", "union", "type-alias", "impl"];
+let bad-items = extend(from=misplaced, values={"problem": "is outside the data declarations and representation impls allowed here"});
+
+let impls = select * from top where kind = "impl";
+let impl-children = select l.id as impl, l.file as file, l.span as span, r.child as child from impls as l join "syntax-child" as r on l.id = r.parent;
+let fors = select id from "syntax-tree" where kind = "for-kw";
+let traits = select l.impl as impl, l.file as file, l.span as span from impl-children as l join fors as r on l.child = r.id;
+let convert = select occurrence from "inherits" where glob_any(target, "{From,Into,AsRef,AsMut,core::convert::From,core::convert::Into,core::convert::AsRef,core::convert::AsMut,std::convert::From,std::convert::Into,std::convert::AsRef,std::convert::AsMut}");
+let representation = select l.impl as impl from impl-children as l join convert as r on l.child = r.occurrence;
+let other-traits = antijoin(left=traits, right=representation, left-on=["impl"], right-on=["impl"]);
+let bad-traits = extend(from=other-traits, values={"problem": "implements a trait other than a representation conversion or borrow"});
+
+let lists = select id from nodes where kind = "assoc-item-list";
+let item-lists = select l.impl as impl, r.id as id from impl-children as l join lists as r on l.child = r.id;
+let member-edges = select l.impl as impl, r.child as child from item-lists as l join "syntax-child" as r on l.id = r.parent;
+let members = select l.impl as impl, r.id as id, r.kind as kind, r.file as file, r.span as span from member-edges as l join nodes as r on l.child = r.id;
+let others = select file, span from members where kind not in ["fn", "attr"];
+let bad-members = extend(from=others, values={"problem": "adds an associated item other than a transparent method"});
+let methods = select id, file, span from members where kind = "fn";
+let blocks = select id from nodes where kind = "block-expr";
+let method-edges = select l.id as method, r.child as child from methods as l join "syntax-child" as r on l.id = r.parent;
+let bodies = select l.method as method, r.id as id from method-edges as l join blocks as r on l.child = r.id;
+let descendants = axis(from=bodies, relation="syntax-child", direction=descendant, domain=nodes);
+let syntax = select l.method as method, r.kind as kind, r.id as id from descendants as l join nodes as r on l.related = r.id;
+let operations = select method from syntax where kind not in ["stmt-list", "call-expr", "arg-list", "path-expr", "path", "path-segment", "name-ref", "field-expr", "ref-expr", "record-expr", "record-expr-field-list", "record-expr-field"];
+let calls = select method, id from syntax where kind = "call-expr";
+let callees = select l.method as method, l.id as call, r.child as child from calls as l join "syntax-child" as r on l.id = r.parent;
+let constructors = select occurrence from "static-call" where target = "Self" or glob_any(target, "{u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize}::from_le_bytes") or glob_any(target, "{u8,u16,u32,u64,u128,usize,i8,i16,i32,i64,i128,isize}::from_be_bytes");
+let allowed-calls = select l.call as id, l.child as callee from callees as l join constructors as r on l.child = r.occurrence;
+let foreign-calls = antijoin(left=calls, right=allowed-calls, left-on=["id"], right-on=["id"]);
+
+let paths = select method, id from syntax where kind = "path-expr";
+let inputs = antijoin(left=paths, right=allowed-calls, left-on=["id"], right-on=["callee"]);
+let words = select id, text from "syntax-tree" where kind in ["ident", "self-kw", "self-type-kw", "colon2"];
+let read-words = axis(from=inputs, relation="syntax-child", direction=descendant, domain=words);
+let reads = select l.method as method, l.id as id, r.text as name from read-words as l join words as r on l.related = r.id;
+let params = select owner, name from "parameter";
+let noninputs = antijoin(left=reads, right=params, left-on=["method", "name"], right-on=["owner", "name"]);
+let called = project(from=foreign-calls, columns=["method"]);
+let branching-or-call = union(left=operations, right=called);
+let outside = project(from=noninputs, columns=["method"]);
+let methods-with-work = union(left=branching-or-call, right=outside);
+let bodies-with-work = select l.file as file, l.span as span from methods as l join methods-with-work as r on l.id = r.method;
+let bad-bodies = extend(from=bodies-with-work, values={"problem": "does more than construct or project its representation from its inputs"});
+
+let trait-findings = project(from=bad-traits, columns=["file", "span", "problem"]);
+let shape = union(left=bad-items, right=trait-findings);
+let declarations = union(left=shape, right=bad-members);
+let findings = union(left=declarations, right=bad-bodies);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this item in types.rs {problem}"
+help = "Keep the named data, derives, field access and transparent conversions in types.rs. Express policy as a module function in the owning service or schema."
+
+[given]
+include = ["src/*/types.rs"]
+
+[[scenarios]]
+id = "transparent-representations"
+scenario = "Handwritten wrapping, unwrapping, field access, basic record construction and primitive byte decoding are all representation operations."
+given.files.'src/table/types.rs' = '''
+#[derive(Copy, Clone, PartialEq, Eq, Hash)]
+pub struct Count(u32);
+impl From<u32> for Count { fn from(value: u32) -> Self { Self(value) } }
+impl From<Count> for u32 { fn from(value: Count) -> Self { value.0 } }
+impl core::convert::AsRef<u32> for Count { fn as_ref(&self) -> &u32 { &self.0 } }
+impl From<[u8; 4]> for Count { fn from(bytes: [u8; 4]) -> Self { Self(u32::from_le_bytes(bytes)) } }
+pub struct Pair { left: Count, right: Count }
+impl From<(Count, Count)> for Pair { fn from(p: (Count, Count)) -> Self { Self { left: p.0, right: p.1 } } }
+'''
+
+[[scenarios]]
+id = "buffer-retention-and-storage-choice"
+scenario = "Buffer retention and inline-or-heap choice belong in the owning service."
+given.files.'src/lookup/types.rs' = '''
+struct IndexSpare(Vec<u32>);
+impl IndexSpare {
+    fn keep(&mut self, mut buffer: Vec<u32>) { if buffer.capacity() < 64 { buffer.clear(); self.0 = buffer; } }
+}
+enum InlineKey { Inline(u32), Heap(Vec<u32>) }
+impl InlineKey {
+    fn of(cells: &[u32]) -> Self { if cells.len() == 1 { Self::Inline(cells[0]) } else { Self::Heap(cells.to_vec()) } }
+}
+'''
+then.findings = [{ path = "src/lookup/types.rs", line = 3 }, { path = "src/lookup/types.rs", line = 7 }]
+
+[[scenarios]]
+id = "conversion-name-cannot-hide-behavior"
+scenario = "A From implementation is subject to the same body check. A conversion cannot delegate to an arbitrary function, even one named like a primitive conversion."
+given.files.'src/lookup/types.rs' = '''
+struct Count(u32);
+impl From<u32> for Count {
+    fn from(value: u32) -> Self { Self(policy::from_le_bytes(value)) }
+}
+impl From<Count> for u32 {
+    fn from(value: Count) -> u32 { if value.0 > 12 { value.0 } else { 0 } }
+}
+'''
+then.findings = [{ path = "src/lookup/types.rs", line = 3 }, { path = "src/lookup/types.rs", line = 6 }]
+
+[[scenarios]]
+id = "manual-policy-trait-and-free-helper"
+scenario = "A custom implementation and a free function belong in a behavior role even when their bodies are simple."
+given.files.'src/lookup/types.rs' = '''
+struct Count(u32);
+impl Retain for Count { fn capacity(&self) -> u32 { self.0 } }
+fn capacity(value: Count) -> u32 { value.0 }
+'''
+then.findings = [{ path = "src/lookup/types.rs", line = 2 }, { path = "src/lookup/types.rs", line = 3 }]

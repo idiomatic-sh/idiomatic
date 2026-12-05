@@ -13,6 +13,8 @@ rules = [
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations." },
   { rule = "collection-entry", include = ["src/*/*/item.rs", "src/*/*/item_test.rs"], params = { collections = { param = "collections" } }, description = "Only a declared collection has nested item roles." },
   { rule = "role-definition", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs"], description = "A declaration role defines data, a contract or a constant of its stated kind." },
+  { rule = "domain-operations", include = ["src/*/interface.rs", "src/*/service.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/*/item.rs"], description = "Implement domain operations as module functions or contract trait methods. Domain types have no inherent methods." },
+  { rule = "transparent-types", include = ["src/*/types.rs"], description = "Named data permits direct representation access and conversions. Algorithms and storage policy belong in a service or schema." },
   { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof. Test companions resolve to a role in the same directory." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
   { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
@@ -143,7 +145,7 @@ scenario = "Adding a handwritten schema operation introduces an obligation to ex
 given.files.'engine/src/table/schema.rs' = '''
 //! Ordered table columns.
 pub struct Schema(pub Vec<String>);
-impl Schema { pub fn width(&self) -> usize { self.0.len() } }
+pub fn width(schema: &Schema) -> usize { schema.0.len() }
 '''
 then.only = ["idiomatic.arch/domain/behavior-proof"]
 then.findings = [{ rule = "idiomatic.arch/domain/behavior-proof", path = "engine/src/table/schema.rs" }]
@@ -162,3 +164,60 @@ backend = { package = "edge", version = "0.1" }
 '''
 then.only = ["idiomatic.arch/internal-package-allowlist"]
 then.findings = [{ rule = "idiomatic.arch/internal-package-allowlist", path = "engine/Cargo.toml", line = 1 }]
+
+[[scenarios]]
+id = "domain-operations-and-transparent-conversions"
+scenario = "The crate accepts a transparent conversion in the data role, a storage decision in a free service function and their sibling tests."
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+pub mod types;
+pub mod service;
+#[cfg(test)] mod types_test;
+#[cfg(test)] mod service_test;
+'''
+given.files.'engine/src/table/types.rs' = '''
+//! Number of rows.
+pub struct Count(pub usize);
+impl From<usize> for Count { fn from(value: usize) -> Self { Self(value) } }
+'''
+given.files.'engine/src/table/types_test.rs' = '''
+//! Count representation.
+#[test] fn wraps() { assert_eq!(super::types::Count::from(3).0, 3); }
+'''
+given.files.'engine/src/table/service.rs' = '''
+//! Keep a small buffer for reuse.
+pub fn keep(buffer: Vec<u32>, limit: usize) -> Option<Vec<u32>> {
+    (buffer.capacity() <= limit).then_some(buffer)
+}
+'''
+given.files.'engine/src/table/service_test.rs' = '''
+//! Buffer reuse.
+#[test] fn small_buffer_is_kept() { assert!(super::service::keep(Vec::new(), 8).is_some()); }
+'''
+
+[[scenarios]]
+id = "storage-policy-cannot-hide-in-a-conversion-or-an-inherent-impl"
+scenario = "Converting a count cannot run a policy helper. Putting an inherent method in service.rs does not turn it into a module function."
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+pub mod types;
+pub mod service;
+'''
+given.files.'engine/src/table/types.rs' = '''
+//! Number of rows.
+pub struct Count(pub usize);
+impl From<usize> for Count {
+    fn from(n: usize) -> Self { Self(super::service::choose(n)) }
+}
+'''
+given.files.'engine/src/table/service.rs' = '''
+//! Choose an index representation.
+use super::types::Count;
+pub fn choose(n: usize) -> usize { n.min(64) }
+impl Count { pub fn choose(&self) -> usize { choose(self.0) } }
+'''
+then.only = ["idiomatic.arch/domain/transparent-types", "idiomatic.arch/domain/domain-operations"]
+then.findings = [
+  { rule = "idiomatic.arch/domain/transparent-types", path = "engine/src/table/types.rs", line = 4 },
+  { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 4 },
+]
