@@ -1,6 +1,6 @@
 //! Off and recording adapter cases across workers and batches.
 
-use crate::cases::{Case, Word, run};
+use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::{Instruments, InstrumentsOff, OutcomeName, PointName, RowsIn, RowsOut, Unmeasured};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
@@ -147,29 +147,41 @@ fn zero_sized() {
     assert_eq!(size_of::<Unmeasured>(), 0, "start storage");
 }
 
+/// The input to a case.
+type Input = fn();
+/// The answer compared by the runner.
+type Value = ();
+/// A successful operation has no failure.
+type Failure = ();
+
+/// Exercises the case through the public measurement contract.
+fn subject(input: Input) -> Result<Value, Failure> {
+    std::panic::catch_unwind(input).map_err(|_panic| ())
+}
+
 /// Named cases required by the measurement contract.
-const CASES: &[Case<fn(), ()>] = &[
+const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
-        name: "zero_sized",
+        name: CaseName("zero_sized"),
         word: Word::Succeeds,
-        input: zero_sized,
-        expect: (),
+        input: || zero_sized,
+        expect: Expect::Value(()),
     },
     Case {
-        name: "off_nested_workers",
+        name: CaseName("off_nested_workers"),
         word: Word::Succeeds,
-        input: off_nested_workers,
-        expect: (),
+        input: || off_nested_workers,
+        expect: Expect::Value(()),
     },
     Case {
-        name: "local_nested_batch",
+        name: CaseName("local_nested_batch"),
         word: Word::Succeeds,
-        input: local_nested_batch,
-        expect: (),
+        input: || local_nested_batch,
+        expect: Expect::Value(()),
     },
 ];
 
 #[test]
 fn succeeds() {
-    run(CASES, Word::Succeeds, |case| case());
+    run(CASES, Word::Succeeds, subject);
 }

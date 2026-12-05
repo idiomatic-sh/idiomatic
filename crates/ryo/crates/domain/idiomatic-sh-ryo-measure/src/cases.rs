@@ -1,32 +1,61 @@
 //! Private case tables for the measurement contract.
 
-/// The case word selected by a test runner.
-#[derive(Clone, Copy, PartialEq, Eq)]
+use std::fmt::Debug;
+
+/// Selects the operation's successful cases.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Word {
-    /// The subject produces the expected value.
+    /// The subject produces the expected answer.
     Succeeds,
 }
 
+/// Identifies a row in failure reports.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CaseName(pub &'static str);
+
+/// The value or failure expected from the subject.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Expect<Value, Failure> {
+    /// The subject completed.
+    Value(Value),
+    /// The subject returned the indicated failure.
+    Error(Failure),
+}
+
+impl<Value, Failure> From<Result<Value, Failure>> for Expect<Value, Failure> {
+    fn from(result: Result<Value, Failure>) -> Self {
+        match result {
+            Ok(value) => Self::Value(value),
+            Err(failure) => Self::Error(failure),
+        }
+    }
+}
+
 /// One named input and its expected answer.
-pub(crate) struct Case<Input, Answer> {
+#[derive(Debug)]
+pub(crate) struct Case<Input, Value, Failure> {
     /// Identifies the failed row.
-    pub name: &'static str,
+    pub name: CaseName,
     /// Selects the runner.
     pub word: Word,
-    /// Input passed to the subject.
-    pub input: Input,
+    /// Builds the subject's input.
+    pub input: fn() -> Input,
     /// Answer asserted by the runner.
-    pub expect: Answer,
+    pub expect: Expect<Value, Failure>,
 }
 
 /// Runs the selected rows and compares their answers.
-pub(crate) fn run<Input, Answer>(
-    cases: &[Case<Input, Answer>],
+///
+/// # Panics
+///
+/// Panics when the word selects no rows or a subject produces an unexpected answer.
+pub(crate) fn run<Input, Value, Failure>(
+    cases: &[Case<Input, Value, Failure>],
     word: Word,
-    subject: impl Fn(Input) -> Answer,
+    subject: fn(Input) -> Result<Value, Failure>,
 ) where
-    Input: Copy,
-    Answer: PartialEq + std::fmt::Debug,
+    Value: PartialEq + Debug,
+    Failure: PartialEq + Debug,
 {
     let mut selected = cases.iter().filter(|case| case.word == word).peekable();
     assert!(
@@ -34,6 +63,11 @@ pub(crate) fn run<Input, Answer>(
         "no cases matched the requested word"
     );
     for case in selected {
-        assert_eq!(subject(case.input), case.expect, "{}", case.name);
+        assert_eq!(
+            Expect::from(subject((case.input)())),
+            case.expect,
+            "{}",
+            case.name.0
+        );
     }
 }

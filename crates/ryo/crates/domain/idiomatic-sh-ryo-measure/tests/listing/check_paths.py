@@ -1,0 +1,61 @@
+"""Compare every public spelling in the built crate with the measure contract."""
+import json
+import pathlib
+import subprocess
+import tempfile
+
+with tempfile.TemporaryDirectory(prefix="ryo-measure-listing-") as target:
+    subprocess.run(["cargo", "+nightly", "rustdoc", "--offline", "--lib", "--target-dir", target,
+                    "--", "-Z", "unstable-options", "--output-format", "json"], check=True)
+    doc = json.loads((pathlib.Path(target) / "doc" / "ryo_measure.json").read_text())
+index = doc["index"]
+actual = set()
+
+def walk(item_id, path):
+    item = index[str(item_id)]
+    kind, body = next(iter(item["inner"].items()))
+    actual.add(path)
+    if kind == "module":
+        for child_id in body["items"]:
+            child = index[str(child_id)]
+            if child["visibility"] != "public":
+                continue
+            if "use" in child["inner"]:
+                export = child["inner"]["use"]
+                walk(export["id"], path + "::" + export["name"])
+            else:
+                walk(child_id, path + "::" + child["name"])
+    if kind in ("struct", "enum", "union"):
+        for impl_id in body["impls"]:
+            impl = index[str(impl_id)]["inner"]["impl"]
+            if impl["trait"] is None:
+                for member_id in impl["items"]:
+                    member = index[str(member_id)]
+                    if member["visibility"] == "public":
+                        walk(member_id, path + "::" + member["name"])
+    for member_id in (body["items"] if kind == "trait" else body["variants"] if kind == "enum" else []):
+        member = index[str(member_id)]
+        walk(member_id, path + "::" + member["name"])
+
+walk(doc["root"], "ryo_measure")
+prefix = "ryo_measure::instruments::"
+expected = {"ryo_measure", "ryo_measure::instruments"}
+expected.update(prefix + module for module in ("interface", "service", "types"))
+for module, symbol, methods in [
+    ("interface", "Instruments", ("Start", "enter", "leave", "outcome")),
+    ("service", "InstrumentsService", ("new",)),
+    ("service", "InstrumentsOff", ("new",)),
+    ("types", "PointName", ("literal",)),
+    ("types", "OutcomeName", ("literal",)),
+    ("types", "RowsIn", ()),
+    ("types", "RowsOut", ()),
+    ("types", "Unmeasured", ()),
+]:
+    paths = [prefix + module + "::" + symbol]
+    if symbol != "InstrumentsService":
+        paths.append("ryo_measure::" + symbol)
+    for path in paths:
+        expected.add(path)
+        expected.update(path + "::" + method for method in methods)
+if actual != expected:
+    raise SystemExit(f"missing paths: {sorted(expected - actual)}; extra paths: {sorted(actual - expected)}")

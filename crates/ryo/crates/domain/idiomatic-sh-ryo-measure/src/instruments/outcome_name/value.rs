@@ -1,5 +1,7 @@
 //! The static name a service assigns to an outcome.
 
+use crate::instruments::constants::EMPTY_NAME;
+
 /// The static name a service assigns to an outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct OutcomeName(&'static str);
@@ -26,7 +28,7 @@ impl OutcomeName {
     pub const fn literal<const N: usize>(bytes: &'static [u8; N]) -> Self {
         let (name, valid) = match str::from_utf8(bytes) {
             Ok(name) => (name, true),
-            Err(_) => ("", false),
+            Err(_) => (EMPTY_NAME, false),
         };
         assert!(valid, "measurement names must be UTF-8");
         Self(name)

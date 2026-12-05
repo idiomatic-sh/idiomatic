@@ -2,7 +2,8 @@
 
 use ryo_measure::{Instruments as _, InstrumentsOff, OutcomeName, PointName};
 use std::hint::black_box;
-use std::time::Instant;
+use std::io::{self, Write as _};
+use std::process::{Command, Stdio};
 
 /// The fixed work count used by both instruction probes.
 const SIZE: u32 = 4096;
@@ -64,53 +65,104 @@ fn off_outcome(count: u32) {
     batch(black_box(outcome_step), count);
 }
 
-/// Median nanoseconds per element from three independent observations.
-fn per_element(step: Step, count: u32) -> f64 {
-    let mut samples = [0.0_f64; 3].map(|_| {
-        let start = Instant::now();
-        batch(black_box(step), count);
-        start.elapsed().as_secs_f64() * 1e9_f64 / f64::from(count)
-    });
-    samples.sort_by(f64::total_cmp);
-    let [_, median, _] = samples;
-    median
+/// Reads a duration as displayed by the pinned Divan runner.
+fn nanoseconds(cell: &str) -> io::Result<f64> {
+    let mut parts = cell.split_whitespace();
+    let value = parts.next().and_then(|number| number.parse::<f64>().ok());
+    let scale = match parts.next() {
+        Some("ps") => 0.001_f64,
+        Some("ns") => 1.0_f64,
+        Some("µs") => 1000.0_f64,
+        Some("ms") => 1_000_000.0_f64,
+        Some("s") => 1_000_000_000.0_f64,
+        _ => return Err(io::Error::other("unknown Divan time unit")),
+    };
+    value
+        .map(|number| number * scale)
+        .ok_or_else(|| io::Error::other("invalid Divan time"))
 }
 
-/// Prints the three measures for each operation.
-fn report() -> std::io::Result<()> {
-    use std::io::Write as _;
-    let stdout = std::io::stdout();
-    let mut output = stdout.lock();
-    let operations: [(&str, Step); 3] = [
-        ("bare_probe", bare_step),
-        ("off_probe", off_step),
-        ("off_outcome", outcome_step),
-    ];
-    for (name, step) in operations {
-        let small = per_element(step, SIZE);
-        let large = per_element(step, 4 * SIZE);
-        let growth = 100.0_f64 * (large / small - 1.0_f64);
-        writeln!(
-            output,
-            "{name} ns-per-element={small:.6} ns-per-element-4n={large:.6} growth-percent={growth:.6}"
-        )?;
+/// Reports the per-element cost at both sizes using the medians from the same Divan run.
+fn report(table: &str, output: &mut impl io::Write) -> io::Result<()> {
+    let mut operation = "";
+    let mut small_cost = None;
+    for line in table.lines() {
+        let row = line.trim_start_matches([' ', '│', '╰', '├', '─']);
+        let mut cells = row.split('│');
+        let entry = cells.next().unwrap_or_default().split_whitespace().next();
+        match entry {
+            Some(name @ ("bare_probe" | "off_probe" | "off_outcome")) => {
+                operation = name;
+                small_cost = None;
+            }
+            Some(size) if !operation.is_empty() => {
+                let Ok(count) = size.parse::<u32>() else {
+                    continue;
+                };
+                let Some(median) = cells.nth(1).filter(|value| !value.trim().is_empty()) else {
+                    continue;
+                };
+                let cost = nanoseconds(median)? / f64::from(count);
+                if count == SIZE {
+                    small_cost = Some(cost);
+                    continue;
+                }
+                if count == 4 * SIZE
+                    && let Some(small) = small_cost
+                {
+                    let growth = 100.0_f64 * (cost / small - 1.0_f64);
+                    writeln!(
+                        output,
+                        "{operation} ns-per-element={small:.6} ns-per-element-4n={cost:.6} growth-percent={growth:.6}"
+                    )?;
+                }
+            }
+            _ => {}
+        }
     }
     Ok(())
 }
 
+/// Captures the standard Divan report without putting a second clock around the measured work.
+fn measure(samples: u32) -> io::Result<()> {
+    let child = Command::new(std::env::current_exe()?)
+        .arg("--divan-samples")
+        .arg(samples.to_string())
+        .stderr(Stdio::inherit())
+        .output()?;
+    let mut output = io::stdout().lock();
+    output.write_all(&child.stdout)?;
+    if !child.status.success() {
+        return Err(io::Error::other(child.status.to_string()));
+    }
+    let table = str::from_utf8(&child.stdout).map_err(io::Error::other)?;
+    report(table, &mut output)
+}
+
 /// Runs only the fixed-work entry for Callgrind, otherwise runs the timing suite.
-fn main() -> std::io::Result<()> {
-    let mut args = std::env::args().skip(1);
-    if args.next().as_deref() == Some("--ir-probe") {
-        let step: Step = match args.next().as_deref() {
-            Some("bare_probe") => bare_step,
-            Some("off_probe") => off_step,
-            _ => return Err(std::io::Error::other("expected bare_probe or off_probe")),
-        };
-        probe_region(black_box(step));
-    } else {
-        divan::main();
-        report()?;
+fn main() -> io::Result<()> {
+    let args: Vec<_> = std::env::args()
+        .skip(1)
+        .filter(|arg| arg != "--bench")
+        .collect();
+    match args.as_slice() {
+        [flag, mode] if flag == "--ir-probe" => {
+            let step: Step = match mode.as_str() {
+                "bare_probe" => bare_step,
+                "off_probe" => off_step,
+                _ => return Err(io::Error::other("expected bare_probe or off_probe")),
+            };
+            probe_region(black_box(step));
+        }
+        [flag, count] if flag == "--divan-samples" => {
+            let samples = count.parse::<u32>().map_err(io::Error::other)?;
+            divan::Divan::default().sample_count(samples).run_benches();
+        }
+        [flag, count] if flag == "--sample-count" => {
+            measure(count.parse::<u32>().map_err(io::Error::other)?)?;
+        }
+        [] => measure(3)?,
+        _ => divan::main(),
     }
     Ok(())
 }

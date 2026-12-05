@@ -18,6 +18,7 @@ divan.workspace = true
 
 [[bench]]
 name = "performance"
+path = "benches/performance.rs"
 harness = false
 
 [lints]
