@@ -1,0 +1,106 @@
+description = "Compose InstrumentsOff in a plain process. Real counters belong to a metered root."
+why = "Compose InstrumentsOff in a plain process. Real counters belong to a metered root."
+query = '''
+param real-tools: set<string>;
+let imports = project(from="static-import", columns=["file", "span", "target"]);
+let refs = project(from="reference", columns=["file", "span", "target"]);
+let names = union(left=imports, right=refs);
+param plain: set<string>;
+param metered: set<string>;
+let roots = select file, span from "syntax-tree" where text = "" and kind = "source-file";
+let real = select * from names where glob_any(target, $real-tools);
+let calls = project(from="static-call", columns=["file", "target"]);
+let direct = select file from calls where target = "ryo_measure::instruments::service::off";
+let factory-imports = select file, binding from "static-import" where target = "ryo_measure::instruments::service::off";
+let imported = select l."file" as "file" from calls as l join factory-imports as r on l."file" = r."file" and l."target" = r."binding";
+let modules = select file, concat(binding, "::off") as "call" from "static-import" where target = "ryo_measure::instruments::service";
+let qualified = select l."file" as "file" from calls as l join modules as r on l."file" = r."file" and l."target" = r."call";
+let bound = union(left=imported, right=qualified);
+let off = union(left=direct, right=bound);
+let counters = select file from names where glob_any(target, "{factory::on,ryo_profile::outbound::instruments::factory::on}");
+let plain-roots = select * from roots where glob_any(file, $plain);
+let meter-roots = select * from roots where glob_any(file, $metered);
+let no-off = antijoin(left=plain-roots, right=off, left-on=["file"], right-on=["file"]);
+let no-counters = antijoin(left=meter-roots, right=counters, left-on=["file"], right-on=["file"]);
+let forbidden = select file, span from real where not glob_any(file, $metered);
+let missing = union(left=no-off, right=no-counters);
+let found = union(left=forbidden, right=missing);
+emit found subject "file" key("span");
+'''
+[diagnostic]
+primary = 'span'
+message = "Compose InstrumentsOff in a plain process. Real counters belong to a metered root."
+help = "Compose InstrumentsOff in a plain process. Real counters belong to a metered root."
+[params.plain]
+type="set<string>"
+description="Plain roots which compose InstrumentsOff."
+[params.metered]
+type="set<string>"
+description="Metered roots which compose the on adapter."
+[params.real-tools]
+type='set<string>'
+description='Real profile tool paths.'
+[given]
+include=['**/*.rs']
+params={real-tools=['ryo_profile::*'],plain=['bin/plain.rs'],metered=['bin/metered.rs']}
+
+[[scenarios]]
+id = 'default-off'
+scenario = 'default off.'
+given.files.'bin/vec.rs' = "use ryo_measure::InstrumentsOff;"
+
+[[scenarios]]
+id = 'plain-real'
+scenario = 'plain real.'
+given.files.'bin/vec.rs' = "use ryo_profile::InstrumentsOnAdapter;"
+then.findings = [{ path = 'bin/vec.rs', line = 1 }]
+
+[[scenarios]]
+id = "plain-off"
+scenario = "plain off."
+given.files."bin/plain.rs" = "fn main() { ryo_measure::instruments::service::off(); }"
+
+[[scenarios]]
+id = "plain-missing-off"
+scenario = "plain missing off."
+given.files."bin/plain.rs" = "fn main() {}"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = "meter-counters"
+scenario = "meter counters."
+given.files."bin/metered.rs" = "fn main() { ryo_profile::outbound::instruments::factory::on(trace); }"
+
+[[scenarios]]
+id = "meter-missing-counters"
+scenario = "meter missing counters."
+given.files."bin/metered.rs" = "fn main() { ryo_measure::instruments::service::off(); }"
+then.findings = [{ path = "bin/metered.rs", line = 1 }]
+
+[[scenarios]]
+id = "imported-factory"
+scenario = "A renamed import still calls the measurement factory."
+given.files."bin/plain.rs" = "use ryo_measure::instruments::service::off as without_metering; fn main() { without_metering(); }"
+
+[[scenarios]]
+id = "imported-module"
+scenario = "A module import may qualify the measurement factory."
+given.files."bin/plain.rs" = "use ryo_measure::instruments::service; fn main() { service::off(); }"
+
+[[scenarios]]
+id = "withdrawn-constructor"
+scenario = "The removed associated constructor cannot compose the edge."
+given.files."bin/plain.rs" = "fn main() { ryo_measure::InstrumentsOff::new(); }"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = "import-without-call"
+scenario = "Importing the factory leaves the edge uncomposed."
+given.files."bin/plain.rs" = "use ryo_measure::instruments::service::off; fn main() {}"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]
+
+[[scenarios]]
+id = "unrelated-factory"
+scenario = "Another module's off function cannot compose measurement."
+given.files."bin/plain.rs" = "use other::service::off; fn main() { off(); }"
+then.findings = [{ path = "bin/plain.rs", line = 1 }]

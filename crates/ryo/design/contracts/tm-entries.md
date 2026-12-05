@@ -386,6 +386,6 @@ relations, profiler package and prepared set described here.
 ## 11. Open items and not checked
 
 The integration gate requires both resolved manifests, all new releases and their placement controls to pass.
-CLI 0.14.2 passes RootPath, WorkerCount, CommandLine and instruments from main to run.
+CLI 0.14.3 passes RootPath, WorkerCount, CommandLine and the result of ryo_measure::instruments::service::off() from main to run.
 See tm-assets/proof/landing.txt for placement evidence. Runtime crossings, installation,
 Root and replay measurements are the builders' gates.

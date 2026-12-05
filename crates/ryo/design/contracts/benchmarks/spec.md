@@ -173,7 +173,7 @@ pub fn ryo_python::linked_with_settings<I: Instruments>(settings: PythonParserSe
 // Each image is its own [[bin]] whose `main` picks its kit; there is no cargo feature that picks a tool.
 
 /// A plain image (`vec`, `vec_ts`, `vec_rust`): build 139's Jemalloc allocator module; calls the shared
-/// `ryo_lint_images::run(provider, finalize_findings, InstrumentsOff::new(), written_nothing)`, which composes
+/// `ryo_lint_images::run(provider, finalize_findings, ryo_measure::instruments::service::off(), written_nothing)`, which composes
 /// `Linter::instrumented(languages, WorkerPool::from(Workers(n)), store, kit, report::check_session_line())`, the
 /// store `cache::at_with(root.join(".ryo_cache"), kit.clone())` for `--retain-findings`, else `cache::off()`, and after `lint` writes
 /// the report's lines to stderr where build 139 called `print_measurement()`.
@@ -353,10 +353,10 @@ three. Restored harness runs against the pinned implementation too.
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `Linter::instrumented` | languages, `WorkerPool::from(Workers(n))`, `cache::off()` or `cache::at_with(root.join(".ryo_cache"), kit.clone())`, `InstrumentsOff::new()`, `report::check_session_line()` | the shared `run` of each plain image |
+| `Linter::instrumented` | languages, `WorkerPool::from(Workers(n))`, `cache::off()` or `cache::at_with(root.join(".ryo_cache"), kit.clone())`, `ryo_measure::instruments::service::off()`, `report::check_session_line()` | the shared `run` of each plain image |
 | `Linter::instrumented` | the diagnostic kit from `factory::on(TraceFile(..))`, its `check_session_line_with(kit.clone())` report, the same languages, pool and store | the shared `run` of each `*_metered` image |
-| `Linter::instrumented` | languages, current_thread(kit.clone()) at one worker or from(Workers(nonzero)), `cache::memory_with(kit.clone())` (`--tm-batch`), `cache::at_with(namespace, kit.clone())` (`--tm-batch-retained`) or `cache::off()` (`--mixed`), `InstrumentsOff::new()`, `report::check_session_line()` | the replay image, once per process |
-| `Linter::instrumented` | languages, `WorkerPool::try_default(kit.clone())?`, `cache::memory_with(kit.clone())` (the per-verification linter), `cache::off()` (a fresh run) or `cache::at_with(path, kit.clone())` (a retained run), `InstrumentsOff::new()`, `report::node_counters_event()` | the harness's local engine adapter |
+| `Linter::instrumented` | languages, current_thread(kit.clone()) at one worker or from(Workers(nonzero)), `cache::memory_with(kit.clone())` (`--tm-batch`), `cache::at_with(namespace, kit.clone())` (`--tm-batch-retained`) or `cache::off()` (`--mixed`), `ryo_measure::instruments::service::off()`, `report::check_session_line()` | the replay image, once per process |
+| `Linter::instrumented` | languages, `WorkerPool::try_default(kit.clone())?`, `cache::memory_with(kit.clone())` (the per-verification linter), `cache::off()` (a fresh run) or `cache::at_with(path, kit.clone())` (a retained run), `ryo_measure::instruments::service::off()`, `report::node_counters_event()` | the harness's local engine adapter |
 | `ryo-profile`, `ryo-profile-alloc` | the tools' profiler package `tools/profiler`, built with the tools' manifest (ledger L77, L86) | the collector's profile runs |
 
 | Never builds or reaches for itself | Handed in instead |
