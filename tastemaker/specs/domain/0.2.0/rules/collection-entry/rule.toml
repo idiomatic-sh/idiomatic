@@ -1,0 +1,33 @@
+description = "An item belongs to an entry of a declared collection concept."
+why = "Only a collection repeats a domain role beneath named entries. Listing its concept name in the placement makes that exception explicit. Every other concept has only its immediate role files."
+
+query = '''
+param collections: set<string>;
+let files = project(from="filesystem.file", columns=["path"]);
+let entries = capture(from=files, path="path", pattern="{*prefix}/{collection}/{entry}/{name}", captures=["prefix", "collection", "entry", "name"]);
+let misplaced = select * from entries where name in ["item.rs", "item_test.rs"] and collection not in $collections;
+emit misplaced subject "path" key("path");
+'''
+
+[params]
+collections = { type = "set<string>", description = "Names of the crate's collection concepts." }
+
+[diagnostic]
+primary = "path"
+message = "`{collection}` has a nested entry but is not a declared collection"
+help = "Declare the collection by concept name, or put the implementation directly in a concept role."
+
+[given]
+include = ["src/*/*/item*.rs"]
+params = { collections = ["operators"] }
+
+[[scenarios]]
+id = "declared-entry"
+scenario = "An operator has its own directory in the declared operator collection."
+given.files.'src/operators/filter/item.rs' = ''
+
+[[scenarios]]
+id = "undeclared-entry"
+scenario = "A regular concept cannot acquire an extra directory by naming its implementation item.rs."
+given.files.'src/table/row_count/item.rs' = ''
+then.findings = [{ path = "src/table/row_count/item.rs" }]

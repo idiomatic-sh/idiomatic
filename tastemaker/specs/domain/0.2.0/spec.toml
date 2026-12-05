@@ -1,0 +1,176 @@
+description = "A pure engine domain crate organized by concept and responsibility."
+why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. A declared collection can repeat its item role in named entries."
+templates = [
+  { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
+  { alias = "entry-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{collection}/{entry:dir}.rs", count = { min = 0 }, description = "A collection entry declares its item and its proof." },
+  { alias = "interface", template = "role", file = "src/{concept}/interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts and the handles they expose." }, description = "Trait contracts and the handles they expose." },
+  { alias = "interface-test", template = "role", file = "src/{concept}/interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's interface role." }, description = "Proof of the concept's interface role." },
+  { alias = "service", template = "role", file = "src/{concept}/service.rs", count = { min = 0 }, params = { purpose = "Pure operations implementing the concept." }, description = "Pure operations implementing the concept." },
+  { alias = "service-test", template = "role", file = "src/{concept}/service_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's service role." }, description = "Proof of the concept's service role." },
+  { alias = "types", template = "role", file = "src/{concept}/types.rs", count = { min = 0 }, params = { purpose = "Named domain data, scalar wrappers and their conversions." }, description = "Named domain data, scalar wrappers and their conversions." },
+  { alias = "types-test", template = "role", file = "src/{concept}/types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's types role." }, description = "Proof of the concept's types role." },
+  { alias = "schema", template = "role", file = "src/{concept}/schema.rs", count = { min = 0 }, params = { purpose = "The structure of the domain data and operations on that structure." }, description = "The structure of the domain data and operations on that structure." },
+  { alias = "schema-test", template = "role", file = "src/{concept}/schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's schema role." }, description = "Proof of the concept's schema role." },
+  { alias = "errors", template = "role", file = "src/{concept}/errors.rs", count = { min = 0 }, params = { purpose = "Failures the concept reports." }, description = "Failures the concept reports." },
+  { alias = "errors-test", template = "role", file = "src/{concept}/errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's errors role." }, description = "Proof of the concept's errors role." },
+  { alias = "constants", template = "role", file = "src/{concept}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants the concept uses." }, description = "Named constants the concept uses." },
+  { alias = "constants-test", template = "role", file = "src/{concept}/constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's constants role." }, description = "Proof of the concept's constants role." },
+  { alias = "item", template = "role", file = "src/{collection}/{entry}/item.rs", count = { min = 0 }, params = { purpose = "One member of the declared collection." }, description = "One member of the declared collection." },
+  { alias = "item-test", template = "role", file = "src/{collection}/{entry}/item_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's item role." }, description = "Proof of the concept's item role." },
+]
+rules = [
+  { alias = "domain-dependencies", rule = "idiomatic.arch/internal-package-allowlist@0.2.0", include = ["Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = { param = "domain-packages" } }, description = "Internal dependencies resolve only to other domain packages." },
+  { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and re-exports names." },
+  { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a domain concept." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }, { placed-by = "entry-module" }], params = { case-table = "refused" }, description = "Concept and entry module files contain module declarations." },
+  { rule = "collection-entry", include = [{ placed-by = "item" }, { placed-by = "item-test" }], params = { collections = { param = "collections" } }, description = "Only a declared collection has nested item roles." },
+  { rule = "role-definition", include = [{ placed-by = "interface" }, { placed-by = "types" }, { placed-by = "schema" }, { placed-by = "errors" }, { placed-by = "constants" }], description = "A declaration role defines data, a contract or a constant of its stated kind." },
+  { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof. Test companions resolve to a role in the same directory." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = [{ placed-by = "interface" }], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = [{ placed-by = "interface" }], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain code has no external I/O." },
+  { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
+  { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
+  { rule = "idiomatic.arch/env-beside-struct@0.1.0", include = ["src/**/*.rs"], description = "An environment trait lives beside the service it parameterizes." },
+]
+
+[params]
+collections = { type = "list<string>", description = "Names of concept directories whose entries each own an item.rs. Use [] for a crate without a collection." }
+domain-packages = { type = "list<string>", description = "Internal packages the product identifies as domain crates." }
+internal-packages = { type = "list<string>", description = "All internal package identities of the product." }
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
+closed = false
+specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { collections = ["operators"], internal-packages = ["engine", "edge"], domain-packages = ["engine"] } }]
+templates = [
+  { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
+  { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
+]
+'''
+files.'Cargo.toml' = '''
+[workspace]
+members = ["engine"]
+resolver = "3"
+'''
+files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+'''
+files.'engine/src/lib.rs' = '''
+mod table;
+mod row_lookup;
+mod store_factory;
+mod operators;
+'''
+files.'engine/src/store_factory.rs' = 'pub mod interface;'
+files.'engine/src/store_factory/interface.rs' = '''
+//! Worker-local store construction.
+pub trait StoreFactory { fn worker(&self) -> usize; }
+'''
+files.'engine/src/table.rs' = 'pub mod schema;'
+files.'engine/src/table/schema.rs' = '''
+//! Ordered table columns.
+pub struct Schema(pub Vec<String>);
+'''
+files.'engine/src/row_lookup.rs' = '''
+pub mod service;
+#[cfg(test)]
+mod service_test;
+'''
+files.'engine/src/row_lookup/service.rs' = '''
+//! First matching row.
+pub fn first(rows: &[usize], key: usize) -> Option<usize> {
+    rows.iter().position(|row| *row == key)
+}
+'''
+files.'engine/src/row_lookup/service_test.rs' = '''
+//! Look up a row by key.
+#[test]
+fn first_matching_row() { assert_eq!(super::service::first(&[4, 8, 4], 4), Some(0)); }
+'''
+files.'engine/src/operators.rs' = 'mod filter;'
+files.'engine/src/operators/filter.rs' = 'mod item;'
+files.'engine/src/operators/filter/item.rs' = '''
+//! The filter operator.
+pub struct Filter;
+'''
+
+[[scenarios]]
+id = "roles-and-collection"
+scenario = "An interface-only store factory, a table schema, a row lookup service with a proof, and a declared operator collection share one vocabulary."
+
+[[scenarios]]
+id = "closed-roles"
+scenario = "Unknown filenames, a wrapped scalar, a loose item and a nested pseudo-concept all fall outside the domain layout."
+given.files.'engine/src/table/value.rs' = 'pub struct Size(pub usize);'
+given.files.'engine/src/table/data.rs' = 'pub struct Width(pub usize);'
+given.files.'engine/src/table/row_count/value.rs' = 'pub struct Count(pub usize);'
+given.files.'engine/src/row_lookup/index.rs' = 'pub struct Index;'
+given.files.'engine/src/row_lookup/helper.rs' = 'pub fn extra() {}'
+given.files.'engine/src/table/item.rs' = 'pub struct Row;'
+given.files.'engine/src/table/row_count/types.rs' = 'pub struct RowCount(pub usize);'
+then.only = ["idiomatic.arch/domain#closed"]
+then.findings = [
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/value.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/data.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/row_count/value.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/row_lookup/index.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/row_lookup/helper.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/item.rs" },
+  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/row_count/types.rs" },
+]
+
+[[scenarios]]
+id = "shell-has-algorithm"
+scenario = "A table algorithm in the concept module violates its wiring-only role."
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+pub fn rows(n: usize) -> usize { n + 1 }
+'''
+then.only = ["idiomatic.arch/test-group-namespace"]
+then.findings = [{ rule = "idiomatic.arch/test-group-namespace", path = "engine/src/table.rs", line = 2 }]
+
+[[scenarios]]
+id = "undeclared-collection"
+scenario = "A regular concept cannot gain a second concept level by naming a file item.rs."
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+mod row_count;
+'''
+given.files.'engine/src/table/row_count.rs' = 'mod item;'
+given.files.'engine/src/table/row_count/item.rs' = '''
+//! A scalar.
+pub struct RowCount(pub usize);
+'''
+then.only = ["idiomatic.arch/domain/collection-entry"]
+then.findings = [{ rule = "idiomatic.arch/domain/collection-entry", path = "engine/src/table/row_count/item.rs" }]
+
+[[scenarios]]
+id = "schema-operation-needs-proof"
+scenario = "Adding a handwritten schema operation introduces an obligation to exercise that role."
+given.files.'engine/src/table/schema.rs' = '''
+//! Ordered table columns.
+pub struct Schema(pub Vec<String>);
+impl Schema { pub fn width(&self) -> usize { self.0.len() } }
+'''
+then.only = ["idiomatic.arch/domain/behavior-proof"]
+then.findings = [{ rule = "idiomatic.arch/domain/behavior-proof", path = "engine/src/table/schema.rs" }]
+
+[[scenarios]]
+id = "dependency-outside-domain"
+scenario = "A renamed internal edge dependency still resolves to an external layer."
+given.files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+
+[dev-dependencies]
+backend = { package = "edge", version = "0.1" }
+'''
+then.only = ["idiomatic.arch/internal-package-allowlist"]
+then.findings = [{ rule = "idiomatic.arch/internal-package-allowlist", path = "engine/Cargo.toml", line = 1 }]
