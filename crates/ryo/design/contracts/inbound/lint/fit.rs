@@ -654,7 +654,7 @@ fn checked(check: &impl ryo_ryoql::check::interface::Check, query: &ryo_ryoql::C
 }
 
 /// M1.5 and M2.113, session/entry.rs:405. Point and expected-name fixtures can be constructed in static context.
-const REGISTER: ryo_measure::PointName = ryo_measure::PointName::literal(b"lint.lint.register");
+const REGISTER: ryo_measure::PointName = ryo_measure::instruments::service::point_literal(b"lint.lint.register");
 /// Finding 21, replay/batch.rs:252-273. In a fresh session, repeated identities hit and changed rules load.
 fn changed_rules<S: Tables>(live: &mut Live<S>, schema: &[HostedRelation], mut loader: impl FnMut() -> LoadedRules) {
     assert!(live.loaded.is_empty());
@@ -816,7 +816,7 @@ fn rows_prefix<E: LintEnv, R>(
     run: impl FnOnce(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>, ryo_corpus::CorpusInventory) -> R,
 ) -> Result<R, RunError> {
     use ryo_measure::Instruments;
-    let start = ports.instruments.enter(ryo_measure::PointName::literal(b"lint.rows"));
+    let start = ports.instruments.enter(ryo_measure::instruments::service::point_literal(b"lint.rows"));
     let answer = (|| {
         let _checked = headings(ports, queries)?;
         let inventory = (ports.disk)(root).inventory(ryo_corpus::CorpusListing::Walked)
@@ -838,7 +838,7 @@ fn rows_refusal<E: LintEnv<Instruments = LocalInstruments>>(
     let start = ports.instruments.0.lock().unwrap().len();
     assert!(rows_prefix(ports, root, queries, |_, _| panic!("refused request ran")).is_err());
     let events = ports.instruments.0.lock().unwrap();
-    let point = ryo_measure::PointName::literal(b"lint.rows");
+    let point = ryo_measure::instruments::service::point_literal(b"lint.rows");
     let slice = &events[start..];
     assert!(matches!(slice.first(), Some(Event::Entered(p)) if *p == point));
     assert!(matches!(slice.last(), Some(Event::Left(p, out)) if *p == point && *out == 0u64.into()));
@@ -1085,13 +1085,13 @@ fn entry_results(lint: &impl LintUseCase, rows: &impl RowsUseCase, batch: Vec<Li
 }
 
 /// Session/entry.rs:319–336. Emit the typed completion only when a nonempty epoch has published its own tally.
-const EPOCH_COMPLETE: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"epoch_complete");
+const EPOCH_COMPLETE: ryo_measure::OutcomeName = ryo_measure::instruments::service::outcome_literal(b"epoch_complete");
 /// Publish the actual epoch input-rule count before signaling completion to the composing adapter.
 fn completed(inputs: &[LintRequest], tally: &RoundTally, report: &impl SessionReportPort, kit: &impl ryo_measure::Instruments) {
     if inputs.is_empty() { return; }
     assert_eq!(usize::from(tally.requests), inputs.iter().map(|r| r.rules.len()).sum::<usize>());
     report.round(tally);
-    kit.outcome(ryo_measure::PointName::literal(b"lint.lint"), EPOCH_COMPLETE);
+    kit.outcome(ryo_measure::instruments::service::point_literal(b"lint.lint"), EPOCH_COMPLETE);
 }
 
 /// Replay/batch.rs:253. Resolve the supplied table alias against the current binding's actual lowered base.

@@ -320,7 +320,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       `WitnessRun` (domain/witness_run/interface.rs)
    OWNS: P32 (`distinct_pairs`, `bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`,
    `requirement_bindings`)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()`
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `ryo_measure::instruments::service::off()`
       with bench-local inputs: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`,
       each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:

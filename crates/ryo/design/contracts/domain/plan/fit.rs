@@ -223,7 +223,7 @@ fn points<L: Lower>(make: impl FnOnce(LocalMeter) -> L, request: ryo_plan::Lower
     let kit = LocalMeter::default();
     let lower = make(kit.clone());
     let _plan = lower.lower(request);
-    let point = ryo_measure::PointName::literal(b"plan.lower");
+    let point = ryo_measure::instruments::service::point_literal(b"plan.lower");
     let log = kit.0.lock().unwrap();
     assert_eq!(log.iter().filter(|event| **event == LocalEvent::Enter(point)).count(), 1);
     assert_eq!(log.iter().filter(|event| matches!(event, LocalEvent::Leave(p, _, _) if *p == point)).count(), 1);

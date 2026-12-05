@@ -656,7 +656,7 @@ Load calls the edge-supplied Terms::declared_terms to seed ordinary terms.
 
 Measure the vocabulary seed walk inside LoadAssemble. Emit one Instruments::outcome per emitting rule there
 and one per attempted binding at BindRule after mapping partial faults. Use typed OutcomeName constants
-OutcomeName::literal(b"accepted") and OutcomeName::literal(b"refused"). Counts of rows keep their stated units.
+ryo_measure::instruments::service::outcome_literal(b"accepted") and ryo_measure::instruments::service::outcome_literal(b"refused"). Counts of rows keep their stated units.
 
 Places with deliberately no point: a literal alternative interned while binding (per token). Build 139 recorded each
 rule's text in a step ledger at load; the ledger is dropped and no point replaces it. No point is crossed per step, so

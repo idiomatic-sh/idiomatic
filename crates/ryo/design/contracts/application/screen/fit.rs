@@ -521,7 +521,7 @@ impl ryo_measure::Instruments for PointLog {
 fn point_pair(program: &mut ryo_screen::WitnessProgram) {
     use ryo_screen::domain::price::interface::Price;
     let kit = PointLog::default();
-    let point = ryo_measure::PointName::literal(b"screen.prepare.arrange");
+    let point = ryo_measure::instruments::service::point_literal(b"screen.prepare.arrange");
     PriceService::new(kit.clone()).arrange(program);
     assert_eq!(*kit.0.lock().unwrap(), [PointEvent::Enter(point), PointEvent::Leave(point)]);
 }
