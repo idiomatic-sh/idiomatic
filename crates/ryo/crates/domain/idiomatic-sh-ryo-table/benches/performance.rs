@@ -7,8 +7,9 @@ use ryo_table::{
     CellKind, CellWord, ColumnIndex, Half, IndexKey, IndexSpare, InlineKey, NameText,
     ReservedWords, RowCount, Shape, ShapeColumn, WordMap, WordRenumbering,
 };
+use rustc_hash::FxHasher;
 use std::borrow::Borrow as _;
-use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::hash::{Hash as _, Hasher as _};
 use std::hint::black_box;
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
@@ -149,7 +150,7 @@ fn inline_key_of(bencher: Bencher<'_, '_>, count: u32) {
         .collect();
     let reference = InlineKey::of(&[word(0), word(1)]);
     bencher.bench_local(|| {
-        let mut hash = DefaultHasher::new();
+        let mut hash = FxHasher::default();
         for row in &rows {
             let key = InlineKey::of(black_box(row));
             let _: &[CellWord] = black_box(key.borrow());

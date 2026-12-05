@@ -1587,75 +1587,87 @@ case = "{accepted}"
 
 [[templates]]
 template = "idiomatic.arch/value"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{value}/value.rs"
-count = { min = 0 }
-description = "A domain value that owns its representation directly."
-
-[[templates]]
-template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{value}/value_test.rs"
-count = { min = 0 }
-description = "The adjacent proof for a top-level domain value."
+file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/value.rs"
+description = "The table library owns this keyed value and its implementation."
 
 [[templates]]
 template = "idiomatic.arch/value"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{outer}/{inner}/value.rs"
-count = { min = 0 }
-description = "A value owned by another value, including shared reserved words."
+file = "crates/domain/idiomatic-sh-ryo-table/src/inline_key/value.rs"
+description = "The table library owns this keyed value and its implementation."
+
+[[templates]]
+template = "idiomatic.arch/value-test"
+file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/value_test.rs"
+description = "The adjacent unit test exercises the keyed value."
+
+[[templates]]
+template = "idiomatic.arch/value-test"
+file = "crates/domain/idiomatic-sh-ryo-table/src/inline_key/value_test.rs"
+description = "The adjacent unit test exercises the keyed value."
+
+[[templates]]
+template = "idiomatic.arch/value"
+file = "crates/domain/idiomatic-sh-ryo-table/src/tables/word_map/reserved_words/value.rs"
+description = "Reserved translations are shared across snapshots."
 
 [[templates]]
 template = "idiomatic.arch/value-module"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{outer}/{inner:dir}.rs"
-count = { min = 0 }
-description = "The module of a nested domain value."
+file = "crates/domain/idiomatic-sh-ryo-table/src/tables/word_map/reserved_words.rs"
+description = "The module of the reserved-word dictionary."
 
 [[templates]]
 template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/errors_test.rs"
-count = { min = 0 }
-description = "The contract error value and its display cases."
+file = "crates/domain/idiomatic-sh-ryo-table/src/tables/errors_test.rs"
+description = "The table error display cases."
 
 [[templates]]
 template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{value}/{group}_test.rs"
-count = { min = 0 }
-exclude = ["crates/domain/*/src/*/*/value_test.rs"]
-description = "An adjacent proof of a value’s private capacity policy."
+file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/index_spare/caps_test.rs"
+description = "Adjacent proof of the private capacity policy."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/allocations.rs"
-count = { min = 0 }
-description = "A standalone allocation test for the public domain API."
+file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs"
+description = "The allocation target measures the public table API."
 
 [[templates]]
 template = "idiomatic.arch/test-group-module"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support.rs"
-count = { min = 0 }
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support.rs"
 description = "The allocation target declares its private support modules here."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/reads.rs"
-count = { min = 0 }
-description = "The private allocation checks read and write through the public contract."
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs"
+description = "Private allocation checks read and write through the table contract."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/crossings.rs"
-count = { min = 0 }
-description = "The allocation target counts calls at its own mock boundaries."
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/crossings.rs"
+description = "Counters for calls at the mock store boundary."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{group}/{model}/{part}.rs"
-count = { min = 0 }
-description = "One implementation file of a private domain test model."
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/packed.rs"
+description = "One part of the private store for the table allocation tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/reader.rs"
+description = "One part of the private store for the table allocation tests."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/writer.rs"
+description = "One part of the private store for the table allocation tests."
 
 [[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/benches/report.rs"
-count = 2
+file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
+description = "The benchmark's table writer and the executable test for incomplete timing data."
+
+[[templates]]
+template = "idiomatic.ryo/paired-benchmark-report"
+file = "crates/domain/idiomatic-sh-ryo-table/benches/report.rs"
 description = "The benchmark's table writer and the executable test for incomplete timing data."
 
 [[templates]]

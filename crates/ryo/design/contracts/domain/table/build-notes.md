@@ -104,3 +104,39 @@ service expectations for the two top-level values, private test-model
 namespace and file-length findings, and test files outside the domain
 spec's placements. Reproduce from `crates/ryo` with
 `tm check --format json crates/domain/idiomatic-sh-ryo-table`. I4 is open.
+
+## Independent review of 780905d6a9
+
+The review confirmed the FxHasher mismatch and identified two holes in the
+index tests. At `d144f791f8`, the composite-key cases pin two- and three-cell
+keys to build 139's outputs. The warm dense case checks reuse of both offsets
+and row storage. Four independent mutations of these mechanisms fail the
+corresponding tests. The private mock still opens a fresh spare when it builds
+an index. Pool reuse is exercised directly in the index tests.
+
+`ColumnIndex::build` and `from_keys` store one-past-the-end posting offsets
+as 32-bit words. The maximum supported indexed **row count** is
+`u32::MAX` (4,294,967,295), so the highest **zero-based ordinal** in
+that index is `u32::MAX - 1` (4,294,967,294). At `spec.md:489–490`,
+replace the indexed-operation limit with that bound. A `RowNumber` can
+represent `u32::MAX`, and population counts retain their `usize` bound.
+The external fit's ordinal calculation exercises that representation without
+building a column index. The spec correction and the `AnswerLocation`
+derive correction at `api.txt:232` await upstream reconciliation.
+
+The `inline_key/of` benchmark now uses the engine's `rustc_hash::FxHasher`.
+All nine operations report both sizes, and the benchmark report regression
+passes. The FxHasher compatibility test remains enabled and failing.
+
+Table's value and test-support placements now target the files that exist
+in this package. The measure benchmark report retains its original placement.
+A scratch check removed `tests/support/crossings.rs`, moved its contents to
+`tests/support/misplaced.rs` and copied them to measure's `tests/support`.
+Tastemaker reported the missing required file and rejected both stray paths.
+
+Cold validation again passed all 243 repository and 277 Ryo definitions.
+On the reviewed follow-up tests and the new placements, the scoped table
+check still reports 144 findings across 23 rules, with zero suppressions.
+A full workspace check also reports 16 table `manifest-placements` findings
+on the individual required file entries, alongside the original measure
+report placement finding. These remain visible for policy review.
