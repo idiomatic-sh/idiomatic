@@ -86,6 +86,7 @@ I8 records the three pairs and result for every measured cell; I9 signs the comp
 Require exit 0 for both producers and comparator. Exit 2 repeats both candidate arms under a fresh tag;
 exit 1 fails the landing. Compare three-pass medians with the per-cell floor. Add the byte spread for store;
 multiply the reference by (1 + relative floor) for relative cells. Use the heap observer for peak.
+A cell above its target in BUILD.md section 2 fails the landing; build 139 is the floor, not the target.
 
 Require .26's exact-SHA G1/G3 receipts for fastapi, dagster, hono, ripgrep and Root. Compare total and non-std
 crates with at least 1% of reference Ir individually at +0.2%; smaller crates count in total. G3 is +0.5%.
