@@ -1629,16 +1629,28 @@ count = { min = 0 }
 description = "A standalone allocation test for the public domain API."
 
 [[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{*module}.rs"
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support.rs"
 count = { min = 0 }
-description = "Private modules used by the allocation test."
+description = "The allocation target declares its private support modules here."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{group}/{module}.rs"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/reads.rs"
 count = { min = 0 }
-description = "A private fixture module used by the domain test's local adapter."
+description = "The private allocation checks read and write through the public contract."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/crossings.rs"
+count = { min = 0 }
+description = "The allocation target counts calls at its own mock boundaries."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{group}/{model}/{part}.rs"
+count = { min = 0 }
+description = "One implementation file of a private domain test model."
 
 [[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
