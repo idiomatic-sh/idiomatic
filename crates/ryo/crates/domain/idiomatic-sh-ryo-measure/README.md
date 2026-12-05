@@ -1,6 +1,9 @@
 # idiomatic-sh-ryo-measure
 
 Ryo services use the `Instruments` trait to report work at named points.
+
+## Usage
+
 The caller supplies an adapter. Use `InstrumentsOff` when running without measurement.
 
 ```rust
