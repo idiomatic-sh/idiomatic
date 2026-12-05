@@ -1,0 +1,318 @@
+# idiomatic-sh-ryo-plan  library ryo_plan
+#
+# The public interface of domain/plan, one public item per line. The evidence behind each line is in sheet.md
+# (section 5, each quote with @<rev>:<path>:<line>); spec.md states the contract.
+# Paths name the concept directory and primitive file (ryo_plan::lower::types::Plan is `src/lower/types.rs`); src/lib.rs
+# re-exports each item flat (the `pub use` block after the public lines), so other listings name ryo_plan::Item.
+# Owns: the plan: each pack's checked rule programs lowered once and split into one plan per rule, with what each rule's
+# plan decides before the first file (its marks, its file/cross-file cut, the kind words it asks). It does not parse
+# (ryoql), does not say what an operator means or reads (operators), does not bind a request's programs (programs).
+# Lower each catalog batch once, with observation producers addressed by ordinal. Split per rule at load.
+# Build each per-rule graph at load. Merge each compatible load and target on the owner before workers start.
+# Declare only reached inputs, including the mapped supplied address and the stored frontier shape and subject.
+# The callback borrows the graph and owns the binding/local-step map. Partition reads lowering's retained shapes;
+# record a per-rule Admission fault before any files run. Judge checks named inputs and returns all projected headings.
+# Types named from other listings (domain/operators/api.txt, domain/ryoql/api.txt, domain/table/api.txt,
+# domain/relations/api.txt), never redefined here: operators' OperatorCall, StepNumber, StepScope, ColumnSet,
+# StepCount, PlanConstant, LogicalProgram, Compare, OperatorCatalog, RuleOrdinal, SubjectScope, ParameterName,
+# RelationInput, HostedNumber, ObservationBindingId;
+# ryoql's CheckedQuery, CheckError, QuerySourceId, RuleProgram, ParsedModules, ObservationName; table's ColumnName,
+# ColumnNumber, Shape (unproven until the table spike (gate-outcome.md section 8.9, S1) passes); relations' Catalog, HostedRelation, Relation,
+# RelationName, NodeExtent, KindVocabularies, KindWord, LanguageName. The crate also imports domain/tree: `logical` builds
+# each `PlanInput::Tree(TreeInput)` (whose `columns` are `ryo_table::ColumnNumber`s) with `Catalog::tree_reading`.
+# No layout word appears in any signature (no rows, columns as storage, cells, Vec<Vec<..>>); every table type here is
+# load-time data, none is read per row or cell. No public line holds an Option, an Arc or a bare primitive.
+#
+# Sections: USE CASES is the contract the crate offers (its interface trait and the request, report, error and value
+# types it reaches); PORTS is the contract it needs or implements; FACTORIES is the wiring an edge calls, not a contract.
+# Items that are not public are listed last, each with `  -- ` and its reason (`  -- SURFACE private:` for an item kept
+# in the crate as `pub(crate)`).
+
+# USE CASES
+pub trait ryo_plan::lower::interface::Lower: Send + Sync
+pub fn ryo_plan::lower::interface::Lower::judge(&self, &ryo_ryoql::CheckedQuery, &ryo_relations::KindVocabularies) -> Result<ryo_plan::JudgedQuery, ryo_plan::PlanError>
+pub fn ryo_plan::lower::interface::Lower::logical<T>(&self, &ryo_plan::Plan, &[ryo_plan::WorkerRule], impl FnOnce(&ryo_operators::LogicalProgram<'_>, ryo_plan::StepNodes) -> T) -> T
+pub fn ryo_plan::lower::interface::Lower::lower(&self, ryo_plan::LowerRequest<'_>) -> ryo_plan::Plan
+pub struct ryo_plan::lower::types::ContextObservation { pub name: ryo_ryoql::ObservationName, pub columns: Vec<ryo_table::ColumnName>, pub producers: Vec<ryo_plan::ObservationProducer> }
+pub struct ryo_plan::lower::types::ContextTable { pub relation: ryo_relations::RelationName, pub columns: Vec<ryo_table::ColumnName>, pub entries: Vec<ryo_plan::ContextEntry> }
+pub struct ryo_plan::lower::types::ContextEntry(pub Vec<ryo_plan::ContextValue>)
+pub struct ryo_plan::lower::types::ContextValue  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_plan::lower::types::ContextValue
+impl core::convert::From<ryo_plan::lower::types::ContextValue> for String
+impl core::convert::AsRef<str> for ryo_plan::lower::types::ContextValue
+pub struct ryo_plan::lower::types::DeclaredShape { pub name: ryo_relations::RelationName, pub shape: ryo_table::Shape }
+pub struct ryo_plan::lower::types::LowerRequest<'a> { pub packs: &'a [ryo_plan::PackPrograms], pub hosted: &'a [ryo_relations::HostedRelation], pub declared: &'a [ryo_plan::DeclaredShape], pub kinds: &'a ryo_relations::KindVocabularies }
+pub struct ryo_plan::lower::types::ObservationProducer { pub rule: ryo_operators::RuleOrdinal, pub output: ryo_ryoql::ObservationName }
+pub struct ryo_plan::lower::types::PackPrograms { pub rules: Vec<ryo_plan::PackRule>, pub fragments: ryo_ryoql::ParsedModules }
+pub struct ryo_plan::lower::types::PackRule { pub rule: ryo_plan::RuleId, pub source: ryo_ryoql::QuerySourceId, pub program: ryo_ryoql::RuleProgram, pub role: ryo_plan::RuleRole, pub ordinal: ryo_operators::RuleOrdinal, pub context: ryo_plan::RuleContext }
+pub struct ryo_plan::lower::types::RuleContext { pub parameters: std::collections::BTreeMap<ryo_plan::RuleId, std::collections::BTreeMap<ryo_operators::ParameterName, ryo_operators::PlanConstant>>, pub tables: Vec<ryo_plan::ContextTable>, pub observations: Vec<ryo_plan::ContextObservation> }
+impl core::convert::TryFrom<ryo_plan::WrittenText> for ryo_plan::lower::rule_id::value::RuleId
+pub type ryo_plan::lower::rule_id::value::RuleId::Error = ryo_plan::RuleIdSchemaError
+impl core::fmt::Display for ryo_plan::lower::rule_id::value::RuleId
+pub struct ryo_plan::lower::rule_id::value::RuleId
+impl core::clone::Clone for ryo_plan::lower::rule_id::value::RuleId
+impl core::fmt::Debug for ryo_plan::lower::rule_id::value::RuleId
+impl core::cmp::PartialOrd for ryo_plan::lower::rule_id::value::RuleId
+impl core::cmp::Ord for ryo_plan::lower::rule_id::value::RuleId
+impl core::cmp::PartialEq for ryo_plan::lower::rule_id::value::RuleId
+impl core::cmp::Eq for ryo_plan::lower::rule_id::value::RuleId
+pub enum ryo_plan::lower::rule_id::errors::RuleIdSchemaError  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::fmt::Display for ryo_plan::lower::rule_id::errors::RuleIdSchemaError
+impl core::error::Error for ryo_plan::lower::rule_id::errors::RuleIdSchemaError
+pub enum ryo_plan::lower::rule_id::errors::RuleIdSchemaError::Blank
+pub enum ryo_plan::lower::types::RuleRole  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_plan::lower::types::RuleRole::Emits
+pub enum ryo_plan::lower::types::RuleRole::Observed
+pub enum ryo_plan::partition::types::CrossingBound
+pub enum ryo_plan::partition::types::CrossingBound::All
+pub enum ryo_plan::partition::types::CrossingBound::BelowAncestorDomain(ryo_operators::StepNumber)
+pub enum ryo_plan::partition::types::CrossingBound::KeyedBy { column: ryo_table::ColumnNumber, nodes: ryo_plan::NodeDemand }
+pub enum ryo_plan::partition::types::CrossingBound::Reachable(ryo_plan::NodeDemand)
+pub enum ryo_plan::partition::types::NodeDemand
+pub enum ryo_plan::partition::types::NodeDemand::Above(Box<ryo_plan::NodeDemand>, ryo_relations::NodeExtent)
+pub enum ryo_plan::partition::types::NodeDemand::Below(Box<ryo_plan::NodeDemand>, ryo_relations::NodeExtent)
+pub enum ryo_plan::partition::types::NodeDemand::Children(Box<ryo_plan::NodeDemand>, ryo_relations::NodeExtent)
+pub enum ryo_plan::partition::types::NodeDemand::Column { step: ryo_operators::StepNumber, column: ryo_table::ColumnNumber, keys: Vec<ryo_plan::CrossingKey> }
+pub enum ryo_plan::partition::types::NodeDemand::Union(Vec<ryo_plan::NodeDemand>)
+pub enum ryo_plan::lower::types::RuleEmit
+pub enum ryo_plan::lower::types::RuleEmit::Unwritten
+pub enum ryo_plan::lower::types::RuleEmit::Written(ryo_plan::PlanEmit)
+pub enum ryo_plan::partition::types::RuleSlice
+pub enum ryo_plan::partition::types::RuleSlice::Sliced(ryo_plan::FileSlice)
+pub enum ryo_plan::partition::types::RuleSlice::Unsliced
+pub struct ryo_plan::partition::types::Crossing { pub step: ryo_operators::StepNumber, pub columns: ryo_operators::ColumnSet, pub keys: Vec<ryo_plan::CrossingKey>, pub bound: ryo_plan::CrossingBound, pub subject: ryo_operators::SubjectScope, pub shape: ryo_table::Shape }
+pub struct ryo_plan::partition::types::CrossingKey { pub column: ryo_table::ColumnNumber, pub text: ryo_plan::KeyBytes }
+pub struct ryo_plan::partition::types::KeyBytes
+impl<'a> core::convert::From<ryo_symbols::TextBytes<'a>> for ryo_plan::partition::types::KeyBytes
+pub fn ryo_plan::partition::types::KeyBytes::bytes(&self) -> ryo_symbols::TextBytes<'_>
+pub struct ryo_plan::partition::types::Cut { pub steps: Vec<ryo_operators::StepScope>, pub crossing: Vec<ryo_plan::Crossing>, pub emit: ryo_operators::StepScope }
+pub struct ryo_plan::partition::types::FileSlice { pub relations: Vec<ryo_relations::Relation>, pub steps: Vec<ryo_operators::StepScope> }
+pub enum ryo_plan::partition::types::RuleCut
+pub enum ryo_plan::partition::types::RuleCut::FileLocal
+pub enum ryo_plan::partition::types::RuleCut::ProjectOnly
+pub enum ryo_plan::partition::types::RuleCut::Split(ryo_plan::Cut)
+pub struct ryo_plan::lower::types::EmitSubject  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_plan::lower::types::EmitSubject
+impl core::convert::From<ryo_plan::lower::types::EmitSubject> for String
+impl core::convert::AsRef<str> for ryo_plan::lower::types::EmitSubject
+pub struct ryo_plan::lower::types::JudgedQuery { pub steps: ryo_operators::StepCount, pub headings: Vec<ryo_table::ColumnName> }
+pub struct ryo_plan::lower::types::Plan { pub relations: Vec<ryo_plan::PlanRelation>, pub rules: Vec<ryo_plan::PlannedRule>, pub unplanned: Vec<ryo_plan::UnplannedRule>, pub indices: std::collections::HashMap<ryo_operators::RuleOrdinal, ryo_table::Count> }
+pub struct ryo_plan::lower::types::PlanEmit { pub step: ryo_operators::StepNumber, pub subject: ryo_plan::EmitSubject, pub key: Vec<ryo_table::ColumnName>, pub subject_column: ryo_table::ColumnNumber }
+pub struct ryo_plan::lower::step_nodes::value::StepNodes
+pub fn ryo_plan::lower::step_nodes::value::StepNodes::new(std::collections::BTreeMap<ryo_plan::BindingNumber, Vec<ryo_operators::PlanNodeId>>) -> Self
+pub fn ryo_plan::lower::step_nodes::value::StepNodes::node(&self, ryo_plan::BindingNumber, ryo_operators::StepNumber) -> ryo_operators::PlanNodeId
+pub struct ryo_plan::lower::types::PlanRelation { pub name: ryo_relations::RelationName, pub source: ryo_plan::RelationSource, pub shape: ryo_table::Shape }
+pub enum ryo_plan::lower::types::RelationSource
+pub enum ryo_plan::lower::types::RelationSource::Catalog(ryo_relations::Relation)
+pub enum ryo_plan::lower::types::RelationSource::Declared
+pub enum ryo_plan::lower::types::RelationSource::Hosted(ryo_operators::HostedNumber)
+pub enum ryo_plan::lower::types::RelationSource::Observation(ryo_operators::ObservationBindingId)
+pub struct ryo_plan::lower::types::BindingNumber(pub ryo_table::Count)  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_plan::lower::types::BindingSlice  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_plan::lower::types::BindingSlice::Ordinary
+pub enum ryo_plan::lower::types::BindingSlice::FileSlice
+pub struct ryo_plan::lower::types::WorkerRule { pub rule: ryo_operators::RuleOrdinal, pub given: Vec<ryo_plan::GivenBase>, pub binding: ryo_plan::BindingNumber, pub slice: ryo_plan::BindingSlice }
+pub struct ryo_plan::lower::types::GivenBase { pub relation: ryo_operators::RelationInput, pub alias: ryo_plan::BaseAlias }
+pub struct ryo_plan::lower::types::BaseAlias  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_plan::lower::types::BaseAlias
+impl core::convert::From<ryo_plan::lower::types::BaseAlias> for u32
+pub struct ryo_plan::lower::types::UnplannedPack { pub lines: Vec<ryo_plan::UnplannedLine> }
+pub struct ryo_plan::lower::types::UnplannedLine { pub alias: ryo_plan::PackAlias, pub reason: ryo_plan::PlanLoweringError }
+pub struct ryo_plan::lower::types::PackAlias  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_plan::lower::types::PackAlias
+impl core::convert::From<ryo_plan::lower::types::PackAlias> for String
+impl core::convert::AsRef<str> for ryo_plan::lower::types::PackAlias
+impl core::clone::Clone for ryo_plan::lower::types::UnplannedPack
+impl core::fmt::Debug for ryo_plan::lower::types::UnplannedPack
+impl core::clone::Clone for ryo_plan::lower::types::UnplannedLine
+impl core::fmt::Debug for ryo_plan::lower::types::UnplannedLine
+pub struct ryo_plan::lower::types::PlannedRule { pub rule: ryo_operators::RuleOrdinal, pub steps: Vec<ryo_operators::OperatorCall>, pub emit: ryo_plan::RuleEmit, pub cut: ryo_plan::RuleCut, pub slice: ryo_plan::RuleSlice, pub scopes: Vec<ryo_operators::StepScope> }
+pub struct ryo_plan::lower::types::UnknownKind { pub word: ryo_relations::KindWord, pub languages: Vec<ryo_relations::LanguageName> }
+pub struct ryo_plan::lower::types::UnplannedRule { pub rule: ryo_operators::RuleOrdinal, pub reason: ryo_plan::PlanError }
+impl core::fmt::Display for ryo_plan::lower::types::WrittenText
+pub enum ryo_plan::lower::errors::PlanError
+pub enum ryo_plan::lower::errors::PlanError::Admission { step: ryo_operators::StepNumber, origin: ryo_ryoql::Attribution, span: ryo_ryoql::QuerySpan, fault: ryo_operators::OperatorFault }
+pub enum ryo_plan::lower::errors::PlanError::MissingEmit
+pub enum ryo_plan::lower::errors::PlanError::UnknownKind(ryo_plan::UnknownKind)
+pub enum ryo_plan::lower::errors::PlanError::Unplanned(ryo_plan::PlanLoweringError)
+pub enum ryo_plan::lower::errors::PlanError::Refused(ryo_ryoql::CheckError)
+pub enum ryo_plan::lower::errors::PlanError::UnplannedPack(ryo_plan::UnplannedPack)
+impl core::clone::Clone for ryo_plan::lower::errors::PlanError
+impl core::fmt::Debug for ryo_plan::lower::errors::PlanError
+impl core::fmt::Display for ryo_plan::lower::errors::PlanError
+impl core::clone::Clone for ryo_plan::lower::types::PlanLoweringError
+impl core::fmt::Debug for ryo_plan::lower::types::PlanLoweringError
+impl core::clone::Clone for ryo_plan::lower::types::UnknownKind
+impl core::fmt::Debug for ryo_plan::lower::types::UnknownKind
+pub enum ryo_plan::lower::types::PlanLoweringError
+pub enum ryo_plan::lower::types::PlanLoweringError::NotGiven(ryo_plan::WrittenText)
+pub enum ryo_plan::lower::types::PlanLoweringError::OperatorArgument { operator: ryo_plan::WrittenText, argument: ryo_plan::WrittenText }
+pub enum ryo_plan::lower::types::PlanLoweringError::RelationArgument(ryo_plan::WrittenText)
+pub enum ryo_plan::lower::types::PlanLoweringError::UnknownFragment(ryo_plan::WrittenText)
+pub enum ryo_plan::lower::types::PlanLoweringError::UnknownParameter(ryo_plan::WrittenText)
+pub enum ryo_plan::lower::types::PlanLoweringError::UnknownStep(ryo_plan::WrittenText)
+pub enum ryo_plan::lower::types::PlanLoweringError::UnnamedColumn
+pub enum ryo_plan::lower::types::PlanLoweringError::Unread(ryo_plan::WrittenText)
+pub struct ryo_plan::lower::types::WrittenText  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_plan::lower::types::WrittenText
+impl core::convert::From<ryo_plan::lower::types::WrittenText> for String
+impl core::convert::AsRef<str> for ryo_plan::lower::types::WrittenText
+pub use ryo_plan::lower::errors::PlanError
+pub use ryo_plan::lower::interface::Lower
+pub use ryo_plan::lower::rule_id::errors::RuleIdSchemaError
+pub use ryo_plan::lower::rule_id::value::RuleId
+pub use ryo_plan::lower::step_nodes::value::StepNodes
+pub use ryo_plan::lower::types::ContextEntry
+pub use ryo_plan::lower::types::ContextObservation
+pub use ryo_plan::lower::types::ContextTable
+pub use ryo_plan::lower::types::ContextValue
+pub use ryo_plan::lower::types::DeclaredShape
+pub use ryo_plan::lower::types::EmitSubject
+pub use ryo_plan::lower::types::JudgedQuery
+pub use ryo_plan::lower::types::LowerRequest
+pub use ryo_plan::lower::types::ObservationProducer
+pub use ryo_plan::lower::types::PackPrograms
+pub use ryo_plan::lower::types::PackRule
+pub use ryo_plan::lower::types::Plan
+pub use ryo_plan::lower::types::PlanEmit
+pub use ryo_plan::lower::types::PlanLoweringError
+pub use ryo_plan::lower::types::PlannedRule
+pub use ryo_plan::lower::types::RuleContext
+pub use ryo_plan::lower::types::RuleEmit
+pub use ryo_plan::lower::types::RuleRole
+pub use ryo_plan::lower::types::UnknownKind
+pub use ryo_plan::lower::types::UnplannedRule
+pub use ryo_plan::lower::types::PlanRelation
+pub use ryo_plan::lower::types::RelationSource
+pub use ryo_plan::lower::types::WorkerRule
+pub use ryo_plan::lower::types::GivenBase
+pub use ryo_plan::lower::types::BindingNumber
+pub use ryo_plan::lower::types::BindingSlice
+pub use ryo_plan::lower::types::BaseAlias
+pub use ryo_plan::lower::types::UnplannedPack
+pub use ryo_plan::lower::types::UnplannedLine
+pub use ryo_plan::lower::types::PackAlias
+pub use ryo_plan::lower::types::WrittenText
+pub use ryo_plan::partition::types::Crossing
+pub use ryo_plan::partition::types::CrossingKey
+pub use ryo_plan::partition::types::CrossingBound
+pub use ryo_plan::partition::types::Cut
+pub use ryo_plan::partition::types::FileSlice
+pub use ryo_plan::partition::types::KeyBytes
+pub use ryo_plan::partition::types::NodeDemand
+pub use ryo_plan::partition::types::RuleCut
+pub use ryo_plan::partition::types::RuleSlice
+
+# The two injected seams, the values they name, and the crate's measuring points (spec.md section 9)
+pub trait ryo_plan::passes::interface::Passes: Send + Sync
+pub fn ryo_plan::passes::interface::Passes::mark(&self, &mut ryo_plan::expansion::steps::value::Steps)
+pub trait ryo_plan::partition::interface::Partition: Send + Sync
+pub fn ryo_plan::partition::interface::Partition::cut(&self, &ryo_plan::expansion::steps::value::Steps, ryo_operators::RuleOrdinal) -> ryo_plan::partition::partitioned_rule::value::PartitionedRule
+pub struct ryo_plan::expansion::steps::value::Steps
+pub fn ryo_plan::expansion::steps::value::Steps::calls(&self) -> &[ryo_operators::OperatorCall]
+pub fn ryo_plan::expansion::steps::value::Steps::readers(&self, ryo_operators::StepNumber) -> &[ryo_operators::StepNumber]
+pub fn ryo_plan::expansion::steps::value::Steps::shape(&self, ryo_operators::StepNumber) -> &ryo_table::Shape
+pub fn ryo_plan::expansion::steps::value::Steps::replace(&mut self, ryo_operators::StepNumber, ryo_operators::OperatorCall, ryo_operators::StepInputs)
+pub fn ryo_plan::expansion::steps::value::Steps::emitted(&self, ryo_operators::StepNumber) -> ryo_tree::Presence
+pub fn ryo_plan::expansion::steps::value::Steps::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleEmit
+pub fn ryo_plan::expansion::steps::value::Steps::bases(&self, ryo_operators::StepNumber) -> &[ryo_plan::BaseUse]
+pub enum ryo_plan::partition::types::BaseUse
+pub enum ryo_plan::partition::types::BaseUse::Catalog { relation: ryo_relations::Relation, scope: ryo_relations::RowScope, form: ryo_relations::FactForm }
+pub enum ryo_plan::partition::types::BaseUse::Hosted { host: ryo_operators::HostedNumber, file_columns: Box<[ryo_table::ColumnNumber]> }
+pub enum ryo_plan::partition::types::BaseUse::Declared(ryo_relations::RelationName)
+pub enum ryo_plan::partition::types::BaseUse::Observation(ryo_operators::ObservationBindingId)
+pub use ryo_plan::partition::types::BaseUse
+pub struct ryo_plan::partition::partitioned_rule::value::PartitionedRule
+pub fn ryo_plan::partition::partitioned_rule::value::PartitionedRule::new(ryo_plan::RuleCut, ryo_plan::RuleSlice, Vec<ryo_operators::StepScope>) -> Self
+
+
+# PORTS
+# none: this crate needs no port
+
+# FACTORIES (not a contract)
+impl<E: ryo_plan::lower::service::LowerEnv> ryo_plan::Lower for ryo_plan::lower::service::LowerService<E>
+pub struct ryo_plan::lower::service::LowerService<E>
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Description, E::Terms, E::Operators, E::Passes, E::Partition, E::Instruments) -> Self where E: ryo_plan::lower::service::LowerEnv
+pub use ryo_plan::lower::service::LowerService
+pub trait ryo_plan::lower::service::LowerEnv: Send + Sync
+pub type ryo_plan::lower::service::LowerEnv::Compare: ryo_operators::Compare + Send + Sync
+pub type ryo_plan::lower::service::LowerEnv::Catalog: ryo_relations::Catalog + Send + Sync
+pub type ryo_plan::lower::service::LowerEnv::Description: ryo_relations::Description + Send + Sync
+pub type ryo_plan::lower::service::LowerEnv::Terms: ryo_relations::Terms + Send + Sync
+pub type ryo_plan::lower::service::LowerEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync
+
+# The environment's seams and kit, and the two services that take the kit
+pub type ryo_plan::lower::service::LowerEnv::Passes: ryo_plan::passes::interface::Passes
+pub type ryo_plan::lower::service::LowerEnv::Partition: ryo_plan::partition::interface::Partition
+pub type ryo_plan::lower::service::LowerEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub struct ryo_plan::passes::service::PassesService<I>
+pub fn ryo_plan::passes::service::PassesService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::passes::interface::Passes for ryo_plan::passes::service::PassesService<I>
+pub struct ryo_plan::partition::service::PartitionService<I>
+pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>
+
+# NO LONGER PUBLIC
+pub const fn ryo_plan::lower::types::BaseAlias::from_le_bytes([u8; 4]) -> Self  -- removed: binding aliases are numeric identities; no consumer decodes bytes
+pub enum ryo_plan::lower::types::PlanPoint  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Lower  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::LowerPack  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Expansion  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Typing  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::PassUses  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::PassSemijoins  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::PassCounts  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::PassAxes  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Partition  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::KindCheck  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Logical  -- SURFACE private: only plan emits these points
+pub enum ryo_plan::lower::types::PlanPoint::Judge  -- SURFACE private: only plan emits these points
+impl core::convert::From<ryo_plan::lower::types::PlanPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: only plan emits these points
+pub struct ryo_plan::lower::service::LowerService<E>  -- replaced by the line that takes the kit
+pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  -- replaced by the line that takes the kit
+# Never public, so not listed line by line: the crate-private concepts `expansion/`, `typing/`, `kind_check/` (each a
+# `pub(crate)` trait and its service, sheet 5t), and the values they pass between them (`SourceFrame`, `StepColumns`,
+# `TypingError`, `ArgumentFault`, `LocatedFault`, `KindVerdict`, `SharedSteps`). Each is one stage of the one lowering
+# behind `Lower`; no caller outside the crate names one, and a test reaches them in the crate.
+# Renamed by the domain pattern (the domain pattern):
+pub trait ryo_plan::LowerUseCase  -- now `ryo_plan::lower::interface::Lower` (V19, V36)
+pub struct ryo_plan::LowerUseCaseImpl<C>  -- now `ryo_plan::lower::service::LowerService<E>` (V44)
+# Moved out of the public listing (no bare primitive):
+pub struct ryo_plan::StepCount(pub u64)  -- no-bare-integers: defined by domain/operators as `ryo_operators::StepCount(pub u64)`, which `RunCounts` needs and operators may not import plan; one definition
+impl core::convert::AsRef<str> for ryo_plan::RuleId  -- no-bare-text: dropped: a rule id's text is read through its `Display`
+# On build 139 (2a207464c): 49 public items (plus 2 methods) in the concept; 16 carry over as types above (9 of
+# plan_lowering, 6 of finish_plans, `Partition` as `Cut`), the rest go private, move, or are replaced:
+pub mod ryo_query_language::domain::plan_lowering  -- leaves query_language for this crate; its 15 public items: 9 carried or renamed above, the rest below
+pub fn ryo_query_language::domain::plan_lowering::service::lowered(&PackPrograms, PlanningStage) -> FinishPlan  -- becomes `Lower::lower`
+pub struct ryo_query_language::domain::plan_lowering::shared::SharedSteps (+ append, finish)  -- private: the one hash-consing, used by `lower` (each pack's numbering and each rule's split, lower.rs:194-202) and by `logical` (the shared binding merge, shared.rs:42-63); no other crate merges steps
+pub fn ryo_query_language::domain::plan_lowering::service::mark_through(&mut FinishPlan, PlanningStage)  -- private: `lower` always runs to the plan that runs (Axes)
+pub fn ryo_query_language::domain::plan_lowering::service::passed(&mut FinishPlan, PlanningStage) -> usize  -- private (no caller: the executor imports it and never calls it)
+pub enum ryo_query_language::domain::plan_lowering::types::PlanningStage  -- private: the stage boundary of the Python prototype's chain, read by no caller but the three `Expanded`-then-`Axes` pairs `lower` replaces (lower.rs twice, keeper.rs once)
+pub enum ryo_query_language::domain::plan_lowering::types::RuleProgram  -- stays in ryoql (its api.txt), with `UnreadQuery`
+pub mod ryo_query_language::domain::kind_check  -- leaves query_language
+pub fn ryo_query_language::domain::kind_check::service::asked(&FinishPlan) -> Vec<(Test, String)>  -- private behind `lower` and `judge`
+pub fn ryo_query_language::domain::kind_check::service::unknown_word  -- inside `lower` and `judge`
+pub fn ryo_query_language::domain::kind_check::service::unknown_message(&str, &KindVocabularies) -> String  -- becomes `Display for UnknownKind`
+pub fn ryo_query_language::domain::kind_check::service::names_kind(Test, &str, &KindVocabularies) -> bool  -- to operators (`Compare::bind`, then `BoundComparison::holds` per kind); the loop over languages stays private here
+pub fn ryo_query_language::domain::kind_check::location::located / pub type Placed  -- to ryoql (`Check::locate`, its api.txt)
+pub struct ryo_values::domain::finish_plans::types::UnplannedReason(pub Box<str>)  -- gone: `UnplannedRule::reason` is the typed error
+pub fn ryo_values::domain::finish_plans::service::readers(&[FinishStep]) -> Vec<Vec<StepNumber>>  -- private to the passes and the cut (its one reader is plan_lowering/readers)
+# values::finish_plans has 166 public items at the tip (96 const, 49 struct, 17 enum, 4 fn); 7 types are the plan's (above,
+# FinishPlan renamed `Plan`); `readers` goes private; the other 158 (FinishStep, the 37 argument types, the expressions, the
+# 96 operator and argument name constants, `inputs`, `extend_inputs`, `direction_name`) are operators' (its api.txt).
+pub struct ryo_executor::finish::partition::Partition { domains, ancestor_domains, reach, inputs, columns, filters, local_emit, file_steps }  -- replaced by `Cut`
+pub fn ryo_executor::finish::partition::{with_file_slice, file_steps, local_steps, slice_readers_bind_file, file_steps_by, classify, partition, mark_columns}  -- private behind `lower` (8 functions over the executor's `Exec`/`Run`); `with_file_slice`'s answer is public as `PlannedRule.slice`
+pub struct ryo_executor::lower::PackTexts / pub fn parsed  -- to ryoql (`Parse::parse`, its api.txt)
+pub struct ryo_executor::lower::ReadPack  -- gone: it held the typed plan beside the executor's for the screen; `lower` returns the one plan
+pub struct ryo_executor::lower::{Producer, Observation}  -- a request's observation inputs: become `ContextObservation`/`ObservationProducer` where the request is read (programs)
+pub struct ryo_executor::lower::SharedPlanData / pub fn intern  -- private inside `lower`: literal rows, conditions and projections interned across compatible and independent packs in one load
+pub fn ryo_executor::lower::{query_parts, query_batch, finish_plan}  -- private inside `lower`: one lowering per compatible catalog group, then each rule's split plan (`query_batch`'s loop, lower.rs:175-204) or the pack's whole plan (`finish_plan`) as `PlannedRule.steps`
+pub struct ryo_executor::check_session::shared::ReaderPlan (+ add, append, plan, finish)  -- split by M9: `append`'s merge (shared.rs:42-63), with the base aliases `add` makes (shared.rs:17-40) handed in as `WorkerRule.given`, is `logical`'s, through the private `SharedSteps`; making the aliases and `plan`/`finish` are programs' binding per call for each compatible load and target (programs' listing)
+pub fn ryo_executor::check_session::kinds::unknown  -- inside `lower` (no `unknown_kind` method; each rule's first unknown word is its `UnplannedRule` with `PlanError::UnknownKind`; each pattern is bound when it is asked, as build 139's `names_kind`)
+pub(super) fn ryo_query_language::inbound::use_cases::typecheck::keeper::lowered_plan  -- becomes `judge`
+# On main (f4ae3bd802): 27 public items (plus 1 method) in the concept; none is restored as is:
+pub trait ryo_query_language::inbound::use_cases::compile::interface::CompileUseCase (+ compile, CompileReport, CompileError, CompileUseCaseImpl, new)  -- main's planner; deleted at fd6122c42a; its role is `Lower::lower` (ryoql's api.txt lists it too)
+pub struct ryo_values::domain::plans::types::{Plan, Emit, RuleReads} / pub fn reads_of  -- main's plan type with per-step scope and frontier; deleted; replaced by `Plan` and `Cut`; the reads per rule are operators' `PhysicalPlan::demands`
+pub struct ryo_values::domain::plans::types::{PlanStep, Operation} / pub fn {inputs_of, named, each_input, kind_of, comparisons_of}  -- still at the tip, read only by ryoql's older lowering: ryoql's (its decision 1)
+pub fn ryo_execution_domain::domain::kind_check::service::{kinds_asked, first_unknown, unknown_message, refusal} / pub struct {AskedKind, RulePlace, UnknownKind, KindOrigin, KindMessage, KindRefusal}  -- main's kind check over main's plan; deleted at c46607e439; replaced by the kind check inside `lower`/`judge` and `UnknownKind`
+pub enum ryo_values::domain::plan_parts::types::StepScope  -- operators' (its api.txt, `StepScope`), read here by `Cut`

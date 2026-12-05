@@ -1,0 +1,42 @@
+description = "Selects each concept the placing spec lists in `contracts`: the condition on which it has its crate-local cases and no service."
+why = "A contract concept is one whose interface another crate implements (the store implements `ryo_table::Tables`, a language `ryo_relations::RowWriter`): its crate owns the trait and its crate-local cases (`fixtures/contract.rs`), and has no implementation of its own. The product states which concepts these are, by directory name, so the spec can ask for the cases and refuse a service there, and ask for a service everywhere else."
+params = { contracts = { type = "set<string>", description = "The directory names of the contract concepts." } }
+
+query = '''
+param contracts: set<string>;
+let files = select l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."kind" = "source-file";
+let concepts = capture(from=files, path="file", pattern="{*prefix}/{concept}/interface.rs", captures=["prefix", "concept"]);
+let listed = select * from concepts where concept in $contracts;
+let found = project(from=listed, columns=["file", "span"]);
+emit found subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this concept is a contract"
+help = "A contract concept has its interface and its crate-local cases, and no service."
+
+[given]
+include = ['**/interface.rs']
+params = { contracts = ['tables'] }
+
+[[scenarios]]
+id = 'listed-concept-selected'
+scenario = 'A listed concept is selected.'
+given.files.'src/tables/interface.rs' = '''
+pub trait Tables {
+    fn rows(&self) -> usize;
+}
+'''
+then.findings = [
+  { path = 'src/tables/interface.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'other-concept'
+scenario = 'A concept not listed is not selected.'
+given.files.'src/lookup/interface.rs' = '''
+pub trait Lookup {
+    fn find(&self) -> u32;
+}
+'''

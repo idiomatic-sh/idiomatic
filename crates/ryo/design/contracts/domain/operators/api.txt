@@ -1,0 +1,1138 @@
+# idiomatic-sh-ryo-operators  library ryo_operators
+#
+# The public interface of domain/operators, one public item per line. The evidence behind each line is in sheet.md
+# (section 5, each quote with @<rev>:<path>:<line>); spec.md states the contract.
+# Programs prepares once per rule at load and once per call per compatible load and target before workers start.
+# Run evaluates one demanded node per file. OperatorCatalog and Compare provide the corresponding read interfaces.
+# Four concepts, each a directory with one interface (`interface.rs`) and its service (`service.rs`): `prepare/`
+# (`Prepare`), `run/` (`Run`, with its handles `PlanInputs` and `Resources`), `operator_catalog/` (`OperatorCatalog`, with
+# the operators collection), `compare/` (`Compare`, with the functions collection); plus `kernels/` and `stops/`. Each
+# line's path shows where the item is defined: its concept directory and primitive file (`types`, `interface`, `service`,
+# `<value>::value`). `src/lib.rs` re-exports every item flat, so callers and the signatures below name it at the root
+# (`ryo_operators::PlanNodeId`). `S: ryo_table::Tables`; `&mut impl ryo_symbols::Intern`:
+# Preparation interns into the load or call dictionary; worker first-ask completion uses Resources::symbols().
+# `Prepare` and `Run` have generic methods, so they are not object-safe: every holder is generic; no `dyn` of either
+# exists anywhere (static-domain-interfaces), and no method has a body.
+# `Run<S>` is generic at the trait; `FileBuffers::open` makes the worker's store from the injected factory; `PlanInputs::fill`
+# takes the buffers and a sequential reborrow of the unique run dictionary from Resources.
+# No `Option`, bare primitive, tuple or `Arc` in a public line; every enum lists its variants as the code at 2a207464c has
+# them; every argument struct lists the tip's fields. There is no describe method and no step ledger.
+# No layout word appears in any signature: `Table`, `Value`, `ColumnsView`, `Vec<Vec<u64>>`, `cols`, `cells`, `&[Value]`
+# and the tip's `Rc<Table>` are absent on purpose (sheet section 9; the table sheet's decision 1).
+# Every line that names a type of ryo_table is UNPROVEN until the table spike (gate-outcome.md section 8.9, S1) records a pass.
+# Imports: ryo_table, ryo_tree, ryo_symbols, ryo_relations, ryo_measure (sheet section 9, decision 5).
+#
+# Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer, error and value
+# types they reach); PORTS is the contract it needs or implements, with everything an implementer must build; FACTORIES
+# is the wiring an edge calls, not a contract. Items that are no longer public are listed last under NO LONGER PUBLIC,
+# each with `  -- ` and its reason (`  -- SURFACE private:` for an item kept in the crate as `pub(crate)`).
+
+# ======== prepare/ : per rule at load and per merged language at call entry ========
+# USE CASES
+pub trait ryo_operators::prepare::interface::Prepare: Sync
+#   - a domain interface is named for its concept directory `prepare/`, no `UseCase` suffix (kind-suffix 0.2.0; V18)
+pub fn ryo_operators::prepare::interface::Prepare::prepare(&self, &ryo_operators::LogicalProgram<'_>, &[ryo_table::CellWord], &mut impl ryo_symbols::Intern) -> Result<ryo_operators::PreparedProgram, ryo_operators::OperatorFault>
+#   - kind codes index the owner loan; retain selected codes, never the slice. A load-only graph receives an empty loan.
+#   - makes the node graph, shapes, summaries, demands and subject scopes, and the records every worker shares (each matcher-free select record and its kernel recipe, static file tests, compiled literal patterns; upgrades.md section 4); every other bound record (a select with a regex, constant tables, filters, join keys, the rest of decision 12) is made by the driver at the node's FIRST ASK, once per worker, and kept in the worker's `FileBuffers` across files
+#   - programs calls once per rule into its load dictionary and once per call per compatible load and target into the owner dictionary.
+# -- what `prepare` takes: the program the `plan` crate writes --
+pub enum ryo_operators::prepare::types::PlanInput<'p>
+#   - Supplied addresses index the bound array; Hosted numbers index load declarations.
+pub enum ryo_operators::prepare::types::PlanInput::Frontier(ryo_operators::FrontierPlace)
+pub enum ryo_operators::prepare::types::PlanInput::Hosted(ryo_operators::HostedNumber)
+pub enum ryo_operators::prepare::types::PlanInput::Supplied(ryo_operators::InputNumber)
+#   - main reached the host's rows through `Operation::Hosted`, an operator; it is an input
+pub enum ryo_operators::prepare::types::PlanInput::Node(ryo_operators::PlanNodeId)
+pub enum ryo_operators::prepare::types::PlanInput::Observation(ryo_operators::BoundObservationPlace)
+pub enum ryo_operators::prepare::types::PlanInput::Relation(ryo_operators::RelationInput)
+pub enum ryo_operators::prepare::types::PlanInput::Catalog { input: ryo_operators::RelationInput, relation: ryo_relations::Relation, slot: ryo_table::Count }
+#   - main `Relation(Relation)` named the catalog's enum
+pub enum ryo_operators::prepare::types::PlanInput::Tree(ryo_operators::TreeInput<'p>)
+#   - Plan declares the candidate; per-file provider guards resolve Filled, Own or Whole. TokenLinks reads facts in provider order.
+pub enum ryo_operators::prepare::types::StepScope  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::prepare::types::StepScope::CrossFile
+pub enum ryo_operators::prepare::types::StepScope::PerFile
+pub enum ryo_operators::prepare::types::TreeForm  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::prepare::types::TreeForm::Edges
+pub enum ryo_operators::prepare::types::TreeForm::Elements
+pub enum ryo_operators::prepare::types::TreeForm::Places
+pub enum ryo_operators::prepare::types::TreeForm::TokenLinks
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::emit(&mut self, ryo_operators::RuleOrdinal, ryo_operators::PlanNodeId, ryo_table::ColumnNumber)
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::subject(&mut self, ryo_operators::PlanNodeId, ryo_operators::SubjectScope)
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::input(&mut self, ryo_operators::PlanInput<'p>, ryo_table::Shape)
+#   - the shape of every input that is not a node (a relation, the tree, a frontier place, an observation, a host relation), declared once before a node reads it; without it `plan` cannot compute `PreparedProgram::shape` for any node reading a relation, since plan supplies catalog shapes and stable slot ordinals (decision 5); `plan` refuses an undeclared input with `OperatorFault::Unbound`; main read these columns from `ryo_relations`
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::new() -> Self
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::node(&mut self, ryo_operators::LogicalNode<'p>) -> ryo_operators::PlanNodeId
+pub struct ryo_operators::prepare::types::LogicalNode<'p> { pub call: &'p ryo_operators::OperatorCall, pub inputs: ryo_operators::PlanInputList<'p>, pub scope: ryo_operators::StepScope }
+#   - main's `operation: &'p Operation` (values' plan enum) becomes this crate's `OperatorCall`; main's `bindings: NodeBindings<'p>` goes, as `plan` resolves parameters before the call (the tip's lowering does)
+pub struct ryo_operators::prepare::logical_program::value::LogicalProgram<'p>
+pub struct ryo_operators::prepare::types::PlanInputList<'p>(pub &'p [ryo_operators::PlanInput<'p>])
+#   - main's `&'p [PlanInput]`; the element gains the lifetime of `TreeInput`
+pub struct ryo_operators::prepare::types::PlanNodeId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::prepare::types::PlanNodeId
+impl core::convert::From<ryo_operators::prepare::types::PlanNodeId> for u32
+pub struct ryo_operators::prepare::types::TreeInput<'p> { pub relation: ryo_operators::RelationInput, pub catalog: ryo_relations::Relation, pub slot: ryo_table::Count, pub form: ryo_operators::TreeForm, pub columns: &'p [ryo_table::ColumnNumber] }
+# -- one operator call: ONE list of the operators (replaces five) --
+pub struct ryo_operators::prepare::types::StepNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_operators::prepare::types::StepNumber
+impl core::convert::From<ryo_operators::prepare::types::StepNumber> for usize
+pub enum ryo_operators::prepare::types::Gate
+#   - main's designed `PresenceMask` (execution_domain operator contract, deleted at c46607e439) and screening's pass-through: the screen's logical gate (`StepSummary::gate`), which inputs must have a row for the step to answer any row
+#   - `run` does not read it: the run-time gate is the frame's one input (the tip's `Frame::gate`, frame.rs:56-66: `left` for union, antijoin, intersection, difference, ordered-match, as-of; `edges` for cycles, closure, follow; none for base, select, rows, worklist; `from` for the rest; none for a union and a nondistinct group-count with active semi path and a present counted first input), kept crate-private in `PreparedProgram`'s per-node frame
+pub enum ryo_operators::prepare::types::Gate::AllOf(ryo_operators::InputSet)
+#   - main `PresenceMask::AllOf(InputMask)`: every listed input must have a row
+pub enum ryo_operators::prepare::types::Gate::AnyOf(ryo_operators::InputSet)
+#   - main `PresenceMask::AnyOf(InputMask)`: at least one must
+pub enum ryo_operators::prepare::types::Gate::Always
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::demands(&self) -> &[ryo_operators::InputDemand]
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::call(&self, ryo_operators::PlanNodeId) -> &ryo_operators::OperatorCall
+#   - each node's typed call lent, so the screen derives its tests from the one plan's steps (screen A4) and nothing re-derives a step; the carrier of perf row 35 (pairs asked django 175,831 -> 111,944; preparation 1.0-1.4 -> 0.045-0.05 CPU-s)
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::inputs(&self, ryo_operators::PlanNodeId) -> &[ryo_operators::PlanNodeId]
+#   - a node's producer nodes, in input order (row 35; screen A4); with `call` this is the whole step graph
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::sources(&self, ryo_operators::PlanNodeId) -> &[ryo_operators::BoundSource]
+pub enum ryo_operators::prepare::types::BoundSource
+pub enum ryo_operators::prepare::types::BoundSource::Node(ryo_operators::PlanNodeId)
+pub enum ryo_operators::prepare::types::BoundSource::Catalog { relation: ryo_relations::Relation, slot: ryo_table::Count }
+pub enum ryo_operators::prepare::types::BoundSource::Tree { relation: ryo_relations::Relation, slot: ryo_table::Count, form: ryo_operators::TreeForm, columns: Box<[ryo_table::ColumnNumber]> }
+pub enum ryo_operators::prepare::types::BoundSource::Other
+pub use ryo_operators::prepare::types::BoundSource
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::refused(&self) -> &[ryo_operators::RuleFault]
+#   - preserve the exact dense emit ordinal on both refused and rule_demands; a faulted rule's emits are dropped and the rest of the pack runs (programs V4)
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::subject_scope(&self, ryo_operators::PlanNodeId) -> ryo_operators::SubjectScope
+#   - the tip's `subject_scope::Use` per node: `File(col)` restricts, `Whole` and `Unseen` keep every row (subject_scope.rs:8-13, :154); the file-subject column of a closed (cross-file) input node, from plan's `Crossing.subject` at load; `run` keeps only rows whose subject is admitted (`PlanInputs::phase`, `RunPhase::AfterLastFile(AdmittedSubjects)`); The carrier of row 23's second half (project 29.306 -> 3.565 CPU-s, 312e6c6d46 `subject_scope::restrict`), compiled at load instead of the tip's run-time plan walk (project P3)
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::gate(&self, ryo_operators::PlanNodeId) -> &ryo_operators::Gate
+#   - the screen's logical gate of the node (the same value as `summary(node).gate`); `run` reads the frame's one gate input instead (see `Gate`)
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::shape(&self, ryo_operators::PlanNodeId) -> &ryo_table::Shape
+#   - the tip's `Exec::schema`, computed once in `plan`
+pub enum ryo_operators::prepare::types::SubjectScope
+pub enum ryo_operators::prepare::types::SubjectScope::AllRows
+pub enum ryo_operators::prepare::types::SubjectScope::AdmittedBy(ryo_table::ColumnNumber)
+pub struct ryo_operators::prepare::types::InputSet(pub Box<[ryo_operators::InputNumber]>)
+pub struct ryo_operators::prepare::types::InputDemand { pub input: ryo_operators::RelationInput, pub demand: ryo_operators::Demand }
+pub struct ryo_operators::prepare::types::RuleFault { pub rule: ryo_operators::RuleOrdinal, pub fault: ryo_operators::OperatorFault }
+pub struct ryo_operators::prepare::prepared_program::value::PreparedProgram
+#   - prepared once per call per compatible load and target, on the owner before the workers start (upgrades.md sections 2 and 4), with the call's dictionary (`Prepare::prepare(.., &mut impl Intern)`); one plan shared by every worker
+#   - Send + Sync; holds the node graph, each node's call, shape, gate, summary, subject scope and the demands, and the shared records of upgrades.md section 4; every other node's `PreparedStep` is made at the node's first ask and kept in the worker's `FileBuffers` (decision 18); main's fields stay private
+impl core::default::Default for ryo_operators::prepare::prepared_program::value::PreparedProgram
+#   - the empty program: no node, no demand, no refused rule; the plan a bind holds when its `Prepare::prepare` faulted (programs' `BoundPrograms::plan()`, ledger L63, L72); build 139 has no fault at bind (check_session.rs:989-990), so this only makes the failure case writable
+# -- the two calls --
+pub trait ryo_operators::run::interface::Run<S: ryo_table::Tables>: Sync
+#   - generic over the store at the trait, not the method: `run` takes the file's buffers (which hold the worker's store) and names no store of its own; `RunService` implements it for every store; named for `run/` (kind-suffix 0.2.0; V18)
+pub fn ryo_operators::run::interface::Run::run(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &mut impl ryo_operators::PlanInputs<S>, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>
+pub fn ryo_operators::run::interface::Run::as_of_excluding(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &[ryo_table::CellWord], &mut ryo_operators::FileBuffers<S>, &mut impl ryo_operators::PlanInputs<S>, &mut impl ryo_operators::Resources) -> Result<(), ryo_operators::OperatorFault>
+#   - exclude file partitions before nearest selection, then remember the restricted result in this frame.
+#   - one store, no alias, the per-cell read still static
+#   - evaluates as build 139's `Exec::eval` (M7): a kernel pulls each producer it reads, when it reads it, through its `KernelRun`, and the keyed antijoin probes the right side by the left's distinct keys (`Exec::probe`, finish.rs:1785-1851; finish/antijoin_kernel.rs:129-133); a producer no kernel reads is never made (`NodeRows::Absent`)
+#   - the order of work for one node, as finish.rs:1696-1761 (`res_body`, `make_`): (1) already in the buffers: answered (a view whose relation is not filled yet is filled first); (2) the cross-file run's population share: read whole by `full()`, made once, as `make_` does (finish.rs:1724-1727, population.rs:490-567); (3) a view: its relation filled, the view lent unmade; (4) a seeded or constant node (`FileBuffers::seed`, the tip's `run_memo`): answered; (5) `Stops::stopped`: `Empty` answers `NodeRows::Empty`, no producer made; (6) the frame's one gate input (see `Gate`) made whole, or its population share read: no row answers `NodeRows::Empty`; (7) the node's kernel through the injected `Kernels<S>`
+#   - `RunCounts`: steps (6) and (7) each add one step run and mark the node made, as `total_runs += 1; made[node] = true` (finish.rs:1745, :1755); a keyed read and a view made whole add the same (keyed.rs:122, finish.rs:1914, unless a row stream already counted it); (1) to (5) add nothing
+#   - no method-level `<S: Tables>`: `S` is `Run<S>`'s; the inputs are the entity (the program, the node, the file's buffers, the file's inputs and resources); named for `run/` (kind-suffix 0.2.0; V18); main's `&mut FileBuffers, &dyn PlanInputs, &mut dyn Resources` become generic (no `dyn` on the hot path), the buffers carry the worker's store, and the inputs are `&mut` so a kernel, a view or a stop leaf can fill a relation the first time it reads it (`PlanInputs::fill`, the tip's `load_fact`, finish.rs:2438)
+#   - called by execute once per emitted node per file and by project in the cross-file run; a kernel's own pulls do not re-enter `run`: they are `KernelRun`'s crate-private calls on the same driver
+pub struct ryo_operators::run::types::RunCounts { pub step_runs: ryo_operators::StepCount, pub nodes_made: ryo_operators::StepCount }
+#   - one file's run and made counts, always counted (no cargo feature): `step_runs` adds one per counted run (see `Run::run`), as build 139's `stats.total_runs`; `nodes_made` counts the nodes made for the first time in the worker during the file: the made marks are kept across files and never cleared (`made: vec![false; k]` once per `Exec`, finish.rs:1284; counted at check_session.rs:1652), so a node made again in a later file adds a step run, not a made node; so execute's `ScanCounters.step_runs`/`nodes_made` and lint's `ryo::node_counters` event have a source (execute B4)
+pub struct ryo_operators::run::types::StepCount  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_operators::run::types::StepCount
+impl core::convert::From<ryo_operators::run::types::StepCount> for u64
+#   - defined here, in the crate that runs steps, because `RunCounts` needs it and operators may not import plan; plan's `judge` and execute's `ScanCounters` name `ryo_operators::StepCount`
+pub struct ryo_operators::run::types::WithheldInput  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::run::types::WithheldInput
+impl core::convert::From<ryo_operators::run::types::WithheldInput> for u32
+# -- one worker's buffers: opaque; made once per worker, handed to `run`, read for the emitted node's rows --
+# Review section C: the buffers' internals (counters, per-node feeds, release and retain bookkeeping) are one worker's
+# inside and stay behind `run`; execute makes one per worker, passes it to `run`, reads a node's rows and ends the file.
+pub enum ryo_operators::run::types::NodeRows<'b, S: ryo_table::Tables + 'b>
+#   - main `NodeRows<'b> { Materialized(&'b Table), Absent }`; `S: 'b` because `TablePort::Reader<'t>` requires `Self: 't`
+pub enum ryo_operators::run::types::NodeRows::Absent
+pub enum ryo_operators::run::types::NodeRows::Empty
+#   - the node ran (or its gate emptied it) and answered no row; no table is made or read for it (the tip's shared empty answer per node, `Exec::empty_rc`, finish.rs:1937; perf row 38: 2,299 k of django's step runs answer nothing)
+pub enum ryo_operators::run::types::NodeRows::Materialized(S::Reader<'b>)
+#   - same; the reader is built once per `rows` call: a caller holds it for its loop, never calls `rows` per row
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::counts(&self) -> ryo_operators::RunCounts
+#   - the open file's counts, read by execute before `ended()` (execute B4)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::open(&impl ryo_table::StoreFactory<Store = S>, ryo_table::WorkerShare) -> Self
+#   - the worker's store is made here, on the worker's thread, from the factory the opening service holds (execute's scan, project's cross-file); the worker's store moves in, so a table is made and released on one worker (perf row 37)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::rows(&self, ryo_operators::PlanNodeId) -> ryo_operators::NodeRows<'_, S>
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::table(&self, ryo_operators::PlanNodeId) -> ryo_operators::NodeTable<S::Table>
+pub enum ryo_operators::run::types::NodeTable<T>
+pub enum ryo_operators::run::types::NodeTable::Absent
+pub enum ryo_operators::run::types::NodeTable::Empty
+pub enum ryo_operators::run::types::NodeTable::Materialized(T)
+#   - see `NodeRows`; a node's rows stay until `ended()` (as the tip's `File::memo`): `run` cannot release after a "last reader" because which rules run in a file is the screen's per-file answer, which the plan does not hold (main made the caller say it, `FileBuffers::used`/`unread`, file_buffers/value.rs:241, 270)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::seed(&mut self, ryo_operators::PlanNodeId, S::Table)
+#   - build 139's `exec.run_memo[i] = Some(table)` (finish/session.rs:205-221): a node's result seeded from the reuse memo before `run`, so the node is not made again; cross_file's private memo calls it
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::prepare(&mut self, &ryo_table::Shape) -> S::Prepared
+#   - the store's `prepare` done by the buffers that own it: a fill's shape in the worker's store (execute's language, host and project fills; the cross-file inputs)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write(&mut self, &S::Prepared, ryo_table::RowCount) -> S::Writer
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_prefix(&mut self, &S::Prepared, ryo_table::RowCount, ryo_table::Count) -> S::Writer
+#   - the store's `write` done by the buffers: the fill's writer (`TableFill`) in the worker's store, finished by the caller (`TableWrite::finish`)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_filled(&mut self, &S::Prepared, ryo_table::RowCount) -> S::Filler
+#   - the store's `write_filled` done by the buffers: opens a language fill's `Filler` (`TableFill`), handed to the language; the map is installed at the first eligible whole bind
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::filled(&mut self, S::Filler) -> Result<S::Validated, ryo_table::TableError>
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::raw<'t>(&self, &'t S::Validated) -> S::Reader<'t> where S: 't
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::bind_words(&mut self, &S::Validated, impl FnOnce() -> ryo_table::WordMap)
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::bound(&self, &S::Validated) -> S::Table
+#   - validate dimensions first; preserve raw words and install the map on the first eligible whole bind.
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::read<'t>(&mut self, &'t S::Table) -> S::Reader<'t> where S: 't
+#   - the store's `read` done by the buffers: a reader of a filled table (the screen's `ScreenFile::facts`), `Copy`, borrowing the table and not the buffers (as `Tables::read`), so the caller makes it before the screen and the buffers stay free for `run`
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_answers(&mut self, &S::Prepared, ryo_table::RowCount) -> S::AnswerWriter
+#   - the store's `write_answers` done by the buffers: execute writes each kept row, typed, once, straight into the rule's packed answer rows, as build 139's `typed` builds `Row.words` (M1; table decision 13, store decision 9); no second copy
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::pack<N: ryo_table::CarryNumbers>(&mut self, &S::Table, ryo_table::CellWord, &[ryo_table::ColumnNumber], &mut N) -> Result<S::Packed, ryo_table::TableError>
+#   - the store's `pack` done by the buffers, handed what build 139's `World::carry` reads (the file, the columns the cut reads, the caller's `CarryNumbers`): what crosses, once per file per crossing (M3, `CrossFileSink::rows`); the `TableError` is the caller's to answer (execute's hand-over), never unwrapped
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::population(&mut self, &S::Prepared, &[&S::Packed]) -> Result<S::Table, ryo_table::TableError>
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::same_rows(&self, &S::Table, &S::Table) -> ryo_table::PopulationEquality
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::cells(&self, &S::Table) -> ryo_table::Count
+#   - the store's `population` done by the buffers, with the step's prepared shape (made by `FileBuffers::prepare(&shape)`): a file's share of the project population, or the cross-file run's joined blocks, as a table of the worker's store (M5; project 11.11); refuses `TableError::ShapesDiffer` for a piece whose shape differs from the step's, and zero pieces answer an empty table of the step's shape (session.rs:77-80, frontier.rs:248); the `TableError` is project's to answer, never unwrapped
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::release(&mut self, S::Table)
+#   - the store's `release` done by the buffers: a table's columns back to the worker's pool
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::request_ended(&mut self)
+#   - extend protection before evaluation; invalidate affected union/keyed forms when carried keys enlarge the set.
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::protect(&mut self, &[ryo_operators::PlanNodeId])
+#   - clears the constant memo (the constant nodes' tables and the seeded nodes) at the end of one request, as build 139's `release_request` (batch.rs:857, closed_workers.rs:304); called by project after each request of a cross-file job and by execute after a rule's fault in a file, where build 139 drops the file's frame and releases the request (`frame = None; exec.release_request()`, check_session.rs:1579, :1596); the bound records, the made marks and the answer pages stay
+pub struct ryo_operators::run::file_buffers::value::FileBuffers<S: ryo_table::Tables>
+#   - generic over the store; fields private as on main; main's ten public methods and five counter types go behind `run` (NO LONGER PUBLIC)
+#   - one per worker and `PreparedProgram`: a worker keeps one `FileBuffers` per language it scans (and one for the unclaimed set), opened beside that language's bound programs, as build 139 makes a fresh `Exec::new(&plan)` per reader visit (check_session.rs:990); the cross-file run opens its own (decision 19); the node records it keeps are numbered by that one program's `PlanNodeId`s
+# -- reads beside the two calls (no execution) --
+pub trait ryo_operators::operator_catalog::interface::OperatorCatalog
+#   - named for `operator_catalog/`; a concept interface may hold several methods (V34); the tip's `MetadataUseCase` (execution, 2 methods) moved to the crate that owns what it describes
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::operators(&self) -> &'static [ryo_operators::OperatorName]
+#   - named for `operator_catalog/`; a concept interface may hold several methods (V34); tip `MetadataUseCase::operators(&self) -> &'static [QueryOperator]`; the 34 names a query writes (Join among them, Base not)
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::shape(&self, &ryo_operators::OperatorCall, &[&ryo_table::Shape]) -> Result<ryo_table::Shape, ryo_operators::OperatorFault>
+#   - named for `operator_catalog/`; a concept interface may hold several methods (V34); the output shape of one call from the shapes of ALL its inputs in order (nodes, relations, tree, frontier, observation, host rows: the caller passes each; `Base`'s one input is its relation), executing nothing; what the plan's cut needs before `plan` (plan sheet decision 1); the tip asks a throwaway run, `exec.schema(run, i)` in partition.rs
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::find(&self, ryo_operators::OperatorWord<'_>) -> ryo_operators::OperatorLookup
+#   - find maps every written operator except internal Base; the spelling base answers Unknown.
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::name(&self, &ryo_operators::OperatorCall) -> ryo_operators::OperatorName
+#   - tip `PNode::op(&self) -> &str` through `visit_slots`; never answers `Join`
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::word(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorWord<'static>
+#   - query_language's crate-private `operator_name` (syntax/constants.rs:25), moved so the word exists once; byte-identical to today's (`join`, `group-count`, ..)
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::inputs(&self, &ryo_operators::OperatorCall) -> ryo_operators::StepInputs
+#   - written_inputs preserves first position and last value of duplicate named arguments; kernels use named fields.
+#   - read by plan (hash-consing, reach, the cut, `LogicalNode.inputs`) and by `PrepareService`; the one read of which steps a call reads (plan's decision 7.6 is about the columns a reader reads, and stands); build 139 has no renumbering of a call's steps in this code: plan writes each call with its steps already numbered
+pub struct ryo_operators::operator_catalog::types::StepInputs(pub Vec<ryo_operators::StepNumber>)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - what `inputs` answers: a call's input steps in written order (build 139's `Vec<StepNumber>`), named
+# -- what `prepare` takes: the program the `plan` crate writes --
+pub struct ryo_operators::operator_catalog::types::ParameterName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_operators::operator_catalog::types::ParameterName
+impl core::convert::From<ryo_operators::operator_catalog::types::ParameterName> for String
+impl core::convert::AsRef<str> for ryo_operators::operator_catalog::types::ParameterName
+#   - ordered, so plan's `RuleContext.parameters` keys a `BTreeMap` by it (plan api.txt:41)
+# -- one operator call: ONE list of the operators (replaces five) --
+# Replaces main's `values::plans::Operation` (27) and `QueryOperator` (26), and the tip's `QueryOperator` (34),
+# `OperationKind` (31), `FinishStep` (27, nine operators only through `Unlisted` text) and the text names in
+# `visit_slots`, `Exec::step`, `Exec::schema` and `frame::Op`. `OperatorName` is the fieldless twin, generated
+# with `OperatorCall` from the one operators collection, so the names exist once.
+pub enum ryo_operators::operator_catalog::types::OperatorCall  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Antijoin(ryo_operators::AntijoinArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::AsOf(ryo_operators::AsOfArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Axis(ryo_operators::AxisArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Base(ryo_operators::RelationInput)
+#   - tip `Base(RelationName)` names the relation by text
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Capture(ryo_operators::CaptureArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Closure(ryo_operators::EdgeArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Cycles(ryo_operators::CyclesArguments)
+#   - main's typed `Operation::Cycles`; the tip passes it as `Unlisted` text
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Difference(ryo_operators::SetArguments)
+#   - main's typed `Operation::Difference`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Extend(ryo_operators::ExtendArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::FitsRendered(ryo_operators::FitsRenderedArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Follow(ryo_operators::EdgeArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::GroupCount(ryo_operators::GroupCountArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::GroupDigest(ryo_operators::GroupDigestArguments)
+#   - main's typed `Operation::GroupDigest`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::GroupMax(ryo_operators::GroupOrderArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::GroupMin(ryo_operators::GroupOrderArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::GroupOrdinal(ryo_operators::GroupOrdinalArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Intersection(ryo_operators::SetArguments)
+#   - main's typed `Operation::Intersection`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Order(ryo_operators::OrderArguments)
+#   - typed on neither side; the tip reads `Unlisted` "order" text
+pub enum ryo_operators::operator_catalog::types::OperatorCall::OrderedDfs(ryo_operators::OrderedDfsArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::OrderedMatch(ryo_operators::OrderedMatchArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Prefixes(ryo_operators::PrefixesArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Project(ryo_operators::ProjectArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Rank(ryo_operators::RankArguments)
+#   - main's typed `Operation::Rank`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::RenderSyntax(ryo_operators::RenderSyntaxArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Replace(ryo_operators::ReplaceArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Rows(ryo_operators::SharedRows)
+pub struct ryo_operators::operator_catalog::shared_rows::value::SharedRows  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - no-sync-in-public-api: the tip's `Arc<RowsArguments>` behind a private field, so a clone of a call still shares its rows and no signature names `Arc`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Select(ryo_operators::SelectArguments)
+#   - tip `Select(SelectStep)` renamed; its sources keep their own conditions so a scalar test can be pushed into a scan (perf row 16)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::SourceMatches(ryo_operators::SourceMatchesArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::SpanBetween(ryo_operators::SpanBetweenArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::SpanBounds(ryo_operators::SpanBoundsArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::SubtreeClass(ryo_operators::SubtreeClassArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Union(ryo_operators::UnionArguments)
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Words(ryo_operators::WordsArguments)
+#   - main's typed `Operation::Words`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorCall::Worklist(ryo_operators::WorklistArguments)
+#   - main's typed `Operation::Worklist`; tip `Unlisted`
+pub enum ryo_operators::operator_catalog::types::OperatorName  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - tip `QueryOperator` (34 written names); 35 here: one per `OperatorCall` variant (34, `Base` added) plus `Join`
+pub enum ryo_operators::operator_catalog::types::OperatorName::Join
+#   - kept as a written name with no kernel and no `OperatorCall` variant (review section B): the `plan` crate lowers a join into `Select` sources, as the tip does, and validate's report names `join` byte for byte
+pub enum ryo_operators::operator_catalog::types::OperatorName::{Antijoin, AsOf, Axis, Base, Capture, Closure, Cycles, Difference, Extend, FitsRendered, Follow, GroupCount, GroupDigest, GroupMax, GroupMin, GroupOrdinal, Intersection, Order, OrderedDfs, OrderedMatch, Prefixes, Project, Rank, RenderSyntax, Replace, Rows, Select, SourceMatches, SpanBetween, SpanBounds, SubtreeClass, Union, Words, Worklist}
+#   - one per OperatorCall variant
+pub enum ryo_operators::operator_catalog::types::OperatorLookup
+pub enum ryo_operators::operator_catalog::types::OperatorLookup::Named(ryo_operators::OperatorName)
+pub enum ryo_operators::operator_catalog::types::OperatorLookup::Unknown
+pub struct ryo_operators::operator_catalog::types::OperatorWord<'a>
+impl<'a> core::convert::From<&'a str> for ryo_operators::operator_catalog::types::OperatorWord<'a>
+impl<'a> core::convert::From<ryo_operators::operator_catalog::types::OperatorWord<'a>> for &'a str
+#   - an operator's written word (`join`, `group-count`, ..), what `word` answers and `find` reads; the parser, validate and describe pass the text they hold
+# The argument structs: fields carried from `values::finish_plans::arguments` at the tip (37 public types in
+# `arguments/*/types.rs`), moved, not changed; eight of them are the operators the tip passes as `Unlisted` text,
+# drafted from main's typed `Operation` variants where main had them.
+pub struct ryo_operators::operator_catalog::types::AntijoinArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub left_on: Vec<ryo_table::ColumnName>, pub right_on: Vec<ryo_table::ColumnName> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::AsOfArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub left_on: Vec<ryo_table::ColumnName>, pub right_on: Vec<ryo_table::ColumnName>, pub left_order: ryo_table::ColumnName, pub right_order: ryo_table::ColumnName, pub bound: ryo_operators::AsOfBound, pub output: Vec<ryo_operators::OutputColumn> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::AxisArguments { pub from: ryo_operators::StepNumber, pub relation: ryo_operators::StepNumber, pub direction: ryo_operators::Direction, pub domain: ryo_operators::StepNumber, pub exists: ryo_operators::ExistsMark }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable; `exists` as below
+#   - the tip's `AxisArguments { from, relation, direction, domain }` (values finish_plans/arguments/walks/types.rs:20) gains `exists: ExistsMark`, the mark the tip keeps beside it in `AxisStep` (finish_plans/types.rs:386) and which `OperatorCall::Axis(AxisArguments)` dropped; without it the axis kernel cannot keep a start at its first admitted relative (walk.rs:26, :90, :109; sheet 7a); the plan sheet 5d already says the mark lives here
+pub enum ryo_operators::operator_catalog::types::ExistsMark  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - moved from values (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs:399), written by plan's existence pass, read by the axis kernel
+pub enum ryo_operators::operator_catalog::types::ExistsMark::{Unmarked, Marked}
+#   - the tip's two variants: every relative is a row, or a start keeps one row when it has an admitted relative
+pub struct ryo_operators::operator_catalog::types::CaptureArguments { pub from: ryo_operators::StepNumber, pub path: ryo_table::ColumnName, pub pattern: ryo_operators::LiteralText, pub captures: Vec<ryo_table::ColumnName>, pub separator: ryo_operators::CaptureSeparator }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::CyclesArguments { pub edges: ryo_operators::StepNumber, pub source: ryo_table::ColumnName, pub destination: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields from main's `Operation::Cycles` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:306) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)
+pub struct ryo_operators::operator_catalog::types::EdgeArguments { pub edges: ryo_operators::StepNumber, pub source: ryo_table::ColumnName, pub destination: ryo_table::ColumnName, pub keys: ryo_operators::EdgeKeys }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::ExtendArguments { pub from: ryo_operators::StepNumber, pub values: Vec<ryo_operators::ExtendedValue> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/literals/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::FitsRenderedArguments { pub from: ryo_operators::StepNumber, pub texts: Vec<ryo_table::ColumnName>, pub literals: Vec<ryo_operators::LiteralText>, pub span: ryo_table::ColumnName, pub max_line: ryo_operators::WholeNumber, pub tab_width: ryo_operators::WholeNumber }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::GroupCountArguments { pub from: ryo_operators::StepNumber, pub keys: Vec<ryo_table::ColumnName>, pub count: ryo_table::ColumnName, pub distinct: ryo_operators::CountedRows }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::GroupDigestArguments { pub from: ryo_operators::StepNumber, pub keys: Vec<ryo_table::ColumnName>, pub distinct: ryo_table::ColumnName, pub digest: ryo_table::ColumnName, pub count: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - build 139's written `group-digest` takes `from`, `keys`, `distinct` and names both appended columns, `digest` and `count`, all required (execution_domain operator/constants.rs:184-207 at 2a207464c); main appended them unnamed
+#   - fields from main's `Operation::GroupDigest` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:152) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)
+pub struct ryo_operators::operator_catalog::types::GroupOrderArguments { pub from: ryo_operators::StepNumber, pub keys: Vec<ryo_table::ColumnName>, pub order: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::GroupOrdinalArguments { pub from: ryo_operators::StepNumber, pub keys: Vec<ryo_table::ColumnName>, pub order: ryo_table::ColumnName, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::OrderArguments { pub from: ryo_operators::StepNumber, pub keys: Vec<ryo_table::ColumnName>, pub by: Vec<ryo_operators::OrderComparison>, pub position: ryo_table::ColumnName, pub rank: ryo_table::ColumnName, pub step: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - typed on neither side; the six fields of the tip's `order` description (execution_domain operator/constants.rs:333-345: from, keys, by, position, rank, step), read today as `Unlisted` text (pair_summary.rs:1600)
+pub struct ryo_operators::operator_catalog::types::OrderComparison { pub column: ryo_table::ColumnName, pub kind: ryo_operators::OrderKind, pub direction: ryo_operators::SortDirection }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - one entry of `order`'s `by`: a column, a comparison and a direction (the description: "a column, a comparison (number, text, natural, natural-folded) and optionally asc or desc")
+pub enum ryo_operators::operator_catalog::types::OrderKind  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - the four comparisons `order` names
+pub enum ryo_operators::operator_catalog::types::OrderKind::{Number, Text, Natural, NaturalFolded}
+pub enum ryo_operators::operator_catalog::types::SortDirection  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - asc or desc; asc when the query names none, written out here (no Option)
+pub enum ryo_operators::operator_catalog::types::SortDirection::{Ascending, Descending}
+pub struct ryo_operators::operator_catalog::types::OrderedDfsArguments { pub from: ryo_operators::StepNumber, pub root: ryo_table::ColumnName, pub edges: ryo_operators::StepNumber, pub source: ryo_table::ColumnName, pub destination: ryo_table::ColumnName, pub order: ryo_table::ColumnName, pub edge: ryo_table::ColumnName, pub keys: Vec<ryo_table::ColumnName>, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::OrderedMatchArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub left_on: Vec<ryo_table::ColumnName>, pub right_on: Vec<ryo_table::ColumnName>, pub left_order: ryo_table::ColumnName, pub right_order: ryo_table::ColumnName, pub output: Vec<ryo_operators::OutputColumn> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::PrefixesArguments { pub from: ryo_operators::StepNumber, pub text: ryo_table::ColumnName, pub separator: ryo_operators::LiteralText, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::ProjectArguments { pub from: ryo_operators::StepNumber, pub columns: Vec<ryo_table::ColumnName> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::RankArguments { pub from: ryo_operators::StepNumber, pub column: ryo_table::ColumnName, pub sets: ryo_operators::PlanConstant, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - `sets` is the bound value, not the parameter's name: build 139 substitutes parameters at lowering and `ranked` reads `args["sets"]` as the list of sets (`finish/populations.rs:36-42` at 2a207464c), so no binding reaches the run (decision on `LogicalNode.bindings`); `output` added; build 139's written `rank` names its appended column, required (operator/constants.rs:240-257 at 2a207464c)
+#   - fields from main's `Operation::Rank` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:171) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)
+pub struct ryo_operators::operator_catalog::types::RenderSyntaxArguments { pub from: ryo_operators::StepNumber, pub node: ryo_table::ColumnName, pub context: ryo_operators::LiteralText, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::ReplaceArguments { pub from: ryo_operators::StepNumber, pub text: ryo_table::ColumnName, pub pattern: ryo_operators::LiteralText, pub replacement: ryo_operators::LiteralText, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::SelectArguments { pub sources: Vec<ryo_operators::SelectSource>, pub columns: ryo_operators::SelectedColumns, pub condition: ryo_operators::RowCondition, pub probe: ryo_operators::ProbeMark, pub count: ryo_operators::CountMark }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable; the two `Arc`s of `SelectedColumns::Items` and `RowCondition::Tested` are the opaque `SharedItems` and `SharedExpression` (no `Arc` in a public line, as `SharedRows`)
+#   - tip `SelectStep`, whole: its `probe: ProbeMark` (semijoin: the kept rows' scan stops at the first partner, band.rs:100-102) and `count: CountMark` come with it, not only `sources`/`columns`/`condition` (sheet 7a)
+pub struct ryo_operators::operator_catalog::types::SetArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber, pub written_inputs: ryo_operators::StepInputs }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields from main's `Operation::Intersection` and `Operation::Difference` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:118) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)
+pub struct ryo_operators::operator_catalog::types::SourceMatchesArguments { pub from: ryo_operators::StepNumber, pub span: ryo_table::ColumnName, pub base_line: ryo_operators::OptionalColumn, pub pattern: ryo_operators::LiteralText, pub output: ryo_table::ColumnName, pub line_output: ryo_operators::OptionalColumn, pub capture: ryo_operators::OptionalColumn, pub capture_output: ryo_operators::OptionalColumn, pub capture_text_output: ryo_operators::OptionalColumn, pub capture_line_output: ryo_operators::OptionalColumn, pub capture_texts: Vec<ryo_operators::CapturedText> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::SpanBetweenArguments { pub from: ryo_operators::StepNumber, pub start: ryo_table::ColumnName, pub end: ryo_table::ColumnName, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::SpanBoundsArguments { pub from: ryo_operators::StepNumber, pub span: ryo_table::ColumnName, pub start_output: ryo_table::ColumnName, pub end_output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::SubtreeClassArguments { pub from: ryo_operators::StepNumber, pub relation: ryo_operators::StepNumber, pub labels: ryo_operators::StepNumber, pub leaves: ryo_operators::StepNumber, pub label: Vec<ryo_table::ColumnName>, pub leaf_label: Vec<ryo_table::ColumnName>, pub step: Vec<ryo_table::ColumnName>, pub output: ryo_table::ColumnName, pub id: ryo_table::ColumnName, pub parent: ryo_table::ColumnName, pub child: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::UnionArguments { pub left: ryo_operators::StepNumber, pub right: ryo_operators::StepNumber }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs), `ColumnName` the table's, the input a `StepNumber`: plan writes every `OperatorCall` through `LogicalNode.call`, so each payload is reachable from `Prepare::prepare` and must be buildable
+pub struct ryo_operators::operator_catalog::types::WordsArguments { pub from: ryo_operators::StepNumber, pub text: ryo_table::ColumnName, pub word: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields from main's `Operation::Words` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:208) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`); `word` is the tip's written output column (the `words` description's third field)
+pub struct ryo_operators::operator_catalog::types::WorklistArguments { pub from: ryo_operators::StepNumber, pub edges: ryo_operators::StepNumber, pub lattice: ryo_operators::StepNumber, pub root: ryo_table::ColumnName, pub state: ryo_table::ColumnName, pub source: ryo_table::ColumnName, pub destination: ryo_table::ColumnName, pub order: ryo_table::ColumnName, pub before: ryo_table::ColumnName, pub after: ryo_table::ColumnName, pub lower: ryo_table::ColumnName, pub upper: ryo_table::ColumnName, pub root_keys: Vec<ryo_table::ColumnName>, pub edge_keys: Vec<ryo_table::ColumnName>, pub written_inputs: ryo_operators::StepInputs }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields from main's `Operation::Worklist` (f4ae3bd802:crates/ryo/crates/values/src/domain/plans/types.rs:275) in the tip's argument convention (an input is the `StepNumber` of its step, a column is named by `ColumnName`, a parameter by `ParameterName`, as `GroupOrderArguments`)
+pub enum ryo_operators::operator_catalog::types::AsOfBound  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs)
+pub enum ryo_operators::operator_catalog::types::AsOfBound::{AtOrBefore, Before, AtOrAfter, After}
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs)
+pub struct ryo_operators::operator_catalog::types::OutputColumn { pub name: ryo_table::ColumnName, pub side: ryo_operators::Side, pub column: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs)
+pub enum ryo_operators::operator_catalog::types::Side  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs); the tip's `plan_parts::types::Side`
+pub enum ryo_operators::operator_catalog::types::Side::{Left, Right}
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/joins/types.rs)
+pub enum ryo_operators::operator_catalog::types::Direction  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs); the tip's `plan_parts::types::Direction`
+pub enum ryo_operators::operator_catalog::types::Direction::{Parent, Child, Ancestor, Descendant, NearestAncestor, Deep, PreviousSibling, NextSibling}
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs)
+pub enum ryo_operators::operator_catalog::types::EdgeKeys  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs)
+pub enum ryo_operators::operator_catalog::types::EdgeKeys::Unwritten
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs)
+pub enum ryo_operators::operator_catalog::types::EdgeKeys::Written(Vec<ryo_table::ColumnName>)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/walks/types.rs)
+pub enum ryo_operators::operator_catalog::types::CountedRows  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs)
+pub enum ryo_operators::operator_catalog::types::CountedRows::Every
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs)
+pub enum ryo_operators::operator_catalog::types::CountedRows::Distinct(ryo_table::ColumnName)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/groups/types.rs)
+pub struct ryo_operators::operator_catalog::types::ExtendedValue { pub name: ryo_table::ColumnName, pub value: ryo_operators::PlanConstant }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/literals/types.rs)
+pub struct ryo_operators::operator_catalog::types::ConstantRow { pub cells: Vec<ryo_operators::LiteralText> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/literals/types.rs); what `RowsArguments.rows` holds
+pub struct ryo_operators::operator_catalog::types::CapturedText { pub group: ryo_table::ColumnName, pub output: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::OptionalColumn  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::OptionalColumn::Unwritten
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::OptionalColumn::Written(ryo_table::ColumnName)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::CaptureSeparator  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::CaptureSeparator::Unwritten
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub enum ryo_operators::operator_catalog::types::CaptureSeparator::Written(ryo_operators::LiteralText)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/texts/types.rs)
+pub struct ryo_operators::operator_catalog::types::SelectSource { pub step: ryo_operators::StepNumber, pub alias: ryo_operators::SourceAlias }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::SelectedColumns  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::SelectedColumns::All
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::SelectedColumns::Items(ryo_operators::SharedItems)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub struct ryo_operators::operator_catalog::types::SelectItem { pub name: ryo_table::ColumnName, pub value: ryo_operators::PlanExpression }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::RowCondition  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::RowCondition::Every
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::RowCondition::Tested(ryo_operators::SharedExpression)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::ProbeMark  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::ProbeMark::Unmarked
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::ProbeMark::Probed(ryo_operators::SourceOrdinal)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::ProbeMark::Filtered(Box<ryo_operators::PlanExpression>)
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub struct ryo_operators::operator_catalog::types::SourceOrdinal  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_operators::operator_catalog::types::SourceOrdinal
+impl core::convert::From<ryo_operators::operator_catalog::types::SourceOrdinal> for usize
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::CountMark  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub enum ryo_operators::operator_catalog::types::CountMark::{Unmarked, Counted}
+#   - reachable from an argument's field; the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/types.rs)
+pub struct ryo_operators::operator_catalog::shared_items::value::SharedItems  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - the tip's `Arc<[SelectItem]>` behind a private field, as `SharedRows` (no `Arc` in a public line); a clone of a call shares its items
+impl core::convert::From<Vec<ryo_operators::SelectItem>> for ryo_operators::operator_catalog::shared_items::value::SharedItems
+impl core::convert::From<ryo_operators::RowsArguments> for ryo_operators::operator_catalog::shared_rows::value::SharedRows
+#   - how plan builds `OperatorCall::Rows`; `SharedRows` had no constructor
+# -- failures --
+pub enum ryo_operators::operator_catalog::types::OperatorFault  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_operators::operator_catalog::types::OperatorFault::SourceNotText
+pub enum ryo_operators::operator_catalog::types::OperatorFault::LiteralRowWidth
+#   - main `PortableOperatorFault` (20 variants) renamed; `Derived(DerivedFault)` and `Pattern(MatchingError)` go, as they name crates that go; two of `DerivedFault`'s own cases and one pattern case come in; the tip's `Refusal::Other(String)` texts map here
+pub enum ryo_operators::operator_catalog::types::OperatorFault::DuplicateDfsOrder
+#   - derived's `DerivedFault::DuplicateDfsOrder`
+pub enum ryo_operators::operator_catalog::types::OperatorFault::DuplicateOrder
+pub enum ryo_operators::operator_catalog::types::OperatorFault::Interrupted
+pub enum ryo_operators::operator_catalog::types::OperatorFault::NoColumnNamed { name: ryo_table::ColumnName, shape: ryo_table::Shape }
+#   - delegate Display to TableError::NoSuchColumn with the same ordered shape.
+pub enum ryo_operators::operator_catalog::types::OperatorFault::InvalidPattern { pattern: ryo_operators::LiteralText, reason: ryo_operators::RegexReason }
+#   - main `Pattern(MatchingError)`; tip `format!("regex {p}: {e}")`
+#   - PM decision: the compiler's reason is carried as `RegexReason` (build 139's message already holds it: `format!("regex {p}: {e}")`; move, don't redesign)
+pub enum ryo_operators::operator_catalog::types::OperatorFault::InvalidSourceMatchSpan
+pub enum ryo_operators::operator_catalog::types::OperatorFault::InvalidSpan
+pub enum ryo_operators::operator_catalog::types::OperatorFault::InvalidSpanBounds
+pub enum ryo_operators::operator_catalog::types::OperatorFault::MissingCapture { capture: ryo_operators::LiteralText }
+pub enum ryo_operators::operator_catalog::types::OperatorFault::MissingInput
+#   - derived's `DerivedFault::MissingInput`
+pub enum ryo_operators::operator_catalog::types::OperatorFault::NoSuchColumn { index: ryo_table::ColumnNumber }
+#   - main's `ColumnIndex` is the table's `ColumnNumber`
+pub enum ryo_operators::operator_catalog::types::OperatorFault::NotALattice
+pub enum ryo_operators::operator_catalog::types::OperatorFault::NotRun
+pub enum ryo_operators::operator_catalog::types::OperatorFault::RenderRefused { refusal: ryo_operators::RenderRefusal }
+pub enum ryo_operators::operator_catalog::types::OperatorFault::ShapeMismatch
+pub enum ryo_operators::operator_catalog::types::OperatorFault::Unbound
+pub enum ryo_operators::operator_catalog::types::OperatorFault::Fill(ryo_operators::FillMessage)
+pub enum ryo_operators::operator_catalog::types::OperatorFault::UnboundCaptureFile
+pub enum ryo_operators::operator_catalog::types::OperatorFault::UnboundCaptureText
+pub struct ryo_operators::run::types::FillMessage  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_operators::run::types::FillMessage
+impl core::convert::From<ryo_operators::run::types::FillMessage> for String
+impl core::convert::AsRef<str> for ryo_operators::run::types::FillMessage
+pub enum ryo_operators::operator_catalog::types::OperatorFault::UnboundKey
+pub enum ryo_operators::operator_catalog::types::OperatorFault::UnsupportedRender { context: ryo_operators::RenderContext, reason: ryo_operators::RenderReason }
+#   - build 139's render refusal with its reason, printed `unresolved render in {context}: {reason}` (2a207464c:crates/ryo/crates/executor/src/reader_run/packet.rs:484; ledger L81): the render-syntax kernel answers it for `RenderOutcome::Unsupported`
+pub enum ryo_operators::operator_catalog::types::OperatorFault::Withheld(ryo_operators::WithheldInput)
+pub enum ryo_operators::operator_catalog::types::OperatorFault::WrongBinding
+pub enum ryo_operators::operator_catalog::types::OperatorFault::WrongOperation
+pub enum ryo_operators::operator_catalog::types::OperatorFault::WrongTest
+impl core::fmt::Display for ryo_operators::operator_catalog::types::OperatorFault
+#   - written by `thiserror` (`#[error(..)]` per case); the text of build 139's `Refusal::Other` message for each case, so a refused rule reads as it did
+impl core::error::Error for ryo_operators::operator_catalog::types::OperatorFault
+#   - preserve unknown render context {other}, no renderer for {context}, or the renderer’s original error.
+pub struct ryo_operators::operator_catalog::types::RenderRefusal  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_operators::operator_catalog::types::RenderRefusal
+impl core::convert::From<ryo_operators::operator_catalog::types::RenderRefusal> for String
+impl core::convert::AsRef<str> for ryo_operators::operator_catalog::types::RenderRefusal
+# -- reads beside the two calls (no execution) --
+pub trait ryo_operators::compare::interface::Compare
+#   - named for `compare/`; `bind` keeps its name (V35); main's public `ComparisonsItem` (one family's `holds`), made the call the kind check (now plan's `unknown_kind`) makes instead of `ryo_matching`'s `compile_regex`/`matches_regex`/`matches_text_glob`
+pub fn ryo_operators::compare::interface::Compare::bind(&self, ryo_operators::Function, ryo_symbols::TextBytes<'_>) -> Result<ryo_operators::BoundComparison, ryo_operators::OperatorFault>
+pub fn ryo_operators::compare::interface::Compare::bind_globs(&self, &[ryo_operators::LiteralText]) -> Result<ryo_operators::BoundComparison, ryo_operators::OperatorFault>
+#   - named for `compare/`; `bind` keeps its name (V35); main `ComparisonsItem::holds(&self, test: Test, left: &Datum<'_>, right: &Datum<'_>) -> Result<PredicateOutcome, ComparingError>` split in two, so a pattern is compiled once per written word and tested against every kind word, as the tip's `names_kind` does (kind_check/service.rs:117); a `holds(f, left, right)` per pair recompiled the regex per kind
+#   - a text maker (pascal, camel, snake, kebab, lower, concat) is refused WrongTest; only the eight tests bind
+pub struct ryo_operators::compare::bound_comparison::value::BoundComparison
+#   - one comparison with its literal side bound (a compiled regex or glob, or the literal text); fields private
+pub enum ryo_operators::compare::types::Function  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - ONE closed list of the 14 functions; main's `Function` (6 text makers) and 8 of main's `Test` variants (flag makers), the tip's 14 text names matched per row in `call`
+pub enum ryo_operators::compare::types::Function::Camel
+pub enum ryo_operators::compare::types::Function::Concat
+pub enum ryo_operators::compare::types::Function::EndsWith
+#   - main `Test::EndsWith`; tip "ends_with"
+pub enum ryo_operators::compare::types::Function::FloatTextGreaterOrEqual
+#   - main `Test::FloatTextGreaterThanOrEqual`; tip "float_text_gte"
+pub enum ryo_operators::compare::types::Function::GlobAny
+#   - main `Test::GlobAny`; tip "glob_any"; the text glob comparison, taken from `ryo_matching`
+pub enum ryo_operators::compare::types::Function::IntegerSuccessor
+#   - main `Test::IntegerSuccessor`; tip "integer_successor"
+pub enum ryo_operators::compare::types::Function::Kebab
+pub enum ryo_operators::compare::types::Function::Lower
+pub enum ryo_operators::compare::types::Function::Matches
+#   - main `Test::Matches`; tip "matches"; the regex search, taken from `ryo_matching`
+pub enum ryo_operators::compare::types::Function::NaturalLess
+#   - main `Test::NaturalLessThan`; tip "natural_lt"
+pub enum ryo_operators::compare::types::Function::NumericGreaterOrEqual
+#   - main `Test::NumericGreaterThanOrEqual`; tip "numeric_gte"
+pub enum ryo_operators::compare::types::Function::Pascal
+pub enum ryo_operators::compare::types::Function::Snake
+pub enum ryo_operators::compare::types::Function::StartsWith
+#   - main `Test::StartsWith`; tip "starts_with"
+pub enum ryo_operators::compare::types::PlanConstant  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub enum ryo_operators::compare::types::PlanConstant::Text(ryo_operators::LiteralText)
+#   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:190
+pub enum ryo_operators::compare::types::PlanConstant::Number(ryo_operators::PlanNumber)
+pub enum ryo_operators::compare::types::PlanConstant::List(Vec<ryo_operators::PlanConstant>)
+pub enum ryo_operators::compare::types::PlanConstant::Map(Vec<ryo_operators::ConstantEntry>)
+#   - a map, its entries in the order the query wrote them
+pub enum ryo_operators::compare::types::PlanConstant::Absent
+#   - the tip's: a parameter its caller did not give (a named case of the constant, not an `Option`)
+pub enum ryo_operators::compare::types::PlanNumber  [derives: Clone, Debug, PartialEq, Eq, Hash]
+pub enum ryo_operators::compare::types::PlanNumber::Whole(ryo_operators::WholeNumber)
+#   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:244
+pub enum ryo_operators::compare::types::PlanNumber::Fraction(ryo_operators::FractionNumber)
+pub struct ryo_operators::compare::types::LiteralText  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_operators::compare::types::LiteralText
+impl core::convert::From<ryo_operators::compare::types::LiteralText> for String
+impl core::convert::AsRef<str> for ryo_operators::compare::types::LiteralText
+pub struct ryo_operators::operator_catalog::types::RegexReason  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_operators::operator_catalog::types::RegexReason
+impl core::convert::From<ryo_operators::operator_catalog::types::RegexReason> for String
+impl core::convert::AsRef<str> for ryo_operators::operator_catalog::types::RegexReason
+#   - build 139 already prints it (`format!("regex {p}: {e}")`)
+pub struct ryo_operators::compare::types::ConstantEntry { pub key: ryo_operators::ConstantEntryKey, pub value: ryo_operators::PlanConstant }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - perf: what `PlanConstant::Map` holds, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:214)
+pub struct ryo_operators::compare::types::ConstantEntryKey  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_operators::compare::types::ConstantEntryKey
+impl core::convert::From<ryo_operators::compare::types::ConstantEntryKey> for String
+impl core::convert::AsRef<str> for ryo_operators::compare::types::ConstantEntryKey
+#   - perf: the key of a constant map's entry, the tip's (expressions/types.rs:229)
+pub struct ryo_operators::compare::types::FractionNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_operators::compare::types::FractionNumber
+impl core::convert::From<ryo_operators::compare::types::FractionNumber> for u64
+#   - perf: a number with a fraction held as its bits, what `PlanNumber::Fraction` holds, the tip's (expressions/types.rs:261)
+pub struct ryo_operators::compare::types::WholeNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<i64> for ryo_operators::compare::types::WholeNumber
+impl core::convert::From<ryo_operators::compare::types::WholeNumber> for i64
+#   - perf: what `PlanNumber::Whole` holds, the tip's `plan_parts::types::WholeNumber` (2a207464c:crates/ryo/crates/values/src/domain/plan_parts/types.rs:72), moved beside it
+
+# -- what plan writes into a call and the screen and programs read back --
+pub enum ryo_operators::prepare::types::ColumnOrigin
+#   - where an output column comes from, for screening
+pub enum ryo_operators::prepare::types::ColumnOrigin::Input { input: ryo_operators::InputNumber, column: ryo_table::ColumnNumber }
+pub enum ryo_operators::prepare::types::ColumnOrigin::Made
+pub enum ryo_operators::prepare::types::RowFailure
+pub enum ryo_operators::prepare::types::RowFailure::Never
+pub enum ryo_operators::prepare::types::RowFailure::OnRows(ryo_operators::InputSet)
+pub enum ryo_operators::prepare::types::RowFailure::UnlessLocated(ryo_table::ColumnNumber)
+#   - main `UnlessLocated(ColumnIndex)`
+pub struct ryo_operators::prepare::types::StepTest { pub input: ryo_operators::InputNumber, pub column: ryo_table::ColumnNumber, pub function: ryo_operators::Function, pub literals: Box<[ryo_symbols::TextId]> }
+#   - one bound test a step applies to an input column with an interned literal (a glob, a regex, a prefix): perf row 21's "the bound predicate is visible to the screen as a typed test" (the tip's `pair_summary/patterns.rs`, `regexes.rs`)
+#   - build 139's screen gathers an `Or` of `glob_any` calls on one column, each with one literal or a list, into one membership test (`pair_summary/patterns.rs:11-58` at 2a207464c)
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::rule_demands(&self, ryo_operators::RuleOrdinal) -> &[ryo_operators::InputDemand]
+#   - the demand of one rule's nodes, so programs' `RuleReads` and the cache key are per rule (programs V5); `demands` stays the union
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::summary(&self, ryo_operators::PlanNodeId) -> &ryo_operators::StepSummary
+#   - the operator's part of the tip's `pair_summary::Builder::step`
+pub struct ryo_operators::prepare::types::StepSummary { pub gate: ryo_operators::Gate, pub fails: ryo_operators::RowFailure, pub columns: Box<[ryo_operators::ColumnOrigin]>, pub tests: Box<[ryo_operators::StepTest]> }
+#   - the screen sheet's decision 1(c) "Screening" description, seeded by main's `PresenceMask` and `RowFailure`
+# Set aside shared file results, release the restricted results and restore the shared frame before returning R.
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::with_restricted_frame<R>(&mut self, impl FnOnce(&mut Self) -> R) -> R
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::ended(&mut self)
+#   - perf rows 22, 37) and reads `counts` before it (execute sheet B4); nothing else ends a file
+#   - main: releases the file's node tables into the store and resets per-file indexes; keeps what spans files on the worker: each node's bound record made at its first ask (`PreparedStep`, decision 18), each node's made mark (the tip's `Exec::made`, for `RunCounts.nodes_made`), constant nodes (the tip's `Exec::run_memo`, cleared by `request_ended`), bound-test answer pages keyed by `TextId` (the worker's dictionary is not cleared per file, execute sheet section 5), each node's `S::Prepared` (`TablePort::prepare`)
+pub struct ryo_operators::operator_catalog::types::RowsArguments { pub rows: Vec<ryo_operators::ConstantRow>, pub columns: Vec<ryo_table::ColumnName> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/arguments/literals/types.rs)
+pub fn ryo_operators::compare::bound_comparison::value::BoundComparison::holds(&self, ryo_symbols::TextBytes<'_>) -> ryo_operators::PredicateOutcome
+#   - the tip's `matches_regex` / `matches_text_glob` / `starts_with` per kind word; tests one word and keeps no answer (the kernels' answers per `TextId` are the answer pages in `FileBuffers`, the tip's `Bound::answer`)
+pub enum ryo_operators::compare::types::Comparator  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::compare::types::Comparator::Equal
+#   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs:144
+pub enum ryo_operators::compare::types::Comparator::NotEqual
+pub enum ryo_operators::compare::types::Comparator::Less
+pub enum ryo_operators::compare::types::Comparator::LessOrEqual
+pub enum ryo_operators::compare::types::Comparator::Greater
+pub enum ryo_operators::compare::types::Comparator::GreaterOrEqual
+pub enum ryo_operators::compare::types::PlanExpression  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - named `PlanExpression` as at the tip (values finish_plans/expressions/types.rs), since ryoql's query syntax defines `Expression`, another concept
+#   - tip `PlanExpression` (11 variants) moved and renamed; `Call` names a `Function`, never a text
+pub enum ryo_operators::compare::types::PlanExpression::And(ryo_operators::ExpressionPair)
+pub enum ryo_operators::compare::types::PlanExpression::Call(ryo_operators::FunctionCall)
+pub enum ryo_operators::compare::types::PlanExpression::Column(ryo_operators::ExpressionColumn)
+#   - the tip's `Column(ColumnRead)`; renamed, see `ColumnReference`
+pub enum ryo_operators::compare::types::PlanExpression::Compare(ryo_operators::RowComparison)
+pub enum ryo_operators::compare::types::PlanExpression::In(ryo_operators::ExpressionPair)
+pub enum ryo_operators::compare::types::PlanExpression::List(Vec<ryo_operators::PlanExpression>)
+pub enum ryo_operators::compare::types::PlanExpression::Literal(ryo_operators::PlanConstant)
+pub enum ryo_operators::compare::types::PlanExpression::Not(Box<ryo_operators::PlanExpression>)
+pub enum ryo_operators::compare::types::PlanExpression::NotIn(ryo_operators::ExpressionPair)
+pub enum ryo_operators::compare::types::PlanExpression::Number(ryo_operators::PlanNumber)
+pub enum ryo_operators::compare::types::PlanExpression::Or(ryo_operators::ExpressionPair)
+pub enum ryo_operators::compare::types::PredicateOutcome  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::compare::types::PredicateOutcome::Fails
+pub enum ryo_operators::compare::types::PredicateOutcome::Holds
+pub struct ryo_operators::compare::types::ExpressionColumn { pub column: ryo_table::ColumnName, pub alias: ryo_operators::SourceAlias }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - renamed `ExpressionColumn` (the tip's `ColumnRead`, which the table's cursor names, and this draft's `ColumnReference`, which ryoql's query syntax now defines); fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs)
+#   - the tip's `finish_plans::expressions::ColumnRead` (a source and a column an expression names); renamed because the table listing's `ColumnRead` is now the spike's D1 column cursor, a different concept with the same name
+pub struct ryo_operators::compare::types::ExpressionPair { pub left: Box<ryo_operators::PlanExpression>, pub right: Box<ryo_operators::PlanExpression> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs)
+pub struct ryo_operators::compare::types::FunctionCall { pub function: ryo_operators::Function, pub arguments: Vec<ryo_operators::PlanExpression> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - tip `FunctionCall` names `FunctionName(pub Box<str>)`
+pub struct ryo_operators::compare::types::RowComparison { pub comparator: ryo_operators::Comparator, pub left: Box<ryo_operators::PlanExpression>, pub right: Box<ryo_operators::PlanExpression> }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed, the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs)
+pub enum ryo_operators::compare::types::SourceAlias  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - the tip's (2a207464c:crates/ryo/crates/values/src/domain/finish_plans/expressions/types.rs): which source of a select a column names; read by `ColumnReference` and `SelectSource`
+pub enum ryo_operators::compare::types::SourceAlias::Unwritten
+pub enum ryo_operators::compare::types::SourceAlias::Written(ryo_operators::AliasName)
+pub struct ryo_operators::compare::types::AliasName  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_operators::compare::types::AliasName
+impl core::convert::From<ryo_operators::compare::types::AliasName> for String
+impl core::convert::AsRef<str> for ryo_operators::compare::types::AliasName
+#   - the tip's `query_tokens::types::AliasName` (a source's written alias), defined once here
+pub struct ryo_operators::compare::shared_expression::value::SharedExpression  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - the tip's `Arc<PlanExpression>` of `RowCondition::Tested` behind a private field, as `SharedRows` (no `Arc` in a public line)
+impl core::convert::From<ryo_operators::PlanExpression> for ryo_operators::compare::shared_expression::value::SharedExpression
+pub fn ryo_operators::operator_catalog::shared_items::value::SharedItems::items(&self) -> &[ryo_operators::SelectItem]
+pub fn ryo_operators::compare::shared_expression::value::SharedExpression::expression(&self) -> &ryo_operators::PlanExpression
+pub fn ryo_operators::operator_catalog::shared_rows::value::SharedRows::arguments(&self) -> &ryo_operators::RowsArguments
+
+# There is no step ledger: its lines are under NO LONGER PUBLIC.
+
+# The crate's measuring points (one enum, each variant a stable point name; spec.md section 9) and the parts it injects
+pub trait ryo_operators::kernels::interface::KernelPrepare: Clone + Send + Sync
+#   - build the graph and all shapes before owner preparation; a miss is retried in the reaching worker.
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub fn ryo_operators::kernels::interface::KernelPrepare::prepare(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &[&ryo_table::Shape], &[ryo_table::CellWord], &mut impl ryo_symbols::Intern) -> Result<ryo_operators::kernels::prepared_step::value::PreparedStep, ryo_operators::OperatorFault>
+#   - walk written sources in the immutable graph after building shapes; resolve stable fact ordinals and kind codes.
+#   - freeze successful matcher-free entries, producer views, filters, kinds and view_key for all workers.
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub trait ryo_operators::kernels::interface::Kernels<S: ryo_table::Tables>: ryo_operators::kernels::interface::KernelPrepare
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub fn ryo_operators::kernels::interface::Kernels::kernel<N: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, M: ryo_measure::instruments::interface::Instruments, P: ryo_operators::PlanInputs<S>, R: ryo_operators::Resources>(&self, &ryo_operators::kernels::prepared_step::value::PreparedStep, &mut ryo_operators::kernels::kernel_run::value::KernelRun<'_, ryo_operators::run::service::RunService<N, T, M>, S, P, R>) -> Result<(), ryo_operators::OperatorFault>
+#   - CROSSED: per step (step 7 of `Run::run`); never per row. The run is the driver itself (`RunService<N, T, M>`, build 139's `Exec`; `N`, `T`, `M` the driver's kernel set, stops and kit), so a kernel pulls a producer it reads through `KernelRun`'s crate-private calls on that driver, as build 139's kernels call `ex.eval`, `ex.res`, `ex.probe`, `ex.lazy` (M7); the driver's recursion runs the same injected `N` and `T` for every node it makes
+#   - a kernel answers `OperatorFault::WrongOperation` for a `PreparedStep` another operator's prepare made (a kernel set whose prepare and kernel disagree on an operator)
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub struct ryo_operators::kernels::prepared_step::value::PreparedStep
+#   - Discard failed speculative records. Regex selects and file-local fields bind on first ask.
+#   - Load lacks language codes: leave kind-dependent entries unbound; preserve the graph and valid records.
+#   - no constructor, reader or writer is public: only this crate's items make and read one; an outside crate can hold a kernel set, never write a kernel (decision 13)
+pub struct ryo_operators::kernels::kernel_run::value::KernelRun<'r, D, S, P, R>
+#   - one kernel run's handles (the program, the node, the buffers, the inputs, the resources, and `D`, the driver `RunService<K, T, I>` with its kernel set, stops and kit), private fields
+#   - its calls are crate-private (`pub(crate)`), build 139's `Exec` methods a kernel calls, moved as they are (finish.rs:1685-1977, keyed.rs, known.rs): `make` (`eval`: the node made whole, a view made whole once per file), `answer` (`res`: a made table, or a view lent unmade), `probe` (`probe`: the rows whose column holds one of the keys, in this order: the population share read piece in hand where `Tables::reach` lets it (`Tables::pieces`, build 139's `can_probe`/`probe`, keyed.rs:80-87, finish.rs:1797-1803), else whole, a keyed read (keyed.rs, below), a view read in place by its index, a closure through its adjacency, else made whole and cut through the per-file index), `keyed` and `keyed_size` (keyed.rs:80-209: a select, antijoin or union with one consumer read by key, no memo), `adjacency` (`lazy`: a closure's adjacency, made once per file, never made whole), `known_empty` (asks the driver's `Stops` of a producer without making it), `fill` (`load_fact`: a relation filled the first time it is read)
+#   - each call enters `operators.run` around a node it makes or reads by key; `make`, `keyed` and a view made whole add to `RunCounts` as `Run::run` says; `keyed` runs the standard item's keyed form, not the injected set (keyed.rs:100-118; decision 13); the in-kernel points (`Probe`, `Band`, `Adjacency`, `Render`) are entered by the item with the kernel set's kit, which `KernelsService` hands to the item's `kernel`
+pub trait ryo_operators::stops::interface::Stops<S: ryo_table::Tables>: Send + Sync
+#   - CROSSED: per node per file
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+pub fn ryo_operators::stops::interface::Stops::stopped<P: ryo_operators::PlanInputs<S>, R: ryo_operators::Resources>(&self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId, &mut ryo_operators::FileBuffers<S>, &mut P, &mut R) -> ryo_operators::stops::types::StopAnswer
+#   - CROSSED: per node asked per file (step 5 of `Run::run`, and a kernel's `known_empty` ask), after a made, seeded or viewed node is answered and before the gate input or any producer is made (sheet 7a row 7); `Proceed` in the cross-file run (known.rs:68)
+#   - the order of build 139's `known_empty` (known.rs:66-157): a leaf decided already in this file is read back (kept in the buffers until `ended()`); then kinds absent (`PlanInputs::tree`), a per-file path test failing (`RunPhase::File`'s cell, its text through `Resources::path`), an input known empty (through the same ask, any for a select, all for a union, the first for the rest), then emptyprop's leaves (fields, a view's rows, no row, a literal absent), last so that a fill is not asked where an input decides already; then an input made empty already in this file
+#   - `inputs` is `&mut`: a no-row or literal leaf fills its relation through `PlanInputs::fill` (emptyprop.rs:237-247, `load_fact`), and that fill is the relation's one fill of the file (REQ-OPERATORS-3): the kernel that reads the relation later reads it filled
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+pub enum ryo_operators::stops::types::StopAnswer  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::stops::types::StopAnswer::Proceed
+pub enum ryo_operators::stops::types::StopAnswer::Empty
+#   - the open file alone empties the node; `run` answers `NodeRows::Empty`, no producer made; a relation is filled only where a leaf read it
+# PORTS
+pub struct ryo_operators::prepare::types::BoundObservationPlace { pub rule: ryo_operators::RuleOrdinal, pub input: ryo_operators::ObservationBindingId }
+pub struct ryo_operators::prepare::types::FrontierPlace { pub rule: ryo_operators::RuleOrdinal, pub input: ryo_operators::InputNumber }
+pub struct ryo_operators::prepare::types::HostedNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::prepare::types::HostedNumber
+impl core::convert::From<ryo_operators::prepare::types::HostedNumber> for u32
+pub struct ryo_operators::prepare::types::InputNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_operators::prepare::types::InputNumber
+impl core::convert::From<ryo_operators::prepare::types::InputNumber> for usize
+pub struct ryo_operators::prepare::types::ObservationBindingId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::prepare::types::ObservationBindingId
+impl core::convert::From<ryo_operators::prepare::types::ObservationBindingId> for u32
+pub struct ryo_operators::prepare::types::RelationInput  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::prepare::types::RelationInput
+impl core::convert::From<ryo_operators::prepare::types::RelationInput> for u32
+#   - which relation an input reads, numbered by the `plan` crate as the place in the relation list it writes beside the program (plan keeps number -> catalog `Relation`; execute needs that map to call the language's fill); operators never look it up
+pub struct ryo_operators::prepare::types::RuleOrdinal  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_operators::prepare::types::RuleOrdinal
+impl core::convert::From<ryo_operators::prepare::types::RuleOrdinal> for u32
+# -- what `run` reads besides its own nodes: handed in by application/execute --
+pub enum ryo_operators::prepare::types::Demand
+#   - "what is needed is passed down", decided at plan, never looked up while running
+pub enum ryo_operators::prepare::types::Demand::Columns(ryo_operators::ColumnSet)
+pub enum ryo_operators::prepare::types::Demand::Exists
+#   - only "is there a row" (the tip's `Provider::fill_len`)
+pub enum ryo_operators::prepare::types::Demand::Key { column: ryo_table::ColumnNumber, key: ryo_table::CellWord }
+#   - the tip's language `Wanted::Key(Column, CellWord)`; the key is a constant `plan` interned, never a value met while running: `fill` is called once per relation per file, never per key (perf row 36: keyed evaluation while running lost three times; the tip's executor never builds `Wanted::Key`)
+pub struct ryo_operators::prepare::types::ColumnSet(pub Box<[ryo_table::ColumnNumber]>)
+# -- what `prepare` takes: the program the `plan` crate writes --
+pub enum ryo_operators::run::types::RunPhase<'a>
+#   - the cross-file phase carries its admitted subjects, so a file's run has none to give and is never asked
+pub enum ryo_operators::run::types::RunPhase::File(ryo_table::CellWord)
+#   - carries the open file's File cell, so `run` decides a node's per-file tests (a path test) before it makes any producer, as the tip's `filter_order::file_fails` substitutes `f.file` (filter_order.rs:43-58); a file's run (execute's inputs)
+pub enum ryo_operators::run::types::RunPhase::AfterLastFile(ryo_operators::AdmittedSubjects<'a>)
+#   - the cross-file run (project's inputs)
+pub struct ryo_operators::run::types::AdmittedSubjects<'a>(pub &'a [ryo_table::CellWord])
+#   - the tip's `admit_file_subject`, session.rs:227)
+# -- what `run` reads besides its own nodes: handed in by application/execute --
+pub trait ryo_operators::run::interface::PlanInputs<S: ryo_table::Tables>
+pub type ryo_operators::run::interface::PlanInputs::Tree: ryo_tree::TreeRead
+#   - tree split `TreeRead` by concept: `decoded_of`, `property_of`, `diagnostics`, `embedded_segments`, `acceptance_of`, `syntax_error_count` are `ryo_tree::TreeText`, `TreeRead`'s supertrait, so this bound keeps every read and nothing here changes
+pub fn ryo_operators::run::interface::PlanInputs::facts(&self, ryo_operators::RelationInput) -> ryo_operators::FactRows<S::Table>
+#   - main `facts(&self, relation: Relation) -> FactRows<'_>`; a read of a relation `fill` already filled in this file (Refused if the language refused it); called once per kernel run per input and the reader held for the run, never per row or cell (table spike F8: a reader built per cell cost about 28 Ir each, +0.9 B on dagster)
+pub fn ryo_operators::run::interface::PlanInputs::fill(&mut self, ryo_operators::RelationInput, &ryo_operators::Demand, &mut ryo_operators::FileBuffers<S>, &mut ryo_symbols::Dictionary) -> Result<(), ryo_operators::OperatorFault>
+#   - the implementer writes the fill through the buffers' `prepare`, `write_filled` and `filled` (a language fill) or `write` (a host or carried fill), never the store itself
+#   - (checks/check-di.py): the store lent to the fill goes through the buffers that hold it, so no method takes the store
+#   - first demanded fill uses resources.symbols(); forward provider detail, retaining stop-leaf fallback.
+pub fn ryo_operators::run::interface::PlanInputs::frontier(&self, ryo_operators::FrontierPlace) -> ryo_operators::HeldRows<S::Table>
+#   - main returned `HeldRows<'_>` over the row `Table`
+pub fn ryo_operators::run::interface::PlanInputs::hosted(&self, ryo_operators::HostedNumber) -> ryo_operators::HeldRows<S::Table>
+pub fn ryo_operators::run::interface::PlanInputs::supplied(&self, ryo_operators::InputNumber) -> ryo_operators::HeldRows<S::Table>
+pub fn ryo_operators::run::interface::PlanInputs::observation(&self, ryo_operators::BoundObservationPlace) -> ryo_operators::HeldRows<S::Table>
+pub fn ryo_operators::run::interface::PlanInputs::tree(&self) -> &Self::Tree
+#   - main `Resources::tree(&self) -> &Elements`; the tree is an input, read in place (select reads it without a computed table)
+pub fn ryo_operators::run::interface::PlanInputs::phase(&self) -> ryo_operators::RunPhase<'_>
+#   - one call, the cross-file phase carrying `AdmittedSubjects`; the tip's `frame.after_last_file` (X/finish/session.rs:235), read by the kernels at finish.rs:1841, :1985, :2313, filter_order.rs:44, known.rs:71, :103, walk.rs:19, select_kernel.rs:918; execute's inputs answer `File`, project's `AfterLastFile` (project V6)
+pub fn ryo_operators::run::interface::PlanInputs::kind_words(&self) -> &[ryo_table::CellWord]
+#   - the bound language's kind words, indexed by the tree's kind code, interned in the worker's dictionary: build 139's `run.kind_sym` (check_session.rs:891, `p.kinds()` interned at the worker's first file of the language), read by the in-place tree cell's kind column (finish.rs:924; view_cols.rs:60), the need records (known.rs:239) and every kind set; the reverse word-to-codes set the need records and kind sets use is made by the driver at first ask from it (`kind_codes`, finish.rs:3507-3515); execute's inputs answer the language's, project's cross-file inputs `&[]` (build 139's closed `Run` never sets them)
+pub fn ryo_operators::run::interface::PlanInputs::field_words(&self) -> ryo_operators::FieldWords<'_>
+#   - fixed vocabulary permits a compiled bitmap; live codes resolve against this file on every use.
+pub enum ryo_operators::run::types::FieldWords<'a>
+pub enum ryo_operators::run::types::FieldWords::Fixed(&'a [ryo_table::CellWord])
+pub enum ryo_operators::run::types::FieldWords::File(&'a [ryo_table::CellWord])
+pub enum ryo_operators::run::types::NativeExtent
+pub enum ryo_operators::run::types::NativeExtent::Filled
+pub enum ryo_operators::run::types::NativeExtent::Own
+pub enum ryo_operators::run::types::NativeExtent::Whole
+pub enum ryo_operators::run::types::TextCarriage  [derives: Clone, Copy, Debug, Eq, PartialEq, Hash, PartialOrd, Ord]
+pub enum ryo_operators::run::types::TextCarriage::Carries
+pub enum ryo_operators::run::types::TextCarriage::Omitted
+pub fn ryo_operators::run::interface::PlanInputs::native_extent(&self, ryo_operators::RelationInput) -> ryo_operators::NativeExtent
+pub fn ryo_operators::run::interface::PlanInputs::text_kinds(&self) -> &[ryo_operators::TextCarriage]
+pub enum ryo_operators::run::types::FactRows<R>
+#   - main `FactRows<'a> { Lent(ColumnsView<'a>), Refused }` names a reader, not relations' column layout
+pub enum ryo_operators::run::types::FactRows::Lent(R)
+pub enum ryo_operators::run::types::FactRows::Refused(ryo_operators::OperatorFault)
+pub enum ryo_operators::run::types::HeldRows<R>
+#   - main `HeldRows<'a> { Held(&'a Table), Withheld(WithheldInput) }`
+pub enum ryo_operators::run::types::HeldRows::Held(R)
+pub enum ryo_operators::run::types::HeldRows::Withheld(ryo_operators::WithheldInput)
+# -- what a kernel borrows besides rows --
+pub trait ryo_operators::run::interface::Resources
+pub fn ryo_operators::run::interface::Resources::path(&self, ryo_table::CellWord) -> ryo_symbols::TextBytes<'_>
+pub struct ryo_operators::run::types::CapturePath
+pub fn ryo_operators::run::types::CapturePath::new(std::sync::Arc<std::path::Path>) -> Self
+pub fn ryo_operators::run::types::CapturePath::bytes(&self) -> ryo_symbols::TextBytes<'_>
+#   - missing file: unbound capture file. A present empty path is a valid subject.
+pub fn ryo_operators::run::interface::Resources::capture_path(&self, ryo_table::CellWord) -> Result<ryo_operators::CapturePath, ryo_operators::OperatorFault>
+pub fn ryo_operators::run::interface::Resources::absent_word(&self) -> ryo_symbols::TextId
+#   - main `Texts::paths: &[FilePath]` field; tip `Run::paths`; a File cell's text
+pub trait ryo_operators::run::interface::RenderRows
+pub type ryo_operators::run::interface::Resources::Render<'a>: ryo_operators::RenderRows where Self: 'a
+pub fn ryo_operators::run::interface::Resources::renderer(&mut self) -> Self::Render<'_>
+pub fn ryo_operators::run::interface::RenderRows::render<'a>(&mut self, impl Iterator<Item = ryo_operators::RenderRequest<'a>>, impl FnMut(ryo_operators::RenderOutcome) -> Result<(), ryo_operators::OperatorFault>) -> Result<(), ryo_operators::OperatorFault>
+#   - generic provider translates and interns each reached spelling, then emits before pulling the next request.
+pub fn ryo_operators::run::interface::Resources::source(&self) -> ryo_operators::OpenFileBytes<'_>
+pub fn ryo_operators::run::interface::Resources::symbols(&mut self) -> &mut ryo_symbols::Dictionary
+#   - main's `texts`, `intern`, `mint` (three dictionary methods) become the worker's dictionary layer, lent per kernel run; `FixedWords` dropped (review B2)
+pub enum ryo_operators::run::types::RenderOutcome
+#   - main used language's `RenderOutcome` plus its own `RenderKind`; tip `Result<Option<Vec<u8>>, String>`
+pub enum ryo_operators::run::types::RenderOutcome::NotApplicable
+pub enum ryo_operators::run::types::RenderOutcome::Rendered(ryo_symbols::TextId)
+#   - the rendered text, interned by the implementor; the run's text number is `TextId` (review B2, symbols decision 1)
+pub enum ryo_operators::run::types::RenderOutcome::Unsupported(ryo_operators::RenderReason)
+#   - the language's reason it cannot prove the rendered text (build 139's `RenderOutcome::Unsupported(UnknownReason)`, language semantics/types.rs:88; ledger L81)
+pub struct ryo_operators::run::types::RenderReason  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u8> for ryo_operators::run::types::RenderReason
+impl core::convert::From<ryo_operators::run::types::RenderReason> for u8
+#   - convert using u8::from(reason), preserving the original reason code.
+pub struct ryo_operators::run::types::OpenFileBytes<'a>
+impl<'a> core::convert::From<&'a [u8]> for ryo_operators::run::types::OpenFileBytes<'a>
+impl<'a> core::convert::From<ryo_operators::run::types::OpenFileBytes<'a>> for &'a [u8]
+pub struct ryo_operators::run::types::RenderContext  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl core::convert::From<String> for ryo_operators::run::types::RenderContext
+impl core::convert::From<ryo_operators::run::types::RenderContext> for String
+impl core::convert::AsRef<str> for ryo_operators::run::types::RenderContext
+#   - language's `RenderContext` (an outbound type), restated as the argument of render-syntax
+pub struct ryo_operators::run::types::RenderRequest<'a> { pub node: ryo_table::Position, pub context: &'a ryo_operators::RenderContext }
+#   - main used language's `RenderRequest`
+
+
+# FACTORIES (not a contract)
+# -- how it is built: an edge calls these, once --
+pub struct ryo_operators::prepare::service::PrepareService<K, I>  [derives: Clone]
+#   - retains the same configured kernels as RunService and prepares the shareable recipes before publication.
+pub fn ryo_operators::prepare::service::PrepareService::new(K, I) -> Self where K: ryo_operators::KernelPrepare, I: ryo_measure::Instruments
+#   - the instruments are called at `operators.prepare`
+impl<K: ryo_operators::KernelPrepare, I: ryo_measure::Instruments> ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService<K, I>
+# -- how it is built: an edge calls these, once --
+pub struct ryo_operators::run::service::RunService<K, T, I>  [derives: Clone]
+#   - holds the kernels, the early stops and the instruments
+pub fn ryo_operators::run::service::RunService::new(K, T, I) -> Self where K: ryo_operators::kernels::interface::KernelPrepare, T: Send + Sync, I: ryo_measure::instruments::interface::Instruments
+#   - the instruments are called at `operators.run`, `operators.prepare.<word>` (a node's bound record made at its first ask through `KernelPrepare::prepare`, decision 18), `operators.kernel.<word>`, `operators.fill`
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, I: ryo_measure::instruments::interface::Instruments> ryo_operators::Run<S> for ryo_operators::run::service::RunService<K, T, I>
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+# -- how it is built: an edge calls these, once --
+pub struct ryo_operators::operator_catalog::service::OperatorCatalogService<I>  [derives: Clone]
+pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+#   - called at `operators.catalog.shape` only (`find`, `word` are per token)
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService<I>
+# -- how it is built: an edge calls these, once --
+pub struct ryo_operators::compare::service::CompareService<I>  [derives: Clone]
+pub fn ryo_operators::compare::service::CompareService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+#   - called at `operators.compare.bind.<function>`
+impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare for ryo_operators::compare::service::CompareService<I>
+# -- how it is built: an edge calls these, once --
+
+# pub(crate) trait OperatorsItem   src/operator_catalog/collections/operators/interface.rs; one item directory per operator,
+#                                  src/operator_catalog/collections/operators/<name>/{item.rs, item_test.rs, constants.rs}: NAME,
+#                                  Arguments, shape, needs, gate, summary, prepare, kernel, keyed (select, antijoin and union
+#                                  only: keyed.rs), cases
+#                                  prepare takes `&mut impl ryo_symbols::Intern`
+#                                  kernel takes the `PreparedStep`'s part, the KernelRun<'_, RunService<N, T, M>, S, P, R> (public
+#                                  in kernels/kernel_run/value.rs; generic, never dyn: the spike's planted `dyn TableRead` costs
+#                                  about +0.7% on dagster) and the kernel set's kit; it pulls each producer it reads through the
+#                                  KernelRun's crate-private calls when it reads it (M7); a reader made once per input read; no
+#                                  `TableRead::cell` inside a loop or a sort comparator (a column cursor once, table spike D1,
+#                                  `TableRead::column`; no kernel copies a column out); output tables written with
+#                                  `Tables::write(&S::Prepared, RowCount)`, the node's `prepare`d shape made once
+#                                  per worker and kept in FileBuffers (table spike D2, as the table listing now has it)
+# pub(crate) trait FunctionsItem   src/compare/collections/functions/interface.rs; one item directory per function,
+#                                  src/compare/collections/functions/<name>/{item.rs, item_test.rs}: NAME, kinds,
+#                                  bind (shared literal pattern or worker first-ask completion), apply (the kernels' answer cached per TextId), cases; each item's
+#                                  meaning is build 139's arm of `call` (finish.rs:4180-4278; decision 14)
+# NOT BUILT: pub(crate) trait RewritesItem and main's four plan-time rewrites (existence_probe, keyed_select,
+#                                  ordered_existence, tree_probe): build 139 rewrites nothing at prepare; its equivalents are
+#                                  plan's existence marks and the run-time keyed read (decision 7)
+# pub(crate) FileBuffers' bookkeeping (run/file_buffers/value.rs, private): the emitted set, made when the buffers first
+#                                  see the program (build 139's `Exec::new`, finish.rs:1300); each node's bound record
+#                                  (`PreparedStep`) and first-ask records, the kind word-to-codes set, the constant memo
+#                                  (cleared by `request_ended`); each node's table until `ended()` (no release
+#                                  after a last reader), the per-file index over a made table (`ryo_table::ColumnIndex`, its
+#                                  buffers in one `ryo_table::IndexSpare`), the per-file leaf answers,
+#                                  the adjacencies and keyed sizes, the bound tests' answer pages, retain,
+#                                  empty_as, fed, and the per-node counters (NodeCounters, NodeWork,
+#                                  CountedNode, Makings, NodeFed), crate-internal; no feature exports them; the per-operator CPU split is
+#                                  `operators.kernel.<word>` at the injected kit
+# GONE: pub(crate) KernelsItem (main, cfg(test) only: replaced by OperatorsItem's kernel);
+#       pub(crate) KeptRoom, Poolable (main: the pool is the store's, table sheet 5a).
+
+# The constructors that take the kit and the injected parts
+pub struct ryo_operators::kernels::service::KernelsService<C, I>  [derives: Clone]
+#   - the standard 34 kernels (the one generated `match` over `OperatorCall`, replacing `Exec::step`); holds the comparisons each item's `prepare` binds its tests with and the instruments for the in-kernel points
+pub fn ryo_operators::kernels::service::KernelsService::new(C, I) -> Self where C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments
+#   - the standard set over `C` (the edge's `CompareService`), handed to `RunService::new`, whose driver calls `KernelPrepare::prepare` at a node's first ask (decision 18); its kit is handed to each item's `kernel`, which enters `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render` with it
+pub fn ryo_operators::kernels::service::KernelsService::with<X: ryo_operators::kernels::interface::KernelPrepare>(self, ryo_operators::OperatorName, X) -> ryo_operators::kernels::swapped::value::Swapped<Self, X>
+#   - swaps one operator's kernel and prepare for X's; every other operator stays the standard one; X is a set this crate makes (its tests' sets), since no outside crate can write a kernel (decision 13); a keyed read of that operator still runs the standard item (decision 13)
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+impl<C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::service::KernelsService<C, I>
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+impl<S: ryo_table::Tables, C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::service::KernelsService<C, I>
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub struct ryo_operators::kernels::swapped::value::Swapped<K, X>  [derives: Clone]
+#   - a kernel set with one operator answered by X (private fields: base, name, item)
+pub fn ryo_operators::kernels::swapped::value::Swapped::with<Y: ryo_operators::kernels::interface::KernelPrepare>(self, ryo_operators::OperatorName, Y) -> ryo_operators::kernels::swapped::value::Swapped<Self, Y>
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+#   - Swapped dispatches prepare through KernelPrepare and execution through Kernels to the selected implementation.
+impl<K: ryo_operators::kernels::interface::KernelPrepare, X: ryo_operators::kernels::interface::KernelPrepare> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::swapped::value::Swapped<K, X>
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, X: ryo_operators::kernels::interface::Kernels<S>> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::swapped::value::Swapped<K, X>
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+#   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
+pub struct ryo_operators::stops::service::StopsService<I>  [derives: Clone]
+#   - build 139's file-decided stop over `PreparedProgram::empty_when` (known.rs, emptyprop.rs, filter_order.rs), moved
+pub fn ryo_operators::stops::service::StopsService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+#   - called at `operators.stop`
+impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_operators::stops::interface::Stops<S> for ryo_operators::stops::service::StopsService<I>
+#   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
+
+# NO LONGER PUBLIC
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::hold(&mut self, ryo_operators::PlanNodeId)  -- SURFACE private: used only for internal graph or retained-table work
+pub fn ryo_operators::prepare::logical_program::value::LogicalProgram::nodes(&self) -> &[ryo_operators::LogicalNode<'p>]  -- SURFACE private: used only for internal graph or retained-table work
+pub const fn ryo_operators::prepare::types::PlanNodeId::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::StepNumber::from_le_bytes([u8; core::mem::size_of::<usize>()]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::run::types::StepCount::from_le_bytes([u8; 8]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::run::types::WithheldInput::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_retained(&mut self, &S::Prepared, ryo_table::RowCount) -> S::Writer  -- SURFACE private: subject-scope restriction writes retained rows inside the crate
+pub const fn ryo_operators::operator_catalog::types::OperatorWord::literal<const N: usize>(&'a [u8; N]) -> Self  -- use From<&str> for operator words; no caller needs this const constructor
+pub const fn ryo_operators::operator_catalog::types::SourceOrdinal::from_le_bytes([u8; core::mem::size_of::<usize>()]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::compare::types::FractionNumber::from_le_bytes([u8; 8]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::compare::types::WholeNumber::from_le_bytes([u8; 8]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::HostedNumber::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::InputNumber::from_le_bytes([u8; core::mem::size_of::<usize>()]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::ObservationBindingId::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::RelationInput::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::prepare::types::RuleOrdinal::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub const fn ryo_operators::run::types::RenderReason::from_le_bytes([u8; 1]) -> Self  -- SURFACE private: external callers use From; no external const expression uses this constructor
+pub fn ryo_operators::prepare::fixtures::literal(ryo_operators::operator_catalog::types::RowsArguments, ryo_operators::RuleOrdinal) -> ryo_operators::PreparedProgram  -- test-local literal graph built with LogicalProgram and Prepare
+pub enum ryo_operators::run::types::OperatorsPoint  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Prepare  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::PrepareStep(ryo_operators::OperatorName)  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Bind(ryo_operators::Function)  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Shape  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Run  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Stop  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Fill  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Kernel(ryo_operators::OperatorName)  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Probe  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Band  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Adjacency  -- SURFACE private: internal conversion of operator instrumentation points
+pub enum ryo_operators::run::types::OperatorsPoint::Render  -- SURFACE private: internal conversion of operator instrumentation points
+impl core::convert::From<ryo_operators::run::types::OperatorsPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: internal conversion of operator instrumentation points
+pub struct ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `prepare/service.rs`
+pub fn ryo_operators::prepare::service::PrepareService::new() -> Self  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `prepare/service.rs`
+impl ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit
+#   - programs' `LoadService<P, L, O: Prepare + Send>` and the SDK's composition need it (E0277 in the composition probe)
+pub struct ryo_operators::run::service::RunService  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `run/service.rs`
+pub fn ryo_operators::run::service::RunService::new() -> Self  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `run/service.rs`; main's `new(matching: Arc<dyn MatchingPort>)` loses its port: the `regex` crate is a plain dependency of the operators that search text ("we do not colocate by mechanism")
+impl<S: ryo_table::Tables> ryo_operators::Run<S> for ryo_operators::run::service::RunService  -- replaced by the line that takes the kit
+#   - `RunService` stays a unit service and runs over any store; execute's `ScanUseCaseImpl<Sc, R: Run + Send>` and the SDK's composition need `RunService: Run` (E0277 in the composition probe)
+pub struct ryo_operators::operator_catalog::service::OperatorCatalogService  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `operator_catalog/service.rs`; tip `MetadataUseCaseImpl` in execution
+pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new() -> Self  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `operator_catalog/service.rs`; same
+impl ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService  -- replaced by the line that takes the kit
+#   - plan's `LowerService<.., O: OperatorCatalog>`, ryoql's `SyntaxService<O>` and describe's `operators<C: OperatorCatalog>` factory need it (E0277 in the composition probe)
+pub struct ryo_operators::compare::service::CompareService  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `compare/service.rs`
+pub fn ryo_operators::compare::service::CompareService::new() -> Self  -- replaced by the line that takes the kit
+#   - the concept's `<Dir>Service` in `compare/service.rs`
+impl ryo_operators::Compare for ryo_operators::compare::service::CompareService  -- replaced by the line that takes the kit
+#   - plan's `LowerService<C: Compare, ..>` needs it (E0277 in the composition probe)
+pub trait ryo_operators::profile::interface::Profile  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the interface of `src/profile/` (M46's ledger), its seven calls its methods
+pub fn ryo_operators::profile::interface::Profile::open(&self) -> Result<(), ryo_operators::profile::errors::ProfileError>  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - pick 7: the step ledger hands its lines back; lint returns them; the SDK writes them (operators 5.9): no path, no file: the ledger opens in memory (build 139's `OUTPUT.set`, its "already configured" refusal `ProfileError::AlreadyOpen`)
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+#   - build 139's operator ledger, values/src/profile.rs at 2a207464c, moved as it is: its own `ThreadTime` clock per step, taken only once `configure` has opened the ledger file; the STEP-COSTS split reads it, and execute and cross_file time their stages through it
+pub fn ryo_operators::profile::interface::Profile::query(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerText<'_>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+#   - `query(id: usize, text: &str)`, profile.rs:43
+pub fn ryo_operators::profile::interface::Profile::scope(&self, ryo_operators::profile::types::LedgerQuery, ryo_operators::profile::types::LedgerPhase) -> ryo_operators::profile::types::LedgerScope  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+#   - `scope(id, phase) -> Scope`, profile.rs:56
+pub fn ryo_operators::profile::interface::Profile::enter(&self, ryo_operators::profile::types::LedgerNode, ryo_table::RowCount) -> ryo_operators::profile::types::LedgerEntry  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+#   - `enter(node, input) -> Option<ThreadTime>`, profile.rs:83; the Option is `LedgerEntry::Off`
+pub fn ryo_operators::profile::interface::Profile::rows_in(&self, ryo_table::RowCount)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+pub fn ryo_operators::profile::interface::Profile::leave(&self, ryo_operators::profile::types::LedgerStart, ryo_operators::profile::types::LedgerKind, ryo_table::RowCount, ryo_operators::profile::types::LedgerRun)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+#   - `leave(start, kind: &str, rows: usize, ran: bool)`, profile.rs:113
+pub fn ryo_operators::profile::interface::Profile::flush(&self) -> ryo_operators::profile::types::LedgerLines  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - pick 7: the step ledger hands its lines back; lint returns them; the SDK writes them (operators 5.9): hands back the calling thread's accumulated rows as build 139 wrote them (`query\t<id>\t<hex>` and `operator\t<query>\t<phase>\t<kind>\t<runs>\t<input>\t<output>\t<ns>`, profile.rs:137-160), empty when the ledger is not open; no I/O in the domain
+#   - a method of the `profile` concept's interface on its unit service `ProfileService`, as the domain pattern makes every concept's free functions (PATTERN.md sections 2 and 7; the calls and the ledger are build 139's (M46)
+pub struct ryo_operators::profile::types::LedgerQuery(pub usize)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerLines(pub Vec<ryo_operators::profile::types::LedgerLine>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - pick 7: the step ledger hands its lines back; lint returns them; the SDK writes them (operators 5.9): one thread's ledger rows, in build 139's order (queries, then operators)
+pub struct ryo_operators::profile::types::LedgerLine(pub Box<str>)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - pick 7: the step ledger hands its lines back; lint returns them; the SDK writes them (operators 5.9): one ledger row, without its line end, byte-identical to what build 139 wrote
+pub enum ryo_operators::profile::errors::ProfileError  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - pick 7: the step ledger hands its lines back; lint returns them; the SDK writes them (operators 5.9): why `open` refused
+pub enum ryo_operators::profile::errors::ProfileError::AlreadyOpen  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - build 139's "operator ledger already configured" (profile.rs:23)
+impl core::fmt::Display for ryo_operators::profile::errors::ProfileError  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerText<'t>(pub &'t str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerPhase(pub &'static str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub struct ryo_operators::profile::types::LedgerNode(pub usize)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the timed node, or a stage number past the plan's
+pub struct ryo_operators::profile::types::LedgerKind(pub &'static str)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the operator's or stage's name, the key of the split
+pub struct ryo_operators::profile::types::LedgerScope { .. }  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - `Scope`, restores the context when dropped
+pub struct ryo_operators::profile::types::LedgerStart { .. }  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the `ThreadTime` taken at `enter`
+pub enum ryo_operators::profile::types::LedgerEntry  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerEntry::Timing(ryo_operators::profile::types::LedgerStart)  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the ledger is open; time this step
+pub enum ryo_operators::profile::types::LedgerEntry::Off  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - no ledger, or the node already timing: nothing is taken
+pub enum ryo_operators::profile::types::LedgerRun  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub enum ryo_operators::profile::types::LedgerRun::Ran  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the step ran and made its rows
+pub enum ryo_operators::profile::types::LedgerRun::Cached  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - a cached read: CPU counted, no run or output
+pub struct ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the unit service that answers `Profile` over build 139's ledger statics (values/src/profile.rs:83-135); `Clone + Copy + Default`
+pub fn ryo_operators::profile::service::ProfileService::new() -> Self  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+#   - the one factory of the adapter, as every service of this crate
+impl ryo_operators::profile::interface::Profile for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl core::clone::Clone for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+impl core::marker::Copy for ryo_operators::profile::service::ProfileService  -- the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the edge's `Timed<T>` around the injected collaborators (edges/measure), the rest out of process by crate
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::write_filled(&mut self, &S::Prepared, ryo_table::RowCount, &ryo_table::WordMap) -> S::Writer  -- replaced by write_filled, filled, raw, bind_words and bound.
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::answers(&mut self, &S::Table) -> S::Answers  -- replaced by `write_answers(&S::Prepared, RowCount) -> S::AnswerWriter`, as table's listing now has it: the answer rows are written once, typed, as build 139's `typed` builds `Row.words`
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::store(&mut self) -> &mut S  -- (owner: "that should be DI'd in"; operators 5.10): pub(crate): the worker's store enters operators only through the injected `StoreFactory` (`FileBuffers::open`) and is owned privately by the buffers; `run` reaches it inside the crate; outside callers go through the buffers' calls that do the work (`prepare`, `write`, `read`, `answers`, `pack`, `population`, `release`); was the one public lend of the store (check-di C2, no exemption)
+impl core::default::Default for ryo_operators::profile::service::ProfileService  -- A6: removed: one factory per adapter, `ProfileService::new` (FACTORIES); was ``
+pub type ryo_operators::run::interface::PlanInputs::Input<'a>: ryo_table::TableRead + Copy where Self: 'a  -- dataflow.md D2, accepted (owner: sure.): removed: the inputs answer `S::Table` handles and `run` makes the readers from the buffers' store
+# Dropped (owner: "crate? delete both."): the describe capability goes, these lines with it:
+pub fn ryo_operators::operator_catalog::interface::OperatorCatalog::describe(&self, ryo_operators::OperatorName) -> ryo_operators::OperatorDescription  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement::Optional  -- dropped: "crate? delete both."
+pub enum ryo_operators::operator_catalog::types::FieldRequirement::Required  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::Example(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::FieldDescription { pub name: ryo_operators::FieldName, pub summary: ryo_operators::Purpose, pub required: ryo_operators::FieldRequirement }  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::FieldName(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::OperatorDescription { pub name: ryo_operators::OperatorName, pub summary: ryo_operators::Purpose, pub fields: Vec<ryo_operators::FieldDescription>, pub options: Vec<ryo_operators::OptionLine>, pub example: ryo_operators::Example }  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::OptionLine(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_operators::operator_catalog::types::Purpose(pub Box<str>)  -- dropped: "crate? delete both."
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# -- the prepared program: built once per request, shared by every worker --
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::node_count(&self) -> ryo_operators::NodeTotal  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
+pub fn ryo_operators::prepare::prepared_program::value::PreparedProgram::node_kind(&self, ryo_operators::PlanNodeId) -> ryo_operators::OperatorName  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
+#   - main answered a kernel kind (`NodeKind`, 18 variants); the operator's name is the one name
+pub struct ryo_operators::prepare::types::NodeTotal(pub usize)  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::empty_when(&mut self, &ryo_operators::PreparedProgram, ryo_operators::PlanNodeId) -> &ryo_operators::EmptyWhen  -- SURFACE private: a helper of its value: only `StopsService` reads it
+#   - what the open file alone decides empties the node, made at the node's first ask from the need records of known.rs and kept in the worker's buffers across files (build 139's `Exec::needs`, `flat`, finish.rs:1248-1249; `rec`, known.rs:160) (a select is empty when any source is, a union when every input is, any other step when its first input is), so `run` answers `NodeRows::Empty` before making any producer (a no-row or literal leaf fills its relation, the relation's one fill of the file); the tip's `known_empty`/`static_empty_` (known.rs:66-140) with its leaves (kinds absent, a per-file test, emptyprop's no-row and literal leaves); measured: turning the static part off costs fastapi +0.93% (`VEC_NO_KNOWN`), +0.96% (`VEC_NO_EMPTYPROP`), +0.68% (`VEC_NO_FILECONST`) and dagster as sheet 7a; `Gate` alone (inputs made and found empty) did not keep it
+pub enum ryo_operators::prepare::types::EmptyWhen  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+#   - a node's file-decided emptiness, built at the node's first ask in the worker (decision 12)
+pub enum ryo_operators::prepare::types::EmptyWhen::Never  -- SURFACE private: with its EmptyWhen
+#   - no leaf reaches it (a constant step, base, rows, worklist: the tip's `Need::never`)
+pub enum ryo_operators::prepare::types::EmptyWhen::Leaf(ryo_operators::EmptyLeaf)  -- SURFACE private: with its EmptyWhen
+pub enum ryo_operators::prepare::types::EmptyWhen::Any(Box<[ryo_operators::EmptyWhen]>)  -- SURFACE private: with its EmptyWhen
+#   - empty when one holds (a select's sources, the first input of the rest)
+pub enum ryo_operators::prepare::types::EmptyWhen::All(Box<[ryo_operators::EmptyWhen]>)  -- SURFACE private: with its EmptyWhen
+#   - empty when every one holds (a union's inputs)
+pub enum ryo_operators::prepare::types::EmptyLeaf  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+#   - one fact of the open file, checked by `Stops` once per file and kept in `FileBuffers` until `ended()` (the tip's `f.known`, `f.file_tests`)
+pub enum ryo_operators::prepare::types::EmptyLeaf::KindsAbsent(ryo_tree::KindSet)  -- SURFACE private: with its EmptyLeaf
+#   - none of these kinds is in the file, read from `PlanInputs::tree().kinds_present()` (known.rs:125-131)
+pub enum ryo_operators::prepare::types::EmptyLeaf::FileTestFails(ryo_operators::FileTest)  -- SURFACE private: with its EmptyLeaf
+#   - a test that reads only the file (its path) fails for the file in `RunPhase::File(cell)`; never in `AfterLastFile` (filter_order.rs:43-58)
+pub enum ryo_operators::prepare::types::EmptyLeaf::NoRows(ryo_operators::RelationInput)  -- SURFACE private: with its EmptyLeaf
+#   - the relation, filled as any first read fills it (`PlanInputs::fill`, its one fill of the file; emptyprop.rs:237-247), has no row (emptyprop class 1; the tip's `fill_len` = 0 inside the fill, fill_len.rs:24-30)
+pub enum ryo_operators::prepare::types::EmptyLeaf::LiteralAbsent { input: ryo_operators::RelationInput, column: ryo_table::ColumnNumber, literal: ryo_symbols::TextId }  -- SURFACE private: with its EmptyLeaf
+#   - no row of the relation, filled as above, holds the interned literal in that column (emptyprop class 2, emptyprop.rs:7-9), read through the table's matching read, not a scan
+pub struct ryo_operators::prepare::types::FileTest  -- SURFACE private: named by no use-case, port or factory signature: an inner type
+#   - a test over only the File column, bound at `prepare` (fields private)
+#   - no-sync-in-public-api: the shared arguments, lent
+# -- what a `where` or `extend` holds: expressions and functions --
+# Replaced by the injected store factory and the worker's scratch
+pub fn ryo_operators::run::file_buffers::value::FileBuffers::into_store(self) -> S  -- the store ends with the buffers on the worker that made it (execute's `ScanScratch::close` drops it); nothing hands a store back
+pub trait ryo_operators::PrepareUseCase  -- renamed; replaced-by `ryo_operators::Prepare` (prepare/interface.rs)
+pub trait ryo_operators::RunUseCase  -- renamed; replaced-by `ryo_operators::Run` (run/interface.rs)
+pub trait ryo_operators::CatalogUseCase  -- renamed; replaced-by `ryo_operators::OperatorCatalog` (operator_catalog/interface.rs)
+pub trait ryo_operators::CompareUseCase  -- renamed; replaced-by `ryo_operators::Compare` (compare/interface.rs)
+pub struct ryo_operators::PlanUseCaseImpl  -- renamed; replaced-by `ryo_operators::PrepareService` (prepare/service.rs)
+pub struct ryo_operators::RunUseCaseImpl  -- renamed; replaced-by `ryo_operators::RunService` (run/service.rs)
+pub struct ryo_operators::CatalogUseCaseImpl  -- renamed; replaced-by `ryo_operators::OperatorCatalogService` (operator_catalog/service.rs)
+pub struct ryo_operators::CompareUseCaseImpl  -- renamed; replaced-by `ryo_operators::CompareService` (compare/service.rs)
+pub fn ryo_operators::OperatorCall::name(&self) -> OperatorName  -- replaced-by `OperatorCatalog::name(&self, &OperatorCall)` (a `types.rs` enum holds no inherent impl; V80)
+pub fn ryo_operators::OperatorName::word(self) -> OperatorWord<'static>  -- replaced-by `OperatorCatalog::word(&self, OperatorName)` (V80)
+pub fn ryo_operators::OperatorName::find(OperatorWord<'_>) -> OperatorLookup  -- replaced-by `OperatorCatalog::find(&self, OperatorWord<'_>)` (V80)
+pub enum ryo_operators::TreeColumn  -- Made (owner: make it now; sheet decision 5): the catalog's `NodeColumn` restated; replaced-by `ryo_tree::NodeColumn` (one definition, decision 5)
+pub fn ryo_operators::PlanInputs::roots(&self, PlanNodeId) -> Candidates<'_>  -- Made (sheet decision 6): main's (physical_plan/types.rs:132); replaced-by `PlanInputs::tree` read through `TreeRead::ids_of_kind` (`PlanInput::Tree`; `queued_walk`'s roots are its tree input; decision 6, system review O3)
+pub struct ryo_operators::Candidates<'a>(pub &'a [Position])  -- only `roots` answered it; goes with it
+# On main (f4ae3bd802): 168 lines declaring a `pub` item outside test, fixture and case files under
+# crates/ryo/crates/operators/src (by grep `^\s*pub (struct|enum|trait|type|const|static|fn|const fn) `; reachability
+# not computed). By module: physical_plan 52, table_scratch 17, patterns 11, contract 11, source_matches 10,
+# comparing 10, tree_cells 8, table_texts 8, cycles 7, capture 7, inbound 6, reduction 4, fits_rendered 4,
+# outbound/matching 2, words 2, table_rows 2, replace 2, functions 2, set_rows 1, equality_join 1, distinct_rows 1.
+# The main items that stop being public, the ones that matter:
+pub enum ryo_operators::domain::contract::types::PortableOperatorFault  -- renamed `OperatorFault`; two variants named other crates
+pub struct ryo_operators::domain::contract::types::RowScratch { pub row: Vec<Value>, .. }  -- per-row `Value` buffers: the store's and the kernels' inside
+pub struct ryo_operators::domain::contract::types::TextScratch(pub String)  -- a kernel's buffer
+pub struct ryo_operators::domain::contract::types::RangeScratch(pub Vec<Range<usize>>)  -- a kernel's buffer
+pub enum ryo_operators::domain::contract::types::RenderKind  -- folded into `RenderOutcome`
+pub enum ryo_operators::domain::contract::types::TextFound  -- a kernel's answer
+pub struct ryo_operators::domain::contract::types::SourceByteLength(pub usize)  -- a kernel's check
+pub trait ryo_operators::domain::patterns::types::PatternSemantics  -- regex and text-glob compiled through `ryo_matching`: the `regex` crate becomes a plain dependency of the operators that use it
+pub struct ryo_operators::domain::patterns::types::PatternMatcher<'a>(pub &'a dyn PatternSemantics)  -- same
+pub trait ryo_operators::outbound::matching::interface::MatchingPort  -- same; the port and its adapter and factory go
+pub fn ryo_operators::outbound::matching::factory::use_case() -> impl MatchingPort  -- same
+pub trait ryo_operators::domain::comparing::collections::comparisons::interface::ComparisonsItem  -- becomes the crate-internal FunctionsItem; its `holds` is `BoundComparison::holds`, bound by `Compare::bind`
+pub trait ryo_operators::domain::capture::types::CaptureOutput  -- an output sink of one kernel
+pub trait ryo_operators::domain::source_matches::types::TextRowDriver  -- an internal driver port (rule `driver-implementers` held it inside)
+pub trait ryo_operators::domain::table_rows::types::TableRowOutput  -- writes `&` rows: layout
+pub trait ryo_operators::domain::words::types::WordOutput  -- an output sink of one kernel
+pub struct ryo_operators::domain::table_texts::types::Texts<'a>  -- four borrowed layouts (symbols sheet NO LONGER PUBLIC)
+pub enum ryo_operators::domain::table_texts::types::Datum<'a>  -- a cell read as a comparable: functions' inside
+pub fn ryo_operators::domain::functions::service::apply(Function, &[MadeText], &mut MadeText)  -- functions' inside
+pub struct ryo_operators::domain::functions::types::MadeText(pub String)  -- same
+pub enum ryo_operators::domain::physical_plan::types::NodeRows::Materialized(&'b Table)  -- names the row table
+pub struct ryo_operators::domain::physical_plan::types::NodeBindings<'p>(pub &'p [ParameterBinding])  -- `plan` resolves bindings before the call
+pub enum ryo_operators::domain::physical_plan::types::node_counters::value::NodeKind  -- 18 kernel kinds; `OperatorName` answers
+pub struct ryo_operators::domain::table_scratch::*  -- 17 items of per-file row scratch: the store's (table sheet)
+pub struct ryo_operators::domain::tree_cells::*  -- 8 items reading `Elements` as rows: replaced by `TreeRead`
+pub mod ryo_operators::domain::{set_rows, equality_join, capture, distinct_rows, ordered_match, replace, select, source_matches, words, reduction, axis, closure, comparing, cycles, fits_rendered, functions, ordered_dfs, patterns, render_batch, table_rows, table_scratch, table_texts, tree_cells}  -- 23 public domain modules: each becomes an operator's or a function's private directory
+pub fn ryo_operators::domain::physical_plan::types::file_buffers::value::FileBuffers::{count_nodes, empty_as, fed, release, retain, take_counters, unread, used}  -- one worker's bookkeeping, behind `run` (review section C); `rows`, `ended`, `new` stay, and `store`, `into_store` are added (ADV 28 Nov); `used`/`unread` told main which nodes the caller would read: without them nodes stay until `ended()`, as on the tip
+pub struct ryo_operators::domain::physical_plan::types::node_counters::value::{NodeCounters, NodeWork, CountedNode, Makings, NodeFed}  -- the per-node counters stay private; the profile adapter consumes production measurements (sheet section 8)
+#   - owner "feature flags should be different adapters passed in"
+pub trait ryo_operators::domain::patterns::types::sealed::Sealed  -- ledger row 102: it sealed `PatternSemantics`, which goes (above); nothing is left to seal
+# Ledger fates this sheet owns (review section D):
+pub trait ryo_execution_domain::domain::operating::types::SemanticLookup  -- ledger row 71 (main, `render_batch`): replaced by `RenderRows::render` (one adapter per step, one scalar request per row by the render-syntax kernel as build 139 does, decision 15; the request and outcome are this crate's)
+pub trait ryo_execution_runtime::outbound::operators::interface::OperatorsPort  -- ledger row 86: replaced by `Prepare` and `Run` themselves, handed in as generics (no wrapper port with one adapter)
+pub trait ryo_derived::domain::row_cells::types::{RowCells, ValueTexts, CanonicalTexts}  -- ledger rows 58-60: cells read as rows and texts: replaced by `ryo_table::TableRead` and `Resources::symbols()` (decision 4)
+pub trait ryo_derived::inbound::use_cases::{build::interface::BuildUseCase, prepare_derived::interface::PrepareDerivedUseCase, view::interface::ViewUseCase}  -- ledger rows 61-63: folded into `OperatorsItem::prepare` (reads no rows) and `kernel` (neither acquires nor retains inputs; a view borrows); their three "a complete implementation compiles" doctests carried on `OperatorsItem` (decision 4)
+# Moved in from other crates (public there today, public here only where listed above):
+pub enum ryo_values::domain::query_operators::types::QueryOperator  -- 34 at the tip, 26 on main: becomes `OperatorName`
+pub const ryo_values::domain::query_operators::constants::OPERATORS: [QueryOperator; 34]  -- `OperatorCatalog::operators`
+pub enum ryo_values::domain::query_operators::types::OperationKind  -- 31 at the tip: a third name list; goes
+pub enum ryo_values::domain::finish_plans::types::FinishStep  -- 27 at the tip: becomes `OperatorCall` (the plan crate keeps the plan's own types)
+pub enum ryo_values::domain::plans::types::Operation  -- 27 on main: replaced by `OperatorCall`
+pub struct ryo_values::domain::finish_plans::types::UnlistedArguments  -- untyped arguments: nine operators get typed arguments instead
+pub struct ryo_values::domain::finish_plans::expressions::types::FunctionName(pub Box<str>)  -- replaced by `Function`
+pub fn ryo_values::domain::functions::service::apply  -- the tip moved main's operators `functions` here (60bbd5537c); it returns
+pub mod ryo_values::domain::{rank, words, cycles}  -- the same commit moved these kernels' cores to values; they return to their operators
+pub trait ryo_matching::inbound::use_cases::matching::interface::MatchingUseCase  -- 11 methods split: regex 4 and text glob 3 here (private), path glob 3 to outbound/corpus, `parse_glob` with them
+pub trait ryo_execution::inbound::use_cases::metadata::interface::MetadataUseCase  -- becomes `OperatorCatalog`
+# On the perf tip (2a207464c) the concept is about 450 `pub` item lines inside the proof-of-concept crate (grep over
+# the 41 kernel and access-path files of executor/src/finish, glob_pattern.rs, finish.rs 1118-1220, the `impl Exec`
+# methods in 1221-3398 and finish.rs 4022-4388: 380 + 2 + 12 + 44 + 13), plus 189 in values (finish_plans 166,
+# cycles 9, query_operators 8, words 3, functions 2, rank 1). None is public in the draft. The ones that matter:
+pub fn ryo_executor::finish::Exec::step(&mut self, &mut File<'_>, &mut Run, &mut dyn Provider, usize) -> R<Table>  -- the 34-way text switch: each arm becomes an operator's kernel
+pub fn ryo_executor::finish::Exec::schema(&mut self, &mut Run, usize) -> R<Rc<Schema>>  -- the second list: becomes each operator's `shape`, read through `PhysicalPlan::shape`
+pub fn ryo_executor::pair_summary::Builder::step(..) -> Summary<'a>  -- the third: the operator's part becomes `StepSummary`; the language-aware part stays in application/screen
+pub fn ryo_executor::finish::plan_load::visit_slots(&FinishStep, impl FnMut(&str, usize)) -> &str  -- the fourth: typed steps turned back into text names
+pub fn ryo_executor::finish::plan_load::parameters(&FinishStep) -> Args  -- typed arguments turned back into a text-keyed map read per kernel
+pub enum ryo_executor::finish::frame::Op  -- the fifth (9 names and `Other`), matched from text
+pub enum ryo_executor::finish::E  -- the compiled expression; its `Call(String, ..)` becomes `Function`
+pub fn ryo_executor::finish::eval(&mut Run, &File<'_>, &[Src], &[u32], &E) -> V  -- functions' inside
+pub fn ryo_executor::finish::call(&mut Run, &str, &[V]) -> V  -- per-row text dispatch of 14 functions; an unknown name answers false and is refused later
+pub enum ryo_executor::finish::symbol_predicate::TextTest  -- the bound regex/glob test with answers cached per symbol: kept, private (perf rows 21, 22)
+pub trait ryo_executor::finish::Provider  -- `fill`, `shared_fill`, `fill_len`, `render` per row: replaced by `PlanInputs` and `Resources`
+pub struct ryo_executor::finish::{Exec, File, Plan, PNode, Schema, ViewSpec, SelPlan, Src, Res, Lazy}  -- the run's state, split: prepared parts into `PhysicalPlan`, per-file parts into `FileBuffers`

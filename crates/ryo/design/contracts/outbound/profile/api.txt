@@ -1,0 +1,198 @@
+# idiomatic-sh-ryo-profile  library ryo_profile
+#
+# The public interface of outbound/profile (folder crates/ryo/crates/outbound/idiomatic-sh-ryo-profile, published). One public
+# item per line. Each adapter is one `adapter.rs` built by its port's factory.rs, as the scheduler's (PATTERN.md section 2).
+# Every real measuring tool is one adapter of the one trait `ryo_measure::Instruments`, and the tenth adapter,
+# `InstrumentsOnAdapter` (`factory::on(..)`), runs the five tools that need no outside observer and no counting allocator
+# (clock, counts, trace, hardware, run counters). What is measured is which adapter an edge passes to `new`: no cargo
+# feature, no runtime tool list (no `ToolSet`, no `RYO_INSTRUMENTS`, no `metered()`).
+# Who passes one: an SDK user (`ryo::linter::Linter::instrumented(.., adapter, ..)`), the two binaries of the profiler
+# package `idiomatic-sh-ryo-profiler` in the repository's tools (`tools/profiler`: `ryo-profile` passes `factory::on(..)` or
+# the one factory `--tool <name>` names; `ryo-profile-alloc`, whose global allocator is `dhat::Alloc`, passes
+# `factory::allocations()` or `factory::heap_snapshot()`), and the `*_metered` images' mains. The `ryo` binary, the
+# `idiomatic-sh-ryo` package, every engine crate, the SDK and every gate image never name this crate (G5 per binary; G6: an
+# install of idiomatic-sh-ryo builds and installs `ryo` only and compiles no profiling tool crate; Tastemaker
+# `instruments-composed-at-edge`).
+# Imports: measure only, and outside crates, each in its tool module only (`src/outbound/instruments/tools/<tool>/service.rs`):
+# cpu-time (clock, run counters), serde_json (trace), libc (Linux FIFO flags), dhat (allocations, heap snapshot),
+# crabgrind (instructions, Linux only), perf-event2 (hardware, Linux only). No Cargo features.
+# Each adapter keeps its per-point state per thread in a cell its instance owns (an
+# `Arc<Mutex<HashMap<ThreadId, ..>>>` field shared by its clones; never a `static` or `thread_local!`: stateless-adapters),
+# so every `Start` is `Unmeasured`; each answers its METER rows through `InstrumentsPort::lines`, and the run-counters
+# readings also as one `CHECK_SESSION clocks` line through `RunClocksPort::clocks`; the edge prints both.
+# Concepts: one outbound port, `instruments` (src/outbound/instruments/: interface.rs `InstrumentsPort` and
+# `RunClocksPort`; types.rs `MeterLines`, `MeterLine`, `ClocksLine`, `TraceFile`, `PerfControl`, `InstructionControl`; factory.rs, one function
+# per adapter; adapters/, one directory per real tool and `on/`; tools/, one crate-private module per real tool).
+# nu-hex 0.4.1 and port 0.3.5 cover private tool clients, tool I/O
+# and the outbound-only root (tm-entries.md 10d).
+# Each tool's measuring code is written once, in `tools/<tool>/service.rs` (`pub(crate)` functions over its `pub(crate)` per-thread state);
+# each single-tool adapter is a thin wrapper over its tool module, and `InstrumentsOnAdapter` wraps five (it holds the five
+# tools' states, never an adapter: adapter-owns-no-adapter). No application layer and no type with nine parameters
+# (PATTERN.md rule 3). The adapters are `pub(crate)` (the port-module template's `pub(crate) mod adapters;`), as the
+# scheduler's: an edge builds one through its factory function and holds it as `impl InstrumentsPort` (`impl
+# RunClocksPort` for the run-counters adapter and `on`).
+
+# USE CASES
+# none: the crate offers no use case of its own; it implements `ryo_measure::Instruments` (below) for an edge to pass.
+
+# PORTS (the ports it declares: `InstrumentsPort`, whose supertrait is the domain contract `ryo_measure::Instruments`, and
+# `RunClocksPort`, an `InstrumentsPort` that also answers build 139's clock keys; its ten adapters, all `pub(crate)`,
+# implement them behind the factory)
+pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort: ryo_measure::instruments::interface::Instruments
+pub fn ryo_profile::outbound::instruments::interface::InstrumentsPort::lines(&self) -> ryo_profile::outbound::instruments::types::MeterLines
+pub fn ryo_profile::outbound::instruments::interface::InstrumentsPort::finish(&self)
+pub trait ryo_profile::outbound::instruments::interface::RunClocksPort: ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::interface::RunClocksPort::clocks(&self) -> ryo_profile::outbound::instruments::types::ClocksLine
+pub struct ryo_profile::outbound::instruments::types::MeterLines(pub Vec<ryo_profile::outbound::instruments::types::MeterLine>)  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_profile::outbound::instruments::types::MeterLine  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_profile::outbound::instruments::types::MeterLine
+impl core::convert::From<ryo_profile::outbound::instruments::types::MeterLine> for String
+impl core::convert::AsRef<str> for ryo_profile::outbound::instruments::types::MeterLine
+pub struct ryo_profile::outbound::instruments::types::ClocksLine  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_profile::outbound::instruments::types::ClocksLine
+impl core::convert::From<ryo_profile::outbound::instruments::types::ClocksLine> for String
+impl core::convert::AsRef<str> for ryo_profile::outbound::instruments::types::ClocksLine
+
+# FACTORIES (not a contract)
+pub struct ryo_profile::outbound::instruments::types::TraceFile(pub std::path::PathBuf)  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_profile::outbound::instruments::types::PerfControl { .. }  [derives: Clone, Debug]
+pub fn ryo_profile::outbound::instruments::types::PerfControl::new(std::path::PathBuf) -> Self
+pub fn ryo_profile::outbound::instruments::factory::clock() -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::allocations() -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::counts() -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::trace(ryo_profile::outbound::instruments::types::TraceFile) -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub struct ryo_profile::outbound::instruments::types::InstructionControl  [derives: Clone, Debug]
+pub fn ryo_profile::outbound::instruments::types::InstructionControl::new() -> Self
+pub fn ryo_profile::outbound::instruments::factory::instructions(ryo_profile::outbound::instruments::types::InstructionControl) -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::samples(ryo_profile::outbound::instruments::types::PerfControl) -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::heap_snapshot() -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::hardware() -> impl ryo_profile::outbound::instruments::interface::InstrumentsPort
+pub fn ryo_profile::outbound::instruments::factory::run_counters() -> impl ryo_profile::outbound::instruments::interface::RunClocksPort
+pub fn ryo_profile::outbound::instruments::factory::on(ryo_profile::outbound::instruments::types::TraceFile) -> impl ryo_profile::outbound::instruments::interface::RunClocksPort
+# No test exports.
+
+# NOTES on the lines above:
+# - `InstrumentsPort`: one `Instruments` that answers its METER rows; all adapters implement it.
+# - `finish`: idempotently finalize each instance writer after all workers join, including every writer in on.
+#   Tools with no pending output return immediately.
+# - `lines`: the METER rows so far, one row per point entered and tool, in point order; METER rows only.
+# - `RunClocksPort`, `clocks`: build 139's clock keys as one `CHECK_SESSION clocks` line (spec.md section 9, the key
+#   table); implemented by the run-counters adapter and `InstrumentsOnAdapter`, the two real adapters that hold the run
+#   counters, so an edge that passes another adapter has no clocks to print.
+#   The live record keeps session counters and zero legacy clock fields. Off produces no real readings.
+# - `MeterLine`: one `METER\t<point>\t<crate>\t<tool>\t<key>=<value>..` row without its line end (profiling.md 9.2);
+#   Group by (point, emitting library, tool). Each library supplies its static prefix; only the shared language
+#   contract uses language.*. Resolve through the crate map (`ryo_<segment>`; `ryo` for `sdk`); `<tool>` is the tool's
+#   name (`heap` for heap_snapshot); the keys per tool are spec.md section 5.2's table (checks/profiling.py:391-397).
+#   `MeterLines` and `MeterLine` moved from `ryo_measure::instruments::types` (the trait has no `lines`).
+# - `TraceFile`: the Chrome trace file the trace tool writes (build 139's `--timings=chrome` file; the edge names it).
+#   `PerfControl`: perf's control FIFO (`perf record --delay=-1 --control=fifo:<path>`), which the run's collector made.
+# - Each factory builds its `pub(crate)` adapter `ryo_profile::outbound::instruments::adapters::<dir>::adapter::Instruments<Dir>Adapter`
+#   (adapter-name, factory-name), a thin wrapper over `crate::outbound::instruments::tools::<dir>::service`:
+#   clock: thread CPU and wall at enter and leave, self time, log2 latency buckets and an exact maximum per point (cpu-time);
+#   allocations: dhat's process-wide blocks and bytes allocated between enter and leave (`dhat::HeapStats`, build 139's
+#   counter; the adapter owns the one running `dhat::Profiler`, so its binary's global allocator must be `dhat::Alloc`);
+#   counts: calls, rows in, rows out and outcomes per point;
+#   trace: each Chrome begin/end event goes to this instance's writer, also on a reused worker; finish closes the file.
+#   instructions: inject the child’s one InstructionControl, shared across adapters by executing ThreadId. Callgrind toggles on the current thread's outermost enter and final leave (--collect-atstart=no).
+#   samples: the collector passes the path of a distinct FIFO per child. The child constructs one PerfControl per observer FIFO. Independent samples adapters accept clones of the same handle.
+#   Its lock covers depth and nonblocking command emission. Missing reader, full pipe or disconnect marks unsupported.
+#   heap_snapshot: dhat's live bytes and blocks at leave and the process peak's growth inside the point (`dhat::HeapStats`;
+#   the same one-profiler rule as allocations);
+#   hardware: cycles, instructions, cache and branch misses through perf_event_open; `unsupported` where the PMU refuses
+#   (O5) and on every host but Linux;
+#   run_counters: the calling thread's CPU (`cpu_time::ThreadTime`, build 139's `thread_cpu`, executor bench_support.rs:3)
+#   between enter and leave at the owners' points, summed per build 139's key (`prep`, `read_parse`, `first`, `second`,
+#   `project`, `assembly`, `admission`, `bound_proofs`) and the new key `worker_cpu`, by spec.md section 9's table.
+#   At RoundTally publication, the lint.lint outcome epoch_complete replaces this session’s published bound_proofs
+#   with its cumulative proof CPU once per completed nonempty epoch.
+# - `on`: `InstrumentsOnAdapter` calls the same tool functions of five tools: enter in the order hardware, trace, counts,
+#   run counters, clock; leave in the reverse; `outcome` to counts and run counters; `lines` the five tools' rows in tool order; `clocks`
+#   the run counters'; derives Clone, Debug.
+# NO LONGER PUBLIC
+pub struct ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake { .. }  [derives: Clone, Debug, Default]  -- private to consumer tests under D8
+impl ryo_measure::instruments::interface::Instruments for ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake  -- private to consumer tests under D8
+pub type ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake::Start = ryo_measure::instruments::types::Unmeasured  -- private to consumer tests under D8
+impl ryo_profile::outbound::instruments::interface::InstrumentsPort for ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake  -- private to consumer tests under D8
+impl ryo_profile::outbound::instruments::interface::RunClocksPort for ryo_profile::outbound::instruments::fixtures::fake::InstrumentsFake  -- private to consumer tests under D8
+# Not public: the application service of an earlier layout, each line replaced by the tenth adapter `InstrumentsOnAdapter` (`pub(crate)`), built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`:
+impl<Clock: ryo_profile::outbound::instruments::interface::InstrumentsPort, Allocations: ryo_profile::outbound::instruments::interface::InstrumentsPort, Counts: ryo_profile::outbound::instruments::interface::InstrumentsPort, Trace: ryo_profile::outbound::instruments::interface::InstrumentsPort, Instructions: ryo_profile::outbound::instruments::interface::InstrumentsPort, Samples: ryo_profile::outbound::instruments::interface::InstrumentsPort, HeapSnapshot: ryo_profile::outbound::instruments::interface::InstrumentsPort, Hardware: ryo_profile::outbound::instruments::interface::InstrumentsPort, RunCounters: ryo_profile::outbound::instruments::interface::InstrumentsPort> ryo_measure::instruments::interface::Instruments for ryo_profile::application::instruments_on::service::InstrumentsOnService<Clock, Allocations, Counts, Trace, Instructions, Samples, HeapSnapshot, Hardware, RunCounters>  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`
+pub type ryo_profile::application::instruments_on::service::InstrumentsOnService::Start = ryo_measure::instruments::types::Unmeasured  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`
+impl<Clock: ryo_profile::outbound::instruments::interface::InstrumentsPort, Allocations: ryo_profile::outbound::instruments::interface::InstrumentsPort, Counts: ryo_profile::outbound::instruments::interface::InstrumentsPort, Trace: ryo_profile::outbound::instruments::interface::InstrumentsPort, Instructions: ryo_profile::outbound::instruments::interface::InstrumentsPort, Samples: ryo_profile::outbound::instruments::interface::InstrumentsPort, HeapSnapshot: ryo_profile::outbound::instruments::interface::InstrumentsPort, Hardware: ryo_profile::outbound::instruments::interface::InstrumentsPort, RunCounters: ryo_profile::outbound::instruments::interface::InstrumentsPort> ryo_profile::outbound::instruments::interface::InstrumentsPort for ryo_profile::application::instruments_on::service::InstrumentsOnService<Clock, Allocations, Counts, Trace, Instructions, Samples, HeapSnapshot, Hardware, RunCounters>  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`
+pub struct ryo_profile::application::instruments_on::service::InstrumentsOnService<Clock, Allocations, Counts, Trace, Instructions, Samples, HeapSnapshot, Hardware, RunCounters> { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`
+pub fn ryo_profile::application::instruments_on::service::InstrumentsOnService::new(Clock, Allocations, Counts, Trace, Instructions, Samples, HeapSnapshot, Hardware, RunCounters) -> Self  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::on::adapter::InstrumentsOnAdapter`, built by `ryo_profile::outbound::instruments::factory::on(TraceFile)`; its two impls are the adapter's, behind the factory's `impl InstrumentsPort`
+# Not public: the adapters of an earlier layout, each moved `pub(crate)` beneath the port, built by `factory::<dir>()`:
+pub struct ryo_profile::clock::service::ClockInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::clock::adapter::InstrumentsClockAdapter`, built by `ryo_profile::outbound::instruments::factory::clock()`
+pub fn ryo_profile::clock::service::ClockInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::clock()`
+pub fn ryo_profile::clock::service::ClockInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::allocations::service::AllocationInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::allocations::adapter::InstrumentsAllocationsAdapter`, built by `ryo_profile::outbound::instruments::factory::allocations()`
+pub fn ryo_profile::allocations::service::AllocationInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::allocations()`
+pub fn ryo_profile::allocations::service::AllocationInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::counts::service::CountInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::counts::adapter::InstrumentsCountsAdapter`, built by `ryo_profile::outbound::instruments::factory::counts()`
+pub fn ryo_profile::counts::service::CountInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::counts()`
+pub fn ryo_profile::counts::service::CountInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::trace::service::TraceInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::trace::adapter::InstrumentsTraceAdapter`, built by `ryo_profile::outbound::instruments::factory::trace()`
+pub fn ryo_profile::trace::service::TraceInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::trace()`
+pub fn ryo_profile::trace::service::TraceInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::instructions::service::InstructionInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::instructions::adapter::InstrumentsInstructionsAdapter`, built by `ryo_profile::outbound::instruments::factory::instructions(InstructionControl)`
+pub fn ryo_profile::instructions::service::InstructionInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::instructions(InstructionControl)`
+pub fn ryo_profile::instructions::service::InstructionInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::samples::service::SampleInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::samples::adapter::InstrumentsSamplesAdapter`, built by `ryo_profile::outbound::instruments::factory::samples()`
+pub fn ryo_profile::samples::service::SampleInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::samples()`
+pub fn ryo_profile::samples::service::SampleInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::heap_snapshot::service::HeapInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::heap_snapshot::adapter::InstrumentsHeapSnapshotAdapter`, built by `ryo_profile::outbound::instruments::factory::heap_snapshot()`
+pub fn ryo_profile::heap_snapshot::service::HeapInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::heap_snapshot()`
+pub fn ryo_profile::heap_snapshot::service::HeapInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::hardware::service::HardwareInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::hardware::adapter::InstrumentsHardwareAdapter`, built by `ryo_profile::outbound::instruments::factory::hardware()`
+pub fn ryo_profile::hardware::service::HardwareInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::hardware()`
+pub fn ryo_profile::hardware::service::HardwareInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::run_counters::service::RunCounterInstruments { .. }  -- now the `pub(crate)` `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`, built by `ryo_profile::outbound::instruments::factory::run_counters()`
+pub fn ryo_profile::run_counters::service::RunCounterInstruments::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::run_counters()`
+pub fn ryo_profile::run_counters::service::RunCounterInstruments::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::instruments_on::service::InstrumentsOn { .. }  -- now `ryo_profile::outbound::instruments::factory::on(TraceFile)`
+pub fn ryo_profile::instruments_on::service::InstrumentsOn::new() -> Self  -- now `ryo_profile::outbound::instruments::factory::on(TraceFile)`
+pub fn ryo_profile::instruments_on::service::InstrumentsOn::lines(&self) -> ryo_profile::meter::types::MeterLines  -- now `ryo_profile::outbound::instruments::interface::InstrumentsPort::lines`
+pub struct ryo_profile::meter::types::MeterLines(pub Vec<ryo_profile::meter::types::MeterLine>)  -- now `ryo_profile::outbound::instruments::types::MeterLines`
+pub struct ryo_profile::meter::types::MeterLine(pub Box<str>)  -- now `ryo_profile::outbound::instruments::types::MeterLine`
+# Nothing published before: a new crate. The build-139 observer runner of tools/profile_tools (`Observer`, `observe`,
+# `report`) stays there, the collector's library, not a tool (profiling.md O10).
+# Not public: the per-tool adapters behind nine tool traits, `MeteredKit`, `metered()` and its `RYO_INSTRUMENTS` list, one
+# factory function per tool: replaced by the adapters of the one trait:
+impl ryo_measure::clock::interface::Clock for ryo_profile::clock::service::ThreadClock  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::clock::service::ThreadClock::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::allocations::interface::Allocations for ryo_profile::allocations::service::CountingAllocations  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::allocations::service::CountingAllocations::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::counts::interface::Counts for ryo_profile::counts::service::RowCounts  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::counts::service::RowCounts::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::trace::interface::Trace for ryo_profile::trace::service::TracingTrace  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::trace::service::TracingTrace::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::instructions::interface::Instructions for ryo_profile::instructions::service::CallgrindInstructions  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::instructions::service::CallgrindInstructions::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::samples::interface::Samples for ryo_profile::samples::service::PerfSamples  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::samples::service::PerfSamples::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::heap::interface::Heap for ryo_profile::heap_snapshot::service::HeapSnapshots  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::heap_snapshot::service::HeapSnapshots::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::hardware::interface::Hardware for ryo_profile::hardware::service::HardwareCounters  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::hardware::service::HardwareCounters::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+impl ryo_measure::run_counters::interface::RunCounters for ryo_profile::run_counters::service::ThreadCpuClock  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::run_counters::service::ThreadCpuClock::Start = ryo_measure::instruments::types::Unmeasured  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::clock::service::ThreadClock { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::allocations::service::CountingAllocations { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::counts::service::RowCounts { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::trace::service::TracingTrace { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::instructions::service::CallgrindInstructions { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::samples::service::PerfSamples { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::heap_snapshot::service::HeapSnapshots { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::hardware::service::HardwareCounters { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub struct ryo_profile::run_counters::service::ThreadCpuClock { .. }  -- replaced by the adapters of the one trait `Instruments`
+pub type ryo_profile::instruments::types::MeteredKit = ryo_measure::instruments::kit::value::Kit<ryo_profile::clock::service::ThreadClock, ryo_profile::allocations::service::CountingAllocations, ryo_profile::counts::service::RowCounts, ryo_profile::trace::service::TracingTrace, ryo_profile::instructions::service::CallgrindInstructions, ryo_profile::samples::service::PerfSamples, ryo_profile::heap_snapshot::service::HeapSnapshots, ryo_profile::hardware::service::HardwareCounters, ryo_profile::run_counters::service::ThreadCpuClock>  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::metered() -> ryo_profile::instruments::types::MeteredKit  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::clock() -> ryo_profile::clock::service::ThreadClock  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::allocations() -> ryo_profile::allocations::service::CountingAllocations  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::counts() -> ryo_profile::counts::service::RowCounts  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::trace() -> ryo_profile::trace::service::TracingTrace  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::instructions() -> ryo_profile::instructions::service::CallgrindInstructions  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::samples() -> ryo_profile::samples::service::PerfSamples  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::heap() -> ryo_profile::heap_snapshot::service::HeapSnapshots  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::hardware() -> ryo_profile::hardware::service::HardwareCounters  -- replaced by the adapters of the one trait `Instruments`
+pub fn ryo_profile::instruments::service::thread_cpu() -> ryo_profile::run_counters::service::ThreadCpuClock  -- replaced by the adapters of the one trait `Instruments`

@@ -1,0 +1,214 @@
+description = "A trait whose name ends in `Env` is a struct's environment and sits beside that struct: in its `use_case.rs` (a use case's `<Stem>UseCaseImpl`) or its `service.rs` (a concept's `<Stem>Service`), at most one per file, named `<Stem>Env`, bounded by `Send + Sync`, with associated types only, and that struct has exactly one type parameter."
+why = "Once a service holds another crate's service, or more than three collaborators, its type parameters would multiply at every caller (PATTERN.md section 7, form B): one trait `<Stem>Env: Send + Sync` names the collaborators as associated types (`type Parse: Parse;`), and the struct takes the one parameter `E: <Stem>Env`, so a caller names one environment, every call stays static, and a fixture is one more environment. The trait belongs to the struct it parameterises, so it sits in that struct's file and is named for it: `ScanUseCaseImpl` takes `ScanEnv`, `LoadService` takes `LoadEnv`. It holds associated types only, because a method or a const in it is behaviour, which belongs in a service or a port. Read as written: traits and structs at any depth of a file, by name; a supertrait written `Send`, `Sync` or a path ending in them; a struct's type parameters, lifetimes and consts not counted. Not checked: that the struct's impls bound the parameter by the trait, which the compiler already demands wherever an associated type of it is used (an unbounded `impl<E> Debug` is legitimate)."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let envs-all = select l."id" as "id", l."name" as "name", l."file" as "file", l."span" as "span" from "defines" as l where l."kind" = "trait" and glob_any(l."name", "*Env");
+let envs = select * from envs-all where name != "Env";
+let misplaced-rows = select * from envs where not glob_any(file, "{**/use_case.rs,use_case.rs,**/service.rs,service.rs}");
+let misplaced-projected = project(from=misplaced-rows, columns=["file", "span", "name"]);
+let misplaced = extend(from=misplaced-projected, values={"problem": "is declared outside a `use_case.rs` or `service.rs`: an environment sits in the file of the struct it parameterises"});
+let placed = select * from envs where glob_any(file, "{**/use_case.rs,use_case.rs,**/service.rs,service.rs}");
+let per-file = group-count(from=placed, keys=["file"], count="envs", distinct="id");
+let crowded-files = select * from per-file where envs > 1;
+let crowded-rows = select l."file" as "file", l."span" as "span", l."name" as "name" from placed as l join crowded-files as r on l."file" = r."file";
+let crowded = extend(from=crowded-rows, values={"problem": "is one of several environments in this file: a struct has one, beside it"});
+let findings-a = union(left=misplaced, right=crowded);
+let stems = replace(from=placed, text="name", pattern="Env$", replacement="", output="stem");
+let structs = select l."id" as "struct", l."name" as "sname", l."file" as "file" from "defines" as l where l."kind" = "struct";
+let owners-by-file = select l."id" as "id", l."name" as "name", l."file" as "file", l."span" as "span", l."stem" as "stem", r."struct" as "struct", r."sname" as "sname" from stems as l join structs as r on l."file" = r."file";
+let owners = select * from owners-by-file where sname = concat(stem, "Service") or sname = concat(stem, "UseCaseImpl");
+let owned-ids = project(from=owners, columns=["id"]);
+let orphan-rows = antijoin(left=placed, right=owned-ids, left-on=["id"], right-on=["id"]);
+let orphan-projected = project(from=orphan-rows, columns=["file", "span", "name"]);
+let orphans = extend(from=orphan-projected, values={"problem": "names no struct of this file: `<Stem>Env` is the environment of `<Stem>Service` or `<Stem>UseCaseImpl` beside it"});
+let findings-b = union(left=findings-a, right=orphans);
+let supertraits = select l."declaration" as "id", l."target" as "target" from "inherits" as l;
+let sends = select * from supertraits where glob_any(target, "{Send,*::Send}");
+let syncs = select * from supertraits where glob_any(target, "{Sync,*::Sync}");
+let send-ids = project(from=sends, columns=["id"]);
+let sync-ids = project(from=syncs, columns=["id"]);
+let unsent = antijoin(left=placed, right=send-ids, left-on=["id"], right-on=["id"]);
+let unsynced = antijoin(left=placed, right=sync-ids, left-on=["id"], right-on=["id"]);
+let unbounded-rows = union(left=unsent, right=unsynced);
+let unbounded-projected = project(from=unbounded-rows, columns=["file", "span", "name"]);
+let unbounded = extend(from=unbounded-projected, values={"problem": "is not bounded by `Send + Sync`: the environment is shared by every worker"});
+let findings-c = union(left=findings-b, right=unbounded);
+let env-list-edges = select l."id" as "env", l."file" as "file", l."span" as "span", l."name" as "name", r."child" as "child" from placed as l join "syntax-child" as r on l."id" = r."parent";
+let item-lists = select * from tree-nodes where kind = "assoc-item-list";
+let env-lists = select l."env" as "env", l."file" as "file", l."span" as "span", l."name" as "name", r."id" as "list" from env-list-edges as l join item-lists as r on l."child" = r."id";
+let env-item-edges = select l."file" as "file", l."span" as "span", l."name" as "name", r."child" as "child" from env-lists as l join "syntax-child" as r on l."list" = r."parent";
+let behaviour-nodes = select * from tree-nodes where kind in ["fn", "const", "macro-call"];
+let behaviour-rows = select l."file" as "file", r."span" as "span", l."name" as "name" from env-item-edges as l join behaviour-nodes as r on l."child" = r."id";
+let behaviour = extend(from=behaviour-rows, values={"problem": "holds a method, a const or a macro: an environment names its collaborators as associated types only"});
+let findings-d = union(left=findings-c, right=behaviour);
+let generic-lists = select * from tree-nodes where kind = "generic-param-list";
+let type-param-nodes = select * from tree-nodes where kind = "type-param";
+let struct-list-edges = select l."id" as "struct", r."child" as "child" from "defines" as l join "syntax-child" as r on l."id" = r."parent" where l."kind" = "struct";
+let struct-lists = select l."struct" as "struct", r."id" as "list" from struct-list-edges as l join generic-lists as r on l."child" = r."id";
+let struct-param-edges = select l."struct" as "struct", r."child" as "child" from struct-lists as l join "syntax-child" as r on l."list" = r."parent";
+let type-params = select l."struct" as "struct", r."id" as "param" from struct-param-edges as l join type-param-nodes as r on l."child" = r."id";
+let owner-params = select l."file" as "file", l."span" as "span", l."name" as "name", l."struct" as "struct", r."param" as "param" from owners as l join type-params as r on l."struct" = r."struct";
+let param-counts = group-count(from=owner-params, keys=["struct"], count="params", distinct="param");
+let one-param = select * from param-counts where params = 1;
+let one-param-ids = project(from=one-param, columns=["struct"]);
+let miscounted-rows = antijoin(left=owners, right=one-param-ids, left-on=["struct"], right-on=["struct"]);
+let miscounted-projected = project(from=miscounted-rows, columns=["file", "span", "name"]);
+let miscounted = extend(from=miscounted-projected, values={"problem": "parameterises a struct that does not take exactly one type parameter: the struct takes the environment and nothing else"});
+let findings = union(left=findings-d, right=miscounted);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` {problem}"
+help = "Declare the environment in the file of the struct it parameterises, named `<Stem>Env` for `<Stem>Service` (a concept's `service.rs`) or `<Stem>UseCaseImpl` (a use case's `use_case.rs`), as `pub trait <Stem>Env: Send + Sync { type <Collaborator>: <Interface>; .. }`, and give the struct the one parameter `E: <Stem>Env`; move a method or a const to a service or a port, and a second environment to the struct it belongs to. An ignore is never the fix."
+
+[given]
+include = ['src/**/*.rs']
+
+[[scenarios]]
+id = 'service-environment'
+scenario = "A concept's service beside its environment."
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+    type Lower: Lower + Send;
+}
+
+impl<E: LoadEnv> Load for LoadService<E> {
+    fn load(&self) -> usize {
+        0
+    }
+}
+
+impl<E> core::fmt::Debug for LoadService<E> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str("LoadService")
+    }
+}
+'''
+
+[[scenarios]]
+id = 'use-case-environment'
+scenario = "A use case's implementation beside its environment, declared first, with paths to its bounds."
+given.files.'src/inbound/use_cases/scan/use_case.rs' = '''
+pub trait ScanEnv: core::marker::Send + core::marker::Sync {
+    type Stores: StoreFactory + Send;
+    type Run: Run<<Self::Stores as StoreFactory>::Store> + Send + Sync;
+}
+
+pub struct ScanUseCaseImpl<'a, E> {
+    env: &'a E,
+}
+
+impl<'a, E: ScanEnv> ScanUseCase for ScanUseCaseImpl<'a, E> {
+    fn scan(&self) {}
+}
+'''
+
+[[scenarios]]
+id = 'environment-in-types'
+scenario = 'The environment in the concept types.rs.'
+given.files.'src/load/types.rs' = '''
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/types.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'two-environments'
+scenario = 'Two environments in one use_case.rs.'
+given.files.'src/inbound/use_cases/lint/use_case.rs' = '''
+pub struct LintUseCaseImpl<E> {
+    env: E,
+}
+
+pub trait LintEnv: Send + Sync {
+    type Scan: ScanUseCase;
+}
+
+pub trait CacheEnv: Send + Sync {
+    type Cache: CachePort;
+}
+'''
+then.findings = [
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 5 },
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 9 },
+  { path = 'src/inbound/use_cases/lint/use_case.rs', line = 9 },
+]
+
+[[scenarios]]
+id = 'environment-with-a-method'
+scenario = 'The environment declares a method and a const.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+    const LIMIT: usize;
+    fn parse(&self) -> Self::Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 7 },
+  { path = 'src/load/service.rs', line = 8 },
+]
+
+[[scenarios]]
+id = 'environment-not-shared'
+scenario = 'The environment lacks Sync.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadEnv: Send {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'environment-misnamed'
+scenario = 'The environment is not named for the struct beside it.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E> {
+    env: E,
+}
+
+pub trait LoadingEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 5 },
+]
+
+[[scenarios]]
+id = 'struct-with-a-second-parameter'
+scenario = 'The struct takes a second type parameter beside its environment.'
+given.files.'src/load/service.rs' = '''
+pub struct LoadService<E, X> {
+    env: E,
+    extra: X,
+}
+
+pub trait LoadEnv: Send + Sync {
+    type Parse: Parse;
+}
+'''
+then.findings = [
+  { path = 'src/load/service.rs', line = 6 },
+]

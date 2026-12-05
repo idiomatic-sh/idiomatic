@@ -133,12 +133,14 @@ TOOLS = {
     "cz": {"package": "commitizen", "version": "4.17.0"},
     "pytest": {"package": "pytest", "version": "9.1.1", "python": "3.12", "with": ["pyyaml==6.0.3"]},
     "ruff": {"package": "ruff", "version": "0.16.5"},
+    # Prose rules for every Markdown file (.vale.ini, .vale/styles).
+    "vale": {"package": "vale", "version": "3.28.1.0"},
     # The release job builds wheels with maturin.
     "maturin": {"package": "maturin", "version": "1.15.0"},
 }
 
 # The package managers ryo's replay tests ask what a JavaScript workspace resolves to, installed by npm: command -> version.
-NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
+NODE_TOOLS = {"markdownlint-cli2": "0.24.1", "pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
@@ -189,7 +191,12 @@ def installed_node(command: str) -> str:
     if found is None:
         return ""
     answered = run([found, "--version"], check=False, capture=True)
-    return answered.stdout.strip() if answered.returncode == 0 else ""
+    if answered.returncode != 0:
+        return ""
+    if command == "markdownlint-cli2":
+        version = re.match(r"markdownlint-cli2 v([\d.]+) ", answered.stdout)
+        return version.group(1) if version else ""
+    return answered.stdout.strip()
 
 
 def installed_gh_extensions() -> dict[str, str]:

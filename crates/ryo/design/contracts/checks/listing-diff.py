@@ -1,0 +1,826 @@
+#!/usr/bin/env python3
+"""listing-diff.py LIBRARY BUILT [CONTRACTS_DIR]: compares a built crate's public API with its drafted api.txt and prints
+every item in one and not the other (bead ryo-fmx3.1.13.23.4.111 step 3). Exit 0 and no output when they agree.
+
+LIBRARY is the crate's library name as its listing's header gives it (`ryo_table`, `ryo` for the SDK, `ryo_cli` for the
+command line, `ryo_python` .. for the nine languages). For benchmarks use `benchmark`, `benchmark_contracts`,
+`profile_tools` or `ryo_lint_images`. These sections carry forward the exported declarations of their pinned move rows.
+The benchmark comparison uses rust-analyzer to parse those Rust declarations, including their module paths.
+BUILT is either
+- rustdoc JSON of the built crate (`.json`; nightly `rustdoc -Z unstable-options --output-format json`, which is what
+  `cargo public-api` reads), or
+- the text `cargo public-api -p <package> -sss` prints (one item per line).
+
+The listing side is read with checks/stub-workspace.py's own parser (its notations: `{ pub a: T }` field groups,
+`::{A, B}` variant groups, grouped impls, the collection templates instantiated with the pinned active relations), so the two
+sides are compared as the stub workspace transcribes the listing. Lines under `# NO LONGER PUBLIC`, lines a listing marks
+dropped (`  -- `) and every tag (`  [..]`) are ignored.
+
+Both sides compare qualified definitions, their members and exported paths. Type spellings retain qualification,
+generic arguments and lifetimes.
+- derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): api.txt omits them (a type's derives
+  are written once, `[derives: ..]` on its own line), the text form (`-sss`) drops them, and in rustdoc JSON an impl whose
+  `attrs` hold `#[automatically_derived]` is skipped; on the listing side an `impl` line of a derivable std trait (`Clone`,
+  `Copy`, `Debug`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`) is compared only when tagged `hand-written`;
+- a struct's or a variant's fields are one key each (`field ryo_table::ByteSpan::start: Offset`), so an opaque struct
+  lists none.
+The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not in api.txt).
+
+"""
+import importlib.util, json, os, re, subprocess, sys
+from source_checkout import REPO
+
+if len(sys.argv) < 3:
+    print(__doc__.split("\n\n")[0]); sys.exit(2)
+LIB, BUILT = sys.argv[1], sys.argv[2]
+ROOT = sys.argv[3] if len(sys.argv) > 3 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+# ------------------------------------------------------------------ type text normalisation
+SEG = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+ALIASES = {}
+RUSTDOC_PATHS = {}
+
+
+def nty(s, owner=None):
+    s = s or ""
+    s = re.sub(r"\bdyn\s+", "dyn ", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = re.sub(r"\bcrate::", LIB + "::", s)
+    s = re.sub(r"\b(?:ryo(?:_\w+)?::)(?:\w+::)*\w+", lambda m: ALIASES.get(m[0], m[0]), s)
+    if LIB in BENCH_LIBS:
+        for _ in range(len(ALIASES) + 1):
+            expanded = SEG.sub(lambda m: ALIASES.get(m[0], m[0]), s)
+            if expanded == s:
+                break
+            s = expanded
+        if LIB == "profile_tools":
+            s = re.sub(r"(?<![\w:])io::", "std::io::", s)
+        s = re.sub(r"\bstd::(fmt::Display|error::Error)\b", r"core::\1", s)
+    if owner:
+        s = re.sub(r"\bSelf\b(?!::)", owner, s)
+    s = s.replace(" ", "")
+    return "" if s in ("", "()") else s
+
+
+def nfn(prefix, params, ret, owner=None, gen="", where=""):
+    ps = []
+    for p in params:
+        p = p.strip()
+        if p in ("self", "&self", "&mut self", "mut self") or re.fullmatch(r"&'[a-z_]+ (mut )?self", p):
+            ps.append(nty(p) if p.startswith("&") else "self")
+            continue
+        p = re.sub(r"^[a-z_][A-Za-z0-9_]*\s*:\s*(?!:)", "", p)  # a parameter name, when one is given
+        ps.append(nty(p, owner))
+    r = nty(ret, owner)
+    return f"fn {prefix}{nty(gen)}({', '.join(ps)})" + (f" -> {r}" if r else "") + (f" where {nty(where)}" if where else "")
+
+
+def strip_args(s):
+    i = s.find("<")
+    return s if i < 0 else s[:i]
+
+
+# ------------------------------------------------------------------ the listing, through stub-workspace.py's parser
+def listing_keys():
+    spec = importlib.util.spec_from_file_location("stub_workspace", os.path.join(HERE, "stub-workspace.py"))
+    argv = sys.argv
+    sys.argv = [argv[0], ROOT, "/nonexistent"]
+    sw = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sw)
+    sys.argv = argv
+    crates, bylib = sw.load()
+    for c in crates:
+        c._last_enum = None
+        sw.first_pass(c)
+    for c in crates:
+        for d in c.defs.values():
+            if d.kind == "trait":
+                sw.TRAITS[(c.lib, d.name)] = d
+    for c in crates:
+        sw.second_pass(c, bylib)
+    for crate in crates:
+        if LIB in BENCH_LIBS and crate.flat:
+            for d in crate.defs.values():
+                if d.mod and not d.private:
+                    ALIASES[crate.lib + "::" + d.name] = d.path
+        for i, (mod, target, alias) in enumerate(crate.uses):
+            if i not in crate.priv_uses:
+                exported = "::".join([crate.lib, *mod, alias or target.split("::")[-1]])
+                ALIASES[exported] = target
+    if LIB in BENCH_LIBS:
+        folder = os.path.join(ROOT, "benchmarks")
+        with open(os.path.join(folder, "api.txt")) as listing, open(os.path.join(folder, "moves.tsv")) as moves:
+            return bench_keys(sw, listing.read(), moves.read()), (sw, bylib)
+    if LIB not in bylib:
+        raise SystemExit(f"no listing has library {LIB}")
+    return keys_of(bylib[LIB], sw), (sw, bylib)
+
+
+DERIVABLE = re.compile(r"^(Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash)$")
+
+
+def keys_of(c, sw):
+    keys = set()
+    for i, (mod, target, alias) in enumerate(c.uses):
+        if i not in c.priv_uses:
+            exported = "::".join([LIB, *mod, alias or target.split("::")[-1]])
+            keys.add(f"use {exported} = {nty(target)}")
+    for d in c.defs.values():
+        if d.private:
+            continue
+        own = d.path
+        if c.flat and d.mod:
+            keys.add(f"use {LIB}::{d.name} = {nty(own)}")
+        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {nty(d.bounds)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
+        if d.kind in ("struct", "union"):
+            body = d.body.strip()
+            if body.startswith("{"):
+                for i, f in enumerate(sw.split_top(body[1:-1])):
+                    f = f.strip()
+                    m = re.match(r"^pub\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$", f)
+                    if m:
+                        keys.add(f"field {own}::{m.group(1)}: {nty(m.group(2))}")
+            elif body.startswith("("):
+                for i, f in enumerate(sw.split_top(body[1:-1])):
+                    f = f.strip()
+                    if f.startswith("pub "):
+                        keys.add(f"field {own}::{i}: {nty(f[4:])}")
+            for name, ty in d.fields:
+                keys.add(f"field {own}::{name}: {nty(ty)}")
+        if d.kind == "enum":
+            for name, payload in d.variants:
+                name = name.strip()
+                keys.add(f"variant {own}::{name}")
+                payload = payload.strip()
+                if payload.startswith("("):
+                    for i, f in enumerate(sw.split_top(payload[1:-1])):
+                        keys.add(f"field {own}::{name}::{i}: {nty(f)}")
+                elif payload.startswith("{"):
+                    for f in sw.split_top(payload[1:-1]):
+                        m = re.match(r"^(?:pub\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(.+)$", f.strip())
+                        if m:
+                            keys.add(f"field {own}::{name}::{m.group(1)}: {nty(m.group(2))}")
+        if d.kind == "trait":
+            for m in d.methods:
+                keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, gen=m.gen, where=m.where))
+            for name, gen, bounds, where in d.assoc:
+                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {nty(bounds)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
+            for name, ty in d.consts:
+                keys.add(f"const {own}::{name}: {nty(ty)}")
+        for m in d.inherent:
+            if not getattr(m, "private", False):
+                keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, d.name, m.gen, m.where))
+        for name, ty, priv in d.inh_consts:
+            if not priv:
+                keys.add(f"const {own}::{name}: {nty(ty, d.name)}")
+    for mod, item in c.free:
+        if isinstance(item, sw.Method):
+            if not getattr(item, "private", False):
+                keys.add(nfn("::".join([LIB, *mod, item.name]), item.params, item.ret, gen=item.gen, where=item.where))
+        else:
+            m = re.fullmatch(r"pub type (\w+)(.*?)\s*=\s*(.*);", item)
+            if m:
+                alias = "::".join([LIB, *mod, m[1]])
+                keys.add(f"type {alias}{nty(m[2])} = {nty(m[3])}")
+    for mod, name, ty, priv in c.consts:
+        if not priv:
+            keys.add(f"const {'::'.join([LIB, *mod, name])}: {nty(ty)}")
+    for name, priv, *_ in c.macros:
+        if not priv:
+            keys.add(f"macro {LIB}::{name}")
+    raw = open(c.listing, errors="replace").read().split("\n") if getattr(c, "listing", None) else []
+    for im in c.impls:
+        if not im.trait or sw.is_priv(c, im.line):       # an impl listed private (SURFACE 28 Nov) is not public API
+            continue
+        if DERIVABLE.fullmatch(nty(im.trait).split("::")[-1]) and not (0 < im.line <= len(raw) and "hand-written" in raw[im.line - 1]):
+            continue                                     # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared
+        trait = im.trait
+        head = trait.split("<")[0]
+        prelude = {"From": "core::convert::From", "Iterator": "core::iter::Iterator",
+                   "Clone": "core::clone::Clone", "ExactSizeIterator": "core::iter::ExactSizeIterator"}
+        if head in prelude and head not in c.byname:
+            trait = prelude[head] + trait[len(head):]
+        keys.add(f"impl{nty(im.gen)} {nty(trait)} for {nty(im.self_ty)}"
+                 + (f" where {nty(im.where)}" if im.where else ""))
+    if c.lib == "ryo_relations":   # the collection pattern's impls, as stub-workspace.py instantiates them
+        for mod, item in sw.RELATIONS:
+            keys.add(f"impl ryo_relations::RelationsItem for ryo_relations::catalog::collections::relations::{mod}::item::{item}")
+    return keys
+
+
+# ------------------------------------------------------------------ the built side: rustdoc JSON
+def render(t):
+    """rustdoc JSON type -> Rust text (paths as rustdoc gives them; nty() normalises)"""
+    if t is None:
+        return ""
+    if isinstance(t, str):
+        return t
+    (k, v), = t.items()
+    if k == "primitive":
+        return v
+    if k == "generic":
+        return v
+    if k == "resolved_path":
+        resolved = RUSTDOC_PATHS.get(str(v.get("id")), {}).get("path", [])
+        path = "::".join(resolved) if resolved and (re.fullmatch(r"ryo(?:_\w+)?", resolved[0]) or (LIB in BENCH_LIBS and resolved[0] in BENCH_LIBS)) else v.get("path", v.get("name", ""))
+        return path + render_args(v.get("args"))
+    if k == "borrowed_ref":
+        return "&" + (v["lifetime"] + " " if v.get("lifetime") else "") + ("mut " if v.get("is_mutable", v.get("mutable")) else "") + render(v["type"])
+    if k == "raw_pointer":
+        return "*" + ("mut " if v.get("is_mutable", v.get("mutable")) else "const ") + render(v["type"])
+    if k == "slice":
+        return "[" + render(v) + "]"
+    if k == "array":
+        return "[" + render(v["type"]) + "; " + str(v["len"]) + "]"
+    if k == "tuple":
+        return "(" + ", ".join(render(x) for x in v) + ")"
+    if k == "impl_trait":
+        return "impl " + " + ".join(render_bound(b) for b in v if render_bound(b))
+    if k == "dyn_trait":
+        parts = [render_poly(p) for p in v.get("traits", [])]
+        return "dyn " + " + ".join(parts)
+    if k == "qualified_path":
+        st = render(v.get("self_type"))
+        return f"{st}::{v.get('name')}" + render_args(v.get("args"))
+    if k == "function_pointer":
+        sig = v.get("sig", v.get("decl", {}))
+        ins = ", ".join(render(x[1]) for x in sig.get("inputs", []))
+        out = render(sig.get("output"))
+        return f"fn({ins})" + (f" -> {out}" if out else "")
+    if k == "infer":
+        return "_"
+    return str(v)
+
+
+def render_args(a):
+    if not a:
+        return ""
+    (k, v), = a.items()
+    if k == "angle_bracketed":
+        parts = []
+        for x in v.get("args", []):
+            (ak, av), = x.items()
+            if ak == "lifetime":
+                parts.append(av)
+                continue
+            parts.append(render(av) if ak == "type" else str(av) if ak == "const" else "_")
+        for c in v.get("constraints", v.get("bindings", [])):
+            b = c.get("binding", {})
+            if "equality" in b:
+                eq = b["equality"]
+                parts.append(f"{c['name']} = {render(eq.get('type', eq) if isinstance(eq, dict) else eq)}")
+        return "<" + ", ".join(parts) + ">" if parts else ""
+    if k == "parenthesized":
+        ins = ", ".join(render(x) for x in v.get("inputs", []))
+        out = render(v.get("output"))
+        return f"({ins})" + (f" -> {out}" if out else "")
+    return ""
+
+
+def render_poly(p):
+    tr = p.get("trait", {})
+    params = p.get("generic_params", [])
+    binder = "for<" + ", ".join(param["name"] for param in params) + "> " if params else ""
+    return binder + tr.get("path", tr.get("name", "")) + render_args(tr.get("args"))
+
+
+def render_bound(b):
+    if "trait_bound" in b:
+        return render_poly(b["trait_bound"])
+    return b.get("outlives", "")
+
+
+def generic_parts(body):
+    """Render the generic declaration and WHERE predicates from a rustdoc item."""
+    data = body.get("generics", {})
+    params = []
+    for param in data.get("params", []):
+        kind, values = next(iter(param["kind"].items()))
+        name = param["name"]
+        if kind == "const":
+            name = "const " + name + ": " + render(values["type"])
+        if kind == "type" and values.get("is_synthetic"):
+            continue
+        bounds = [render_bound(b) for b in values.get("bounds", [])] + values.get("outlives", [])
+        if bounds:
+            name += ": " + " + ".join(bounds)
+        if values.get("default") is not None:
+            name += " = " + render(values["default"])
+        params.append(name)
+    predicates = []
+    for pred in data.get("where_predicates", []):
+        if "bound_predicate" in pred:
+            val = pred["bound_predicate"]
+            predicates.append(render(val["type"]) + ": " + " + ".join(map(render_bound, val["bounds"])))
+        elif "lifetime_predicate" in pred:
+            val = pred["lifetime_predicate"]
+            predicates.append(val["lifetime"] + ": " + " + ".join(val["outlives"]))
+        else:
+            predicates.append(json.dumps(pred, sort_keys=True))
+    return ("<" + ", ".join(params) + ">" if params else ""), ", ".join(predicates)
+
+
+def signature_suffix(body):
+    gen, where = generic_parts(body)
+    bounds = " + ".join(map(render_bound, body.get("bounds", [])))
+    return nty(gen) + (": " + nty(bounds) if bounds else "") + (" where " + nty(where) if where else "")
+
+
+def built_keys_json(path):
+    doc = json.load(open(path))
+    RUSTDOC_PATHS.update(doc.get("paths", {}))
+    index = doc["index"]
+    root = index[str(doc["root"])] if str(doc["root"]) in index else index[doc["root"]]
+    keys, seen = set(), set()
+    crate_id = root.get("crate_id", 0)
+
+    if LIB in BENCH_LIBS and root.get("name") != LIB:
+        raise SystemExit(f"expected rustdoc for {LIB}, found {root.get('name')}")
+    def item(i):
+        return index.get(str(i)) or index.get(i)
+
+    def visit(i, depth=0, module=LIB):
+        if i in seen or depth > 40:
+            return
+        seen.add(i)
+        it = item(i)
+        if it is None or it.get("crate_id", crate_id) != crate_id:
+            return
+        vis = it.get("visibility")
+        inner = it["inner"]
+        (kind, body), = inner.items()
+        name = it.get("name")
+        if kind == "module":
+            for x in body.get("items", []):
+                sub = item(x)
+                if sub is not None and (sub.get("visibility") == "public" or "use" in sub["inner"]):
+                    visit(x, depth + 1, module if depth == 0 else module + "::" + name)
+            return
+        if kind == "use":
+            if vis == "public" and body.get("id") is not None:
+                descriptor = doc.get("paths", {}).get(str(body["id"]), {})
+                target = "::".join(descriptor.get("path", [])) or body.get("source", "")
+                keys.add(f"use {module}::{body['name']} = {nty(target)}")
+                visit(body["id"], depth + 1, target.rpartition("::")[0] or module)
+            return
+        if vis != "public":
+            return
+        own = f"{module}::{name}"
+        if kind in ("struct", "union"):
+            keys.add(f"{kind} {own}" + signature_suffix(body))
+            sk = body.get("kind", {})
+            if isinstance(sk, dict) and "plain" in sk:
+                for f in sk["plain"].get("fields", []):
+                    fi = item(f)
+                    if fi and fi.get("visibility") == "public":
+                        keys.add(f"field {own}::{fi['name']}: {nty(render(fi['inner']['struct_field']))}")
+            elif isinstance(sk, dict) and "tuple" in sk:
+                for n, f in enumerate(sk["tuple"]):
+                    fi = item(f) if f is not None else None
+                    if fi and fi.get("visibility") == "public":
+                        keys.add(f"field {own}::{n}: {nty(render(fi['inner']['struct_field']))}")
+            for im in body.get("impls", []):
+                impl(im, own)
+        elif kind == "enum":
+            keys.add(f"enum {own}" + signature_suffix(body))
+            for v in body.get("variants", []):
+                vi = item(v)
+                vn = vi["name"]
+                keys.add(f"variant {own}::{vn}")
+                vk = vi["inner"]["variant"].get("kind")
+                if isinstance(vk, dict) and "tuple" in vk:
+                    for n, f in enumerate(vk["tuple"]):
+                        fi = item(f) if f is not None else None
+                        if fi:
+                            keys.add(f"field {own}::{vn}::{n}: {nty(render(fi['inner']['struct_field']))}")
+                elif isinstance(vk, dict) and "struct" in vk:
+                    for f in vk["struct"].get("fields", []):
+                        fi = item(f)
+                        keys.add(f"field {own}::{vn}::{fi['name']}: {nty(render(fi['inner']['struct_field']))}")
+            for im in body.get("impls", []):
+                impl(im, own)
+        elif kind == "trait":
+            keys.add(f"trait {own}" + signature_suffix(body))
+            for im in body.get("implementations", []):     # impls on types of other crates (Box<T>, &L)
+                impl(im, own)
+            for x in body.get("items", []):
+                ti = item(x)
+                (tk, tb), = ti["inner"].items()
+                if tk == "function":
+                    keys.add(fn_key(f"{own}::{ti['name']}", tb, None))
+                elif tk == "assoc_type":
+                    keys.add(f"type {own}::{ti['name']}" + signature_suffix(tb))
+                elif tk == "assoc_const":
+                    keys.add(f"const {own}::{ti['name']}: {nty(render(tb.get('type')))}")
+        elif kind == "function":
+            keys.add(fn_key(own, body, None))
+        elif kind == "constant":
+            keys.add(f"const {own}: {nty(render(body.get('type')))}")
+        elif kind == "type_alias":
+            keys.add(f"type {own}{signature_suffix(body)} = {nty(render(body['type']))}")
+        elif kind == "macro" or kind == "proc_macro":
+            keys.add(f"macro {own}")
+
+    def fn_key(prefix, body, owner):
+        sig = body.get("sig", body.get("decl", {}))
+        params = []
+        for pname, pty in sig.get("inputs", []):
+            if pname == "self":
+                if pty == {"generic": "Self"}:
+                    params.append("self")
+                elif "borrowed_ref" in pty:
+                    params.append("&" + (pty["borrowed_ref"]["lifetime"] + " " if pty["borrowed_ref"].get("lifetime") else "") + ("mut self" if pty["borrowed_ref"].get("is_mutable", pty["borrowed_ref"].get("mutable")) else "self"))
+                else:
+                    params.append(render(pty))
+            else:
+                params.append(render(pty))
+        return nfn(prefix, params, render(sig.get("output")), (owner if LIB in BENCH_LIBS else owner.rsplit("::", 1)[-1]) if owner else None, *generic_parts(body))
+
+    def impl(i, owner):
+        it = item(i)
+        if it is None:
+            return
+        b = it["inner"]["impl"]
+        if b.get("is_synthetic") or b.get("synthetic") or b.get("blanket_impl") is not None or b.get("is_negative"):
+            return
+        if any("automatically_derived" in json.dumps(a) for a in it.get("attrs", [])):
+            return   # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared (api.txt omits it)
+        if b.get("trait") is None:
+            for x in b.get("items", []):
+                mi = item(x)
+                if mi and mi.get("visibility") == "public":
+                    (mk, mb), = mi["inner"].items()
+                    if mk == "function":
+                        keys.add(fn_key(f"{owner}::{mi['name']}", mb, owner))
+                    elif mk == "assoc_const":
+                        keys.add(f"const {owner}::{mi['name']}: {nty(render(mb.get('type')), owner)}")
+            return
+        tr = b["trait"]
+        canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
+        trait = ("::".join(canonical) or tr.get("path", tr.get("name", ""))) + render_args(tr.get("args"))
+        if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
+            return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
+        head = trait.partition("<")[0]
+        standard = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
+                    "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
+        trait = standard.get(head, head) + trait[len(head):]
+        gen, where = generic_parts(b)
+        keys.add(f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else ""))
+
+    visit(doc["root"])
+    return keys
+
+
+def built_keys_text(path, sw, bylib):
+    """the public-api text form: one item per line, in the notation the listings were written in, read with the same
+    parser (struct fields and variants on lines of their own, an impl's methods after it)"""
+    lines = []
+    for n, raw in enumerate(open(path), 1):
+        line = raw.rstrip("\n")
+        if line.startswith("# NO LONGER PUBLIC"):            # so a listing itself can be fed in as a self-check
+            break
+        if "  -- " in line:
+            continue
+        if (line.strip() and not line.lstrip().startswith("#")) or line.lstrip().startswith("#["):
+            lines.append((n, re.split(r"  \[", line, maxsplit=1)[0].rstrip()))
+    mine = bylib.get(LIB)
+    if mine is None and LIB in BENCH_LIBS:
+        mine = sw.Crate("benchmarks", LIB, LIB, os.path.join(ROOT, "benchmarks", "sheet.md"), [])
+    if mine is None:
+        raise SystemExit(f"no listing has library {LIB}")
+    c = sw.Crate(mine.folder, mine.pkg, LIB, mine.sheet, lines)
+    c.listing = path
+    c.flat = bool(re.search(r"re-exports every (listed )?(item|one)[^.]*flat", open(path).read().replace("\n#", " ")))
+    c._last_enum = None
+    sw.first_pass(c)
+    sw.second_pass(c, bylib)
+    return keys_of(c, sw)
+
+
+BENCH_LIBS = {"profile_tools": "tools/profile_tools", "benchmark_contracts": "tools/benchmark_contracts",
+              "benchmark": "tools/benchmark", "ryo_lint_images": "lint_images"}
+
+
+class RustItem:
+    def __init__(self, kind, source, start, end):
+        self.kind, self.source, self.start, self.end = kind, source, start, end
+        self.children = []
+
+    @property
+    def text(self):
+        return self.source[self.start:self.end].decode()
+
+    def first(self, kind):
+        return next((child for child in self.children if child.kind == kind), None)
+
+    def value(self, kind):
+        node = self.first(kind)
+        return node.text if node else ""
+
+
+def rust_items(source):
+    """Read Rust syntax, including multiline signatures and nested variants, without executing the source."""
+    data = source.encode()
+    dump = subprocess.run(["rust-analyzer", "parse"], input=data, stdout=subprocess.PIPE, check=True).stdout
+    stack = []
+    for line in dump.splitlines():
+        m = re.fullmatch(rb"( *)([A-Z_0-9]+)@(\d+)\.\.(\d+)", line)
+        if not m:
+            continue
+        depth = len(m[1]) // 2
+        node = RustItem(m[2].decode(), data, int(m[3]), int(m[4]))
+        if node.kind == "ERROR":
+            raise ValueError(f"invalid Rust declaration near {node.text[:100]!r}")
+        if depth == 0:
+            root = node
+        else:
+            stack[depth - 1].children.append(node)
+        stack[depth:] = [node]
+    return root.children
+
+
+def bench_sections(listing, sw):
+    sections = {}
+    mod = None
+    for line in listing.splitlines():
+        if line == "# PORTS":
+            break
+        if line.startswith("# "):
+            header = line[2:].split()
+            mod = tuple(header[1].split("::")) if len(header) == 2 else ()
+            if not header or header[0] != BENCH_LIBS[LIB]:
+                mod = None
+            continue
+        if mod is None or not line.strip() or line.lstrip().startswith("///"):
+            continue
+        # api.txt uses body-free declarations for opaque types, conversions and functions.
+        if line.startswith("pub fn ") and re.match(r"[^()]*\((?:&|[A-Z])", line):
+            # Anonymous parameters are legal in listing notation. Rust item syntax requires a pattern.
+            start = line.index("(")
+            end = sw.balanced(line, start)
+            args = sw.split_top(line[start+1:end-1])
+            line = line[:start+1] + ", ".join("_: " + a for a in args) + line[end-1:]
+        if line.startswith("pub struct ") and not any(c in line for c in "{(;"):
+            line += ";"
+        elif line.startswith("impl") and not line.endswith(("{", "}")):
+            line += " {}"
+        elif line.startswith("pub fn ") and ")" in line and not line.endswith((";", ",")):
+            line += ";" if not line.endswith("(") else ""
+        sections.setdefault(mod, []).append(line)
+    if not sections:
+        raise SystemExit(f"benchmarks/api.txt: no declarations for {LIB}")
+    return {mod: "\n".join(lines) for mod, lines in sections.items()}
+
+
+def use_leaves(tree, split, prefix=""):
+    """Expand nested Rust use groups without losing module paths or aliases."""
+    tree = tree.strip()
+    if "{" in tree:
+        base, group = tree.split("{", 1)
+        for leaf in split(group.rstrip().removesuffix("}")):
+            yield from use_leaves(leaf, split, prefix + base)
+    else:
+        target, _, alias = tree.partition(" as ")
+        target = prefix.rstrip(":") if target == "self" else prefix + target
+        yield target, alias or target.split("::")[-1]
+
+
+def bench_keys(sw, listing, moves):
+    image = LIB == "ryo_lint_images"
+    prefix = "crates/ryo/benchmarks/lint_images/" if image else BENCH_LIBS[LIB] + "/src/"
+    paths = {}
+    notes = {}
+    for row in moves.splitlines():
+        cols = row.split("\t")
+        if len(cols) != 6 or not cols[3].startswith(prefix) or not cols[3].endswith(".rs"):
+            continue
+        rev, src, _, dst, _, note = cols
+        mod = tuple(dst[len(prefix):-3].split("/"))
+        if mod[-1] in ("mod", "lib") or (image and mod == ("main",)):
+            mod = mod[:-1]
+        paths[mod] = (rev, src)
+        notes[mod] = note
+
+    changed = {mod: rust_items(src) for mod, src in bench_sections(listing, sw).items()}
+    overrides = {mod: {it.value("NAME") for it in items if it.value("NAME")} for mod, items in changed.items()}
+    keys = set()
+    imports = {}
+    visited = set()
+    # Resolve local nominal types against their module, including imports in pinned source.
+    types = {}
+    hidden = set()
+    pending = []
+
+    def walk(mod):
+        if mod in visited:
+            return
+        visited.add(mod)
+        src = ""
+        if mod in paths:
+            revision, name = paths[mod]
+            if name != "-":
+                src = subprocess.check_output(["git", "-C", REPO,
+                                               "show", revision + ":" + name]).decode()
+            else:
+                decl = re.search(r"holding only `([^\x60]+)`", notes[mod])
+                src = decl[1] if decl else ""
+        items = rust_items(src) if src else []
+        for item in items:
+            if item.kind == "USE":
+                tree = item.value("USE_TREE")
+                for target, alias in use_leaves(tree, sw.split_top):
+                    imports[mod, alias] = target
+            if item.kind == "MODULE" and item.value("VISIBILITY") == "pub":
+                cfg = " ".join(x.text for x in item.children if x.kind == "ATTR")
+                if not re.search(r"cfg\s*\([^)]*(?:test|feature)", cfg):
+                    walk(mod + (item.value("NAME"),))
+        for item in items:
+            name = item.value("NAME")
+            if name in overrides.get(mod, set()) or (LIB == "profile_tools" and name == "summarize"):
+                continue
+            pending.append((mod, item, False))
+        pending.extend((mod, item, True) for item in changed.get(mod, []))
+
+    if () not in paths:
+        raise SystemExit(f"benchmarks/moves.tsv: missing library root for {LIB}")
+    walk(())
+    for mod in changed:
+        walk(mod)
+    if LIB == "benchmark":
+        # Restored port modules are declared by the move table even when absent at the older parent revision.
+        for owner in re.findall(r"^# ((?:inbound|outbound)::[\w:]+)::\w+\s*$", listing, re.M):
+            mod = tuple(owner.split("::"))
+            if mod not in paths:
+                raise SystemExit("missing retained port move: " + owner)
+            walk(mod)
+    for mod, it, _ in pending:
+        if it.kind in ("STRUCT", "ENUM", "TRAIT", "TYPE_ALIAS"):
+            name = it.value("NAME")
+            types[mod, name] = "::".join((LIB, *mod, name))
+            if it.value("VISIBILITY") != "pub":
+                hidden.add(types[mod, name])
+
+    def qualify(s, mod):
+        aliases = {"Path": "std::path::Path", "Duration": "std::time::Duration", "OsString": "std::ffi::OsString",
+                   "RunReport": "benchmark_contracts::domain::reports::types::RunReport",
+                   "WorkerTracing": "benchmark::domain::command_line::types::WorkerTracing"}
+        def resolve(m):
+            head, _, rest = m[0].partition("::")
+            target = imports.get((mod, head), types.get((mod, head), aliases.get(head, head)))
+            if target.startswith("self::"):
+                target = "::".join((LIB, *mod, target[6:]))
+            if target.startswith("super::"):
+                parts = list(mod)
+                while target.startswith("super::"):
+                    parts = parts[:-1]
+                    target = target[7:]
+                target = "::".join((LIB, *parts, target))
+            if target.startswith("ryo_benchmark_contracts::"):
+                target = target.removeprefix("ryo_")
+            if target == "ryo_benchmark_contracts":
+                target = "benchmark_contracts"
+            return target + ("::" + rest if rest else "")
+        return re.sub(r"\b[A-Za-z_]\w*(?:::\w+)*", resolve, s)
+
+    def add_item(mod, it, parent="", member=False):
+        kind = it.kind
+        if kind not in ("STRUCT", "ENUM", "TRAIT", "FN", "IMPL", "TYPE_ALIAS", "CONST", "USE"):
+            return
+        if kind != "IMPL" and not member and it.value("VISIBILITY") != "pub":
+            return
+        name = it.value("NAME")
+        path = "::".join((parent or "::".join((LIB, *mod)), name))
+        q = lambda s: qualify(s, mod)
+        generics = it.value("GENERIC_PARAM_LIST")
+        where = it.value("WHERE_CLAUSE").removeprefix("where").strip().rstrip(",")
+        bounds = it.value("TYPE_BOUND_LIST")
+        sub = it.first("ASSOC_ITEM_LIST")
+        if kind == "IMPL":
+            targets = [x.text for x in it.children if x.kind.endswith("_TYPE")]
+            if not targets:
+                raise ValueError("cannot read impl: " + it.text[:120])
+            target = targets[-1]
+            if any(strip_args(q(value)) in hidden for value in targets):
+                return
+            if len(targets) == 2:
+                trait = q(targets[0])
+                trait = re.sub(r"^From<", "core::convert::From<", trait)
+                key = f"impl{nty(q(generics))} {nty(trait)} for {nty(q(target))}"
+                keys.add(key + (f" where {nty(q(where))}" if where else ""))
+            elif sub:
+                owner = q(strip_args(target))
+                for child in sub.children:
+                    add_item(mod, child, parent=owner)
+            return
+        if kind == "USE":
+            tree = it.value("USE_TREE")
+            # Public profile report functions are restated at their root export paths.
+            for target, alias in use_leaves(tree, sw.split_top):
+                if LIB == "profile_tools" and alias in overrides.get(mod, set()) and target == "report::" + alias:
+                    continue
+                exported = "::".join((LIB, *mod, alias))
+                keys.add(f"use {exported} = {nty(q(target))}")
+            return
+        if kind == "FN":
+            params = []
+            for arg in it.first("PARAM_LIST").children:
+                if arg.kind == "SELF_PARAM":
+                    params.append(arg.text)
+                elif arg.kind == "PARAM":
+                    ty = next(x for x in reversed(arg.children) if x.kind.endswith("_TYPE"))
+                    params.append(q(ty.text))
+            ret = q(it.value("RET_TYPE").removeprefix("->").strip())
+            keys.add(nfn(path, params, ret, parent if parent and not member else None, q(generics), q(where)))
+            return
+        if kind in ("CONST", "TYPE_ALIAS"):
+            vals = [x.text for x in it.children if x.kind.endswith("_TYPE")]
+            ty = nty(q(vals[-1])) if vals else ""
+            if kind == "CONST":
+                keys.add(f"const {path}: {ty}")
+            elif ty:
+                keys.add(f"type {path}{nty(q(generics))} = {ty}")
+            else:
+                keys.add(f"type {path}{nty(q(generics))}" + (": " + nty(q(bounds)) if bounds else ""))
+            return
+        keys.add(f"{kind.lower()} {path}{nty(q(generics))}" + (": " + nty(q(bounds)) if bounds else "")
+                 + (" where " + nty(q(where)) if where else ""))
+        if kind == "TRAIT" and sub:
+            for child in sub.children:
+                add_item(mod, child, member=True, parent=path)
+        def fields(node, owner, variant=False):
+            for i, field in enumerate(c for c in node.children if c.kind in ("RECORD_FIELD", "TUPLE_FIELD")):
+                if not variant and field.value("VISIBILITY") != "pub":
+                    continue
+                ty = next(x for x in reversed(field.children) if x.kind.endswith("_TYPE"))
+                keys.add(f"field {owner}::{field.value('NAME') or i}: {nty(q(ty.text))}")
+        for body in it.children:
+            if body.kind in ("RECORD_FIELD_LIST", "TUPLE_FIELD_LIST"):
+                fields(body, path)
+            if body.kind == "VARIANT_LIST":
+                for variant in body.children:
+                    if variant.kind == "VARIANT":
+                        vp = path + "::" + variant.value("NAME")
+                        keys.add("variant " + vp)
+                        for group in variant.children:
+                            fields(group, vp, True)
+    for mod, item, listed in pending:
+        if not listed:
+            add_item(mod, item)
+    retained = keys
+    keys = set()
+    for mod, item, listed in pending:
+        if listed:
+            add_item(mod, item)
+    replaced_methods = {key.partition("(")[0] for key in keys if key.startswith("fn ")}
+    retained = {key for key in retained if key.partition("(")[0] not in replaced_methods}
+    for mod, note in notes.items():
+        owner = "::".join((LIB, *mod))
+        variant = re.search(r"`(\w+)` gains main's variant .*?`(\w+),`", note)
+        if variant:
+            retained.add(f"variant {owner}::{variant[1]}::{variant[2]}")
+        opaque = re.search(r"In (.*?) hide the scalar/text/bytes field", note)
+        if opaque:
+            for name in re.findall(r"\b[A-Z]\w+", opaque[1]):
+                ty = owner + "::" + name
+                field = next((k for k in retained if k.startswith(f"field {ty}::0: ")), None)
+                if not field:
+                    continue
+                payload = field.split(": ", 1)[1]
+                retained.remove(field)
+                retained.update((f"impl core::convert::From<{payload}> for {ty}",
+                                 f"impl core::convert::From<{ty}> for {payload}"))
+                borrow = {"String": "str", "Vec<u8>": "[u8]"}.get(payload)
+                if borrow:
+                    retained.add(f"impl core::convert::AsRef<{borrow}> for {ty}")
+    expected = retained | keys
+    if LIB == "benchmark":
+        for trait, members in re.findall(r"^# ((?:inbound|outbound)::[\w:]+)\n#   ([\w, ]+)$", listing, re.M):
+            owner = LIB + "::" + trait
+            methods = {k.partition("(")[0].split("<")[0] for k in expected if k.startswith("fn " + owner + "::")}
+            for name in members.split(", "):
+                if "fn " + owner + "::" + name not in methods:
+                    raise SystemExit(f"benchmarks/api.txt: no moved signature for {owner}::{name}")
+    return expected
+
+
+want, (SW, BYLIB) = listing_keys()
+have = (built_keys_json(BUILT) if BUILT.endswith(".json") or open(BUILT).read(1) == "{"
+        else built_keys_text(BUILT, SW, BYLIB))
+if BUILT.endswith(".json") and any("size_of::<usize>()" in key for key in want):
+    with open(BUILT) as source:
+        triple = json.load(source).get("target", {}).get("triple")
+    if triple:
+        # rustdoc emits the evaluated array length. Use the compiled target's pointer width.
+        cfg = subprocess.check_output(["rustc", "--print", "cfg", "--target", triple], text=True)
+        width = re.search(r'^target_pointer_width="(\d+)"$', cfg, re.M)
+        if width:
+            size = str(int(width[1]) // 8)
+            want = {key.replace("core::mem::size_of::<usize>()", size) for key in want}
+for k in sorted(want - have):
+    print(f"- {k}")
+for k in sorted(have - want):
+    print(f"+ {k}")
+sys.exit(1 if want != have else 0)

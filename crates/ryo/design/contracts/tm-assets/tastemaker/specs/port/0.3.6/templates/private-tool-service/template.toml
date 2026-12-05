@@ -1,0 +1,16 @@
+description = "Port-private tool implementation."
+why = "Adapters share the readings owned by their port."
+content = "//! Readings for this tool.\n"
+
+[given]
+file = 'tools/clock/service.rs'
+
+[[scenarios]]
+id = 'placed'
+scenario = 'The private role is present.'
+given.files.'tools/clock/service.rs' = "//! Readings for this tool.\n"
+
+[[scenarios]]
+id = 'missing'
+scenario = 'The private role is missing.'
+then.findings = [{ rule = 'private-tool-service#count', path = '.' }]
