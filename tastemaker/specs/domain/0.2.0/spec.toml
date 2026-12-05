@@ -13,7 +13,7 @@ rules = [
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations." },
   { rule = "collection-entry", include = ["src/*/*/item.rs", "src/*/*/item_test.rs"], params = { collections = { param = "collections" } }, description = "Only a declared collection has nested item roles." },
   { rule = "role-definition", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs"], description = "A declaration role defines data, a contract or a constant of its stated kind." },
-  { rule = "domain-operations", include = ["src/*/interface.rs", "src/*/service.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/*/item.rs"], description = "Implement domain operations as module functions or contract trait methods. Domain types have no inherent methods." },
+  { rule = "domain-operations", include = ["src/*/interface.rs", "src/*/service.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs", "src/*/*/item.rs"], description = "Declare traits in interface.rs. Use module functions and trait implementations for domain operations. Domain types have no inherent impls." },
   { rule = "transparent-types", include = ["src/*/types.rs"], description = "Named data permits direct representation access and conversions. Algorithms and storage policy belong in a service or schema." },
   { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof. Test companions resolve to a role in the same directory." },
   { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
@@ -21,7 +21,6 @@ rules = [
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain code has no external I/O." },
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
-  { rule = "idiomatic.arch/env-beside-struct@0.1.0", include = ["src/**/*.rs"], description = "An environment trait lives beside the service it parameterizes." },
 ]
 
 [params]
@@ -221,3 +220,20 @@ then.findings = [
   { rule = "idiomatic.arch/domain/transparent-types", path = "engine/src/table/types.rs", line = 4 },
   { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 4 },
 ]
+
+[[scenarios]]
+id = "helper-trait-and-type-constant-cannot-recreate-an-operation-namespace"
+scenario = "A consumer cannot restore method or associated-constant syntax by placing a local extension trait or an inherent constant in service.rs."
+given.files.'engine/src/table.rs' = '''
+pub mod schema;
+pub mod service;
+'''
+given.files.'engine/src/table/service.rs' = '''
+//! Local operations.
+use super::schema::Schema;
+pub trait SchemaOps { fn count(&self) -> usize; }
+impl SchemaOps for Schema { fn count(&self) -> usize { self.0.len() } }
+impl Schema { pub const EMPTY: Self = Self(Vec::new()); }
+'''
+then.only = ["idiomatic.arch/domain/domain-operations"]
+then.findings = [{ rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 3 }, { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 5 }]

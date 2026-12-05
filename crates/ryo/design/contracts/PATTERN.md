@@ -169,8 +169,11 @@ of 6.1.
 ### 6.2 Domain roles and operation ownership
 
 New and migrated domain crates use `idiomatic.arch/domain@0.2.0`. A concept
-has a module file and a directory. Put simple records and their standard
-conversion or comparison trait implementations in `types.rs`. Put a data
+has a module file and a directory. Put named data and derived comparisons in
+`types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
+there when their bodies directly wrap, unwrap or borrow the representation.
+Keep manual comparisons, hashing and conversions that call other operations in
+the role that owns that behavior. Put a data
 contract and operations on its structure in `schema.rs`, domain failures
 in `errors.rs`, named constants in `constants.rs`, and consumer-facing traits
 in `interface.rs`. Implement each operation as a module function in the use
@@ -180,8 +183,9 @@ builds its posting index and takes the caller's reusable buffers.
 Keep an operation private when its callers share a module. Give it the
 smallest visibility its callers require. Data shared by several use cases
 can remain one record while each use case owns the operations it performs.
-Trait methods implement the declared interface or Rust trait. Handwritten
-inherent methods and one service per data type are outside this layout.
+Define domain traits in `interface.rs` and implement their contracts or Rust
+traits in the owning role. Keep constants at module scope. Group operations by
+the responsibility they serve.
 
 Tests sit beside the role whose behavior they prove. Only declared
 collections have nested entry directories. See the
