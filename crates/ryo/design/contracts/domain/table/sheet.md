@@ -496,29 +496,37 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 
 ```text
 src/
-  lib.rs
-  table.rs
-  table/
-    constants.rs
-    errors.rs, errors_test.rs
-    interface.rs, interface_test.rs
-    schema.rs, schema_test.rs
-    service.rs, service_test.rs
-    types.rs, types_test.rs
-  row_key.rs
-  row_key/
-    constants.rs
-    service.rs, service_test.rs
-    types.rs
-  row_lookup.rs
-  row_lookup/
-    constants.rs
-    service.rs, service_test.rs
-    types.rs, types_test.rs
-  store_factory.rs
-  store_factory/
-    interface.rs
-    types.rs
+├── lib.rs
+├── row_key.rs  # mod lines of row_key/
+├── row_key/
+│   ├── constants.rs
+│   ├── service.rs
+│   ├── service_test.rs
+│   └── types.rs
+├── row_lookup.rs  # mod lines of row_lookup/
+├── row_lookup/
+│   ├── constants.rs
+│   ├── service.rs
+│   ├── service_test.rs
+│   ├── types.rs
+│   └── types_test.rs
+├── store_factory.rs  # mod lines of store_factory/
+├── store_factory/
+│   ├── interface.rs
+│   └── types.rs
+├── table.rs  # mod lines of table/
+└── table/
+    ├── constants.rs
+    ├── errors.rs
+    ├── errors_test.rs
+    ├── interface.rs
+    ├── interface_test.rs
+    ├── schema.rs
+    ├── schema_test.rs
+    ├── service.rs
+    ├── service_test.rs
+    ├── types.rs
+    └── types_test.rs
 ```
 
 The crate keeps its allocation target in `tests/allocations.rs`. Its own
