@@ -1,6 +1,7 @@
 """Compare the scaffold main shipped with the Ryo provider and distribution placements."""
 import argparse
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -13,6 +14,17 @@ PRODUCT = Path(__file__).resolve().parents[1]
 REPOSITORY = PRODUCT.parents[1]
 FIXTURE = Path(__file__).parent / "fixtures/main-provider-replay"
 PROVIDERS = ("css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript")
+
+
+def check_published_releases():
+    trees = subprocess.check_output(
+        ["git", "ls-tree", "-r", "-d", "--name-only", MAIN, "--", "tastemaker", "crates/ryo/tastemaker"],
+        cwd=REPOSITORY, text=True)
+    releases = [path for path in trees.splitlines() if re.search(r"/(?:rules|specs|templates)/[^/]+/\d+\.\d+\.\d+$", path)]
+    if not releases:
+        raise ValueError(f"No published Tastemaker releases found at {MAIN}")
+    subprocess.run(["git", "diff", "--exit-code", MAIN, "--", *releases], cwd=REPOSITORY, check=True)
+    print(f"main: {len(releases)} published release trees match", flush=True)
 
 
 def archive_main(destination):
@@ -70,6 +82,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tm", type=Path, required=True)
     tm = str(parser.parse_args().tm.resolve(strict=True))
+    check_published_releases()
     with TemporaryDirectory() as directory:
         base = Path(directory)
         for historical in (True, False):
@@ -77,8 +90,12 @@ def main():
             (root / ".git").mkdir(parents=True)
             workspace = archive_main(root) if historical else current_inputs(root)
             observed = workspace if historical else PRODUCT
-            releases = (("language@0.4.19", "idiomatic-project@0.3.6", "cli@0.13.0") if historical else
-                        ("language@0.5.3", "idiomatic-project@0.3.7", "cli@0.14.2"))
+            releases = (("language@0.4.19", "idiomatic-project@0.3.6", "cli@0.13.0",
+                         "benchmark-outside-runtime@0.1.0", "language-depends-on-ryo-only@0.2.0",
+                         "benchmark-collector@0.1.1", "benchmark-linter@0.2.5", "benchmark@0.2.7") if historical else
+                        ("language@0.5.4", "idiomatic-project@0.3.7", "cli@0.14.2",
+                         "benchmark-outside-runtime@0.1.1", "language-depends-on-ryo-only@0.3.0",
+                         "benchmark-collector@0.1.2", "benchmark-linter@0.2.6", "benchmark@0.2.8"))
             subprocess.run([tm, "validate", *releases], cwd=observed, check=True)
             for language in PROVIDERS:
                 check_render(tm, workspace, language, historical)

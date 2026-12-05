@@ -221,7 +221,7 @@ dependencies = ["idiomatic.arch"]
 
 [packages."idiomatic.ryo".rules]
 absence-cites-the-standard = "0.1.0"
-benchmark-outside-runtime = "0.1.0"
+benchmark-outside-runtime = "0.1.1"
 benchmark-targets = "0.2.0"
 contract-fixture-surface = "0.2.0"
 derived-view-acquisition = "0.3.1"
@@ -245,7 +245,7 @@ the-sdk-picks-nothing-below = "0.1.0"
 benchmark = "0.2.8"
 benchmark-linter = "0.2.6"
 contract = "0.8.1"
-language = "0.5.3"
+language = "0.5.4"
 provider-imports = "0.2.0"
 
 [packages."idiomatic.ryo".templates]
