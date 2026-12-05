@@ -706,6 +706,14 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
+public-forwards = [
+  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs", target = "InstrumentsService", binding = "InstrumentsOff" },
+  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::point_name::value::PointName", binding = "PointName" },
+  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::outcome_name::value::OutcomeName", binding = "OutcomeName" },
+  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::rows_in::value::RowsIn", binding = "RowsIn" },
+  { file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", target = "super::rows_out::value::RowsOut", binding = "RowsOut" },
+]
+unit-markers = [{ file = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs", name = "Unmeasured" }]
 internal-crates = []
 test-contracts = [
   { path = "ryo::linter::CaseSource" },
