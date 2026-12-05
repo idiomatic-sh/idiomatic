@@ -1,7 +1,7 @@
 //! Scratch and retained posting buffers local to one index holder.
 
 use crate::column_index::constants::{IX_CELLS, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY};
-use crate::column_index::types::IndexKey;
+use crate::column_index::types::{IndexKey, KeyedRow, Posting};
 use crate::tables::types::RowNumber;
 use rustc_hash::FxHashMap;
 
@@ -13,11 +13,11 @@ pub struct IndexSpare {
     /// Dense scatter cursor for every key.
     fill: Vec<u32>,
     /// Sparse sorted key and source ordinal pairs.
-    order: Vec<(IndexKey, RowNumber)>,
+    order: Vec<KeyedRow>,
     /// Free row and offset buffers sharing one capacity budget.
     buffers: Vec<Vec<RowNumber>>,
     /// Empty maps from earlier sparse indexes.
-    maps: Vec<FxHashMap<IndexKey, (u32, u32)>>,
+    maps: Vec<FxHashMap<IndexKey, Posting>>,
     /// Total capacity in free row and offset buffers.
     cells: usize,
 }
@@ -37,7 +37,7 @@ impl IndexSpare {
     }
 
     /// Reuses the key/ordinal pairs for a sparse build.
-    pub(in crate::column_index) fn ordered(&mut self) -> &mut Vec<(IndexKey, RowNumber)> {
+    pub(in crate::column_index) fn ordered(&mut self) -> &mut Vec<KeyedRow> {
         self.order.clear();
         &mut self.order
     }
@@ -54,7 +54,7 @@ impl IndexSpare {
     }
 
     /// Takes a cleared sparse map, reserving up to the build limit for its input.
-    pub(in crate::column_index) fn map(&mut self, count: usize) -> FxHashMap<IndexKey, (u32, u32)> {
+    pub(in crate::column_index) fn map(&mut self, count: usize) -> FxHashMap<IndexKey, Posting> {
         let mut map = self.maps.pop().unwrap_or_default();
         map.reserve(count.min(SCRATCH_CAPACITY));
         map
@@ -78,7 +78,7 @@ impl IndexSpare {
     }
 
     /// Keeps a fitting sparse map for a subsequent index.
-    pub(in crate::column_index) fn keep_map(&mut self, mut map: FxHashMap<IndexKey, (u32, u32)>) {
+    pub(in crate::column_index) fn keep_map(&mut self, mut map: FxHashMap<IndexKey, Posting>) {
         if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && self.maps.len() < MAP_COUNT {
             map.clear();
             self.maps.push(map);

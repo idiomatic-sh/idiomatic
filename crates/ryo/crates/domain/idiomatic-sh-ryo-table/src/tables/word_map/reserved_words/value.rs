@@ -1,6 +1,6 @@
 //! Reserved run words shared across a worker's snapshots.
 
-use crate::tables::types::CellWord;
+use crate::tables::types::{CellWord, Half};
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
@@ -8,7 +8,7 @@ use std::rc::Rc;
 #[derive(Clone, Debug)]
 pub struct ReservedWords {
     /// Run identifiers keyed by their representable reserved input.
-    words: Rc<FxHashMap<u32, u32>>,
+    words: Rc<FxHashMap<Half, u32>>,
     /// The run's missing-word identifier.
     absent: u32,
 }
@@ -41,14 +41,20 @@ impl ReservedWords {
             file.is_ok() && run.is_ok(),
             "reserved word exceeds a dictionary identifier"
         );
-        let _previous =
-            Rc::make_mut(&mut self.words).insert(file.unwrap_or_default(), run.unwrap_or_default());
+        let _previous = Rc::make_mut(&mut self.words).insert(
+            Half::from(file.unwrap_or_default()),
+            run.unwrap_or_default(),
+        );
     }
 
     /// Translates a word outside the prefix, including out-of-range input.
     pub(crate) fn lookup(&self, word: u64) -> u32 {
         match u32::try_from(word) {
-            Ok(key) => self.words.get(&key).copied().unwrap_or(self.absent),
+            Ok(key) => self
+                .words
+                .get(&Half::from(key))
+                .copied()
+                .unwrap_or(self.absent),
             Err(_) => self.absent,
         }
     }

@@ -2,7 +2,7 @@
 
 use super::constants::{DENSE_FACTOR, DENSE_MIN, KEY_MULTIPLIER};
 use super::index_spare::value::IndexSpare;
-use super::types::IndexKey;
+use super::types::{IndexKey, KeyedRow, Posting};
 use crate::tables::types::{CellWord, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 
@@ -12,7 +12,7 @@ pub struct ColumnIndex {
     /// Dense indexes delimit each posting with two adjacent offsets.
     offsets: Vec<RowNumber>,
     /// Sparse indexes store each posting's starting ordinal and length.
-    spans: FxHashMap<IndexKey, (u32, u32)>,
+    spans: FxHashMap<IndexKey, Posting>,
     /// Row ordinals in key order, stable within each posting.
     rows: Vec<RowNumber>,
 }
@@ -102,21 +102,26 @@ impl ColumnIndex {
         let mut spans = spare.map(keys.len());
         let mut rows = spare.buffer();
         let order = spare.ordered();
-        order.extend(
-            (0_u32..)
-                .zip(keys)
-                .map(|(row, key)| (*key, RowNumber::from(row))),
-        );
+        order.extend((0_u32..).zip(keys).map(|(row, key)| KeyedRow {
+            key: *key,
+            row: RowNumber::from(row),
+        }));
         order.sort_unstable();
         let mut start = 0_u32;
-        for group in order.chunk_by(|left, right| left.0 == right.0) {
-            if let Some(&(key, _)) = group.first() {
+        for group in order.chunk_by(|left, right| left.key == right.key) {
+            if let Some(first) = group.first() {
                 let length = u32::try_from(group.len()).unwrap_or_default();
-                let _previous = spans.insert(key, (start, length));
+                let _previous = spans.insert(
+                    first.key,
+                    Posting {
+                        start: start.into(),
+                        length: length.into(),
+                    },
+                );
                 start += length;
             }
         }
-        rows.extend(order.iter().map(|entry| entry.1));
+        rows.extend(order.iter().map(|entry| entry.row));
         Self {
             offsets: Vec::new(),
             spans,
@@ -128,9 +133,10 @@ impl ColumnIndex {
     #[must_use]
     pub fn get(&self, key: IndexKey) -> MatchedRows<'_> {
         let range = if self.offsets.is_empty() {
-            self.spans
-                .get(&key)
-                .map(|&(start, length)| start..start + length)
+            self.spans.get(&key).map(|posting| {
+                let start = u32::from(posting.start);
+                start..start + u32::from(posting.length)
+            })
         } else {
             self.offsets
                 .get(usize::try_from(u64::from(key)).unwrap_or(usize::MAX)..)
