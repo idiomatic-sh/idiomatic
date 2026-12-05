@@ -52,9 +52,9 @@ impl ColumnIndex {
         let dense_limit = (DENSE_FACTOR * u64::from(length.unwrap_or_default())).max(DENSE_MIN);
         let index = if count > 0
             && maximum < dense_limit
-            && let Ok(space) = usize::try_from(maximum + 2)
+            && let Ok(slots) = usize::try_from(maximum + 2)
         {
-            Self::dense(&keys, space, spare)
+            Self::dense(&keys, slots, spare)
         } else {
             Self::sparse(&keys, spare)
         };
@@ -63,9 +63,9 @@ impl ColumnIndex {
     }
 
     /// Prefix-sums counts by key, then scatters source ordinals in input order.
-    fn dense(keys: &[IndexKey], space: usize, spare: &mut IndexSpare) -> Self {
+    fn dense(keys: &[IndexKey], slots: usize, spare: &mut IndexSpare) -> Self {
         let mut offsets = spare.buffer();
-        offsets.resize(space, RowNumber::from(0));
+        offsets.resize(slots, RowNumber::from(0));
         for key in keys {
             let index = usize::try_from(u64::from(*key)).unwrap_or_default();
             if let Some(count) = offsets.get_mut(index + 1) {
@@ -80,7 +80,7 @@ impl ColumnIndex {
         let mut rows = spare.buffer();
         rows.resize(keys.len(), RowNumber::from(0));
         let cursors = spare.cursors();
-        cursors.extend(offsets.iter().take(space - 1).copied().map(u32::from));
+        cursors.extend(offsets.iter().take(slots - 1).copied().map(u32::from));
         for (ordinal, key) in (0_u32..).zip(keys) {
             let index = usize::try_from(u64::from(*key)).unwrap_or_default();
             if let Some(cursor) = cursors.get_mut(index) {
