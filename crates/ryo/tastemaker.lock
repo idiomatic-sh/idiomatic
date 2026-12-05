@@ -246,6 +246,7 @@ benchmark = "0.2.8"
 benchmark-linter = "0.2.6"
 contract = "0.8.1"
 language = "0.5.4"
+legacy-domain = "0.1.0"
 provider-imports = "0.2.0"
 
 [packages."idiomatic.ryo".templates]
