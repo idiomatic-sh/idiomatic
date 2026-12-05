@@ -28,7 +28,7 @@ inputs = ["."]
 [[tools]]
 id = "contract-checks"
 group = "contracts"
-run = ["bash", "-c", "set -e; for f in checks/check-*.py checks/leaks.py checks/dataflow.py checks/coverage.py checks/tests-coverage.py; do python3 \"$f\"; done; python3 checks/profiling.py static"]
+run = ["bash", "-c", "status=0; for f in checks/check-*.py checks/leaks.py checks/dataflow.py checks/coverage.py checks/tests-coverage.py; do python3 \"$f\" || status=1; done; python3 checks/profiling.py static || status=1; exit $status"]
 timeout-seconds = 900
 inputs = ["."]
 
