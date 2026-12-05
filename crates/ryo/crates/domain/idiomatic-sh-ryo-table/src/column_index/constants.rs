@@ -1,0 +1,16 @@
+//! Capacity limits of the worker's index buffers.
+
+/// Total four-byte cells retained for reusable row and offset buffers.
+pub(super) const IX_CELLS: usize = 1 << 20;
+/// Largest sparse map retained for another build.
+pub(super) const MAP_CAPACITY: usize = 1 << 12;
+/// Maximum number of retained sparse maps.
+pub(super) const MAP_COUNT: usize = 64;
+/// Upper bound on scratch key and order capacities, and initial sparse reservation.
+pub(super) const SCRATCH_CAPACITY: usize = 1 << 16;
+/// Small keys below this bound always qualify for the dense layout.
+pub(super) const DENSE_MIN: u64 = 1024;
+/// Dense key space may span four times the row count.
+pub(super) const DENSE_FACTOR: u64 = 4;
+/// Multiplier in the executor's ordered composite-key hash.
+pub(super) const KEY_MULTIPLIER: u64 = 0x517c_c1b7_2722_0a95;
