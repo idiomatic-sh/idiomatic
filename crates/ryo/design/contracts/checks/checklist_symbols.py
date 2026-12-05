@@ -2,6 +2,7 @@
 from collections import defaultdict
 from checklist_inputs import test_features
 from checklist_bindings import has_library, test_bindings
+from source_checkout import REPO
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 import json
@@ -222,6 +223,7 @@ def symbol_facts(work, manifests, add):
         tmp = Path(tmp)
         copy = tmp / "workspace"
         shutil.copytree(work, copy, ignore=shutil.ignore_patterns(".git", "target", ".tastemaker"))
+        shutil.copyfile(REPO / "rust-toolchain.toml", copy / "rust-toolchain.toml")
         for cargo, data in manifests:
             features = data.get("features", {})
             defaults = features.get("default", [])
