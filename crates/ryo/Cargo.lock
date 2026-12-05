@@ -1668,6 +1668,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-table"
+version = "0.2.0"
+dependencies = [
+ "dhat",
+ "divan",
+ "rustc-hash 2.1.3",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-toml"
 version = "0.2.0"
 dependencies = [
