@@ -418,6 +418,8 @@ spec = "idiomatic.arch/sdk"
 include = ["crates/edges/idiomatic-sh-ryo-sdk"]
 [specs.params]
 reexports = [
+  { resource = "linter::report", path = "ryo_lint::RoundTally", as = "RoundTally" },
+  { resource = "linter::report", path = "ryo_lint::SessionReportPort", as = "SessionReportPort" },
   { resource = "linter", path = "ryo_language::GivenProjectInventory", as = "GivenProjectInventory" },
   { resource = "linter", path = "ryo_language::EntryObservation", as = "EntryObservation" },
   { resource = "linter", path = "ryo_language::ObservedEntryState", as = "ObservedEntryState" },
@@ -489,7 +491,6 @@ reexports = [
   { resource = "linter", path = "ryo_relations::HostRelationName", as = "HostRelationName" },
   { resource = "linter", path = "ryo_relations::HostedColumn", as = "HostedColumn" },
   { resource = "linter", path = "ryo_relations::HostedRelation", as = "HostedRelation" },
-  { resource = "linter", path = "ryo_language::Languages", as = "Languages" },
   { resource = "linter", path = "ryo_ryoql::ObservationName", as = "ObservationName" },
   { resource = "linter", path = "ryo_operators::ParameterName", as = "ParameterName" },
   { resource = "linter", path = "ryo_language::ProjectSearchScope", as = "ProjectSearchScope" },
