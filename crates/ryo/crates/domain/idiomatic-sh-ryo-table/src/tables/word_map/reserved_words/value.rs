@@ -47,9 +47,9 @@ impl ReservedWords {
 
     /// Translates a word outside the prefix, including out-of-range input.
     pub(crate) fn lookup(&self, word: u64) -> u32 {
-        u32::try_from(word)
-            .ok()
-            .and_then(|key| self.words.get(&key).copied())
-            .unwrap_or(self.absent)
+        match u32::try_from(word) {
+            Ok(key) => self.words.get(&key).copied().unwrap_or(self.absent),
+            Err(_) => self.absent,
+        }
     }
 }

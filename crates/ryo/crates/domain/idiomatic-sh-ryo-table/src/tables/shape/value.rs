@@ -28,11 +28,10 @@ impl Shape {
     /// Returns the requested spelling and shape when the column has no addressable ordinal.
     pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
         let spelling = <&str>::from(name);
-        self.columns()
-            .iter()
-            .position(|column| column.name.as_ref() == spelling)
-            .and_then(|index| u32::try_from(index).ok())
-            .map(ColumnNumber::from)
+        (0..=u32::MAX)
+            .zip(self.columns())
+            .find(|(_, column)| column.name.as_ref() == spelling)
+            .map(|(ordinal, _)| ColumnNumber::from(ordinal))
             .ok_or_else(|| TableError::NoSuchColumn {
                 name: ColumnName::from(spelling.to_owned()),
                 shape: self.clone(),

@@ -2,20 +2,6 @@
 
 What a table is, in logical words only: its columns, their kinds, its rows, its cells.
 
-## Usage
-
-Prepare a lookup once from the step's shape and pass the resulting column number to a table reader.
-
-```rust
-use ryo_table::{CellKind, ColumnNumber, NameText, Shape, ShapeColumn};
-
-let shape = Shape::from(vec![ShapeColumn {
-    name: "path".to_owned().into(),
-    kind: CellKind::File,
-}]);
-assert_eq!(shape.column_number(NameText::from("path")), Ok(ColumnNumber::from(0)));
-```
-
 ## Domains
 
 ### column_index

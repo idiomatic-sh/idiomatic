@@ -132,17 +132,18 @@ impl ColumnIndex {
                 .get(&key)
                 .map(|&(start, length)| start..start + length)
         } else {
-            usize::try_from(u64::from(key))
-                .ok()
-                .and_then(|ordinal| self.offsets.get(ordinal..))
+            self.offsets
+                .get(usize::try_from(u64::from(key)).unwrap_or(usize::MAX)..)
                 .and_then(|tail| tail.first_chunk::<2>())
                 .map(|&[start, end]| u32::from(start)..u32::from(end))
         };
         MatchedRows(
             range
                 .and_then(|range| {
-                    self.rows
-                        .get(usize::try_from(range.start).ok()?..usize::try_from(range.end).ok()?)
+                    self.rows.get(
+                        usize::try_from(range.start).unwrap_or(usize::MAX)
+                            ..usize::try_from(range.end).unwrap_or(usize::MAX),
+                    )
                 })
                 .unwrap_or_default(),
         )

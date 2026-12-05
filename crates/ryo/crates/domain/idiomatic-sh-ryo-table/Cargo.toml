@@ -9,6 +9,7 @@ description = "Logical table operations, row keys and column indexes for Ryo"
 keywords = ["static-analysis", "query", "ryo"]
 categories = ["development-tools"]
 autobenches = false
+autotests = false
 
 [lib]
 name = "ryo_table"
@@ -25,9 +26,13 @@ name = "performance"
 path = "benches/performance.rs"
 harness = false
 
-[lints]
-workspace = true
-
 [[test]]
 name = "bench_report"
 path = "benches/report.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[lints]
+workspace = true

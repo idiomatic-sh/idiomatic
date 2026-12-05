@@ -42,9 +42,9 @@ impl WordMap {
     #[must_use]
     pub fn run_word(&self, file_word: CellWord) -> CellWord {
         let raw = u64::from(file_word);
-        let number = usize::try_from(raw)
-            .ok()
-            .and_then(|index| self.prefix.get(index))
+        let number = self
+            .prefix
+            .get(usize::try_from(raw).unwrap_or(usize::MAX))
             .copied()
             .unwrap_or_else(|| self.reserved.lookup(raw));
         CellWord::from(u64::from(number))
