@@ -17,7 +17,6 @@ from contract_folders import ACTIVE
 from sheet_lines import line_value
 
 ROOT = Path(__file__).resolve().parents[1]
-TM = "tm"
 ASSETS = ROOT / "tm-assets"
 LANGS = "css go html json markdown python rust toml typescript".split()
 
@@ -204,9 +203,22 @@ def evidence(work, symbols, generated=True):
     return locations
 
 
+def tastemaker():
+    """Build the workspace CLI that uses the Ryo revision pinned for these rules."""
+    args = ["cargo", "build", "--locked", "--manifest-path", "crates/tastemaker/Cargo.toml",
+            "--bin", "tm", "--message-format=json-render-diagnostics"]
+    artifacts = subprocess.check_output(args, cwd=REPO, text=True)
+    for line in artifacts.splitlines():
+        artifact = json.loads(line)
+        if artifact.get("executable") and artifact["target"]["name"] == "tm":
+            return artifact["executable"]
+    raise RuntimeError("cargo did not report the Tastemaker executable")
+
+
 def run(work, symbols=symbol_facts, generated=True):
     if not any((p / ".git").exists() for p in (work, *work.parents)):
         subprocess.run(["git", "init", "--quiet", work], check=True)
+    tm = tastemaker()
     citations = place(work, generated)
     try:
         locations = evidence(work, symbols, generated)
@@ -217,8 +229,8 @@ def run(work, symbols=symbol_facts, generated=True):
         paths = [str(p.relative_to(work)) for p in work.rglob("Cargo.toml")]
         paths.extend(str(p.relative_to(work)) for p in work.rglob("src") if p.is_dir())
     if (work / "tastemaker.lock").exists():
-        subprocess.run([TM, "update", "--quiet"], cwd=work, env={**os.environ, "CARGO_NET_OFFLINE": "true"}, check=True)
-    check = subprocess.run([TM, "check", "--fix", "--format", "json", *paths], cwd=work, capture_output=True, text=True,
+        subprocess.run([tm, "update", "--quiet"], cwd=work, env={**os.environ, "CARGO_NET_OFFLINE": "true"}, check=True)
+    check = subprocess.run([tm, "check", "--fix", "--format", "json", *paths], cwd=work, capture_output=True, text=True,
                            env={**os.environ, "CARGO_NET_OFFLINE": "true"})
     if check.returncode not in (0, 1) or not check.stdout:
         raise RuntimeError(check.stderr or check.stdout)

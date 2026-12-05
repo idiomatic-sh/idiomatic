@@ -16,9 +16,9 @@ inputs = [".", "../../rustfmt.toml", "../../rust-toolchain.toml"]
 [[tools]]
 id = "tastemaker"
 group = "lint"
-# ryo's gate is Tastemaker, the release the root's tastemaker.toml pins.
+# The checkout CLI runs these rules with the Ryo revision pinned in Tastemaker's lock.
 # `tm check` reads every tastemaker.lock of the repository (a version no lock reads is refused), so the whole tree is its input.
-run = ["tm", "check", "--format", "sarif"]
+run = ["cargo", "run", "--quiet", "--locked", "--manifest-path", "../tastemaker/Cargo.toml", "--bin", "tm", "--", "check", "--format", "sarif"]
 output = "sarif"
 timeout-seconds = 1800
 inputs = [".", "../../tastemaker", "../.."]
