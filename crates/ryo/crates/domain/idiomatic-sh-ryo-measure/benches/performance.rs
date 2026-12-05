@@ -2,7 +2,7 @@
 
 mod report;
 
-use ryo_measure::{Instruments as _, InstrumentsOff, OutcomeName, PointName};
+use ryo_measure::{Instruments as _, OutcomeName, PointName};
 use std::hint::black_box;
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
@@ -10,9 +10,9 @@ use std::process::{Command, Stdio};
 /// The fixed work count used by both instruction probes.
 const SIZE: u32 = 4096;
 /// A bench-owned measurement point.
-const POINT: PointName = PointName::literal(b"measure.probe");
+const POINT: PointName = ryo_measure::instruments::service::point_literal(b"measure.probe");
 /// A bench-owned outcome.
-const DONE: OutcomeName = OutcomeName::literal(b"done");
+const DONE: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"done");
 /// One identical input operation, optionally observed by Off.
 type Step = fn(u32) -> u32;
 
@@ -23,7 +23,7 @@ fn bare_step(value: u32) -> u32 {
 
 /// The same calculation enclosed by a measurement point.
 fn off_step(value: u32) -> u32 {
-    let off = InstrumentsOff::new();
+    let off = ryo_measure::instruments::service::off();
     let start = off.enter(POINT);
     let result = bare_step(value);
     off.leave(start, 1.into(), 1.into());
@@ -32,7 +32,7 @@ fn off_step(value: u32) -> u32 {
 
 /// The same calculation reporting an outcome.
 fn outcome_step(value: u32) -> u32 {
-    InstrumentsOff::new().outcome(POINT, DONE);
+    ryo_measure::instruments::service::off().outcome(POINT, DONE);
     bare_step(value)
 }
 

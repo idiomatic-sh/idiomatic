@@ -6,16 +6,16 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, ThreadId};
 
 /// The enclosing worker point.
-const OUTER: PointName = PointName::literal(b"measure.outer");
+const OUTER: PointName = super::service::point_literal(b"measure.outer");
 /// The worker's fallible inner point.
-const INNER: PointName = PointName::literal(b"measure.inner");
+const INNER: PointName = super::service::point_literal(b"measure.inner");
 /// The batch surrounding the row loop.
-const BATCH: PointName = PointName::literal(b"measure.batch");
+const BATCH: PointName = super::service::point_literal(b"measure.batch");
 /// The outcome reported by the fallible step.
-const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+const REFUSED: OutcomeName = super::service::outcome_literal(b"refused");
 
 /// The outcome reported when the inner operation finishes.
-const COMPLETED: OutcomeName = OutcomeName::literal(b"completed");
+const COMPLETED: OutcomeName = super::service::outcome_literal(b"completed");
 
 /// One call made to the adapter.
 #[derive(Debug, PartialEq, Eq)]
@@ -94,7 +94,7 @@ fn workers(instruments: &impl Instruments) -> [ThreadId; 2] {
 
 /// Verify the Off start type and exercise two workers.
 fn off_nested_workers() {
-    let off = InstrumentsOff::new();
+    let off = super::service::off();
     let start: Unmeasured = off.enter(OUTER);
     off.leave(start, 0.into(), 0.into());
     let [first, second] = workers(&off);
