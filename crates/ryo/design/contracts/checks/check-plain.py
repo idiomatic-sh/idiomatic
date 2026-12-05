@@ -173,7 +173,31 @@ def numeric_width(raw):
     return str(int(raw[1:]) // 8)
 
 
-def checked_text(body, conversions):
+def module_constructor(owner, name, generics, params, result, conversions, exports):
+    """Check a service constructor against its sibling wrapper's reversible conversion."""
+    if not owner.endswith("::service") or not result.startswith("-> "):
+        return False
+    returned = re.fullmatch(rf"({PATH})(<'_>)?", result[3:])
+    if not returned:
+        return False
+    declared = exports.get(returned[1], returned[1])
+    concept = owner.removesuffix("::service")
+    for wrapper, raw in conversions:
+        record, _, lifetime = wrapper.partition("<")
+        if record != declared or record.rpartition("::")[0] != concept + "::types":
+            continue
+        if name.endswith("_from_le_bytes") and not generics and re.fullmatch(INTEGER, raw):
+            if not lifetime and not returned[2] and re.fullmatch(rf"\[u8;\s*{numeric_width(raw)}\]", params):
+                return True
+        if name.endswith("_literal") and generics == "<const N: usize>":
+            if raw == "&'static str" and not lifetime and not returned[2]:
+                return bool(re.fullmatch(r"&'static \[u8;\s*N\]", params))
+            if lifetime and raw == "&" + lifetime[:-1] + " str" and returned[2]:
+                return bool(re.fullmatch(r"&\[u8;\s*N\]", params))
+    return False
+
+
+def checked_text(body, conversions, exports):
     """Remove only the type positions sanctioned by the ledger before scanning the remaining types."""
     impl = FROM.fullmatch(body)
     if impl:
@@ -195,6 +219,9 @@ def checked_text(body, conversions):
         end = skip_parens(body, i)
         generics, params, result = body[fn.end():i], body[i+1:end-1], body[end:].strip()
         owner, _, method = fn[1].rpartition("::")
+        if body.startswith("pub const fn ") and module_constructor(
+                owner, method, generics, params, result, conversions, exports):
+            return ""
         identity = "ryo_language::ParseConfigurationIdentity"
         if (fn[1] == identity + "::literal" and body.startswith("pub const fn ")
                 and generics == "<const N: usize>" and result == "-> " + identity + "<'static>"
@@ -230,6 +257,12 @@ def check(path, rel):
             body = strip(raw)
             if ITEM.match(body) and not re.match(r"^pub mod ", body):
                 items.append((n, body))
+    exports = {}
+    for _, line in items:
+        exported = re.fullmatch(rf"pub use ({PATH})(?: as ([A-Z]\w*))?", line)
+        if exported:
+            path = exported[1]
+            exports[path.split("::")[0] + "::" + (exported[2] or path.split("::")[-1])] = path
     conversions = conversion_types(items, rel)
     views = byte_view_impls(items) | string_view_impls(items, conversions)
     if rel == "outbound/cache/api.txt":
@@ -238,7 +271,7 @@ def check(path, rel):
         views.update(borrowed_counter_impls(items))
     for n, body in items:
         if body in views: continue
-        plain = checked_text(body, conversions)
+        plain = checked_text(body, conversions, exports)
         plain = re.sub(r"(?<![\w:])(?:::)?(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", plain)
         hits = [m.group(1) for m in PRIM.finditer(plain)]
         tuple_input = body
