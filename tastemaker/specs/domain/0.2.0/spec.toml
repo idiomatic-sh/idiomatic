@@ -1,33 +1,21 @@
 description = "A pure engine domain crate organized by concept and responsibility."
 why = "Each directory under src names a domain concept. The file name identifies its role in every crate. A concept takes only the roles it owns. A declaration can stand alone, and written behavior has an adjacent proof. A declared collection can repeat its item role in named entries."
+specs = [
+  { spec = "idiomatic.arch/concept@0.3.0", include = ["src/{concept}"], description = "Each concept contributes its own named responsibilities and a domain entry in the crate README." },
+]
 templates = [
   { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
-  { alias = "entry-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{collection}/{entry:dir}.rs", count = { min = 0 }, description = "A collection entry declares its item and its proof." },
-  { alias = "interface", template = "role", file = "src/{concept}/interface.rs", count = { min = 0 }, params = { purpose = "Trait contracts and the handles they expose." }, description = "Trait contracts and the handles they expose." },
-  { alias = "interface-test", template = "role", file = "src/{concept}/interface_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's interface role." }, description = "Proof of the concept's interface role." },
-  { alias = "service", template = "role", file = "src/{concept}/service.rs", count = { min = 0 }, params = { purpose = "Pure operations implementing the concept." }, description = "Pure operations implementing the concept." },
-  { alias = "service-test", template = "role", file = "src/{concept}/service_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's service role." }, description = "Proof of the concept's service role." },
-  { alias = "types", template = "role", file = "src/{concept}/types.rs", count = { min = 0 }, params = { purpose = "Named domain data, scalar wrappers and their conversions." }, description = "Named domain data, scalar wrappers and their conversions." },
-  { alias = "types-test", template = "role", file = "src/{concept}/types_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's types role." }, description = "Proof of the concept's types role." },
-  { alias = "schema", template = "role", file = "src/{concept}/schema.rs", count = { min = 0 }, params = { purpose = "The structure of the domain data and operations on that structure." }, description = "The structure of the domain data and operations on that structure." },
-  { alias = "schema-test", template = "role", file = "src/{concept}/schema_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's schema role." }, description = "Proof of the concept's schema role." },
-  { alias = "errors", template = "role", file = "src/{concept}/errors.rs", count = { min = 0 }, params = { purpose = "Failures the concept reports." }, description = "Failures the concept reports." },
-  { alias = "errors-test", template = "role", file = "src/{concept}/errors_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's errors role." }, description = "Proof of the concept's errors role." },
-  { alias = "constants", template = "role", file = "src/{concept}/constants.rs", count = { min = 0 }, params = { purpose = "Named constants the concept uses." }, description = "Named constants the concept uses." },
-  { alias = "constants-test", template = "role", file = "src/{concept}/constants_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's constants role." }, description = "Proof of the concept's constants role." },
-  { alias = "item", template = "role", file = "src/{collection}/{entry}/item.rs", count = { min = 0 }, params = { purpose = "One member of the declared collection." }, description = "One member of the declared collection." },
-  { alias = "item-test", template = "role", file = "src/{collection}/{entry}/item_test.rs", count = { min = 0 }, params = { purpose = "Proof of the concept's item role." }, description = "Proof of the concept's item role." },
 ]
 rules = [
   { alias = "domain-dependencies", rule = "idiomatic.arch/internal-package-allowlist@0.2.0", include = ["Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = { param = "domain-packages" } }, description = "Internal dependencies resolve only to other domain packages." },
   { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and re-exports names." },
   { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a domain concept." },
-  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }, { placed-by = "entry-module" }], params = { case-table = "refused" }, description = "Concept and entry module files contain module declarations." },
-  { rule = "collection-entry", include = [{ placed-by = "item" }, { placed-by = "item-test" }], params = { collections = { param = "collections" } }, description = "Only a declared collection has nested item roles." },
-  { rule = "role-definition", include = [{ placed-by = "interface" }, { placed-by = "types" }, { placed-by = "schema" }, { placed-by = "errors" }, { placed-by = "constants" }], description = "A declaration role defines data, a contract or a constant of its stated kind." },
+  { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations." },
+  { rule = "collection-entry", include = ["src/*/*/item.rs", "src/*/*/item_test.rs"], params = { collections = { param = "collections" } }, description = "Only a declared collection has nested item roles." },
+  { rule = "role-definition", include = ["src/*/interface.rs", "src/*/types.rs", "src/*/schema.rs", "src/*/errors.rs", "src/*/constants.rs"], description = "A declaration role defines data, a contract or a constant of its stated kind." },
   { rule = "behavior-proof", include = ["src/*/*.rs", "src/*/*/item*.rs"], description = "Each role with written behavior has an adjacent proof. Test companions resolve to a role in the same directory." },
-  { rule = "idiomatic.arch/interface-shape@0.2.0", include = [{ placed-by = "interface" }], description = "An interface declares its trait contract and the handles that contract uses." },
-  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = [{ placed-by = "interface" }], description = "An interface leaves implementation to its implementers." },
+  { rule = "idiomatic.arch/interface-shape@0.2.0", include = ["src/*/interface.rs"], description = "An interface declares its trait contract and the handles that contract uses." },
+  { rule = "idiomatic.arch/no-default-trait-methods@0.1.0", include = ["src/*/interface.rs"], description = "An interface leaves implementation to its implementers." },
   { rule = "idiomatic.arch/io-at-boundary@0.3.0", include = ["src/**"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production domain code has no external I/O." },
   { rule = "idiomatic.arch/no-runtime-fixtures@0.2.0", include = ["src/**/*.rs"], exclude = ["**/*_test.rs", "**/fixtures.rs", "**/fixtures/**"], description = "Production code is independent of test fixtures." },
   { rule = "idiomatic.arch/orphan-rust-files@0.1.0", include = ["**"], exclude = ["**/tests/fixtures/**", "**/tests/ui/**"], description = "All Rust files are reachable from a crate target." },
@@ -113,15 +101,15 @@ given.files.'engine/src/row_lookup/index.rs' = 'pub struct Index;'
 given.files.'engine/src/row_lookup/helper.rs' = 'pub fn extra() {}'
 given.files.'engine/src/table/item.rs' = 'pub struct Row;'
 given.files.'engine/src/table/row_count/types.rs' = 'pub struct RowCount(pub usize);'
-then.only = ["idiomatic.arch/domain#closed"]
+then.only = ["idiomatic.arch/concept#closed"]
 then.findings = [
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/value.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/data.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/row_count/value.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/row_lookup/index.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/row_lookup/helper.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/item.rs" },
-  { rule = "idiomatic.arch/domain#closed", path = "engine/src/table/row_count/types.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/table/value.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/table/data.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/table/row_count/value.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/row_lookup/index.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/row_lookup/helper.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/table/item.rs" },
+  { rule = "idiomatic.arch/concept#closed", path = "engine/src/table/row_count/types.rs" },
 ]
 
 [[scenarios]]
