@@ -30,7 +30,7 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (32 public lines) your built crate must equal |
-| moves.tsv | manifest, README, source and bench inventory (22 rows); tests.tsv adds tests/listing.rs |
+| moves.tsv | manifest, README, source and bench inventory (11 rows); tests.tsv adds tests/listing.rs |
 | tests.tsv | every test that must pass (8 rows) |
 | sheet.md | the evidence: section 0 (the design), section 8 (benchmarks), section 9 (checks) |
 | fit.rs | the compile probes of the listing (the stub compile runs them) |
@@ -95,37 +95,31 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
        ├── lib.rs                              # mod line and the explicit crate-root exports in api.txt
        ├── instruments.rs                      # mod lines of instruments/
        └── instruments/                        # the measuring contract
-           ├── point_name.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── point_name/{value.rs,value_test.rs}  # opaque value and cases
-           ├── rows_in.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── rows_in/{value.rs,value_test.rs}  # opaque value and cases
-           ├── rows_out.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── rows_out/{value.rs,value_test.rs}  # opaque value and cases
-           ├── outcome_name.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── outcome_name/{value.rs,value_test.rs}  # opaque value and cases
+           ├── constants.rs                    # empty fallback for static UTF-8 names
            ├── interface.rs                    # the trait Instruments
            ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off
            ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
-           └── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+           ├── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+           └── types_test.rs                   # static name and full-width row count round trips
    ```
 
-2. MOVE THE CODE (moves.tsv, 22 rows)
+2. MOVE THE CODE (moves.tsv, 11 rows)
 
-   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 22; path-only 0, signature 0,
+   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 11; path-only 0, signature 0,
    rewritten 0, restored-main 0, from-branch 0.
 
    | Source (rev:path:lines) | Destination | Change | What changes |
    |---|---|---|---|
    | new | Cargo.toml | new | as item 1; `[lints] workspace = true` (`unsafe_code` forbid holds: no `unsafe` here) |
    | new | src/lib.rs | new | `pub mod instruments;` and the explicit crate-root exports in api.txt (`ryo_measure::Instruments`, ..) |
-   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and `#[cfg(test)] mod service_test;` |
+   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and test-only service_test and types_test modules |
    | new | src/instruments/interface.rs | new | `pub trait Instruments: Clone + Send + Sync + 'static { type Start; fn enter(&self, PointName) -> Self::Start; fn leave(&self, Self::Start, RowsIn, RowsOut); fn outcome(&self, PointName, OutcomeName); }` |
    | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn new` |
    | new | src/instruments/types.rs | new | `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` |
    | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and its nested calls run directly on two workers |
    | new | benches/performance.rs | new | divan: `bare_probe`, `off_probe`, `off_outcome` at N and 4N |
 
-   The remaining moves rows place each opaque value and its round-trip cases in its own value directory.
+   The four conversion tests live beside the type definitions in src/instruments/types_test.rs.
    The test module `src/cases.rs` supplies the template Case, Word and run for CASES tables.
    Create `tests/listing.rs` from its tests.tsv row.
 
@@ -183,7 +177,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 5. WRITE THE TESTS (tests.tsv, 8 rows): carried 0, restated 0, new 8. No build 139 test exists for this crate.
 
    The two Off rows are named CASES entries in one succeeds runner calling run with Word::Succeeds.
-   The four value_test.rs files each run their named round-trip case from tests.tsv.
+   src/instruments/types_test.rs runs the four named round-trip tests in tests.tsv.
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
