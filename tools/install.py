@@ -186,11 +186,12 @@ def run(argv: list[str], check: bool = True, capture: bool = False) -> subproces
 
 
 def installed_node(command: str) -> str:
-    """The version `command --version` answers; empty where there is none."""
+    """Read the installed command’s version without running its checks."""
     found = shutil.which(command)
     if found is None:
         return ""
-    answered = run([found, "--version"], check=False, capture=True)
+    option = "--help" if command == "markdownlint-cli2" else "--version"
+    answered = run([found, option], check=False, capture=True)
     if answered.returncode != 0:
         return ""
     if command == "markdownlint-cli2":
