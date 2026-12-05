@@ -192,12 +192,11 @@ def installed_node(command: str) -> str:
         return ""
     option = "--help" if command == "markdownlint-cli2" else "--version"
     answered = run([found, option], check=False, capture=True)
-    if answered.returncode != 0:
-        return ""
     if command == "markdownlint-cli2":
+        # Its usage banner includes the version and exits 2.
         version = re.match(r"markdownlint-cli2 v([\d.]+) ", answered.stdout)
         return version.group(1) if version else ""
-    return answered.stdout.strip()
+    return answered.stdout.strip() if answered.returncode == 0 else ""
 
 
 def installed_gh_extensions() -> dict[str, str]:
