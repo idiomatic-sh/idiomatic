@@ -1,0 +1,10 @@
+BEAD: ryo-fmx3.1.13.23.5.25
+WORKTREE: /workspaces/ryo-build/benchmarks
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Build one crate: benchmarks. Read /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
+Your work order: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/benchmarks/brief.md; with it /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/benchmarks/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
+Branch claude/ryo-tree-benchmarks off claude/ryo-tree (after beads .1 and .2), in the worktree above.
+Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 3 step 3; what a builder may touch: section 7), never hand-written.
+Done when every command under the BUILDER half of the brief's DONE WHEN passes; the INTEGRATOR half is bead .26's (BUILD.md section 3 steps 3.8 and 4; checks in section 5).
+A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/benchmarks/build-notes.md, carry on.
+PR: push your branch when the BUILDER half passes; bead .26 rebases it into the stack and opens your crate's PR (BUILD.md, "Pull requests: one per crate, stacked").

@@ -1,0 +1,108 @@
+BEAD: ryo-fmx3.1.13.23.5.26
+WORKTREE: /workspaces/ryo-build/integration
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+One integrator creates claude/ryo-tree-integration at .2's tested prep SHA. Use BUILD.md PR rows 1-24 in order.
+At each completed wave gate in BUILD.md, record joined SHA, checks, results and deferred row IDs with their producers.
+Before rebasing, compare each branch diff with its moves.tsv plus BUILD.md's workspace rows and its upgrades.md rows.
+Reconcile each source range and its test coverage. Rebase onto the preceding PR (programs onto languages).
+Restack all dependents after a lower fix. Open/update one draft per work order. No builder changes another contract.
+
+For each join build an explicit workspace of joined product members and their real dependencies. Drop old consumers
+from membership before changing their dependencies. Keep source paths until their last consumer and all staged moves
+are accounted for. Rewrite joined manifests to workspace inheritance, real Ryo path dependencies and inherited lints.
+Resolve the product lock offline and maintain the product release list. Join the three language linter bench members.
+Keep lint images standalone. Assemble the four tools members after CLI, benchmarks and profiler sources are available;
+keep tools/profiler out of the product and its release list. .25 supplies the root benchmark placements and lock.
+Set workspace.metadata.api.listing to crates/edges/idiomatic-sh-ryo-sdk/api.txt. On the merged tree remove surviving
+../ryo/languages inputs in Tastemaker asymptote.toml while retaining ../ryo/crates. Change release.yml's old CLI
+working-directory to crates/ryo/crates/edges/idiomatic-sh-ryo and update both directory and product expectations
+in ci/workflows_test.py. Re-point the Ryo release-msrv path to crates/edges/idiomatic-sh-ryo. Run from the
+integration repository root in Bash:
+set -euo pipefail
+cd /workspaces/ryo-build/integration
+P=/workspaces/ryo-poc-evidence/next/build/ports
+C=$P/stage2/contracts
+S=$P/../one-engine/scripts
+G=$P/../tm-int/scripts
+uv run pytest ci/workflows_test.py
+Expect exit 0 after the release re-point. From SDK join, run:
+(cd crates/ryo && uv run ../../ci/scripts/checks/sdk_api.py)
+Require exit 0 and a comparison for idiomatic-sh-ryo-sdk at the new listing.
+
+At each wave run BUILD.md section 5 on the joined members. Rerun the crate-local tests in the joined workspace, including each contract's -test checks crate and every implementer's _cases! calls, local
+BENCH targets at N and 4N against their locks, Tastemaker entries and pinned Tastemaker workspace tests. Run
+the library-only profile rows at .28's wave-2 join. Record pending row IDs for full workspace, CLI, profiler,
+collector, traces, profiles, replay and images. At their producing join rerun on the integrated revision.
+Run I5 from the integration root at each wave:
+cargo test --manifest-path crates/tastemaker/Cargo.toml --workspace --locked --offline
+Require all pinned product tests, including scaffold, green. For benchmarks stage the root placements, resolve
+the root lock and validate the full manifest before the benchmark checks.
+The coordinator owns the gate preparation and assigns the script changes before the first image. Require
+benchmarks/brief.md's decision 5 repair batch and its G1-G7, G12, G13 and G16 plants before those tools run:
+Use identity --tm-batch and --mixed, landing-pairs replay and the captured Ryo manifest for Root.
+Choose revision-specific packs, image manifest, archive paths and lock on each arm; prove both layouts with all four
+plain binaries. Replay cpu1, wall1, wall10, heap1, heap10, startup_wall; check argv and environment per layout;
+compare logical inputs, digests, worker counts/masks, child status and receipt bytes.
+Reject mismatched workers, paths, failed children,
+changed answers and missing cells in negative plants. Price matching Root replay on both arms. Repair the metered
+reader and run the signed admission and split-record plants in scope-build.md. Require an empty failure allowance.
+When four images first exist, commit the wave and run:
+bash "$P/short-check.sh" /workspaces/ryo-build/integration
+Expect exit 0, identity PASS and twelve equal workloads. Repeat on each subsequent committed wave and final SHA.
+
+At final assembly run benchmarks I14 before I2/I15/I20 and I18 before I13. Run the benchmark process/tool probes,
+including the replay probe. They verify the benchmark listing. Produce the collector's run and
+build profiles before checking their outputs. Generate candidate
+image and pack manifests on the clean final head and retain them with the actual output paths. From the repository
+root stage the release CLI separately and the verified plain image directory under this SHA for .27:
+rev=$(git rev-parse HEAD)
+artifacts=/workspaces/ryo-build/receipts/$rev
+mkdir -p "$artifacts"
+cargo build --manifest-path crates/ryo/Cargo.toml --locked --offline --release --bin ryo --target-dir "$artifacts/cli"
+IMAGES_REPO="$PWD" bash "$P/../codex/lane.sh" build bash "$P/images.sh" "$rev" "$artifacts/images" \
+  tm vec vec_ts vec_rust
+(cd "$artifacts/images" && sha256sum -c --strict SHA256SUMS)
+Expect the release ryo and four executable images, matching revision and valid checksums. Use this directory for
+plain symbols and the CLI path separately. Record I14's absolute image directory for the metered controls:
+realpath "$image_dir" > "$artifacts/i14-dir"
+python3 "$C/benchmarks/verify.py" symbols "$image_dir" "$artifacts/cli/release/ryo"
+Expect exit 0 with readable plain tables and three metered positive controls.
+Produce five Callgrind trace pairs before pricing. Require repaired Root replay, one-worker pricing on CPU 4, three
+alternating passes per arm, equal answers and matched manifests. From this same shell:
+tag=${rev:0:9}
+sed 's/^PRICE_CPUS=.*/PRICE_CPUS=4/' "${GATE_CONFIG:-$P/gate-paths.conf}" > "$artifacts/price.conf"
+export GATE_CONFIG="$artifacts/price.conf" TIP_TREE="$PWD"
+export TIP_PYTHON_PACK="$PWD/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff"
+PRICE_COMPARE_TAG="$tag" python3 "$S/price-line-run.py" "$rev" "$artifacts/images" cg fastapi dagster hono ripgrep root
+for project in fastapi dagster hono ripgrep root; do
+  PRICE_BY_CRATE=1 MECH_PROJECT="$project" python3 "$S/price-root-split.py" "$tag"
+  python3 "$S/price-malloc-calls.py" "$tag" "$project"
+done
+Require all exits 0, five valid MALLOC comparisons within +0.5%, G1 total and eligible crates within +0.2%.
+Retain each workload's raw traces, split, total and mask. Missing evidence or a nonzero status blocks .26.
+Run .28's late integrated checks, including profile I9, against these five priced trace pairs.
+At final cleanup verify I6 from the repo root:
+old=(crates/ryo/{cli,languages} crates/ryo/crates/{core,engine,execution,execution_domain,executor,matching})
+old+=(crates/ryo/crates/{query_language,values,benchmark,benchmark_contracts,language,relations,sdk})
+git ls-files -- "${old[@]}" > "$artifacts/old-files"
+test ! -s "$artifacts/old-files"
+Expect an empty file. Check the resolved workspace in the same shell:
+cargo metadata --manifest-path crates/ryo/Cargo.toml --no-deps --offline --format-version 1 > "$artifacts/members.json"
+python3 - "$artifacts/members.json" "${old[@]}" <<'MEMBERS'
+import json, sys
+from pathlib import Path
+meta = json.loads(Path(sys.argv[1]).read_text())
+roots = [Path(name).resolve() for name in sys.argv[2:]]
+for package in meta["packages"]:
+    if package["id"] in meta["workspace_members"]:
+        assert not any(Path(package["manifest_path"]).is_relative_to(root) for root in roots)
+MEMBERS
+Require exit 0 and no retired workspace member.
+Hand .27 the clean SHA, stack URLs, manifests, receipts, tool/plant results and profiles. All due .26 rows must
+pass with zero pending. Retain stderr of the same diagnostic workload for the verified reference and metered
+candidate in
+$artifacts/b139-phases.log and $artifacts/new-phases.log, with the arm manifests, input and equal answer receipts.
+Hand the images, manifests and reader plants to .27. On this SHA .27 owns benchmark I8's three alternating
+reference/candidate pairs and measured result for every cell, then I9's signed verdict against the self-floors.
+A new head invalidates affected receipts.
+The integrator records measurements under all seven upgrades and the named residuals at the gate.

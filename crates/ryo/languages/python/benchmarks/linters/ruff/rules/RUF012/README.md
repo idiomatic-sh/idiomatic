@@ -5,8 +5,8 @@ comprehensions, and known mutable constructors at the value span. Annotated
 `ClassVar`, `Final`, immutable annotations, dataclass fields, recognized
 copy-on-instance model bases, special class attributes, and earlier `ClassVar`
 targets are excluded. A local subclass of a recognized copy-on-instance model
-inherits its exemption. The `ctypes` `_fields_` exemption applies to that
-attribute; other mutable class attributes still share state.
+is spared as its base is. The `ctypes` `_fields_` attribute is spared alone;
+other mutable class attributes still share state.
 
 The two complete upstream files under `upstream/` are byte-for-byte copies of
 the fixtures at Ruff tag `0.16.5`:

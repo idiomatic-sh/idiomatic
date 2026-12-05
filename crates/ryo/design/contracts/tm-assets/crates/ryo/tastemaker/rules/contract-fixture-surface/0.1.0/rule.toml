@@ -1,0 +1,53 @@
+description = "Only contract cases are public in a fixtures module."
+why = "Each consumer owns its doubles. The provider owns its reusable contract cases."
+query = '''
+let public = select file, declaration, span from "visibility" where text = "pub";
+let members = select l.file as file, l.span as span, r.name as name, r.kind as kind from public as l join "defines" as r on l.declaration = r.id;
+let nested = select file, span from public where glob_any(file, "**/fixtures/**") and not glob_any(file, "**/fixtures/{mod,contract}.rs");
+let fixture-mods = select id from "defines" where name = "fixtures" and kind = "namespace";
+let sites = select declaration as id, file, span from public;
+let enclosed = axis(from=sites, relation="syntax-child", direction=ancestor, domain=fixture-mods);
+let inline = select r.file as file, r.span as span from enclosed as l join sites as r on l.id = r.id;
+let root = select file, span from public where glob_any(file, "{**/fixtures.rs,**/fixtures/mod.rs}");
+let roots = union(left=root, right=inline);
+let permitted = select file, span from members where name = "contract" and kind = "namespace";
+let denied = antijoin(left=roots, right=permitted, left-on=["file","span"], right-on=["file","span"]);
+let contracts = select file, span from public where glob_any(file, "**/fixtures/contract.rs");
+let functions = select file, span from members where kind = "function";
+let extras = antijoin(left=contracts, right=functions, left-on=["file","span"], right-on=["file","span"]);
+let outside = union(left=denied, right=nested);
+let findings = union(left=outside, right=extras);
+emit findings subject "file" key("span");
+'''
+[diagnostic]
+primary = "span"
+message = "Public fixture outside fixtures/contract.rs"
+help = "Move the double into its consumer's tests."
+[given]
+include = ["**/*.rs"]
+files."src/fixtures.rs" = "pub mod contract;"
+files."src/fixtures/contract.rs" = "pub fn cases() {}"
+[[scenarios]]
+id = "contract"
+scenario = "The contract module exports its cases."
+[[scenarios]]
+id = "fake"
+scenario = "A provider exports a fake."
+given.files."src/fixtures/fake.rs" = "pub struct Fake;"
+then.findings = [{ path = "src/fixtures/fake.rs", line = 1 }]
+
+[[scenarios]]
+id = "inline"
+scenario = "An inline fixture module also exposes its double."
+given.files."src/lib.rs" = "pub mod fixtures { pub struct Fake; }"
+then.findings = [{ path = "src/lib.rs", line = 1 }]
+[[scenarios]]
+id = "fake-in-contract"
+scenario = "The contract case file exports a fake."
+given.files."src/fixtures/contract.rs" = "pub struct Fake;"
+then.findings = [{ path = "src/fixtures/contract.rs", line = 1 }]
+
+[[scenarios]]
+id = "directory-module"
+scenario = "A directory module exposes its contract cases."
+given.files."src/other/fixtures/mod.rs" = "pub mod contract;"

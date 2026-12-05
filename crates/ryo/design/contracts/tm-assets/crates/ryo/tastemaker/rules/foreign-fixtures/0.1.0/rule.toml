@@ -1,0 +1,98 @@
+description = "No dependency enables another Ryo package's fixtures."
+why = "Crates mock their dependencies locally. The fixture contract belongs to its provider."
+params = { features = { type = "set<string>", description = "Other Ryo packages' qualified fixture features." } }
+query = '''
+param features: set<string>;
+let documents = select l."file" as "file", l."id" as "document" from "syntax-tree" as l where l."kind" = "toml" and l."text" = "";
+let package-keys = select l."file" as "file", l."occurrence" as "occurrence" from "entry" as l join documents as r on l."owner" = r."document" where l."key" = "package";
+let package-tables = select r."id" as "table", l."file" as "file" from package-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let package-names = select l."file" as "file", r."decoded" as "own" from package-tables as l join "entry" as r on l."table" = r."owner" where r."key" = "name";
+let dependency-keys = select * from "entry" where glob_any(key, "{dependencies,dev-dependencies,build-dependencies}");
+let dependency-tables = select r."id" as "table" from dependency-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let dependencies = select r."occurrence" as "dependency", r."key" as "name", r."file" as "file", r."span" as "span" from dependency-tables as l join "entry" as r on l."table" = r."owner";
+let dependency-bodies = select r."id" as "body", l."dependency" as "dependency" from dependencies as l join "mapping" as r on l."dependency" = r."owner";
+let body-entries = select r."decoded" as "decoded", l."dependency" as "dependency", r."occurrence" as "value", r."key" as "key" from dependency-bodies as l join "entry" as r on l."body" = r."owner";
+let renames = select * from body-entries where key = "package";
+let renamed = select l."dependency" as "dependency", r."decoded" as "package" from dependencies as l join renames as r on l."dependency" = r."dependency";
+let renamed-ids = project(from=renamed, columns=["dependency"]);
+let unrenamed = antijoin(left=dependencies, right=renamed-ids, left-on=["dependency"], right-on=["dependency"]);
+let unrenamed-identities = select l."dependency" as "dependency", l."name" as "package" from unrenamed as l;
+let identities = union(left=renamed, right=unrenamed-identities);
+let feature-lists = select * from body-entries where key = "features";
+let enabled = select l."dependency" as "dependency", r."decoded" as "feature", r."span" as "span", r."file" as "file" from feature-lists as l join "sequence-element" as r on l."value" = r."owner";
+let bindings = select l.dependency as dependency, r.package as package from dependencies as l join "package-dependency" as r on l.file = r.source and l.name = r.binding;
+let unbound = antijoin(left=identities, right=bindings, left-on=["dependency"], right-on=["dependency"]);
+let packages = union(left=unbound, right=bindings);
+let enabled-named = select l.file as file, l.span as span, concat(r.package, "/", l.feature) as named from enabled as l join packages as r on l.dependency = r.dependency;
+let dependency-findings-rows = select * from enabled-named where named in $features;
+let dependency-findings = extend(from=dependency-findings-rows, values={"problem": "is enabled by a dependency"});
+let feature-tables-keys = select l."file" as "file", l."occurrence" as "occurrence" from "entry" as l join documents as r on l."owner" = r."document" where l."key" = "features";
+let feature-tables = select r."id" as "table", l."file" as "file" from feature-tables-keys as l join "mapping" as r on l."occurrence" = r."owner";
+let feature-keys = select r."key" as "key", r."occurrence" as "value", r."file" as "file" from feature-tables as l join "entry" as r on l."table" = r."owner";
+let feature-keys-named = select l."key" as "key", l."value" as "value", l."file" as "file", r."own" as "own", concat(r."own", "/", l."key") as "self" from feature-keys as l join package-names as r on l."file" = r."file";
+let feature-keys-checked = select * from feature-keys-named;
+let items = select l."own" as "own", l."self" as "self", r."decoded" as "item", r."file" as "file", r."span" as "span" from feature-keys-checked as l join "sequence-element" as r on l."value" = r."owner";
+let foreign-raw = select * from items where glob_any(item, "*/*");
+let foreign = replace(from=foreign-raw, text="item", pattern="[?]/", replacement="/", output="named");
+let foreign-bindings = replace(from=foreign, text="named", pattern="/.*$", replacement="", output="binding");
+let foreign-parts = replace(from=foreign-bindings, text="named", pattern="^[^/]+/", replacement="", output="feature");
+let actual = select l."file" as "file", l."span" as "span", concat(r."package", "/", l."feature") as "named" from foreign-parts as l join "package-dependency" as r on l."file" = r."source" and l."binding" = r."binding";
+let feature-findings-rows = select * from actual where named in $features;
+let feature-findings = extend(from=feature-findings-rows, values={"problem": "is enabled by a forwarded feature"});
+let findings = union(left=dependency-findings, right=feature-findings);
+emit findings subject "file" key("span", "named");
+'''
+[diagnostic]
+primary = "span"
+message = "{named} {problem}"
+help = "Supply the local test double in the crate using the trait."
+[given]
+include = ["Cargo.toml"]
+params = { features = ["other/fixtures"] }
+files."Cargo.toml" = '''
+[package]
+name = "owner"
+version = "0.1.0"
+[features]
+fixtures = []
+'''
+[[scenarios]]
+id = "own-feature"
+scenario = "A package declares its own fixtures feature."
+[[scenarios]]
+id = "dev-feature"
+scenario = "A renamed dev dependency enables a different package's fixtures."
+given.files."Cargo.toml" = '''
+[package]
+name = "owner"
+version = "0.1.0"
+[dev-dependencies]
+fake = { package = "other", version = "1", features = ["fixtures"] }
+'''
+then.findings = [{ path = "Cargo.toml", line = 5 }]
+
+[[scenarios]]
+id = "external-under-internal-name"
+scenario = "A dependency binding named other forwards a feature of an external package."
+given.files."Cargo.toml" = """
+[package]
+name = "owner"
+version = "0.1.0"
+[dependencies]
+other = { package = "third-party", version = "1" }
+[features]
+test = ["other/fixtures"]
+"""
+[[scenarios]]
+id = "forwarded-dev-alias"
+scenario = "A feature forwards the prohibited fixture through its renamed binding."
+given.files."Cargo.toml" = """
+[package]
+name = "owner"
+version = "0.1.0"
+[dependencies]
+renamed = { package = "other", version = "1", optional = true }
+[features]
+fixtures = ["renamed?/fixtures"]
+"""
+then.findings = [{ path = "Cargo.toml", line = 7 }]

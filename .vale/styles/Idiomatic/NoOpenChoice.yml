@@ -1,0 +1,11 @@
+extends: existence
+message: "An open choice: '%s'. The page decides; a builder never does."
+level: error
+ignorecase: true
+tokens:
+  - TBD
+  - to be decided
+  - builder decides
+  - choose
+  - chooses
+  - choosing

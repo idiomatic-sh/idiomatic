@@ -12,11 +12,11 @@ span. Arbitrary descendants of calls, subscriptions and attributes are not tuple
 members. Existing independent builtin-read matching supplies language origins;
 local names that merely resemble builtin exception names do not become builtins.
 
-The two exemptions traverse statements in the handler body, including control
+The two spare checks traverse statements in the handler body, including control
 flow bodies. A nested try, function or class is a boundary. A bare raise, direct
-raise of the handler name, or use of that name as a direct cause exempts the
-handler. Only a call that is itself an expression statement can supply a logging
-exemption; calls inside assignments, conditions, arguments, awaits or boolean
+raise of the handler name, or use of that name as a direct cause spares the
+handler. Only a call that is itself an expression statement can spare the handler
+by logging; calls inside assignments, conditions, arguments, awaits or boolean
 expressions do not qualify.
 
 Logging origin and policy are deliberately separate. Imported `logging`,
@@ -34,7 +34,7 @@ rebinding to an arbitrary value, while imported-foreign and arbitrary-receiver
 controls remain diagnostics. Custom `logger-objects` settings are outside this
 shipped-default profile.
 
-An `exception` method exempts unconditionally. Other recognized methods require
+An `exception` method spares the handler unconditionally. Other recognized methods require
 an explicit `exc_info` keyword whose expression is not classified definitely
 false by the selected policy. Parser-decoded primitive properties handle numeric
 zero, booleans, null, and decoded empty strings/bytes. Empty containers, empty
@@ -56,7 +56,7 @@ candidate/reference execution when the integration measurement quiet period ends
 Source audit: Ruff tag `0.16.5`, commit
 `9e4938c4a60bed3e87a11ee1e1db1bd23f4d964a`:
 
-- [Rule and both exemption visitors](https://github.com/astral-sh/ruff/blob/0.16.5/crates/ruff_linter/src/rules/flake8_blind_except/rules/blind_except.rs).
+- [Rule and both spare visitors](https://github.com/astral-sh/ruff/blob/0.16.5/crates/ruff_linter/src/rules/flake8_blind_except/rules/blind_except.rs).
 - [Logger origin and explicit spelling policy](https://github.com/astral-sh/ruff/blob/0.16.5/crates/ruff_python_semantic/src/analyze/logging.rs).
 - [Logger method vocabulary](https://github.com/astral-sh/ruff/blob/0.16.5/crates/ruff_linter/src/rules/flake8_logging/helpers.rs).
 - [Statement visitor boundaries](https://github.com/astral-sh/ruff/blob/0.16.5/crates/ruff_python_ast/src/statement_visitor.rs).

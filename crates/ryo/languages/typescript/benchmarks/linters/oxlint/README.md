@@ -23,7 +23,7 @@ in and its superclass as oxlint's constructor-super classifies it: none, `null`,
 
 These oxlint checks have no query and no case yet:
 
-- `eslint.no-unused-vars`: discarded reads; writes to a loop variable, exempt only in a for-in or for-of loop whose body returns
+- `eslint.no-unused-vars`: discarded reads; writes to a loop variable, except in a for-in or for-of loop whose body returns
   at once; `import x = require()`; the type parameters of an ambient interface outside a `declare` module block; `declare global`,
   found by the module name `global` alone.
 - `oxc.only-used-in-recursion`: a recursive use written as JSX.

@@ -1,0 +1,12 @@
+extends: existence
+message: "History on the page: '%s'. Say what is true now; git holds the history."
+level: error
+ignorecase: false
+nonword: true
+tokens:
+  - '\[changed:'
+  - '\[new:'
+  - '\[was:'
+  - '\[superseded'
+  - '\[derived from history'
+  - '\b(RECHECK|HANDOFF|PICKS|SCOPE-R\d|GAPS|FLAGS|SIMPLER|ADAPTERS|PRODUCT-ALLOFF|OPT-IN|PROFILING|RECONCILE|KIT-CELLS|NO-TIMINGS-FLAG)( |-SHARED )\d{1,2} (Nov|Oct|Dec)\b'

@@ -17,6 +17,7 @@ For the engine that walks each file once, `ryo_python::walk()` (or `walk_with_se
 ```rust
 use ryo::languages::Walk;
 
+/// The node kinds a walk tells apart, read from its type: every language's walk has at least one.
 fn kinds<W: Walk>(_: &W) -> ryo::languages::Count {
     W::KIND_COUNT
 }

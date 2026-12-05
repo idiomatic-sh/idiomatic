@@ -20,7 +20,7 @@ Pinned policy quirks are intentional: SIM102's parent suppression compares the
 child with the parent node due to local shadowing, so deep chains emit overlapping
 findings. Its last-elif selection still checks the original if-body length.
 SIM117 suppresses a nested with when its parent with has one body statement,
-even if mixed async/sync or an exempt context prevents the parent diagnostic.
+even if mixed async/sync or a context the rule spares prevents the parent diagnostic.
 These behaviors differ from later working-tree source; retained controls cover
 both. SIM103 handles explicit else, final elif+else, and immediate next-suite
 return separately.

@@ -1,0 +1,134 @@
+BEAD: ryo-fmx3.1.13.23.5.27
+WORKTREE: /workspaces/ryo-build/integration
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Measure benchmark I8 and judge I9 on .26's integrated commit. Keep the product tree clean; write gate evidence.
+Obtain the
+full SHA from the .26 handoff, including zero pending integration rows, two-layout repair and negative plants,
+pack/image manifests, comparable Root replay and metered diagnostics. From the integration root in Bash:
+set -euo pipefail
+cd /workspaces/ryo-build/integration
+read -r -p '.26 integrated SHA: ' rev
+test "$(git branch --show-current)" = claude/ryo-tree-integration
+test "$(git rev-parse HEAD)" = "$rev"
+test -z "$(git status --porcelain)"
+P=/workspaces/ryo-poc-evidence/next/build/ports
+C=$P/stage2/contracts
+S=$P/../one-engine/scripts
+G=$P/../tm-int/scripts
+source "$P/gate-paths.sh"
+artifacts=/workspaces/ryo-build/receipts/$rev
+images=$artifacts/images
+for arm in "$images" "$REFERENCE_IMAGES"; do
+  (cd "$arm" && sha256sum -c --strict SHA256SUMS)
+  for image in tm vec vec_ts vec_rust; do test -x "$arm/$image"; done
+done
+test "$(cat "$images/revision")" = "$rev"
+test "$(cat "$REFERENCE_IMAGES/revision")" = "$REFERENCE_REVISION"
+bash "$P/short-check.sh" "$PWD" --images "$images"
+Expect exit 0, identity PASS and twelve matching workloads. Verify each used pack and binary against its arm's
+manifest and SHA. Validate each child’s argv and environment against its own layout. Build 139 takes optional
+TM_CORPUS_INVENTORIES and TM_CORPUS_PROJECTS only when supplied; the candidate clears both and takes optional
+--inventories and --projects arguments. Compare ordered REFUSAL lines at one and ten workers.
+Require equal logical inputs, digests, worker counts and masks, successful exits and byte-identical answer receipts.
+Run in the same shell:
+
+```bash
+tag=$(basename "$(mktemp -d "$artifacts/scores.XXXXXXXX")")
+export TIP_TREE="$PWD" ONE_PATH_IMAGES="$images"
+export TIP_PYTHON_PACK="$PWD/crates/ryo/crates/languages/idiomatic-sh-ryo-python/benchmarks/linters/ruff"
+# Price's case reader uses PACK_TYPESCRIPT and PACK_RUST in addition to the exported Ruff path.
+langs=crates/ryo/crates/languages
+sed -e "s|^PACK_PYTHON=.*|PACK_PYTHON=$langs/idiomatic-sh-ryo-python/benchmarks/linters/ruff|" \
+    -e "s|^PACK_TYPESCRIPT=.*|PACK_TYPESCRIPT=$langs/idiomatic-sh-ryo-typescript/benchmarks/linters/oxlint|" \
+    -e "s|^PACK_RUST=.*|PACK_RUST=$langs/idiomatic-sh-ryo-rust/benchmarks/linters/clippy|" \
+    "${GATE_CONFIG:-$P/gate-paths.conf}" > "$artifacts/$tag/candidate.conf"
+GATE_CONFIG="$artifacts/$tag/candidate.conf" python3 "$S/three-scores.py" "$tag"
+jq -e '. == {"ruff":[12770,13167],"oxlint":[2644,2687],"clippy":[1015,1015]}' "$S/../runs/scores-$tag.json"
+cargo test --locked --manifest-path crates/tastemaker/Cargo.toml --workspace
+(cd crates/ryo && rustup show && asymptote check --groups release-msrv && asymptote check --hook pre-commit)
+```
+
+Expect true, the full pinned suite including scaffold green, pinned toolchain/MSRV and all CI groups green.
+Run the product's configured CI groups including lint. Retain exits with SHA and tool versions.
+
+For the bar, verify the repaired runner judges all six replay cells: cpu1, wall1, wall10, heap1, heap10,
+startup_wall. Clear partial-window selectors before collecting complete records. Warm, edit and store apply to the
+eight ordinary workloads. Take a fresh reference self-window
+and candidate window in a quiet lane, ABBAAB. Harness CPUs 4-9, child CPU 4 or CPUs 0-9 for one or ten workers.
+Require actual masks and workers equal on both arms. In the same shell:
+
+```bash
+# Run both arms under the timing locks with the configured harness affinity.
+window() {
+  bash "$P/wait-timing-window.sh" gate
+  flock /workspaces/.tm-full.lock flock /workspaces/.quiet.lock taskset -c "$PRICE_CPUS" \
+    python3 -IB "$G/gate-window.py" "$@"
+}
+unset GATE_WINDOW_ONLY GATE_WINDOW_PARTS GATE_WINDOW_STEPS
+base="b139=$REFERENCE_IMAGES@$REFERENCE_REVISION"
+floor=$(basename "$(mktemp -d "$artifacts/nf139.XXXXXXXX")")
+window "$floor" "$base" "self=$REFERENCE_IMAGES@$REFERENCE_REVISION"
+# Benchmark I8 collects every measured cell in three paired runs after the self-floor.
+for pass in 1 2 3; do
+  bash "$P/../codex/lane.sh" window bash "$G/window-nine.sh" "i8-$floor-$pass" \
+    "$base,new=$images@$rev"
+done
+# I9 collects the alternating window and returns the signed per-cell verdict.
+while true; do
+  tag=$(basename "$(mktemp -d "$artifacts/gate.XXXXXXXX")")
+  window "$tag" "$base" "new=$images@$rev"
+  if python3 -IB "$G/gate-compare.py" "$tag" "$floor"; then break; else rc=$?; fi
+  if [[ $rc != 2 ]]; then exit "$rc"; fi
+done
+```
+
+I8 records the three pairs and result for every measured cell; I9 signs the comparator verdict.
+Require exit 0 for both producers and comparator. Exit 2 repeats both candidate arms under a fresh tag;
+exit 1 fails the landing. Compare three-pass medians with the per-cell floor. Add the byte spread for store;
+multiply the reference by (1 + relative floor) for relative cells. Use the heap observer for peak.
+A cell above its target in BUILD.md section 2 fails the landing; build 139 is the floor, not the target.
+
+Require .26's exact-SHA G1/G3 receipts for fastapi, dagster, hono, ripgrep and Root. Compare total and non-std
+crates with at least 1% of reference Ir individually at +0.2%; smaller crates count in total. G3 is +0.5%.
+Judge SDK Root replay on its matching logical workload and byte-equal receipts. Keep the independent live Root
+7.3% hold pending until the candidate-linked Tastemaker product exists. Pair the live checks at the original worker
+count; require equal SARIF and at most 35,393,101,848 candidate Ir. Attach both live receipts before crediting it.
+Retained answers (row 18) at most 58,324,039 bytes and peak at most 1,510.0 MiB. G4/G5 require readable nonempty
+symbol tables for each required plain artifact and metered positive controls. G6 includes the whole CLI source,
+feature/target inventory, normal tree, clean install with ryo alone, and separate profiler process positive control.
+Require individual D2 receipts for dagster Ruff suppression and Rust mention replay, equal answers and measured floors.
+Attach S1 table proof, S6 crate reports, S7 integration timing, replay self-floors and the full open-items table.
+Require the same-workload metered comparison below and benchmarks I16/I20. Preserve all nine readings
+and compare the seven phases with build 139; reject missing or malformed fields. Bar images use InstrumentsOff.
+Run the diagnostic receipt check in the gate shell, with I14's seven images and the separately built CLI:
+i14=$(cat "$artifacts/i14-dir")
+python3 "$C/benchmarks/verify.py" clocks "$i14" "$PWD"
+python3 "$C/benchmarks/verify.py" symbols "$i14" "$artifacts/cli/release/ryo"
+python3 - "$artifacts" <<'PHASES'
+import math, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+phases = "prep read_parse first second project assembly admission".split()
+def readings(path, prefixes, keys):
+    """Read exactly one diagnostic record and reject missing or invalid phase readings."""
+    records = [row for row in path.read_text().splitlines() if row.startswith(prefixes)]
+    assert len(records) == 1, path
+    fields = [field.split("=", 1) for field in records[0].split() if "=" in field]
+    data = dict(fields)
+    assert len(data) == len(fields)
+    result = {key: float(data[key]) for key in keys}
+    assert all(math.isfinite(value) for value in result.values())
+    return result
+old = readings(root / "b139-phases.log", ("CHECK_SESSION live ", "CHECK_SESSION programs="), phases)
+new = readings(root / "new-phases.log", "CHECK_SESSION clocks ", phases + ["bound_proofs", "worker_cpu"])
+for key in phases:
+    print(key, old[key], new[key], new[key] - old[key])
+print("bound_proofs", new["bound_proofs"], "worker_cpu", new["worker_cpu"])
+PHASES
+Expect exit 0, seven paired phase deltas and both extra readings. Inspect deltas with their matched workload.
+Attach target, both measurements and applicable cells for upgrades 1-7. Record measured residuals only for
+2.6, 5.6, 6.6 and 7.6. Report section 3.6 typing and startup diagnostics separately. Record each missed outcome
+as OWED on the responsible crate; a hard breach or missing
+established gain blocks landing. On failure record SHA, cell, evidence and owner; return through its crate PR
+and .26, then repeat on the new SHA. Only on PASS open PR 25 from that tested claude/ryo-tree-integration head
+into claude/tm-one-path, link draft PRs 0-24 and leave the merge to the owner.

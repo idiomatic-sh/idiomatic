@@ -135,6 +135,8 @@ TOOLS = {
     "cz": {"package": "commitizen", "version": "4.17.0"},
     "pytest": {"package": "pytest", "version": "9.1.1", "python": "3.12", "with": ["pyyaml==6.0.3"]},
     "ruff": {"package": "ruff", "version": "0.16.5"},
+    # Prose rules for every Markdown file (.vale.ini, .vale/styles).
+    "vale": {"package": "vale", "version": "3.28.1.0"},
     # The release job builds wheels with maturin.
     "maturin": {"package": "maturin", "version": "1.15.0"},
 }

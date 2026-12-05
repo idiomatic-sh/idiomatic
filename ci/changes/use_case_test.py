@@ -68,7 +68,7 @@ def every_row(product: str) -> list[tuple[str, str, str]]:
 
 
 def test_a_change_to_the_root_s_documents_checks_the_products_whose_tests_read_the_whole_tree() -> None:
-    plan = pull_request("README.md", "LICENSE", "_typos.toml")
+    plan = pull_request("README.md", "LICENSE", "_typos.toml", ".vale.ini", ".vale/styles/Idiomatic/Plain.yml")
     assert plan.products == ("tastemaker", "asymptote")
     assert rows(plan) == every_row("tastemaker") + every_row("asymptote")
     assert plan.skips == ("python-release", "bench")

@@ -23,7 +23,7 @@ Tag `9e4938c4a60bed3e87a11ee1e1db1bd23f4d964a`:
 - `ruff_python_ast/src/helpers.rs`: `map_subscript` unwraps exactly one level.
 - `ruff_linter/src/rules/flake8_bugbear/rules/cached_instance_method.rs` and
   `ruff_linter/src/rules/ruff/rules/dataclass_enum.rs`.
-- `ruff_linter/src/rules/ruff/helpers.rs`: `dataclass_kind` chooses the first
+- `ruff_linter/src/rules/ruff/helpers.rs`: `dataclass_kind` takes the first
   recognized stdlib/attrs decorator in source order.
 
 Qualified enum imports are checked at their original base expressions. Local

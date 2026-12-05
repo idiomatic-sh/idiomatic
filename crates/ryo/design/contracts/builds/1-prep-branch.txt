@@ -1,0 +1,59 @@
+BEAD: ryo-fmx3.1.13.23.5.1
+WORKTREE: /workspaces/ryo-build/prep-branch
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+Run from the prep checkout root after the scope release. This builder also owns .29 and draft PR 0.
+P1. Branch claude/ryo-tree from 2a207464c and merge f4ae3bd802. Keep main's distribution placements.
+Compose the 0.4.18 language behavior from build 139 with main's 0.4.19 behavior in language 0.5.2.
+Require its named-fill check for Python’s indent-region and Rust’s mention across the provider placements.
+git merge-base --is-ancestor 2a207464c HEAD && git merge-base --is-ancestor f4ae3bd802 HEAD
+Expect exit 0 for both parents.
+
+P2. Complete builds/29-pin-tastemaker.txt in this checkout. Both workspaces must build with their locks.
+
+P3. Before .1 consumes the assets, the Tastemaker steward delivers the two reviewed, resolvable asset trees.
+Preserve main's idiomatic-project/0.3.6 and idiomatic-rust/0.1.17 byte for byte. Compose the Ryo changes in
+0.3.7 and 0.1.18 respectively. Refuse any other differing occupied destination. Update dependents and placements.
+Require shared cli/0.14.1 (runner accepts Instruments from main), no-path-to, combined benchmark-linter/0.2.6 and
+these Ryo rules at 0.1.0:
+the-sdk-picks-nothing-below, service-takes-instruments and instruments-composed-at-edge. Pin no-normal-dependencies
+at 0.1.1. Plant two target declarations of the same normal dependency. Require a finding at each declaration.
+Require released and planted profile templates for the outbound-only root, private tool modules and boundary I/O.
+Install both tm-assets subtrees at their matching repo paths. Use tm-entries.md sections 5.4 through 5.13.
+Land the Ryo manifest and lock. Resolve every reference including unversioned ones. Derive SDK resource/path/alias
+tables from edges/sdk/api.txt, use project in its dependencies and exclude profile from the CLI normal allowlist.
+Resolve language 0.5.2 for all nine providers. Inspect its generated manifests, public modules and conformance tests.
+Require private provider-owned cases and inputs, local mocks and no test features, exported helpers or shared cases.
+Apply language and dependency placements to all nine languages. Only application, outbound and inbound use nu-hex.
+Keep main's distribution placement scope on re-point. The root benchmark placements and lock belong to .25.
+Use InstrumentsOff for the product and plain gate images. Only measuring compositions inject the real profile adapter.
+Cover the plain and metered mains relative to the placement manifest. Cover engine tests, benches and fixtures
+in the no-local-timing rule. Run each acquired rule's clean and planted scenarios, including internal-package-allowlist,
+and the plant.sh and plant-new.sh cases from tm-assets/proof. Record the rule/version, path, expected finding and
+clean result after removal.
+Validate with complete roles fixtures, resolved locks and fresh caches from the prep checkout root in Bash:
+
+```bash
+set -eu
+cargo build --locked --manifest-path crates/tastemaker/Cargo.toml --bin tm --target-dir "$PWD/target/prep"
+# Preserve any existing stores outside the validation roots. Each validation starts with an absent cache.
+saved=$(mktemp -d)
+if test -e .tastemaker_cache; then mv .tastemaker_cache "$saved/root-cache"; fi
+target/prep/debug/tm validate
+(cd crates/ryo
+ if test -e .tastemaker_cache; then mv .tastemaker_cache "$saved/ryo-cache"; fi
+ ../../target/prep/debug/tm validate)
+```
+
+Expect each exit 0. Record actual totals, all new versions covered in both resolved inventories, zero failures.
+
+P4. Install the exact reviewed contracts snapshot at crates/ryo/design/contracts, including checks, hidden configs
+and asymptote.toml. Install the root Vale configuration and Idiomatic styles. Provision Vale 3.28.1.0 and
+markdownlint-cli2 0.24.1 in tools/install.py. Point source readers including check-quotes.py and coverage.py to the
+CI checkout and supply every referenced Git object there. Add the docs,contracts check to the Ryo lint group.
+From a clean prep checkout run both commands and require exit 0 with the contract tools executed in CI:
+asymptote check --root crates/ryo/design/contracts --groups docs,contracts
+asymptote check --root crates/ryo --groups lint
+
+After P1-P4 pass, commit and push claude/ryo-tree. Open draft PR 0 into claude/tm-one-path. Record URL, SHA,
+both locked builds and check receipts on .1 and .29. Detach the clean worktree at that SHA and close both. .2 takes
+the branch in that checkout.
