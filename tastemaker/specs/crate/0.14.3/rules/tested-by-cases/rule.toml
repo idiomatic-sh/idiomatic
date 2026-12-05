@@ -1,0 +1,126 @@
+description = "Selects the existing core, engine, SDK and command entrypoints and service tests that explicitly import the crate-local case runner."
+why = "These crates need src/cases.rs. A colocated interface or test alone has no bearing on whether the test uses that runner."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let singles = select * from files where glob_any(path, "{**/src/inbound.rs,**/src/domain.rs,**/src/application.rs,**/src/resources.rs,**/src/main.rs}");
+let table-imports = select file as path from "static-import" where glob_any(file, "**/src/*/service_test.rs") and (target = "crate::cases" or glob_any(target, "crate::cases::*"));
+let cases = union(left=singles, right=table-imports);
+emit cases subject "path" key("path");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{path}` says the crate keeps tests of the one shape"
+help = "Nothing to fix: this rule only answers a condition, and its rows are never reported as findings."
+
+[given]
+include = ['app/src/inbound.rs', 'app/src/domain.rs', 'app/src/application.rs', 'app/src/resources.rs', 'app/src/main.rs', 'app/src/*/adapters.rs', 'app/src/*/interface.rs', 'app/src/*/service_test.rs']
+
+[[scenarios]]
+id = 'core-answers-yes'
+scenario = 'A core answers yes.'
+given.files.'app/src/inbound.rs' = '''
+//! Inbound.
+'''
+then.findings = [
+  { path = 'app/src/inbound.rs' },
+]
+
+[[scenarios]]
+id = 'kernel-crate-domain-no-use-case-answers'
+scenario = 'A kernel crate, a domain and no use case, answers yes.'
+given.files.'app/src/domain.rs' = '''
+//! Domain.
+'''
+then.findings = [
+  { path = 'app/src/domain.rs' },
+]
+
+[[scenarios]]
+id = 'sdk-answers-yes'
+scenario = 'An SDK answers yes.'
+given.files.'app/src/greeting/show.rs' = '''
+//! Entries.
+'''
+given.files.'app/src/resources.rs' = '''
+//! Entries.
+'''
+then.findings = [
+  { path = 'app/src/resources.rs' },
+]
+
+[[scenarios]]
+id = 'command-line'
+scenario = 'A command line answers yes.'
+given.files.'app/src/main.rs' = '''
+fn main() {}
+'''
+then.findings = [
+  { path = 'app/src/main.rs' },
+]
+
+[[scenarios]]
+id = 'hex-crate'
+scenario = 'A hex crate of the older shape, whose hex holds an interface, answers no.'
+given.files.'app/src/greeting/adapters.rs' = '''
+//! Adapters.
+'''
+given.files.'app/src/greeting/interface.rs' = '''
+//! Interface.
+'''
+
+[[scenarios]]
+id = 'crate-none-these-answers-no'
+scenario = 'A crate with none of these answers no.'
+given.files.'app/src/lib.rs' = '''
+//! Plain.
+'''
+
+[[scenarios]]
+id = 'engine-library-application-no-use-case-answers'
+scenario = 'An engine library crate, an application layer and no use case of its own, answers yes.'
+given.files.'app/src/application.rs' = '''
+//! Application.
+'''
+then.findings = [
+  { path = 'app/src/application.rs' },
+]
+
+
+[[scenarios]]
+id = 'measure-table-import'
+scenario = 'The local service proof imports the typed case runner.'
+given.files.'app/src/instruments/service_test.rs' = 'use crate::cases::{Case, run};'
+then.findings = [{path = 'app/src/instruments/service_test.rs'}]
+
+[[scenarios]]
+id = 'unrelated-case-name'
+scenario = 'A local cases namesake, comment or string does not import the crate-local runner.'
+given.files.'app/src/intern/service_test.rs' = '''
+// use crate::cases::Case;
+use helpers::cases::Case;
+const EXAMPLE: &str = "use crate::cases::run";
+'''
+
+[[scenarios]]
+id = 'plan-service-proofs'
+scenario = 'The plan contract has service proofs without a shared table.'
+given.files.'app/src/lower/interface.rs' = 'pub trait Port {}'
+given.files.'app/src/lower/service_test.rs' = '#[test] fn succeeds() {}'
+
+[[scenarios]]
+id = 'programs-service-proofs'
+scenario = 'The programs contract has service proofs without a shared table.'
+given.files.'app/src/bind/interface.rs' = 'pub trait Port {}'
+given.files.'app/src/bind/service_test.rs' = '#[test] fn succeeds() {}'
+given.files.'app/src/load/interface.rs' = 'pub trait Port {}'
+given.files.'app/src/load/service_test.rs' = '#[test] fn succeeds() {}'
+
+[[scenarios]]
+id = 'symbols-service-proofs'
+scenario = 'The symbols contract has service proofs without a shared table.'
+given.files.'app/src/intern/interface.rs' = 'pub trait Port {}'
+given.files.'app/src/intern/service_test.rs' = '#[test] fn succeeds() {}'
+given.files.'app/src/lookup/interface.rs' = 'pub trait Port {}'
+given.files.'app/src/lookup/service_test.rs' = '#[test] fn succeeds() {}'

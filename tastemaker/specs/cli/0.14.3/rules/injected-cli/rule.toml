@@ -1,0 +1,23 @@
+description = "Identify the product shell whose caller injects its instruments."
+why = "The product shell shares its command runner with a separately packaged profiler."
+query = '''
+let names = select file from "entry" where key = "name" and decoded = "idiomatic-sh-ryo";
+emit names subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "The Ryo command runner receives instruments from its caller."
+help = "This predicate selects the injected shell layout."
+[given]
+include = ["Cargo.toml"]
+[[scenarios]]
+id = "ryo"
+scenario = "The product package selects the injected layout."
+given.files."Cargo.toml" = '''[package]
+name = "idiomatic-sh-ryo"'''
+then.findings = [{ path = "Cargo.toml" }]
+[[scenarios]]
+id = "other"
+scenario = "A different command line keeps its own layout."
+given.files."Cargo.toml" = '''[package]
+name = "other"'''

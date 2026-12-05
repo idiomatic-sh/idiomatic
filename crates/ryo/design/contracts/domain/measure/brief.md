@@ -30,7 +30,7 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (32 public lines) your built crate must equal |
-| moves.tsv | manifest, README, source and bench inventory (22 rows); tests.tsv adds tests/listing.rs |
+| moves.tsv | manifest, README, source and bench inventory (11 rows); tests.tsv adds tests/listing.rs |
 | tests.tsv | every test that must pass (8 rows) |
 | sheet.md | the evidence: section 0 (the design), section 8 (benchmarks), section 9 (checks) |
 | fit.rs | the compile probes of the listing (the stub compile runs them) |
@@ -95,37 +95,31 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
        ├── lib.rs                              # mod line and the explicit crate-root exports in api.txt
        ├── instruments.rs                      # mod lines of instruments/
        └── instruments/                        # the measuring contract
-           ├── point_name.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── point_name/{value.rs,value_test.rs}  # opaque value and cases
-           ├── rows_in.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── rows_in/{value.rs,value_test.rs}  # opaque value and cases
-           ├── rows_out.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── rows_out/{value.rs,value_test.rs}  # opaque value and cases
-           ├── outcome_name.rs  # mod value; #[cfg(test)] mod value_test;
-           ├── outcome_name/{value.rs,value_test.rs}  # opaque value and cases
+           ├── constants.rs                    # empty fallback for static UTF-8 names
            ├── interface.rs                    # the trait Instruments
            ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off
            ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
-           └── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+           ├── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+           └── types_test.rs                   # static name and full-width row count round trips
    ```
 
-2. MOVE THE CODE (moves.tsv, 22 rows)
+2. MOVE THE CODE (moves.tsv, 11 rows)
 
-   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 22; path-only 0, signature 0,
+   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 11; path-only 0, signature 0,
    rewritten 0, restored-main 0, from-branch 0.
 
    | Source (rev:path:lines) | Destination | Change | What changes |
    |---|---|---|---|
    | new | Cargo.toml | new | as item 1; `[lints] workspace = true` (`unsafe_code` forbid holds: no `unsafe` here) |
    | new | src/lib.rs | new | `pub mod instruments;` and the explicit crate-root exports in api.txt (`ryo_measure::Instruments`, ..) |
-   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and `#[cfg(test)] mod service_test;` |
+   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and test-only service_test and types_test modules |
    | new | src/instruments/interface.rs | new | `pub trait Instruments: Clone + Send + Sync + 'static { type Start; fn enter(&self, PointName) -> Self::Start; fn leave(&self, Self::Start, RowsIn, RowsOut); fn outcome(&self, PointName, OutcomeName); }` |
-   | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn new` |
+   | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn off` |
    | new | src/instruments/types.rs | new | `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` |
    | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and its nested calls run directly on two workers |
    | new | benches/performance.rs | new | divan: `bare_probe`, `off_probe`, `off_outcome` at N and 4N |
 
-   The remaining moves rows place each opaque value and its round-trip cases in its own value directory.
+   The four conversion tests live beside the type definitions in src/instruments/types_test.rs.
    The test module `src/cases.rs` supplies the template Case, Word and run for CASES tables.
    Create `tests/listing.rs` from its tests.tsv row.
 
@@ -154,7 +148,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `InstrumentsOff::new()` | nothing (zero-sized) | every default composition: the edges (`Linter::new`, the `ryo` binary, every plain gate image's `main`), plain engine benches and tests |
+   | `service::off()` | nothing (zero-sized) | every default composition: the edges (`Linter::new`, the `ryo` binary, every plain gate image's `main`), plain engine benches and tests |
 
    `Instruments` is generic everywhere: its `Clone` supertrait (which requires `Sized`) makes it not object-safe, so
    `dyn Instruments` cannot be named. Do not make it object-safe. It is `'static`, so no caller writes `I: 'static`.
@@ -183,7 +177,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 5. WRITE THE TESTS (tests.tsv, 8 rows): carried 0, restated 0, new 8. No build 139 test exists for this crate.
 
    The two Off rows are named CASES entries in one succeeds runner calling run with Word::Succeeds.
-   The four value_test.rs files each run their named round-trip case from tests.tsv.
+   src/instruments/types_test.rs runs the four named round-trip tests in tests.tsv.
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
@@ -201,7 +195,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    BENCH: benches/performance.rs runs bare_probe, off_probe and off_outcome at N and 4N.
    Print ns-per-element, ns-per-element-4n and growth-percent.
    I11 checks equal bare and Off span instructions.
-   Construct Off through its public new.
+   Construct Off with service::off().
    Before Divan starts, `--ir-probe` selects the bare or Off step function. Both modes call the same non-inlined
    probe_region once. It takes a black-boxed step pointer and identical input, runs 4096 iterations and consumes
    each result identically. The two steps perform identical work; the Off step also enters and leaves the point.
@@ -249,7 +243,7 @@ one-trait design.
 | A3 | each port declared by its user | n/a: no port | n/a |
 | A4 | an implementer has everything public | `ryo_profile`'s adapters need only `Instruments`, `PointName`, `RowsIn`, `RowsOut`, `OutcomeName` (all listed) | Builder |
 | A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC | Builder |
-| A6 | one factory per adapter, only edges call factories | `InstrumentsOff::new` the one factory; edges and tests call it | Builder |
+| A6 | one factory per adapter, only edges call factories | `Instrumentsservice::off` the one factory; edges and tests call it | Builder |
 | A7 | built API equals api.txt | item 9 BUILDER B2 exact paths and normalized diff pass; listing_matches compiles the bounds and derives | Builder |
 | B1 | no public `Option` | `leave` takes rows, no `Option`; `python3 checks/check-plain.py` prints nothing for measure | Builder |
 | B2 | no bare primitives | every number and text a newtype (`RowsIn(u64)`, `PointName(&'static str)`); check-plain.py | Builder |
@@ -290,7 +284,7 @@ one-trait design.
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
 | J2 | ledger has no trait without a fate | `python3 checks/check-ledger.py` | Builder |
 | J3 | spec matches the listing | spec.md section 5 against api.txt; compare profiler and image entry points in sheet section 5 | Builder |
-| K1 | dataflow.dot nodes match the listing | `InstrumentsOff::new` has `builds` edges from the edges (dataflow.dot) | Integrator |
+| K1 | dataflow.dot nodes match the listing | `Instrumentsservice::off` has `builds` edges from the edges (dataflow.dot) | Integrator |
 | K2 | dataflow.py passes | `python3 checks/dataflow.py` 0 failures | Integrator |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
 | K4 | concrete fit probes | compile fit.rs with warnings denied; I1 runs the actual adapter cases | Builder |
@@ -380,7 +374,7 @@ requirement. Exercise this witness on Off and the local mock. Compile each expli
 and values. Assert
 `I: Instruments<Start = Unmeasured>` for both service aliases, `Start = PointName` for the local mock, and each
 listed Clone, Copy, Debug, Default, PartialEq, Eq and Hash bound on its specified type. Use const declarations
-for Off::new and the two name literals. Check conversion round trips with real bodies.
+for service::off and the two name literals. Check conversion round trips with real bodies.
 For export coverage listing.rs runs cargo +nightly rustdoc in the crate with --lib and --offline
 and --target-dir pointing to a fresh temporary directory. Pass -Z unstable-options and --output-format json after
 the argument separator. Require exit zero and read doc/ryo_measure.json in that target. Follow public modules and

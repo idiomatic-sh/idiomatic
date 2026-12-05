@@ -1529,6 +1529,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-ryo-measure"
+version = "0.2.0"
+dependencies = [
+ "divan",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
 dependencies = [

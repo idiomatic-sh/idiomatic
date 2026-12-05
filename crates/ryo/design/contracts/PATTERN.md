@@ -344,12 +344,12 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
-#### Domain placement during migration
+#### Measure role files
 
-Use `idiomatic.arch/domain@0.2.0` when implementing a domain crate with the role layout.
-The reserved domain package paths currently resolve through `idiomatic.ryo/legacy-domain`
-to `idiomatic.arch/domain@0.1.4`. Change each package's placement when its implementation
-takes the layout in 6.2.
+The measure crate uses `idiomatic.arch/domain@0.2.0`. Its `instruments` concept owns
+the measurement contract, the default service, named measurement data and constants.
+Its service and data conversions have adjacent proofs. Other reserved domain package paths
+retain the legacy release until their implementation takes the layout in 6.2.
 
 ### 6.4 Which namespace uses which crate spec
 

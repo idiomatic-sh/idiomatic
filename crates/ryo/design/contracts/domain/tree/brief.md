@@ -263,7 +263,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `LocateService::new(I)` | the `I: ryo_measure::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `InstrumentsOff::new()`; `tree_enters_every_point` passes `PointLog::default()` |
+   | `LocateService::new(I)` | the `I: ryo_measure::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `ryo_measure::instruments::service::off()`; `tree_enters_every_point` passes `PointLog::default()` |
    | `FileTree::default()` (value) | nothing | once per worker by the language's walk, execute, project |
    | `FileTree::writer(&mut self, Count)`, `structured_writer(&mut self, Count, &[KindSet])` (value) | the language kind count; only structured_writer also takes enclosing kind sets | once per file by the language's walk |
    | local CallLog (service_test.rs) | nothing | tests only |
@@ -339,7 +339,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
             `LocateService<I>`
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
-         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`):
+         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(ryo_measure::instruments::service::off())`):
             `tree/write`, `tree/read`, one bench
          per method of `TreeRead` (`tree_read/<method>`, 25), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
          (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n,

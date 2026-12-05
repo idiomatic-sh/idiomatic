@@ -1,0 +1,27 @@
+description = "The paired benchmark owns its report writer and an executable regression for incomplete timing data."
+why = "Scaffold and validate the declarations used by the executable proof."
+content = '''
+pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> { todo!() }
+#[test]
+fn paired_and_invalid_measurements() {}
+'''
+
+[given]
+file = "benches/report.rs"
+
+[[scenarios]]
+id = "recognizes-proof"
+scenario = "The proof declares its executable entry points."
+given.files.'benches/report.rs' = '''
+pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> { todo!() }
+#[test]
+fn paired_and_invalid_measurements() {}
+'''
+
+[[scenarios]]
+id = "refuses-missing-entry"
+scenario = "An unrelated function alone cannot satisfy the proof."
+given.files.'benches/report.rs' = '''
+pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> { todo!() }
+'''
+then.findings = [{rule = "#template", path = "benches/report.rs"}]

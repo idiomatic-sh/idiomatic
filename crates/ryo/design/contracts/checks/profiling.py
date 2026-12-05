@@ -251,10 +251,10 @@ def check_static(folder, files, out):
                 say("N36", f"map public method {method} to its bench target and fixture invocation")
     if folder in {"edges/cli", "edges/sdk"}:
         before = api.partition("# NO LONGER PUBLIC")[0]
-        product = r"Linter::new`? composes `?(?:ryo_measure::)?InstrumentsOff::new" if folder.endswith("sdk") else (
-            r"main`? passes `?(?:ryo_measure::)?InstrumentsOff::new")
-        if not re.search(product, before):
-            say("N53", "default entry lacks its InstrumentsOff composition")
+        composition = r"Linter::new`? composes" if folder.endswith("sdk") else r"main`? passes"
+        factory = r"ryo_measure::instruments::service::off\(\)"
+        if not re.search(composition + r" `?" + factory, before):
+            say("N53", "default entry lacks its ryo_measure::instruments::service::off() composition")
         if folder.endswith("sdk"):
             signature = next((line for _, line in items if "Linter::instrumented<" in line), "")
             kits = re.findall(r"(\w+): ryo_measure::(?:instruments::interface::)?Instruments\b", signature)

@@ -681,12 +681,10 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-measure"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-measure"]
 [specs.params]
-local-contracts = ["instruments"]
-contracts = ["instruments"]
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -1586,6 +1584,16 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
+template = "idiomatic.ryo/paired-benchmark-report"
+file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
+description = "The benchmark's table writer and the executable test for incomplete timing data."
+
+[[templates]]
+template = "idiomatic.ryo/rustdoc-listing-probe"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing/check_paths.py"
+description = "Walk the built rustdoc index from measure's public API test."
+
+[[templates]]
 template = "idiomatic.arch/local-test-support"
 file = "crates/outbound/idiomatic-sh-ryo-language/tests/allocating/mod.rs"
 description = "The allocation target owns its language double, engines and allocation comparison."
@@ -1688,8 +1696,8 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1496
-description = "The reviewed contract snapshot, including its source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
+count = 1497
+description = "The 1496-file reviewed contract snapshot and the approved domain/measure/build-notes.md ledger, including the source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"

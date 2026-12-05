@@ -462,7 +462,7 @@ fn points<S: Tables>(plan: &PreparedProgram, node: PlanNodeId, buffers: &mut Fil
     let kernels = KernelsService::new(CompareService::new(kit.clone()), kit.clone());
     RunService::new(kernels, StopsService::new(kit.clone()), kit.clone()).run(plan, node, buffers, inputs, resources)?;
     let events = kit.0.lock().unwrap();
-    let point = ryo_measure::PointName::literal(b"operators.run");
+    let point = ryo_measure::instruments::service::point_literal(b"operators.run");
     assert_eq!(events.first(), Some(&PointEvent::Enter(point)));
     assert!(matches!(events.last(), Some(PointEvent::Leave(name, _, _)) if *name == point));
     Ok(())

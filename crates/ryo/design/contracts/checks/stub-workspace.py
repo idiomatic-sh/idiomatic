@@ -5,7 +5,7 @@ into Rust (bead ryo-fmx3.1.13.23.4.110), so `cargo check` proves the drafted con
 One crate per listing, named and libbed as the listing's header says (`# idiomatic-sh-ryo-table  library ryo_table`); the
 languages listing gives nine crates (`ryo_css` .. `ryo_typescript`). Dependencies are exactly the sheet's `IMPORTS:` line
 plus the external crates the sheet or the listing names, at the versions of crates/ryo/Cargo.toml at 2a207464c. Each item
-sits at its listed path (`ryo_table::tables::interface::Tables` -> src/tables/interface.rs); an item listed flat at the
+sits at its listed path (`ryo_table::table::interface::Tables` -> src/table/interface.rs); an item listed flat at the
 root (`ryo_execute::ScanFile`) sits in the file the sheet's `Files` paragraph names for it, else in src/lib.rs, and is
 re-exported at the root. Traits get their methods with no default bodies; structs and enums their fields and variants
 (an opaque one a private marker field); functions and methods `todo!()` bodies; `-> impl Trait` returns a private
@@ -734,6 +734,32 @@ def is_copy(c, d):
 # the listing says only that the struct is generic over the kit; a value field would make a `Copy` reader (the store's
 # `WorkerReader<'t, I>`) uncopyable and ask `I: 't` of every borrow, which the real type (a pointer to its table) does not
 
+def constant_input(ctor):
+    """A usable constant argument for a scalar constructor in the listing."""
+    if not isinstance(ctor, Method) or not ctor.const or len(ctor.params) != 1:
+        return None
+    param = ctor.params[0]
+    if re.fullmatch(r"&(?:'\w+ )?\[u8; N\]", param):
+        return 'b""'
+    array = re.fullmatch(r"\[u8; (.+)\]", param)
+    if array:
+        return f"[0; {array[1]}]"
+    return None
+
+
+def const_result(c, ctor):
+    """The opaque data record constructed by a listed module-level byte constructor."""
+    if constant_input(ctor) is None:
+        return None
+    path = ctor.ret.partition("<")[0]
+    if not path.startswith(c.lib + "::"):
+        return None
+    d = resolve_owner(c, path)
+    if d and d.kind == "struct" and not d.body and not d.fields:
+        return d
+    return None
+
+
 def emit_struct(c, d):
     w = f" where {d.where}" if d.where else ""
     a = ((d.attrs + " ") if d.attrs else "")
@@ -754,7 +780,8 @@ def emit_struct(c, d):
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w};"
     if d.fields:
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen, is_copy(c, d))} }}"
-    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
+    marker_vis = "pub(crate) " if any(const_result(c, item) is d for _, item in c.free) else ""
+    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {marker_vis}_private: {phantom(d.gen, is_copy(c, d))} }}"
 
 def emit_enum(c, d):
     w = f" where {d.where}" if d.where else ""
@@ -943,6 +970,10 @@ def synth(c, ty, depth=0):
     oc, d = owner
     if isinstance(d, tuple): oc, d = d
     if d.kind == "struct":
+        for module, function in oc.free:
+            if const_result(oc, function) is d and not getattr(function, "private", False):
+                path = "::".join([oc.lib, *module, function.name])
+                return f"{path}({constant_input(function)})"
         for ctor in d.inherent:
             if not ctor.const or ctor.ret != "Self": continue
             if ctor.name == "literal": return f'{base}::literal(b"")'
@@ -1060,6 +1091,11 @@ def build(crates):
         for mod, item in c.free:
             if isinstance(item, Method):
                 body = body_for(c, item.ret, mod)
+                result = const_result(c, item)
+                if result is not None:
+                    marker = "core::marker::PhantomData" if result.gen else "()"
+                    validate = 'assert!(core::str::from_utf8(_a0).is_ok()); ' if constant_input(item) == 'b""' else ""
+                    body = f"{{ {validate}{result.path} {{ _private: {marker} }} }}"
                 if c.lib == "ryo_language" and mod == ["contract"] and item.const and item.name == "name":
                     body = "{ ryo_language::contract::ExpectedText::Written(_a0) }"
                 if item.gen and not getattr(item, "private", False):

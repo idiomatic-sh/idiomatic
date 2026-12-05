@@ -35,12 +35,12 @@ enum ValidatePoint {
 impl From<ValidatePoint> for PointName {
     fn from(key: ValidatePoint) -> Self {
         match key {
-            ValidatePoint::Validate => Self::literal(b"validate.validate"),
-            ValidatePoint::Kinds => Self::literal(b"validate.validate.kinds"),
-            ValidatePoint::Check => Self::literal(b"validate.validate.check"),
-            ValidatePoint::Judge => Self::literal(b"validate.validate.judge"),
-            ValidatePoint::Locate => Self::literal(b"validate.validate.locate"),
-            ValidatePoint::Summary => Self::literal(b"validate.validate.summary"),
+            ValidatePoint::Validate => ryo_measure::instruments::service::point_literal(b"validate.validate"),
+            ValidatePoint::Kinds => ryo_measure::instruments::service::point_literal(b"validate.validate.kinds"),
+            ValidatePoint::Check => ryo_measure::instruments::service::point_literal(b"validate.validate.check"),
+            ValidatePoint::Judge => ryo_measure::instruments::service::point_literal(b"validate.validate.judge"),
+            ValidatePoint::Locate => ryo_measure::instruments::service::point_literal(b"validate.validate.locate"),
+            ValidatePoint::Summary => ryo_measure::instruments::service::point_literal(b"validate.validate.summary"),
         }
     }
 }
@@ -59,13 +59,13 @@ fn reported(report: &ValidateReport) -> (String, bool) {
 }
 
 /// Point outcome for a valid verdict.
-const VALID: OutcomeName = OutcomeName::literal(b"valid");
+const VALID: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"valid");
 /// Point outcome for a refused verdict.
-const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+const REFUSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused");
 /// Point outcome for an uncompilable verdict.
-const UNCOMPILABLE: OutcomeName = OutcomeName::literal(b"uncompilable");
+const UNCOMPILABLE: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"uncompilable");
 /// Point outcome for an unknown-kind verdict.
-const UNKNOWN_KIND: OutcomeName = OutcomeName::literal(b"unknown_kind");
+const UNKNOWN_KIND: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"unknown_kind");
 
 /// Findings 1 to 4 and notes 1, 2: the moved body over the listed ports, as build 139 orders it: the kinds asked first on
 /// every call, then the checks, then `judge`, each `PlanError` mapped to its variant, the unknown word located through
@@ -633,7 +633,7 @@ fn front_refusal_events(request: ValidateRequest, failure: CheckError) {
             RecordedEvent::Entered(whole),
             RecordedEvent::Entered(ValidatePoint::Kinds.into()),
             RecordedEvent::Left(ValidatePoint::Kinds.into(), 0.into(), 0.into()),
-            RecordedEvent::Answered(whole, OutcomeName::literal(b"refused")),
+            RecordedEvent::Answered(whole, ryo_measure::instruments::service::outcome_literal(b"refused")),
             RecordedEvent::Left(whole, 0.into(), 0.into()),
         ]
     );
@@ -644,7 +644,7 @@ struct PointKey<const N: usize>;
 
 impl<const N: usize> PointKey<N> {
     /// Point emitted at the outside of each call, regardless of verdict.
-    const WHOLE: ryo_measure::PointName = ryo_measure::PointName::literal(b"validate.validate");
+    const WHOLE: ryo_measure::PointName = ryo_measure::instruments::service::point_literal(b"validate.validate");
 }
 
 /// Finding 2: SDK range and independent attribution, 2a207464c:crates/ryo/crates/sdk/src/resources/query/validate/schemas.rs:251–268.

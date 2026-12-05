@@ -928,7 +928,7 @@ Takes the kit: `SyntaxService::new`, `ParseService::new`, `CheckService::new` (a
 - `ryoql.check.summary` (`CheckSummary`)
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-OutcomeName::literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+ryo_measure::instruments::service::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 

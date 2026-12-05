@@ -133,7 +133,7 @@ pub enum OperatorsPoint {
     Run,
 }
 impl From<OperatorsPoint> for PointName {
-    /// Selects a point constant declared with PointName::literal in constants.rs.
+    /// Selects a point constant declared with service::point_literal in constants.rs.
     fn from(p: OperatorsPoint) -> Self { /* .. */ }
 }
 /// A measuring service: the adapter injected like any port.
@@ -187,12 +187,11 @@ Why each shape (PATTERN.md section 5's five tests):
 the explicit crate-root exports); `src/instruments.rs` (mod lines); `src/instruments/interface.rs` (`Instruments`);
 `src/instruments/service.rs` (`InstrumentsService` aliased as `InstrumentsOff`); `src/instruments/types.rs`
 (`PointName`, `RowsIn`, `RowsOut`,
-`OutcomeName`, `Unmeasured`); `src/instruments/service_test.rs`; `benches/performance.rs`.
+`OutcomeName`, `Unmeasured`); `src/instruments/service_test.rs`, `src/instruments/types_test.rs`, and `benches/performance.rs`.
 
 ### 5t. Tastemaker (tm-entries.md section 5)
 
-**Files.** The concept tree (PATTERN.md sections 2 and 3); each value module declares only its value and test
-modules. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no
+**Files.** The instruments concept groups files by role. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no
 dependencies),
 `benches/performance.rs` and `tests/listing.rs`.
 
@@ -202,18 +201,12 @@ src/
 ├── lib.rs                              # the `pub mod` line and the explicit crate-root exports
 ├── instruments.rs                      # mod lines of instruments/
 └── instruments/                        # the measuring contract, the one concept
-    ├── point_name.rs  # mod value; #[cfg(test)] mod value_test;
-    ├── point_name/{value.rs,value_test.rs}  # opaque value and cases
-    ├── rows_in.rs  # mod value; #[cfg(test)] mod value_test;
-    ├── rows_in/{value.rs,value_test.rs}  # opaque value and cases
-    ├── rows_out.rs  # mod value; #[cfg(test)] mod value_test;
-    ├── rows_out/{value.rs,value_test.rs}  # opaque value and cases
-    ├── outcome_name.rs  # mod value; #[cfg(test)] mod value_test;
-    ├── outcome_name/{value.rs,value_test.rs}  # opaque value and cases
+    ├── constants.rs                    # empty fallback for static UTF-8 names
     ├── interface.rs                    # the trait Instruments: enter, leave, outcome
     ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off every default composition passes
     ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
-    └── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+    ├── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+    └── types_test.rs                   # static name and full-width row count round trips
 ```
 
 **Entries.** The crate and domain placements cover the local service, its interface and private service tests.
@@ -237,7 +230,7 @@ None. It must cost nothing in the product: `InstrumentsOff` compiles away, run c
 ns-per-element-4n and growth-percent (Asymptote performance/measure). Under Callgrind
 `off_probe`'s instructions equal `bare_probe`'s (brief.md I11).
 
-Construct Off through its public new.
+Construct Off with service::off().
 
 ## 9. Checks
 
@@ -246,7 +239,7 @@ CROSSED: per point
 
 Normal dependencies: none. Dev dependencies: divan only. Test code implements its mock locally.
 
-H4 inventory. SDK and language use the qualified Off alias. The composition graph names InstrumentsService::new.
+H4 inventory. SDK and language use the qualified Off alias. The composition graph names ryo_measure::instruments::service::off.
 Instruments, its Start and its three calls are implemented by profile. Their signatures require PointName, OutcomeName,
 RowsIn and RowsOut; Off returns Unmeasured. Clients construct typed names and pass and read row counts through From.
 Tests and probes name the const name literals. The implementation name is public at its qualified path only.

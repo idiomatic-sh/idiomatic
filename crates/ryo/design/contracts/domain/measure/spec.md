@@ -40,7 +40,7 @@ normal dependency on measure. Measure has no Ryo dev-dependencies. Each test own
 |---|---|
 | point | a named place in a crate's code where a service calls `enter` and later `leave`: a public method, or a phase, stage, kernel or function inside one. |
 | `PointName` | the stable dotted name of a point, `<crate>.<point>`, dotted, first segment the crate (for example `operators.run`, `operators.kernel.antijoin.probe`); the emitting library supplies its prefix, including language libraries; shared language-contract points use language.*. |
-| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); constants.rs holds the static names constructed by `PointName::literal`. |
+| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); constants.rs holds the static names constructed by `service::point_literal`. |
 | adapter | one implementation of `Instruments`. `InstrumentsOff` is the Off; the real tools are `ryo_profile`'s adapters. |
 | Off | an adapter whose inline enter returns Unmeasured and whose inline leave/outcome return unit and whose `Start` is zero-sized, so it vanishes after monomorphisation. |
 | outcome | a counted answer at a point (for example `refused`, `found`, `missing`), passed as `OutcomeName`. |
@@ -53,7 +53,7 @@ normal dependency on measure. Measure has no Ryo dev-dependencies. Each test own
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| none | none (dev: divan =0.1.21) | every crate's measuring service; the edges compose `InstrumentsOff::new()`; each crate tests with a local mock | point (per call, request, file, job or step; never per cell, row, element or token) |
+| none | none (dev: divan =0.1.21) | every crate's measuring service; the edges compose `service::off()`; each crate tests with a local mock | point (per call, request, file, job or step; never per cell, row, element or token) |
 
 ## 5. Contract
 
@@ -100,10 +100,7 @@ pub struct InstrumentsService;
 /// Product name for the zero-work service, also re-exported at the root.
 pub use InstrumentsService as InstrumentsOff;
 /// Constructs the default adapter for product compositions.
-impl InstrumentsService {
-    /// Builds the Off; `const`, so a static can hold it. Takes nothing, never fails.
-    pub const fn new() -> Self { Self }
-}
+pub const fn off() -> InstrumentsOff { InstrumentsService }
 /// Makes point calls compile away in product compositions.
 impl Instruments for InstrumentsService {
     /// Carries no runtime state across a span.
@@ -136,7 +133,7 @@ names its `OutcomeName` values as `pub(crate) const` items of the concept's `con
 The enum lives in types.rs. Each caller
 counts each with `outcome(point, OUTCOME)`; no call site writes the literal.
 
-Each opaque scalar lives in its own value directory. Both From conversions preserve the value.
+The instruments concept defines its four opaque scalars in `types.rs` and exercises their conversions in `types_test.rs`. Both From conversions preserve the value.
 Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
 Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
 Point and outcome names support constant construction. Row counts use their u64 conversions.
@@ -165,7 +162,7 @@ Feature: the Off costs nothing
     Then both are 0 bytes
 
   Scenario: the Off keeps the tool contract
-    Given InstrumentsOff::new()
+    Given service::off()
     When its own service test directly enters nested spans on two workers
     Then every enter is balanced by a leave, outcome is accepted anywhere, and nothing panics
 
@@ -211,7 +208,7 @@ Upgrades sections 1–7 assign their implementations to other crates. Measure su
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `InstrumentsOff::new` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, every crate's bench and tests |
+| `Instrumentsservice::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, every crate's bench and tests |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|

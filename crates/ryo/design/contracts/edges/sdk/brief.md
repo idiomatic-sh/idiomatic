@@ -186,7 +186,7 @@ in this build. The shipped checker keeps its release pin. I4 compares the produc
    `query/describe`, no `query/run/errors.rs` (`RunError` is lint's). `ryo::linter::cache::{off, memory, at, KeptRun}`
    and `ryo::linter::report::{off, check_session_line, node_counters_event, check_session_line_with,
    node_counters_event_with}`: `src/resources/linter/{cache,report}.rs`
-   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(InstrumentsOff::new())`; `cache::memory()`
+   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(ryo_measure::instruments::service::off())`; `cache::memory()`
    wraps `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(kit.clone()), kit)`;
    cache/composition.rs exposes its injected constructor to its parent with pub(super).
    Production supplies running_build as the lookup. Tests supply Unidentified.
@@ -270,7 +270,7 @@ Build ScopeConfiguration with From<String> from the provider identity and frame 
 
    1. `skips` from `metadata.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
       languages, kit.clone()))`.
-   2. `kit = ryo_measure::InstrumentsOff::new()` (in `instrumented`, the caller's `K`); a clone to every service's
+   2. `kit = ryo_measure::instruments::service::off()` (in `instrumented`, the caller's `K`); a clone to every service's
       `new`.
    3. The production wrapper supplies the disk factory and `stores =
    ryo_store::Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())` once (row 54); clones to the scan and
@@ -363,7 +363,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(ryo_measure::instruments::service::off()).word(name) in validate/composition.rs.
 
 5. WRITE THE TESTS (tests.tsv, 125 rows)
 
@@ -393,7 +393,7 @@ Exercise the SDK’s registration and scope mapping with local walks. Inject loc
 6. PROFILE
    MAY IMPORT: measure, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
       project, language, store, cache, corpus, scheduler; test instruments and the counting scheduler are local
-   TAKES INSTRUMENTS: supplies `InstrumentsOff::new()` in `Linter::new`, `query::run`,
+   TAKES INSTRUMENTS: supplies `ryo_measure::instruments::service::off()` in `Linter::new`, `query::run`,
       `query::validate` (plain calls), a clone to every service's `new`; `Linter::instrumented(.., K,
       R)` takes a caller's adapter (the `*_metered` images, the tools)
    POINTS: `SdkPoint::LinterNew` = `sdk.linter.new` (around `Linter::new`'s and `Linter::instrumented`'s composition);
