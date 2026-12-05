@@ -681,12 +681,10 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-measure"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-measure"]
 [specs.params]
-local-contracts = ["instruments"]
-contracts = ["instruments"]
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 

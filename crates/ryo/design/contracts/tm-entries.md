@@ -318,6 +318,7 @@ versioned rule with positive and negative scenarios. A design decision grants no
 
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
+| domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
 | domain/table | V10, V55, V60 | Corrected listing |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
