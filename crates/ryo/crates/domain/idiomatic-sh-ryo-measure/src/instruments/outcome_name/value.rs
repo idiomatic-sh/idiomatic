@@ -3,7 +3,7 @@
 use crate::instruments::constants::EMPTY_NAME;
 
 /// The static name a service assigns to an outcome.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OutcomeName(&'static str);
 
 impl From<&'static str> for OutcomeName {

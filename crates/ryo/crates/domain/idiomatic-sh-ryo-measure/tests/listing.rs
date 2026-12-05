@@ -115,7 +115,6 @@ fn listing_matches() {
     value(measure::RowsOut::from(2));
     value(types::Unmeasured);
     name(point);
-    name(outcome);
     let status = Command::new("python3")
         .arg("tests/listing/check_paths.py")
         .current_dir(env!("CARGO_MANIFEST_DIR"))

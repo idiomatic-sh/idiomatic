@@ -14,6 +14,9 @@ const BATCH: PointName = PointName::literal(b"measure.batch");
 /// The outcome reported by the fallible step.
 const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
 
+/// The outcome reported when the inner operation finishes.
+const COMPLETED: OutcomeName = OutcomeName::literal(b"completed");
+
 /// One call made to the adapter.
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
@@ -57,11 +60,13 @@ impl Instruments for Recorder {
 /// The inner operation can refuse early, after closing its own point.
 fn inner(instruments: &impl Instruments, refuse: bool) -> Result<(), OutcomeName> {
     let start = instruments.enter(INNER);
-    instruments.outcome(INNER, REFUSED);
-    instruments.leave(start, 5.into(), 3.into());
     if refuse {
+        instruments.outcome(INNER, REFUSED);
+        instruments.leave(start, 5.into(), 3.into());
         return Err(REFUSED);
     }
+    instruments.outcome(INNER, COMPLETED);
+    instruments.leave(start, 5.into(), 3.into());
     Ok(())
 }
 
@@ -99,9 +104,9 @@ fn off_nested_workers() {
 /// Verify the per-worker call order and exact batch counts independently.
 fn local_nested_batch() {
     let recorder = Recorder::default();
-    let ids = workers(&recorder);
+    let [refusing, succeeding] = workers(&recorder);
     let history = recorder.0.lock().expect("worker history");
-    for id in ids {
+    for (id, outcome) in [(refusing, REFUSED), (succeeding, COMPLETED)] {
         let observed: Vec<_> = history
             .iter()
             .filter(|(worker, _)| *worker == id)
@@ -112,7 +117,7 @@ fn local_nested_batch() {
             [
                 &Event::Enter(OUTER),
                 &Event::Enter(INNER),
-                &Event::Outcome(INNER, REFUSED),
+                &Event::Outcome(INNER, outcome),
                 &Event::Leave(INNER, 5.into(), 3.into()),
                 &Event::Leave(OUTER, 17.into(), 11.into()),
             ],

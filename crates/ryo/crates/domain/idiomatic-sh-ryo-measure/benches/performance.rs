@@ -1,5 +1,8 @@
 //! Benchmarks for a bare operation and the default adapter.
 
+#[path = "performance/report.rs"]
+mod report;
+
 use ryo_measure::{Instruments as _, InstrumentsOff, OutcomeName, PointName};
 use std::hint::black_box;
 use std::io::{self, Write as _};
@@ -65,64 +68,6 @@ fn off_outcome(count: u32) {
     batch(black_box(outcome_step), count);
 }
 
-/// Reads a duration as displayed by the pinned Divan runner.
-fn nanoseconds(cell: &str) -> io::Result<f64> {
-    let mut parts = cell.split_whitespace();
-    let value = parts.next().and_then(|number| number.parse::<f64>().ok());
-    let scale = match parts.next() {
-        Some("ps") => 0.001_f64,
-        Some("ns") => 1.0_f64,
-        Some("µs") => 1000.0_f64,
-        Some("ms") => 1_000_000.0_f64,
-        Some("s") => 1_000_000_000.0_f64,
-        _ => return Err(io::Error::other("unknown Divan time unit")),
-    };
-    value
-        .map(|number| number * scale)
-        .ok_or_else(|| io::Error::other("invalid Divan time"))
-}
-
-/// Reports the per-element cost at both sizes using the medians from the same Divan run.
-fn report(table: &str, output: &mut impl io::Write) -> io::Result<()> {
-    let mut operation = "";
-    let mut small_cost = None;
-    for line in table.lines() {
-        let row = line.trim_start_matches([' ', '│', '╰', '├', '─']);
-        let mut cells = row.split('│');
-        let entry = cells.next().unwrap_or_default().split_whitespace().next();
-        match entry {
-            Some(name @ ("bare_probe" | "off_probe" | "off_outcome")) => {
-                operation = name;
-                small_cost = None;
-            }
-            Some(size) if !operation.is_empty() => {
-                let Ok(count) = size.parse::<u32>() else {
-                    continue;
-                };
-                let Some(median) = cells.nth(1).filter(|value| !value.trim().is_empty()) else {
-                    continue;
-                };
-                let cost = nanoseconds(median)? / f64::from(count);
-                if count == SIZE {
-                    small_cost = Some(cost);
-                    continue;
-                }
-                if count == 4 * SIZE
-                    && let Some(small) = small_cost
-                {
-                    let growth = 100.0_f64 * (cost / small - 1.0_f64);
-                    writeln!(
-                        output,
-                        "{operation} ns-per-element={small:.6} ns-per-element-4n={cost:.6} growth-percent={growth:.6}"
-                    )?;
-                }
-            }
-            _ => {}
-        }
-    }
-    Ok(())
-}
-
 /// Captures the standard Divan report without putting a second clock around the measured work.
 fn measure(samples: u32) -> io::Result<()> {
     let child = Command::new(std::env::current_exe()?)
@@ -136,7 +81,7 @@ fn measure(samples: u32) -> io::Result<()> {
         return Err(io::Error::other(child.status.to_string()));
     }
     let table = str::from_utf8(&child.stdout).map_err(io::Error::other)?;
-    report(table, &mut output)
+    report::write(table, SIZE, &mut output)
 }
 
 /// Runs only the fixed-work entry for Callgrind, otherwise runs the timing suite.
