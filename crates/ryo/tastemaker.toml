@@ -1785,3 +1785,9 @@ include = ["crates/**/src/**/*.rs"]
 rule = "idiomatic.arch/no-fixtures-feature"
 include = ["Cargo.toml", "**/Cargo.toml"]
 exclude = ["**/tests/fixtures/**", "**/target/**"]
+
+[[templates]]
+template = "idiomatic.arch/doc-page"
+file = "crates/domain/AGENTS.md"
+params = { page = "AGENTS" }
+description = "Contributor instructions that route domain work to the shared ownership skill."

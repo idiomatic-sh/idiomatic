@@ -151,11 +151,11 @@ of 6.1.
 
 ### 6.1 The rule in four lines
 
-1. Logic is a **concept**: a directory holding one interface (`interface.rs`) and its implementation (`service.rs`).
-2. Domain source files use the **primitives** and companions of 6.2. Concepts, values and items are directories.
+1. Each domain directory under `src` names a concept. Give the concept only the roles it needs.
+2. New and migrated domains use the role files in 6.2. The legacy pin retains its original layout until migration.
    Only the module file `<dir>.rs` carries the concept's name. It holds only mod declarations.
-3. **Dependencies are injected at construction** (6.7). A service takes its long-lived collaborators in `new`;
-   per-worker state is made from an injected factory; a method takes only the entity it acts on plus what its caller
+3. **Dependencies are injected at construction** (6.7). A composed service receives its long-lived collaborators;
+   per-worker state is made from an injected factory; an operation takes the entity it acts on and what its caller
    lends it for one call. The composition root supplies concrete collaborators; tests inject the same interfaces.
 4. A domain crate is only concepts. Application, outbound and inbound crates are the same concepts plus use cases, ports
    and adapters (nu-hex), because they touch the outside.
@@ -164,9 +164,33 @@ of 6.1.
 |---|---|---|
 | REQ-PAT-1 | Domain source MUST use 6.2. Elsewhere use the namespace roles in 6.4. | D2 path check and source review |
 | REQ-PAT-2 | Libraries MUST inject concrete collaborators and hide the store (6.7). | C1 source review, C2 listing |
-| REQ-PAT-3 | Domain MUST contain only concepts (6.3). | Tastemaker idiomatic.arch/domain@0.1.1 |
+| REQ-PAT-3 | Domain MUST contain only concepts (6.3). | Tastemaker domain release selected for the package (6.4) |
 
-### 6.2 The primitives (files)
+### 6.2 Domain roles and operation ownership
+
+New and migrated domain crates use `idiomatic.arch/domain@0.2.0`. A concept
+has a module file and a directory. Put simple records and their standard
+conversion or comparison trait implementations in `types.rs`. Put a data
+contract and operations on its structure in `schema.rs`, domain failures
+in `errors.rs`, named constants in `constants.rs`, and consumer-facing traits
+in `interface.rs`. Implement each operation as a module function in the use
+case or domain responsibility that performs it. For example, row lookup
+builds its posting index and takes the caller's reusable buffers.
+
+Keep an operation private when its callers share a module. Give it the
+smallest visibility its callers require. Data shared by several use cases
+can remain one record while each use case owns the operations it performs.
+Trait methods implement the declared interface or Rust trait. Handwritten
+inherent methods and one service per data type are outside this layout.
+
+Tests sit beside the role whose behavior they prove. Only declared
+collections have nested entry directories. See the
+[Ryo domain ownership skill](../../../../.agents/skills/ryo-domain-ownership/SKILL.md).
+
+#### Legacy primitives for domain@0.1.4
+
+The following definitions and examples describe the prior domain release
+that still governs unmigrated packages.
 
 | File role | Domain example under the package's src/ |
 |---|---|
@@ -229,7 +253,7 @@ pub struct Dictionary { /* .. */ }   // with base, clear, freeze
 
 // constants.rs
 /// Bounds the number of tree kinds for indexed lookup.
-pub const KIND_LIMIT: Count = Count::from_le_bytes(1024usize.to_le_bytes());
+pub const KIND_LIMIT: Count = ryo_table::table::service::count_from_le_bytes(1024usize.to_le_bytes());
 
 // errors.rs
 /// Variant excerpt from domain/table/api.txt, which lists every table failure.
@@ -275,6 +299,9 @@ DDD's other two building blocks: a **factory** is a value's checked construction
 is an outbound port, so it never appears in a domain crate.
 
 ### 6.3 Directories
+
+The following table and symbols tree describe the legacy domain release. Current
+concept directories follow 6.2 and use role files directly.
 
 | Directory | Required files | Optional companions |
 |---|---|---|
@@ -330,7 +357,8 @@ migration retain `idiomatic.arch/domain@0.1.4` through the Ryo legacy-domain spe
 
 | Namespace | Crate spec | Inside |
 |---|---|---|
-| `crates/domain/*` | idiomatic.arch/domain@0.1.1 | Concepts only, domain imports only |
+| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.0 | Concepts and role files; domain imports only |
+| Unmigrated `crates/domain/*` | idiomatic.arch/domain@0.1.4 | Earlier concepts, values and collections |
 | application, outbound and inbound under crates/ | idiomatic.arch/nu-hex@0.4.1 | Concepts, use cases and ports |
 | `crates/languages/*` | `idiomatic.ryo/language@0.5.1` | Walk, project, collections and syntax adapter |
 | `crates/edges/idiomatic-sh-ryo-sdk` | `idiomatic.arch/sdk` | Resources re-exporting the inbound crates' surface |
