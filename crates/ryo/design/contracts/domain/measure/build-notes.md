@@ -55,10 +55,10 @@ symbols/intern and lookup produced no cases requirement. No downstream file chan
 The reviewed snapshot contained 1,496 files. This ledger brings the contract tree to
 1,497 and the existing exact-count archive placement checks that total.
 
-## Open I3 findings
+## I3 findings at the original measure review
 
 The crate path below is `crates/ryo/crates/domain/idiomatic-sh-ryo-measure`.
-The coordinator retained these findings for architecture review.
+The coordinator retained these findings at commit `00721d23d8`. The locations below describe that revision.
 
 | Location in the crate | Work order and caller | Finding |
 | --- | --- | --- |
@@ -74,7 +74,7 @@ lines with `unreachable pub item`. The compiler recommends `pub(crate)`.
 
 The focused command from `crates/ryo` is
 `tm check --format json crates/domain/idiomatic-sh-ryo-measure`.
-It reports the 13 findings above and no suppressions. The complete workspace check
+At that revision it reported the 13 findings above and no suppressions. The complete workspace check
 also reports one placement specific to the benchmark helper at `crates/ryo/tastemaker.toml`.
 The `manifest-placements` rule rejects the one-file placement for `benches/report.rs`.
 The approved reporting role has one consumer. Its declarations and regression test are
@@ -83,3 +83,7 @@ checked by the scoped template, while the manifest diagnostic remains open.
 The checklist evidence generator runs in a separate proof workspace. It supplies no
 reviewed contract rows to the actual product policy queries. Copying those data into
 manual parameters would leave edits to the checking inputs unchecked. I3 remains open.
+
+## Domain role layout
+
+The four measurement types and their conversions now live in `src/instruments/types.rs`. Their sibling `types_test.rs` checks both conversion directions for each type. The service role checks UTF-8 in the two const literal constructors. Public callers keep the crate-root and `instruments::types` spellings exercised by the listing and compile probes.

@@ -136,7 +136,7 @@ names its `OutcomeName` values as `pub(crate) const` items of the concept's `con
 The enum lives in types.rs. Each caller
 counts each with `outcome(point, OUTCOME)`; no call site writes the literal.
 
-Each opaque scalar lives in its own value directory. Both From conversions preserve the value.
+The instruments concept defines its four opaque scalars in `types.rs` and exercises their conversions in `types_test.rs`. Both From conversions preserve the value.
 Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
 Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
 Point and outcome names support constant construction. Row counts use their u64 conversions.
