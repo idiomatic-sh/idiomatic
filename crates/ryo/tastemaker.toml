@@ -13,7 +13,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-table"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
 [specs.params]
 local-contracts = []
@@ -37,7 +37,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-tree"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-tree"]
 [specs.params]
 local-contracts = []
@@ -58,7 +58,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-symbols"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-symbols"]
 [specs.params]
 local-contracts = []
@@ -79,7 +79,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-relations"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-relations"]
 [specs.params]
 local-contracts = []
@@ -102,7 +102,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-operators"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-operators"]
 [specs.params]
 local-contracts = []
@@ -123,7 +123,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-ryoql"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-ryoql"]
 [specs.params]
 local-contracts = []
@@ -144,7 +144,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-plan"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-plan"]
 [specs.params]
 local-contracts = []
@@ -166,7 +166,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-programs"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-programs"]
 [specs.params]
 local-contracts = []
@@ -681,7 +681,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-measure"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-measure"]
 [specs.params]
 local-contracts = ["instruments"]
@@ -1737,3 +1737,9 @@ include = ["crates/**/src/**/*.rs"]
 rule = "idiomatic.arch/no-fixtures-feature"
 include = ["Cargo.toml", "**/Cargo.toml"]
 exclude = ["**/tests/fixtures/**", "**/target/**"]
+
+[[templates]]
+template = "idiomatic.arch/doc-page"
+file = "crates/domain/AGENTS.md"
+params = { page = "AGENTS" }
+description = "Contributor instructions that route domain work to the shared ownership skill."
