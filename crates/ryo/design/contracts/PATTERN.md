@@ -172,10 +172,10 @@ of 6.1.
 |---|---|
 | interface.rs | symbols: intern/interface.rs |
 | service.rs | ryoql: syntax/service.rs |
-| types.rs | table: tables/types.rs |
+| types.rs | table: table/types.rs |
 | value.rs | symbols: intern/dictionary/value.rs |
 | constants.rs | tree: tree_read/constants.rs |
-| errors.rs | table: tables/errors.rs |
+| errors.rs | table: table/errors.rs |
 | item.rs | relations: catalog/collections/relations/syntax_child/item.rs |
 | `<dir>.rs` | symbols: intern.rs |
 
@@ -312,6 +312,19 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     ├── dictionary.rs  # module file: `mod` lines only
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
+
+#### Table and measure role files
+
+The table and measure packages use `idiomatic.arch/domain@0.2.0`. Each concept directory groups
+its related types, including scalar constructors and conversions, in role files.
+Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
+and worker-share data. Row lookup owns index construction and buffer retention.
+Row key owns inline storage, heap fallback, borrowing and hashing.
+Table groups the reader/writer interfaces, schemas, word mappings, logical types,
+error and constants in the corresponding files. This package declares no collections.
+The measure concept `instruments` groups its measurement interfaces, service,
+constants and scalar types in role files. The seven domain packages awaiting
+migration retain `idiomatic.arch/domain@0.1.4` through the Ryo legacy-domain spec.
 
 ### 6.4 Which namespace uses which crate spec
 

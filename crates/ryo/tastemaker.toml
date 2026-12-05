@@ -16,12 +16,7 @@ alias = "domain-table"
 spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
 [specs.params]
-local-contracts = []
-contracts = [
-  "tables",
-  "store_factory",
-]
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -37,7 +32,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-tree"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-tree"]
 [specs.params]
 local-contracts = []
@@ -58,7 +53,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-symbols"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-symbols"]
 [specs.params]
 local-contracts = []
@@ -79,7 +74,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-relations"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-relations"]
 [specs.params]
 local-contracts = []
@@ -102,7 +97,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-operators"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-operators"]
 [specs.params]
 local-contracts = []
@@ -123,7 +118,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-ryoql"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-ryoql"]
 [specs.params]
 local-contracts = []
@@ -144,7 +139,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-plan"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-plan"]
 [specs.params]
 local-contracts = []
@@ -166,7 +161,7 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-programs"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-programs"]
 [specs.params]
 local-contracts = []
@@ -684,9 +679,7 @@ alias = "domain-measure"
 spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-measure"]
 [specs.params]
-local-contracts = ["instruments"]
-contracts = ["instruments"]
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -1586,49 +1579,14 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
-template = "idiomatic.arch/value"
-file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/value.rs"
-description = "The table library owns this keyed value and its implementation."
-
-[[templates]]
-template = "idiomatic.arch/value"
-file = "crates/domain/idiomatic-sh-ryo-table/src/inline_key/value.rs"
-description = "The table library owns this keyed value and its implementation."
-
-[[templates]]
-template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/value_test.rs"
-description = "The adjacent unit test exercises the keyed value."
-
-[[templates]]
-template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-table/src/inline_key/value_test.rs"
-description = "The adjacent unit test exercises the keyed value."
-
-[[templates]]
-template = "idiomatic.arch/value"
-file = "crates/domain/idiomatic-sh-ryo-table/src/tables/word_map/reserved_words/value.rs"
-description = "Reserved translations are shared across snapshots."
-
-[[templates]]
-template = "idiomatic.arch/value-module"
-file = "crates/domain/idiomatic-sh-ryo-table/src/tables/word_map/reserved_words.rs"
-description = "The module of the reserved-word dictionary."
-
-[[templates]]
-template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-table/src/tables/errors_test.rs"
-description = "The table error display cases."
-
-[[templates]]
-template = "idiomatic.arch/value-test"
-file = "crates/domain/idiomatic-sh-ryo-table/src/column_index/index_spare/caps_test.rs"
-description = "Adjacent proof of the private capacity policy."
-
-[[templates]]
 template = "idiomatic.arch/local-test-support"
 file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs"
 description = "The allocation target measures the public table API."
+
+[[templates]]
+template = "idiomatic.arch/test-group-module"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures.rs"
+description = "The contract's unit tests share the integration target's private support modules."
 
 [[templates]]
 template = "idiomatic.arch/test-group-module"
