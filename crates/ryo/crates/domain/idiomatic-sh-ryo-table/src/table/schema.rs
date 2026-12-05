@@ -1,7 +1,7 @@
 //! The shared column declaration for a step.
 
-use crate::tables::errors::TableError;
-use crate::tables::types::{ColumnName, ColumnNumber, NameText, ShapeColumn};
+use super::errors::TableError;
+use super::types::{ColumnName, ColumnNumber, NameText, ShapeColumn};
 use std::sync::Arc;
 
 /// A shared, ordered list of a table's columns.

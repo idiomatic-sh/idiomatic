@@ -1,7 +1,7 @@
 //! Refusals from table operations.
 
 use super::constants;
-use super::shape::value::Shape;
+use super::schema::Shape;
 use super::types::{CellWord, ColumnName, Count};
 use core::fmt;
 

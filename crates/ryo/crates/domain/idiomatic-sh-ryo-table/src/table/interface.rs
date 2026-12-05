@@ -1,12 +1,12 @@
 //! Operations on logical tables and their handles.
 
 use super::errors::TableError;
-use super::shape::value::Shape;
+use super::schema::Shape;
+use super::service::WordMap;
 use super::types::{
     AnswerLocation, CellKind, CellWord, ColumnNumber, Count, FileRenumbering, KeyReach,
     MatchedRows, PopulationEquality, RowCount, RowHit, RowNumber, WordRenumbering,
 };
-use super::word_map::value::WordMap;
 
 /// The store's contract: what a table is to every caller. Implemented by outbound/store; callers are generic over
 /// `S: Tables`, never `dyn`, so the store is fixed at build time and per-cell reads cost no indirect call.

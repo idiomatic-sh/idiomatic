@@ -59,3 +59,19 @@ fn an_inline_key_compares_and_hashes_as_its_cells() {
     let emitted: &[CellWord] = groups.keys().next().expect("group").borrow();
     assert_eq!(emitted, group, "emit original order");
 }
+
+#[test]
+fn scalar_constants_preserve_their_words() {
+    use crate::{CellWord, Count, NO_SPAN, Position};
+    const WORD: CellWord = CellWord::from_le_bytes(0x1234_5678_9abc_def0_u64.to_le_bytes());
+    const COUNT: Count = Count::from_le_bytes(37_usize.to_le_bytes());
+    const POSITION: Position = Position::from_le_bytes(23_u32.to_le_bytes());
+    assert_eq!(u64::from(WORD), 0x1234_5678_9abc_def0, "cell encoding");
+    assert_eq!(usize::from(COUNT), 37, "count encoding");
+    assert_eq!(u32::from(POSITION), 23, "position encoding");
+    assert_eq!(
+        (u32::from(NO_SPAN.start), u32::from(NO_SPAN.end)),
+        (u32::MAX, 0),
+        "absent span"
+    );
+}

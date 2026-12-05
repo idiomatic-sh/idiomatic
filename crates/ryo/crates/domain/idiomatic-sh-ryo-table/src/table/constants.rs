@@ -47,3 +47,6 @@ pub(super) const NUMBER_KIND: &str = "Num";
 
 /// Empty text used exclusively on rejected UTF-8 input.
 pub(super) const EMPTY_NAME: &str = "";
+
+/// Four words cover the common grouping keys.
+pub(super) const INLINE: usize = 4;

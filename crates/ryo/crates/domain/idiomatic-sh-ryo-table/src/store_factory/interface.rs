@@ -1,7 +1,7 @@
 //! Worker-local store construction.
 
 use super::types::WorkerShare;
-use crate::tables::interface::Tables;
+use crate::table::interface::Tables;
 
 /// Opens one store per worker. A service is handed it at `new` and opens each worker's store in that worker's
 /// scratch; implemented by outbound/store (`Stores`), a test hands a fixture factory.

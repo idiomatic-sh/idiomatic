@@ -1,9 +1,8 @@
 //! Compressed, ordered postings for one or several indexed words.
 
 use super::constants::{DENSE_FACTOR, DENSE_MIN, KEY_MULTIPLIER};
-use super::index_spare::value::IndexSpare;
-use super::types::{IndexKey, KeyedRow, Posting};
-use crate::tables::types::{CellWord, MatchedRows, RowCount, RowNumber};
+use super::types::{IndexKey, IndexSpare, KeyedRow, Posting};
+use crate::table::types::{CellWord, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 
 /// The ordered rows for each key, in one array of row ordinals.
