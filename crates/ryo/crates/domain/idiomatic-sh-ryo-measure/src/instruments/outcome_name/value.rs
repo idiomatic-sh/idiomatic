@@ -1,0 +1,34 @@
+//! The static name a service assigns to an outcome.
+
+/// The static name a service assigns to an outcome.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct OutcomeName(&'static str);
+
+impl From<&'static str> for OutcomeName {
+    fn from(value: &'static str) -> Self {
+        Self(value)
+    }
+}
+
+impl From<OutcomeName> for &'static str {
+    fn from(value: OutcomeName) -> Self {
+        value.0
+    }
+}
+
+impl OutcomeName {
+    /// Constructs a name from a static UTF-8 byte literal.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the bytes are invalid UTF-8.
+    #[must_use]
+    pub const fn literal<const N: usize>(bytes: &'static [u8; N]) -> Self {
+        let (name, valid) = match str::from_utf8(bytes) {
+            Ok(name) => (name, true),
+            Err(_) => ("", false),
+        };
+        assert!(valid, "measurement names must be UTF-8");
+        Self(name)
+    }
+}
