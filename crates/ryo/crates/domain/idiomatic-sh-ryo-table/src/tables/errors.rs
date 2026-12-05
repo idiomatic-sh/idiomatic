@@ -55,33 +55,35 @@ pub enum TableError {
     },
 }
 
-/// Formats a shape's column names as the engine's ordered string list.
-fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    output
-        .debug_list()
-        .entries(shape.columns().iter().map(|column| column.name.as_ref()))
-        .finish()
-}
-
-/// Writes the spellings used by the provider schema diagnostic.
-fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-    use super::types::CellKind;
-    names(shape, output)?;
-    output.write_str(" [")?;
-    for (ordinal, column) in shape.columns().iter().enumerate() {
-        if ordinal != 0 {
-            output.write_str(", ")?;
-        }
-        output.write_str(match column.kind {
-            CellKind::Node => "Node",
-            CellKind::Symbol => "Sym",
-            CellKind::File => "File",
-            CellKind::Span => "Span",
-            CellKind::Number => "Num",
-            CellKind::Flag => "Flag",
-        })?;
+impl TableError {
+    /// Formats a shape's column names as the engine's ordered string list.
+    fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        output
+            .debug_list()
+            .entries(shape.columns().iter().map(|column| column.name.as_ref()))
+            .finish()
     }
-    output.write_str("]")
+
+    /// Writes the spellings used by the provider schema diagnostic.
+    fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use super::types::CellKind;
+        Self::names(shape, output)?;
+        output.write_str(" [")?;
+        for (ordinal, column) in shape.columns().iter().enumerate() {
+            if ordinal != 0 {
+                output.write_str(", ")?;
+            }
+            output.write_str(match column.kind {
+                CellKind::Node => "Node",
+                CellKind::Symbol => "Sym",
+                CellKind::File => "File",
+                CellKind::Span => "Span",
+                CellKind::Number => "Num",
+                CellKind::Flag => "Flag",
+            })?;
+        }
+        output.write_str("]")
+    }
 }
 
 impl fmt::Display for TableError {
@@ -89,16 +91,16 @@ impl fmt::Display for TableError {
         match self {
             Self::NoSuchColumn { name, shape } => {
                 write!(f, "no column {} in ", name.as_ref())?;
-                names(shape, f)
+                Self::names(shape, f)
             }
             Self::WrongColumnCount { .. } => f.write_str("invalid column count"),
             Self::UnequalColumnLengths => f.write_str("unequal column lengths"),
             Self::MissingPublicNull => f.write_str("missing public null symbol"),
             Self::ProviderShapesDiffer { existing, incoming } => {
                 f.write_str("file frontier schema differs between providers: existing ")?;
-                schema(existing, f)?;
+                Self::schema(existing, f)?;
                 f.write_str(", incoming ")?;
-                schema(incoming, f)
+                Self::schema(incoming, f)
             }
             Self::ShapesDiffer => f.write_str("frontier schema differs from its prepared step"),
             Self::TooManyRows => f.write_str("closed population exceeds address space"),
