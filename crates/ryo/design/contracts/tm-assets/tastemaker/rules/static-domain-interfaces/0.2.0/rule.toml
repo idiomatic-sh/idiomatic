@@ -1,0 +1,298 @@
+description = "Use static domain interfaces except for a borrowed sink at its declared language crossing."
+why = "The language borrows TableFill for a relation and RowWriter for a project read. Cell reads remain static."
+params = { domain-packages = { type = "set<string>", description = "The package names of the product's domain crates (Ryo: the `domain-packages` variable): the packages whose interfaces are never `dyn`." } }
+
+query = '''
+param domain-packages: set<string>;
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file" from "syntax-tree" as l where l."text" = "";
+let file-packages = select l."path" as "path", l."package" as "package" from "file-package" as l;
+let manifest-names = select l."file" as "package", l."decoded" as "name" from "entry" as l where l."key" = "name" and glob_any(l."file", "**/Cargo.toml");
+let domain-manifests-rows = select l."package" as "package" from manifest-names as l where l."name" in $domain-packages;
+let domain-manifests = project(from=domain-manifests-rows, columns=["package"]);
+let domain-name-rows = select l."package" as "package", snake(l."name") as "lib" from manifest-names as l join domain-manifests as r on l."package" = r."package";
+let domain-names = project(from=domain-name-rows, columns=["package", "lib"]);
+let domain-files = select l."path" as "path", l."package" as "package" from file-packages as l join domain-manifests as r on l."package" = r."package";
+let interface-traits = select l."name" as "tname", l."file" as "file" from "defines" as l where l."kind" = "trait" and glob_any(l."file", "**/interface.rs");
+let domain-trait-rows = select l."tname" as "tname", r."package" as "package" from interface-traits as l join domain-files as r on l."file" = r."path";
+let domain-traits-libs = select l."tname" as "tname", l."package" as "package", r."lib" as "lib" from domain-trait-rows as l join domain-names as r on l."package" = r."package";
+let domain-traits-named = select l."tname" as "tname", l."package" as "package", l."lib" as "lib", concat(l."lib", "::", l."tname") as "canonical" from domain-traits-libs as l;
+let domain-traits-checked = select * from domain-traits-named;
+let domain-traits = extend(from=domain-traits-checked, values={"k": 1});
+let dyn-types = select * from tree-nodes where kind = "dyn-trait-type";
+let bound-lists = select * from tree-nodes where kind = "type-bound-list";
+let bounds = select * from tree-nodes where kind = "type-bound";
+let path-types = select * from tree-nodes where kind = "path-type";
+let paths = select * from tree-nodes where kind = "path";
+let dyn-list-edges = select r."child" as "child" from dyn-types as l join "syntax-child" as r on l."id" = r."parent";
+let dyn-lists = select r."id" as "id" from dyn-list-edges as l join bound-lists as r on l."child" = r."id";
+let dyn-bound-edges = select r."child" as "child" from dyn-lists as l join "syntax-child" as r on l."id" = r."parent";
+let dyn-bounds = select r."id" as "id" from dyn-bound-edges as l join bounds as r on l."child" = r."id";
+let dyn-type-edges = select r."child" as "child" from dyn-bounds as l join "syntax-child" as r on l."id" = r."parent";
+let dyn-path-types = select r."id" as "id" from dyn-type-edges as l join path-types as r on l."child" = r."id";
+let dyn-path-edges = select r."child" as "child" from dyn-path-types as l join "syntax-child" as r on l."id" = r."parent";
+let dyn-paths = select r."id" as "id" from dyn-path-edges as l join paths as r on l."child" = r."id";
+let dyn-refs = select r."file" as "file", r."span" as "span", r."target" as "target" from dyn-paths as l join "reference" as r on l."id" = r."occurrence";
+let dyn-rust = select * from dyn-refs where glob_any(file, "**/*.rs");
+let imports = select l."file" as "file", l."binding" as "binding", l."target" as "resolved" from "static-import" as l;
+let dyn-imported = select l."file" as "file", l."span" as "span", r."resolved" as "target" from dyn-rust as l join imports as r on l."file" = r."file" and l."target" = r."binding";
+let dyn-written = project(from=dyn-rust, columns=["file", "span", "target"]);
+let dyn-all = union(left=dyn-written, right=dyn-imported);
+let dyn-keyed = extend(from=dyn-all, values={"k": 1});
+let pairs = select l."file" as "file", l."span" as "span", l."target" as "target", r."tname" as "tname", r."lib" as "lib", r."canonical" as "canonical", r."package" as "package" from dyn-keyed as l join domain-traits as r on l."k" = r."k";
+let qualified = select * from pairs where starts_with(target, concat(lib, "::")) and (target = canonical or ends_with(target, concat("::interface::", tname)));
+let local-candidates = select * from pairs where target = tname or target = concat("crate::", tname) or target = concat("self::", tname) or target = concat("super::", tname) or ends_with(target, concat("::interface::", tname)) and (starts_with(target, "crate::") or starts_with(target, "super::") or starts_with(target, "self::"));
+let local-rows = select l."file" as "file", l."span" as "span", l."target" as "name" from local-candidates as l join file-packages as r on l."file" = r."path" and l."package" = r."package";
+let local = project(from=local-rows, columns=["file", "span", "name"]);
+let qualified-rows = select l."file" as "file", l."span" as "span", l."canonical" as "name" from qualified as l;
+let qualified-named = project(from=qualified-rows, columns=["file", "span", "name"]);
+let findings = union(left=qualified-named, right=local);
+let functions = select * from tree-nodes where kind = "fn" and glob_any(file, "{**/idiomatic-sh-ryo-language/src/**,**/languages/idiomatic-sh-ryo-*/src/**}");
+let members = select l.id as fn, r.child as child from functions as l join "syntax-child" as r on l.id = r.parent;
+let fn-names = select l.fn as fn, r.id as name from members as l join tree-nodes as r on l.child = r.id where r.kind = "name";
+let name-tokens = select l.fn as fn, r.child as token from fn-names as l join "syntax-child" as r on l.name = r.parent;
+let methods = select l.fn as fn, r.text as method from name-tokens as l join "syntax-tree" as r on l.token = r.id;
+let lists = select l.fn as fn, r.id as list from members as l join tree-nodes as r on l.child = r.id where r.kind = "param-list";
+let params = select l.fn as fn, r.child as id from lists as l join "syntax-child" as r on l.list = r.parent;
+let raw = select l.id as id, r.method as method from params as l join methods as r on l.fn = r.fn;
+let param-children = select l.id as owner, r.child as type from raw as l join "syntax-child" as r on l.id = r.parent;
+let ref-types = select id from tree-nodes where kind = "ref-type";
+let ref-children = select l.id as type, r.child as child from ref-types as l join "syntax-child" as r on l.id = r.parent;
+let mut-tokens = select id from "syntax-tree" where text = "mut";
+let mutable = select l.type as type from ref-children as l join mut-tokens as r on l.child = r.id;
+let trait-refs = select l.type as type from ref-children as l join dyn-types as r on l.child = r.id;
+let sinks = select l.type as type from mutable as l join trait-refs as r on l.type = r.type;
+let borrowed = select l.owner as owner from param-children as l join sinks as r on l.type = r.type;
+let parameters = select l.id as id, l.method as method from raw as l join borrowed as r on l.id = r.owner;
+let descendants = axis(from=parameters, relation="syntax-child", direction=descendant, domain=tree-nodes);
+let in-param = select l.related as id, r.method as method from descendants as l join parameters as r on l.id = r.id;
+let places = select r.file as file, r.span as span, l.method as method from in-param as l join "reference" as r on l.id = r.occurrence;
+let seams = select l.file as file, l.span as span from findings as l join places as r on l.file = r.file and l.span = r.span where (r.method = "project" and ends_with(l.name, "::RowWriter")) or (glob_any(r.method, "{fill,named}") and ends_with(l.name, "::TableFill"));
+let refused = antijoin(left=findings, right=seams, left-on=["file","span"], right-on=["file","span"]);
+emit refused subject "file" key("span");
+'''
+
+[diagnostic]
+primary = "span"
+message = "`{name}` is a domain interface named as `dyn`"
+help = "Use a generic parameter or an environment associated type outside the borrowed language sinks."
+
+[given]
+include = ['**/*.rs', '**/Cargo.toml']
+params = { domain-packages = ['demo-table'] }
+files.'Cargo.toml' = '''
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+'''
+files.'crates/table/Cargo.toml' = '''
+[package]
+name = "demo-table"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "demo_table"
+'''
+files.'crates/table/src/lib.rs' = '''
+mod tables;
+pub use tables::interface::{ColumnRead, TableFill, TableRead, Tables};
+'''
+files.'crates/table/src/tables.rs' = '''
+pub mod interface;
+'''
+files.'crates/table/src/tables/interface.rs' = '''
+pub trait Tables {
+    type Reader<'t>: TableRead + Copy
+    where
+        Self: 't;
+    fn read(&self) -> Self::Reader<'_>;
+}
+pub trait TableRead {
+    fn column(&self, at: usize) -> impl ColumnRead;
+}
+pub trait ColumnRead {
+    fn at(&self, row: usize) -> u64;
+}
+pub trait RowWriter {}
+pub trait TableFill {
+    fn column(&mut self, cells: Vec<u64>);
+}
+'''
+files.'crates/language/Cargo.toml' = '''
+[package]
+name = "demo-language"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+name = "demo_language"
+
+[dependencies]
+demo-table = { path = "../table" }
+'''
+files.'crates/language/src/lib.rs' = '''
+pub trait LanguagePort {
+    fn name(&self) -> &str;
+}
+'''
+
+[[scenarios]]
+id = 'generic-parameter'
+scenario = 'A caller takes the interface as a generic parameter.'
+given.files.'crates/language/src/run.rs' = '''
+pub fn rows<S: demo_table::Tables>(store: &S) -> usize {
+    let _reader = store.read();
+    0
+}
+'''
+
+[[scenarios]]
+id = 'allowed-sink'
+scenario = 'The one listed sink crosses as `&mut dyn`.'
+given.files.'crates/idiomatic-sh-ryo-language/src/fill.rs' = '''
+pub fn fill(sink: &mut dyn demo_table::TableFill) {
+    sink.column(Vec::new());
+}
+'''
+
+[[scenarios]]
+id = 'allowed-sink-imported'
+scenario = 'The listed sink through an import.'
+given.files.'crates/idiomatic-sh-ryo-language/src/fill.rs' = '''
+use demo_table::TableFill;
+
+pub fn fill(sink: &mut dyn TableFill) {
+    sink.column(Vec::new());
+}
+'''
+
+[[scenarios]]
+id = 'other-traits-as-dyn'
+scenario = "A `dyn` of a trait no domain package declares: a closure, a port, a std trait."
+given.files.'crates/language/src/hooks.rs' = '''
+use std::sync::Arc;
+
+pub struct Hooks {
+    pub each: Box<dyn Fn(u64) -> u64 + Send>,
+    pub port: Arc<dyn crate::LanguagePort>,
+    pub debug: &'static dyn std::fmt::Debug,
+}
+'''
+
+[[scenarios]]
+id = 'same-name-in-another-package'
+scenario = 'A trait of the same name declared outside the domain package, named as dyn there.'
+given.files.'crates/language/src/local.rs' = '''
+pub mod interface {
+    pub trait Tables {
+        fn count(&self) -> usize;
+    }
+}
+
+pub fn count(tables: &dyn interface::Tables) -> usize {
+    tables.count()
+}
+'''
+
+[[scenarios]]
+id = 'arc-dyn-qualified'
+scenario = 'A field holds the store as `Arc<dyn demo_table::Tables>`.'
+given.files.'crates/language/src/hold.rs' = '''
+use std::sync::Arc;
+
+pub struct Holder {
+    pub store: Arc<dyn demo_table::Tables<Reader<'static> = ()>>,
+}
+'''
+then.findings = [
+  { path = 'crates/language/src/hold.rs', line = 4 },
+]
+
+[[scenarios]]
+id = 'box-dyn-imported'
+scenario = 'A return boxes a reader through an imported name.'
+given.files.'crates/language/src/read.rs' = '''
+use demo_table::TableRead;
+
+pub fn reader() -> Box<dyn TableRead> {
+    todo!()
+}
+'''
+then.findings = [
+  { path = 'crates/language/src/read.rs', line = 3 },
+]
+
+[[scenarios]]
+id = 'ref-dyn-renamed-import'
+scenario = 'A parameter borrows a column as `&dyn` through a renamed import, and a full module path.'
+given.files.'crates/language/src/col.rs' = '''
+use demo_table::ColumnRead as Column;
+
+pub fn first(column: &dyn Column) -> u64 {
+    column.at(0)
+}
+
+pub fn second(column: &dyn demo_table::tables::interface::ColumnRead) -> u64 {
+    column.at(1)
+}
+'''
+then.findings = [
+  { path = 'crates/language/src/col.rs', line = 3 },
+  { path = 'crates/language/src/col.rs', line = 7 },
+]
+
+[[scenarios]]
+id = 'dyn-among-bounds'
+scenario = 'A domain interface among the bounds of one `dyn` with an auto trait.'
+given.files.'crates/language/src/send.rs' = '''
+pub fn send(column: &(dyn demo_table::ColumnRead + Send)) -> u64 {
+    column.at(0)
+}
+'''
+then.findings = [
+  { path = 'crates/language/src/send.rs', line = 1 },
+]
+
+[[scenarios]]
+id = 'inside-the-domain-package'
+scenario = 'The domain package names its own interface as `dyn` through `crate::` and a bare name.'
+given.files.'crates/table/src/tables/service.rs' = '''
+use super::interface::TableRead;
+
+pub fn reader(tables: &dyn crate::Tables) -> Box<dyn TableRead> {
+    todo!()
+}
+'''
+then.findings = [
+  { path = 'crates/table/src/tables/service.rs', line = 3 },
+  { path = 'crates/table/src/tables/service.rs', line = 3 },
+]
+
+[[scenarios]]
+id = "project-write"
+scenario = "project write."
+given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: &mut dyn demo_table::RowWriter) {}"
+
+[[scenarios]]
+id = "per-file-write"
+scenario = "per file write."
+given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn file_rows(sink: &mut dyn demo_table::RowWriter) {}"
+then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+
+[[scenarios]]
+id = "owned-writer"
+scenario = "owned writer."
+given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: Box<dyn demo_table::RowWriter>) {}"
+then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+
+[[scenarios]]
+id = "owned-fill"
+scenario = "owned fill."
+given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn fill(sink: Box<dyn demo_table::TableFill>) {}"
+then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]
+
+[[scenarios]]
+id = "wrapped-writer"
+scenario = "A mutable reference to a boxed writer adds a separate dynamic crossing."
+given.files."crates/idiomatic-sh-ryo-language/src/project.rs" = "fn project(sink: &mut Box<dyn demo_table::RowWriter>) {}"
+then.findings = [{ path = "crates/idiomatic-sh-ryo-language/src/project.rs", line = 1 }]

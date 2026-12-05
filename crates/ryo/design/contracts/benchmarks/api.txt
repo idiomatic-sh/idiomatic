@@ -1,0 +1,409 @@
+# Benchmark process and tool contracts
+# Consumers of the SDK and language crates. No product library imports this folder.
+# USE CASES
+# tools/profile_tools
+/// Records load on either side of the observed process so a missing reading survives serialization.
+pub struct LoadReadings {
+    /// Records load before launch for comparison with the final sample.
+    pub before: LoadReading,
+    /// Records load after completion for the same run.
+    pub after: LoadReading,
+}
+/// Distinguishes a failed read from a measured zero.
+pub enum LoadReading {
+    /// Marks an unavailable kernel sample.
+    Unavailable,
+    /// Preserves a supported load average.
+    Measured(LoadAverage),
+}
+/// Wraps the platform reading for lossless conversion at the observer boundary.
+pub struct LoadAverage
+/// Preserves the native reading when constructing a named sample.
+impl From<f64> for LoadAverage
+/// Restores the measured number when serializing observer evidence.
+impl From<LoadAverage> for f64
+/// Identifies where the launched workload publishes comparable output.
+pub enum AnswerCapture {
+    /// Compares command stdout when there is no separate answer file.
+    Stdout,
+    /// Reads the workload's independently written answer file.
+    File(std::path::PathBuf),
+}
+/// Retains whether the tool can trim a workspace prefix from attributed source paths.
+pub enum WorkspacePrefix {
+    /// Leaves paths in their recorded representation.
+    Absent,
+    /// Supplies the workspace prefix used by the existing path normalization.
+    Path(std::path::PathBuf),
+}
+/// Captures exact equality after the observer's existing stdout normalization.
+pub enum OutputAgreement {
+    /// Both captured outputs match.
+    Equal,
+    /// At least one output byte differs.
+    Different,
+}
+/// Reads a load average without conflating unavailable evidence and zero.
+pub fn load() -> LoadReading
+# lint_images
+/// Supplies the provider with the request's target spelling.
+pub enum ProviderTarget<'a> {
+    /// Selects the language's default settings.
+    Default,
+    /// Supplies the configured language version.
+    Explicit(ryo::query::QueryView<'a>),
+}
+/// Owns a rejected spelling so command-line diagnostics survive the borrow.
+#[derive(Debug)]
+pub struct ProviderSetting
+/// Takes ownership of the spelling without exposing storage to the caller.
+impl From<String> for ProviderSetting
+/// Returns the original text for an owning consumer.
+impl From<ProviderSetting> for String
+/// Lends the exact text for formatting during the current call.
+impl AsRef<str> for ProviderSetting
+/// Distinguishes invalid user settings from a provider link refusal before opening output.
+#[derive(Debug)]
+pub enum ProviderError {
+    /// Retains the exact rejected setting for the command-line message.
+    Unsupported(ProviderSetting),
+    /// Forwards the provider's linked-name diagnostic.
+    Link(ryo::linter::FixedNamesError),
+}
+/// Displays unsupported provider settings {value} or delegates to the link error.
+impl std::fmt::Display for ProviderError
+/// Allows image mains to propagate the refusal to the process boundary.
+impl std::error::Error for ProviderError {}
+/// Propagates the original link error without replacing its text.
+impl From<ryo::linter::FixedNamesError> for ProviderError
+/// Holds the serialized lines in location order until the language finalizer returns.
+pub struct SortedFindings
+impl SortedFindings {
+    /// Removes adjacent duplicate locations in the Python output.
+    pub fn dedup(&mut self);
+}
+/// Links before opening output, runs one batch, flushes sorted findings and completes the kit after join.
+/// Registers the typed worker in the image's bundle and returns the language name used by its lint request.
+pub fn run<K: ryo_measure::Instruments>(
+    _: impl for<'a> FnOnce(ProviderTarget<'a>, K, &mut ryo::linter::LanguageRegistrations<K>)
+        -> Result<ryo::linter::LanguageName, ProviderError>,
+    _: impl FnOnce(&mut SortedFindings), _: K, _: impl FnOnce(&K),
+) -> Result<(), Box<dyn std::error::Error>>;
+# tools/profile_tools
+/// Holds the prepared command and its output locations across external observer adapters.
+pub struct CommandLine {
+    /// Identifies the actual measured executable.
+    pub executable: std::path::PathBuf,
+    /// Preserves argument boundaries when launching the child.
+    pub arguments: Vec<std::ffi::OsString>,
+    /// Supplies this command's explicit environment to the launcher.
+    pub environment: std::collections::BTreeMap<std::ffi::OsString, std::ffi::OsString>,
+    /// Selects the working directory of the measurement.
+    pub directory: std::path::PathBuf,
+    /// Identifies the comparable workload payload.
+    pub answer: AnswerCapture,
+    /// Determines which recorded paths belong to this workspace.
+    pub workspace_prefix: WorkspacePrefix,
+    /// Carries the resource scheduler's executable and arguments.
+    pub launcher: Vec<std::ffi::OsString>,
+}
+/// Identifies the external collection being run on the command.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Observer {
+    /// Collects native time and process evidence.
+    Native,
+    /// Samples CPU execution on the ordinary image.
+    Samples,
+    /// Collects allocation sites from the heap worker.
+    Heap,
+    /// Counts ordinary-image instructions.
+    Instructions,
+    /// Simulates cache and branch misses.
+    CacheSim,
+    /// Collects supported performance counters.
+    Counters,
+    /// Attributes intercepted I/O calls and bytes.
+    Io,
+    /// Records off-CPU evidence when supported.
+    OffCpu,
+}
+/// Captures time, process status and evidence paths so an observation can be attributed to its command.
+pub struct Observation {
+    /// Records process completion for exit propagation.
+    pub status: std::process::ExitStatus,
+    /// Measures the observer and measured child inside the lease.
+    pub elapsed: std::time::Duration,
+    /// Records load before and after observation for window comparison.
+    pub load: LoadReadings,
+    /// Retains captured stdout for answer verification.
+    pub stdout: std::path::PathBuf,
+    /// Retains captured stderr for the diagnostic reader.
+    pub stderr: std::path::PathBuf,
+    /// Identifies the GNU time resource record for this invocation.
+    pub resources: std::path::PathBuf,
+}
+/// Preserves the process exit status at the observer boundary.
+pub struct ExitCode
+/// Accepts a measured process exit status.
+impl From<i32> for ExitCode
+/// Recovers the process exit status for serialization.
+impl From<ExitCode> for i32
+/// Preserves the allocator call count at the observer boundary.
+pub struct AllocationCount
+/// Accepts a measured allocator call count.
+impl From<u64> for AllocationCount
+/// Recovers the allocator call count for serialization.
+impl From<AllocationCount> for u64
+/// Reads the AllocationCount from the borrowed heap row while formatting both columns.
+impl From<&AllocationCount> for u64
+/// Preserves the allocated byte total at the observer boundary.
+pub struct RequestedBytes
+/// Accepts a measured allocated byte total.
+impl From<u128> for RequestedBytes
+/// Recovers the allocated byte total for serialization.
+impl From<RequestedBytes> for u128
+/// Reads the RequestedBytes from the borrowed heap row while formatting both columns.
+impl From<&RequestedBytes> for u128
+/// Preserves the completed instruction count at the observer boundary.
+pub struct Instructions
+/// Accepts a measured completed instruction count.
+impl From<u64> for Instructions
+/// Recovers the completed instruction count for serialization.
+impl From<Instructions> for u64
+/// Preserves the peak resident byte count at the observer boundary.
+pub struct ResidentBytes
+/// Accepts a measured peak resident byte count.
+impl From<u64> for ResidentBytes
+/// Recovers the peak resident byte count for serialization.
+impl From<ResidentBytes> for u64
+/// Enumerates accepted statuses for a registered workload.
+pub struct ExpectedExits
+impl ExpectedExits {
+    /// Retains every status that the workload treats as success.
+    pub fn new(_: Vec<ExitCode>) -> Self;
+}
+/// Pairs measured observations with the caller's companion result.
+pub struct Collected<T> {
+    /// Supplies the four comparable observations.
+    pub profile: Profile,
+    /// Returns the companion observer's evidence.
+    pub value: T,
+}
+/// Groups the ordinary workload's independent observer runs.
+pub struct Profile {
+    /// Holds the ordinary answer and process readings.
+    pub native: Observation,
+    /// Records attributable CPU samples.
+    pub samples: Observation,
+    /// Records allocator-compatible worker observations.
+    pub heap: Observation,
+    /// Preserves the bounded instruction run's status.
+    pub instructions: Observation,
+}
+/// Runs each observer in the workload lease and returns its companion evidence.
+pub fn collect<T>(_: &Path, _: &ExpectedExits, _: Duration, _: impl FnMut(Observer, &Path) -> io::Result<CommandLine>,
+    _: impl FnOnce(&[OsString]) -> io::Result<T>) -> io::Result<Collected<T>>;
+/// Runs an observer to completion inside the existing lease.
+pub fn observe(_: &CommandLine, _: Observer, _: &Path) -> io::Result<Observation>;
+/// Bounds the internal observer run for collect and shares the child lifecycle with observe.
+fn observe_before(_: &CommandLine, _: Observer, _: &Path, _: Deadline) -> io::Result<Observation>;
+/// Compares normalized payloads from independent observations.
+pub fn same_stdout(_: &Observation, _: &Observation, _: Observer) -> io::Result<OutputAgreement>;
+/// Keeps an arm's profile paired with its raw evidence directory.
+pub struct ProfileRun<'a> {
+    /// Selects the measured arm.
+    pub profile: &'a Profile,
+    /// Locates its source artifacts.
+    pub directory: &'a Path,
+}
+/// Names the observation in a human-readable report.
+pub struct ReportTitle
+/// Takes ownership of the spelling without exposing storage to the caller.
+impl From<String> for ReportTitle
+/// Returns the original text for an owning consumer.
+impl From<ReportTitle> for String
+/// Lends the exact text for formatting during the current call.
+impl AsRef<str> for ReportTitle
+/// Couples a table label to its actual process measurement.
+pub struct ObservationRow<'a> {
+    /// Labels the observation for the report.
+    pub title: ReportTitle,
+    /// Borrows the captured result during formatting.
+    pub observation: &'a Observation,
+}
+/// Writes the observations in the supplied display order.
+pub fn run_table(_: &mut impl io::Write, _: &[ObservationRow<'_>]) -> io::Result<()>;
+/// Compares two measured arms using their own raw evidence.
+pub fn compare(_: &mut impl io::Write, _: ProfileRun<'_>, _: ProfileRun<'_>) -> io::Result<()>;
+/// Uses the caller's heap row formatter for the selected allocator-compatible image.
+pub fn report(_: &mut impl io::Write, _: &Profile, _: &Path,
+    _: impl FnMut(&mut dyn io::Write, &HeapTotals) -> io::Result<()>) -> io::Result<()>;
+/// Retains exact totals for the workload's BMF metrics.
+pub struct HeapTotals {
+    /// Counts allocation calls.
+    pub allocations: AllocationCount,
+    /// Accumulates requested bytes without truncation.
+    pub bytes: RequestedBytes,
+}
+/// Distinguishes a bounded run that timed out from a completed count.
+pub enum InstructionReading {
+    /// Omits the incomplete instruction total.
+    TimedOut,
+    /// Publishes a completed count.
+    Measured(Instructions),
+}
+/// Reads heap totals from the completed observer.
+pub fn heap_totals(_: &Path) -> io::Result<HeapTotals>;
+/// Reads instructions for this arm while preserving timeout.
+pub fn instruction_total(_: &Profile, _: &Path) -> io::Result<InstructionReading>;
+/// Extracts the native observation's peak resident size.
+pub fn peak_rss(_: &Profile) -> io::Result<ResidentBytes>;
+# tools/benchmark_contracts domain::measurements::types
+/// Preserves the worker phase availability on the wire.
+#[derive(Clone, Debug)]
+pub enum PhaseObservation {
+    /// The worker supplied no phase readings.
+    Unavailable,
+    /// Holds all four recorded worker intervals.
+    Measured(WorkerPhases),
+}
+/// An individual process observation. No CPU or RSS estimate is fabricated.
+#[derive(Clone, Debug)]
+pub struct Measurement {
+    /// Child startup-to-exit elapsed wall time, excluding output normalization.
+    pub wall: Duration,
+    /// Child CPU and resident memory, when collected by the execution boundary.
+    pub resources: ResourceObservation,
+    /// CPU clocks reported by the native worker at the shared request boundaries.
+    pub phases: PhaseObservation,
+    /// Decoded findings and the exact submitted file list.
+    pub report: RunReport,
+}
+
+/// CPU charged between the native worker's existing request boundaries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorkerPhases {
+    /// Prepare the decoded request and load the engine's rules.
+    pub preparation: Duration,
+    /// Configure the loaded request.
+    pub admission: Duration,
+    /// Execute the SDK request, including provider and cross-file work.
+    pub execution: Duration,
+    /// Collect the context receipt and write the answer.
+    pub delivery: Duration,
+}
+
+# tools/benchmark application::check_profile::service
+/// Distinguishes registered profiles when main dispatches the command.
+pub enum Registration {
+    /// The workload has a profiling registration.
+    Registered,
+    /// The workload does not have a registration.
+    Unregistered,
+}
+/// Resolves the registration before starting a worker.
+pub fn registered(_: &Path) -> Registration;
+# tools/benchmark domain::command_line::types::worker_command::value
+/// Borrows the first argument until dispatch.
+pub struct WorkerCommand<'a>
+/// Preserves the borrowed spelling for protocol matching.
+impl<'a> From<&'a str> for WorkerCommand<'a>
+/// Returns the borrowed spelling with the original argument lifetime.
+impl<'a> From<WorkerCommand<'a>> for &'a str
+impl WorkerCommand<'_> {
+    /// Selects the worker protocol while preserving ordinary commands.
+    pub fn tracing(self) -> WorkerProtocol;
+}
+/// Separates ordinary commands from workers with tracing disabled.
+pub enum WorkerProtocol {
+    /// Leaves non-worker commands to main.
+    Other,
+    /// Carries the worker's Disabled, Chrome or JsonLines protocol.
+    Worker(WorkerTracing),
+}
+# PORTS
+# tools/benchmark retains EnginePort and its LoadedEngineSession, ProfileUseCase::profile and ProfileToolsPort.
+# inbound::use_cases::account_defaults::interface::AccountDefaultsUseCase
+#   account_defaults
+# inbound::use_cases::admit_measurement::interface::AdmitMeasurementUseCase
+#   admit_measurement
+# inbound::use_cases::audit::interface::AuditUseCase
+#   audit
+# inbound::use_cases::certify::interface::CertifyUseCase
+#   certify
+# inbound::use_cases::check_worker_request::interface::CheckWorkerRequestUseCase
+#   check_worker_request
+# inbound::use_cases::collect::interface::CollectUseCase
+#   collect
+# inbound::use_cases::compare::interface::CompareUseCase
+#   compare
+# inbound::use_cases::measure::interface::MeasureUseCase
+#   measure
+# inbound::use_cases::measure_corpus::interface::MeasureCorpusUseCase
+#   measure_corpus
+# inbound::use_cases::operate::interface::OperateUseCase
+#   operate
+# inbound::use_cases::prepare_cases::interface::PrepareCasesUseCase
+#   prepare_cases
+# inbound::use_cases::run_ryo::interface::RunRyoUseCase
+#   run_ryo
+# inbound::use_cases::select_cases::interface::SelectCasesUseCase
+#   select_cases
+# inbound::use_cases::stage_suite::interface::StageSuiteUseCase
+#   stage_suite
+# inbound::use_cases::validate_case_receipts::interface::ValidateCaseReceiptsUseCase
+#   validate_case_receipts
+# inbound::use_cases::verify_cases::interface::VerifyCasesUseCase
+#   verify_cases
+# inbound::use_cases::verify_inventory::interface::VerifyInventoryUseCase
+#   verify_inventory
+# inbound::use_cases::verify_reference_cases::interface::VerifyReferenceCasesUseCase
+#   verify_reference_cases
+# inbound::use_cases::verify_rule_profiles::interface::VerifyRuleProfilesUseCase
+#   verify_rule_profiles
+# outbound::collection::interface::CollectionPort
+#   request, invocation, response, observation
+# outbound::context::interface::ContextPort
+#   fingerprint, validate, seal_existing, materialize, receipt, verify_receipt, receipt_text
+# outbound::discovery::interface::DiscoveryPort
+#   files
+# outbound::engine::interface::EnginePort
+#   load
+# outbound::evidence::interface::EvidencePort
+#   comparison, costs, verification, growth, read_verification, select, finish
+# outbound::executables::interface::ExecutablesPort
+#   target, target_for, reference, seal_worker, seal_heap_worker, seal_current, check_sealed, run_sealed
+# outbound::execution::interface::ExecutionPort
+#   exit_observation, profile, compile, run
+# outbound::host::interface::HostPort
+#   facts, processors
+# outbound::inventory::interface::InventoryPort
+#   load, begin, publish, prepare, capture, result, decode_invocation, raw_artifacts, context_files, audit_report, store, stage_profile, case_inventory, instance
+# outbound::linter::interface::LinterPort
+#   rule_configuration, prepare, decode, settings_text, rule_context_text, version_line
+# outbound::process_meter::interface::ProcessMeterPort
+#   cpu, reset_peak, peak
+# outbound::receipts::interface::ReceiptsPort
+#   case_receipts, record_case, case_observations
+# outbound::scheduler::interface::SchedulerPort
+#   run_all
+# outbound::suite::interface::ScopedDirectory
+#   path
+# outbound::suite::interface::SuitePort
+#   validate_file_metadata, case_source_digest, read_discrepancy_artifacts, profile, settings_directory, projects, verify_tool, fingerprint, case_claims, verify_discrepancy_artifacts, digest, stage_projects, scoped_directory, retained_directory, copy_file, ensure_directory, write_text, accepted_differences, growth_table, source_text, create_text, total_size, directory_size, stage, rule_ids, rule_query, rule_cases, verify_query_modules, materialize_case, materialize_inventory
+# outbound::worker::interface::WorkerPort
+#   receive, respond, read, encoded
+# outbound::workspace::interface::WorkspacePort
+#   prepare, tracked_files, apply_patch, reset
+# inbound::use_cases::profile::interface::ProfileUseCase
+#   profile
+# outbound::profile_tools::interface::ProfileToolsPort
+#   threads, prepare, dumps, write, heap_total, heap_report, cpu_invocation, cpu_report, receipt
+# FACTORIES (not a contract)
+# Harness composition supplies the ports. Each image main supplies the language, finalizer, kit and completion callback.
+# NO LONGER PUBLIC
+# summarize is private to collect (profile_tools/src/lib.rs:424).
+# Collector writer modules are binary-local. WorkerCommand's field and profile_tools implementation modules are private.
+# profile_tools::observe_before and Deadline are private: only observe and collect call the bounded observer.
+# Harness fixtures::fake, test builders, counting helpers, data factories and the cases runner are target-local.
+# All test code belongs to its own test target. The benchmark packages declare no Cargo features.

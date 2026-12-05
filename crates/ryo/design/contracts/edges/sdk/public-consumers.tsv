@@ -1,0 +1,151 @@
+public_path	basis	consumer
+ryo::linter::report::RoundTally	contract or probe	benchmarks/fit.rs:233
+ryo::linter::report::SessionReportPort	signature or contract	Linter::instrumented report bound
+ryo::linter::GivenProjectInventory	signature or contract	LintRequest.given_project_inventory
+ryo::linter::EntryObservation	signature or contract	GivenProjectInventory.entries and completeness
+ryo::linter::ObservedEntryState	signature or contract	EntryObservation.state
+ryo::linter::ProjectInventoryCompleteness	signature or contract	GivenProjectInventory.entries and completeness
+ryo::linter::ProjectAuthorityInputs	contract or probe	benchmarks/fit.rs:44
+ryo::linter::RepositorySource	contract or probe	benchmarks/fit.rs:45
+ryo::linter::ClosedInventory	contract or probe	benchmarks/fit.rs:46
+ryo::linter::CaseSource	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:9
+ryo::linter::Cell	contract or probe	benchmarks/fit.rs:88
+ryo::linter::Corpus	contract or probe	benchmarks/fit.rs:43
+ryo::linter::CorpusListing	contract or probe	benchmarks/fit.rs:43
+ryo::linter::Finding	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:282
+ryo::linter::FindingColumn	signature or contract	Finding.columns and key
+ryo::linter::FindingKey	signature or contract	Finding.columns and key
+ryo::linter::FlagState	signature or contract	ParameterValue variants
+ryo::linter::HostNumber	contract or probe	benchmarks/fit.rs:90
+ryo::linter::HostRelation	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/types.rs:7
+ryo::linter::HostRow	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:14
+ryo::linter::HostRowNumber	signature or contract	LintError::HostRowWidth fields
+ryo::linter::HostText	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:14
+ryo::linter::Line	signature or contract	Place::At fields
+ryo::linter::LineColumn	signature or contract	Place::At fields
+ryo::linter::LintError	contract or probe	benchmarks/fit.rs:237
+ryo::linter::LintReport	contract or probe	benchmarks/fit.rs:237
+ryo::linter::LintRequest	contract or probe	benchmarks/fit.rs:18
+ryo::linter::MemoryBudget	signature or contract	query::run inputs and result
+ryo::linter::Message	signature or contract	LintError::Execution reason
+ryo::linter::ObservationBinding	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:56
+ryo::linter::ObservationBindingName	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:58
+ryo::linter::ObservationColumn	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:59
+ryo::linter::ParameterCell	signature or contract	ParameterTable rows
+ryo::linter::ParameterNumber	signature or contract	ParameterValue variants
+ryo::linter::ParameterNumbers	signature or contract	ParameterValue variants
+ryo::linter::ParameterTable	signature or contract	ParameterValue variants
+ryo::linter::ParameterText	signature or contract	ParameterValue variants
+ryo::linter::ParameterValue	signature or contract	Rule.parameters
+ryo::linter::Place	contract or probe	checks/dataflow_paths.py:1292
+ryo::linter::ProducerSelection	signature or contract	ObservationBinding.producers
+ryo::linter::Port	signature or contract	RunError::Io fields
+ryo::linter::ReadFailure	signature or contract	RunError::Io fields
+ryo::linter::Rule	contract or probe	checks/dataflow_paths.py:1271
+ryo::linter::RuleApplicability	contract or probe	checks/dataflow_paths.py:1271
+ryo::linter::SkipReason	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/corpus_discrepancy/service.rs:283
+ryo::linter::Skipped	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/corpus_discrepancy/service_test.rs:305
+ryo::linter::Slot	contract or probe	checks/dataflow_paths.py:1288
+ryo::linter::SourceLanguage	contract or probe	checks/dataflow_paths.py:1276
+ryo::linter::SourceText	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/application/case_execution/service_test.rs:257
+ryo::linter::Unknown	signature or contract	LintReport.unknowns
+ryo::linter::Unread	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:235
+ryo::linter::Unreadable	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:240
+ryo::linter::ByteSpan	contract or probe	benchmarks/fit.rs:89
+ryo::linter::Offset	signature or contract	ByteSpan endpoints
+ryo::linter::CellKind	signature or contract	ObservationColumn.kind
+ryo::linter::ColumnName	contract or probe	benchmarks/fit.rs:99
+ryo::linter::Count	signature or contract	LintError::HostRowWidth fields
+ryo::linter::ExecutablePermission	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:16
+ryo::linter::FilePath	contract or probe	benchmarks/fit.rs:41
+ryo::linter::Glob	contract or probe	checks/dataflow_paths.py:1269
+ryo::linter::GlobRefusal	signature or contract	PathGlobsError::Refused reason
+ryo::linter::GlobSchema	contract or probe	checks/dataflow_paths.py:304
+ryo::linter::PathGlobsError	signature or contract	Glob::try_from error
+ryo::linter::MemoryBytes	signature or contract	RunError::MemoryBudgetExceeded and TooLarge
+ryo::linter::FileSize	signature or contract	RunError::MemoryBudgetExceeded and TooLarge
+ryo::linter::CacheError	signature or contract	KeptRun supertrait lookup error
+ryo::linter::FixedNamesError	contract or probe	benchmarks/api.txt:71
+ryo::linter::InstrumentsOff	contract or probe	benchmarks/fit.rs:8
+ryo::linter::HostColumnName	moved consumer	2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test/authored_queries_test.rs:43
+ryo::linter::HostKind	moved consumer	2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test/authored_queries_test.rs:44
+ryo::linter::HostRelationName	moved consumer	2a207464c:crates/ryo/languages/python/benchmarks/linters/ruff/engine_test/authored_queries_test.rs:41
+ryo::linter::HostedColumn	signature or contract	HostedRelation.columns
+ryo::linter::HostedRelation	signature or contract	HostRelation.declaration
+ryo::linter::ObservationName	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/domain/candidate_rules/service_test.rs:65
+ryo::linter::ParameterName	signature or contract	Rule.parameters
+ryo::linter::ProjectSearchScope	contract or probe	checks/dataflow_paths.py:1278
+ryo::linter::ProviderFault	signature or contract	LintError::Provider code
+ryo::linter::RuleId	contract or probe	checks/dataflow_paths.py:1267
+ryo::linter::RuleIdSchemaError	signature or contract	RuleId::try_from error
+ryo::linter::WrittenText	contract or probe	checks/dataflow_paths.py:304
+ryo::linter::LanguageConnection	contract or probe	benchmarks/fit.rs:148
+ryo::linter::LanguageName	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:210
+ryo::linter::Recognition	signature or contract	LanguageConnection.walk().recognizes result
+ryo::linter::PrimaryFileRole	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:349
+ryo::linter::SourcePath	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:348
+ryo::query::Heading	signature or contract	RunReport columns, rows and total
+ryo::query::Row	signature or contract	RunReport columns, rows and total
+ryo::query::RunError	signature or contract	query::run inputs and result
+ryo::query::RunReport	signature or contract	query::run inputs and result
+ryo::query::RunRequest	signature or contract	query::run inputs and result
+ryo::query::BoundObservationInput	contract or probe	benchmarks/fit.rs:123
+ryo::query::ObservationBindingName	contract or probe	benchmarks/fit.rs:122
+ryo::query::ObservationColumn	contract or probe	benchmarks/fit.rs:122
+ryo::query::Attribution	contract or probe	benchmarks/fit.rs:114
+ryo::query::CatalogContent	contract or probe	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:71
+ryo::query::OperatorName	signature or contract	query::operator_word input and result
+ryo::query::OperatorWord	signature or contract	query::operator_word input and result
+ryo::query::ShapeColumn	contract or probe	benchmarks/fit.rs:98
+ryo::query::NamedRelationSchema	contract or probe	benchmarks/fit.rs:96
+ryo::query::ByteOffset	signature or contract	QuerySpan endpoints
+ryo::query::QueryBundleError	contract or probe	benchmarks/fit.rs:52
+ryo::query::QueryModuleCatalog	contract or probe	benchmarks/fit.rs:54
+ryo::query::QueryModuleSource	contract or probe	benchmarks/fit.rs:53
+ryo::query::QueryOrigin	signature or contract	Attribution::Located
+ryo::query::QuerySpan	contract or probe	benchmarks/fit.rs:245
+ryo::query::QueryView	contract or probe	benchmarks/fit.rs:55
+ryo::query::RefusalMessage	signature or contract	RefusedQuery fields
+ryo::query::RefusedKind	signature or contract	RefusedQuery fields
+ryo::query::RefusedQuery	signature or contract	ValidateError::Refused payload
+ryo::query::RelationName	contract or probe	benchmarks/fit.rs:97
+ryo::query::RowCount	signature or contract	RunReport columns, rows and total
+ryo::query::RowLimit	contract or probe	benchmarks/fit.rs:90
+ryo::query::RyoQlQuery	contract or probe	benchmarks/fit.rs:52
+ryo::query::QueryText	contract or probe	benchmarks/fit.rs:107
+ryo::query::StepCount	signature or contract	ValidateReport.steps
+ryo::query::StepScope	contract or probe	benchmarks/fit.rs:124
+ryo::query::ValidateError	contract or probe	benchmarks/fit.rs:82
+ryo::query::ValidateReport	contract or probe	benchmarks/fit.rs:82
+ryo::query::ValidateRequest	contract or probe	benchmarks/fit.rs:94
+ryo::linter::Linter	contract or probe	benchmarks/fit.rs:7
+ryo::linter::Linter::lint	contract or probe	checks/dataflow_paths.py:98
+ryo::linter::Linter::new	contract or probe	benchmarks/fit.rs:257
+ryo::linter::Linter::instrumented	contract or probe	benchmarks/fit.rs:12
+ryo::linter::WorkerPool	contract or probe	benchmarks/fit.rs:9
+ryo::linter::WorkerPool::over	contract or probe	checks/dataflow_paths.py:94
+ryo::linter::WorkerPool::try_default	contract or probe	benchmarks/fit.rs:9
+ryo::linter::WorkerPool::current_thread	contract or probe	benchmarks/fit.rs:31
+ryo::linter::cache::off	contract or probe	benchmarks/fit.rs:68
+ryo::linter::cache::memory	contract or probe	checks/dataflow_paths.py:88
+ryo::linter::cache::at	contract or probe	benchmarks/fit.rs:255
+ryo::linter::cache::memory_with	contract or probe	benchmarks/fit.rs:13
+ryo::linter::cache::at_with	contract or probe	benchmarks/fit.rs:12
+ryo::linter::report::off	contract or probe	checks/dataflow_paths.py:78
+ryo::linter::report::check_session_line	contract or probe	benchmarks/fit.rs:30
+ryo::linter::report::node_counters_event	contract or probe	benchmarks/fit.rs:10
+ryo::linter::report::check_session_line_with	contract or probe	benchmarks/fit.rs:67
+ryo::linter::report::node_counters_event_with	contract or probe	checks/dataflow_paths.py:85
+ryo::linter::Workers	contract or probe	benchmarks/fit.rs:129
+ryo::linter::LanguageRegistrations	contract or probe	checks/dataflow_paths.py:371
+ryo::linter::LanguageRegistrations::Registered	signature or contract	LanguageRegistration associated result
+ryo::query::run	contract or probe	checks/dataflow_paths.py:99
+ryo::query::validate	contract or probe	benchmarks/fit.rs:102
+ryo::query::operator_word	contract or probe	benchmarks/fit.rs:83
+ryo::linter::cache::KeptRun	contract or probe	checks/dataflow_paths.py:513
+ryo::linter::cache::KeptRun::closed_workers	signature or contract	checks/dataflow_paths.py:516
+ryo::linter::cache::KeptRun::skipped	signature or contract	checks/dataflow_paths.py:558
+impl Debug for Linter	moved consumer	2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/adapter.rs:18,34
+impl From<Workers> for WorkerPool	trait implementation	benchmarks/fit.rs:129
+impl Default for LanguageRegistrations	trait implementation	checks/dataflow_paths.py:1265
+impl LanguageRegistration for LanguageRegistrations	trait implementation	checks/dataflow_paths.py:1085

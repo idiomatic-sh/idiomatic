@@ -1,0 +1,538 @@
+# idiomatic-sh-ryo-ryoql  library ryo_ryoql
+#
+# The public interface of domain/ryoql, one public item per line. The evidence behind each line is in sheet.md (section 5,
+# each quote with @<rev>:<path>:<line>); spec.md states the contract.
+# Three concepts, each an interface and its service: `syntax/` (Syntax, SyntaxService), `parse/` (Parse, ParseService<S, I>),
+# `check/` (Check, CheckService<E>). Each line's path shows its concept directory and primitive file
+# (`ryo_ryoql::check::interface::Check`, `ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery`).
+# src/lib.rs re-exports every listed item flat, so signatures name them `ryo_ryoql::Name`. There is no describe concept and no grammar description;
+# GrammarLine and GRAMMAR are cfg(test) for the grammar coverage test. Lexical constants compile in production.
+# Owns: RyoQL text in, checked query out: the syntax, the parse and the front checks. It does NOT lower to the plan, run
+# the typed checks that need an input's columns, judge the plan, or check kinds against languages: those are domain/plan's.
+# No layout word appears in any signature. No line here names a table type the table spike gates.
+# Every enum lists its variants as the code at 2a207464c has them; payloads are named (no bare primitive, no `Option`).
+# The written program is listed with its fields and every type reachable from them, because plan's lowering and typing
+# read it field by field.
+# COUNT: 269 listing lines (248 USE CASES, 5 PORTS, 16 FACTORIES).
+#
+# Sections: USE CASES is the contract the crate offers (its interface traits and the request, answer, error and value types
+# they reach); PORTS is the contract it needs, declared here because this crate uses it; FACTORIES is the wiring an edge
+# calls, not a contract. Items that are no longer public are listed last under NO LONGER PUBLIC, each with `  -- ` and its
+# reason (`  -- SURFACE private:` for an item kept in the crate as `pub(crate)`).
+
+# USE CASES
+pub struct ryo_ryoql::syntax::types::ParsedQueryBundle { pub root: ryo_ryoql::WrittenProgram, pub fragments: std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram> }  [derives: Clone, Debug, PartialEq]
+#   - moved from values::program
+pub struct ryo_ryoql::syntax::types::QueryOrigin { pub source_id: ryo_ryoql::QuerySourceId, pub span: ryo_ryoql::QuerySpan, pub trace: ryo_ryoql::QueryTrace }  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - fields listed (plan's expansion builds an origin as ryoql's linker does, domain/plan/spec.md item 4, `CheckError::Located { origin: QueryOrigin { source_id, span, trace }, .. }`); moved from values::query_tokens
+pub struct ryo_ryoql::syntax::types::QueryTraceSite { pub source_id: ryo_ryoql::QuerySourceId, pub target_id: ryo_ryoql::QuerySourceId, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - listed (reachable from `QueryOrigin.trace`; plan's `SourceFrame` holds them); moved verbatim from values::query_tokens (types.rs:234)
+pub struct ryo_ryoql::syntax::query_trace::value::QueryTrace  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - , no-sync-in-public-api: the tip's `Arc<[QueryTraceSite]>` behind a private field, as `QuerySourceId` and `ParsedModules` keep theirs; one trace shared by every origin cloned from it
+impl core::convert::From<Vec<ryo_ryoql::QueryTraceSite>> for ryo_ryoql::syntax::query_trace::value::QueryTrace
+#   - how plan's expansion and ryoql's linker make a trace (the tip's `trace.into()`, expanding/service.rs:111-116)
+pub fn ryo_ryoql::syntax::query_trace::value::QueryTrace::sites(&self) -> &[ryo_ryoql::QueryTraceSite]
+#   - the trace, lent (the tip read `origin.trace.iter()`)
+pub struct ryo_ryoql::syntax::types::QuerySpan { pub start: ryo_ryoql::ByteOffset, pub end: ryo_ryoql::ByteOffset }  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - moved from values::query_tokens; fields listed, validate builds `RefusedQuery` from them (validate B2)
+pub struct ryo_ryoql::syntax::types::ByteOffset  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<usize> for ryo_ryoql::syntax::types::ByteOffset
+impl core::convert::From<ryo_ryoql::syntax::types::ByteOffset> for usize
+#   - moved from values::query_tokens with `QuerySpan` (validate B2)
+pub struct ryo_ryoql::syntax::types::QueryText  [derives: Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::QueryText
+impl core::convert::From<ryo_ryoql::syntax::types::QueryText> for String
+pub fn ryo_ryoql::syntax::types::QueryText::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - moved from values::plan_parts; query_tokens is its one reader in this crate's vocabulary
+pub struct ryo_ryoql::syntax::types::QueryView<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
+impl<'a> core::convert::From<&'a str> for ryo_ryoql::syntax::types::QueryView<'a>
+impl<'a> core::convert::From<ryo_ryoql::syntax::types::QueryView<'a>> for &'a str
+#   - moved from values::query_tokens
+# -- the written program: the vocabulary moved from values (program, query_syntax, query_tokens), every type with its fields
+#    or variants, because plan's lowering and typing read it field by field (2a207464c values
+#    program/types.rs, query_syntax/types.rs, query_tokens/types.rs; plan_lowering imports 30 of these names) --
+pub struct ryo_ryoql::syntax::types::WrittenProgram { pub linked: ryo_ryoql::Linking, pub imports: Vec<ryo_ryoql::ImportDeclaration>, pub origins: Vec<ryo_ryoql::QueryOrigin>, pub fragment_contracts: Vec<ryo_ryoql::FragmentContract>, pub step_origins: std::collections::BTreeMap<ryo_ryoql::StepIdentity, ryo_ryoql::QueryOrigin>, pub emit_origin: ryo_ryoql::Attribution, pub parameters: Vec<ryo_ryoql::ParameterDeclaration>, pub steps: Vec<ryo_ryoql::LetStep>, pub observations: Vec<ryo_ryoql::WrittenObservation>, pub emit: ryo_ryoql::WrittenEmit }  [derives: Clone, Debug, PartialEq]
+#   - fields listed verbatim (program/types.rs:15-36); moved from values::program
+pub struct ryo_ryoql::syntax::types::FragmentProgram { pub imports: Vec<ryo_ryoql::ImportDeclaration>, pub inputs: Vec<ryo_ryoql::FragmentInput>, pub parameters: Vec<ryo_ryoql::ParameterDeclaration>, pub output: ryo_ryoql::RelationSignature, pub output_span: ryo_ryoql::QuerySpan, pub steps: Vec<ryo_ryoql::LetStep>, pub result: ryo_ryoql::FragmentReturn }  [derives: Clone, Debug, PartialEq]
+#   - fields listed verbatim (program/types.rs:112-127); moved from values::program
+pub struct ryo_ryoql::syntax::types::FragmentContract { pub first: ryo_ryoql::StepIdentity, pub result: ryo_ryoql::StepIdentity, pub inputs: Vec<ryo_ryoql::FragmentContractInput>, pub output: ryo_ryoql::RelationSignature, pub output_span: ryo_ryoql::QuerySpan, pub origin: ryo_ryoql::QueryOrigin }  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (program/types.rs:40)
+pub struct ryo_ryoql::syntax::types::FragmentContractInput { pub name: ryo_ryoql::WrittenName, pub value: ryo_ryoql::ArgumentValue, pub relation: ryo_ryoql::RelationSignature, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (program/types.rs:57)
+pub struct ryo_ryoql::syntax::types::ImportDeclaration { pub alias: ryo_ryoql::WrittenName, pub module: ryo_ryoql::WrittenLiteral, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed verbatim (program/types.rs:70); plan's expansion reads `alias` and `module` (expansion/service.rs:137-145)
+pub struct ryo_ryoql::syntax::types::RelationSignature { pub columns: Vec<ryo_ryoql::SignatureColumn>, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed verbatim (program/types.rs:81)
+pub struct ryo_ryoql::syntax::types::SignatureColumn { pub name: ryo_table::ColumnName, pub kind: ryo_ryoql::TypeName, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed (program/types.rs:90)
+pub struct ryo_ryoql::syntax::types::FragmentInput { pub name: ryo_ryoql::WrittenName, pub relation: ryo_ryoql::RelationSignature, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed verbatim (program/types.rs:101)
+pub struct ryo_ryoql::syntax::types::FragmentReturn { pub step: ryo_ryoql::StepName, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed verbatim (program/types.rs:144)
+pub struct ryo_ryoql::syntax::types::LetStep { pub name: ryo_ryoql::StepName, pub expression: ryo_ryoql::Expression, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (program/types.rs:164)
+pub struct ryo_ryoql::syntax::types::WrittenEmit { pub step: ryo_ryoql::StepName, pub subject: ryo_table::ColumnName, pub key: Vec<ryo_table::ColumnName>, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+#   - listed (program/types.rs:175); `ColumnName` the table's
+pub struct ryo_ryoql::syntax::types::WrittenObservation { pub step: ryo_ryoql::StepName, pub name: ryo_ryoql::ObservationName, pub span: ryo_ryoql::QuerySpan, pub origin: ryo_ryoql::Attribution }  [derives: Clone, Debug, PartialEq, Eq]
+#   - listed verbatim (program/types.rs:188); plan's expansion reads it (expansion/service.rs:124)
+pub struct ryo_ryoql::syntax::types::ParameterDeclaration { pub parameter: ryo_ryoql::WrittenParameter, pub kind: ryo_ryoql::TypeName, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+#   - public again: reachable from `WrittenProgram.parameters` and `FragmentProgram.parameters`; fields verbatim (program/types.rs:153-160): `kind` is the type as written, because a root and a fragment declaration read it against different vocabularies (syntax/constants.rs:221-265; checking/service.rs:73-78, binding/service.rs:154, :166)
+#   - `check` resolves each declaration of the linked program after validation, as the tip's assembling/service.rs:44-52 did, refusing the first unknown type as `CheckError::Invalid` at the declaration's span, "no parameter type `{name}`" (the tip's `UnknownParameterType` text, lowering/errors.rs:159), and fills `CheckedQuery.parameters` from the same pass
+pub enum ryo_ryoql::syntax::types::ParameterType  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+#   - public again: `PlanParameter.kind`, which plan's `judge` reads to make each placeholder (plan sheet)
+pub enum ryo_ryoql::syntax::types::ParameterType::Flag
+#   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/query_bindings/types.rs:59
+pub enum ryo_ryoql::syntax::types::ParameterType::Number
+pub enum ryo_ryoql::syntax::types::ParameterType::Text
+pub enum ryo_ryoql::syntax::types::ParameterType::Numbers
+pub enum ryo_ryoql::syntax::types::ParameterType::Texts
+pub enum ryo_ryoql::syntax::types::ParameterType::TextSets
+pub enum ryo_ryoql::syntax::types::ParameterType::Tables
+pub enum ryo_ryoql::syntax::types::Expression  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (query_syntax/types.rs); plan's expansion matches it
+pub enum ryo_ryoql::syntax::types::Expression::Select(ryo_ryoql::Select)
+pub enum ryo_ryoql::syntax::types::Expression::Call(ryo_ryoql::Call)
+pub struct ryo_ryoql::syntax::types::Select { pub columns: ryo_ryoql::Columns, pub from: ryo_ryoql::QuerySource, pub join: ryo_ryoql::Joining, pub filters: Vec<ryo_ryoql::Condition> }  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (query_syntax/types.rs)
+pub enum ryo_ryoql::syntax::types::Condition  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (query_syntax/types.rs)
+pub enum ryo_ryoql::syntax::types::Condition::Test(ryo_ryoql::Filter)
+pub enum ryo_ryoql::syntax::types::Condition::Any(Vec<Vec<ryo_ryoql::Condition>>)
+#   - same: the alternatives of a written `or`, each a conjunction (a syntax tree, not a storage layout)
+pub enum ryo_ryoql::syntax::types::Condition::Not(Vec<ryo_ryoql::Condition>)
+pub enum ryo_ryoql::syntax::types::Columns  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim: the written select list (`select *` or named columns), RyoQL's own word, not a storage layout
+pub enum ryo_ryoql::syntax::types::Columns::Every
+pub enum ryo_ryoql::syntax::types::Columns::Listed(Vec<ryo_ryoql::SelectColumn>)
+pub struct ryo_ryoql::syntax::types::SelectColumn { pub column: ryo_ryoql::SelectedValue, pub rename: ryo_ryoql::Renaming }  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::SelectedValue  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::SelectedValue::Column(ryo_ryoql::ColumnReference)
+pub enum ryo_ryoql::syntax::types::SelectedValue::Applied(ryo_ryoql::WrittenApplied)
+pub enum ryo_ryoql::syntax::types::SelectedValue::Constant(ryo_ryoql::WrittenOperand)
+pub enum ryo_ryoql::syntax::types::Renaming  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::Renaming::Unchanged
+pub enum ryo_ryoql::syntax::types::Renaming::Renamed(ryo_table::ColumnName)
+#   - same; `ColumnName` the table's
+pub struct ryo_ryoql::syntax::types::ColumnReference { pub alias: ryo_operators::SourceAlias, pub column: ryo_table::ColumnName }  [derives: Clone, Debug, PartialEq]
+#   - listed; `ColumnName` the table's
+pub struct ryo_ryoql::syntax::types::QuerySource { pub reference: ryo_ryoql::SourceReference, pub alias: ryo_operators::SourceAlias, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+#   - listed verbatim (query_syntax/types.rs); CatalogSource lends the module catalog entry; QuerySource describes a written select source
+pub enum ryo_ryoql::syntax::types::SourceReference  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::SourceReference::Relation(ryo_ryoql::WrittenRelation)
+pub enum ryo_ryoql::syntax::types::SourceReference::Step(ryo_ryoql::StepName)
+pub enum ryo_ryoql::syntax::types::Joining  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::Joining::Alone
+pub enum ryo_ryoql::syntax::types::Joining::Joined(ryo_ryoql::Join)
+pub struct ryo_ryoql::syntax::types::Join { pub source: ryo_ryoql::QuerySource, pub on: Vec<ryo_ryoql::JoinKey> }  [derives: Clone, Debug, PartialEq]
+pub struct ryo_ryoql::syntax::types::JoinKey { pub left: ryo_ryoql::ColumnReference, pub right: ryo_ryoql::ColumnReference }  [derives: Clone, Debug, PartialEq]
+pub struct ryo_ryoql::syntax::types::Filter { pub left: ryo_ryoql::WrittenOperand, pub test: ryo_ryoql::WrittenTest, pub right: ryo_ryoql::WrittenOperand, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::WrittenTest  [derives: Clone, Copy, Debug, PartialEq, Eq]
+#   - listed verbatim, the grammar's comparison words (query_syntax/types.rs)
+pub enum ryo_ryoql::syntax::types::WrittenTest::{Equal, NotEqual, LessThan, LessThanOrEqual, GreaterThan, GreaterThanOrEqual, In, NotIn, GlobAny, NotGlobAny, FloatTextGreaterThanOrEqual, StartsWith, EndsWith, Matches, NumericGreaterThanOrEqual, IntegerSuccessor, NaturalLessThan}
+#   - same, 17 unit variants in the tip's order
+pub enum ryo_ryoql::syntax::types::WrittenOperand  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::WrittenOperand::Column(ryo_ryoql::ColumnReference)
+pub enum ryo_ryoql::syntax::types::WrittenOperand::Parameter(ryo_ryoql::WrittenParameter)
+pub enum ryo_ryoql::syntax::types::WrittenOperand::Text(ryo_ryoql::WrittenLiteral)
+pub enum ryo_ryoql::syntax::types::WrittenOperand::Number(ryo_relations::Integer)
+#   - same; `Integer` the relations' (query_syntax/types.rs:8)
+pub enum ryo_ryoql::syntax::types::WrittenOperand::Function(ryo_ryoql::WrittenApplied)
+pub enum ryo_ryoql::syntax::types::WrittenFunction  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub enum ryo_ryoql::syntax::types::WrittenFunction::{Concat, Pascal, Camel, Snake, Kebab, Lower}
+pub struct ryo_ryoql::syntax::types::WrittenApplied { pub function: ryo_ryoql::WrittenFunction, pub arguments: Vec<ryo_ryoql::WrittenOperand>, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+pub struct ryo_ryoql::syntax::types::Call { pub name: ryo_ryoql::OperationName, pub arguments: Vec<ryo_ryoql::Argument>, pub span: ryo_ryoql::QuerySpan }  [derives: Clone, Debug, PartialEq]
+pub struct ryo_ryoql::syntax::types::Argument { pub name: ryo_ryoql::ArgumentName, pub value: ryo_ryoql::ArgumentValue }  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::ArgumentValue  [derives: Clone, Debug, PartialEq]
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Text(ryo_ryoql::WrittenLiteral)
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Number(ryo_relations::Integer)
+#   - same; `Integer` the relations'
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Word(ryo_ryoql::WordText)
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Step(ryo_ryoql::StepName)
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Parameter(ryo_ryoql::WrittenParameter)
+pub enum ryo_ryoql::syntax::types::ArgumentValue::List(Vec<ryo_ryoql::ArgumentValue>)
+pub enum ryo_ryoql::syntax::types::ArgumentValue::Map(Vec<ryo_ryoql::Argument>)
+pub struct ryo_ryoql::syntax::types::StepIdentity  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u64> for ryo_ryoql::syntax::types::StepIdentity
+impl core::convert::From<ryo_ryoql::syntax::types::StepIdentity> for u64
+#   - listed verbatim (query_tokens/types.rs:109)
+pub struct ryo_ryoql::syntax::types::StepName(pub ryo_ryoql::StepSpelling, pub ryo_ryoql::StepIdentified)  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - listed verbatim (query_tokens/types.rs:113)
+pub struct ryo_ryoql::syntax::types::StepSpelling  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::StepSpelling
+impl core::convert::From<ryo_ryoql::syntax::types::StepSpelling> for String
+pub fn ryo_ryoql::syntax::types::StepSpelling::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - Borrow the spelling through text(); owned conversions retain the private boxed spelling.
+impl core::fmt::Display for ryo_ryoql::syntax::types::StepSpelling
+#   - kept verbatim (query_tokens/types.rs:133): refusal texts name a step by it
+pub enum ryo_ryoql::syntax::types::StepIdentified  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - listed verbatim (query_tokens/types.rs:159)
+pub enum ryo_ryoql::syntax::types::StepIdentified::Assigned(ryo_ryoql::StepIdentity)
+pub enum ryo_ryoql::syntax::types::StepIdentified::Unassigned
+pub struct ryo_ryoql::syntax::types::WrittenRelation  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::WrittenRelation
+impl core::convert::From<ryo_ryoql::syntax::types::WrittenRelation> for String
+pub fn ryo_ryoql::syntax::types::WrittenRelation::text(&self) -> ryo_ryoql::QueryView<'_>
+# WrittenRelation owns a token in the AST; the language contract fixture pairs a displayed path with a catalog relation.
+pub struct ryo_ryoql::syntax::types::OperationName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::OperationName
+impl core::convert::From<ryo_ryoql::syntax::types::OperationName> for String
+pub fn ryo_ryoql::syntax::types::OperationName::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::types::ArgumentName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::ArgumentName
+impl core::convert::From<ryo_ryoql::syntax::types::ArgumentName> for String
+pub fn ryo_ryoql::syntax::types::ArgumentName::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::types::WrittenLiteral  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::WrittenLiteral
+impl core::convert::From<ryo_ryoql::syntax::types::WrittenLiteral> for String
+pub fn ryo_ryoql::syntax::types::WrittenLiteral::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::types::WordText  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::WordText
+impl core::convert::From<ryo_ryoql::syntax::types::WordText> for String
+pub fn ryo_ryoql::syntax::types::WordText::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::types::WrittenName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::WrittenName
+impl core::convert::From<ryo_ryoql::syntax::types::WrittenName> for String
+pub fn ryo_ryoql::syntax::types::WrittenName::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::types::WrittenParameter  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::WrittenParameter
+impl core::convert::From<ryo_ryoql::syntax::types::WrittenParameter> for String
+pub fn ryo_ryoql::syntax::types::WrittenParameter::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - public again: reachable from `ParameterDeclaration` and `WrittenOperand::Parameter`; moved verbatim from values::query_tokens
+pub struct ryo_ryoql::syntax::types::TypeName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::syntax::types::TypeName
+impl core::convert::From<ryo_ryoql::syntax::types::TypeName> for String
+pub fn ryo_ryoql::syntax::types::TypeName::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - public again: reachable from `ParameterDeclaration.kind` and `SignatureColumn.kind`; moved verbatim from values::query_tokens (types.rs:105)
+pub enum ryo_ryoql::syntax::types::Linking  [derives: Clone, Copy, Debug, PartialEq, Eq]
+#   - listed verbatim (query_tokens/types.rs:214)
+pub enum ryo_ryoql::syntax::types::Linking::Linked
+pub enum ryo_ryoql::syntax::types::Linking::Unlinked
+pub enum ryo_ryoql::syntax::types::CatalogContent  [derives: Clone, Copy, Debug, PartialEq, Eq]
+#   - moved from the SDK's query types
+pub enum ryo_ryoql::syntax::types::CatalogContent::Empty
+pub enum ryo_ryoql::syntax::types::CatalogContent::Modules
+impl core::cmp::Eq for ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog  [hand-written]
+#   - `Arc`'s equality checks the address first, so rules of one catalog group as the tip's `prepare_many` groups them
+#   - hand-written, so listing-diff.py compares it
+impl core::cmp::PartialEq for ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog  [hand-written]
+#   - `Eq` needs `PartialEq` (E0277); the equality the Eq line describes (`Arc` address first) is this impl's
+#   - hand-written, so listing-diff.py compares it
+pub fn ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog::try_new(impl IntoIterator<Item = ryo_ryoql::QueryModuleSource>) -> Result<Self, ryo_ryoql::QueryBundleError>
+#   - moved from the SDK (`query/validate/schemas.rs`)
+pub struct ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog  [derives: Clone, Debug, PartialOrd, Ord, Hash]
+#   - moved from the SDK's query types; private field, made by `try_new`
+pub fn ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog::content(&self) -> ryo_ryoql::CatalogContent
+pub struct ryo_ryoql::syntax::types::CatalogSource<'a> { pub id: &'a ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryView<'a>, pub name: &'a ryo_ryoql::QuerySourceId }
+pub fn ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog::sources(&self) -> impl Iterator<Item = ryo_ryoql::CatalogSource<'_>>
+pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::root_id(&self) -> &ryo_ryoql::QuerySourceId
+pub fn ryo_ryoql::syntax::query_source_id::value::QuerySourceId::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::syntax::query_module_catalog::value::CatalogIdentity  [derives: Clone, Debug]
+impl core::cmp::PartialEq for ryo_ryoql::syntax::query_module_catalog::value::CatalogIdentity  [hand-written]
+impl core::cmp::Eq for ryo_ryoql::syntax::query_module_catalog::value::CatalogIdentity  [hand-written]
+impl core::hash::Hash for ryo_ryoql::syntax::query_module_catalog::value::CatalogIdentity  [hand-written]
+pub fn ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog::identity(&self) -> ryo_ryoql::CatalogIdentity
+pub use ryo_ryoql::syntax::query_module_catalog::value::CatalogIdentity
+#   - public again: the benchmark tool asks it through the SDK (`if modules.content() == ryo::query::CatalogContent::Empty`, 2a207464c:crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs:71), and `CatalogContent` is public only through it
+pub fn ryo_ryoql::syntax::query_module_source::value::QueryModuleSource::try_new(ryo_ryoql::QueryView<'_>, ryo_ryoql::QueryView<'_>) -> Result<Self, ryo_ryoql::QueryBundleError>
+pub struct ryo_ryoql::syntax::query_module_source::value::QueryModuleSource  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - moved from the SDK's query types; private fields, made by `try_new`
+pub struct ryo_ryoql::syntax::query_source_id::value::QuerySourceId  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+#   - moved from values::query_tokens
+impl core::convert::From<ryo_ryoql::QueryView<'_>> for ryo_ryoql::syntax::query_source_id::value::QuerySourceId
+#   - plan's expansion names an imported module by its written path to find its parsed fragment (`.get(&QuerySourceId((*fragment).into()))`, 2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/expansion/service.rs:333-334); with the field private this is the one way; a lookup key, so no blank check (`QueryModuleSource::try_new` keeps that)
+impl core::fmt::Display for ryo_ryoql::syntax::query_source_id::value::QuerySourceId
+#   - the id as written, for "module {id}: {error}" and the `(from `<query>` at byte 0)` origins the refusals print
+impl core::convert::TryFrom<ryo_ryoql::QueryText> for ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery
+pub type ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::Error = ryo_ryoql::QueryBundleError
+impl core::convert::TryFrom<ryo_ryoql::QueryView<'_>> for ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery
+# Both standalone inputs reject blank text as BlankQuery before allocating shared text.
+pub type ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::Error = ryo_ryoql::QueryBundleError
+# Both TryFrom implementations use QueryBundleError.
+impl core::fmt::Display for ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery
+#   - the SDK's `Display for RyoQlQuery` (the root text)
+pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::modules(&self) -> &ryo_ryoql::QueryModuleCatalog
+pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::root(&self) -> ryo_ryoql::QueryView<'_>
+#   - the borrow of the root text, beside `modules()`: validate needs its length before the request moves into `check`, for `Uncompilable`'s whole-text span (the SDK's `fn invalid`, schemas.rs:154, had the `&str`); without it, `to_string().len()` allocates once per call (G3)
+pub fn ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery::with_modules(ryo_ryoql::QueryView<'_>, ryo_ryoql::QueryView<'_>, &ryo_ryoql::QueryModuleCatalog) -> Result<Self, ryo_ryoql::QueryBundleError>
+pub struct ryo_ryoql::syntax::ryo_ql_query::value::RyoQlQuery  [derives: Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+#   - values' `QueryBundle { pub root, pub modules }` renamed to the name users write and its fields made private, as the SDK's newtype kept them; made by both standalone conversions and `with_modules`
+pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError  [derives: Clone, Debug, PartialEq, Eq]
+impl core::fmt::Display for ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError
+impl core::error::Error for ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError
+#   - moved from the SDK's query errors
+pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankRootText
+pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankQuery
+pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::BlankSourceId
+pub enum ryo_ryoql::syntax::ryo_ql_query::errors::QueryBundleError::DuplicateSourceId { id: ryo_ryoql::QuerySourceId }
+pub enum ryo_ryoql::syntax::errors::SyntaxError  [derives: Clone, Debug, PartialEq, Eq]
+impl core::fmt::Display for ryo_ryoql::syntax::errors::SyntaxError
+impl core::error::Error for ryo_ryoql::syntax::errors::SyntaxError
+pub enum ryo_ryoql::syntax::errors::SyntaxError::Located { origin: ryo_ryoql::QueryOrigin, message: ryo_ryoql::RefusalMessage }
+pub enum ryo_ryoql::syntax::errors::SyntaxError::Unreadable { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }
+pub trait ryo_ryoql::parse::interface::Parse: Send + Sync
+#   - `Send + Sync` stated here, so programs' service needs no extra bound
+pub fn ryo_ryoql::parse::interface::Parse::modules(&self, &ryo_ryoql::QueryModuleCatalog) -> Result<ryo_ryoql::ParsedModules, ryo_ryoql::UnreadFragment>
+#   - one unreadable module refuses the whole catalog, as today (query.rs:93)
+pub fn ryo_ryoql::parse::interface::Parse::rules(&self, &[&ryo_ryoql::RuleText]) -> Vec<ryo_ryoql::RuleProgram>
+pub enum ryo_ryoql::parse::types::RuleProgram  [derives: Clone, Debug]
+pub enum ryo_ryoql::parse::types::RuleProgram::Parsed(ryo_ryoql::SharedProgram)
+#   - the tip's `Parsed(Box<WrittenProgram>)`; an `Arc` lets one parse serve the pack's lowering and its producers by ordinal (sheet section 7)
+pub enum ryo_ryoql::parse::types::RuleProgram::Unread(ryo_ryoql::UnreadQuery)
+pub enum ryo_ryoql::parse::types::RuleText  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_ryoql::parse::types::RuleText::Missing
+pub enum ryo_ryoql::parse::types::RuleText::Written(ryo_ryoql::QueryText)
+pub struct ryo_ryoql::parse::types::UnreadFragment { pub id: ryo_ryoql::QuerySourceId, pub error: ryo_ryoql::SyntaxError }  [derives: Clone, Debug]
+#   - today's `format!("module {name}: {e}")` (query.rs:93) as data, so the caller refuses every rule of that catalog with it
+
+
+
+
+impl core::fmt::Display for ryo_ryoql::parse::types::UnreadFragment
+#   - today's text, `module {id}: {error}` (2a207464c:crates/ryo/crates/executor/src/check_session/query.rs:93), written once here so programs' refusal prints it unchanged
+pub struct ryo_ryoql::parse::types::UnreadQuery  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_ryoql::parse::types::UnreadQuery
+impl core::convert::From<ryo_ryoql::parse::types::UnreadQuery> for String
+pub fn ryo_ryoql::parse::types::UnreadQuery::text(&self) -> ryo_ryoql::QueryView<'_>
+pub struct ryo_ryoql::parse::parsed_modules::value::ParsedModules  [derives: Clone, Debug, PartialEq, Default]
+impl core::convert::From<std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram>> for ryo_ryoql::parse::parsed_modules::value::ParsedModules
+#   - moved from values::program
+pub fn ryo_ryoql::parse::parsed_modules::value::ParsedModules::fragments(&self) -> &std::collections::BTreeMap<ryo_ryoql::QuerySourceId, ryo_ryoql::FragmentProgram>
+#   - public again: plan's expansion reads the parsed modules of `PackPrograms.fragments` (`fragments: &pack.fragments.0`, 2a207464c:crates/ryo/crates/query_language/src/domain/plan_lowering/expansion/service.rs:38)
+#   - no-sync-in-public-api: the parsed fragments, lent
+pub struct ryo_ryoql::parse::shared_program::value::SharedProgram  [derives: Clone, Debug]
+impl core::convert::From<ryo_ryoql::WrittenProgram> for ryo_ryoql::parse::shared_program::value::SharedProgram
+#   - no-sync-in-public-api: the tip's `Arc<WrittenProgram>` behind a private field: one parse shared by every rule that names the same text, and no signature names `Arc`
+pub fn ryo_ryoql::parse::shared_program::value::SharedProgram::program(&self) -> &ryo_ryoql::WrittenProgram
+#   - no-sync-in-public-api: the shared program, lent
+pub trait ryo_ryoql::check::interface::Check: Send + Sync
+#   - `Send + Sync` as on the tip (validate B5); the tip's TypecheckUseCase kept with only its `check`; `typecheck` and `typecheck_kinds` leave for domain/plan (decision 2)
+pub fn ryo_ryoql::check::interface::Check::check(&self, ryo_ryoql::QueryRequest) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>
+#   - now only the front checks (syntax, names, links, declarations, parameter types); the typed checks that need an input's columns are plan's (domain/plan/spec.md decision B); the tip's `check(request) -> Result<Checked, TypecheckError>` also hands on the program it read, the program it linked and what it reads (use_case.rs:67)
+#   - DECISIONS.md 6.4 accepted (owner: accept all picks for now): modules already parsed are a second call, not a field; this call parses the query's modules itself
+pub fn ryo_ryoql::check::interface::Check::check_parsed(&self, ryo_ryoql::QueryRequest, &ryo_ryoql::ParsedModules) -> Result<ryo_ryoql::CheckedQuery, ryo_ryoql::CheckError>
+#   - DECISIONS.md 6.4 accepted (owner: accept all picks for now): reads only the root (`Syntax::read_root`) and takes the modules parsed once per catalog, as main's compile did when the session's modules were given (compile/use_case.rs:43, :55); answers what `check` answers for the same bundle
+pub fn ryo_ryoql::check::interface::Check::locate(&self, &ryo_ryoql::CheckedQuery, ryo_ryoql::QueryView<'_>) -> ryo_ryoql::Attribution
+#   - `Located(origin)`, the comparison's step origin with the comparison's span, when the word is compared with `kind` in exactly one place of the linked program and that step has an origin (root steps included: rooting/service.rs:94-112 gives each one); `Unlocated` otherwise (use_case.rs:150; the tip's free fn `kind_check::location::located`, location.rs:34-47)
+pub struct ryo_ryoql::check::types::CheckedQuery { pub source: ryo_ryoql::QuerySourceId, pub root: ryo_ryoql::WrittenProgram, pub modules: ryo_ryoql::ParsedModules, pub linked: ryo_ryoql::WrittenProgram, pub parameters: Vec<ryo_ryoql::PlanParameter>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub hosted: Vec<ryo_relations::HostedRelation>, pub named: Vec<ryo_ryoql::NamedRelationSchema> }  [derives: Clone, Debug, PartialEq]
+#   - domain/plan/spec.md section 2: - `outcome` (the older lowering is deleted; plan's `judge` answers steps and headings); + `source` (the root's id: the frame plan's expansion places a typed refusal in); + `hosted` (plan's typing reads hosted columns, as the old Builder did)
+pub struct ryo_ryoql::check::types::QueryRequest { pub text: ryo_ryoql::RyoQlQuery, pub hosted: Vec<ryo_relations::HostedRelation>, pub observations: Vec<ryo_ryoql::BoundObservationInput>, pub named: Vec<ryo_ryoql::NamedRelationSchema> }  [derives: Clone, Debug, PartialEq]
+pub struct ryo_ryoql::check::types::NamedRelationSchema { pub name: ryo_relations::RelationName, pub columns: Vec<ryo_table::ShapeColumn> }  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_ryoql::check::types::QuerySummary { pub relations: Vec<ryo_relations::RelationName>, pub operators: Vec<ryo_operators::OperatorName> }
+pub fn ryo_ryoql::check::interface::Check::summary(&self, &ryo_ryoql::CheckedQuery) -> ryo_ryoql::QuerySummary
+#   - the parsed modules are `check_parsed`'s argument
+#   - moved from values::query_requests, named schemas carry the declared column kinds beside hosted and observation inputs
+pub enum ryo_ryoql::syntax::types::Attribution  [derives: Clone, Debug, PartialEq, Eq]
+#   - path `syntax::types`, as moves.tsv row 200 moves it (query_tokens/types.rs:205) and `WrittenProgram.emit_origin` holds it
+pub enum ryo_ryoql::syntax::types::Attribution::Located(ryo_ryoql::QueryOrigin)
+pub enum ryo_ryoql::syntax::types::Attribution::Unlocated
+pub struct ryo_ryoql::check::types::BoundObservationInput { pub name: ryo_ryoql::ObservationBindingName, pub columns: Vec<ryo_ryoql::ObservationColumn>, pub scope: ryo_operators::StepScope }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - moved from values::observations (decision 5); fields listed as values' (observations/types.rs:56-62), which the benchmarks' `vec` images and Tastemaker build (benchmarks A3b)
+pub struct ryo_ryoql::check::types::ObservationBindingName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::check::types::ObservationBindingName
+impl core::convert::From<ryo_ryoql::check::types::ObservationBindingName> for String
+pub fn ryo_ryoql::check::types::ObservationBindingName::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - moved from inbound/lint so one definition serves ryoql's `BoundObservationInput`, lint and the SDK (benchmarks A3b)
+pub struct ryo_ryoql::check::types::ObservationColumn { pub name: ryo_table::ColumnName, pub kind: ryo_table::CellKind }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - the SDK's `ObservationColumnName` and `ObservationKind` (six variants, one for each `CellKind`) are the table's; UNPROVEN (names ryo_table); moved from inbound/lint so one definition serves ryoql's `BoundObservationInput`, lint and the SDK (benchmarks A3b)
+pub struct ryo_ryoql::check::types::ObservationName  [derives: Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<String> for ryo_ryoql::check::types::ObservationName
+impl core::convert::From<ryo_ryoql::check::types::ObservationName> for String
+pub fn ryo_ryoql::check::types::ObservationName::text(&self) -> ryo_ryoql::QueryView<'_>
+#   - moved from values::observations (decision 5; review B1: plan, programs, lint and the SDK name it); the SDK's own copy (`sdk/domain/observation/types.rs:5`) folds in
+pub struct ryo_ryoql::check::types::PlanParameter { pub name: ryo_operators::ParameterName, pub kind: ryo_ryoql::ParameterType }  [derives: Clone, Debug, PartialEq, Eq, Hash]
+#   - fields listed (query_bindings/types.rs:48-56); plan's `judge` reads `kind`; `ParameterName` is on operators' listing (operators api.txt:124)
+#   - `name` is values::plan_parts' `ParameterName`, which goes to operators (review B1) and is on no listing yet (needs operators)
+pub enum ryo_ryoql::check::types::RefusedKind  [derives: Clone, Copy, Debug, PartialEq, Eq]
+#   - inbound/validate builds `Uncompilable` with it
+pub enum ryo_ryoql::check::types::RefusedKind::Syntax
+#   - perf: from 2a207464c:crates/ryo/crates/values/src/domain/program/types.rs:201
+pub enum ryo_ryoql::check::types::RefusedKind::UnknownRelation
+pub enum ryo_ryoql::check::types::RefusedKind::Type
+pub enum ryo_ryoql::check::types::RefusedKind::Invalid
+pub struct ryo_ryoql::check::types::RefusalMessage  [derives: Clone, Debug, Default, PartialEq, Eq]
+impl core::convert::From<String> for ryo_ryoql::check::types::RefusalMessage
+impl core::convert::From<ryo_ryoql::check::types::RefusalMessage> for String
+pub struct ryo_ryoql::check::types::RefusedQuery { pub kind: ryo_ryoql::RefusedKind, pub message: ryo_ryoql::RefusalMessage, pub span: ryo_ryoql::QuerySpan, pub origin: ryo_ryoql::Attribution }  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<ryo_ryoql::CheckError> for ryo_ryoql::check::types::RefusedQuery
+#   - the tip's public free fn `typecheck::service::refused(TypecheckError) -> RefusedQuery`, as the conversion it is
+impl core::fmt::Display for ryo_ryoql::check::types::RefusedQuery
+#   - what validate, lint and `query validate` print: build 139's text (values program/types.rs:231-241) less the Catalog arm: Syntax "{message} at byte {start}", UnknownRelation "no relation named `{message}`", Type and Invalid "{message}"
+impl core::fmt::Display for ryo_ryoql::check::types::RefusalMessage
+#   - the message's text as is
+pub enum ryo_ryoql::check::errors::CheckError  [derives: Clone, Debug, PartialEq, Eq]
+impl core::fmt::Display for ryo_ryoql::check::errors::CheckError
+impl core::error::Error for ryo_ryoql::check::errors::CheckError
+#   - main's `TypecheckError`, renamed with its trait; the tip's eighth variant `UnknownKind` leaves with the kind check (decision 2); plan answers a placed typed refusal as this error (`PlanError::Refused(CheckError)`, always `Located { origin, error: Type | Invalid }`), so validate and `query run` print it through the same `From<CheckError> for RefusedQuery`
+pub enum ryo_ryoql::check::errors::CheckError::Invalid { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }
+pub enum ryo_ryoql::check::errors::CheckError::Located { origin: ryo_ryoql::QueryOrigin, error: Box<ryo_ryoql::CheckError> }
+pub enum ryo_ryoql::check::errors::CheckError::ObservationInputs { message: ryo_ryoql::RefusalMessage }
+pub enum ryo_ryoql::check::errors::CheckError::Syntax { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }
+pub enum ryo_ryoql::check::errors::CheckError::Type { span: ryo_ryoql::QuerySpan, message: ryo_ryoql::RefusalMessage }
+pub enum ryo_ryoql::check::errors::CheckError::UnknownRelation { name: ryo_relations::RelationName, span: ryo_ryoql::QuerySpan }
+
+# Point names use PointName::from(raw) and the reverse conversion. Relation integers use Integer::from(raw) and i64::from(value).
+
+pub use ryo_ryoql::syntax::types::CatalogSource
+pub use ryo_ryoql::check::types::NamedRelationSchema
+pub use ryo_ryoql::check::types::QuerySummary
+
+
+# PORTS
+# The contract this crate's `ParseService` and `CheckService` need, declared here because this crate
+# uses it; its one adapter is `SyntaxService` (FACTORIES), private service tests exercise it. No caller outside ryoql calls it.
+pub trait ryo_ryoql::syntax::interface::Syntax: Send + Sync
+#   - kind-suffix 0.2.0); `Send + Sync` as on main
+pub fn ryo_ryoql::syntax::interface::Syntax::read(&self, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>
+pub fn ryo_ryoql::syntax::interface::Syntax::read_bundle(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::ParsedQueryBundle, ryo_ryoql::SyntaxError>
+#   - main's `read_bundle(&self, bundle: &QueryBundle)`, the bundle under its new name
+pub fn ryo_ryoql::syntax::interface::Syntax::read_fragment(&self, &ryo_ryoql::QuerySourceId, ryo_ryoql::QueryView<'_>) -> Result<ryo_ryoql::FragmentProgram, ryo_ryoql::SyntaxError>
+pub fn ryo_ryoql::syntax::interface::Syntax::read_root(&self, &ryo_ryoql::RyoQlQuery) -> Result<ryo_ryoql::WrittenProgram, ryo_ryoql::SyntaxError>
+#   - main's `read_root(&self, bundle: &QueryBundle)`, the bundle under its new name
+
+# FACTORIES (not a contract)
+pub struct ryo_ryoql::syntax::service::SyntaxService<E: ryo_ryoql::syntax::service::SyntaxEnv>
+pub fn ryo_ryoql::syntax::service::SyntaxService::new(E::Instruments) -> Self where E: ryo_ryoql::syntax::service::SyntaxEnv
+#   - the parser enters `ryoql.syntax.read`, `.fragment`, `.bundle`, `.root`
+impl<E: ryo_ryoql::syntax::service::SyntaxEnv> ryo_ryoql::Syntax for ryo_ryoql::syntax::service::SyntaxService<E>
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment
+#   - The fixture and instrumented parser implement the same Send + Sync contract.
+pub struct ryo_ryoql::parse::service::ParseService<S, I>
+#   - no bound on the struct (form A)
+pub fn ryo_ryoql::parse::service::ParseService::new(S, I) -> Self where S: ryo_ryoql::Syntax, I: ryo_measure::instruments::interface::Instruments
+#   - the bounds written on the line
+#   - enters `ryoql.parse.modules`, `ryoql.parse.rules`
+impl<S: ryo_ryoql::Syntax, I: ryo_measure::instruments::interface::Instruments> ryo_ryoql::Parse for ryo_ryoql::parse::service::ParseService<S, I>
+pub struct ryo_ryoql::check::service::CheckService<E: ryo_ryoql::check::service::CheckEnv>
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (the parser, relations' catalog and operators' catalog)
+#   - the catalog is read through relations' interface, so `CatalogPort`, its adapter and `Relations` go
+pub fn ryo_ryoql::check::service::CheckService::new(E::Syntax, E::Catalog, E::Operators, E::Instruments) -> Self where E: ryo_ryoql::check::service::CheckEnv
+#   - the front checks look up relations and operators (2a207464c query_language domain/validation/service.rs:256-263, domain/syntax/service.rs:280, :344); CheckService builds `operation_shapes` and hands each private concept `&E::Catalog` and `&E::Operators` in place of `relation_named`, `name` and `operator_named`
+#   - enters `ryoql.check`, `.parsed`, `.link`, `.inputs`, `.validate`, `.locate`
+impl<E: ryo_ryoql::check::service::CheckEnv> ryo_ryoql::Check for ryo_ryoql::check::service::CheckService<E>
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment
+#   - `Check: Send + Sync` holds for `CheckService<E>` because `CheckEnv` bounds `Catalog` and `Operators` with `Send + Sync` (`Syntax` already is); E0277 without them
+pub trait ryo_ryoql::syntax::service::SyntaxEnv: Send + Sync
+#   - form B (PATTERN.md section 7): the parser's environment, beside its struct (`src/syntax/service.rs`, tm-entries.md env-beside-struct)
+pub trait ryo_ryoql::check::service::CheckEnv: Send + Sync
+#   - form B (PATTERN.md section 7): the checker's environment, beside its struct (`src/check/service.rs`, tm-entries.md env-beside-struct)
+pub type ryo_ryoql::check::service::CheckEnv::Syntax: ryo_ryoql::Syntax
+pub type ryo_ryoql::check::service::CheckEnv::Catalog: ryo_relations::Catalog + Send + Sync
+pub type ryo_ryoql::check::service::CheckEnv::Operators: ryo_operators::OperatorCatalog + Send + Sync
+#   - the front checks' operator catalog (`shape_named` -> UnknownOperation, `operator_named`, `operators_used`); the parser looks no operator up
+
+# The measuring kit each environment carries
+pub type ryo_ryoql::syntax::service::SyntaxEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_ryoql::check::service::CheckEnv::Instruments: ryo_measure::instruments::interface::Instruments
+
+# NO LONGER PUBLIC
+pub const fn ryo_ryoql::syntax::types::ByteOffset::from_le_bytes([u8; size_of::<usize>()]) -> Self  -- unused constant constructor; runtime code uses From
+pub const fn ryo_ryoql::syntax::types::QueryView::literal<const N: usize>(&'a [u8; N]) -> Self  -- unused constant constructor; runtime code uses From
+pub const fn ryo_ryoql::syntax::types::StepIdentity::from_le_bytes([u8; 8]) -> Self  -- unused constant constructor; runtime code uses From
+pub fn ryo_ryoql::syntax::query_module_catalog::value::QueryModuleCatalog::same(&self, &Self) -> ryo_ryoql::CatalogMatch  -- SURFACE private: callers key the backing by identity()
+pub enum ryo_ryoql::syntax::types::CatalogMatch  [derives: Clone, Copy, Debug, PartialEq, Eq]  -- SURFACE private: callers key the backing by identity()
+pub enum ryo_ryoql::syntax::types::CatalogMatch::Same  -- SURFACE private: callers key the backing by identity()
+pub enum ryo_ryoql::syntax::types::CatalogMatch::Different  -- SURFACE private: callers key the backing by identity()
+pub enum ryo_ryoql::parse::types::RyoqlPoint  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::ParseModules  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::ParseRules  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::SyntaxRead  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::SyntaxFragment  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::SyntaxBundle  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::SyntaxRoot  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::Check  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckParsed  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckLink  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckInputs  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckValidate  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::Locate  -- SURFACE private: only the measured services use this point vocabulary
+pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckSummary  -- SURFACE private: only the measured services use this point vocabulary
+impl core::convert::From<ryo_ryoql::parse::types::RyoqlPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: only the measured services use this point vocabulary
+pub use ryo_ryoql::syntax::types::CatalogMatch  -- SURFACE private: callers key the backing by identity()
+pub struct ryo_ryoql::syntax::service::SyntaxService<E>  -- replaced by the line that takes the kit
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (operators' catalog)
+#   - stateless: the winnow parsers (grammar-lists-every-parser's `parsers`); it looks no operator up
+pub fn ryo_ryoql::syntax::service::SyntaxService::new(E::Operators) -> Self where E: ryo_ryoql::syntax::service::SyntaxEnv  -- replaced by the line that takes the kit
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment
+#   - takes its operator catalog (edges pass operators' unit `OperatorCatalogService`)
+pub struct ryo_ryoql::parse::service::ParseService<S>  -- replaced by the line that takes the kit
+#   - no bound on the struct, the impl states it (PATTERN.md section 7, form A)
+#   - the syntax is a type parameter (static-domain-interfaces)
+pub fn ryo_ryoql::parse::service::ParseService::new(S) -> Self  -- replaced by the line that takes the kit
+impl<S: ryo_ryoql::Syntax> ryo_ryoql::Parse for ryo_ryoql::parse::service::ParseService<S>  -- replaced by the line that takes the kit
+pub fn ryo_ryoql::check::service::CheckService::new(E::Syntax, E::Catalog) -> Self where E: ryo_ryoql::check::service::CheckEnv  -- replaced by the line that takes the kit
+#   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment
+pub enum ryo_ryoql::syntax::types::Alias  -- as `Alias::Written`: `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias`
+pub enum ryo_ryoql::syntax::types::Alias::Unwritten  -- as `Alias::Written`
+pub enum ryo_ryoql::syntax::types::Alias::Written(ryo_operators::AliasName)  -- one definition per concept: the same two cases as `ryo_operators::SourceAlias`; ryoql names that (ryoql is above operators)
+pub struct ryo_ryoql::parse::types::FragmentText { pub id: ryo_ryoql::QuerySourceId, pub text: ryo_ryoql::QueryText }  -- removed: programs' `PackSource` takes `&QueryModuleCatalog` (D9), so no public signature names it (its own tag: "goes when programs takes `&QueryModuleCatalog`")
+# Dropped (owner: "crate? delete both."): the describe capability goes, these lines with it:
+pub fn ryo_ryoql::syntax::interface::Syntax::grammar(&self) -> ryo_ryoql::Grammar  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::Grammar(pub Vec<ryo_ryoql::Production>)  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::Production { pub name: ryo_ryoql::ProductionName, pub form: ryo_ryoql::ProductionForm, pub example: ryo_operators::Example }  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::ProductionForm(pub Box<str>)  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::syntax::types::ProductionName(pub Box<str>)  -- dropped: "crate? delete both."
+pub trait ryo_ryoql::describe::interface::Describe  -- dropped: "crate? delete both."
+pub fn ryo_ryoql::describe::interface::Describe::describe(&self) -> Result<ryo_ryoql::DescribeReport, ryo_ryoql::DescribeError>  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::describe::types::DescribeReport { pub grammar: ryo_ryoql::Grammar }  -- dropped: "crate? delete both."
+pub enum ryo_ryoql::describe::errors::DescribeError {}  -- dropped: "crate? delete both."
+pub struct ryo_ryoql::describe::service::DescribeService<S: ryo_ryoql::Syntax>  -- dropped: "crate? delete both."
+pub fn ryo_ryoql::describe::service::DescribeService::new(S) -> Self  -- dropped: "crate? delete both."
+impl<S: ryo_ryoql::Syntax> ryo_ryoql::Describe for ryo_ryoql::describe::service::DescribeService<S>  -- dropped: "crate? delete both."
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# The private address stays inside the strongly retained CatalogIdentity.
+
+
+
+impl core::ops::Deref for ryo_ryoql::StepSpelling  -- use text() for the borrowed spelling.
+pub struct ryo_ryoql::syntax::types::BareWord<'a>(pub &'a str)  -- SURFACE private: the parser's and the front checks' word view; no public signature names it (query_tokens/types.rs:196)
+pub struct ryo_ryoql::syntax::types::QuerySpelling<'a>(pub &'a str)  -- SURFACE private: the front checks' spelling view (expanding, linking, validation); no public signature names it (query_tokens/types.rs:201)
+pub struct ryo_values::domain::query_tokens::types::{QueryDocumentSource, QuerySourceText, ModuleCatalog}  -- folded into the values `QueryModuleSource` and `QueryModuleCatalog` (private fields; moves.tsv row 198)
+pub enum ryo_values::domain::query_bindings::types::ParameterBinding / pub struct {BindingTable, BindingCell, RuleBindings}  -- left behind (moves.tsv row 202): their readers are the older lowering (deleted) and core's lint types; no listing names them (the SDK binds a parameter as a plan constant, sheet 11)
+# Renamed or removed:
+pub trait ryo_ryoql::CheckUseCase / ryo_ryoql::ParseUseCase / ryo_ryoql::DescribeUseCase / ryo_ryoql::SyntaxPort (+ their methods)  -- renamed `Check`, `Parse`, `Describe`, `Syntax` at their concept paths (V21, V37, V38; kind-suffix 0.2.0)
+pub struct ryo_ryoql::CheckUseCaseImpl / ParseUseCaseImpl / DescribeUseCaseImpl (+ new)  -- `CheckService<S, C>`, `ParseService<S>`, `DescribeService<S>` (each `new`), collaborators as type parameters, no `Arc<dyn ..>`
+pub fn ryo_ryoql::syntax::winnow() -> impl ryo_ryoql::SyntaxPort  -- `SyntaxService::new()` (V67: no factory in a domain crate)
+pub trait ryo_ryoql::CatalogPort (+ relations) / pub fn ryo_ryoql::catalog::language() -> impl ryo_ryoql::CatalogPort  -- removed: a domain crate has no port; the adapter only ever answered relations' `all()` (sheet 5c); `CheckService<S, C: ryo_relations::Catalog>` reads the catalog through relations' interface
+pub struct ryo_ryoql::Relations(pub Vec<ryo_relations::Relation>)  -- removed with `CatalogPort` (its one return type)
+pub enum ryo_ryoql::CatalogError (+ Unavailable { reason })  -- removed with `CatalogPort`: relations' `Catalog` cannot fail
+pub enum ryo_ryoql::CheckError::Catalog { reason }  -- removed with `CatalogPort`; `RefusedKind::Catalog` with it; the typecheck failing-catalog row goes
+pub enum ryo_ryoql::Checked (+ Deferred(CheckError), Lowered { headings, steps })  -- removed (domain/plan/spec.md section 2): the older lowering it came from is deleted; `steps` and `headings` are plan's `JudgedQuery`; a typed refusal is plan's `PlanError::Refused(CheckError)`
+# The older lowering, deleted in the same landing (domain/plan/spec.md section 4; none was public): Q/{assembling, calling, combining,
+# comparing, idioms, iterating, joining, lowering, planning, refusing, rendering, reshaping, resolving, rewriting, selecting, spanning,
+# substituting, traversing} (8,617 lines with tests, 5,625 without), `LoweringError` (33 variants) and `ArgumentFault` (25 reasons), whose
+# texts move verbatim to plan's `typing/errors.rs` except `UnknownParameterType`, which stays here as `check`'s refusal of
+# an unknown declared type; values::{plans, written_rows, lineage} (962 lines); typecheck's `computed` and `Deferred` branch.
+# Left behind with it, because the older lowering is their only reader: values::plan_orders (`OrderBound`) and
+# syntax/constants.rs:149-215, :284-291 (`direction_named`, `direction_name`, `bound_named`, `bound_name`, `side_named`,
+# `side_name`, `ASSIGNMENT_TARGET`, `ATTRIBUTE_RECEIVER`, `POSITIONAL_ARGUMENT`). ryoql's edge to `ryo_language`
+# (`RenderContext`) goes with `rendering`.
+# Moved out of the public listing
+impl core::convert::AsRef<str> for ryo_ryoql::RyoQlQuery  -- no-bare-text: dropped: the query's text is its `Display`
+# On the perf tip (2a207464c) 41 public items (plus 10 trait methods); 22 items and 2 methods leave ryoql or stop being
+# public (15 of plan_lowering's 17, all 6 of kind_check's, `refused`; `typecheck`, `typecheck_kinds`), and `domain` closes:
+pub mod ryo_query_language::domain  -- `pub mod domain;` at the tip (main had `mod domain;`): the two public modules below go, so `domain` is private again
+pub fn ryo_query_language::domain::plan_lowering::service::lowered(&PackPrograms, PlanningStage) -> FinishPlan  -- to domain/plan (its sheet); with mark_through, passed
+pub fn ryo_query_language::domain::plan_lowering::service::mark_through(&mut FinishPlan, PlanningStage)  -- to domain/plan
+pub fn ryo_query_language::domain::plan_lowering::service::passed(&mut FinishPlan, PlanningStage) -> usize  -- to domain/plan
+pub struct ryo_query_language::domain::plan_lowering::shared::SharedSteps (+ append, finish)  -- to domain/plan (gain 20, the shared plan)
+pub enum ryo_query_language::domain::plan_lowering::errors::PlanLoweringError  -- to domain/plan
+pub struct ryo_query_language::domain::plan_lowering::types::{PackPrograms, RuleContext, ContextTable, ContextObservation, ObservationProducer, PackRule, WrittenText}  -- to domain/plan; RuleProgram and UnreadQuery stay here (above)
+pub enum ryo_query_language::domain::plan_lowering::types::PlanningStage  -- to domain/plan
+pub fn ryo_query_language::domain::kind_check::service::{asked, unknown_word, unknown_message}  -- to domain/plan: they read the FinishPlan
+pub fn ryo_query_language::domain::kind_check::service::names_kind(Test, &str, &KindVocabularies) -> bool  -- to domain/operators: it is what a comparison means (glob, prefix, suffix, regex), and it is ryoql's only use of ryo_matching
+pub type ryo_query_language::domain::kind_check::location::Placed  -- goes: `locate` answers `Attribution` (no Option)
+pub fn ryo_query_language::domain::kind_check::location::located  -- becomes `Check::locate`
+pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck  -- to domain/plan with keeper.rs: it lowers through the running plan to count steps (use_case.rs:136, :143)
+pub fn ryo_query_language::inbound::use_cases::typecheck::interface::TypecheckUseCase::typecheck_kinds  -- to domain/plan: it lowers through the running plan and runs the kind check (use_case.rs:143, :148)
+pub fn ryo_query_language::inbound::use_cases::typecheck::service::refused  -- becomes `From<CheckError> for RefusedQuery`
+pub enum ryo_query_language::inbound::use_cases::typecheck::errors::TypecheckError::UnknownKind  -- to domain/plan's own error with the kind check
+pub struct ryo_executor::lower::PackTexts / pub fn ryo_executor::lower::parsed  -- the rule loop becomes `Parse::rules`; the fragment loop and its `println!` (dead in production) and `PackTexts` go
+pub fn ryo_executor::check_session::query::Query::parse_modules  -- becomes `Parse::modules`; the caller keeps the per-round cache (`module_catalogs`)
+# On main (f4ae3bd802) 21 public items (plus 8 trait methods); beside the renames above, these are gone at the tip and are NOT restored here:
+pub trait ryo_query_language::inbound::use_cases::compile::interface::CompileUseCase  -- main's planner (old lowering + 13 optimizer passes -> values::plans::Plan); deleted at fd6122c42a; its role is domain/plan's LowerUseCase (decision 1)
+pub struct ryo_query_language::inbound::use_cases::compile::types::CompileReport { pub plan: Plan, pub modules: ParsedModules }  -- went with CompileUseCase
+pub enum ryo_query_language::inbound::use_cases::compile::errors::CompileError  -- went with CompileUseCase; its variants are CheckError's
+pub struct ryo_query_language::inbound::use_cases::compile::use_case::CompileUseCaseImpl (+ new)  -- went with CompileUseCase
+# Test doubles live in private test modules. The crate exports production items only.
+# values::plans (10 items), values::written_rows (3), values::lineage (8) are deleted with the older lowering (decision 1
+# settled by domain/plan/spec.md); values::plan_orders' `OrderBound` is left behind with them.

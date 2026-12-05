@@ -1,0 +1,11 @@
+== clean stubs
+total: 0
+== planted
+idiomatic.arch/no-public-options: 4
+    crates/application/idiomatic-sh-ryo-execute/src/plant_options.rs:1
+    crates/application/idiomatic-sh-ryo-execute/src/plant_options.rs:1
+    crates/application/idiomatic-sh-ryo-execute/src/plant_options.rs:2
+    crates/application/idiomatic-sh-ryo-execute/src/plant_options.rs:3
+idiomatic.arch/use-case/use-case-ports: 1
+    crates/application/idiomatic-sh-ryo-execute/src/inbound/use_cases/scan/use_case.rs:17
+total: 5

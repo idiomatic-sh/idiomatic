@@ -1,0 +1,78 @@
+BEAD: ryo-fmx3.1.13.23.5.28
+WORKTREE: /workspaces/ryo-build/profile
+SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+One builder owns the published outbound/profile library and the unpublished tools/profiler package containing
+ryo-profile and ryo-profile-alloc. Its tools/profiler/tests/profile.rs covers outbound/profile/tests.tsv rows 17-19.
+Use BUILD.md and the reviewed profile spec, sheet, listing, moves, tests and brief. Branch claude/ryo-tree-profile
+off the tested prep head; begin after the measure wave passes. The library joins wave 2. Build the profiler against
+the isolated stubs before .26 assembles tools after CLI and benchmarks. Use the inherited lint tables for both.
+Run the following from the profile worktree repository root in Bash after creating the BUILD.md isolated manifests:
+set -euo pipefail
+C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts
+lib=crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml
+tool=tools/profiler/Cargo.toml
+scratch=$(mktemp -d)
+for manifest in "$lib" "$tool"; do
+  cargo fetch --manifest-path "$manifest"
+  RUSTFLAGS=-Dwarnings cargo check --manifest-path "$manifest" --locked --offline --all-features --all-targets
+  cargo clippy --manifest-path "$manifest" --locked --offline --all-targets --all-features -- -D warnings
+done
+cargo public-api --manifest-path "$lib" --all-features -sss > "$scratch/profile.api"
+python3 "$C/checks/listing-diff.py" ryo_profile "$scratch/profile.api" "$C"
+cargo metadata --manifest-path "$lib" --offline --no-deps --format-version 1 | \
+  jq -e '[.packages[] | select(.name=="idiomatic-sh-ryo-profile").features] == [{}]'
+python3 "$C/checks/profiling.py" static outbound/profile
+Expect exit 0, no warnings, empty listing diff and no static diagnostic. Check full paths and bounds per BUILD.md B2.
+Run the library tests:
+cargo test --manifest-path "$lib" --locked --offline --all-features --no-fail-fast
+Require true for the empty feature map and every crate-local test green, zero ignored. Profile keeps its tests,
+probes, mock dependencies and inputs private. Audit source for mode dispatch.
+Push once every builder row meets its stated result. Send contract corrections only to the coordinator's ledger.
+
+.26 runs library-local I1/I2/I4/I5/I6 when the library joins. I4 needs the three released and planted templates
+pinned in prep. From the integrated repository root in Bash:
+set -euo pipefail
+product=crates/ryo/Cargo.toml
+pkg=idiomatic-sh-ryo-profile
+cargo test --manifest-path "$product" --locked --offline --all-features -p "$pkg"
+cargo bench --manifest-path "$product" --offline -p "$pkg" --bench performance
+cargo bench --manifest-path "$product" --offline -p "$pkg" --bench allocator -- allocations
+cargo bench --manifest-path "$product" --offline -p "$pkg" --bench allocator -- heap
+Expect all library tests green. Match ns-per-element, ns-per-element-4n and growth-percent for each tool to the
+performance/ryo_profile lock by bench. N=4096, growth at 4N at most 10%. Check the direct normal Ryo dependency
+is measure alone. Require all crate-local tests green in the joined workspace. Check the installed Tastemaker entries.
+After the final tools and images join, use .26's candidate SHA, four verified plain images, separate release CLI and
+I14 metered images. Run profile I1/I3/I7/I8 from the repo root with the integrated product or tools manifest.
+Verify five nonempty plain symbol tables and metered controls (benchmark verify.py symbols), whole CLI package
+source including tests, normal tree excluding profiling dependencies, and package feature surface:
+cargo metadata --manifest-path "$product" --offline --no-deps --format-version 1 | \
+  jq -e '[.packages[] | select(.name=="idiomatic-sh-ryo") | (.features | has("profile"))] == [false]'
+Expect true. From the integrated root in the same shell run the G6 checks after .26 stages its artifacts:
+artifacts=/workspaces/ryo-build/receipts/$(git rev-parse HEAD)
+cli=crates/ryo/crates/edges/idiomatic-sh-ryo
+tools_manifest=tools/Cargo.toml
+cargo tree --manifest-path "$product" -p idiomatic-sh-ryo --edges normal --prefix none > "$artifacts/product.tree"
+python3 - "$cli" "$artifacts/product.tree" <<'ISOLATION'
+import re, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+sources = [root / "Cargo.toml", *root.rglob("*.rs")]
+assert all(not re.search(r"ryo_profile|idiomatic-sh-ryo-profile", path.read_text()) for path in sources)
+names = {line.split()[0] for line in Path(sys.argv[2]).read_text().splitlines() if line.strip()}
+assert names.isdisjoint({"idiomatic-sh-ryo-profile", "crabgrind", "perf-event2", "tracing-chrome", "dhat"})
+ISOLATION
+install=$(mktemp -d)
+cargo install --path "$cli" --locked --offline --root "$install"
+test "$(ls "$install/bin")" = ryo
+cargo tree --manifest-path "$tools_manifest" -p idiomatic-sh-ryo-profiler --edges normal --prefix none | \
+  grep '^idiomatic-sh-ryo-profile '
+cargo build --manifest-path "$tools_manifest" -p idiomatic-sh-ryo-profiler --offline --release --bins
+cargo test --manifest-path "$tools_manifest" -p idiomatic-sh-ryo-profiler --offline --release --test profile
+Expect the clean install to contain ryo alone, the adapter in the profiler tree and all three README cases green.
+The profiler test writes its own miniature packages in its temporary scene and checks its command output.
+Run profile I1's execute_points target and verify its point receipts against the I1 inventory.
+Measure the crate's own bench with I7. Join build and run profiles in I8. Require positive P6-samples for ryo_profile;
+record P39-binary-bytes by library AND image for both profiler binaries and every linked metered candidate.
+Gate images contribute zero instructions from this library. Use .26's PRICE_BY_CRATE run on each of the five projects.
+No upgrade or bar cell is assigned to profile. The common gate compares three-pass medians in the same window by
+each cell's floor and enforces +0.2% total and per eligible crate. The byte spread applies to store.

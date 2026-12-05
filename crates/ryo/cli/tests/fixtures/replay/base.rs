@@ -2,7 +2,6 @@
 //! Each suite that lints with the real engine includes it whole. A test states its rules in the vocabulary of ryo's rule types
 //! (`ryo_core`'s `Rule`, `RuleParameter` and `HostRelation`); this file hands them to the linter as the SDK states them.
 
-#[path = "rules.rs"]
 pub(crate) mod rules;
 
 use std::collections::BTreeMap;

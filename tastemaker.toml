@@ -6,12 +6,13 @@
 # product under crates/ is a workspace of its own, with its own tastemaker.toml (and so is each of Tastemaker's samples), and
 # tastemaker/ is the packages this workspace depends on; neither is the root's to place. It depends on idiomatic.benchmarks, the rules kept only for benchmarks and placed on
 # no product, so validating here proves them.
-tastemaker = "0.1.3"
+tastemaker = "0.1.4"
 workspace = { name = "idiomatic", dependencies = [
   { package = "idiomatic.arch", path = "tastemaker" },
   { package = "idiomatic.benchmarks", path = "tastemaker/benchmarks" },
 ] }
 templates = [
+  { template = "idiomatic.arch/doc-page", file = ".agents/skills/ryo-domain-ownership/SKILL.md", params = { page = "SKILL" }, description = "The Ryo domain ownership skill for contributors and agents." },
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
@@ -23,6 +24,8 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = ".gitignore", description = "The files git leaves out." },
   { template = "idiomatic.arch/unchecked", file = ".gitleaks.toml", description = "The secret scanner's settings: its default rules and the allowlist of what is proven not a secret." },
   { template = "idiomatic.arch/unchecked", file = ".gitleaksignore", description = "The secret scanner's findings proven not secrets, one fingerprint each with its reason." },
+  { template = "idiomatic.arch/unchecked", file = ".vale.ini", description = "Vale configuration for the design contracts." },
+  { template = "idiomatic.arch/unchecked", file = ".vale/styles/Idiomatic/{style}.yml", description = "The rules Vale applies to the design contracts." },
   { template = "idiomatic.arch/unchecked", file = ".yamllint.yaml", description = "The YAML lint settings." },
   { template = "idiomatic.arch/unchecked", file = "LICENSE", description = "The MIT license." },
   { template = "idiomatic.arch/unchecked", file = "README.md", description = "The repository's README." },

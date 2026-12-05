@@ -1,0 +1,26 @@
+description = "Move test dependencies to dev-dependencies and keep the library pure."
+why = "Move test dependencies to dev-dependencies and keep the library pure."
+query = '''
+let deps = select source, package from "package-dependency" where kind = "normal";
+let roots = select file, span from "syntax-tree" where kind = "toml" and text = "";
+let found = select r.file as file, r.span as span, l.package as package from deps as l join roots as r on l.source = r.file;
+emit found subject "file" key("span", "package");
+'''
+[diagnostic]
+primary = 'span'
+message = "Move test dependencies to dev-dependencies and keep the library pure."
+help = "Move test dependencies to dev-dependencies and keep the library pure."
+[given]
+include = ['**/Cargo.toml']
+files.'src/lib.rs' = ''
+
+[[scenarios]]
+id = 'no-normal'
+scenario = 'no normal.'
+given.files.'Cargo.toml' = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dev-dependencies]\ntest=\"1\""
+
+[[scenarios]]
+id = 'aliased-normal'
+scenario = 'aliased normal.'
+given.files.'Cargo.toml' = "[package]\nname=\"demo\"\nversion=\"0.1.0\"\n[dependencies]\nt={package=\"table\",version=\"1\"}"
+then.findings = [{ path = 'Cargo.toml', line = 1 }]

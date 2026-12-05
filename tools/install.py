@@ -19,8 +19,6 @@ Where a version is declared:
   `name = { version = "x.y.z", locked = true, bins = [...] }`. A tool is
   declared in one place: one `ROOT_CRATES` holds, or another product's manifest declares, is an error.
 - `cargo-dylint` and `dylint-link`, in `tools/lints/Cargo.toml` (`dylint_linting`): a library loads only into the dylint of its own version.
-- `cargo-dist`, in the `dist-workspace.toml` of the npm registry, which cargo-dist reads itself (crates.io holds no release of it as new as
-  the one pinned, so its own installer installs it).
 - the nightly toolchain, in `crates/ryo/Cargo.toml` (`[workspace.metadata.api] nightly`).
 - everything that is not Rust, in `TOOLS` below: it has no manifest here; the package managers ryo's tests compare against, which npm
   installs, in `NODE_TOOLS`.
@@ -135,12 +133,14 @@ TOOLS = {
     "cz": {"package": "commitizen", "version": "4.17.0"},
     "pytest": {"package": "pytest", "version": "9.1.1", "python": "3.12", "with": ["pyyaml==6.0.3"]},
     "ruff": {"package": "ruff", "version": "0.16.5"},
+    # Prose rules for every Markdown file (.vale.ini, .vale/styles).
+    "vale": {"package": "vale", "version": "3.28.1.0"},
     # The release job builds wheels with maturin.
     "maturin": {"package": "maturin", "version": "1.15.0"},
 }
 
 # The package managers ryo's replay tests ask what a JavaScript workspace resolves to, installed by npm: command -> version.
-NODE_TOOLS = {"pnpm": "11.25.0", "bun": "1.4.4"}
+NODE_TOOLS = {"markdownlint-cli2": "0.24.1", "pnpm": "11.25.0", "bun": "1.4.4"}
 # The gh extensions, by repository, each at the release tag it is pinned to: gh-stack opens the stacked pull requests.
 GH_EXTENSIONS = {"github/gh-stack": "v0.2.1"}
 
@@ -175,31 +175,6 @@ def dylint_version(root: Path = ROOT) -> str:
     return manifest["dependencies"]["dylint_linting"].removeprefix("=")
 
 
-DIST_WORKSPACE = "crates/asymptote/distribution/registries/npm/dist-workspace.toml"
-DIST_INSTALLER = "https://github.com/axodotdev/cargo-dist/releases/download/v{version}/cargo-dist-installer.{extension}"
-
-
-def dist_version(root: Path = ROOT) -> str:
-    """The version of cargo-dist the npm registry's `dist-workspace.toml` pins."""
-    return tomllib.loads((root / DIST_WORKSPACE).read_text(encoding="utf-8"))["dist"]["cargo-dist-version"]
-
-
-def dist_installed() -> str:
-    """The version `cargo dist --version` answers; empty where there is none."""
-    found = run(["cargo", "dist", "--version"], check=False, capture=True)
-    return found.stdout.split()[-1] if found.returncode == 0 and found.stdout.split() else ""
-
-
-def install_dist(version: str) -> None:
-    """Runs cargo-dist's own installer for `version`, which writes `dist` and its alias `cargo-dist`, the command `cargo dist` runs."""
-    if os.name == "nt":
-        url = DIST_INSTALLER.format(version=version, extension="ps1")
-        run(["powershell", "-ExecutionPolicy", "ByPass", "-c", f"irm {url} | iex"])
-        return
-    url = DIST_INSTALLER.format(version=version, extension="sh")
-    run(["sh", "-c", f"curl --proto '=https' --tlsv1.2 -LsSf {url} | sh"])
-
-
 def nightly(root: Path = ROOT) -> str:
     """The nightly toolchain that writes rustdoc's JSON for the `sdk-api` tool and runs the doctests of `test-doc`."""
     return tomllib.loads((root / "crates/ryo/Cargo.toml").read_text(encoding="utf-8"))["workspace"]["metadata"]["api"]["nightly"]
@@ -211,11 +186,16 @@ def run(argv: list[str], check: bool = True, capture: bool = False) -> subproces
 
 
 def installed_node(command: str) -> str:
-    """The version `command --version` answers; empty where there is none."""
+    """Read the installed command’s version without running its checks."""
     found = shutil.which(command)
     if found is None:
         return ""
-    answered = run([found, "--version"], check=False, capture=True)
+    option = "--help" if command == "markdownlint-cli2" else "--version"
+    answered = run([found, option], check=False, capture=True)
+    if command == "markdownlint-cli2":
+        # Its usage banner includes the version and exits 2.
+        version = re.match(r"markdownlint-cli2 v([\d.]+) ", answered.stdout)
+        return version.group(1) if version else ""
     return answered.stdout.strip() if answered.returncode == 0 else ""
 
 
@@ -668,9 +648,6 @@ def main(argv: list[str]) -> int:
     if shutil.which("gh") is None:
         sys.exit(f"gh installs {', '.join(GH_EXTENSIONS)}: install the GitHub CLI first")
     install_gh_extensions(installed_gh_extensions())
-    version = dist_version()
-    if dist_installed() != version:
-        install_dist(version)
     toolchains = run(["rustup", "toolchain", "list"], capture=True).stdout
     wanted = nightly()
     if not toolchains.count(wanted):

@@ -1,0 +1,13 @@
+description = "Place tools/profiler/src/bin/ryo_profile_alloc/composition.rs in the tools workspace."
+why = "Keep the two profiler binaries outside the product package."
+content = "//! Run the command with its allocation observer.\n#[global_allocator]\nstatic ALLOC: dhat::Alloc = dhat::Alloc;\nfn main() -> std::process::ExitCode {\n    // Finish the heap observer before returning the command status.\n}\n"
+[given]
+file = "tools/profiler/src/bin/ryo_profile_alloc/composition.rs"
+[[scenarios]]
+id = "placed"
+scenario = "The required role is present."
+given.files."tools/profiler/src/bin/ryo_profile_alloc/composition.rs" = "//! Run the command with its allocation observer.\n#[global_allocator]\nstatic ALLOC: dhat::Alloc = dhat::Alloc;\nfn main() -> std::process::ExitCode {\n    // Finish the heap observer before returning the command status.\n}\n"
+[[scenarios]]
+id = "missing"
+scenario = "The required role is absent."
+then.findings = [{ rule = "profiler-alloc-main#count", path = "tastemaker.toml" }]
