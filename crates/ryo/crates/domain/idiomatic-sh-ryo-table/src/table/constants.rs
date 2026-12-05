@@ -1,11 +1,12 @@
 //! Distinguished table values.
 
-use super::types::{ByteSpan, Offset};
+use super::service::offset_from_le_bytes;
+use super::types::ByteSpan;
 
 /// An absent span starts past its end.
 pub const NO_SPAN: ByteSpan = ByteSpan {
-    start: Offset::from_le_bytes([255; 4]),
-    end: Offset::from_le_bytes([0; 4]),
+    start: offset_from_le_bytes([255; 4]),
+    end: offset_from_le_bytes([0; 4]),
 };
 
 /// The fill width differs from its declared schema.
@@ -47,6 +48,3 @@ pub(super) const NUMBER_KIND: &str = "Num";
 
 /// Empty text used exclusively on rejected UTF-8 input.
 pub(super) const EMPTY_NAME: &str = "";
-
-/// Four words cover the common grouping keys.
-pub(super) const INLINE: usize = 4;

@@ -1,4 +1,5 @@
 //! A worker-local fixture for executing the table port without a store dependency.
+use ryo_table::table::schema as table_schema;
 
 mod packed;
 mod reader;
@@ -72,8 +73,7 @@ enum Contents {
 impl LocalTable {
     /// Finish one handle, retaining all caller-owned buffers.
     fn new(shape: Shape, rows: usize, data: Contents, counters: Arc<Crossings>) -> Rc<Self> {
-        let columns = shape
-            .columns()
+        let columns = table_schema::columns(&shape)
             .iter()
             .map(|_| ColumnCache::default())
             .collect();
@@ -191,9 +191,7 @@ impl Tables for CountingStore {
     }
     fn bind_words(&mut self, slot: &Self::Validated, make: impl FnOnce() -> WordMap) {
         if slot.rows != 0
-            && slot
-                .shape
-                .columns()
+            && table_schema::columns(&slot.shape)
                 .iter()
                 .any(|column| column.kind == CellKind::Symbol)
         {
@@ -201,7 +199,7 @@ impl Tables for CountingStore {
         }
     }
     fn write(&mut self, shape: &Shape, room: RowCount) -> CountingWriter {
-        self.write_prefix(shape, room, shape.columns().len().into())
+        self.write_prefix(shape, room, table_schema::columns(shape).len().into())
     }
     fn write_prefix(&mut self, shape: &Shape, room: RowCount, prefix: Count) -> CountingWriter {
         CountingWriter::new(
@@ -216,7 +214,7 @@ impl Tables for CountingStore {
         CountingWriter::new(
             shape,
             usize::from(room),
-            shape.columns().len(),
+            table_schema::columns(shape).len(),
             &mut Vec::new(),
             &self.counters,
         )
@@ -246,7 +244,7 @@ impl Tables for CountingStore {
             return table;
         }
         order.sort_unstable();
-        let columns = (0..table.shape.columns().len())
+        let columns = (0..table_schema::columns(&table.shape).len())
             .map(|column| order.iter().map(|&row| reader.word(row, column)).collect())
             .collect();
         LocalTable::new(
@@ -348,7 +346,7 @@ impl Tables for CountingStore {
                 _ => {
                     left.rows == right.rows
                         && (0..left.rows).all(|row| {
-                            (0..left.shape.columns().len()).all(|column| {
+                            (0..table_schema::columns(&left.shape).len()).all(|column| {
                                 self.read(left).word(row, column)
                                     == self.read(right).word(row, column)
                             })
@@ -362,7 +360,7 @@ impl Tables for CountingStore {
         }
     }
     fn cells(&self, table: &Self::Table) -> Count {
-        charge(table.rows, table.shape.columns().len()).into()
+        charge(table.rows, table_schema::columns(&table.shape).len()).into()
     }
     fn pieces<'t>(
         &self,
@@ -377,7 +375,7 @@ impl Tables for CountingStore {
     }
     fn reach(&self, table: &Self::Table, column: ColumnNumber) -> KeyReach {
         if matches!(table.data, Contents::Population(_))
-            && table.shape.columns()[slot(u32::from(column))].kind == CellKind::Node
+            && table_schema::columns(&table.shape)[slot(u32::from(column))].kind == CellKind::Node
         {
             KeyReach::FilePieces
         } else {

@@ -4,18 +4,18 @@ What a table is, in logical words only: its columns, their kinds, its rows, its 
 
 ## Domains
 
-### column_index
+### row_key
+
+A row key holds short rows inline and supports lookup by a borrowed word slice.
+
+### row_lookup
 
 A column index lends each key's row ordinals in source order and returns its buffers to the worker for reuse.
-
-### inline_key
-
-A row key holds up to four words inline and supports lookup by a borrowed word slice.
 
 ### store_factory
 
 A store factory opens the job's store on each worker.
 
-### tables
+### table
 
-Readers, cursors, writers and fillers operate on tables using shared shapes and logical column and row numbers.
+Readers, cursors, writers and fillers use shared shapes, logical cell words, row keys and word translations.

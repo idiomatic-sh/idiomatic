@@ -2,6 +2,7 @@
 use super::super::super::crossings::add;
 use super::packed::CountingAnswers;
 use super::{Contents, Crossings, LocalTable, ordinal};
+use ryo_table::table::schema as table_schema;
 use ryo_table::{
     AnswerLocation, AnswerWrite, CellWord, ColumnNumber, ColumnRead as _, RowNumber, Shape,
     TableError, TableFill, TableRead, TableWrite,
@@ -35,7 +36,7 @@ impl CountingWriter {
         pool: &mut Vec<Vec<CellWord>>,
         counters: &Arc<Crossings>,
     ) -> Self {
-        let mut cols = Vec::with_capacity(shape.columns().len());
+        let mut cols = Vec::with_capacity(table_schema::columns(shape).len());
         for _ in 0..prefix {
             let mut cells = pool.pop().unwrap_or_default();
             cells.reserve(room);
@@ -51,7 +52,7 @@ impl CountingWriter {
     }
     /// Validate the language provider's output dimensions before binding its words.
     pub(super) fn validate(mut self) -> Result<Rc<LocalTable>, TableError> {
-        let width = self.shape.columns().len();
+        let width = table_schema::columns(&self.shape).len();
         if self.cols.is_empty() {
             self.cols.resize_with(width, Vec::new);
         }
@@ -136,7 +137,7 @@ impl TableWrite for CountingWriter {
     fn finish(self) -> Self::Table {
         assert_eq!(
             self.cols.len(),
-            self.shape.columns().len(),
+            table_schema::columns(&self.shape).len(),
             "all columns installed"
         );
         LocalTable::new(

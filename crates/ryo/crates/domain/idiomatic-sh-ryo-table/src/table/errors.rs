@@ -1,7 +1,7 @@
 //! Refusals from table operations.
 
 use super::constants;
-use super::schema::Shape;
+use super::schema::{Shape, columns};
 use super::types::{CellWord, ColumnName, Count};
 use core::fmt;
 
@@ -56,33 +56,31 @@ pub enum TableError {
     },
 }
 
-impl TableError {
-    /// Formats a shape's column names as the engine's ordered string list.
-    fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        output
-            .debug_list()
-            .entries(shape.columns().iter().map(|column| column.name.as_ref()))
-            .finish()
-    }
+/// Formats a shape's column names as the engine's ordered string list.
+fn names(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    output
+        .debug_list()
+        .entries(columns(shape).iter().map(|column| column.name.as_ref()))
+        .finish()
+}
 
-    /// Writes the spellings used by the provider schema diagnostic.
-    fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
-        use super::types::CellKind;
-        Self::names(shape, output)?;
-        write!(output, " ")?;
-        output
-            .debug_list()
-            .entries(shape.columns().iter().map(|column| {
-                fmt::from_fn(move |formatter| match column.kind {
-                    CellKind::Symbol => formatter.write_str(constants::SYMBOL_KIND),
-                    CellKind::Number => formatter.write_str(constants::NUMBER_KIND),
-                    CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
-                        fmt::Debug::fmt(&column.kind, formatter)
-                    }
-                })
-            }))
-            .finish()
-    }
+/// Writes the spellings used by the provider schema diagnostic.
+fn schema(shape: &Shape, output: &mut fmt::Formatter<'_>) -> fmt::Result {
+    use super::types::CellKind;
+    names(shape, output)?;
+    write!(output, " ")?;
+    output
+        .debug_list()
+        .entries(columns(shape).iter().map(|column| {
+            fmt::from_fn(move |formatter| match column.kind {
+                CellKind::Symbol => formatter.write_str(constants::SYMBOL_KIND),
+                CellKind::Number => formatter.write_str(constants::NUMBER_KIND),
+                CellKind::Node | CellKind::File | CellKind::Span | CellKind::Flag => {
+                    fmt::Debug::fmt(&column.kind, formatter)
+                }
+            })
+        }))
+        .finish()
 }
 
 impl fmt::Display for TableError {
@@ -90,16 +88,16 @@ impl fmt::Display for TableError {
         match self {
             Self::NoSuchColumn { name, shape } => {
                 write!(f, "no column {} in ", name.as_ref())?;
-                Self::names(shape, f)
+                names(shape, f)
             }
             Self::WrongColumnCount { .. } => f.write_str(constants::INVALID_WIDTH),
             Self::UnequalColumnLengths => f.write_str(constants::UNEQUAL_LENGTHS),
             Self::MissingPublicNull => f.write_str(constants::MISSING_NULL),
             Self::ProviderShapesDiffer { existing, incoming } => {
                 f.write_str(constants::CONFLICTING_PROVIDER)?;
-                Self::schema(existing, f)?;
+                schema(existing, f)?;
                 f.write_str(constants::INCOMING_PROVIDER)?;
-                Self::schema(incoming, f)
+                schema(incoming, f)
             }
             Self::ShapesDiffer => f.write_str(constants::STEP_MISMATCH),
             Self::TooManyRows => f.write_str(constants::ROW_OVERFLOW),

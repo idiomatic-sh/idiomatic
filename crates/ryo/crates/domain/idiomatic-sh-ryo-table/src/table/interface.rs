@@ -2,7 +2,7 @@
 
 use super::errors::TableError;
 use super::schema::Shape;
-use super::service::WordMap;
+use super::types::WordMap;
 use super::types::{
     AnswerLocation, CellKind, CellWord, ColumnNumber, Count, FileRenumbering, KeyReach,
     MatchedRows, PopulationEquality, RowCount, RowHit, RowNumber, WordRenumbering,

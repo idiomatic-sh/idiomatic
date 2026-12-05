@@ -1,12 +1,16 @@
 //! Measure each public table value against two input sizes.
+use ryo_table::row_key::service as row_key;
+use ryo_table::row_lookup::service as row_lookup;
+use ryo_table::table::schema as table_schema;
+use ryo_table::table::service as table;
 
 mod report;
 
 use divan::Bencher;
 use rustc_hash::FxHasher;
 use ryo_table::{
-    CellKind, CellWord, ColumnIndex, Half, IndexKey, IndexSpare, InlineKey, NameText,
-    ReservedWords, RowCount, Shape, ShapeColumn, WordMap, WordRenumbering,
+    CellKind, CellWord, Half, IndexKey, IndexSpare, NameText, RowCount, Shape, ShapeColumn,
+    WordMap, WordRenumbering,
 };
 use std::borrow::Borrow as _;
 use std::hash::{Hash as _, Hasher as _};
@@ -34,7 +38,7 @@ fn word(ordinal: u32) -> CellWord {
 
 /// A fresh mapping for a file without reserved names.
 fn empty_map() -> WordMap {
-    WordMap::new(WordRenumbering(&[]), ReservedWords::new(word(u32::MAX)))
+    table::word_map(WordRenumbering(&[]), table::reserved_words(word(u32::MAX)))
 }
 
 /// Transfer the prepared column list into the shared shape.
@@ -51,8 +55,11 @@ fn shape_columns(bencher: Bencher<'_, '_>, count: u32) {
     let shape = Shape::from(columns(count));
     let last = (count - 1).to_string();
     bencher.bench_local(|| {
-        let _observed = black_box(shape.columns());
-        black_box(shape.column_number(NameText::from(black_box(last.as_str()))))
+        let _observed = black_box(table_schema::columns(&shape));
+        black_box(table_schema::column_number(
+            &shape,
+            NameText::from(black_box(last.as_str())),
+        ))
     });
 }
 
@@ -72,11 +79,11 @@ fn shape_clone(bencher: Bencher<'_, '_>, count: u32) {
 fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
     let prefix: Vec<Half> = (0..count).map(Half::from).collect();
     bencher.bench_local(|| {
-        let mut reserved = ReservedWords::new(word(u32::MAX));
+        let mut reserved = table::reserved_words(word(u32::MAX));
         for ordinal in 0..count {
-            reserved.reserve(word(ordinal), word(ordinal + count));
+            table::reserve(&mut reserved, word(ordinal), word(ordinal + count));
         }
-        WordMap::new(WordRenumbering(&prefix), reserved)
+        table::word_map(WordRenumbering(&prefix), reserved)
     });
 }
 
@@ -85,7 +92,7 @@ fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
 fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
     bencher.with_inputs(empty_map).bench_local_refs(|map| {
         for ordinal in 0..count {
-            map.own(word(ordinal), word(ordinal + count));
+            table::own(map, word(ordinal), word(ordinal + count));
         }
         let _observed = black_box(map);
     });
@@ -95,10 +102,13 @@ fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
 #[divan::bench(name = "word_map/run_word", args = [SIZE, 4 * SIZE])]
 fn word_map_run_word(bencher: Bencher<'_, '_>, count: u32) {
     let prefix: Vec<Half> = (0..count).rev().map(Half::from).collect();
-    let map = WordMap::new(WordRenumbering(&prefix), ReservedWords::new(word(u32::MAX)));
+    let map = table::word_map(
+        WordRenumbering(&prefix),
+        table::reserved_words(word(u32::MAX)),
+    );
     bencher.bench_local(|| {
         for ordinal in 0..count {
-            let _observed = black_box(map.run_word(black_box(word(ordinal))));
+            let _observed = black_box(table::run_word(&map, black_box(word(ordinal))));
         }
     });
 }
@@ -109,15 +119,15 @@ fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
     let mut spare = IndexSpare::default();
     let rows = RowCount::from((0..count).len());
     bencher.bench_local(|| {
-        let index = ColumnIndex::build(rows, |row| u64::from(u32::from(row)).into(), &mut spare);
-        black_box(index).give_back(&mut spare);
-        let mut keys = spare.keys();
+        let index = row_lookup::build(rows, |row| u64::from(u32::from(row)).into(), &mut spare);
+        row_lookup::give_back(black_box(index), &mut spare);
+        let mut keys = row_lookup::take_keys(&mut spare);
         keys.extend(
             (0..count)
-                .map(|ordinal| ColumnIndex::key_of([word(ordinal), word(ordinal + 1)].into_iter())),
+                .map(|ordinal| row_lookup::key_of([word(ordinal), word(ordinal + 1)].into_iter())),
         );
-        let batched = ColumnIndex::from_keys(rows, keys, &mut spare);
-        black_box(batched).give_back(&mut spare);
+        let batched = row_lookup::from_keys(rows, keys, &mut spare);
+        row_lookup::give_back(black_box(batched), &mut spare);
     });
 }
 
@@ -127,7 +137,7 @@ fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
     bencher
         .with_inputs(|| {
             let mut spare = IndexSpare::default();
-            let index = ColumnIndex::build(
+            let index = row_lookup::build(
                 RowCount::from((0..count).len()),
                 |row| u64::from(u32::from(row)).into(),
                 &mut spare,
@@ -136,9 +146,10 @@ fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
         })
         .bench_local_values(|(index, mut spare)| {
             for ordinal in 0..count {
-                let _observed = black_box(index.get(IndexKey::from(u64::from(ordinal))));
+                let _observed =
+                    black_box(row_lookup::get(&index, IndexKey::from(u64::from(ordinal))));
             }
-            index.give_back(&mut spare);
+            row_lookup::give_back(index, &mut spare);
         });
 }
 
@@ -148,11 +159,11 @@ fn inline_key_of(bencher: Bencher<'_, '_>, count: u32) {
     let rows: Vec<_> = (0..count)
         .map(|ordinal| [word(ordinal), word(ordinal + 1)])
         .collect();
-    let reference = InlineKey::of(&[word(0), word(1)]);
+    let reference = row_key::from_cells(&[word(0), word(1)]);
     bencher.bench_local(|| {
         let mut hash = FxHasher::default();
         for row in &rows {
-            let key = InlineKey::of(black_box(row));
+            let key = row_key::from_cells(black_box(row));
             let _: &[CellWord] = black_box(key.borrow());
             let _observed = black_box(key == reference);
             key.hash(&mut hash);

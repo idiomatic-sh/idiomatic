@@ -1,10 +1,12 @@
 //! Behavioral and allocation checks over the public traits and a private store.
 use super::store::model::{CountingStore, Factory, LocalTable, charge, sum_rows};
+use ryo_table::table::schema as table_schema;
+use ryo_table::table::service as table;
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CarryNumbers, CellKind, CellWord, ColumnNumber,
-    ColumnRead as _, FileRenumbering, Half, KeyReach, PopulationEquality, ReservedWords, RowHit,
-    RowNumber, Shape, ShapeColumn, StoreFactory as _, StoredRead, TableError, TableFill,
-    TableRead as _, TableWrite, Tables, WordMap, WordRenumbering, WorkerShare,
+    ColumnRead as _, FileRenumbering, Half, KeyReach, PopulationEquality, RowHit, RowNumber, Shape,
+    ShapeColumn, StoreFactory as _, StoredRead, TableError, TableFill, TableRead as _, TableWrite,
+    Tables, WordMap, WordRenumbering, WorkerShare,
 };
 use std::cell::Cell;
 use std::rc::Rc;
@@ -33,7 +35,7 @@ pub(crate) fn numbers(raw: &[u64]) -> Vec<CellWord> {
 /// Write a numbered first column for allocation checks.
 pub(crate) fn written(store: &mut CountingStore, schema: &Shape, count: usize) -> Rc<LocalTable> {
     let mut writer = store.write(schema, count.into());
-    let mut row = vec![CellWord::default(); schema.columns().len()];
+    let mut row = vec![CellWord::default(); table_schema::columns(schema).len()];
     for index in 0..count {
         row.fill(u64::from(ord(index)).into());
         writer.row(&row);
@@ -78,10 +80,10 @@ fn assert_rows(read: &impl StoredRead, expected: &[&[u64]]) {
 }
 /// Simple run dictionary containing base, own, reserved and absent ids.
 fn dictionary() -> WordMap {
-    let mut reserved = ReservedWords::new(999.into());
-    reserved.reserve(0xffff_0017.into(), 88.into());
-    let mut map = WordMap::new(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);
-    map.own(3.into(), 77.into());
+    let mut reserved = table::reserved_words(999.into());
+    table::reserve(&mut reserved, 0xffff_0017.into(), 88.into());
+    let mut map = table::word_map(WordRenumbering(&[11, 22, 33].map(Half::from)), reserved);
+    table::own(&mut map, 3.into(), 77.into());
     map
 }
 /// A stored read exposes the requested ordinal.
@@ -410,7 +412,10 @@ fn prepare_allocates_the_same_for_two_and_two_hundred_columns(blocks: fn() -> u6
         let prepared = store.prepare(&schema);
         assert_eq!(blocks(), before, "reference-only prepare");
         assert!(
-            std::ptr::eq(schema.columns(), prepared.columns()),
+            std::ptr::eq(
+                table_schema::columns(&schema),
+                table_schema::columns(&prepared)
+            ),
             "shared metadata"
         );
     }
@@ -807,7 +812,7 @@ fn piece(
     sample: &[&[u64]],
 ) -> <CountingStore as Tables>::Packed {
     let table = rows(store, schema, sample);
-    let kept: Vec<_> = (0..ord(schema.columns().len()))
+    let kept: Vec<_> = (0..ord(table_schema::columns(schema).len()))
         .map(ColumnNumber::from)
         .collect();
     store

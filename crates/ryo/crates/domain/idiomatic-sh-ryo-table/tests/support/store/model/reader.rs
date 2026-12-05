@@ -2,9 +2,12 @@
 use super::super::super::crossings::add;
 use super::packed::CountingPacked;
 use super::{Contents, Crossings, LocalTable, NULL, ordinal, slot};
+use ryo_table::row_lookup::service as row_lookup;
+use ryo_table::table::schema as table_schema;
+use ryo_table::table::service as table;
 use ryo_table::{
-    CellKind, CellWord, ColumnIndex, ColumnNumber, ColumnRead, Count, IndexSpare, KeyReach,
-    MatchedRows, RowCount, RowHit, RowNumber, StoredRead, TableRead,
+    CellKind, CellWord, ColumnNumber, ColumnRead, Count, IndexSpare, KeyReach, MatchedRows,
+    RowCount, RowHit, RowNumber, StoredRead, TableRead,
 };
 use std::cmp::Ordering;
 
@@ -32,14 +35,14 @@ impl<'a> CountingReader<'a> {
     }
     /// Translate a language cell without allocating.
     fn translate(table: &LocalTable, column: usize, value: CellWord) -> CellWord {
-        match table.shape.columns()[column].kind {
+        match table_schema::columns(&table.shape)[column].kind {
             CellKind::Node if u64::from(value) != NULL => {
                 (u64::from(value) & u64::from(u32::MAX)).into()
             }
             CellKind::Symbol => table
                 .words
                 .get()
-                .map_or(value, |mapping| mapping.run_word(value)),
+                .map_or(value, |mapping| table::run_word(mapping, value)),
             CellKind::Node
             | CellKind::File
             | CellKind::Span
@@ -80,7 +83,7 @@ impl<'a> CountingReader<'a> {
             return;
         };
         if !matches!(
-            table.shape.columns()[column].kind,
+            table_schema::columns(&table.shape)[column].kind,
             CellKind::Node | CellKind::Symbol
         ) {
             return;
@@ -131,13 +134,15 @@ impl<'a> CountingReader<'a> {
 impl StoredRead for CountingReader<'_> {
     fn width(&self) -> Count {
         match self.source {
-            Source::Local(table, _) => table.shape.columns().len().into(),
+            Source::Local(table, _) => table_schema::columns(&table.shape).len().into(),
             Source::Piece(schema) => schema.width(),
         }
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         match self.source {
-            Source::Local(table, _) => table.shape.columns()[slot(u32::from(column))].kind,
+            Source::Local(table, _) => {
+                table_schema::columns(&table.shape)[slot(u32::from(column))].kind
+            }
             Source::Piece(schema) => schema.kind(column),
         }
     }
@@ -186,7 +191,7 @@ impl TableRead for CountingReader<'_> {
     fn rows_of(&self, column: ColumnNumber, key: CellWord) -> MatchedRows<'_> {
         let column = slot(u32::from(column));
         let build = || {
-            ColumnIndex::build(
+            row_lookup::build(
                 self.rows(),
                 |row| u64::from(self.word(slot(u32::from(row)), column)).into(),
                 &mut IndexSpare::default(),
@@ -196,7 +201,7 @@ impl TableRead for CountingReader<'_> {
             Source::Local(table, _) => table.columns[column].index.get_or_init(build),
             Source::Piece(schema) => schema.0.indexes[column].get_or_init(build),
         };
-        index.get(u64::from(key).into())
+        row_lookup::get(index, u64::from(key).into())
     }
     fn find(
         &self,

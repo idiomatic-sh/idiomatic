@@ -14,27 +14,25 @@ impl From<Vec<ShapeColumn>> for Shape {
     }
 }
 
-impl Shape {
-    /// The columns in declaration order.
-    #[must_use]
-    pub fn columns(&self) -> &[ShapeColumn] {
-        &self.0
-    }
+/// The columns in declaration order.
+#[must_use]
+pub fn columns(shape: &Shape) -> &[ShapeColumn] {
+    &shape.0
+}
 
-    /// Finds the ordinal of the first column of this name.
-    ///
-    /// # Errors
-    ///
-    /// Returns the requested spelling and shape when the column has no addressable ordinal.
-    pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
-        let spelling = <&str>::from(name);
-        (0..=u32::MAX)
-            .zip(self.columns())
-            .find(|(_, column)| column.name.as_ref() == spelling)
-            .map(|(ordinal, _)| ColumnNumber::from(ordinal))
-            .ok_or_else(|| TableError::NoSuchColumn {
-                name: ColumnName::from(spelling.to_owned()),
-                shape: self.clone(),
-            })
-    }
+/// Finds the ordinal of the first column of this name.
+///
+/// # Errors
+///
+/// Returns the requested spelling and shape when the column has no addressable ordinal.
+pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError> {
+    let spelling = <&str>::from(name);
+    (0..=u32::MAX)
+        .zip(columns(shape))
+        .find(|(_, column)| column.name.as_ref() == spelling)
+        .map(|(ordinal, _)| ColumnNumber::from(ordinal))
+        .ok_or_else(|| TableError::NoSuchColumn {
+            name: ColumnName::from(spelling.to_owned()),
+            shape: shape.clone(),
+        })
 }
