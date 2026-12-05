@@ -55,8 +55,6 @@ mimalloc.workspace = true
 object.workspace = true
 ryo_python = { package = "idiomatic-sh-ryo-python", path = "../languages/python", features = ["fixtures"] }
 sha2.workspace = true
-ignore.workspace = true
-sysinfo.workspace = true
 # The crate itself with the language its tests and benches read, so the tests read that language whatever the defaults, and
 # with `fixtures`, so the replay links the languages the command links (`linked_connections`).
 idiomatic-sh-ryo = { path = ".", features = ["rust", "fixtures"] }
