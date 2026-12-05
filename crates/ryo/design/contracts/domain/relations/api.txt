@@ -546,7 +546,7 @@ pub use ryo_relations::catalog::collections::relations::interface::CatalogMember
 pub trait ryo_relations::catalog::collections::relations::interface::RelationsItem: Sized + 'static where ryo_relations::CatalogMembership: From<[Self; 0]>
 pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Column: Copy
 pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Row
-pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Words: AsRef<[ryo_table::tables::types::CellWord]>
+pub type ryo_relations::catalog::collections::relations::interface::RelationsItem::Words: AsRef<[ryo_table::table::types::CellWord]>
 pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::CLASS: ryo_relations::Class
 pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::FORM: ryo_relations::FactForm
 pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::KEYS: &'static [ryo_relations::Column]
@@ -554,8 +554,8 @@ pub const ryo_relations::catalog::collections::relations::interface::RelationsIt
 pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::NOTES: ryo_relations::RelationNotes
 pub const ryo_relations::catalog::collections::relations::interface::RelationsItem::SCOPE: ryo_relations::RowScope
 pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::columns() -> &'static [Self::Column]
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kind(Self::Column) -> ryo_table::tables::types::CellKind
-pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kinds() -> &'static [ryo_table::tables::types::CellKind]
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kind(Self::Column) -> ryo_table::table::types::CellKind
+pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::kinds() -> &'static [ryo_table::table::types::CellKind]
 pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::relation() -> ryo_relations::Relation
 pub fn ryo_relations::catalog::collections::relations::interface::RelationsItem::words(Self::Row) -> Self::Words
 pub struct ryo_relations::catalog::types::TreeColumn<C> { pub column: C, pub node: ryo_tree::NodeColumn }

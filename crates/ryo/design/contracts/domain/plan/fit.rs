@@ -164,7 +164,7 @@ fn emit_subject(
     attempted_index: u32, single: &mut LogicalProgram<'_>, single_node: PlanNodeId,
     merged: &mut LogicalProgram<'_>, merged_node: PlanNodeId,
 ) -> Result<ryo_plan::PlanEmit, ryo_table::TableError> {
-    let subject_column = shape.column_number(subject.as_ref().into())?;
+    let subject_column = ryo_table::table::schema::column_number(shape, subject.as_ref().into())?;
     let emit = ryo_plan::PlanEmit { step, subject, key, subject_column };
     single.emit(0u32.into(), single_node, emit.subject_column);
     merged.emit(attempted_index.into(), merged_node, emit.subject_column);

@@ -13,10 +13,7 @@ This crate owns `TableFill::take` (the pooled column; rows 24, 25, 37) and `Tabl
 `population` and `write_answers` (the sendable forms of a table; rows 18, 23; section 5s), and the two values the store
 and operators share, `ColumnIndex` and `InlineKey` (moved whole from build 139; ledger L34, L35). The tree is its own
 crate,
-`domain/tree` (decision 7); typed cells are relations' (decision 4). The crate is two contract concepts, `tables/`
-(interface `Tables`, whose `Writer` is also a `TableFill`; the store implements it) and `store_factory/`, with `Shape` a
-value owning `column_number` and every name re-exported flat (section 5u). `TableFill::row` is not drafted (one `column`
-take and one submission per column, no per-row `dyn`).
+`domain/tree` (decision 7); typed cells are relations' (decision 4). The crate groups its store and row contracts, keyed lookups and store factory by domain role (section 5t). The writer also implements `TableFill`. A filler takes and submits a whole column once.
 
 Revisions: MAIN = f4ae3bd802 (release 0.2.0, live). TIP = 2a207464c (perf branch, build 139).
 Read-only: `git show <rev>:<path>`. No checkout. Quotes are `@rev:path:line`.
@@ -272,7 +269,7 @@ Each line against what exists:
 - `cell()` is main's
   `pub fn cell(row: &[Value], index: ColumnIndex) -> Result<Value, RowsError> {`
   `@f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service.rs:14` **without the `Result`**, because a
-  column number is checked once, by name, at prep (**ADV:** `column_number`, `Shape::column_number`, section 5e; the
+  column number is checked once, by name, at prep (**ADV:** `column_number`, `ryo_table::table::schema::column_number`, section 5e; the
   first draft said "at `write`", which returns no `Result`) and not per cell; and without `Value`, the 16-byte tagged
   cell (`pub enum Value {` `@f4ae3bd802:crates/ryo/crates/relations/src/domain/relations/types.rs:176`, with
   `const _: () = assert!(size_of::<Value>() == 16, "a cell is sixteen bytes");` at
@@ -403,12 +400,12 @@ inside the interpreter's step bodies), which leaves the table with the names: it
 `pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>` (`@new` as a signature),
 and the variant carries the name, `NoSuchColumn { name: ColumnName, shape: Shape }`. the free function is the shape's
 own method,
-`Shape::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
+`ryo_table::table::schema::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
 
 ### 5f. How it is built
 
 Nothing, except **ADV:** `column_number`, one pure function over the logical `Shape` (**DOMAIN:** `Shape::from` and
-`Shape::column_number`, the value's construction and its checked read, section 5u). No service, no constructor.
+`ryo_table::table::schema::column_number`, the value's construction and its checked read, section 5u). No service, no constructor.
 `outbound/store` implements `Tables`; an edge builds the store and hands it in; callers are generic over `S: Tables`,
 never `dyn`. That is the whole reason the crate is in `domain` (the plan: operators, in `domain`, cannot import
 `outbound/store`).
@@ -486,112 +483,57 @@ No bare primitive, `Option` or `Arc` is left in a public line (owner: "no public
 
 - `Shape.columns: Vec<ShapeColumn>` with `ShapeColumn { name, kind }` in place of `Vec<(ColumnName, CellKind)>`
   (`no-bare-tuples`, V10); same order; a caller writes `ShapeColumn { name, kind }` where it wrote `(name, kind)`.
-- Rows V55 (`TablePort` has no adapter in its own crate) and V60 (its four handle traits beside it) of tm-entries.md
-  section 5.15: resolved by the domain pattern (section 5u): `TablePort` is `Tables`, an interface of the contract
-  concept `tables/`, not a port; the four handles are its handles under `kind-suffix` 0.2.0 and `interface-shape` 0.2.0.
+The table crate has four concepts. `table/interface.rs` defines the store's
+reader and writer contracts. `table/schema.rs` owns the shared `Shape`,
+`table/service.rs` owns the word translations, and `table/types.rs` owns
+logical cell and row types and their conversions. `row_key/types.rs` holds
+`InlineKey`; `row_key/service.rs` selects its inline or heap representation.
+`row_lookup/types.rs` holds `ColumnIndex`, `IndexKey` and the caller-owned
+`IndexSpare`. `row_lookup/service.rs` builds and probes the index and recycles its buffers. `store_factory/interface.rs`
+opens each worker's store with the share defined in `store_factory/types.rs`.
 
-**Files.** The concept tree (PATTERN.md; the domain pattern); every file is named by its primitive, the
-concept and the value are directories, and each module file beside one holds `mod` lines only:
+**Files.**
 
 ```text
-crates/domain/idiomatic-sh-ryo-table/src/
-├── lib.rs                     # `pub mod` of the four concepts and the flat `pub use` of the names on api.txt
-├── column_index.rs            # `pub mod value; pub mod types; mod index_key; pub mod index_spare;` `pub(crate) mod constants;` and its test
-├── column_index/              # one column's index, a value moved whole from build 139 (ledger L34)
-│   ├── value.rs               # ColumnIndex (`build`, `from_keys`, `get`, `give_back`, `key_of`): finish.rs:3787-3927
-│   ├── value_test.rs          # the index's unit tests
-│   ├── types.rs               # IndexKey
-│   ├── index_key.rs       # pub mod value;
-│   ├── index_key/value.rs # key representation and conversions
-│   ├── index_spare.rs         # `pub mod value;`
-│   ├── index_spare/           # the holder's kept index buffers, a value (ledger L71)
-│   │   └── value.rs           # IndexSpare (`keys`): the thread-locals of finish.rs:3794-3814
-│   └── constants.rs           # the kept buffers' caps and the dense bound, pub(crate)
-├── inline_key.rs              # `pub mod value;` `pub(crate) mod constants;` `#[cfg(test)] mod value_test;`
-├── inline_key/                # a row's key held inline, a value moved whole from build 139 (ledger L35)
-│   ├── value.rs               # InlineKey (`of`; `PartialEq`, `Eq`, `Hash` over the cells): inline_key.rs:1-54
-│   ├── value_test.rs          # the key's unit test
-│   └── constants.rs           # INLINE, pub(crate)
-├── store_factory.rs           # `pub mod interface; pub mod types;` (section 5j)
-├── store_factory/             # contract concept: outbound/store's `Stores` implements `StoreFactory`; no service.rs
-│   ├── interface.rs           # StoreFactory (`type Store: Tables`, `worker`)
-│   └── types.rs               # WorkerShare
-├── tables.rs                  # `pub mod interface; pub mod types; pub mod constants; pub mod errors; pub mod shape; pub mod word_map;` `#[cfg(test)] mod errors_test;`
-└── tables/                    # contract concept: outbound/store's `Store` implements `Tables`; no service.rs
-    ├── interface.rs           # Tables; its handles StoredRead, TableRead, ColumnRead, TableWrite, TableFill; CarryNumbers (no default bodies)
-    ├── types.rs               # ByteSpan, CellKind, CellWord, ColumnName, ColumnNumber, Count, FileRenumbering, Half,
-    │                          # MatchedRows, NameText, Offset, Position, RowCount, RowHit, RowNumber, ShapeColumn,
-    │                          # WordRenumbering
-    ├── constants.rs           # NO_SPAN (ledger L12; relations re-exports it)
-    ├── errors.rs              # TableError, public: ten refusals, Display with build 139's texts, Error
-    ├── errors_test.rs         # each_refusal_prints_its_text
-    ├── shape.rs               # `pub mod value;` `#[cfg(test)] mod value_test;`
-    ├── shape/                    # the `shape` concept or value
-    │   ├── value.rs           # Shape: one `Arc<[ShapeColumn]>`; `From<Vec<ShapeColumn>>`, `columns`, `column_number`
-    │   └── value_test.rs      # main's `a_column_past_the_row_is_refused`, restated by name (section 6d)
-    ├── half.rs  # pub mod value;
-    ├── half/value.rs  # representation, conversions and const construction
-    ├── name_text.rs  # pub mod value;
-    ├── name_text/value.rs  # representation, conversions and const construction
-    ├── offset.rs  # pub mod value;
-    ├── offset/value.rs  # representation, conversions and const construction
-    ├── position.rs  # pub mod value;
-    ├── position/value.rs  # representation, conversions and const construction
-    ├── cell_word.rs  # pub mod value;
-    ├── column_name.rs      # pub mod value;
-    ├── column_name/value.rs # owned spelling and conversions
-    ├── cell_word/value.rs  # representation, conversions and const construction
-    ├── column_number.rs  # pub mod value;
-    ├── column_number/value.rs  # representation, conversions and const construction
-    ├── count.rs  # pub mod value;
-    ├── count/value.rs  # representation, conversions and const construction
-    ├── row_count.rs  # pub mod value;
-    ├── row_count/value.rs  # representation, conversions and const construction
-    ├── row_number.rs  # pub mod value;
-    ├── row_number/value.rs  # representation, conversions and const construction
-    ├── word_map.rs            # `pub mod value;` `#[cfg(test)] mod value_test;`
-    └── word_map/                 # the `word_map` concept or value
-        ├── value.rs           # WordMap: compact slot snapshot
-        ├── reserved_words.rs  # pub mod value;
-        ├── reserved_words/    # reserved run ids
-        │   └── value.rs       # ReservedWords: new, reserve
-        └── value_test.rs      # base, own, reserved and absent words read as their run words
+src/
+  lib.rs
+  table.rs
+  table/
+    constants.rs
+    errors.rs, errors_test.rs
+    interface.rs, interface_test.rs
+    schema.rs, schema_test.rs
+    service.rs, service_test.rs
+    types.rs, types_test.rs
+  row_key.rs
+  row_key/
+    constants.rs
+    service.rs, service_test.rs
+    types.rs
+  row_lookup.rs
+  row_lookup/
+    constants.rs
+    service.rs, service_test.rs
+    types.rs, types_test.rs
+  store_factory.rs
+  store_factory/
+    interface.rs
+    types.rs
 ```
 
-Outside src: the crate's tests folder holds the allocations binary (moves.tsv, `tests/allocations.rs`; tests.tsv),
-which declares `dhat::Alloc` as its `#[global_allocator]` (build 139's counter; ledger L2; a dev-dependency) and runs
-its private checks in tests/support/reads.rs over the local CountingStore. The performance bench measures table values.
-The tree follows moves.tsv: `store_factory/` is a contract concept and so
-declares its interface and types. The local allocation test imports
-`tests/support/store.rs` and `tests/support/crossings.rs`. The crate exports its errors module and 39 flat names.
-Placed by the `domain-table` entry (`idiomatic.arch/domain@0.1.0`, `contracts = ["tables", "store_factory"]`,
-`item-trait = []`; tm-entries.md sections 2 and 5), not by nu-hex: no `inbound/`, `outbound/`, `application/` or
-`domain/` folder.
+The crate keeps its allocation target in `tests/allocations.rs`. Its own
+`tests/support/` supplies the counting store and read checks. The Divan benchmark
+lives in `benches/performance.rs`, with its paired report in `benches/report.rs`.
 
 ### 5u. Domain pattern (bead ryo-fmx3.1.13.23.4.107)
 
-The crate is one contract concept, `tables/` (the domain pattern; PATTERN.md). Each change on the listing,
-and why:
-
-- **`TablePort` is `Tables`.** A domain interface is named the UpperCamelCase of its concept directory, with no `Port`
-  suffix (`kind-suffix` 0.2.0, kind `concept`); a `*Port` is an outbound port with an adapter in its own crate, which
-  this is not (V55). Every call, associated type and bound is unchanged; callers rename `TablePort` to `Tables`.
-- **`Writer: TableWrite<Table = Self::Table> + TableFill`.** Perf row 12's bound: execute's fill sink is the store's
-  writer itself (section 5s S1), so a caller holding `S: Tables` fills a language's columns through `S::Writer` with no
-  second bound, and all four handles hang from `Tables` (V60: a handle is a trait another trait of the file names as an
-  associated-type or method bound, `interface-shape` 0.2.0). The store already lists `impl TableFill for WorkerWriter`.
-- **`column_number(&Shape, NameText)` is `Shape::column_number(&self, NameText)`; `Shape` is a value.** A domain crate
-  holds no public free function (`service.rs` exports only impls, and a contract concept has no service), and a
-  `types.rs` type holds no inherent method. The lookup is the shape's own behaviour, the one refusal, once per step at
-  prep, so `Shape` moves to `tables/shape/value.rs`, its field private, with `From<Vec<ShapeColumn>>` where a caller
-  wrote `Shape { columns }` and `columns()` where it read `shape.columns`. Same order, same columns, no new check.
-- **Paths.** Every line names its concept directory and primitive file (`ryo_table::tables::interface::Tables`,
-  `ryo_table::tables::types::CellWord`); `src/lib.rs` re-exports all 39 names flat (`root-declares`), so every other
-  `ryo_table::<Name>` a caller writes stays as it was. No type is added or removed beyond the two lines above.
-- **Enforcement.** The `domain` spec (tm-entries.md section 5): `idiomatic.arch/concept@0.2.0` with `is-contract`
-  (interface.rs), `no-default-trait-methods`, `root-declares`,
-  `no-hex-folders`, `domain-dependencies` (table depends on no crate), `io-at-boundary`, and the workspace rule
-  `static-domain-interfaces` with `dyn-allowed = ["ryo_table::TableFill"]` (the one `dyn`, per filled column).
+`idiomatic.arch/domain@0.2.0` places each concept by its role files.
+The crate has no collections. Callers can import the same public names from
+the crate root or their listed concept paths. `ryo_table::table::schema::column_number` performs
+the checked lookup. Outbound/store implements `Tables` and `StoreFactory`.
+The writer implements both `TableWrite` and `TableFill`, so an injected store's
+writer can fill a whole column without a second bound. `TableFill` remains the
+one dynamic call at the per-column boundary.
 
 ### 5j. Injection (bead ryo-fmx3.1.13.23.4.114; PATTERN.md rule 3)
 
@@ -620,9 +562,9 @@ has 204 public lines (26 USE CASES, 178 PORTS, 0 FACTORIES). Section 9 gives the
 The crate owns the store contract and its vocabulary. `Tables` and
 `StoreFactory` are PORTS: the store implements them, and operators, execute and project use them, several unrelated
 crates, so they stay here. Everything an implementer builds or reads stays public (owner: "anything that might need to
-be public, so you fulfill the adapters"): the reader, writer, cursor and fill traits, `Shape` and `Shape::columns` (the
+be public, so you fulfill the adapters"): the reader, writer, cursor and fill traits, `Shape` and `ryo_table::table::schema::columns` (the
 store reads the shape it prepares), `CellWord`, `ColumnNumber`, `RowCount`. USE CASES holds only the values other
-crates' use cases name (`ByteSpan`, `NameText`, `Offset`, `Position`, `Half`). `Shape::column_number` and `TableError`
+crates' use cases name (`ByteSpan`, `NameText`, `Offset`, `Position`, `Half`). `ryo_table::table::schema::column_number` and `TableError`
 are public: operators' prep resolves every column name through the one lookup, and `filled`, `pack`, `CarryNumbers` and
 `population` refuse with `TableError`.
 
@@ -636,8 +578,8 @@ Three values that every keyed kernel shares move here whole, so the store and op
   `@2a207464c:crates/ryo/crates/executor/src/finish.rs:3794`; a static is not allowed, so they are `IndexSpare`'s
   private fields, held per worker by the index's holder (the store's pool, operators' `FileBuffers`), and the `Drop`
   that recycled them is `give_back(self, &mut IndexSpare)`, with the same caps. `build_column` reads a store's lent
-  column, so the store fills the spare's key list (`IndexSpare::keys`, build 139's `IX_SCRATCH.with(take)`) and calls
-  `from_keys`. `ColumnIndex::key_of` (finish.rs:3914-3927) is the multi-column key; `IndexSpare` is its own value
+  column, so the store fills the spare's key list (`ryo_table::row_lookup::service::take_keys`, build 139's `IX_SCRATCH.with(take)`) and calls
+  `from_keys`. `ryo_table::row_lookup::service::key_of` (finish.rs:3914-3927) is the multi-column key; `IndexSpare` is its own value
   (ledger L71: PATTERN.md 6.2, one struct per `value.rs`, no `pub fn` outside an impl).
 - `InlineKey` is build 139's `pub enum Key {` `@2a207464c:crates/ryo/crates/executor/src/finish/inline_key.rs:13`:
   cells inline up to four, else a `Vec`; it compares and hashes as its cells as a `[u64]` slice, so a set keyed by it
@@ -647,12 +589,11 @@ Three values that every keyed kernel shares move here whole, so the store and op
   re-exports it.
 - `MatchedRows` and `RowHit` are the words of the two keyed reads (section 5b): a borrowed row list and a probe's stop.
 
-Each scalar occupies its own private value directory; types.rs re-exports its public name. In tables these are
-half, name_text, offset, position, cell_word, column_name, column_number, count, row_count and row_number.
-The index_key type belongs to column_index. Reciprocal From conversions preserve each representation and const
-constructors preserve static use.
+Table scalar records and their reciprocal conversions live in `table/types.rs`.
+Module functions in `table/service.rs` construct typed byte and literal values.
+The row lookup's `IndexKey` conversions live in `row_lookup/types.rs`.
 
-For upgrades.md section 6, move ColumnIndex::from_keys from finish.rs:3854 with its existing dense/sparse builder.
+For upgrades.md section 6, move ryo_table::row_lookup::service::from_keys from finish.rs:3854 with its existing dense/sparse builder.
 After sections 1 and 2, count fastapi one-worker calls and instructions using upgrades.md §6.3 (positive calls and
   full function attribution).
 The reference is 109,162 calls and 548,984,111 instructions; the control costs about 391 M instructions. Gate Python
@@ -684,7 +625,7 @@ One test file, two `#[test]` entries over a 2-row case table:
 ```rust
 /// Main's runner for the row table's cases; its rows are restored as this crate's tests.
 fn succeeds() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:38
-/// Main's runner for the refusal case; restored as a test of `Shape::column_number`.
+/// Main's runner for the refusal case; restored as a test of `ryo_table::table::schema::column_number`.
 fn refuses() {  @f4ae3bd802:crates/ryo/crates/values/src/domain/rows/service_test.rs:42
 ```
 
@@ -758,7 +699,7 @@ main's operators crate is the only place a table is tested as a table, and every
 | Proof | Source | Fate |
 |---|---|---|
 | `the_cell_at_a_column_is_the_value_there` | `@f4ae3bd802:.../rows/service_test.rs:18` | **carried**, restated against `StoredRead::cell` (no `Result`: the "refused" twin moves to `write`) |
-| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `Shape::column_number` refusal (`TableError::NoSuchColumn { name, shape }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
+| `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `ryo_table::table::schema::column_number` refusal (`TableError::NoSuchColumn { name, shape }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
 | `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same cursor `at` for every row |
 | `reserved_cells_are_not_file_dictionary_offsets` | `@2a207464c:.../finish/fact_view.rs:181` | stays with the store (it is about the word namespace, not the table contract) |
 | `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | Operators carries the original workload. Table separately specifies `write_release_allocations_are_equal_at_n_and_4n` in tests/allocations.rs for warmed write and release. |
@@ -974,8 +915,8 @@ available to their callers.
 | CountingStore, CountingTable, CountingValidated, CountingReader, CountingColumn, CountingWriter, CountingPieces, CountingKeys, Crossings | Private to the allocation test under tests/support. |
 | from_le_bytes on Half, ColumnNumber, IndexKey, RowCount, RowNumber | Runtime conversions suffice. The query-language column constants in idioms and rewriting are left behind (ryoql moves 65, 114). |
 | Offset::from_le_bytes | Crate-private for NO_SPAN. Consumers read the public sentinel and use From for runtime offsets. |
-| NameText::literal, Position::from_le_bytes, CellWord::from_le_bytes | Static term names (relations terms/constants.rs:12), node expectation (language parse/fixtures/expected.rs:191–192), null word (executor check_session/refusal.rs:118). |
-| ColumnIndex::key_of, InlineKey::of | Composite lookup at executor finish.rs:2895 and owned group key at :2023. |
+| ryo_table::table::service::name_literal, ryo_table::table::service::position_from_le_bytes, ryo_table::table::service::cell_word_from_le_bytes | Static term names (relations terms/constants.rs:12), node expectation (language parse/fixtures/expected.rs:191–192), null word (executor check_session/refusal.rs:118). |
+| ryo_table::row_lookup::service::key_of, ryo_table::row_key::service::from_cells | Composite lookup at executor finish.rs:2895 and owned group key at :2023. |
 | TableError::TooManyRows, TableError::UnboundNode | Store reports population overflow at finish/population.rs:403 and unbound origin at check_session/frontier.rs:366. |
 | KeyReach::FilePieces, KeyReach::EveryPiece | Both results of the store's reach decision are required by finish/population.rs:468–487 and :519–525. |
 
@@ -1047,7 +988,7 @@ available to their callers.
    `run_word`. **Pick:** made.
 
 11. **Whether the name lookup is public.** Example: `Table::col(name)` (finish.rs:276-278) is the one name lookup. Why:
-   a private lookup is dead code, and operators' prep would need a second. What we get: `Shape::column_number` and
+   a private lookup is dead code, and operators' prep would need a second. What we get: `ryo_table::table::schema::column_number` and
    `TableError` public; operators' prep resolves every column name through it. **Pick:** made.
 
 12. **Whether `matching` clears the caller's list.** Example: `matching_rows` clears the list first (population.rs:458),
@@ -1249,18 +1190,18 @@ No point here (one line per place: per cell, per row, per element or per token; 
 - `TableRead::column` (the cursor): none: per-column
 - `TableRead::matching`: none: per-key
 - `TableRead::rows_of`, `TableRead::find` (one key): none: per-key
-- `ColumnIndex::get` (one key), `InlineKey::of` (one row): none: per-row
+- `ryo_table::row_lookup::service::get` (one key), `ryo_table::row_key::service::from_cells` (one row): none: per-row
 - `AnswerWrite::answer` runs per kept row under answer publication.
 - `CarryNumbers::file` and `word` run per mapped File and Symbol cell under pack; file also resolves home.
 - `TableWrite::row`: none: per-row
-- `WordMap::own` (one file word): none: per-token
-- `WordMap::run_word` (one cell's word): none: per-token
-- `ReservedWords::reserve` (one reserved word): none: per-token
+- `ryo_table::table::service::own` (one file word): none: per-token
+- `ryo_table::table::service::run_word` (one cell's word): none: per-token
+- `ryo_table::table::service::reserve` (one reserved word): none: per-token
 
 Swappable parts injected through `new`: swap the store as a whole (columnar, packed).
 
 Bench and allocation counter (N35, N36, N53): `benches/performance.rs` times the crate's own code, `shape/from`,
 `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`,
 `column_index/get`, `inline_key/of`, at N and 4N; the contract's calls are timed by the store's bench through `Stores`.
-`ColumnIndex::build` and `from_keys` run once per table and column set and are timed at their caller's point. The
+`ryo_table::row_lookup::service::build` and `from_keys` run once per table and column set and are timed at their caller's point. The
 allocation binary counts through `dhat` (ledger L2), a dev-dependency; `[dependencies]` holds rustc-hash only.

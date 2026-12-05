@@ -140,3 +140,28 @@ check still reports 144 findings across 23 rules, with zero suppressions.
 A full workspace check also reports 16 table `manifest-placements` findings
 on the individual required file entries, alongside the original measure
 report placement finding. These remain visible for policy review.
+
+## Concept roles
+
+The active qualified paths and build inventories follow `api.txt`, `moves.tsv`
+and `tests.tsv`. Earlier counts and the staged proof fixtures under
+`tm-assets/` record the prior contract and its Tastemaker release. The
+`AnswerLocation` derives, indexed row-count limit, borrowed-key hash
+decision, and deferred S1 and production integration remain tracked above.
+
+At the revised role layout, the structural listing agrees with the real
+table library, including each module-level operation. Three downstream
+fit tests pass. The joined table nextest suite passes 14 of 15 tests, and
+three doctests pass. The sole failing test is
+`owned_and_borrowed_keys_match_the_raw_fx_hash`. The separate inline-key
+equality, hashing and borrowed lookup test passes. All nine benchmark
+operations report both N and 4N. Measure passes seven nextest tests and
+one doctest. Both locked offline workspace builds pass.
+
+The scoped Tastemaker check reports 88 findings across 11 rules for table
+and 11 findings across five rules for measure. Both have zero suppressions
+and zero findings from domain@0.2.0's layout and ownership rules. Strict
+Clippy reports 20 scoped-field visibility findings in table and two in
+measure, alongside the six existing workspace package-metadata findings.
+The generated interface DAG retains 231 construction edges. Two earlier
+profile reachability findings remain open for the later integrated work.

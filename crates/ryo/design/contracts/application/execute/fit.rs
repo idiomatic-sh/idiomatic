@@ -180,7 +180,7 @@ fn constants(terms: &impl Terms, cause: AbsenceCause) -> usize {
 
 /// Ledger L34 (proof): the one column index, the line probe's (finish.rs:1074).
 fn g(i: &ColumnIndex) -> usize {
-    i.get(IndexKey::from(0_u64)).0.len()
+    ryo_table::row_lookup::service::get(i, IndexKey::from(0_u64)).0.len()
 }
 
 /// Ledger L76 (proof, plan's half; ryoql is not on this crate's IMPORTS line): the rules a worker binds, each with
@@ -798,7 +798,7 @@ fn intern_capture(resources: &mut impl Resources, file: CellWord) -> Result<Vec<
 /// Number the absent sentinel before constructing the file translation snapshot (reader_run/packet.rs:104-120).
 fn reserved(source: ryo_execute::AbsentWord) -> Result<ryo_table::ReservedWords, TableError> {
     match source {
-        ryo_execute::AbsentWord::Known(id) => Ok(ryo_table::ReservedWords::new(u64::from(u32::from(id)).into())),
+        ryo_execute::AbsentWord::Known(id) => Ok(ryo_table::table::service::reserved_words(u64::from(u32::from(id)).into())),
         ryo_execute::AbsentWord::Missing => Err(TableError::MissingPublicNull),
     }
 }
@@ -1115,11 +1115,11 @@ fn symbol_snapshot<S: Tables>(buffers: &mut FileBuffers<S>, slot: &S::Validated,
                 }
                 *previous = file.base().clone();
             }
-            let mut map = ryo_table::WordMap::new(ryo_table::WordRenumbering(base), reserved);
+            let mut map = ryo_table::table::service::word_map(ryo_table::WordRenumbering(base), reserved);
             for raw in base.len() as u64..u64::from(file.count()) {
                 let id = TextId::from(u32::try_from(raw).expect("word ID"));
                 let mapped = run.intern(file.text(id));
-                map.own(raw.into(), u64::from(u32::from(mapped)).into());
+                ryo_table::table::service::own(&mut map, raw.into(), u64::from(u32::from(mapped)).into());
             }
             map
         });

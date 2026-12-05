@@ -1224,7 +1224,7 @@ CROSSED: per step
    `Pattern(ryo_matching::..::MatchingError)` (`contract/types.rs:69, 76`); the tip refuses with
    `Refusal::Other(String)` texts ("operator {other} not in the step set", "regex {p}: {e}"). Why: a fault that names
    another crate drags it into every caller. What we get: `OperatorFault`, 25 variants, typed (`NoColumnNamed` added for
-   `Shape::column_number`). `derived` (6 traits on main: `RowCells`, `ValueTexts`, `CanonicalTexts`, `BuildUseCase`,
+   `ryo_table::table::schema::column_number`). `derived` (6 traits on main: `RowCells`, `ValueTexts`, `CanonicalTexts`, `BuildUseCase`,
    `PrepareDerivedUseCase`, `ViewUseCase`) serves ordered-match's ordering and the derived views. `derived` is a
    designed contract (its three use cases are held by "preparation never reads rows", "a build neither acquires inputs
    nor retains them", "a view borrows", each a doctest at main

@@ -205,7 +205,7 @@ pub trait RelationsItem: Sized + 'static where CatalogMembership: From<[Self; 0]
     /// The relation's column enum, one unit variant per column.
     type Column: Copy;
     /// A row's cells as table words (`[CellWord; N]` on the stack).
-    type Words: AsRef<[ryo_table::tables::types::CellWord]>;
+    type Words: AsRef<[ryo_table::table::types::CellWord]>;
     /// The relation's class.
     const CLASS: Class;
     /// Per file or per project.
@@ -225,9 +225,9 @@ pub trait RelationsItem: Sized + 'static where CatalogMembership: From<[Self; 0]
     /// The item's columns in row order, a static slice.
     fn columns() -> &'static [Self::Column];
     /// The cell kinds in row order.
-    fn kinds() -> &'static [ryo_table::tables::types::CellKind];
+    fn kinds() -> &'static [ryo_table::table::types::CellKind];
     /// The cell kind of one column.
-    fn kind(column: Self::Column) -> ryo_table::tables::types::CellKind;
+    fn kind(column: Self::Column) -> ryo_table::table::types::CellKind;
 }
 // ryo_relations::catalog::types
 /// One entry of `NODE_COLUMNS`: a relation column and the tree node column it is read from.
