@@ -1586,8 +1586,64 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
+template = "idiomatic.arch/value"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{value}/value.rs"
+count = { min = 0 }
+description = "A domain value that owns its representation directly."
+
+[[templates]]
+template = "idiomatic.arch/value-test"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{value}/value_test.rs"
+count = { min = 0 }
+description = "The adjacent proof for a top-level domain value."
+
+[[templates]]
+template = "idiomatic.arch/value"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{outer}/{inner}/value.rs"
+count = { min = 0 }
+description = "A value owned by another value, including shared reserved words."
+
+[[templates]]
+template = "idiomatic.arch/value-module"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{outer}/{inner:dir}.rs"
+count = { min = 0 }
+description = "The module of a nested domain value."
+
+[[templates]]
+template = "idiomatic.arch/value-test"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/errors_test.rs"
+count = { min = 0 }
+description = "The contract error value and its display cases."
+
+[[templates]]
+template = "idiomatic.arch/value-test"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/src/{concept}/{value}/{group}_test.rs"
+count = { min = 0 }
+exclude = ["crates/domain/*/src/*/*/value_test.rs"]
+description = "An adjacent proof of a value’s private capacity policy."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/allocations.rs"
+count = { min = 0 }
+description = "A standalone allocation test for the public domain API."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{*module}.rs"
+count = { min = 0 }
+description = "Private modules used by the allocation test."
+
+[[templates]]
+template = "idiomatic.arch/local-test-support"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/tests/support/{group}/{module}.rs"
+count = { min = 0 }
+description = "A private fixture module used by the domain test's local adapter."
+
+[[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
-file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
+file = "crates/domain/idiomatic-sh-ryo-{domain}/benches/report.rs"
+count = 2
 description = "The benchmark's table writer and the executable test for incomplete timing data."
 
 [[templates]]
@@ -1698,8 +1754,8 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1497
-description = "The 1496-file reviewed contract snapshot and the approved domain/measure/build-notes.md ledger, including the source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
+count = 1498
+description = "The 1496-file reviewed contract snapshot and the domain/measure and domain/table build ledgers, including the source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
