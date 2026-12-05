@@ -1,0 +1,20 @@
+description = "The language extension."
+why = "The scaffold places this file in each generated language crate."
+content = '''
+pub const EXTENSION: &str = ".{{ ext | default('sample') }}";
+'''
+
+[given]
+file = "example.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The generated file is present."
+given.files."example.rs" = '''
+pub const EXTENSION: &str = ".ts";
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing file is reported."
+then.findings = [{ rule = "#count", path = "." }]

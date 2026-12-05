@@ -1,0 +1,26 @@
+description = "The language readme."
+why = "The scaffold places this file in each generated language crate."
+content = '''
+# {{ lang }}
+The {{ library | default('sample_parser') }} parser reads `.{{ ext | default('sample') }}` files.
+'''
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language name." }
+
+[given]
+file = "example.rs"
+params = { lang = "demo" }
+
+[[scenarios]]
+id = "present"
+scenario = "The generated file is present."
+given.files."example.rs" = '''
+# demo
+The zz_parser parser reads `.ts` files.
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing file is reported."
+then.findings = [{ rule = "#count", path = "." }]

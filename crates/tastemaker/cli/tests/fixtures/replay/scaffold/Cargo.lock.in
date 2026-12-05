@@ -1,0 +1,10 @@
+version = 4
+
+[[package]]
+name = "idiomatic-sh-ryo-zz"
+version = "0.1.0"
+dependencies = ["language-contract"]
+
+[[package]]
+name = "language-contract"
+version = "0.1.0"

@@ -1,0 +1,4 @@
+tastemaker = "0.0.0"
+workspace = { name = "scaffold", dependencies = [{ package = "replay", path = "definitions" }] }
+closed = false
+specs = [{ alias = "language", spec = "replay/language", include = ["languages/{lang}"], count = 1 }]
