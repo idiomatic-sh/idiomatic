@@ -1246,10 +1246,10 @@ def test_a_change_inside_ryo_alone_runs_ryo_and_every_product_that_reads_it() ->
     }
 
 
-def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_waits_for_an_unreleased_ryo() -> None:
+def test_a_change_inside_tastemaker_runs_its_readers_and_resolves_the_pinned_ryo() -> None:
     """A pull request that edits Tastemaker alone runs every product whose checks read Tastemaker's directory: asymptote's, and
-    ryo's, whose test tools name `../tastemaker` among their inputs (crates/ryo/asymptote.toml). Tastemaker builds against ryo's
-    tree, so while ryo's version has no tag its resolution row waits for the release (ryo-gnv5)."""
+    ryo's, whose test tools name `../tastemaker` among their inputs (crates/ryo/asymptote.toml). Tastemaker pins a Git revision,
+    so its resolution row also runs while the local Ryo workspace is unreleased."""
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     released = started(workflow, changed("crates/tastemaker/cli/src/main.rs"))
     assert checked(released) == {
@@ -1259,7 +1259,8 @@ def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_wa
         "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
     }
     waiting = started(workflow, changed("crates/tastemaker/cli/src/main.rs", unreleased=frozenset({"ryo", "tastemaker"})))
-    assert [each for each in released if each not in waiting] == ["check (tastemaker, release-resolution, ubuntu-26.04)"]
+    assert waiting == released
+    assert "check (tastemaker, release-resolution, ubuntu-26.04)" in waiting
     # ryo's own resolution row never waits: ryo builds on no other product's tree.
     assert "check (ryo, release-resolution, ubuntu-26.04)" in started(workflow, changed("crates/ryo/Cargo.toml", unreleased=frozenset({"ryo"})))
 

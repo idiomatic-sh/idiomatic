@@ -3,7 +3,7 @@ id = "design-contracts"
 group = "lint"
 run = ["asymptote", "check", "--root", "design/contracts", "--groups", "docs,contracts"]
 timeout-seconds = 1800
-inputs = ["design", "../../.vale", "../../.vale.ini", "../../tools/install.py"]
+inputs = [".", "../tastemaker", "../../.vale", "../../.vale.ini", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "cargo-fmt"
