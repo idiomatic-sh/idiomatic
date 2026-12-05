@@ -38,7 +38,7 @@ command line's `resources::run`) compose them and hand `InstrumentsOff` in the p
 | C/domain/operators/spec.md | what the crate is: contract, requirements, behaviour |
 | C/domain/operators/api.txt | the exact public interface your built crate must equal: 493 public lines (385 USE CASES, 84 PORTS, 24 FACTORIES), then NO LONGER PUBLIC with its reasons |
 | C/domain/operators/moves.tsv | every file or range to move, from where, and how it changes (883 rows) |
-| C/domain/operators/tests.tsv | every test that must pass (270 rows) |
+| C/domain/operators/tests.tsv | every test that must pass (291 rows: 270 in the crate, 21 in its checks crate) |
 | C/domain/operators/sheet.md | the evidence: 5b (the two calls), 5c (`OperatorsItem`'s shape, crate-internal), 5d (types line by line), 5e (imports), 5t (Tastemaker and the Files tree), 5u (domain pattern), 5j (injection), 5x (grouping without copying cells), 6 (proof), 7 and 7a (perf gains, early stops measured), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2, 4 and 6; they are part of this build, not later. |
@@ -58,7 +58,7 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (section 5); against stubs |
 | S2 | Public interface equals api.txt | prints nothing (493 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_operators` | Builder (section 5); against stubs |
-| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile; against stubs a stub `todo!()` failure is listed STUB-GAP | the 270 rows of tests.tsv, `cargo test` | Builder; Integrator for the full run; stubs; at join |
+| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile; against stubs a stub `todo!()` failure is listed STUB-GAP | the 270 rows of tests.tsv whose destination is the crate, `cargo test` | Builder; Integrator for the full run; stubs; at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row; before done; at join |
 | S5 | Findings identical to build 139 | equal: Ruff 412/413 on three benches and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged; cases 12,770/13,167 | I8 matched price-line workloads; BUILD.md section 2 full parity gate | Integrator (section 5), gate; at join, gate |
 | S6 | Instructions in ryo_operators (G1) | no more than +0.2% at ≥1% non-std reference share against build 139 (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, section 5); gate |
@@ -112,6 +112,12 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
      isolated allocation binary with dhat::Alloc
      installed.
    - Omit the Cargo features table. Tests use only private helpers and local mocks.
+   - Build the checks crate `crates/ryo/crates/domain/idiomatic-sh-ryo-operators-test` (`Cargo.toml` with package
+     `idiomatic-sh-ryo-operators-test`, library `ryo_operators_test`, `publish = false`, one dependency,
+     `idiomatic-sh-ryo-operators`; `src/lib.rs`): one `pub fn` per check of spec section 5.5, and the macros
+     `plan_inputs_cases!(<make>)` and `resources_cases!(<make>)`, each expanding to one `#[test]` per check of its
+     trait, with the promises table of spec 5.5 as the list. It has no fake, mock or helper. Execute and cross_file
+     depend on it as a dev-dependency only.
      No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
    - `[[test]]` targets `allocation` (tests/allocation.rs), `bdd` (tests/bdd.rs, `harness = false`), `points`
      (tests/points.rs); `[[bench]] name = "performance"`, `harness = false`.
@@ -467,8 +473,9 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    d) Measuring: twelve points (below), each `OperatorsPoint` in run/types.rs with its stable name; no point inside a
       per-cell, per-row, per-element or per-token loop. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 270 rows)
-   Counts: 54 carried + 167 restated + 48 new + 1 dropped = 270. Tests whose source is left behind are not carried;
+5. WRITE THE TESTS (tests.tsv, 291 rows)
+   Counts: 54 carried + 167 restated + 69 new + 1 dropped = 291; 21 of the new rows have the checks crate as destination.
+   Tests whose source is left behind are not carried;
       moves.tsv
    gives each file's reason. Test groups follow the one rule `<x>_test/<group>/test.rs`.
 
@@ -489,6 +496,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | Allocations independent of N | `allocations_independent_of_cell_count` (tests/allocation.rs) | new |
    | Behaviour scenarios | tests/features/prepare.feature (2 carried), tests/features/run.feature (2 restated), run by tests/bdd.rs | carried, restated |
    | Case harness | `cases::*` (src/cases.rs) | restated |
+   | The contract checks | the 21 checks of spec 5.5 in the checks crate's `src/lib.rs` | new (21) |
 
    Tests and probes inject local instruments, tree and store mocks. Tests cover operator behavior directly.
    A test reaching an unfinished operator stub records STUB-GAP; the item tests verify the bind in the built crate.
@@ -686,11 +694,11 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
 | G2 | stderr keys and tracing events the gate reads still produced | `RunCounts` kept (execute prints the node counters); STEP-COSTS reads `operators.kernel.<word>` rows | Integrator |
 | H1 | "Owns" is one thing | sheet.md:16-23 "what an operator call means" | Builder (read) |
 | H2 | each perf lever changeable inside this crate alone | L12-L15, L17, L23 one-crate (levers.md); L7 delivered (row 13) | Builder (read) |
-| H3 | Self-contained tests and benches | No Cargo features or shared test code. The local store counts reader, cell and prepare calls; local instruments capture each span and outcome. | Builder |
+| H3 | Self-contained tests and benches | No Cargo features and no test code imported from another crate. The local store counts reader, cell and prepare calls; local instruments capture each span and outcome. | Builder |
 | H4 | Minimal surface | Check the signature and moved-consumer inventory in qa.md against api.txt. Each retained declaration has a caller or forms part of a used signature or port case. | Builder |
 | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/operators` prints nothing | Builder |
 | I2 | moves.tsv covers every file; sources real | every one of the 883 rows done as step 2 | Builder |
-| I3 | tests.tsv carries every old test or says why; direct tests for this crate's implementations | step 5: 270 rows; `run_reads_input_rows`, `run_renders_in_order` | Builder |
+| I3 | tests.tsv carries every old test or says why; direct tests for this crate's implementations | step 5: 291 rows; `run_reads_input_rows`, `run_renders_in_order` | Builder |
 | I4 | every DONE WHEN command runs as written with its expected result | section 5: values and absolute paths, no `REV` or `OUTDIR` | Builder |
 | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` | Builder |
 | J1 | quoted signatures match the code at their revision | read each moves.tsv source at its revision before moving | Builder |
@@ -808,6 +816,7 @@ images (gate-nocopy.md). `IMG` is `/workspaces/idiomatic-target/operators-landin
 | B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |
 | B6 | one item directory per function | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs \| wc -l` | prints 14 |
 | B7 | the PROFILE and numbered checks agree | `python3 $C/checks/profiling.py static domain/operators && python3 "$C/checks/check-workorders.py" "$C"` | prints nothing |
+| B8 | the 21 contract checks exist and the macros expand to them | `cargo test --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators-test/Cargo.toml -- --list` | lists all 21 checks; `plan_inputs_cases!` and `resources_cases!` pass for every implementer named in spec 5.5 (each implementer's done-when) |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.

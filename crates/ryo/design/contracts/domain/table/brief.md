@@ -55,7 +55,7 @@ What you build: The table contract: the logical words every crate uses to read a
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
 | S2 | Public interface equals api.txt | prints nothing (204 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
-| S3 | Every tests.tsv test passes | all 44 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
+| S3 | Every tests.tsv test passes | all 48 rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no non-std crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:87) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
@@ -277,27 +277,42 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
          MEASURED AT A
       POINT below; they are measured out of process by crate. Item 6 PROFILE is the form checks/profiling.py reads.
 
-5. WRITE THE TESTS (tests.tsv, 44 rows)
-   All 44 rows belong to table: 4 restated tests and 40 new tests.
+5. WRITE THE TESTS (tests.tsv, 48 rows)
+   All 48 rows belong to table: 4 restated tests and 44 new tests. 23 of them are the contract's checks, built in the
+   checks crate (item 5b); the rest run in this crate.
 
    | Proves | Tests | File |
    |---|---|---|
-   | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | tests/support/reads.rs |
+   | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | the checks crate's src/lib.rs |
    | main's refusal, restated | `a_column_past_the_row_is_refused` (`TableError::NoSuchColumn { name, shape }`) | src/tables/shape/value_test.rs |
    | the refusal texts | `each_refusal_prints_its_text` (build 139's texts) | src/tables/errors_test.rs |
    | the moved index and row key | `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`; `an_inline_key_compares_and_hashes_as_its_cells` | src/column_index/value_test.rs; src/inline_key/value_test.rs |
    | the shared shape | `a_shape_is_send_and_sync` (const assertion), `a_cloned_shape_shares_its_columns` | src/tables/shape/value_test.rs |
-   | prepare copies no column; fills | `prepare_allocates_the_same_for_two_and_two_hundred_columns`, `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused` | tests/support/reads.rs |
+   | prepare copies no column | `prepare_allocates_the_same_for_two_and_two_hundred_columns` | tests/support/reads.rs |
+   | fills | `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused` | the checks crate's src/lib.rs |
    | warm write and release | `write_release_allocations_are_equal_at_n_and_4n` (equal calls at 1,000 and 4,000 rows, plus the 100,000-row stress case) | tests/allocations.rs |
    | build 139's agreement case | `file_columns_match_owned_cells_in_the_executor_namespace` | tests/support/reads.rs |
    | hot data stays in the store (NOCOPY, sheet 6e) | `a_reader_and_a_cursor_are_copy` (const assertion; compile_fail doctest: a reader holding a Vec fails E0204), `reading_n_cells_allocates_nothing` (N = 1,000 and 100,000; filled columns Number, Span, Flag), `a_cloned_table_shares_its_cells`, `a_fill_reuses_its_spare`, `a_filled_node_or_symbol_column_is_translated_once`, `set_calls_allocate_per_set_not_per_cell` | tests/support/reads.rs |
    | local allocation checks | `local_table_allocation_checks` (under `dhat::Alloc`), `crossings_count_each_call_once` | tests/allocations.rs |
-   | set calls by cursor; keyed reads | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `a_writer_carries_columns_then_takes_whole_columns`, `matching_lists_the_rows_of_one_key`, `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit` | tests/support/reads.rs |
-   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | tests/support/reads.rs |
-   | worker slot, batched probes, populations, allocation and reads | `validated_slot_binds_once`, `keys_survive_one_batched_probe`, `population_equality_compares_piece_content`, `retention_charge_saturates`, `constant_extend_reuses_room`, `fact_reads_stay_borrowed` | tests/support/reads.rs |
+   | set calls by cursor; keyed reads | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `a_writer_carries_columns_then_takes_whole_columns`, `matching_lists_the_rows_of_one_key`, `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit` | the checks crate's src/lib.rs |
+   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `population_reads_its_pieces_in_file_order`, `population_refuses_a_piece_of_another_shape`, `a_key_reads_only_its_files_pieces`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | the checks crate's src/lib.rs |
+   | the population's construction cost on the local store | `a_population_reads_its_pieces_in_file_order` | tests/support/reads.rs |
+   | worker slot, allocation and reads | `validated_slot_binds_once`, `retention_charge_saturates`, `constant_extend_reuses_room`, `fact_reads_stay_borrowed` | tests/support/reads.rs |
+   | batched probes, population equality | `keys_survive_one_batched_probe`, `population_equality_compares_piece_content` | the checks crate's src/lib.rs |
    | the word map | `a_word_map_answers_base_own_reserved_and_absent_words` (base, own and reserved words read as their run words; NO_SYMBOL as the absent word) | src/tables/word_map/value_test.rs |
-   | the store factory | `worker_handles_keep_separate_tables` (`WorkerShare(Count::from(1))` and `(Count::from(4))`) | tests/support/reads.rs |
+   | the store factory | `worker_handles_keep_separate_tables` (`WorkerShare(Count::from(1))` and `(Count::from(4))`) | the checks crate's src/lib.rs |
+   | the carry numbers | `file_reuses_or_assigns_an_id`, `word_propagates_a_refusal` | the checks crate's src/lib.rs |
    | the layout is unreachable | `the_layout_cannot_be_reached` (compile_fail doctest) | src/tables/interface.rs |
+
+5b. BUILD THE CHECKS CRATE (spec 5.5)
+   Path `crates/ryo/crates/domain/idiomatic-sh-ryo-table-test` (`crates/domain/idiomatic-sh-ryo-table-test`), package
+   idiomatic-sh-ryo-table-test, lib `ryo_table_test`, `publish = false`, `[dependencies]` idiomatic-sh-ryo-table only,
+   no features. It exports one `pub fn` per check of spec 5.5's promises table, generic over its trait, and the
+   macros `ryo_table_test::tables_cases!(<make>)` (`<make>` builds a `Tables` store),
+   `ryo_table_test::store_factory_cases!(<make>)` (`<make>` builds a `StoreFactory`) and
+   `ryo_table_test::carry_numbers_cases!(<make>)` (`<make>` builds a `CarryNumbers`), each expanding to one `#[test]`
+   per check. It exports no fake, mock or helper, builds its inputs and expected answers itself and checks promises
+   only, never layout or speed. This crate does not implement its own traits, so it runs no `_cases!` call.
 
 6. PROFILE
    TAKES INSTRUMENTS: none: value methods execute inside the caller’s measured boundary; every point of the table
@@ -584,6 +599,7 @@ tail -n +3 $C/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/
 | I12 | the PROFILE item holds and no per-crate measure is missing | see I12 below | verifier exits 0 with no diagnostic |
 | I14 | integrator checks the priced release, metered controls and default install after landing_nocopy | see I14 below | six successful G1–G6 receipts for this revision and run; readable symbol tables, plain METER absent, all metered controls exercised, sole installed CLI ryo |
 | I15 | upgrade §6 index attribution after §§1–2 | see I15 below | both same-findings traces have positive call totals and Ir; price fastapi against 109,162 calls and 548,984,111 Ir, target about 391 M Ir and Python one-worker CPU beyond NF; record and explain remaining calls per §6.6 |
+| I16 | every `_cases!` macro passes for every implementer named in spec 5.5 | `cargo nextest run --manifest-path "$ST" -p idiomatic-sh-ryo-store` | exits 0 with the store's `tables_cases!` and `store_factory_cases!` tests passing, none ignored |
 
 ```bash
 # I15: execute the published index attribution on the paired traces from gate-nocopy.md §8.1.
@@ -707,7 +723,7 @@ file.
 | Add a Cargo feature, import external test code, read the environment or add a mode argument. |
 | Time, count or trace anything; import ryo_profile; build a kit or a tool inside the crate. |
 | Remove a contract. |
-| Touch any file outside this crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
+| Touch any file outside this crate's folder, the checks crate's folder, the files moves.tsv names and build-notes.md; never edit a contracts page. |
 
 Decisions this build follows (DECISIONS.md 1.1, 1.2; spec.md section 10): logical words only, no layout in the
    interface; table is its own crate in domain. Decision 10: `write_filled` answers a `Filler`. The store validates it

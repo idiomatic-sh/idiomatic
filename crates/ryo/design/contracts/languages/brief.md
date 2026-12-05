@@ -38,7 +38,7 @@ price-line-run.py tag. Set artifacts to the integration artifact directory used 
 | spec.md | what the crates are: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface: all listed public declarations |
 | moves.tsv | every file to move, from where, and how it changes (1,597 rows, all 10,761 tip files under crates/ryo/languages) |
-| tests.tsv | every test that must pass (404 rows) |
+| tests.tsv | every test that must pass (413 rows) |
 | sheet.md | the evidence: 5 the drafted interface, 5t files and Tastemaker, 5v call sites of the author library's named answers and provider-local fixture data, 5w enum variants, 5L the move of `indent-region` and `mention`, 5x every lint silencer of the moved code, 5r notes for other crates, 7 perf, 8 benchmarks, 9 checks, Profiling |
 | fit.rs | provider entry points compiled with a local kit and registrar in each of the nine stubs |
 | outbound/language/api.txt | the words a language writes |
@@ -100,7 +100,7 @@ flat "+0.5%".
 |---|---|---|---|---|
 | S1 | compiles clean, each of the nine | no FAIL line, no warning | the `RUSTFLAGS=-Dwarnings cargo check` loop of section 5 | Builder |
 | S2 | public interface | `listing-diff.py ryo_<lang>` prints nothing for all nine (all listed public declarations) | the `cargo public-api` loop of section 5 | Builder |
-| S3 | tests | tests.tsv, 404 rows: each language's rows pass, none ignored; the 2 Tastemaker rows pass at `tm check` | `cargo test -p idiomatic-sh-ryo-$L` | Builder (stub-free), Integrator |
+| S3 | tests | tests.tsv, 413 rows: each language's rows pass, none ignored; the 2 Tastemaker rows pass at `tm check` | `cargo test -p idiomatic-sh-ryo-$L` | Builder (stub-free), Integrator |
 | S4 | checklist | every applicable line of REVIEW-CHECKLIST.md A1-N59 PASS | section 4 | Builder, Integrator |
 | S5 | same findings and parity | findings identical to build 139 on the 12 workloads; Ruff 12,770/13,167 overall; dagster 412/413 and 411/413, Oxlint 2,644/2,687, Clippy 1,015/1,015, Tastemaker 294/294 (parity suites: Ruff 12,770 cases, Oxlint 2,644, Clippy 1,015, unchanged) | landing-gate.sh step 1 | Integrator |
 | S6 | frozen routes | each language's `tests/routes` counts and digests unchanged; rename only IndentRegion to indent-region and Mention to mention | `cargo test -p idiomatic-sh-ryo-$L` | Builder |
@@ -138,7 +138,8 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    - `[dependencies]` idiomatic-sh-ryo-language and the outside crates of section 1; python drops its unused optional
      `ryo_relations` (Cargo.toml:35, :60 at 2a207464c).
    - External dev dependencies are dhat, sha2 and divan, plus Rust tempfile and Python serde_json where used.
-     Use the normal language dependency without test code. Declare no Cargo features and no Ryo dev dependencies.
+     Use the normal language dependency without test code. Declare no Cargo features. The one Ryo dev dependency is
+     `idiomatic-sh-ryo-language-test` (outbound/language spec.md 5.5), never on the IMPORTS line.
      All nine test their walk and project. Four read manifests; five check each unsupported manifest relation.
      Use a local zero-sized QuietKit for untimed assertions and allocation baselines, and PointLog for event checks.
    - Keep test-only modules private. A target that needs crate-private parser or project internals declares the
@@ -358,7 +359,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
       its
    constructor, spec.md section 9). Measuring: item 6. Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 404 rows: 251 carried, 83 restated, 70 new)
+5. WRITE THE TESTS (tests.tsv, 413 rows: 251 carried, 83 restated, 79 new)
 
    Every real `#[test]` at the tip is carried (the sheet's 500 counted 208 `#[test]` lines in rust's source fixtures,
    text the rust language reads, not tests).
@@ -390,13 +391,14 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
    | `growth_harness_holds` (tests/growth.rs): the eight that lack python's harness | growth | new |
    | `<lang>_enters_every_point` (tests/points.rs, `PointLog::default()`), all nine | matched events and row totals for this provider’s declared points (N42) | new |
    | `python_walk_answers_uses_project` (walk/use_case_test.rs) | python uses the project (perf row 4) | new |
+   | `contract_checks` (walk/use_case_test.rs), all nine | one `ryo_language_test::connection_cases!(crate::linked(QuietKit).expect("fixed names"), <samples>)` runs the 13 shared checks of spec.md 5.5 on the language's own samples; `use_case_test.rs` builds the (path, bytes) list `<samples>` itself from its tests/fixtures source files, with no new module or public name; css, html, json and markdown keep their `the_linked_provider_hands_the_engine_its_numbered_visit` row beside it | new |
 
    The restated tests, by name:
 
    | Language | Tests |
    |---|---|
    | all nine | `paired allocation comparison` (tests/allocation.rs, restored from main: each sample's walk against the parser library alone, both counted through `dhat`); the numbered visit (tests/numbered.rs: `main`, python `a_python_file_is_lent_numbered`, toml `a_toml_file_is_lent_numbered`) |
-   | css, html, json, markdown | `the_kind_count_is_the_count_of_the_languages_kinds`, `the_linked_provider_hands_the_engine_its_numbered_visit`, `the_walk_names_each_kind_and_each_field_at_its_code` (walk/use_case_test.rs) |
+   | css, html, json, markdown | `the_kind_count_is_the_count_of_the_languages_kinds`, `the_walk_names_each_kind_and_each_field_at_its_code` (walk/use_case_test.rs) |
    | html, json, markdown, toml, go, typescript, rust, python | the B133 syntax adapter `succeeds` rows (swc_html_parser, jsonc_parser, pulldown_cmark walk_test, toml_parser adapter_test and walk_test, tree_sitter_go, oxc_parser, ra_ap_syntax, ruff_python_parser and its annotation, declaration, future (+ `uninitialized_locals_have_no_outer_use`), lexical, options, scopes services); rust, toml, typescript `fake_test` `succeeds` |
    | python | `indent_region: region columns preserve identities and byte coordinates`; key_facts, shape_facts, model names `succeeds`; manifests analyzed_source, project_namespace_membership `succeeds`, `each_import_of_a_module_of_the_repository_is_a_row_to_its_file`; `a_file_read_alone_has_the_rows_it_has_in_the_whole_request`; `the_python_files_are_examined_when_a_relation_of_the_links_is_asked_for`; walk `succeeds`, `refuses`, and the groups `absent`, `fixed`, `growth`, `keys` (`use_case_test/<group>/test.rs`) |
    | rust | `mention: a_row_is_5_numbers_in_column_order` |
@@ -696,6 +698,7 @@ The fake and parser use that same port. Traverse through the concrete Tee and re
 | B4 | no SDK path, old macro, `ParseContract`, `NodeTableBuilder`, `FileWords`, `dyn Rows` or lint silencer is left (outside the source fixtures the tests read and the Clippy rule cases, which are text) | see B4 below | prints nothing |
 | B5 | `walk()` is off the product surface | see B5 below | prints nothing |
 | B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static languages` | prints nothing |
+| B7 | each of the nine runs the shared contract checks (spec.md 5.5) | see B7 below | `connection_cases!` passes for every implementer named in 5.5: all 13 checks in each of the nine, none ignored |
 
 ```bash
 # B1: compile the nine crates with every warning as an error, against the stubs.
@@ -727,6 +730,12 @@ test "$?" -eq 1 || exit 1
 # B5: no lib.rs offers walk() or walk_with_settings(), generic or not.
 git -C "$TREE" grep -n -E 'pub fn walk(_with_settings)?(<|\()' -- 'crates/ryo/crates/languages/*/src/lib.rs' && exit 1
 test "$?" -eq 1 || exit 1
+# B7: each language runs ryo_language_test::connection_cases! once in its walk use_case_test.rs and passes all 13 checks.
+for L in css go html json markdown python rust toml typescript; do
+  git -C "$TREE" grep -q 'ryo_language_test::connection_cases!' -- "crates/ryo/crates/languages/idiomatic-sh-ryo-$L/src/inbound/use_cases/walk/use_case_test.rs" || exit 1
+  test "$(cargo test --offline -p "idiomatic-sh-ryo-$L" --lib -- --list | grep -c -E '^(.*::)?(every_span_lies_inside_the_file|every_kind_is_within_the_kind_count|a_recognised_sample_walks_and_is_lent_once|the_same_bytes_give_the_same_facts_twice|a_fill_answers_only_what_was_asked|a_fill_is_whole_whatever_the_demand|a_relation_never_answered_is_refused_with_its_cause|coverage_does_not_change_with_a_file|a_path_the_language_does_not_read_is_unsupported|an_empty_file_walks_without_error|notes_are_written_only_when_wanted|named_answers_once_per_schema_in_order|an_empty_project_resolves_with_no_rows): test$')" -eq 13 || exit 1
+  cargo test --offline -p "idiomatic-sh-ryo-$L" --lib || exit 1
+done
 ```
 
 For I11 register the same fill and project fixtures, with identical file counts and bytes, on all nine reference

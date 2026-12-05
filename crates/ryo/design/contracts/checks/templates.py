@@ -54,7 +54,7 @@ def compare(where, form, page, out):
             seen.add(k)
             top = max(top, k)
     for k, h in enumerate(want):
-        if k not in seen:
+        if k not in seen and h != "### 5.5 Contract checks":  # the template marks 5.5 optional
             out.append(f"{where}: heading `{h}` is missing")
 
 

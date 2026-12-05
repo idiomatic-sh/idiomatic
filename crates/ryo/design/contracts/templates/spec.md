@@ -44,9 +44,11 @@ One paragraph: what the crate owns, and why it exists as its own crate.
 | Copy sheet IMPORTS, including none | Exact manifest versions | Named listing callers | Actual cadence |
 
 Each crate's tests and fit.rs probe cover only itself. Create test inputs locally and mock other crates' traits
-locally. Test each implementation in its own crate. The probe checks that the crate's own listing composes and
-asserts nothing about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
-including `fixtures`. No crate uses another crate's test code or test inputs.
+locally. Test each implementation in its own crate, and run the checks crate of each contract it implements. The
+probe checks that the crate's own listing composes and asserts nothing about another crate's behaviour. No crate
+exports test code, except a contract's `-test` checks crate (5.5), or has a Cargo feature for tests, including
+`fixtures`. No crate uses another crate's test code or test inputs, except the checks crate of a contract it
+implements, as a dev-dependency.
 
 ## 5. Contract
 
@@ -96,6 +98,27 @@ pub enum ExampleAnswer {
     Absent,
 }
 ```
+
+### 5.5 Contract checks
+
+<!-- Optional. Write it only when the crate is a contract crate (another crate implements one of its public traits)
+     or implements another crate's trait. Otherwise omit the section. Use the shape that applies. -->
+
+Contract crate:
+
+The checks crate is `crates/<layer>/idiomatic-sh-ryo-<name>-test`, library `ryo_<name>_test`, `publish = false`,
+depending on `idiomatic-sh-ryo-<name>` only. There is one macro per trait an implementer hands in,
+`ryo_<name>_test::<trait_snake>_cases!(<make>)`, where `<make>` is an expression that builds the implementation under
+test. Implementers: `<crate>` (`<Type>`).
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| What the trait promises | The `///` line | <promise_in_snake_case> |
+
+Implementer:
+
+- `<Trait>` is implemented by `<Type>`. Dev-dependency `idiomatic-sh-ryo-<name>-test`. In `<primitive>_test.rs`:
+  `ryo_<name>_test::<trait_snake>_cases!(<make expression for the type>)`.
 
 ## 6. Requirements
 

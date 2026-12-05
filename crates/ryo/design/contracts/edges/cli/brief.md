@@ -127,6 +127,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    - `[dependencies]`: the Ryo crates of section 1, the nine languages (always linked: no per-language feature, F17),
      the outside crates of section 1. Never idiomatic-sh-ryo-profile (owner D5).
    - No crate features. The package exports no test code.
+   - `idiomatic-sh-ryo-lint-test` is a `[dev-dependencies]` entry only, not on the `IMPORTS:` line (spec 5.5).
    - ONE `[[bin]] name = "ryo"` (src/main.rs). `ryo-profile` is the tools package's (outbound/profile's pages).
    - `[dev-dependencies]`: as section 1's Dev row.
    - `[[bench]] name = "performance"`, `harness = false`. `build.rs` writes `src/languages.rs`.
@@ -283,8 +284,9 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    | output_test.rs (12), pager_test.rs (5), progress_test.rs (2), schemas_test.rs (3 carried `succeeds`, `refuses`, `fails` + the row sink's 4 restated as `rows_succeed_as_the_collected_writer`, `rows_succeed_as_the_fake_writer`, `rows_refuse_as_the_fake_writer`, `rows_fail_as_the_fake_writer`) | output | tests.tsv rows |
    | src/languages_test.rs: the_walk_does_not_enter_the_directories_the_linked_languages_declare, the_linked_languages_declare_their_directories | one language list | restated (2) |
    | resources/query/run/command_test.rs: succeeds, refuses, fails, the_rows_shape_keeps_every_row_and_counts_past_the_limit, the_executor_answers_as_the_old_engine_does (the 45 frozen recorded(steady(result)) snapshots byte for byte); run/schemas_test.rs (3) | query run | restated (5), carried (3) |
-   | resources/query/run/command_test.rs: query_run_names_no_sdk_type, query_run_composes_one_scheduler (injected scheduler identity and selected entry), the_refusal_port_spans_every_validate_refusal, query_run_crosses_lint_once (C7, F3: `answered`, `CliRefusal` and `composition::rows_ports` over fakes) | query run through its seam | new (4) |
+   | resources/query/run/command_test.rs: query_run_names_no_sdk_type, query_run_composes_one_scheduler (injected scheduler identity and selected entry), query_run_crosses_lint_once (C7, F3: `answered`, `CliRefusal` and `composition::rows_ports` over fakes) | query run through its seam | new (4) |
    | validate/command_test.rs (2), validate/schemas_test.rs (2): succeeds, refuses | query validate | tests.tsv rows |
+   | run/composition_test.rs, run/schemas_test.rs: the two `_cases!` calls of spec 5.5 | `CliRefusal`, `Headings` | new (2) |
    | tests/command_line.rs (7), tests/command_tree.rs (11), tests/readme.rs (1) | the command tree and line | command tests carried; README restated on local data |
    | 39 SDK replay cases | SDK and language semantics outside the CLI boundary | dropped under D8 |
    | tests/smoke.rs: installs_and_runs, publishes_dry_run, links_its_languages | smoke, run at release (decision 8) | carried 2, restated 4 |
@@ -296,7 +298,8 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    Smoke fixtures use build 139 replay/sdk.rs:15-47, including JSONC and both TypeScript extensions.
    Assert the comment query returns each fixture path and its expected comment.
 
-   Test the CLI refusal mapper and private output writer directly. Supply all mock implementations locally.
+   Test the CLI refusal mapper and private output writer directly. Supply all mock implementations locally. Make the
+   two `_cases!` calls of spec 5.5 pass.
 
 6. PROFILE
    MAY IMPORT: measure, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
@@ -414,7 +417,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | G2 stderr keys and events | the progress line unchanged; no `--timings` output (removed, F10) | read the built crate | Integrator |
 | H1 owns one thing | "one command line turned into one call, its answer printed" | read the built crate | Builder |
 | H2 levers change in one crate | allocator in main.rs; teardown in each composition.rs | read the built crate | Builder |
-| H3 self-contained | CLI tests its own adapters with private mocks. No test exports, features or SDK dependency. | self-contained.py and fit.rs | Builder |
+| H3 self-contained | CLI tests its own adapters with private mocks and runs lint's checks crate (dev-dependency only). No test exports, features or SDK dependency. | self-contained.py and fit.rs | Builder |
 | H4 minimal surface | Four public items. The binary and profiler call run. The command-tree tests call command. | minimal-surface.py, B2 and sheet §5j | Builder |
 | I1 no open choice; commands | `check-workorders.py` prints nothing for edges/cli | `check-workorders.py` | Builder |
 | I2 moves cover the concept | `coverage.py` 0 failures | `coverage.py` | Builder |
@@ -513,7 +516,7 @@ Run from the integration repository root. Set C to the absolute contracts direct
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing and exits 0 |
 | B3 | clippy is clean | `cargo clippy --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B4 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B4 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP; every `_cases!` macro passes for every implementer named in 5.5 |
 | B5 | main's 3 smoke tests build (they run at release, decision 8) | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --test smoke --no-run` | exits 0 |
 | B6 | no SDK, old crate, flag, clock or timing span in the crate | see B6 below | prints nothing |
 | B7 | the package names no `ryo_profile` and depends on no idiomatic-sh-ryo-profile (owner D5) | see B7 below | prints nothing |

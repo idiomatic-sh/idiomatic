@@ -1494,7 +1494,8 @@ text and reason
 configuration and walking support and TypeScript's embedded and manifest compositions. D8 is accepted.
 The owner requires "crates should be self contained" and "you can just mock the fixutr".
 Each provider uses a local QuietKit or PointLog. Its normal language dependency is plain.
-Each package has no Cargo features and uses only external dev dependencies. All nine test their walk and project.
+Each package has no Cargo features; its dev dependencies are external ones and `idiomatic-sh-ryo-language-test`,
+which runs the shared contract checks (spec 5.5). All nine test their walk and project.
 Four exercise their own manifest readers. Five check their declared absence reasons and empty project answers. See 5d.
 
 **11. The allocation baseline.** Each fixture calls the original read_tree traversal with a discard builder.

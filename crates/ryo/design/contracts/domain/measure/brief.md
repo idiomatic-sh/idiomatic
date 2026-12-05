@@ -30,8 +30,8 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (32 public lines) your built crate must equal |
-| moves.tsv | manifest, README, source and bench inventory (22 rows); tests.tsv adds tests/listing.rs |
-| tests.tsv | every test that must pass (8 rows) |
+| moves.tsv | manifest, README, source and bench inventory (22 rows); tests.tsv adds tests/listing.rs and tests/contract.rs |
+| tests.tsv | every test that must pass (13 rows) |
 | sheet.md | the evidence: section 0 (the design), section 8 (benchmarks), section 9 (checks) |
 | fit.rs | the compile probes of the listing (the stub compile runs them) |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
@@ -56,7 +56,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, 0 warnings | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | Builder |
 | S2 | public interface equals api.txt | empty listing diff and passing listing test (32 public lines) | `cargo public-api` and `listing-diff.py ryo_measure` and real-crate listing tests (B2) | Builder |
-| S3 | every tests.tsv test passes | the 8 rows pass, none ignored | `cargo test -p idiomatic-sh-ryo-measure` (in the crate: `cargo test`) | Builder, Integrator |
+| S3 | every tests.tsv test passes | the 13 rows pass, none ignored | `cargo test -p idiomatic-sh-ryo-measure` (in the crate: `cargo test`) | Builder, Integrator |
 | S4 | checklist A to N | every line PASS or `n/a` with its reason | section 4 | Builder, Integrator |
 | S5 | findings identical to build 139 | n/a: the crate makes no finding; with `InstrumentsOff` every caller runs build 139's code path | n/a | n/a |
 | S6 | G1 instructions in every crate, `InstrumentsOff` composed | no non-std crate of at least 1% of build 139's total, and no program total, more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13; gate-outcome.md:30-31); this is the crate's whole purpose | `PRICE_BY_CRATE=1 price-root-split.py`, median of 3 passes (section 5) | Integrator |
@@ -73,7 +73,8 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    Cargo.toml (package `idiomatic-sh-ryo-measure`, library `ryo_measure`):
    - no `[dependencies]` at all (Tastemaker `measure-is-pure`);
-   - `[dev-dependencies]`: divan =0.1.21;
+   - `[dev-dependencies]`: divan =0.1.21 and `idiomatic-sh-ryo-measure-test` (its own checks crate, run from
+     tests/contract.rs; spec 5.5);
    - no Cargo features;
    - `[[bench]] name = "performance", harness = false`.
 
@@ -89,6 +90,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    ├── benches/                                # benchmarks only, never in the product
    │   └── performance.rs                      # bare loop, Off span and Off outcome at N and 4N
    ├── tests/                                  # tests that need the built crate
+   │   ├── contract.rs                         # ryo_measure_test::instruments_cases!(InstrumentsOff::new())
    │   └── listing.rs                          # the built public API equals api.txt
    └── src/                                    # the crate's code, one concept
        ├── cases.rs                            # shared test-only CASES runner support
@@ -122,12 +124,12 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | new | src/instruments/interface.rs | new | `pub trait Instruments: Clone + Send + Sync + 'static { type Start; fn enter(&self, PointName) -> Self::Start; fn leave(&self, Self::Start, RowsIn, RowsOut); fn outcome(&self, PointName, OutcomeName); }` |
    | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn new` |
    | new | src/instruments/types.rs | new | `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` |
-   | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and its nested calls run directly on two workers |
+   | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and a local mock's nested batch |
    | new | benches/performance.rs | new | divan: `bare_probe`, `off_probe`, `off_outcome` at N and 4N |
 
    The remaining moves rows place each opaque value and its round-trip cases in its own value directory.
    The test module `src/cases.rs` supplies the template Case, Word and run for CASES tables.
-   Create `tests/listing.rs` from its tests.tsv row.
+   Create `tests/listing.rs` and `tests/contract.rs` from their tests.tsv rows.
 
    Left behind:
 
@@ -180,7 +182,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    Measuring: this crate defines the trait and its Off; it has no service that does measured work, so it takes no
    instruments and has no points. Nothing here runs per cell, row, element or token.
 
-5. WRITE THE TESTS (tests.tsv, 8 rows): carried 0, restated 0, new 8. No build 139 test exists for this crate.
+5. WRITE THE TESTS (tests.tsv, 13 rows): carried 0, restated 0, new 13. No build 139 test exists for this crate.
 
    The two Off rows are named CASES entries in one succeeds runner calling run with Word::Succeeds.
    The four value_test.rs files each run their named round-trip case from tests.tsv.
@@ -188,9 +190,17 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | Test | Proves | carried / restated / new |
    |---|---|---|
    | `succeeds [zero_sized]` (src/instruments/service_test.rs) | `size_of::<InstrumentsOff>() == 0` and `size_of::<Unmeasured>() == 0` | new |
-   | `succeeds [off_nested_workers]` | call Off directly on two workers, emit outcomes and close nested spans with their row counts, including early return | new |
+   | `nested_points_close_innermost_first_on_each_worker`, `enter_returns_its_start_without_failing`, `leave_accepts_zero_rows`, `outcome_counts_one_answer_at_a_point`, `a_clone_measures_on_another_thread` (the checks crate's src/lib.rs, spec 5.5) | the trait's promises, checked on any implementation | new |
+   | `off_passes_the_instruments_cases` (tests/contract.rs) | `ryo_measure_test::instruments_cases!(InstrumentsOff::new())` passes | new |
    | succeeds [local_nested_batch] | a private mock sees the nested worker counts, outcomes and one enter per batch at N and 4N | new |
    | `listing_matches` (tests/listing.rs) | the built paths, signatures and bounds match (B2) | new |
+
+   Build the checks crate beside this one (spec 5.5): `crates/ryo/crates/domain/idiomatic-sh-ryo-measure-test`,
+   package idiomatic-sh-ryo-measure-test, library `ryo_measure_test`, `publish = false`, `[dependencies]`
+   idiomatic-sh-ryo-measure only, no features. It exports one `pub fn` per promise of the table in spec 5.5, generic
+   over `I: Instruments`, and the macro `ryo_measure_test::instruments_cases!(<make>)`, which expands to one `#[test]`
+   per check. It exports no fake, mock or recorder and checks promises only. Measure runs it on its own Off from
+   tests/contract.rs; `ryo_profile` runs it on each adapter.
 
 6. PROFILE
    TAKES INSTRUMENTS: none: this crate defines the trait and its Off; it has no service that does measured work.
@@ -232,7 +242,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    |---|---|
    | `crate-measure` (`idiomatic.arch/crate`, tm-entries.md §5.5 and §5.8) | the crate's identity |
    | `domain-measure` (`idiomatic.arch/domain`, tm-entries.md §5.5 and §5.8) | the domain-layer file roles; `ordinary concept with private service tests` |
-   | `idiomatic.arch/internal-package-allowlist` (tm-entries.md §5.5 and §5.8) | `allowed-packages = []` |
+   | `idiomatic.arch/internal-package-allowlist` (tm-entries.md §5.5 and §5.8) | `allowed-packages = []`; the checks crate is its one dev-dependency |
    | `measure-is-pure` (tm-entries.md §10b) | no-normal-dependencies reports every normal declaration, including renamed, workspace-inherited and target-specific dependencies; dev dependencies are available to tests |
    | workspace rules `service-takes-instruments` (does not apply to this crate), `instruments-composed-at-edge`, `no-local-timing` (tm-entries.md §5.5 and §5.8) | every other crate's use of this trait |
    | `every-tool-has-off` (tm-entries.md §5.5 and §5.8) | retired (one Off for the one trait): no check runs it |
@@ -280,11 +290,11 @@ one-trait design.
 | G2 | gate stderr keys still produced | n/a: produces no key; `InstrumentsRunCountersAdapter` supplies the clock record that the edge prints | n/a |
 | H1 | owns one thing | the contract of measuring at points | Builder |
 | H2 | each lever changeable here alone | n/a: no lever | n/a |
-| H3 | tests are self-contained | local mock; no Ryo dev-dependencies; no exported test API or Cargo features | Builder |
+| H3 | tests are self-contained | local mock; the one Ryo dev-dependency is its own checks crate; no exported test API but that crate's, no Cargo features | Builder |
 | H4 | each export has a caller or belongs to a used signature | sheet section 9 inventory; B2 exact paths | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 checks/check-workorders.py .` prints nothing for measure | Builder |
 | I2 | moves.tsv and tests.tsv cover every file | `python3 checks/coverage.py` 0 failures; all rows new | Builder |
-| I3 | tests carried or explained | all 9 cases are new; private tests call Off and exercise the interface locally | Builder |
+| I3 | tests carried or explained | all 13 rows are new; the checks crate and private tests call Off and exercise the interface | Builder |
 | I4 | DONE WHEN commands run as written | item 9 commands and required source receipts | Builder |
 | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check (with `fit.rs`), 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
@@ -366,7 +376,7 @@ one-trait design.
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | listing diff empty; listing test exits 0 |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 13 rows pass, zero ignored; measure imports no stub |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
@@ -408,7 +418,7 @@ and all P29 syscall counts attributed to measure to equal zero.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure` | the 8 rows of tests.tsv pass, none ignored |
+| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure` | the 13 rows of tests.tsv pass, none ignored |
 | I2 | the crate depends on nothing | see I2 below | prints 0 |
 | I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | exit 0 with zero findings on measure |
 | I4 | no test-only code and no real tool in a release image (G4, G5) | see I4 below | exits 0 with no matches |
@@ -421,6 +431,7 @@ and all P29 syscall counts attributed to measure to equal zero.
 | I11 | the Off costs what nothing costs (S10, REQ-MEASURE-2) | see I11 below | both isolated Ir totals exist, are positive and equal |
 | I12 | matrix refusal controls | see I12 below | good captures pass I10; every single-field corruption exits nonzero |
 | I13 | judged bar cells on matched windows | `grep -Fx "GATE-COMPARE PASS" "$OUTDIR/G2.log"` | exits 0 after the priced revision produces the matching G2 receipt under gate-nocopy section 8 |
+| I14 | `instruments_cases!` passes for every implementer named in spec 5.5 | `cargo test -p idiomatic-sh-ryo-measure --test contract` here; the profile brief runs the ten adapters | exits 0 with the generated tests passing, none ignored |
 
 ```bash
 # I2: count the crate's normal dependencies (measure-is-pure: none).

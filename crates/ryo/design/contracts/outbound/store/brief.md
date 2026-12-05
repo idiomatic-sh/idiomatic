@@ -33,7 +33,7 @@ and the `I: Instruments` adapter, and pass `Stores` as the `StoreFactory` to eve
 | spec.md | what the crate is: contract, requirements, behaviour, decisions 1 to 19 |
 | api.txt | the exact public interface (147 public lines above NO LONGER PUBLIC: 28 USE CASES, 110 PORTS, 9 FACTORIES) your built crate must equal |
 | moves.tsv | every file or range to move, from where, and how it changes (78 rows) |
-| tests.tsv | every test that must pass (39 rows) |
+| tests.tsv | every test that must pass (40 rows) |
 | sheet.md | the evidence: sections 5 (the interface), 5j (injection), 5t (files: every path), 5u (domain pattern), 6 (proof), 7 (perf gains), 8, 9, 10, Reconciled, Profiling |
 | mechanisms.md | M1, M3, M4, M5, M6 (removed), M13, M47 |
 | domain/table/api.txt | the contract you implement |
@@ -64,7 +64,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (section 5) | in the worktree, against the stubs |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (147 public lines) | Builder (section 5) | in the worktree |
-| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (39 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (40 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's | Integrator, gate | after the layer joins |
 | Instructions in this crate and total (G1) | `price-root-split.py` with `PRICE_BY_CRATE=1`, pack, renumber, population and answers in the same image (decision 7) | TOTAL within +0.2%; ryo_store within +0.2% at >=1% of baseline Ir on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 |
@@ -80,17 +80,14 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
 ## 3. Steps
 
-1. CREATE THE CRATE
-   Cargo.toml:
-      [package] name = "idiomatic-sh-ryo-store"; [lib] name = "ryo_store"; [lints] workspace = true
-      [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure, rustc-hash
-      [dev-dependencies] dhat (the allocation tests' global allocator, build 139's counter,
-         ledger L2); divan
-      [features] none (the `crossings` feature is gone: the crossing test counts through `LocalInstruments` over the
-         store's own points)
-      [[bench]] name = "performance", harness = false
-      No other Ryo crate (no symbols, scheduler, tree, relations).
-   The src tree (sheet 5t; every file named by its primitive; each within 400 lines):
+1. CREATE THE CRATE Cargo.toml: [package] name = "idiomatic-sh-ryo-store"; [lib] name = "ryo_store"; [lints] workspace
+   = true [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure, rustc-hash [dev-dependencies] dhat
+   (the allocation tests' global allocator, build 139's counter, ledger L2); divan; idiomatic-sh-ryo-table-test
+   (domain/table's checks crate, run by `ryo_table_test::tables_cases!` and `store_factory_cases!` in
+   src/domain/tables/service_test.rs; dev-dependency only) [features] none (the `crossings` feature is gone: the
+   crossing test counts through `LocalInstruments` over the store's own points) [[bench]] name = "performance",
+   harness = false No other Ryo crate (no symbols, scheduler, tree, relations). The src tree (sheet 5t; every file
+   named by its primitive; each within 400 lines):
 
    ```text
    idiomatic-sh-ryo-store/
@@ -292,16 +289,20 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
       `StoreFactory`.
    Default compositions pass `InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 39 rows)
+5. WRITE THE TESTS (tests.tsv, 40 rows)
    Store tests exercise worker isolation, readback, release, packing, sharing and Send bounds, plus the
    pool rows (main's 4 room and 7 pool rows, the injected-pool test); renumber, the answer rows, the column index and
    `write_retained`; the three NOCOPY binaries (allocations, crossings, translation), each alone in its process; the
    restored bench; the points test. Each test by name, grouped by file and what it proves:
-   `src/domain/tables/service_test.rs` (new, 1): a population hands its pieces to be read in hand
-      `a_population_hands_its_pieces_in_hand`
+   `src/domain/tables/service_test.rs` (new, 3): a population hands its pieces to be read in hand; the table
+      contract's checks pass for the store: `ryo_table_test::tables_cases!(<a Stores worker>)` and
+      `ryo_table_test::store_factory_cases!(Stores::new(ColumnPoolService::new(InstrumentsOff::new()),
+      InstrumentsOff::new()))`, the two calls spec 5.5 names
+      `a_population_hands_its_pieces_in_hand`, `store_passes_the_table_cases`, `store_passes_the_store_factory_cases`
    `tests/allocations.rs` runs store_reads_empty_and_multi_piece_populations under its single profiler.
-   `src/domain/tables/store/value_test.rs` (restated, 6): a filled table reads back what was written
-      `appended_rows_are_read_back`, `the_next_file_replaces_the_rows_of_the_one_before`,
+   `src/domain/tables/store/value_test.rs` (restated, 5): the store's own rows (the contract's readback case now runs
+      through the checks crate)
+      `the_next_file_replaces_the_rows_of_the_one_before`,
       `releasing_before_appending_keeps_nothing`, `words_wait_in_a_bucket_until_the_finish`,
       `a_worker_finished_on_its_own_holds_what_it_kept`, `packed_words_come_back_as_the_words_kept`
    `src/domain/tables/packed_words/value_test.rs` (new, 1): Constant, Sequence, Byte, Short, Int and Full each read
@@ -545,11 +546,11 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | G2 | stderr keys and tracing events the gate reads are still produced | the store prints nothing the gate reads (step 7) | Builder |
 | H1 | "Owns" is one thing, without "and" | sheet.md section 1: "The run's tables in memory" | Builder |
 | H2 | each perf lever could be changed inside this crate alone | levers L25, L31-L35 inside the store (L34, L35 a second `ColumnPool`); L39 not carried | Builder |
-| H3 | D8 self-contained tests | Only table and measure are Ryo dependencies. Use the local Instruments mock and test Store and Stores directly. | Builder |
+| H3 | D8 self-contained tests | Only table and measure are Ryo dependencies; the one dev-dependency is domain/table's checks crate. Use the local Instruments mock, test Store and Stores directly and run `ryo_table_test::tables_cases!` and `store_factory_cases!` once each. | Builder |
 | H4 | minimal public surface | Compare the built listing with api.txt; see the consumer audit in sheet.md section 5. | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 $C/checks/check-workorders.py "$C"` prints nothing for outbound/store | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 $C/checks/coverage.py "$C"` prints nothing for outbound/store | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 39 rows carried or restated with reasons; direct tests of Store and Stores | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv 40 rows carried or restated with reasons; direct tests of Store and Stores | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each section 5 line as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | the locked all-targets compile in section 1: zero errors and warnings | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 $C/checks/check-quotes.py "$C"` prints nothing for outbound/store | Builder |
@@ -663,7 +664,7 @@ Use the matched gate shell and priced release images prepared by gate-nocopy.md 
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row passes against the real crates | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store` | passes every test row of tests.tsv (39 rows), none ignored |
+| I1 | every tests.tsv row passes against the real crates | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store` | passes every test row of tests.tsv (40 rows), none ignored |
 | I2 | the restored bench builds | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --bench performance --no-run` | exits 0 |
 | I3 | the crate imports table and measure only | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --edges normal --depth 1 \| grep 'idiomatic-sh-ryo'` | prints itself, idiomatic-sh-ryo-table and idiomatic-sh-ryo-measure only |
 | I4 | build 139's table, pool and fill code is gone from the tree | see I4 below | prints nothing |
@@ -677,6 +678,7 @@ Use the matched gate shell and priced release images prepared by gate-nocopy.md 
 | I12 | build and own bench | see I12 below | build-profile and crate benchmark outputs with raw receipts |
 | I13 | every exercising lint job | see I13 below | matrix-set exits 0 per job with positive samples and zero store I/O |
 | I14 | real tools at store points | see I14 below | complete original rows, controls and artifacts for every tool |
+| I15 | every `_cases!` macro passes for every implementer named in 5.5 (this crate runs the table checks' `tables_cases!` and `store_factory_cases!`) | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --lib` | exits 0 with `store_passes_the_table_cases`'s and `store_passes_the_store_factory_cases`'s generated tests passing, none ignored |
 
 ```bash
 # I4: inspect the checked-out candidate.

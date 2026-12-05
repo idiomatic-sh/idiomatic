@@ -21,7 +21,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/screen/spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | C/application/screen/api.txt | the exact public interface (143 lines above `# NO LONGER PUBLIC`: 48 USE CASES, 71 PORTS, 24 FACTORIES) |
 | C/application/screen/moves.tsv | every file or range to move, from where, and how it changes (120 rows) |
-| C/application/screen/tests.tsv | every test that must pass (37 rows) |
+| C/application/screen/tests.tsv | every test that must pass (54 rows: 37 in the crate, 17 in its checks crate) |
 | C/application/screen/sheet.md | the evidence: sections 5 (interface), 5u (domain pattern), 5t (Files), 5x (concepts), 5j (injection), 5n (hot data), 5r (M14, M15, M16), 7 to 10 |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 1 and 4; they are part of this build, not later. |
@@ -47,7 +47,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean | B1, B5 | Builder |
 | S2 | interface | the built listing equals api.txt (143 lines) | B2 | Builder |
-| S3 | tests exist and pass | of the 37 tests in tests.tsv, the 36 whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
+| S3 | tests exist and pass | of the 54 tests in tests.tsv, the 36 whose destination is in this crate exist and pass, none ignored (row 26 is the listing check) | B3, B4; I2 | Builder (stub run), Integrator (full run) |
 | S4 | no flag, clock or meter left | the dropped diagnostics grep prints nothing | B6 | Builder |
 | S5 | `Screens` is Send + Sync, words not kept, no thread-local or `RefCell` | the screens grep prints nothing | B7 | Builder |
 | S6 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder, Integrator |
@@ -82,6 +82,12 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    [[bench]] performance, path benches/performance.rs, harness = false
    [lints] workspace = true
    ```
+
+   Build the checks crate `crates/ryo/crates/application/idiomatic-sh-ryo-screen-test` (package
+   `idiomatic-sh-ryo-screen-test`, library `ryo_screen_test`, `publish = false`, one dependency,
+   `idiomatic-sh-ryo-screen`; `src/lib.rs`): one `pub fn` per check of spec 5.5 and the macro
+   `screen_file_cases!(<make>)`, which expands to one `#[test]` per check; the promises table of spec 5.5 is the list.
+   It has no fake, mock or helper. Execute depends on it as a dev-dependency only.
 
    No `pair-diagnostics` feature. The tree (sheet 5t "Files" and 5x; nu-hex 0.4.0; every `<dir>.rs` holds `mod` lines
    only):
@@ -262,11 +268,12 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    pass). Measuring: 14 points through the injected adapter; six are per file and have landing-gate lines;
    none sits inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
 
-5. WRITE THE TESTS (tests.tsv, 37 rows)
-   4 carried, 3 restated, 30 new = 37 (36 in this crate; row 26 is the listing check run by full rustdoc comparison).
+5. WRITE THE TESTS (tests.tsv, 54 rows)
+   4 carried, 3 restated, 47 new = 54 (36 in this crate; row 26 is the listing check run by full rustdoc comparison;
+   17 are the checks of spec 5.5, destination the checks crate).
    Main's gating test
    goes to application/execute (decision 5). Row numbers count the header of tests.tsv as row 1, so the tests are
-   rows 2-38.
+   rows 2-55.
 
    | Test (tests.tsv row) | Proves | Kind |
    |---|---|---|
@@ -429,7 +436,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | G2 | stderr keys and tracing events still produced | `CHECK_SESSION` `screen`, `bound_proofs`, `skipped`, `certified`, `literal_positions`, `requirement_programs` still printed (execute counts them) | Integrator |
 | H1 | Owns is one thing | spec.md section 1; sheet section 1 | Builder |
 | H2 | each lever changeable inside the crate | L22 ONE-CRATE (levers.md:67); L20, L7 later iterations | Builder |
-| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and fit.rs | Builder |
+| H3 | tests supply local mocks and keep this crate's test code private; the checks crate holds the promises of `ScreenFile` | manifest, tests.tsv and fit.rs | Builder |
 | H4 | each public item has a consumer or is part of a used signature or contract | sheet section 5 audit | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
 | I2 | moves.tsv covers every file | `coverage.py`; 120 rows accounted for in item 2 | Builder |
@@ -528,6 +535,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | B6 | no diagnostics feature, switch, clock or meter is left | see B6 below | prints nothing |
 | B7 | `Screens` is Send + Sync, keeps no words of its own and no thread-local | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `(cd "$C" && python3 checks/profiling.py static application/screen && python3 checks/check-workorders.py)` | prints nothing |
+| B9 | the 17 contract checks exist and `screen_file_cases!` expands to them | `cargo test --manifest-path crates/ryo/crates/application/idiomatic-sh-ryo-screen-test/Cargo.toml -- --list` | lists all 17 checks; `cases!` passes for every implementer named in spec 5.5 (execute's done-when) |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
@@ -547,7 +555,7 @@ python3 - "$C/application/screen/tests.tsv" /tmp/screen-tests.txt <<'TESTS'
 import csv, sys
 from pathlib import Path
 rows = csv.DictReader(Path(sys.argv[1]).read_text().lstrip().splitlines(), delimiter="\t")
-expected = {r["test_name"] for r in rows if r["destination_path"].startswith("crates/")}
+expected = {r["test_name"] for r in rows if r["destination_path"].startswith("crates/") and "-test/" not in r["destination_path"]}
 actual = {s[:-6].split("::")[-1] for s in Path(sys.argv[2]).read_text().splitlines() if s.endswith(": test")}
 assert len(expected) == 36 and not expected - actual, sorted(expected - actual)
 TESTS

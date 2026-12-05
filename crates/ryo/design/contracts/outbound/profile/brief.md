@@ -105,11 +105,11 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
    metadata as the other published Ryo crates).
    - `[dependencies]`: idiomatic-sh-ryo-measure, cpu-time =1.0.0, serde_json =1.0.151, dhat =0.3.3.
    - `[target.'cfg(target_os = "linux")'.dependencies]`: libc =0.2.190, crabgrind =0.6.0, perf-event2 =0.7.4.
-   - `[dev-dependencies]`: `divan =0.1.21`.
+   - `[dev-dependencies]`: `divan =0.1.21`, `idiomatic-sh-ryo-measure-test` (measure's checks crate; spec 5.5).
    - `[[bench]] name = "performance"`, `harness = false`.
    - `[[bench]] name = "allocator"`, `harness = false`, dhat global allocator, one tool per invocation.
    The manifest has no Cargo features. The port, allocations and heap_snapshot integration tests run by default.
-   Normal and dev dependencies use only production APIs.
+   Normal and dev dependencies use only production APIs, and the one checks crate named above.
 
    The tree to create:
 
@@ -306,20 +306,20 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
-   | `clock_adapter_passes_tool_contract` (adapters/clock/adapter_test.rs) | direct checks (balanced nested and threaded calls, then `lines()` as METER rows with the tool's name and keys); a nested point's CPU is left out of its parent's `self_cpu_ns` | new |
-   | `allocations_adapter_passes_tool_contract` (tests/allocations.rs) | in a process whose allocator is `dhat::Alloc`: balanced calls, and a point that allocates reports its blocks and bytes | new |
-   | `counts_adapter_passes_tool_contract` (adapters/counts/adapter_test.rs) | balanced nested and threaded calls; rows summed as left; `outcome.<name>` rows | new |
-   | `trace_adapter_passes_tool_contract` (adapters/trace/adapter_test.rs) | independent files, reused worker, idempotent finish with surviving clones | new |
-   | `instructions_adapter_passes_tool_contract` (adapters/instructions/adapter_test.rs) | overlapping workers each record nonzero Callgrind instructions | new |
-   | `samples_adapter_passes_tool_contract` (adapters/samples/adapter_test.rs) | adjacent and overlapping windows through two adapters share FIFO ordering; full, disconnected or absent reader returns unsupported | new |
-   | `heap_snapshot_adapter_passes_tool_contract` (tests/heap_snapshot.rs) | actual heap rows for a retained allocation under dhat | new |
+   | `clock_adapter_passes_instruments_cases` (adapters/clock/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then `lines()` as METER rows with the tool's name and keys; a nested point's CPU is left out of its parent's `self_cpu_ns` | new |
+   | `allocations_adapter_passes_instruments_cases` (tests/allocations.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then in a process whose allocator is `dhat::Alloc`: a point that allocates reports its blocks and bytes | new |
+   | `counts_adapter_passes_instruments_cases` (adapters/counts/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then rows summed as left; `outcome.<name>` rows | new |
+   | `trace_adapter_passes_instruments_cases` (adapters/trace/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then independent files, reused worker, idempotent finish with surviving clones | new |
+   | `instructions_adapter_passes_instruments_cases` (adapters/instructions/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then overlapping workers each record nonzero Callgrind instructions | new |
+   | `samples_adapter_passes_instruments_cases` (adapters/samples/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then adjacent and overlapping windows through two adapters share FIFO ordering; full, disconnected or absent reader returns unsupported | new |
+   | `heap_snapshot_adapter_passes_instruments_cases` (tests/heap_snapshot.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then actual heap rows for a retained allocation under dhat | new |
    | `heap_peak_deltas` (tools/heap_snapshot/service_test.rs) | private calculation: peak 4096 to 4096 adds zero; 4096 to 4608 adds 512 | new |
-   | `hardware_adapter_passes_tool_contract` (adapters/hardware/adapter_test.rs) | balanced nested and threaded calls; each counter a number or `unsupported` | new |
+   | `hardware_adapter_passes_instruments_cases` (adapters/hardware/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then each counter a number or `unsupported` | new |
    | `observer_unsupported_is_recorded_not_numbered` (adapters/hardware/adapter_test.rs) | `decide` handed a refused open gives `unsupported`, never a number (P17), on any host | new |
-   | `run_counters_adapter_passes_tool_contract` (adapters/run_counters/adapter_test.rs) | balanced nested and threaded calls; `clocks()` is one `CHECK_SESSION clocks` line with the nine keys in order, six decimals each | new |
+   | `run_counters_adapter_passes_instruments_cases` (adapters/run_counters/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then `clocks()` is one `CHECK_SESSION clocks` line with the nine keys in order, six decimals each | new |
    | `run_counters_sums_build_139_keys` (adapters/run_counters/adapter_test.rs) | phase deltas, signed derived admission and per-session proof replacement; tests.tsv lists windows and rounding tolerance | new |
    | `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` (adapters/run_counters/adapter_test.rs) | two interleaved batches attribute each callback relative to its caller | new |
-   | `on_adapter_passes_tool_contract` (adapters/on/adapter_test.rs) | balanced calls over the five tools; rows in tool order; `clocks()` the run counters' line | new |
+   | `on_adapter_passes_instruments_cases` (adapters/on/adapter_test.rs) | the adapter's `ryo_measure_test::instruments_cases!` call passes; then rows in tool order; `clocks()` the run counters' line | new |
    | `run_counters_clones_share_rows` (tests/port.rs) | joined clones report three calls for the nested point and nine ordered clock fields | new |
    | `ryo_profile_binary_prints_meter_rows` (tools/profiler/tests/profile.rs) | Pinned build 139 README first query run example, exact args and golden stdout in tests.tsv; all three tests compare plain and profiled stdout/status before checking diagnostics | new |
    | `ryo_profile_prints_the_clock_line` (tools/profiler/tests/profile.rs) | `--tool run_counters` writes one `CHECK_SESSION clocks` line; `--tool clock` none | new |
@@ -366,7 +366,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
    |---|---|---|---|
    | `benches/performance.rs` (divan) | Time identical balanced enter/outcome/leave loops at N=4096 and 4N, fixed worker, release build, median of three paired samples. Record same-loop InstrumentsOff baseline at each size and both absolute ns/point costs. Fail if growth-percent=100*((t4N/(4*N))/(tN/N)-1) exceeds 10 for any tool. Run allocations and heap separately as fresh processes of the dedicated dhat allocator bench, with the baseline in the same allocator environment. | I6 of section 5 | Builder compiles (`cargo check --all-targets`), Integrator runs |
    | `benchmark-collector profile crate:ryo_profile` over the crate's bench | the crate in every per-crate measure (N59) | I7, I8 of section 5 | Integrator |
-   | the adapters' contract tests | each adapter is a whole `Instruments` and writes parseable METER rows; passes the 18 rows | the test lines of section 5 | Builder (stub-free), Integrator |
+   | the adapters' `instruments_cases!` calls and direct tests | each adapter is a whole `Instruments` and writes parseable METER rows; passes the 18 rows | the test lines of section 5 | Builder (stub-free), Integrator |
    | `benchmark-collector profile` over a `*_metered` image and over `ryo-profile-alloc` | the adapters run where an edge passes them (benchmarks' work order runs it) | benchmarks' brief | Integrator (with bead .25) |
    | G5/G6 symbol and tree checks | absent from every default binary and from an install of idiomatic-sh-ryo | section 5 I3 | Integrator |
    | price-line, allocation tests, bar windows, parity benches, short-check.sh | n/a: absent from every gate image (G5) | n/a | n/a |
@@ -422,11 +422,11 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | G2 | gate stderr keys still produced | `InstrumentsRunCountersAdapter` prints build 139's clock keys in the measuring images (tests.tsv run_counters rows) | Builder |
 | H1 | owns one thing | the real measuring tools | Builder |
 | H2 | each lever changeable here alone | L18: reduce the cost of a point read inside its tool adapter. | Builder |
-| H3 | self-contained tests | Check both dependency kinds against IMPORTS. Export production APIs only. Test each adapter directly and mock called traits locally. | Builder |
+| H3 | self-contained tests | Check both dependency kinds against IMPORTS; the one dev-dependency beyond them is measure's checks crate. Export production APIs only. Test each adapter directly, run `ryo_measure_test::instruments_cases!` once per adapter and mock other called traits locally. | Builder |
 | H4 | minimal public surface | Compare the listing with qa.md's caller audit and B2's exact public API dump. | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 checks/check-workorders.py C` prints nothing for profile | Builder |
 | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
-| I3 | tests carried or explained; contract tests per adapter | the README default-on test covers the moved trace path; one direct test per adapter and a joined-clone output test | Builder |
+| I3 | tests carried or explained; one `instruments_cases!` call and one direct test per adapter | the README default-on test covers the moved trace path; one direct test per adapter and a joined-clone output test | Builder |
 | I4 | DONE WHEN commands run as written | section 5 | Builder |
 | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0, `fit.rs` included | Builder |
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
@@ -541,6 +541,7 @@ Run the fenced blocks in the same shell to retain the artifact paths.
 | I7 | collect build and exercising bench | see I7 below | both by-crate.json files and original captures exist |
 | I8 | verify each applicable kind and producer | see I8 below | matrix-set exits 0; positive ryo_profile P6; missing or misplaced measures fail |
 | I9 | mapped Ir and allocation prices | see I9 below | five workloads pass total and share bars, zero profile Ir on plain images |
+| I10 | `instruments_cases!` passes for every implementer named in spec 5.5 | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-profile --locked --offline --all-features` | exits 0 with the ten `ryo_measure_test::instruments_cases!` calls' generated tests passing, none ignored |
 
 ```bash
 # I1: run the library suite locally and the profiler process tests after tools assembly.
@@ -643,7 +644,7 @@ artifacts. A missing component, zero samples or absent required supported-PMU ca
 | add a cargo feature, an environment read or a runtime tool list |
 | add a point, make an adapter public, let one adapter hold another, add an `application/` layer, or write a tool's measuring code twice (it lives once, in `tools/<tool>/service.rs`) |
 | let an engine crate, the SDK, the `idiomatic-sh-ryo` package or the `ryo` binary depend on this crate |
-| publish an adapter without its contract test, or keep per-thread state in a `static` or a `thread_local!` |
+| publish an adapter without its `ryo_measure_test::instruments_cases!` call, or keep per-thread state in a `static` or a `thread_local!` |
 | write `unsafe`, a hand-written allocator, or a second dhat profiler in one process |
 | put the out-of-process observer runner here (it stays in tools/profile_tools) |
 | use `Option` in a public signature, a bare primitive, or any allowance (`#[allow]`, `#[expect]`, allowlist) |

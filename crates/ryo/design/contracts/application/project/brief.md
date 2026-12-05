@@ -37,7 +37,7 @@ the `I: Instruments` adapter.
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (90 public lines: 51 USE CASES, 9 PORTS, 30 FACTORIES) your built crate must equal |
 | moves.tsv | every file or range to move, from where, and how it changes (95 rows) |
-| tests.tsv | every test that must pass (95 rows) |
+| tests.tsv | every test that must pass (100 rows) |
 | sheet.md | the evidence: sections 5b-5d (each line, what it needs from other sheets, inside the crate), 5j (injection), 5t (files and each concept's line budget), 5u (domain pattern), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), 10 decisions 11 to 23, and the sections "Reconciled with the other crates' needs", "The closed population, read by the run" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M3, M4, M5, M12, M17: the mechanisms this crate carries unchanged |
@@ -188,7 +188,9 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
          idiomatic-sh-ryo-operators, idiomatic-sh-ryo-plan, idiomatic-sh-ryo-programs, idiomatic-sh-ryo-execute,
          idiomatic-sh-ryo-language, idiomatic-sh-ryo-scheduler, idiomatic-sh-ryo-corpus, idiomatic-sh-ryo-measure,
          rustc-hash
-      [dev-dependencies] dhat = "=0.3.3"; divan. All Ryo collaborators come from the normal imports above.
+      [dev-dependencies] dhat = "=0.3.3"; divan; and the checks crates `idiomatic-sh-ryo-operators-test`,
+      `idiomatic-sh-ryo-execute-test` and `idiomatic-sh-ryo-table-test` (dev-dependencies only; not in IMPORTS). All
+      other Ryo collaborators come from the normal imports above.
       Keep the test store, language, point logger and scheduler private to the tests and benchmarks that use them.
       Declare no Cargo features. Build private unit tests under #[cfg(test)].
       [[bench]] name = "performance", harness = false
@@ -392,7 +394,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    `RequestFile::{Read, Unread, Absent}` (computed from data). Swappable parts taken instead: `CrossFileSpread`
    (cohort rule and jobs) and
    `RuleBudget`.
-5. WRITE THE TESTS (tests.tsv, 95 rows)
+5. WRITE THE TESTS (tests.tsv, 100 rows)
    Register each unit test under the destination module (including test.rs as test) followed by the entire
    tests.tsv test_name. Keep same-named source cases in their distinct submodules. In interface.rs mark each
    compile_fail block with a doc line `/// // SOURCE_PATH:SOURCE_LINE` immediately above its fence. Register the
@@ -400,7 +402,13 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    Register private tests for population routing, final shard transfer and cross-file behavior in their use_case_test
    modules. B3 exercises the project implementations of ProjectTables and CrossFileSink directly.
    B4 checks their harness names. I2 executes them.
-   Counts: 71 restated, 3 carried, 21 new = 95.
+   Run the contract checks of spec 5.5 with five calls: `ryo_operators_test::plan_inputs_cases!` and
+   `ryo_operators_test::resources_cases!` in `src/domain/joined/service_test.rs`,
+   `ryo_execute_test::project_tables_cases!` in `src/domain/population/project_population/value_test.rs` and
+   `ryo_execute_test::cross_file_sink_cases!` and `ryo_table_test::carry_numbers_cases!` in
+   `src/domain/carry/handover/value_test.rs`. Each `<make>` is the
+   expression of the spec 5.5 table. tests.tsv has one row for each call.
+   Counts: 71 restated, 3 carried, 26 new = 100.
    Restate 36 project-phase cases including lineage::succeeds. The ten cutting and rewrites tests go to domain/plan.
    Restate refusal_order/frontiers, core cross_file (rendering goes to execute), project budget, file-analysis
    manifest; project_input; frontier_coverage; project_pass; frontiers; project_source; 8 compile_fail doctests;
@@ -761,11 +769,11 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | G2 | stderr keys and tracing events the gate reads are still produced | `project=` keeps its name and meaning (the edge's timing of `cross_file` plus the jobs' CPU at `cross_file.spread.job`) | Integrator |
 | H1 | "Owns" is one thing, without "and" | api.txt:7: one thing | Builder |
 | H2 | each perf lever could be changed inside this crate alone | levers L10, L11 behind `CrossFileSpread`; L33, L13 the store's; L35 inside | Builder |
-| H3 | project tests build on the listed imports | Run the Tastemaker check below. Expect zero project findings. B1 and I2 exercise local mocks. | Builder |
+| H3 | project tests build on the listed imports | Run the Tastemaker check below. Expect zero project findings. B1 and I2 exercise local mocks and the five `_cases!` calls of spec 5.5. | Builder |
 | H4 | every exported item has a consumer | Run the same Tastemaker check below. Expect zero project findings. B2 checks the built surface against api.txt. | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 "$C"/checks/check-workorders.py "$C"` prints nothing for application/project | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 "$C"/checks/coverage.py "$C"` prints nothing for application/project | Builder |
-| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv accounts for all 95 cases, including new registration and behavior cases; direct tests of project implementations (item 5) | Builder |
+| I3 | tests.tsv carries every old test or says why; contract tests for each port | tests.tsv accounts for all 100 cases, including new registration and behavior cases; direct tests of project implementations (item 5) | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each item 9 line as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | `locked generation from BUILD.md step 3.3` then the locked all-target, all-feature check of the generated project package: 0 errors, 0 warnings; the item compiles in your crate | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 "$C"/checks/check-quotes.py "$C"` prints nothing for application/project | Builder |
@@ -887,6 +895,7 @@ python3 "$C/checks/checklist-workspace.py" --sources crates/ryo
 | B7 | no `Option` in the use-case code | see B7 below | prints nothing |
 | B8 | the crate reads no clock and names no real tool | see B8 below | prints nothing |
 | B9 | the profiling contract holds in the sources | see B9 below | prints nothing |
+| B10 | the five `_cases!` calls of spec 5.5 pass | see B10 below | passes; every check of the operators, execute and table checks crates runs for the named type |
 
 ```bash
 # B1: the crate compiles with every warning as an error.
@@ -924,6 +933,10 @@ if git grep -n -E 'thread_cpu\(|cpu_time|Instant::now|ryo_profile' -- "$SRC"; th
 # B9: the profiling contract holds in the sources.
 python3 "$C/checks/profiling.py" static application/project
 # Exit 0, no diagnostics.
+# B10: the five `_cases!` calls of spec 5.5 pass.
+cargo test --manifest-path "$T" -p "$PKG" --all-features --lib -- \
+  plan_inputs_cases resources_cases project_tables_cases cross_file_sink_cases carry_numbers_cases
+# Exit 0; each check of the operators, execute and table checks crates passes for the named type.
 ```
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)

@@ -266,10 +266,44 @@ Companions, not primitives:
 | `<primitive>_test.rs` | The tests of the file beside it (`service_test.rs`, `value_test.rs`, `item_test.rs`) |
 | `src/lib.rs` | The concept `mod` lines and the flat `pub use` of what the listing names |
 
-Each crate's tests and compile probes cover only that crate. Use local mocks for other crates' traits and create
-test inputs locally. An implementer tests its own implementation. Its fit.rs checks that its own listing composes
-and makes no assertions about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
-including `fixtures`. No crate uses another crate's test code or test inputs.
+Each crate's tests and compile probes cover only that crate. A crate that uses another crate mocks that crate's
+traits locally and creates its test inputs locally. Its fit.rs checks that its own listing composes and makes no
+assertions about another crate's behaviour. No crate has a Cargo feature for tests, including `fixtures`. The one
+shared test code is a contract's checks, below; nothing else is shared.
+
+#### Contract checks
+
+The compiler holds a trait's shape (names, arguments, types). It cannot hold what the trait promises: a store that
+drops a row, or a language whose node span is one byte off, compiles and gives wrong findings. So a crate whose
+public trait another crate implements (the contract crate) ships those promises as one test-only crate, the Rust
+pattern of `serde_test` and RustCrypto's `digest::dev` (run by `sha2/tests/mod.rs`).
+
+1. **Name and place.** `crates/<layer>/idiomatic-sh-ryo-<name>-test`, library `ryo_<name>_test`, beside its
+   contract crate, `publish = false`. Example: `crates/domain/idiomatic-sh-ryo-table-test` for `ryo_table`.
+2. **Its dependencies.** Its contract crate and external crates only; never an implementer or another Ryo crate.
+3. **What it exports.** One `pub fn` per promise, generic over the trait and named for the promise, and one macro
+   per trait an implementer hands in, `<trait_snake>_cases!(<make>)` (`tables_cases!`, `plan_inputs_cases!`), that
+   expands to one `#[test]` per promise, `<make>` building the implementation under test. Traits reached only through
+   that trait's associated types (a store's readers and writers) are checked through its macro. A trait with no
+   method promises nothing and has no macro. Nothing else: no fake, mock, recorder or helper for a consumer.
+4. **What a check covers.** Only what the trait's `///` lines promise, with its inputs and expected answers built in
+   the checks crate; never an implementation's internals or speed.
+5. **Inputs only an implementer has.** The macro takes them as further arguments: each language passes its own
+   sample sources to `ryo_language_test::connection_cases!`, built in its own test file from its `tests/fixtures/`.
+   The promise checked is the same for every implementer.
+6. **Who runs it.** Every crate that implements the trait, through `[dev-dependencies]` only, with one
+   `ryo_<name>_test::<trait_snake>_cases!(...)` per implementation in that implementation's `<primitive>_test.rs`.
+   A crate that only uses the trait never depends on the checks crate; it mocks locally.
+7. **The contract crate's own implementation.** When the contract crate implements its own trait too, it runs the
+   checks from `tests/contract.rs`: a unit test would link a second copy of the crate and its types would not match.
+8. **Two adapters in one crate.** An outbound crate whose own port has two adapters (the scheduler's rayon and
+   sequential, the corpus's disk and memory) runs the same private cases against both; it needs no checks crate.
+9. **Its spec.** A section "Contract checks" in the contract crate's `spec.md`: the checks crate's path, the macro's
+   arguments, and one row per promise (the trait line it checks, the check's name). Its rows go in that crate's
+   `tests.tsv`. Each implementer's spec names the dev-dependency and its `<trait_snake>_cases!` call; its `tests.tsv`
+   has the row.
+10. **Swapping an implementation.** A new implementation (a faster store, a tenth language) is accepted only when
+    its `<trait_snake>_cases!` passes for it, beside its own tests.
 
 DDD's other two building blocks: a **factory** is a value's checked construction or a service's `new`; a **repository**
 is an outbound port, so it never appears in a domain crate.

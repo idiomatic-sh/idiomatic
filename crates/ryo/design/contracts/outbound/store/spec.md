@@ -398,6 +398,19 @@ allocator's abort. Crate-private: `KeptIndexes` (a table's `ryo_table::ColumnInd
 store's `IndexSpare`, kept index allocations and piece blocks), `PieceBlock`, `Words`, `Population`, `CarriedBlock`, and
 the null word `NULL` (`u64::MAX`, constants.rs).
 
+### 5.5 Contract checks
+
+- `Tables` (the store's `Store<P, I>`), `StoreFactory` (`Stores<P, I>`), `StoredRead` (the packed table and the answer
+  rows), `TableRead` (`WorkerReader`), `ColumnRead` (the column cursor), `TableWrite` (`WorkerWriter`,
+  `AnswerRowsWriter`), `AnswerWrite` (`AnswerRowsWriter`) and `TableFill` (`WorkerWriter`, the filler) are domain/table's
+  traits, each promising what its `///` lines say. Dev-dependency `idiomatic-sh-ryo-table-test`. In
+  `src/domain/tables/service_test.rs`:
+  `ryo_table_test::tables_cases!(Stores::new(ColumnPoolService::new(InstrumentsOff::new()), InstrumentsOff::new())
+  .worker(WorkerShare(Count::from(1))))` checks `Tables` and every handle through its associated types, and
+  `ryo_table_test::store_factory_cases!(Stores::new(ColumnPoolService::new(InstrumentsOff::new()), InstrumentsOff::new()))`
+  checks `StoreFactory`. `CarryNumbers` is not implemented here; application/project runs `carry_numbers_cases!`.
+- `ColumnPool` is this crate's own port with one implementation, `ColumnPoolService`; it has no checks crate.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -679,7 +692,7 @@ operation.
 | 17 | build 139's stored block form (`Words::Stored`, `StoredWords`, `StoredValues`, `BlockBytes`, `FixedColumn`) | not carried: its only maker, check_session/stored_block.rs:199, stays behind (application/project/moves.tsv:82, nothing carried is stored); `Words` keeps Constant, Sequence, Byte, Short, Int, Full | Made | a reading of the code: no caller in the new tree makes a stored block |
 | 18 | read access to packed tables and answers | PackedTable and AnswerRows implement StoredRead for sequential reads. Keyed postings belong only to worker tables. Worker postings stay with the receiving store's block across populations. | Made | finish/population.rs:570-576; M2.40 |
 | 19 | Which upgrades ship? | Apply upgrades §4 and §6 from the first build. Constant tables stay local and use the shared index builder where needed. | Accepted | Owner D7: "because we had many forks of perf gians we want the best of all"; "i thought we were aligning on moving the speed upgrades in right off the bat". |
-| 20 | Which kit do tests use? | Use private local Instruments mocks in tests, compile probes and the crate benchmark. Test Store and Stores directly with private test inputs. Export and import no test code. | Accepted | Owner D8: "crates should be self contained" and "you can just mock the fixutr". |
+| 20 | Which kit do tests use? | Use private local Instruments mocks in tests, compile probes and the crate benchmark. Test Store and Stores directly with private test inputs, and run domain/table's two macros for the store once each (5.5). Export no test code and import no other test code. | Accepted | Owner D8: "crates should be self contained" and "you can just mock the fixutr"; on the shared contract checks: "and include that in all of the specs then". |
 
 ## 11. Open items and not checked
 

@@ -618,7 +618,45 @@ LintPoint, QueryPlurality and RunError::from_lint are crate-private. Section 9 a
 
 Private tests call the lint and rows implementations with local mocks. They check ordered successes and refusals,
 empty input, the first heading refusal, zero-row headings and the displayed limit against the total.
-The crate declares no Cargo features and exports no test code.
+The crate declares no Cargo features and exports no test code. Its checks crate (5.5) exports only the checks and
+their `<trait_snake>_cases!` macros.
+
+### 5.5 Contract checks
+
+Lint is a contract crate: the SDK and the command line implement four of its traits. Its checks crate is
+`crates/inbound/idiomatic-sh-ryo-lint-test`, library `ryo_lint_test`, `publish = false`, depending on
+`idiomatic-sh-ryo-lint` only. It holds one macro per trait, `ryo_lint_test::<trait_snake>_cases!(<make>)`: `<make>`
+is an expression that builds the implementation under test, evaluated in each generated test. No macro takes a
+second argument.
+
+| Implementer (crate, type) | Trait | Macro |
+|---|---|---|
+| edges/sdk, `SdkRefusal<V>`; edges/cli, `CliRefusal<V>` | `RefusalPort` | `ryo_lint_test::refusal_port_cases!` |
+| edges/sdk, the query-validate adapter; edges/cli, `Headings<I>` | `QueryHeadingsPort` | `ryo_lint_test::query_headings_port_cases!` |
+| edges/sdk, the three `cache::` stores (through `cache::KeptRun`) | `KeptRunPort` | `ryo_lint_test::kept_run_port_cases!` |
+| edges/sdk, `Measured<U, K>` | `LintUseCase` | `ryo_lint_test::lint_use_case_cases!` |
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| A refused query answers the spanned refusal with its place | `RefusalPort::refusal`: "answers the spanned refusal or none" | a_refused_query_answers_spanned |
+| A query the check accepts answers no place | `RefusalPort::refusal`: "or none" | an_accepted_query_answers_unspanned |
+| Headings come in the query's column order | `QueryHeadingsPort::headings`: "ordered projection headings" | a_valid_query_answers_its_headings_in_order |
+| An empty table still has its headings | `QueryHeadingsPort` doc: "even for an empty table" | a_query_with_no_rows_answers_its_headings |
+| The first typed refusal's text is kept | `QueryHeadingsPort::headings`: "preserve the first typed refusal's text" | a_refused_query_keeps_the_first_refusal_text |
+| A scope nothing kept answers missing | `KeptCall::scope`: "Look up one admitted scope" | a_scope_nothing_kept_is_missing |
+| A file key is asked only for a retained scope | `KeptCall::file`: "only for a retained scope" | a_file_key_is_asked_only_for_a_retained_scope |
+| A call keeps its own snapshot whatever another call publishes | `KeptRunPort::lookup`: "One owned call, isolated" | a_call_is_isolated_from_calls_sharing_the_port |
+| One answer or one refusal per request, in request order | `LintUseCase::lint`: "one report or one refusal per request, in request order" | one_answer_per_request_in_order |
+| A refused request does not stop the others | `LintUseCase::lint`: "a refused request does not stop the others" | a_refused_request_does_not_stop_the_others |
+| An empty batch answers empty | `LintUseCase::lint`: "per request" | an_empty_batch_answers_empty |
+
+Lint implements two traits of lower crates, privately, and runs their checks: `ryo_execute::HostTables` by
+`RequestHosts`, in `src/inbound/use_cases/lint/host_tables/value_test.rs`, with
+`ryo_execute_test::host_tables_cases!(<RequestHosts over a small set of host relations>)`; and
+`ryo_language::FileProject` by the walk bridge and the collection bridge, in
+`src/inbound/use_cases/lint/use_case_test.rs`, with `ryo_language_test::file_project_cases!(<the bridge over a memory
+corpus>)` once per bridge. Both checks crates are dev-dependencies of lint only. A lint test that needs a `CachePort`,
+a `CorpusPort` or a `SchedulerPort` mocks it locally: lint only uses those traits.
 
 ## 6. Requirements
 
@@ -960,7 +998,7 @@ step 2 (per element); one host row and one host cell written (per row); one answ
 | 14 | Where `query run`'s failures and their wording live | `RunError` (7 variants, `#[non_exhaustive]`) with `from_lint` and `QueryPlurality` move here from the SDK, so rows maps errors once and both edges forward its result. | Made | structure: build 139's `error`/`among` (sdk query/run/schemas.rs:39-69) moved whole (ledger L54) |
 | 15 | What a lint load checks (owner D3) | A lint load only lowers each rule; the full typed checks run only for a rule lowering already refused, to word its message through `RefusalPort`; a rule with a typed fault that lowers still runs. | Made | the code's way: build 139's `rule_error` -> `validate` (session/entry.rs:173-203); owner decision D3: "3. not following" |
 | 16 | Speed upgrades | Build once with one admission, shared frozen targets and overlay-first physical lookup. | Accepted | Owner D7: "because we had many forks of perf gians we want the best of all"; "i thought we were aligning on moving the speed upgrades in right off the bat". |
-| 17 | Where do tests and benches obtain collaborators? | Implement imported traits locally for every test, compile probe and benchmark. Use local recording or no-op instruments and a local CachePort. Test each implementation directly in its own private tests. | Accepted | Owner D8: "crates should be self contained"; "you can just mock the fixutr". |
+| 17 | Where do tests and benches obtain collaborators? | Implement imported traits locally for every test, compile probe and benchmark. Use local recording or no-op instruments and a local CachePort. Test each implementation directly in its own private tests, and run the checks crate of each contract lint implements (5.5). | Accepted | Owner D8: "crates should be self contained"; "you can just mock the fixutr". |
 
 ## 11. Open items and not checked
 

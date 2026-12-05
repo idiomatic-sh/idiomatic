@@ -21,7 +21,8 @@ so they pay
 for no tool. The crate exposes only production items. Each crate counts allocations
 with dhat in its own test. It has no normal dependencies.
 Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no
-normal dependency on measure. Measure has no Ryo dev-dependencies. Each test owns its mock.
+normal dependency on measure. Measure's one Ryo dev-dependency is its own checks crate,
+`idiomatic-sh-ryo-measure-test` (5.5). Each other test owns its mock.
 
 ## 2. Scope
 
@@ -140,15 +141,34 @@ Each opaque scalar lives in its own value directory. Both From conversions prese
 Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
 Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
 Point and outcome names support constant construction. Row counts use their u64 conversions.
-The private service tests exercise Off directly on both workers.
-The two Off cases run through the succeeds runner and shared CASES support.
+The private service tests check the Off's size and a local mock's nested batch through the succeeds runner and shared
+CASES support; the Off's `Instruments` checks are the checks crate's (5.5), run from tests/contract.rs.
+
+### 5.5 Contract checks
+
+The checks crate is `crates/domain/idiomatic-sh-ryo-measure-test`, library `ryo_measure_test`, `publish = false`,
+depending on `idiomatic-sh-ryo-measure` only. The macro is `ryo_measure_test::instruments_cases!(<make>)`, where
+`<make>` is an expression that builds the `Instruments` under test, evaluated in each generated test. Each check names
+its own points and counts, and asserts only what the trait promises: the calls return, each start reaches its one
+leave, and a clone works on another thread. What an adapter records is that adapter's own test. Implementers:
+`idiomatic-sh-ryo-measure` (`InstrumentsService`, run from `tests/contract.rs` because a unit test would link a second
+copy of the crate) and `idiomatic-sh-ryo-profile` (the ten adapters behind
+`ryo_profile::outbound::instruments::factory`).
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| enter hands back a start and never fails | `enter`: returns the start to pass to `leave`; never fails | enter_returns_its_start_without_failing |
+| each enter has one leave, innermost first, on its thread, early returns included | `leave`: pair each enter with exactly one leave on its originating thread, innermost first | nested_points_close_innermost_first_on_each_worker |
+| a point that reads or makes no rows leaves with zero | `leave`: records the rows it read and made (zero when it makes none) | leave_accepts_zero_rows |
+| an outcome counts one answer at a point, anywhere | `outcome`: counts one answer at a point | outcome_counts_one_answer_at_a_point |
+| a clone measures on another thread | `Instruments: Clone + Send + Sync + 'static` | a_clone_measures_on_another_thread |
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-MEASURE-1 | Every measuring service MUST take `I: Instruments` through `new`; the default MUST be `InstrumentsOff`; a real tool MUST be another adapter of the same trait, passed by an edge. | Workspace integration checks consumer placement with `checks/profiling.py static` and the service and edge Tastemaker rules. Measure’s listing test checks the trait and its Off implementation. |
-| REQ-MEASURE-2 | With `InstrumentsOff`, the product and gate images MUST run build 139's code: no tool symbol, and instructions within +0.2% on TOTAL and each non-std crate reaching 1% of build 139 TOTAL. | tests `succeeds [zero_sized]`, `succeeds [off_nested_workers]`; brief.md I11 (Callgrind: `off_probe`'s instructions equal `bare_probe`'s); gate G1, G5 |
+| REQ-MEASURE-2 | With `InstrumentsOff`, the product and gate images MUST run build 139's code: no tool symbol, and instructions within +0.2% on TOTAL and each non-std crate reaching 1% of build 139 TOTAL. | tests `succeeds [zero_sized]`, `nested_points_close_innermost_first_on_each_worker`; brief.md I11 (Callgrind: `off_probe`'s instructions equal `bare_probe`'s); gate G1, G5 |
 | REQ-MEASURE-3 | Every point MUST be typed: a crate names its points in its own `<Crate>Point`; no call site writes a string. | `checks/profiling.py static` (N50: the `<Crate>Point` enum and its `From`); review of each crate's call sites |
 | REQ-MEASURE-4 | No point MUST sit inside a per-cell, per-row, per-element or per-token loop; each crate's sheet names such a loop in one line. | review of each crate's PROFILE item (POINTS and NOT MEASURED AT A POINT); gate G1 |
 | REQ-MEASURE-5 | per point: runs (every enter), CPU and self CPU, rows in and rows out; the ledger's per-program split, its cached-read exclusion and its same-node nesting rule are not kept (the ledger is dropped, decision 6) | `succeeds [local_nested_batch]` checks both row counts; CPU and self CPU belong to the profile adapter |
@@ -166,7 +186,7 @@ Feature: the Off costs nothing
 
   Scenario: the Off keeps the tool contract
     Given InstrumentsOff::new()
-    When its own service test directly enters nested spans on two workers
+    When the checks crate's cases run on it from tests/contract.rs, with nested spans on two workers
     Then every enter is balanced by a leave, outcome is accepted anywhere, and nothing panics
 
 Feature: worker conformance
@@ -245,7 +265,7 @@ own). It is measured by its own bench and out of process by crate like every oth
 | 8 | Nine tool contracts in one kit, or one trait with one Off? | One trait, `Instruments`, with one Off, `InstrumentsOff` | Accepted | owner: "yes you've amde it too comoplex simplify it" |
 | 9 | Pick the tools by a cargo feature and a runtime list, or by the adapter passed in? | The adapter an edge passes to `new` | Accepted | owner: "the "feature flags" should be different adapters passed in" |
 | 10 | Where the `'static` bound every erasing caller needs is written? | On the trait: `Instruments: Clone + Send + Sync + 'static`; no caller writes `I: 'static` | Made | one bound instead of one per factory line; every adapter owns its state (fit.rs `linked`, `erase`) |
-| 11 | Where are tests defined? | All test code stays private to measure. The crate declares no Cargo features. | Accepted | Owner D8: "Every single crate needs to be self-contained." |
+| 11 | Where are tests defined? | The Off's and the mock's tests stay private to measure. The trait's promises are one test-only crate, `idiomatic-sh-ryo-measure-test` (5.5), run by measure and by ryo_profile. The crate declares no Cargo features. | Accepted | Owner D8: "Every single crate needs to be self-contained."; on the shared contract checks: "and include that in all of the specs then". |
 | 12 | How is nested measurement tested? | A private mock checks both workers’ paired counts and outcomes. | Made | The Start belongs to its originating thread. |
 
 ## 11. Open items and not checked

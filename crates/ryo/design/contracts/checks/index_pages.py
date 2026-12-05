@@ -8,8 +8,9 @@ settled and what is still open. Each crate's section is copied from its `spec.md
 is on the crate's `spec.md` and `sheet.md` section 10.
 
 D8 applies to every decision. Each crate tests only itself and mocks foreign traits locally. Implementers test their
-own implementations. No crate exports test code or has a fixtures feature. Tests and probes cover only their own crate
-with local mocks and inputs. They never use another crate’s test code or test inputs.
+own implementations. No crate exports test code, except a contract's `-test` checks crate, or has a fixtures feature.
+Tests and probes cover only their own crate with local mocks and inputs. They use no other crate's test code or test
+inputs, except an implementer's dev-dependency on its contract's checks crate.
 
 BUILD.md stages the language contract before its nine providers within wave 5. They land at the same wave gate.
 Each provider measures the complete read_tree traversal with a discard writer on the same sample. Python includes

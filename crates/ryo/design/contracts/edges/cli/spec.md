@@ -101,7 +101,7 @@ pub struct CommandLine(pub Vec<std::ffi::OsString>);
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-// No public factories. Test code stays private.
+// No public factories. Test code stays private; the lint checks crate is a dev-dependency (5.5).
 ```
 
 ### 5.4 Key types
@@ -194,6 +194,22 @@ pub(crate) struct ProgressSlot { /* the line, behind a shared lock */ }
 /// matched.
 pub(crate) fn render(format: Format, slot: ProgressSlot) -> Box<dyn Render>;
 ```
+
+### 5.5 Contract checks
+
+The command line is not a contract crate. It implements these traits of lower crates, each run through the contract's
+checks crate, a dev-dependency only (named in `[dev-dependencies]`, not on the `IMPORTS:` line):
+
+- `ryo_lint::RefusalPort` is implemented by `CliRefusal<V>`. Dev-dependency `idiomatic-sh-ryo-lint-test`. In
+  `src/resources/query/run/composition_test.rs`:
+  `ryo_lint_test::refusal_port_cases!(CliRefusal(<the ValidateUseCaseImpl composition of query validate>))`.
+- `ryo_lint::QueryHeadingsPort` is implemented by `Headings<I>`. Dev-dependency `idiomatic-sh-ryo-lint-test`. In
+  `src/resources/query/run/schemas_test.rs`:
+  `ryo_lint_test::query_headings_port_cases!(Headings::new(<the check and judge of query run>))`.
+
+The environment traits the command line implements with marker types (`SyntaxEnv`, `CheckEnv`, `LowerEnv`,
+`LoadEnv`, `BindEnv`, `ScanEnv`, `CrossFileEnv`, `PrepareScreensEnv`, `LintEnv`, `ScreeningPassEnv`,
+`ProjectPopulationEnv`) declare associated types and no behaviour, so no checks crate covers them.
 
 ## 6. Requirements
 
@@ -361,7 +377,7 @@ Places with deliberately no point: one cell rendered (per cell).
 | 15 | What `query run` hands lint to keep between calls (owner D4) | the one keep-nothing adapter `kept_run::factory::off(kit.clone())`: `query run` is one call per process; lint asks it on every call and never branches on it | Accepted | owner decision D4: "4. you should do what is best for ryo's perf profile and tm will figure it out after" / "we've worked hard to avoid ... many paths and just hve a single one" |
 | 16 | Refusals after lowering | Apply REQ-CLI-6. Preserve typed Refused. For Uncompilable and UnknownKind retain named or traced attribution only; plain root and absent origin use whole-root Invalid. | Made | reading of the code: sdk lint/session/entry.rs:181-203 and validate/schemas.rs:229-268 |
 | 17 | How `query run`'s failure is printed | Forward the RunError returned by rows. At printing use `map_err(\|error\| error.to_string())` | Made | structure: build 139's SDK mapping (query/run/schemas.rs:39-69) moved to lint (ledger L54); the texts are lint's |
-| 18 | CLI test inputs (D8) | Test CLI implementations directly with local mocks. Export no tests or features and import no shared cases. | Accepted | Owner: "crates should be self contained" / "you can just mock the fixutr". |
+| 18 | CLI test inputs (D8) | Test CLI implementations directly with local mocks, and run the lint checks crate for `CliRefusal` and `Headings` (5.5). Export no tests or features. | Accepted | Owner: "crates should be self contained" / "you can just mock the fixutr". |
 
 ## 11. Open items and not checked
 

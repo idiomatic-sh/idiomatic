@@ -298,7 +298,8 @@ Expect PASSES and MALLOC totals per project and exit 0.
 Build the release CLI and both benchmark image groups at REV in the same checkout. The store has no feature.
 Each store test target owns a private LocalInstruments recorder and its assertions over store points.
 Every crate’s tests and probes cover its own behavior or listing, with locally owned inputs and mocks of external
-traits. No crate exports test code, consumes another crate’s test code or inputs, or has a Cargo feature for tests.
+traits. No crate exports test code (a contract's `-test` checks crate excepted), consumes another crate’s test code
+or inputs (an implementer's dev-dependency on that checks crate excepted), or has a Cargo feature for tests.
 Require
 scan_crossings_equal_the_cells_read (3N) and cross_file_crossings_equal_the_cells_read (4N), zero owned reads and
 the independent dhat allocation tests.

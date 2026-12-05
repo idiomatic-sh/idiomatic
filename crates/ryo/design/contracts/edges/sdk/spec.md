@@ -49,7 +49,8 @@ its wiring ("the edge owned by the sdk composes"), and every name a user writes 
 ## 5. Contract
 
 Each SDK test owns its inputs, expected answers and doubles. The manifest has no features and every test module
-is private. Test SDK implementations of lower traits directly, using local mocks for their collaborators.
+is private. Test SDK implementations of lower traits directly, using local mocks for their collaborators, and run
+the checks crate of each contract they implement (5.5).
 The SDK tests register a local WalkEngine with a fixed name and build. Its reader returns the fixture rows,
 accepted or partial syntax and configuration identity for the selected input. The cache test changes only that
 identity and the corresponding answer. A local Instruments records points and row counts. A local SchedulerPort
@@ -223,6 +224,32 @@ At worker open, index the registry by the claimed ordinal and open one typed rea
 Dispatch once per file through WholeFileWorker::scan; visit_with passes the concrete reader to the execution service.
 Build ScopeConfiguration with From<String> from the provider identity and frame its exact bytes through AsRef<str>.
 
+### 5.5 Contract checks
+
+The SDK is not a contract crate. It implements these traits of lower crates, each run through the contract's checks
+crate, a dev-dependency only (named in `[dev-dependencies]`, not on the `IMPORTS:` line):
+
+- `ryo_lint::RefusalPort` is implemented by `SdkRefusal<V>`. Dev-dependency `idiomatic-sh-ryo-lint-test`. In
+  `src/domain/wiring/types_test.rs`:
+  `ryo_lint_test::refusal_port_cases!(SdkRefusal(<the composed ValidateUseCaseImpl over the nine-language stubs>))`.
+- `ryo_lint::QueryHeadingsPort` is implemented by the check-then-judge headings adapter. Dev-dependency
+  `idiomatic-sh-ryo-lint-test`. In `src/resources/query/run/schemas_test.rs`:
+  `ryo_lint_test::query_headings_port_cases!(<the headings adapter over the composed check and judge>)`.
+- `ryo_lint::KeptRunPort` is implemented by each of the three `cache::` stores (`off`, `memory`, `at`), through
+  `cache::KeptRun`. Dev-dependency `idiomatic-sh-ryo-lint-test`. In `src/resources/linter/cache/composition_test.rs`:
+  `ryo_lint_test::kept_run_port_cases!(cache::off())`, then `kept_run_port_cases!(cache::memory())`
+  and `kept_run_port_cases!(cache::at(<a temporary directory>))`, each in its own module.
+- `ryo_lint::LintUseCase` is implemented by `Measured<U, K>`. Dev-dependency `idiomatic-sh-ryo-lint-test`. In
+  `src/domain/wiring/types_test.rs`:
+  `ryo_lint_test::lint_use_case_cases!(Measured { inner: <the composed LintUseCaseImpl>, kit: InstrumentsOff::new() })`.
+- `ryo_language::LanguageRegistration` is implemented by the SDK's `LanguageRegistrations<K>` bundle. Dev-dependency
+  `idiomatic-sh-ryo-language-test`. In `src/resources/linter/lint/types_test.rs`:
+  `ryo_language_test::language_registration_cases!(LanguageRegistrations::<InstrumentsOff>::default())`.
+
+The environment traits the SDK implements with marker types (`SyntaxEnv`, `CheckEnv`, `LowerEnv`, `LoadEnv`,
+`BindEnv`, `ScanEnv`, `CrossFileEnv`, `PrepareScreensEnv`, `LintEnv`) declare associated types and no behaviour, so no
+checks crate covers them.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -375,7 +402,7 @@ deliberately no point: none; one report's findings mapped per row is lint's `Dec
 | 15 | Which validate answers word a refused rule | Lint handles MissingParameter directly and maps a lowering UnknownKind to Unrunnable. Only other refused lowers call validate; a typed fault that lowers runs. Validate checks every query. `Refused` retains its span. Named or traced `Uncompilable` retains its origin, span and message; otherwise use its rendered text over the whole root. `UnknownKind` retains its returned span, including at the root, and attaches an external or traced origin, as build 139's SDK printed it (query/validate/schemas.rs:248-262); only `Ok` stays `Unrunnable`. Build 139: `Ok(_) \| Err(Catalog { .. }) => Unrunnable`, `Err(error) => Rule` (session/entry.rs:200-203). | Made | the code's way (ledger L87) |
 | 16 | Native cache directory | Retain PathBuf in CacheDirectory and compare native components. Convert only the skip pattern to text. | Made | reading of walk.rs:64-113 and stored.rs:445 |
 | 17 | When to apply the speed upgrades | Build with one admission in lint and shared preparation from the start. Owner D7: "because we had many forks of perf gians we want the best of all" / "i thought we were aligning on moving the speed upgrades in right off the bat". | Accepted | owner D7; upgrades.md §§3–4 |
-| 18 | Where test doubles live | The SDK exports no test code, enables no Cargo features and tests its own Measured implementation against a local LintUseCase double. | Accepted | owner D8: "we should just assume that contract is correct and we're just running that crate" |
+| 18 | Where test doubles live | The SDK exports no test code, enables no Cargo features, tests its own Measured behaviour (events, empty batch) against a local LintUseCase double and runs the contract's `_cases!` macros for each lower trait it implements (5.5). | Accepted | owner D8: "we should just assume that contract is correct and we're just running that crate" |
 
 For upgrade §4 execute seeds each group from its load’s Programs::symbols, binds and prepares admitted screens with the
 same mutable interner, then freezes. Workers open the shared set with WorkerShare and JobRules, seed their dictionaries

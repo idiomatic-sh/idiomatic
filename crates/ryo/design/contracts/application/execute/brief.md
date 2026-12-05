@@ -22,7 +22,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts (the evidence
 | C/application/execute/spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | C/application/execute/api.txt | the exact public interface (public lines grouped by use case, port and factory) |
 | C/application/execute/moves.tsv | every file or range to move, from where, and how it changes (126 rows) |
-| C/application/execute/tests.tsv | every test that must pass (187 rows) |
+| C/application/execute/tests.tsv | every test that must pass (202 rows: 189 in the crate, 13 in its checks crate) |
 | C/application/execute/sheet.md | the evidence: sections 5b-5e (the calls, what `open` and `scan` take and hand up, the ports and failures), 5j (injection), 5r (no method hands out the store), 5t (files), 6n (hot data stays in the store), 7 (perf gains), 9 (checks), and the reconcile, row 13 seam and profiling sections at the end |
 | C/BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | C/upgrades.md | The speed upgrades this crate carries are in `upgrades.md` sections 2 and 4; they are part of this build, not later. |
@@ -85,7 +85,16 @@ dhat (allocation tests).
    idiomatic-sh-ryo-plan, idiomatic-sh-ryo-programs, idiomatic-sh-ryo-screen, idiomatic-sh-ryo-language,
    idiomatic-sh-ryo-corpus, idiomatic-sh-ryo-measure, rustc-hash (`plan` for the cut's `Crossing`; `StepCount` is
    operators'; `tree` only for the reused `FileTree` and `Locate`, the one locate code) [dev-dependencies]
-   dhat = "=0.3.3" for allocation counts and divan for benchmarks. All Ryo dependencies use their normal APIs.
+   dhat = "=0.3.3" for allocation counts and divan for benchmarks, and the checks crates
+   `idiomatic-sh-ryo-operators-test` and `idiomatic-sh-ryo-screen-test` (dev-dependencies only; not in IMPORTS).
+   All Ryo dependencies use their normal APIs.
+   Build the checks crate `crates/ryo/crates/application/idiomatic-sh-ryo-execute-test` (package
+   `idiomatic-sh-ryo-execute-test`, library `ryo_execute_test`, `publish = false`, one dependency,
+   `idiomatic-sh-ryo-execute`; `src/lib.rs`): one `pub fn` per check of spec 5.5 and the macros
+   `project_tables_cases!`, `cross_file_sink_cases!` and `host_tables_cases!`, each taking `<make>` and expanding to one
+   `#[test]` per check of its trait; the promises table of spec 5.5 is the list. It has no fake, mock or helper.
+   Project and lint depend on it as a dev-dependency only. In `file_inputs/value_test.rs` call `plan_inputs_cases!` and
+   `ryo_screen_test::screen_file_cases!`; in `scanning/service_test.rs` call `resources_cases!` (spec 5.5).
    [[bench]] name = "performance", harness = false
    Nothing else: no store, project, scheduler, cache, ryoql, cpu-time, rayon, serde, core, execution_domain, matching,
    query_language, values, bumpalo, postcard. The tree (sheet 5t; every file named by its primitive):
@@ -368,8 +377,9 @@ transfer world once at shard end.
    part taken instead: `ScreeningPass` (through `ScanEnv`).
    Measuring: default compositions pass `InstrumentsOff`; item 6 lists the points.
 
-5. WRITE THE TESTS (tests.tsv, 187 rows)
-   Counts: 131 restated, 14 carried, 42 new = 187. Where the restated tests come from: main's boundary suite by
+5. WRITE THE TESTS (tests.tsv, 202 rows)
+   Counts: 131 restated, 14 carried, 57 new = 202 (13 of the new rows have the checks crate as destination).
+   Where the restated tests come from: main's boundary suite by
    group, run through `scan`; main's execution use case (here only the empty request, `capability` and `dispatch`;
    the 48 that prove an operator's meaning are domain/operators', `edge_columns` and `errored_rule` are
    inbound/lint's, project_input and manifest application/project's, file analysis replay outbound/cache's,
@@ -530,7 +540,9 @@ transfer world once at shard end.
    | `scan_allocates_nothing_per_cell` | tests/allocations.rs | new | NOCOPY 6n: with local CrossingRun and LocalOff, allocations of `scan` equal at N = 1,000, 4,000 and 100,000; findings equal the expected table |
    | `scan_crossings_equal_the_cells_read` | tests/crossings.rs | new | Use local CrossingRun and LocalOff; owned_cell and owned_at are zero; fact_cell + fact_at equals 3*N; cell_reads equals fact_cell. Compare set_calls at 1,000, 4,000 and 100,000. |
    | `replacement_owns_its_worker` | tests/worker.rs | new | A local scan shares its binding count, opens its own job state, reports the selected count, returns enabled outcomes in order and closes after one visit. |
-   | `screen_file_lends_filled_relations` | src/domain/scanning/file_inputs/value_test.rs | new | Keep the first reader live while another slot interns unseen text. Check changed vocabulary on file two, one actual fill per slot, partial remains unknown. |
+   | `screen_file_cases` | src/domain/scanning/file_inputs/value_test.rs | new | `ryo_screen_test::screen_file_cases!` on `FileInputs`: every promise of `ScreenFile` |
+   | `plan_inputs_cases` | src/domain/scanning/file_inputs/value_test.rs | new | `ryo_operators_test::plan_inputs_cases!` on `FileInputs` |
+   | `resources_cases` | src/domain/scanning/service_test.rs | new | `ryo_operators_test::resources_cases!` on `FileResources` |
    | `close_returns_the_pool_on_the_worker` | src/domain/scanning/scan_scratch/value_test.rs | new | the scratch is closed on the thread that opened it and gives the store's share back (perf row 37) [promise 4] |
    | `open_fills_only_referenced_host_tables` | src/inbound/use_cases/scan/use_case_test/seams/test.rs | new | Only referenced supplied tables are filled. An unused malformed table is untouched; a used malformed table refuses only dependent bindings in its request. |
    | `clear_drops_every_outcome` | src/domain/scanning/file_answers/value_test.rs | new | `FileAnswers::clear` leaves no outcome of the previous file |
@@ -759,11 +771,11 @@ transfer world once at shard end.
 | G2 | stderr keys and tracing events the gate reads are still produced | `ryo::node_counters` (`runs`, `nodes`) and the `CHECK_SESSION live` keys of item 7 still printed by lint from `ScanCounters` and `open_counters` | Integrator |
 | H1 | "Owns" is one thing, without "and" | api.txt:6: "one file's scan" | Builder |
 | H2 | each perf lever could be changed inside this crate alone | price L19 fill caching and L21 normalized in-place reads separately; tests.tsv:164 proves mandatory L7. L20 keeps screen contents, execute fill, screen checks; L44 is joint. Price buffer-set creation separately from scan.clear | Builder |
-| H3 | self-contained tests | The manifest in step 1 uses the eleven ordinary imports. Local doubles exercise their traits. All test code stays private. | Builder |
+| H3 | self-contained tests | The manifest in step 1 uses the eleven ordinary imports. Local doubles exercise the traits execute uses. The checks crates of operators and screen are dev-dependencies that run the traits execute implements. Execute's own test code stays private apart from its checks crate. | Builder |
 | H4 | minimal public surface | Compare the sheet’s consumer inventory with api.txt and the build-139 source paths on project, lint and SDK moves rows. | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 "$C"/checks/check-workorders.py "$C"` prints nothing for application/execute | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 "$C"/checks/coverage.py "$C"` prints nothing for application/execute | Builder |
-| I3 | tests.tsv carries every old test or says why; local tests for each port interaction | tests.tsv 187 rows carried, restated or new with reasons; local port-interaction tests (item 5) | Builder |
+| I3 | tests.tsv carries every old test or says why; local tests for each port interaction | tests.tsv 202 rows carried, restated or new with reasons; local port-interaction tests (item 5) | Builder |
 | I4 | every DONE WHEN command runs as written, its result stated | run each section 5 check as written; each prints its stated result | Builder |
 | I5 | the contracts still compile together | B1 in the generated workspace compiles the external fit probes with 0 errors and 0 warnings | Builder |
 | J1 | every quoted signature matches the code at its revision | `python3 "$C"/checks/check-quotes.py "$C"` prints nothing for application/execute | Builder |
@@ -861,6 +873,7 @@ Use the prepared worktree and the matched trace TAG from gate-nocopy.md §8.1. R
 | B6 | the release build compiles | `cargo build -p idiomatic-sh-ryo-execute --release` | exits 0 |
 | B7 | no disk read, thread, layout word, clock, ledger or bench hook in the crate | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static application/execute` | prints nothing |
+| B9 | the checks crate holds the 13 checks and execute's three `_cases!` calls pass | `cargo test -p idiomatic-sh-ryo-execute-test -- --list` and `cargo test -p idiomatic-sh-ryo-execute --all-features --lib -- plan_inputs_cases resources_cases screen_file_cases` | lists all 13 checks; `plan_inputs_cases!`, `resources_cases!` and `ryo_screen_test::screen_file_cases!` pass for `FileInputs` and `FileResources`; the three execute macros pass for every implementer named in spec 5.5 (their crates' done-when) |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
@@ -872,7 +885,7 @@ import pathlib, re, subprocess, sys
 from collections import defaultdict
 expected = defaultdict(set)
 for line in pathlib.Path(sys.argv[1]).read_text().splitlines()[2:]:
-    if line.split("\t")[3].endswith(".rs"):
+    if line.split("\t")[3].endswith(".rs") and "[target " in line:
         target, name = re.search(r"\[target (\w+); test ([\w:]+)\]$", line).groups()
         expected[target].add(name)
 for target, names in expected.items():

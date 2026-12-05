@@ -377,14 +377,17 @@ query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).wo
    | SDK off selector and repeated-call forwarding | tests/lint_entry.rs | lints_and_keeps_nothing_in_the_repository, a_shared_linter_gives_what_fresh_linters_give |
    | query run and validate entries (restated) | query/run/entry_test.rs, validate/entry_test.rs | succeeds, refuses, a_repository_that_does_not_fit_the_budget_is_refused (`MemoryBudget::Bytes(core::num::NonZeroU64::MIN)`: `RunError::TooLarge`); succeeds, refuses |
    | `store_skip` (restored) | cache/composition_test.rs | the 8 a_store_* cases and unidentified_build_refuses_each_request via the pub(super) identity helper |
-   | the edge's seams (new) | lint/entry_test.rs | linter_and_worker_pool_are_send_and_sync, an_empty_lint_answers_an_empty_list, a_refused_rule_is_answered_rule_with_validates_span, a_rule_validate_accepts_stays_unrunnable, sdk_enters_every_point (N42), worker_pool_over_a_callers_scheduler_runs_on_it (C7; assert forwarded jobs execute), linter_crosses_lint_once_per_call (F3), cache identity case in cache/composition_test.rs |
+   | the edge's seams (new) | lint/entry_test.rs | linter_and_worker_pool_are_send_and_sync, an_empty_lint_answers_an_empty_list, a_refused_rule_is_answered_rule_with_validates_span, sdk_enters_every_point (N42), worker_pool_over_a_callers_scheduler_runs_on_it (C7; assert forwarded jobs execute), linter_crosses_lint_once_per_call (F3), cache identity case in cache/composition_test.rs |
    | withdrawn prepare method | lint/types.rs | linter_has_no_prepare_method |
+   | contract checks (5.5, new) | domain/wiring/types_test.rs, query/run/schemas_test.rs, cache/composition_test.rs, lint/types_test.rs | the five `_cases!` calls spec 5.5 names |
    | the rule policies build as a user writes them (restated from the ui case) | tests/rule_policies.rs | pass_rule_policies |
    | SDK measured forwarding | lint/forwarding_test.rs | measured_lint_forwards_one_ordered_batch |
    | validate seam (new) | tests/validate_contract.rs | validate_refuses_each_construct_from_its_own_query, validate_accepts_each_operator_example (17 SDK-owned literal query examples) |
    | dropped (describe, 7) | operator/describe, operator/list, query/describe, relation/describe, relation/list entry tests | not built |
 
 Exercise the SDK’s registration and scope mapping with local walks. Inject local report, lint and scheduler doubles.
+   Add `idiomatic-sh-ryo-lint-test` and `idiomatic-sh-ryo-language-test` to `[dev-dependencies]` (not to `IMPORTS:`) and
+   make the five `_cases!` calls of spec 5.5 pass.
    Test Measured directly with a local LintUseCase double. An empty batch makes zero calls. A no-rule request
    followed by a refused request makes one ordered call and preserves the report and refusal in their slots.
 
@@ -421,7 +424,7 @@ Exercise the SDK’s registration and scope mapping with local walks. Inject loc
    LANDING GATE: none (no per-step point)
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build a real tool inside the
       crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: B8, I5, I6, I7, I8, I9, I10
+   DONE WHEN: B8, B9, I5, I6, I7, I8, I9, I10
 
    `Instruments` has no clock read: build 139's clock keys are
       `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings,
@@ -526,7 +529,7 @@ Verify every line before you say done.
 | G2 | stderr keys and events | `CHECK_SESSION` lines by lint's `check_session_line()` (re-exported `report::check_session_line`); `ryo::node_counters` by lint's adapter | Integrator |
 | H1 | owns one thing | "the composed calls a user of Ryo makes" | Builder |
 | H2 | levers change inside one crate | the SDK holds none (sheet 7) | Builder |
-| H3 | self-contained tests | Only the section 1 imports and external dev dependencies. Check local doubles. | Builder |
+| H3 | self-contained tests | Only the section 1 imports and external dev dependencies, plus the `-test` dev-dependencies of 5.5. Check local doubles. | Builder |
 | H4 | minimal surface | Check the section 5g consumer inventory and B2 rustdoc diff. | Builder |
 | I1 | no open choice; commands | `python3 C/checks/check-workorders.py C` prints nothing for edges/sdk | Builder |
 | I2 | moves cover the concept | `python3 C/checks/coverage.py C` 0 failures | Builder |
@@ -639,6 +642,7 @@ export CARGO_TARGET_DIR="$(pwd)/target"
 | B6 | every test that reaches no stub body passes | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
 | B7 | no old crate, flag or global remains in the source | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/sdk` | prints nothing |
+| B9 | the five `_cases!` calls of 5.5 pass | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | every `_cases!` macro passes for every implementer named in 5.5 (a case that reaches a stub body panics at its `todo!()`; build-notes.md lists it) |
 
 ```bash
 # B2: Run the graph check from the product checkout against the generated contract artifact.

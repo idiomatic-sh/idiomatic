@@ -566,6 +566,49 @@ The SDK spelling caller uses OperatorCatalog::word. Stop outcome constants live 
 The local literal helper uses LogicalProgram and Prepare to build one node and one emit directly from the supplied
 RowsArguments and rule.
 
+### 5.5 Contract checks
+
+Two traits of section 5.2 are implemented by crates above this one, so their promises are checked in one test-only
+crate, `crates/domain/idiomatic-sh-ryo-operators-test` (library `ryo_operators_test`, `publish = false`), which
+depends on `idiomatic-sh-ryo-operators` only. It exports one `pub fn` per promise and one macro per trait, each taking
+`<make>`, an expression that builds the implementation under test, evaluated in each generated test:
+`ryo_operators_test::plan_inputs_cases!(<make>)` and `ryo_operators_test::resources_cases!(<make>)`. It exports no
+fake, mock or helper. One macro per trait, because the two traits are implemented by different types.
+
+| Trait | Implemented by |
+|---|---|
+| `PlanInputs<S>` | `FileInputs` in `idiomatic-sh-ryo-execute`; `PhaseInputs` in `idiomatic-sh-ryo-cross_file` |
+| `Resources` (with `RenderRows`) | `FileResources` in `idiomatic-sh-ryo-execute`; `PhaseResources` in `idiomatic-sh-ryo-cross_file` |
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| `fill` writes the rows `demand` asks for, through the buffers | `PlanInputs::fill` | `fill_writes_the_demanded_rows` |
+| `facts` answers the relation `fill` already filled | `PlanInputs::facts` | `facts_answers_the_filled_relation` |
+| a failed `fill` is an `OperatorFault`, never a panic or a partial relation | `PlanInputs::fill` | `fill_failure_is_a_fault` |
+| `frontier` lends the rows carried at a place | `PlanInputs::frontier` | `frontier_lends_the_carried_rows` |
+| `hosted` lends a host relation's rows for this request | `PlanInputs::hosted` | `hosted_lends_the_request_rows` |
+| `supplied` reads the supplied table at its resolved address | `PlanInputs::supplied` | `supplied_reads_the_resolved_address` |
+| `observation` lends an observed rule's rows at its place | `PlanInputs::observation` | `observation_lends_the_bound_rows` |
+| `tree` is the file's tree | `PlanInputs::tree` | `tree_is_the_files_tree` |
+| `phase` names `File` with the path word or `AfterLastFile` with the admitted subjects | `PlanInputs::phase` | `phase_names_file_or_after_last_file` |
+| `kind_words` is indexed by the tree's kind code, and is empty in the cross-file run | `PlanInputs::kind_words` | `kind_words_follow_the_kind_code` |
+| `field_words` is Fixed or File, and File follows the current file | `PlanInputs::field_words` | `field_words_fixed_or_file` |
+| `native_extent` resolves the provider override at the current file | `PlanInputs::native_extent` | `native_extent_resolves_the_override` |
+| `text_kinds` classifies text-bearing kinds, and a missing entry omits text | `PlanInputs::text_kinds` | `text_kinds_omit_a_missing_entry` |
+| `path` answers the text of a path word | `Resources::path` | `path_answers_the_word_text` |
+| `capture_path` tells a missing file from a present empty path | `Resources::capture_path` | `capture_path_checks_membership` |
+| `absent_word` identifies the reserved absent symbol whatever its spelling | `Resources::absent_word` | `absent_word_is_the_reserved_symbol` |
+| `renderer` lends one adapter for one render step | `Resources::renderer` | `renderer_lends_one_adapter` |
+| `render` emits each reached request in order | `RenderRows::render` | `render_emits_in_request_order` |
+| `render` returns the first provider or sink fault and calls the sink no more | `RenderRows::render` | `render_stops_at_the_first_fault` |
+| `source` is the open file's bytes | `Resources::source` | `source_is_the_open_files_bytes` |
+| `symbols` lends the worker's dictionary, and a word made through it is the one `path` and `absent_word` see | `Resources::symbols` | `symbols_lend_the_worker_dictionary` |
+
+Execute and the cross-file crate each run the macros from the `<primitive>_test.rs` of the implementing type, through
+the dev-dependency `idiomatic-sh-ryo-operators-test` (execute spec 5.5, cross_file spec 5.5). Operators implements
+neither trait, so it has no `tests/contract.rs`. Operators' own tests of `run` use local implementations of both
+traits.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -769,7 +812,8 @@ Every collaborator is a generic parameter, never `dyn` (only `&mut dyn TableFill
 | `VEC_NO_SEMI`, `VEC_NO_KEYED_READ`, `VEC_NO_KEYED_JOIN`, `VEC_NO_AXISWALK`, `VEC_ESEL_NO_ZERO`, `VEC_ESEL_NODES` (select_kernel.rs:595), `VEC_EAGER_VIEW`, `VEC_NO_FACTVIEW` | one path: the unset side |
 | text dispatch on an operator's name (`Exec::step`, `visit_slots`, `frame::Op`) | the generated match over `OperatorCall` in `KernelsService` |
 
-Operators declares no Cargo features. All test code stays private to its test and benchmark targets.
+Operators declares no Cargo features. All test code in this crate stays private to its test and benchmark targets; the
+contract checks of section 5.5 are the separate test-only crate.
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
@@ -821,7 +865,7 @@ process, by crate.
 | 21 | how the driver turns the tree's kind and field codes into words | Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on text_kinds (missing means Omitted). TokenLinks uses provider enumeration in link order through facts/fill. Fixed field words compile to a code bitmap; File retains wanted words and consults each file’s current code table. | Made | a reading of the code: build 139's `run.kind_sym`/`run.field_sym` and `kind_codes` (check_session.rs:891, finish.rs:924, :3507-3515) |
 | 22 | the type of a render refusal's reason | `RenderOutcome::Unsupported(RenderReason)` and `OperatorFault::UnsupportedRender { context: RenderContext, reason: RenderReason }`, printed `unresolved render in {context}: {reason}`; `opaque RenderReason` is this crate's type, which the language fills from relations' `UnknownReason(u8)` | Made | structure: build 139's text and code kept (packet.rs:484; language semantics/types.rs:88; ledger L81); RenderReason preserves the provider code |
 | 23 | preparation shared across workers | Prepare each rule in the load dictionary. Prepare the merged graph once per compatible load and target on the owner. After binding, seed each worker dictionary from the frozen call-level dictionary. Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled literal patterns. | Accepted | owner D7: "because we had many forks of perf gians we want the best of all" |
-| 24 | Where do operators tests obtain adapters? | Tests and probes implement foreign traits locally. Tests cover operator behavior and its implementations directly. No crate imports or exports test code. | Accepted | owner D8: "we should just assume that contract is correct and we're just running that crate" |
+| 24 | Where do operators tests obtain adapters? | Tests and probes implement foreign traits locally. Tests cover operator behavior and its implementations directly. This crate imports no test code; the promises of `PlanInputs` and `Resources` are the test-only crate of section 5.5, which execute and the cross-file crate run. | Accepted | owner D8: "we should just assume that contract is correct and we're just running that crate" |
 
 ## 11. Open items and not checked
 

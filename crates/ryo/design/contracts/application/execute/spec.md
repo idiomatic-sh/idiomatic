@@ -662,6 +662,50 @@ pub enum ProviderFault {
 The store type is fixed when the edge builds the use case, by the factory it injects; it stays a type, never a `dyn`
 object, so the hot path makes no indirect call. The exact listing is api.txt.
 
+### 5.5 Contract checks
+
+**Checks this crate ships.** `ProjectTables`, `CrossFileSink` and `HostTables` (section 5.2) are implemented by crates
+above this one, so their promises are checked in one test-only crate,
+`crates/application/idiomatic-sh-ryo-execute-test` (library `ryo_execute_test`, `publish = false`), which depends on
+`idiomatic-sh-ryo-execute` only. It exports one `pub fn` per promise and one macro per trait, each taking `<make>`, an
+expression that builds the implementation under test, evaluated in each generated test:
+`ryo_execute_test::project_tables_cases!(<make>)`, `ryo_execute_test::cross_file_sink_cases!(<make>)` and
+`ryo_execute_test::host_tables_cases!(<make>)`. It exports no fake, mock or helper. One macro per trait, because the
+three traits are implemented by different types.
+
+| Trait | Implemented by |
+|---|---|
+| `ProjectTables` | `ProjectPopulation` in `idiomatic-sh-ryo-cross_file` |
+| `CrossFileSink<S>` | `FileHandover` in `idiomatic-sh-ryo-cross_file` |
+| `HostTables` | `RequestHosts` in `idiomatic-sh-ryo-lint` |
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| `reads_in_visit` answers the notes request an active part of the project requires before the visit | `ProjectTables::reads_in_visit` | `reads_in_visit_names_the_notes_it_needs` |
+| `witness` answers Known with every row of the part, including a known empty part, or Unavailable when the part needs the later visit | `ProjectTables::witness` | `witness_answers_known_or_unavailable` |
+| `file_tables` fills each wanted relation of the file once through its fill, in the order wanted | `ProjectTables::file_tables` | `file_tables_fills_each_wanted_relation_once` |
+| `file_tables` answers FileRefusal::Project for a file the project does not hold | `ProjectTables::file_tables` | `file_tables_refuses_a_file_outside_the_inventory` |
+| `numbers` maps each source word of one pack to the same transfer word every time within the shard | `CrossFileSink::numbers` | `numbers_map_source_words_to_transfer_words` |
+| `rows` keeps the packed block of a file under its block number, and two files keep two blocks | `CrossFileSink::rows` | `rows_keep_the_block_number` |
+| `frontier` keeps one part per file, binding and request, for each of Rows, Empty, SyntaxRejected and Refused | `CrossFileSink::frontier` | `frontier_is_kept_per_binding_and_request` |
+| `notes` keeps the language and the notes bytes of the file | `CrossFileSink::notes` | `notes_keep_the_writing_language` |
+| `manifest` keeps the file's text | `CrossFileSink::manifest` | `manifest_keeps_the_file_text` |
+| `shapes` answers the declared host relations in declaration order, the same on every call | `HostTables::shapes` | `shapes_in_declared_order` |
+| `fill` writes the rows of the numbered host relation into the lent writer | `HostTables::fill` | `fill_writes_the_relations_rows` |
+| `fill` numbers the text of its cells in the lent dictionary and in no other | `HostTables::fill` | `fill_numbers_text_in_the_lent_dictionary` |
+| `fill` refuses a row whose cells do not match the relation's shape with a FileRefusal | `HostTables::fill` | `fill_refuses_a_wrong_width` |
+
+Execute implements none of the three, so it has no `tests/contract.rs`; its tests of `scan` use local implementations.
+
+**Checks this crate runs.** Execute implements three traits of other crates, and runs each crate's checks through a
+dev-dependency only, from the named file:
+
+| Trait | Implementing type | Dev-dependency | Call | In |
+|---|---|---|---|---|
+| operators' `PlanInputs<S>` | `FileInputs` | `idiomatic-sh-ryo-operators-test` | `ryo_operators_test::plan_inputs_cases!(<make FileInputs over a local provider>)` | `src/domain/scanning/file_inputs/value_test.rs` |
+| operators' `Resources` | `FileResources` | `idiomatic-sh-ryo-operators-test` | `ryo_operators_test::resources_cases!(<make FileResources over a local provider>)` | `src/domain/scanning/service_test.rs` |
+| screen's `ScreenFile` | `FileInputs` | `idiomatic-sh-ryo-screen-test` | `ryo_screen_test::screen_file_cases!(<make FileInputs over a local provider>)` | `src/domain/scanning/file_inputs/value_test.rs` |
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -1011,7 +1055,7 @@ type `ExecutePoint` and its `From<ExecutePoint> for PointName` are private.
 | 30 | When are answer words assigned? | Type and validate every admitted candidate before deduplication. EveryRow retains duplicates; OnePerKey keeps the lexicographically first typed payload. Attach one AnswerWords per run. | Made | reading of finish/session.rs:523-544 |
 | 31 | Who declares the two relations covered by D2? | Their languages declare named relations. Read survivors through named, retaining partials separately. | Accepted | owner D2: "2. no fix it right now"; "we dont want an engine built around rules we're benchmarking on" |
 | 32 | Which node records belong to the worker? | The worker completes context-dependent bindings at each node's first ask and keeps them across files. A bad pattern faults only in files reaching it. Section 4 shares the immutable recipes and compiled literals. | Made | reading of finish.rs:1220-1250, D1: "1. im not folowing" |
-| 33 | Where do test doubles live? | Execute owns its mocks. All tests are private and exercise execute with local mocks. | Accepted | Owner D8: "crates should be self contained" |
+| 33 | Where do test doubles live? | Execute owns its mocks. Its tests are private and exercise execute with local mocks of every trait it only uses; for the traits it implements it also runs the contract crates' checks (section 5.5), and the checks of its own traits are the test-only crate of section 5.5. | Accepted | Owner D8: "crates should be self contained" |
 
 ## 11. Open items and not checked
 

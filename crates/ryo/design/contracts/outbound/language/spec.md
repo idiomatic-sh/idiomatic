@@ -1,6 +1,7 @@
 # outbound/language: Technical Requirements
 
-Tests cover this crate through its production API with private mocks. The manifest declares zero features.
+Tests cover this crate through its production API with private mocks. The manifest declares zero features. The crate
+ships its promises to the nine languages as `idiomatic-sh-ryo-language-test` (section 5.5).
 
 ## 0. Beads
 
@@ -556,6 +557,53 @@ traversals with the no-output builder in separate block-delta windows. Use ident
 and fields. Require walked blocks <= parser-only blocks. The allocating-library control passes and the greedy
 per-element reader fails.
 
+### 5.5 Contract checks
+
+The nine languages implement `WalkUseCase` (with `Fillers`) and `ProjectUseCase`; the engine reaches both through the
+`LanguageConnection` that `linked` builds. Two more traits of this crate are implemented elsewhere: `FileProject` by
+inbound/lint and `LanguageRegistration` by edges/sdk. This crate therefore ships their shared promises as one test-only
+crate with one macro per trait.
+
+| Item | Value |
+|---|---|
+| Checks crate | `crates/outbound/idiomatic-sh-ryo-language-test`, library `ryo_language_test`, `publish = false`, depends on `idiomatic-sh-ryo-language` only (the tree, table, relations, symbols and operators names it needs come through this crate's re-exports) |
+| Macros | `ryo_language_test::connection_cases!(<make>, <samples>)`: `<make>` is an expression that builds the language's `LanguageConnection` (each language writes `linked(QuietKit)` with its local no-op kit); `<samples>` is an expression for the language's own sample sources, a slice of (path, bytes) pairs. It is the one macro with a second argument (PATTERN 6.2 rule 5): only an implementer has files it reads. The promise is the same for every language; the expected answers of one language stay in that language's tests. `ryo_language_test::file_project_cases!(<make>)`: `<make>` builds a `FileProject` over a memory corpus. `ryo_language_test::language_registration_cases!(<make>)`: `<make>` builds a `LanguageRegistration`. |
+| Implementers | `connection_cases!`: `ryo_python`, `ryo_typescript`, `ryo_rust`, `ryo_go`, `ryo_html`, `ryo_css`, `ryo_markdown`, `ryo_json`, `ryo_toml`, each one's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types, through the `LanguageConnection` each hands in. `file_project_cases!`: inbound/lint's walk bridge and collection bridge. `language_registration_cases!`: edges/sdk's `LanguageRegistrations<K>`. |
+| Not checked here | one language's rows, kinds, absence reasons or manifest rows (its own conformance, routes and behaviour tests); speed and allocation |
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| every node's span lies inside the file | `WalkUseCase::walk`: "writes its tree into `tree` in one pass" | `every_span_lies_inside_the_file` |
+| every node's kind is below the language's kind count | `WalkUseCase::KIND_COUNT`: "so the caller's tree writer is sized once" | `every_kind_is_within_the_kind_count` |
+| a sample the language recognises walks, and its file is lent once | `WalkUseCase::recognizes`; `NumberedReader::visit`: "Called once per file" | `a_recognised_sample_walks_and_is_lent_once` |
+| the same bytes give the same tree and the same rows twice | `FactSource::fill`: "every column of every row" | `the_same_bytes_give_the_same_facts_twice` |
+| a fill writes the columns of the relation asked and no other | `FactSource::fill`: "Fills one relation" | `a_fill_answers_only_what_was_asked` |
+| a fill is whole whatever the demand | `FactSource::fill`: "every column of every row"; decision 12 | `a_fill_is_whole_whatever_the_demand` |
+| a relation the language never answers is refused with its cause, the sink untouched | `Fillers::coverage`; `FactSource::fill`: "`Refused(cause)`" | `a_relation_never_answered_is_refused_with_its_cause` |
+| coverage is the same before and after any file | `WalkEngine::coverage`: "known before any file" | `coverage_does_not_change_with_a_file` |
+| a path the language does not read is refused and nothing is lent | `WalkUseCase::walk`: "`Unsupported` when it cannot read the file" | `a_path_the_language_does_not_read_is_unsupported` |
+| an empty file walks without error | `WalkUseCase::walk`: "`WalkError::Library` when the parser fails" | `an_empty_file_walks_without_error` |
+| notes are written only when wanted | `NumberedReader::visit`: "written only under `NoteRequest::Wanted`" | `notes_are_written_only_when_wanted` |
+| named relations answer once per schema, in order | `FactSource::named`: "Writes each ordered schema into its own sink" | `named_answers_once_per_schema_in_order` |
+| an empty project resolves and writes no row | `ProjectUseCase::resolve`: "returns what it derived or a `ProjectError`" | `an_empty_project_resolves_with_no_rows` |
+| a batch of paths answers one state per path, in order | `FileProject::entries`: "observes an ordered batch" | `entries_answer_one_state_per_path_in_order` |
+| a path answers the same state whether asked alone or in a batch | `FileProject::entry`, `FileProject::entries` | `entry_and_entries_agree` |
+| a second ask of a path answers what the first did | `FileProject::entry`: memoised per corpus value | `a_path_answers_the_same_twice` |
+| the search scope is the same on every call | `FileProject::search_scope` | `the_search_scope_does_not_change` |
+| a registered language answers its registration | `LanguageRegistration::register`: "calls register(name, build, numbered, project)" | `register_answers_the_registration` |
+| two names register independently | `LanguageRegistration::register` | `two_names_register_independently` |
+
+The first thirteen checks run through `connection_cases!`, the next four through `file_project_cases!` and the last two
+through `language_registration_cases!`. Each check is one `pub fn` generic over the engines the connection holds (or the
+trait), and each macro expands to one `#[test]` per row of its trait, each with its own `<make>`. A language with no
+manifests passes the project row with zero rows; a language whose `named_declarations` is empty passes the named row
+with an empty request.
+
+This crate also implements a trait of domain/relations: `ryo_relations::Rows` by `ColumnsWriter`, the sink every fill
+writes its rows into. Dev-dependency `idiomatic-sh-ryo-relations-test`. In `src/domain/connection/service_test.rs`:
+`ryo_relations_test::rows_cases!(<make ColumnsWriter over the column sinks of a local relation>)`, one call. The
+promises are domain/relations' 5.5; what the writer stores stays this crate's own test.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -780,7 +828,7 @@ inside the walk's loop; one row of a fill (`Rows::write`); one projected row; `r
 | 14 | A parser failure through the numbered walk | the walk answers `WalkError::Library`; the numbered visit answers `WalkError::Unsupported` for any walk failure, as build 139 (numbered.rs:141), so a refused rule prints "the language does not read this file" | Made | the code's way: any other text changes the answer of every rule refused in that file |
 | 15 | How findings’ texts are rendered | Compose the execution consumer with the concrete numbered walk before erasing the linked entry. Enter one measured step. Render, intern and emit each reached row immediately; skip NotApplicable and stop on the first provider or sink refusal. | Made | packet.rs:477-484 and finish.rs:2359-2362 preserve first error and word assignments |
 | 16 | How a walk makes the `FactSource` it lends | `Connection::file_source(file, &I)`, public, taking the kit the walk holds | Made | all nine walks call it (build 139's public `fillers::file_source`), and only it sees a fill's rows and answer |
-| 17 | Test scope | Local mocks exercise only this crate. Probes compose the language listing. Tests assert language behavior with locally defined doubles for dependencies. | Settled | D8: “Every single crate needs to be self-contained.” |
+| 17 | Test scope | Local mocks exercise only this crate. Probes compose the language listing. Tests assert language behavior with locally defined doubles for dependencies. The promises the nine languages share are shipped as `idiomatic-sh-ryo-language-test` (section 5.5), and each language runs them. | Settled | D8: “Every single crate needs to be self-contained.” |
 | 18 | Case storage | Each case owns its local column mock. Growth uses separate whole and keyed sinks. | Settled | D8 |
 | 19 | Allocation comparison | A private test compares the numbered walk against its local parser on identical samples. | Settled | D8 |
 | 20 | Projection points | Private projection tests inject a local point log. | Settled | D8 |

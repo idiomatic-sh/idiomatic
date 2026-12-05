@@ -149,6 +149,39 @@ impl PythonParserSettings {
 // all listed public declarations
 ```
 
+### 5.5 Contract checks
+
+Each of the nine implements `WalkUseCase` (with `Fillers`) and `ProjectUseCase`, which outbound/language ships the
+checks for (its spec 5.5, `idiomatic-sh-ryo-language-test`, library `ryo_language_test`). Each language adds the
+checks crate as a dev-dependency only (never on the `IMPORTS:` line) and runs `connection_cases!` once, in
+`src/inbound/use_cases/walk/use_case_test.rs`, which holds the walk and, through the connection, the project reader:
+
+```rust
+ryo_language_test::connection_cases!(crate::linked(QuietKit).expect("fixed names"), samples);
+```
+
+`QuietKit` is the crate's local no-op measuring kit. The first argument builds the language's own
+`LanguageConnection`, so the checks reach its private walk and project types through the contract. The second is the
+language's own sample sources, the same promises for every language and its own files: `samples` is a list that
+`use_case_test.rs` builds itself, the (path, bytes) pairs of the source files under the crate's `tests/fixtures/`, so
+the language adds no module and no public name for it.
+
+| Language | Implementing types | Call in | Samples live in |
+|---|---|---|---|
+| Python | ryo_python's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-python/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-python/tests/fixtures/` (its tests/fixtures/allocation/ and the relations folders) |
+| TypeScript | ryo_typescript's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-typescript/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-typescript/tests/fixtures/` |
+| Rust | ryo_rust's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-rust/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-rust/tests/fixtures/` |
+| Go | ryo_go's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-go/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-go/tests/fixtures/` |
+| HTML | ryo_html's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-html/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-html/tests/fixtures/` |
+| CSS | ryo_css's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-css/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-css/tests/fixtures/` |
+| Markdown | ryo_markdown's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-markdown/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-markdown/tests/fixtures/` |
+| JSON | ryo_json's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-json/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-json/tests/fixtures/` |
+| TOML | ryo_toml's private `WalkUseCase` (with `Fillers`) and `ProjectUseCase` types | `idiomatic-sh-ryo-toml/src/inbound/use_cases/walk/use_case_test.rs` | `idiomatic-sh-ryo-toml/tests/fixtures/` |
+
+Walk and project facts of one language (its rows, kinds, absence reasons, manifest rows, `uses_project`) stay in that
+language's own tests (`walk_behavior`, `project_behavior`, conformance, routes); the checks hold only what every
+language promises. A new tenth language is accepted when its `connection_cases!` call passes.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -360,7 +393,7 @@ rust, one project job (per element). These are measured out of process by crate.
 | 7 | Python's process-wide tables and per-thread scratch | kept as build 139: `annotation_evaluation`'s two `OnceLock` name tables and `thread_local!` scratch, `standard_library`'s `COMMON` and `RELEASE` tables | Made | the code's way: built once from the language's constants, the scratch keeps a file after the first from allocating; moving them is a mechanism change no decision makes |
 | 8 | The moved code's 141 lint silencers and the crate-level `dead_code` expectations | each fixed in the code by the per-lint rule of brief R3 (sheet 5x lists every site); fixture-only items `#[cfg(test)]`; `lib_test.rs` reaches the public items no unit test calls | Made | structure: the same answers and the same algorithms; every denied lint of BUILD.md section 7 is met in the code; the split hot functions are held by the G1 line of each crate |
 | 9 | Python’s scalar render contract | one outcome per request, in order; the context text read once per request into python's own `RenderRole`; a rendered text interned into the lent words (`Rendered(TextId)`); `Unsupported(RenderReason::from(u8::from(UNRENDERED)))` | Made | structure over the scalar render in M2.89: the same text and the same reason (24) build 139 prints |
-| 10 | Where do provider test helpers live? | Each provider has no Cargo features. Its probes compose its public factories with local doubles. Its tests own their doubles and expected data. All nine test their own walk and project directly, including absence reasons in providers without manifests. | Accepted | Owner D8: "crates should be self contained" / "you can just mock the fixutr" |
+| 10 | Where do provider test helpers live? | Each provider has no Cargo features. Its probes compose its public factories with local doubles. Its tests own their doubles and expected data, and run outbound/language's shared contract checks (5.5). All nine test their own walk and project directly, including absence reasons in providers without manifests. | Accepted | Owner D8: "crates should be self contained" / "you can just mock the fixutr" |
 | 11 | The allocation reference | Use the language read_tree traversal with its target-local discard writer through allocation_samples(I, dir). Three paired warmups precede two serial windows of twenty traversals of the same SourceFile. Compare walked <= parser in dhat blocks. Both use the sample path and bytes, file zero and unwanted notes and fields. | Made | Reading of f4ae3bd802 parse/service.rs baseline_in and parse/fixtures/samples.rs |
 | 12 | Build Python’s parent-directory skip with the crate? | Skip only Absent parents per root; keep Unknown probes. | Accepted | D7: "i thought we were aligning on moving the speed upgrades in right off the bat"; upgrades §5. |
 

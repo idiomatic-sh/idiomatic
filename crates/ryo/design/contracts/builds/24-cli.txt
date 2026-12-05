@@ -5,6 +5,7 @@ Build one crate: edges/cli. Read /workspaces/ryo-poc-evidence/next/build/ports/s
 Your work order: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/edges/cli/brief.md; with it /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/edges/cli/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
 Branch claude/ryo-tree-cli off claude/ryo-tree (after beads .1 and .2), in the worktree above.
 Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 3 step 3; what a builder may touch: section 7), never hand-written.
+The command line implements two lint traits: add the lint -test dev-dependency of spec section 5.5 and make its two _cases! calls pass (brief row B4).
 Done when every command under the BUILDER half of the brief's DONE WHEN passes; the INTEGRATOR half is bead .26's (BUILD.md section 3 steps 3.8 and 4; checks in section 5).
 A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/edges/cli/build-notes.md, carry on.
 PR: push your branch when the BUILDER half passes; bead .26 rebases it into the stack and opens your crate's PR (BUILD.md, "Pull requests: one per crate, stacked").

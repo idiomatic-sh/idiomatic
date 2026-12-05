@@ -70,7 +70,8 @@ where `Programs` supplies plan types. Corpus supplies versions and collection-ti
 
 Tests use local instruments, scheduler, language, lookup and counting store implementations.
 The normal imports cover all Ryo dependencies. Project declares no Cargo features.
-Its tests use only project-owned test code and local mocks of external traits.
+Its tests use project-owned test code and local mocks of the traits it only uses; for the traits it implements it runs
+the contract crates' checks (section 5.5) through dev-dependencies.
 The spread benchmark receives real jobs from the coordinator through its injected policy.
 
 ### 5.1 Use cases (what the crate offers)
@@ -455,6 +456,19 @@ Before nearest selection call as_of_excluding on restricted rows, then read its 
 Each budget records cross_file.budget.check with exactly one of fits, exceeds or read_error. Constants live in
 the measuring concept's constants.rs. Fits continues, Exceeds refuses that rule with OverBudget. Err returns
 CrossFileError::MemoryRead with the original reason. Only lint maps it to the corpus I/O error.
+
+### 5.5 Contract checks
+
+The cross-file crate implements five traits of crates below it, and runs each crate's checks through a dev-dependency
+only, from the named file. It is the contract crate of none, so it has no checks crate of its own.
+
+| Trait | Implementing type | Dev-dependency | Call | In |
+|---|---|---|---|---|
+| operators' `PlanInputs<S>` | `PhaseInputs` | `idiomatic-sh-ryo-operators-test` | `ryo_operators_test::plan_inputs_cases!(<make PhaseInputs over a joined hand-over>)` | `src/domain/joined/service_test.rs` |
+| operators' `Resources` | `PhaseResources` | `idiomatic-sh-ryo-operators-test` | `ryo_operators_test::resources_cases!(<make PhaseResources over a joined hand-over>)` | `src/domain/joined/service_test.rs` |
+| execute's `ProjectTables` | `ProjectPopulation` | `idiomatic-sh-ryo-execute-test` | `ryo_execute_test::project_tables_cases!(<make ProjectPopulation over project-owned inputs>)` | `src/domain/population/project_population/value_test.rs` |
+| execute's `CrossFileSink<S>` | `FileHandover` | `idiomatic-sh-ryo-execute-test` | `ryo_execute_test::cross_file_sink_cases!(<make FileHandover over a local shard>)` | `src/domain/carry/handover/value_test.rs` |
+| table's `CarryNumbers` | the mapper `FileHandover::numbers` lends | `idiomatic-sh-ryo-table-test` | `ryo_table_test::carry_numbers_cases!(<make the mapper over a local shard>)` | `src/domain/carry/handover/value_test.rs` |
 
 ## 6. Requirements
 

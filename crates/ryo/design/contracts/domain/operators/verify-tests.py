@@ -17,6 +17,8 @@ for line in ledger.read_text().splitlines()[2:]:
     rev, source, name, destinations, fate, evidence = line.split("\t")
     if fate == "dropped":
         continue
+    if "-test/" in destinations:
+        continue  # the checks crate's rows are listed and run by their implementers
     mode, payload = re.search(r" \[verify (\w+) (.+)\]$", evidence).groups()
     expanded = destinations
     group = re.search(r"\{([^{}]+)\}", expanded)

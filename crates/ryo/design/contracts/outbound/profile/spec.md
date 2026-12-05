@@ -56,8 +56,9 @@ installs `ryo` only and compiles no profiling tool crate.
 |---|---|---|---|
 | measure | cpu-time =1.0.0, serde_json =1.0.151, dhat =0.3.3 (build 139's lock); on Linux only libc =0.2.190, crabgrind =0.6.0, perf-event2 =0.7.4 (each in its tool module only) | the profiler package's two binaries, the `*_metered` images' mains, an SDK user through `Linter::instrumented` | point (in a measuring composition only) |
 
-For both normal and dev builds, measure is the sole Ryo dependency of this library. Its tests implement mock traits
-locally. Each adapter test drives its own implementation. The library exports production code only.
+Measure is the sole Ryo dependency of this library's normal build; its one Ryo dev-dependency is measure's checks
+crate, `idiomatic-sh-ryo-measure-test` (5.5). Its other tests implement mock traits locally. Each adapter test drives
+its own implementation. The library exports production code only.
 
 The profiler package, `tools/profiler` (owner D5; ledger L48, L77):
 
@@ -216,17 +217,40 @@ impl PerfControl {
 
 Both text records own a private String. Each converts from and into String and implements AsRef<str>.
 
+### 5.5 Contract checks
+
+- `Instruments` (domain/measure) is implemented by the ten adapters of this crate, each behind a function of
+  `ryo_profile::outbound::instruments::factory`. Dev-dependency `idiomatic-sh-ryo-measure-test`. Each adapter's test
+  file makes one call, `ryo_measure_test::instruments_cases!(<make>)`:
+
+| Adapter | `<make>` | File |
+|---|---|---|
+| `InstrumentsClockAdapter` | `factory::clock()` | `src/outbound/instruments/adapters/clock/adapter_test.rs` |
+| `InstrumentsAllocationsAdapter` | `factory::allocations()` | `tests/allocations.rs` |
+| `InstrumentsCountsAdapter` | `factory::counts()` | `src/outbound/instruments/adapters/counts/adapter_test.rs` |
+| `InstrumentsTraceAdapter` | `factory::trace(` a `TraceFile` in a temporary directory `)` | `src/outbound/instruments/adapters/trace/adapter_test.rs` |
+| `InstrumentsInstructionsAdapter` | `factory::instructions(` an `InstructionControl` `)` | `src/outbound/instruments/adapters/instructions/adapter_test.rs` |
+| `InstrumentsSamplesAdapter` | `factory::samples(` a `PerfControl` over a temporary FIFO `)` | `src/outbound/instruments/adapters/samples/adapter_test.rs` |
+| `InstrumentsHeapSnapshotAdapter` | `factory::heap_snapshot()` | `tests/heap_snapshot.rs` |
+| `InstrumentsHardwareAdapter` | `factory::hardware()` | `src/outbound/instruments/adapters/hardware/adapter_test.rs` |
+| `InstrumentsRunCountersAdapter` | `factory::run_counters()` | `src/outbound/instruments/adapters/run_counters/adapter_test.rs` |
+| `InstrumentsOnAdapter` | `factory::on(` a `TraceFile` in a temporary directory `)` | `src/outbound/instruments/adapters/on/adapter_test.rs` |
+
+  The two dhat adapters run the call in their own test process, as their other tests do. `InstrumentsPort` and
+  `RunClocksPort` are this crate's own ports; their ten adapters are checked by the adapters' own tests, not a checks
+  crate.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
-| REQ-PROFILE-1 | Every adapter MUST be a whole `Instruments`: any of the nine, or `factory::on(..)`, can be passed wherever `InstrumentsOff` is. | the ten adapters' contract tests (tests.tsv), `run_counters_clones_share_rows` |
+| REQ-PROFILE-1 | Every adapter MUST be a whole `Instruments`: any of the nine, or `factory::on(..)`, can be passed wherever `InstrumentsOff` is. | the ten adapters' `ryo_measure_test::instruments_cases!` calls (tests.tsv), `run_counters_clones_share_rows` |
 | REQ-PROFILE-2 | No default build MUST link it: the `ryo` binary, the `idiomatic-sh-ryo` package, the SDK, every engine crate and every gate image never name this crate; an install of idiomatic-sh-ryo compiles no profiling tool crate. | G5 `nm` lines; G6 (`cargo tree -p idiomatic-sh-ryo --edges normal` lists no `idiomatic-sh-ryo-profile`); Tastemaker `instruments-composed-at-edge` |
 | REQ-PROFILE-3 | The crate MUST NOT have a tool feature or a runtime switch: its Cargo feature map is empty; it reads no tool list and no environment; the adapter passed is the choice. | B4 checks metadata and reviews src/ for tool-list, environment and mode dispatch |
-| REQ-PROFILE-4 | State MUST be per thread, inside the adapter: every `Start` is `Unmeasured`; the state is `Arc` fields the adapter instance owns (section 5.2), never a `static` or `thread_local!`; no adapter type leaks into an engine signature. | listing check; Tastemaker `stateless-adapters`; the contract tests over threaded points |
-| REQ-PROFILE-5 | Build 139's clock keys MUST survive with their meaning: `InstrumentsRunCountersAdapter` sums thread CPU at the points of section 9's key table and answers `prep read_parse first second project assembly admission bound_proofs worker_cpu` in one `CHECK_SESSION clocks` line through `RunClocksPort::clocks`. | `run_counters_adapter_passes_tool_contract`, `run_counters_sums_build_139_keys`, `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` |
-| REQ-PROFILE-6 | `lines()` MUST hold METER rows only, each with section 5.2's tool name and keys, so `checks/profiling.py outputs` reads every tool. | each contract test (the contract parses every row) |
-| REQ-PROFILE-7 | A tool that needs an outside observer or allocator MUST switch it without measuring less: instructions use per-thread depth and samples serialize transitions per FIFO session; allocations and heap read dhat in a binary whose allocator is `dhat::Alloc`. | `instructions_adapter_passes_tool_contract`, `samples_adapter_passes_tool_contract`, `tests/allocations.rs`, `tests/heap_snapshot.rs` |
+| REQ-PROFILE-4 | State MUST be per thread, inside the adapter: every `Start` is `Unmeasured`; the state is `Arc` fields the adapter instance owns (section 5.2), never a `static` or `thread_local!`; no adapter type leaks into an engine signature. | listing check; Tastemaker `stateless-adapters`; the `instruments_cases!` checks over threaded points |
+| REQ-PROFILE-5 | Build 139's clock keys MUST survive with their meaning: `InstrumentsRunCountersAdapter` sums thread CPU at the points of section 9's key table and answers `prep read_parse first second project assembly admission bound_proofs worker_cpu` in one `CHECK_SESSION clocks` line through `RunClocksPort::clocks`. | `run_counters_adapter_passes_instruments_cases`, `run_counters_sums_build_139_keys`, `spread_counts_only_the_cpu_of_jobs_off_the_calling_thread` |
+| REQ-PROFILE-6 | `lines()` MUST hold METER rows only, each with section 5.2's tool name and keys, so `checks/profiling.py outputs` reads every tool. | each adapter's test (it parses every row) |
+| REQ-PROFILE-7 | A tool that needs an outside observer or allocator MUST switch it without measuring less: instructions use per-thread depth and samples serialize transitions per FIFO session; allocations and heap read dhat in a binary whose allocator is `dhat::Alloc`. | `instructions_adapter_passes_instruments_cases`, `samples_adapter_passes_instruments_cases`, `tests/allocations.rs`, `tests/heap_snapshot.rs` |
 
 ## 7. Behaviour
 

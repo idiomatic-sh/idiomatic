@@ -38,7 +38,7 @@ Names used on this page: `$SHEETS` = `/workspaces/ryo-poc-evidence/next/build/po
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface: all USE CASES, PORTS and FACTORIES, then NO LONGER PUBLIC with the reasons for private and dropped items |
 | moves.tsv | every file or range to move, from where, and how it changes (507 rows) |
-| tests.tsv | every test that must pass (124 rows) |
+| tests.tsv | every test that must pass (127 rows) |
 | sheet.md | the evidence: 5b (changed lines), 5c (lines kept for speed), 5d (restored from main), 5f (no `Option`), 5g (domain pattern), 5t (Tastemaker and the Files tree), 5L (leaks), 6 (proof), 7 (perf gains), 8 (benchmarks), 9 (checks), 10 (decisions), Profiling |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), what you may touch (section 7), the lint settings, the PR stack |
 
@@ -86,7 +86,7 @@ CAP=$(mktemp -d)
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` (section 5) | Builder (against stubs) |
 | S2 | public interface equals api.txt | prints nothing | rustdoc JSON through `domain/relations/catalog_diff.py` (section 5) | Builder (against stubs) |
-| S3 | every tests.tsv test passes | the 124 rows, nextest and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
+| S3 | every tests.tsv test passes | the 127 rows, nextest and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
 | S4 | checklist A to N | every applicable line PASS | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md section 2, "Same answers") | `bash "$P/short-check.sh" "$PWD" --images "$images"` | Integrator after the domain layer joins, gate |
 | S6 | instructions in ryo_relations (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68); Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | `PRICE_BY_CRATE=1` (section 5) | Integrator, gate |
@@ -129,7 +129,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - `[dependencies]`: `idiomatic-sh-ryo-table`, `idiomatic-sh-ryo-tree` (paths into the stub workspace), `strum`
      (=0.27.2, features `derive`). Nothing else.
    - `[dev-dependencies]` holds dhat =0.3.3, trybuild =1.0.120 and divan =0.1.21.
-   - The crate declares no Cargo features. Its unit tests and compile probes use private local mocks.
+   - The crate declares no Cargo features. Its unit tests and compile probes use private local mocks. The checks
+     crate of item 5b is a separate package and not a dependency of this one.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
 
@@ -406,8 +407,9 @@ Programs walks the vocabulary when seeding a load. Judge calls Terms::words_of f
 including repeated blocks. On an unknown word it retains the owner, ordered choices and filter span. Each caller
 measures its own traversal.
 
-5. WRITE THE TESTS (tests.tsv, 124 rows)
-   Counts: 29 carried + 87 restated + 8 new = 124.
+5. WRITE THE TESTS (tests.tsv, 127 rows)
+   Counts: 29 carried + 87 restated + 11 new = 127. Three of the new rows are the `Rows` checks of the checks crate
+   (item 5b).
 
    | What it proves | Tests (file under src/ unless stated) | Fate |
    |---|---|---|
@@ -432,6 +434,14 @@ measures its own traversal.
    examples on their public trait methods, including separate form, extent and size examples on fact_form.
    Keep the six type examples on RowScope, RelationNotes, FactForm, FilledKey, NodeExtent and RelationSize.
    B5 checks each target in rustdoc’s runnable inventory.
+
+5b. BUILD THE CHECKS CRATE (spec 5.5)
+   Path `crates/ryo/crates/domain/idiomatic-sh-ryo-relations-test`, package idiomatic-sh-ryo-relations-test, library
+   `ryo_relations_test`, `publish = false`, `[dependencies]` idiomatic-sh-ryo-relations only, no features. It exports one
+   `pub fn` per check of spec 5.5's promises table, generic over `W: Rows<SyntaxChildRow>`, and the macro
+   `ryo_relations_test::rows_cases!(<make>)`, which expands to one `#[test]` per check. It exports no fake, mock or sink
+   and checks promises only. This crate runs no `rows_cases!` call: it implements no `Rows`; outbound/language runs it on
+   its filler writer.
 
 6. PROFILE (profiling.md, PATTERN.md section 9, the locked spec: spec.md section 9)
    TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** Name scans borrow static data. Other scalar calls use a
@@ -585,7 +595,7 @@ C = the contracts folder (`$SHEETS`).
 | G2 | stderr keys and tracing events the gate reads still produced | n/a: OWNS none; the crate produces no stderr key or event | - |
 | H1 | "Owns" is one thing | sheet.md:21 "The relation catalog: what each relation declares, down to the typed cells its rows are written in." | Builder (read) |
 | H2 | L28 adds an item to the shared catalog, regenerates the language method and changes implementing languages and pack together | sheet.md section 7, Aim 3 | Builder (read) |
-| H3 | Self-contained test suite | Only table and tree are Ryo dependencies. Local mocks exercise row encoding and reports. | Builder |
+| H3 | Self-contained test suite | Only table and tree are Ryo dependencies. Local mocks exercise row encoding and reports; the `Rows` checks live in the checks crate. | Builder |
 | H4 | Minimal public surface | Compare rustdoc using B2 and trace unmatched names in sheet.md section 5. | Builder |
 | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/relations` prints nothing | Builder |
 | I2 | moves.tsv covers every file; sources real | every one of the 507 rows done as item 2; `git mv` for path-only rows | Builder |
@@ -737,6 +747,7 @@ case "$status" in 1) ;; 0) exit 1 ;; *) exit "$status" ;; esac
 | I8 | produce the build, bench and exercising-image receipts | see I8 below | each command exits 0 with raw artifacts and by-crate.json |
 | I9 | verify each four-profile set | see I9 below | silent exit 0, exact library, units, components and raw receipts per profiling.md §9.2 |
 | I10 | fresh NF and paired workload gate | see I10 below | comparator exits 0, both §8.4 D2 receipts pass and §7.4 targets are met |
+| I11 | `rows_cases!` passes for every implementer named in spec 5.5 | `cargo nextest run -p idiomatic-sh-ryo-language` | the implementer's generated tests pass; this crate has no `rows_cases!` call of its own |
 
 ```bash
 # I5: run in the builds/26-integrate.txt pricing shell after its five three-pass paired traces.

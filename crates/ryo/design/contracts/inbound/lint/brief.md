@@ -265,6 +265,12 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
 
    Module files `<dir>.rs` hold only `mod` lines. Each test group has a `fixtures.rs` where tests.tsv lists one.
 
+   Lint is a contract crate. Build its checks crate `crates/inbound/idiomatic-sh-ryo-lint-test` (library
+   `ryo_lint_test`, `publish = false`, depends on `idiomatic-sh-ryo-lint` only) with one
+   `<trait_snake>_cases!(<make>)` macro per trait and the promises table of spec 5.5. Lint's own dev-dependencies add
+   `idiomatic-sh-ryo-execute-test` and `idiomatic-sh-ryo-language-test`, named in `[dev-dependencies]` only and not on
+   the `IMPORTS:` line, with the two calls spec 5.5 names.
+
 2. MOVE THE CODE (moves.tsv, 280 rows)
 
    Counts by kind: rewritten 99, path-only 71, signature 12, restored-main 40, left-behind 56, new 2 = 280. Revisions:
@@ -439,7 +445,7 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
          and dagster, with InstrumentsOff.
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
-   DONE WHEN: B6, I9, I10, I11, I12, I13
+   DONE WHEN: B6, B7, I9, I10, I11, I12, I13
 
    Emit charged at registration and on successful delivery join (:755) and assembly (:818) and epoch_complete only at
    completed nonempty RoundTally
@@ -557,7 +563,7 @@ Verify every line before you say done.
 | G2 | stderr keys and events still produced | `check_session_line_writes_every_check_session_key`, `node_counters_event_has_the_tip_fields` | Integrator |
 | H1 | owns one thing | "one run of rule requests over files, answered per request or as one table" | Builder |
 | H2 | each lever changes inside this crate | load once, keep, route, decode are lint's (item 6) | Builder |
-| H3 | self-contained tests | LocalInstruments, FixtureLoad and local port mocks; no Cargo features, test exports or foreign test inputs | Builder |
+| H3 | self-contained tests | LocalInstruments, FixtureLoad and local port mocks; no Cargo features; the only test export is the checks crate of 5.5; the only foreign test inputs are the `-test` dev-dependencies of contracts lint implements | Builder |
 | H4 | minimal surface | retain only edge calls, reachable types and caller-facing entry points; check B2's public API diff | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 "$C"/checks/check-workorders.py "$C"` prints nothing for inbound/lint | Builder |
 | I2 | moves cover the concept | `python3 "$C"/checks/coverage.py "$C"` 0 failures | Builder |
@@ -659,6 +665,7 @@ The two bench manifests identify the matched reference and candidate workspaces 
 | B4 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-lint --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
 | B5 | no old crate, flag or global remains in the source | see B5 below | prints nothing |
 | B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static inbound/lint` | prints nothing |
+| B7 | the checks crate builds and lint's own `host_tables_cases!` and `file_project_cases!` calls pass | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-lint-test --all-targets --offline && cargo test -p idiomatic-sh-ryo-lint --no-fail-fast` | exits 0; every `_cases!` macro passes for every implementer named in 5.5 once the SDK and the command line join (I1) |
 
 ```bash
 # B2: the public interface equals api.txt.

@@ -224,8 +224,9 @@ pub struct ryo_measure::instruments::types::Unmeasured;
 ## 6. Requirements
 
 Each crate tests and probes only itself, owns its inputs and mocks external traits locally. Its fit probe checks
-its own listing composes. No crate exports test code, consumes another crate’s test code or inputs, or declares a
-Cargo feature for tests. This includes shared fakes, helpers and generic conformance cases.
+its own listing composes. No crate exports test code (a contract's `-test` checks crate excepted), consumes another
+crate’s test code or inputs (an implementer's dev-dependency on that checks crate excepted), or declares a Cargo
+feature for tests. This includes shared fakes, helpers and generic conformance cases.
 
 <table>
 <tr><th>ID</th><th>Requirement</th><th>Verified by</th></tr>

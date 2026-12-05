@@ -29,7 +29,7 @@ Expect exit 0 after the release re-point. From SDK join, run:
 (cd crates/ryo && uv run ../../ci/scripts/checks/sdk_api.py)
 Require exit 0 and a comparison for idiomatic-sh-ryo-sdk at the new listing.
 
-At each wave run BUILD.md section 5 on the joined members. Rerun the crate-local tests in the joined workspace, local
+At each wave run BUILD.md section 5 on the joined members. Rerun the crate-local tests in the joined workspace, including each contract's -test checks crate and every implementer's _cases! calls, local
 BENCH targets at N and 4N against their locks, Tastemaker entries and pinned Tastemaker workspace tests. Run
 the library-only profile rows at .28's wave-2 join. Record pending row IDs for full workspace, CLI, profiler,
 collector, traces, profiles, replay and images. At their producing join rerun on the integrated revision.

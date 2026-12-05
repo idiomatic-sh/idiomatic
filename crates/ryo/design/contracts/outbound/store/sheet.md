@@ -101,7 +101,7 @@ Proof on main: the facts contract fixture's 9 case rows, run against both adapte
 fake), for example
 
 ```text
-        /// Main's contract case: rows appended are read back; restated over `Stores`.
+        /// Main's contract case: rows appended are read back; restated as `append_adds_every_row_of_a_reader` in the table checks crate.
         name: CaseName("appended_rows_are_read_back"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:294
         /// Main's contract case: a new file sees nothing of the last; restated over `Stores`.
         name: CaseName("the_next_file_replaces_the_rows_of_the_one_before"),  @f4ae3bd802:crates/ryo/crates/execution_runtime/src/outbound/facts/fixtures/contract.rs:300

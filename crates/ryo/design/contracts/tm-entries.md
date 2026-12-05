@@ -57,6 +57,10 @@ Cargo-workspace 0.13.1 includes the crate and language placements in the member 
 Table has no internal dependencies. Relations imports table and tree. Operators imports relations, table, tree,
 symbols and measure. Plan imports tree as well as table, symbols, relations, operators, ryoql and measure.
 Tree has four public concepts: tree_read, tree_text, tree_write and locate; numbering is private.
+Each contract crate's `-test` crate (`idiomatic-sh-ryo-<name>-test`, beside it, `publish = false`) has its own
+folder, its own identity allowlist whose only Ryo package is its contract crate, and its own entry in the
+Cargo-workspace member list.
+A `-test` crate is named only in `[dev-dependencies]` of an implementer.
 The SDK's reexports parameter contains one resource, path and as table for each live pub use in
 edges/sdk/api.txt above NO LONGER PUBLIC.
 The shared Rust spec takes test-contracts as path tables, cli as the CLI directory and apart as the language directory.
@@ -159,9 +163,13 @@ and forwarding, including dev dependencies, renamed dependencies and weak forwar
 
 #### 6d. Self-contained crates and minimal public surface
 
-No crate exports test code or consumes another crate’s test code or test inputs. Each crate’s tests and probes cover
-only itself. An implementer exercises its own implementation and mocks foreign interfaces locally.
-Each `fit.rs` checks that its own crate’s listing composes with those mocks.
+No crate exports test code or consumes another crate’s test code or test inputs, except a contract's checks crate.
+Each contract crate (one whose trait another crate implements) has a folder and an entry for its
+`idiomatic-sh-ryo-<name>-test` crate beside it, `publish = false`. A `-test` crate is named only in
+`[dev-dependencies]`, never in `[dependencies]`, and depends only on its contract crate and external crates. It
+exports exactly its checks and its `<trait_snake>_cases!` macros. Each crate’s tests and probes cover only itself. An
+implementer runs the contract's `<trait_snake>_cases!` and mocks foreign interfaces locally. Each `fit.rs` checks that
+its own crate’s listing composes with those mocks.
 
 The section 2 inventory uses the following checks. This includes all nine language providers
 and the benchmark libraries. Production call sites establish external uses. Each placement uses its
@@ -171,9 +179,9 @@ member's manifest, Rust source and tests.
 |---|---|
 | H3(a) | internal-package-allowlist 0.3.0 and required-imports 0.1.0 compare Cargo identities with IMPORTS. |
 | H3(b) | foreign-fixtures 0.3.0 rejects test-only feature declarations and dependencies enabling them. |
-| H3(c) | contract-fixture-surface and contract-case-functions 0.2.0 refuse exported test code. |
+| H3(c) | contract-fixture-surface and contract-case-functions 0.2.0 refuse exported test code, except a `-test` crate's checks and `_cases!` macros. |
 | H3(d) | local-test-doubles 0.1.0 checks fixture references and concrete types supplied for foreign traits. |
-| H3(e) | contract-runner 0.2.0 refuses foreign suites, including for a package that implements the trait. |
+| H3(e) | contract-runner 0.2.0 refuses foreign suites, except the checks crate of a contract the package implements. |
 | H4 | minimal-surface 0.1.0 follows public signatures from external production uses. |
 
 From the contracts folder, run the checklist against the generated members and the benchmark consumer:

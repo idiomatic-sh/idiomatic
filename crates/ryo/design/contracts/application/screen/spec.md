@@ -449,6 +449,42 @@ For each binding examined, the pass calls Instruments::outcome using the types.r
 skip, exact_candidate and
 deferred_empty. Only execute counts committed skipped and certified results.
 
+### 5.5 Contract checks
+
+`ScreenFile` (section 5.2) is implemented by execute, so its promises are checked in one test-only crate,
+`crates/application/idiomatic-sh-ryo-screen-test` (library `ryo_screen_test`, `publish = false`), which depends on
+`idiomatic-sh-ryo-screen` only. It exports one `pub fn` per promise and the macro
+`ryo_screen_test::screen_file_cases!(<make>)`, where `<make>` is an expression that builds the implementation under test,
+evaluated in each generated test. It exports no fake, mock or helper.
+
+| Trait | Implemented by |
+|---|---|
+| `ScreenFile` | `FileInputs` in `idiomatic-sh-ryo-execute` |
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| `tree` is the file's tree | `ScreenFile::tree` | `tree_is_the_files_tree` |
+| `source` is the file's bytes | `ScreenFile::source` | `source_is_the_files_bytes` |
+| `path` is the file's path | `ScreenFile::path` | `path_is_the_files_path` |
+| `parse` says whole or recovered | `ScreenFile::parse` | `parse_reports_recovery` |
+| `words` is one word per tree position | `ScreenFile::words` | `words_one_per_position` |
+| `complete` says which projections are complete | `ScreenFile::complete` | `complete_reports_the_language` |
+| `read_in_part` never fills | `ScreenFile::read_in_part` | `read_in_part_never_fills` |
+| `rows_known` never fills | `ScreenFile::rows_known` | `rows_known_never_fills` |
+| `facts` fills on the first ask | `ScreenFile::facts` | `facts_fills_on_the_first_ask` |
+| `facts` lends in place after the first ask | `ScreenFile::facts` | `facts_lends_in_place_after_the_first` |
+| `any_word` never fills | `ScreenFile::any_word` | `any_word_never_fills` |
+| `any_word` stops at the first match | `ScreenFile::any_word` | `any_word_stops_at_the_first_match` |
+| `test_text` hands the dictionary word's text | `ScreenFile::test_text` | `test_text_reads_the_dictionary_word` |
+| `test_text` beyond the count is the empty text | `ScreenFile::test_text` | `test_text_beyond_the_count_is_empty` |
+| `field_words` is the current file's vocabulary | `ScreenFile::field_words` | `field_words_follow_the_current_file` |
+| `find` is the dictionary's identity of a spelling | `ScreenFile::find` | `find_is_dictionary_identity` |
+| `projection_domain` is per binding and place | `ScreenFile::projection_domain` | `projection_domain_per_binding_and_place` |
+
+Execute runs `screen_file_cases!` from `src/domain/scanning/file_inputs/value_test.rs` through a dev-dependency
+(execute spec 5.5). Screen implements `ScreenFile` nowhere, so it has no `tests/contract.rs`; its own tests of the
+passes use a local counting `ScreenFile`.
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -655,7 +691,7 @@ two pass points). The point type `ScreenPoint` and its `From<ScreenPoint> for Po
 | 13 | What `screen.prepare.arrange` covers | `Price::arrange` only, entered by `PriceService`; the paths pass after it is optimize's and is measured inside `screen.prepare_screens` | Made | structure: a swapped `Price` cannot run optimize's pass |
 | 14 | The moved names that clash with the contract's | build 139's struct `Clauses` (pair_skip.rs) becomes `ClauseList`; `cost::Price` becomes `TestPrice`; the crate-private compiler concept is `compile` (`Compile`, `CompileService`), so the public `WitnessProgram` is the only one of that name | Made | structure: names only |
 | 15 | Witness coverage | Whole includes the empty no-reader lend. Recovered syntax suppresses witnesses; resolve deferred candidates after fill. | Made | reading of the code, check_session.rs:1108,1153,1280 |
-| 16 | Test and probe collaborators | Mock foreign traits locally. Keep tests private. Probe only screen’s public interface. | Accepted | Owner D8: "crates should be self contained" / "you can just mock the fixutr" |
+| 16 | Test and probe collaborators | Mock foreign traits locally. Keep this crate's own test code private; the promises of `ScreenFile` are the test-only crate of section 5.5. Probe only screen’s public interface. | Accepted | Owner D8: "crates should be self contained" / "you can just mock the fixutr" |
 
 ## 11. Open items and not checked
 

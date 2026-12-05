@@ -602,6 +602,24 @@ inside the defining module. Table and tree values use their listed conversions. 
 declaration order, EnumCount, static text conversions and IntoEnumIterator. Their private tag decoders return a miss
 past the last variant. Term::number and Term::text preserve the declared ordinal and spelling.
 
+### 5.5 Contract checks
+
+The checks crate is `crates/domain/idiomatic-sh-ryo-relations-test`, library `ryo_relations_test`, `publish = false`,
+depending on `idiomatic-sh-ryo-relations` only. The macro is `ryo_relations_test::rows_cases!(<make>)`, where `<make>`
+is an expression that builds a writer implementing `Rows<SyntaxChildRow>` under test, evaluated in each generated
+test; the checks write `SyntaxChildRow` rows because the promises are the same for every row type of the catalog. Each
+check builds its rows, reports and files itself and asserts what the trait shows: every call returns, in the order
+given, and the writer takes the next call. What a writer stores is that writer's own test. Implementers:
+`idiomatic-sh-ryo-language` (outbound/language's filler writer, `ColumnsWriter`, in
+`src/domain/connection/service_test.rs`). This crate has no implementation of `Rows` of its own: its blanket
+`RowWriter` implementation is tested privately against local sinks.
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| a row is written once, in call order | `Rows::write`: writes one row; called once per row a language fills | a_row_is_written_once_in_call_order |
+| a partial report for the file keeps the writer usable | `Rows::partial`: reports that the file's rows are partial, with what is missing | a_partial_report_keeps_the_writer_usable |
+| a report for another file names that file | `Rows::partial_at`: reports that the rows of file `file` are partial | partial_at_takes_each_file_in_turn |
+
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
@@ -787,7 +805,7 @@ Reject a supplied named schema colliding with the catalog before use.
 | 10 | How does the catalog admit an item? | Each admitted item supplies From<[Item; 0]> for the opaque CatalogMembership. Generic callers repeat the bound. | Made | structure, coherence prevents downstream membership |
 | 11 | Build 139 numbers a relation and a closed word with `as` under `#[expect]` and `#![allow]`: how without them? | `number_of`: one generated `match` of positions; `Term::number`: one `match` that `term!` generates from the set's variants; `unknown_symbol`: `u32::from_le_bytes([raw_reason, 0, 0, 0])` (still `const`); `declared_terms`: `(first..).zip(words)` | Made | a reading of the code: the same numbers, no cast, nothing silenced |
 | 12 | How do callers read a Folder or NameRef? | Reciprocal From conversions preserve the borrowed text. Display and Folder’s AsRef<Path> are retained. | Made | structure, opaque text values |
-| 13 | Where do tests obtain a writer? | Test this crate directly with local mocks. All test code is private and the crate declares no Cargo features. | Accepted | Owner D8: "crates should be self contained" / "we should just assume that contract is correct and we're just running that crate" |
+| 13 | Where do tests obtain a writer? | Test this crate directly with local mocks. The `Rows` promises are one test-only crate, `idiomatic-sh-ryo-relations-test` (5.5), run by the language's filler writer. The crate declares no Cargo features. | Accepted | Owner D8: "crates should be self contained" / "we should just assume that contract is correct and we're just running that crate"; on the shared contract checks: "and include that in all of the specs then" |
 | 14 | When do measured upgrades land? | Apply upgrades.md from the first implementation. Section 4 shares the prepared subset; relations supplies catalog inputs. Section 7 keeps whole fills over the general catalog; benchmarks lands the I001 rewrite and proves the §7.4 targets in this build. | Accepted | Owner D7: "i thought we were aligning on moving the speed upgrades in right off the bat" |
 
 ## 11. Open items and not checked

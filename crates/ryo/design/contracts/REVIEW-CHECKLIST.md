@@ -247,9 +247,9 @@ entry in either set, and a forbidden import present in both. Check each mismatch
 
 **E1.** Require zero applicable violations in tm-entries.md section 5.15 and on the built crate. Check A2 against
 the use-case-methods rule, its use-case 0.1.4 SDK-facing contract placement and passing and failing fixtures.
-Each implementation covers its caller-facing methods with its own cases (A2, H3). A one-method remediation or a
-closed but excused row cannot establish a pass. BUILD.md section 7 forbids per-item exemptions, suppressions and
-baselines.
+Each implementation covers its caller-facing methods with its own cases and its contract's checks (A2, H3). A
+one-method remediation or a closed but excused row cannot establish a pass. BUILD.md section 7 forbids per-item
+exemptions, suppressions and baselines.
 
 **E2.** `crate-<name>` and its spec entry exist in `tm-entries.md`, pointing at the new path.
 
@@ -326,17 +326,22 @@ count. For L28 a provider can add a language-owned named relation locally throug
 A shared addition changes the domain/relations catalog and outbound/language generated Fillers and awaits
 declarations (levers.md L28).
 
-**H3.** The crate builds and runs its tests on its own. No crate uses another crate's test code or test inputs.
-PASS only if all four conditions hold. FAIL on any one, citing the line. Check (a)–(c) against the manifests,
+**H3.** The crate builds and runs its tests on its own. No crate uses another crate's test code or test inputs,
+except the checks crate of a contract it implements (PATTERN.md 6.2, "Contract checks"). PASS only if all four
+conditions hold. FAIL on any one, citing the line. Check (a)–(c) against the manifests,
 dependencies
 and exports with `checks/self-contained.py` when available. Read the pages and local tests for the pre-build verdict.
 
 - (a) Its normal and dev dependencies are exactly the Ryo crates on its sheet's `IMPORTS:` line plus external crates.
+  The one addition is, as a dev-dependency only, the `-test` crate of each contract the crate implements.
 - (b) No crate declares a Cargo feature for tests, including `fixtures`, or enables one on a normal or dev dependency.
-- (c) No crate exports test code. Check the listing and exports for shared fakes, doubles, recorders,
-  counting stores and shared contract cases.
+- (c) No crate exports test code, except a `-test` checks crate, which exports exactly its checks and its `<trait_snake>_cases!`
+  macros. Check the listing and exports for shared fakes, doubles, mocks, recorders, counting stores and helpers.
 - (d) Each crate's tests and probes cover only that crate. They use local inputs and mock other crates' traits
-  locally. A crate implementing another crate's trait tests its own implementation with its own cases.
+  locally. A crate implementing another crate's trait runs that contract's checks crate, through
+  `ryo_<name>_test::<trait_snake>_cases!(<make>)`, and tests its own behaviour with its own cases.
+
+A contract crate, one whose trait another crate implements, has a spec section 5.5 and a checks crate.
 
 ### 6.I Work order
 

@@ -24,6 +24,8 @@ def check(row):
     source, name, dest = row[1:4]
     if name == "listing: one answer type":
         return  # B2 separately runs listing-diff.py and must succeed.
+    if name.endswith("_cases"):
+        return  # a checks crate call: its checks are listed under the call's module.
     path = ROOT / dest
     local = path.relative_to(CRATE)
     module = "::".join(local.with_suffix("").parts[1:])

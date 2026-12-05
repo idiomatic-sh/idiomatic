@@ -143,14 +143,17 @@ STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scr
 )
 ```
 
-Require 32 packages including the probe, all fit targets, SDK test composition, no errors or warnings.
-Benchmark process/tool probes run separately as benchmarks/brief.md specifies. In the isolated builder harness
-use absolute paths to generated dependencies, the pinned lock, build-139 toolchain and inherited Rust/Clippy lints.
-D8: Each crate's tests and fit.rs probes cover only that crate, using local mocks of other crates' production traits.
-A fit probe checks the crate's own listing composes. No crate exports test code or has a Cargo feature for tests,
-including fixtures. No crate consumes another crate's test code or test inputs. Keep cases, fakes and helpers private.
-One coordinator releases the next wave only after the integrator's wave gate passes. No builder negotiates changes
-directly with another. Within the last wave CLI joins before the benchmark and profiler tool assembly.
+Require 32 packages including the probe, all fit targets, SDK test composition, no errors or warnings. Benchmark
+process/tool probes run separately as benchmarks/brief.md specifies. In the isolated builder harness use absolute
+paths to generated dependencies, the pinned lock, build-139 toolchain and inherited Rust/Clippy lints. D8: Each
+crate's tests and fit.rs probes cover only that crate, using local mocks of other crates' production traits. A
+contract crate (another crate implements its trait) ships its promises as a `-test` checks crate with one
+`<trait_snake>_cases!` macro per trait an implementer hands in; each implementer runs it as a dev-dependency
+(PATTERN.md 6.2, "Contract checks"). A fit probe checks the crate's own listing composes. No crate exports test code,
+except a checks crate, or has a Cargo feature for tests, including fixtures. No crate consumes another crate's test
+code or test inputs, except that dev-dependency. Keep all other cases, fakes and helpers private. One coordinator
+releases the next wave only after the integrator's wave gate passes. No builder negotiates changes directly with
+another. Within the last wave CLI joins before the benchmark and profiler tool assembly.
 
 | Wave | Work orders | Beads |
 |---|---|---|
@@ -271,14 +274,24 @@ cargo test -p "$pkg" --offline --locked --all-features --no-fail-fast
 
 B1/B3 require zero warnings and successful exits. B2 requires an empty normalized diff plus comparison of every
 public path, re-export, lifetime, generic parameter and bound against the listing. Retain listing-diff's documented
-derive/blanket exclusions. B4 requires every crate-local test to pass against its local mocks. At I1-I3 rerun the
-crate tests on the joined build and check production composition. Use crate-owned fixtures for benches and allocation
-checks. Run each brief's Tastemaker placements.
-Use the product toolchain (1.100.0, MSRV 1.97), build-139 rust-toolchain.toml and workspace.lints.rust and
-workspace.lints.clippy on every real member. Run cargo-machete, cargo-deny bans/licenses/sources, formatting, Clippy
-and the scoped product CI groups. Stage the workspace checks with their joined inputs.
-P1-P4, P5-P6, I4 (identity and twelve workloads), I5 (pinned suite) and final I6 (all retired roots and members)
-have their commands and required results in steps 1, 2 and 4. Final gate acceptance is step 5 and section 2.
+derive/blanket exclusions. B4 requires every crate-local test to pass against its local mocks. For a contract
+crate, also build its checks crate (named in its spec 5.5), run from the same checkout:
+
+```bash
+# Contract crate only: the checks crate is package "$pkg-test"; it must compile and lint clean (exit 0).
+RUSTFLAGS=-Dwarnings cargo check -p "$pkg-test" --offline --locked --all-targets
+cargo clippy -p "$pkg-test" --offline --locked --all-targets -- -D warnings
+```
+
+An implementer's `cargo test -p "$pkg"` above runs the contract's `<trait_snake>_cases!` macros; each generated test
+must pass. A contract crate's done-when is that every `_cases!` macro passes for every implementer named in its 5.5.
+At I1-I3 rerun the crate tests on the joined build and check production composition. Use crate-owned fixtures for
+benches and allocation checks. Run each brief's Tastemaker placements. Use the product toolchain (1.100.0, MSRV 1.97),
+build-139 rust-toolchain.toml and workspace.lints.rust and workspace.lints.clippy on every real member. Run
+cargo-machete, cargo-deny bans/licenses/sources, formatting, Clippy and the scoped product CI groups. Stage the
+workspace checks with their joined inputs. P1-P4, P5-P6, I4 (identity and twelve workloads), I5 (pinned suite) and
+final I6 (all retired roots and members) have their commands and required results in steps 1, 2 and 4. Final gate
+acceptance is step 5 and section 2.
 
 ## 6. If the work order is wrong
 

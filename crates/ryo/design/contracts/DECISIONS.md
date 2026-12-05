@@ -7,8 +7,9 @@ settled and what is still open. Each crate's section is copied from its `spec.md
 is on the crate's `spec.md` and `sheet.md` section 10.
 
 D8 applies to every decision. Each crate tests only itself and mocks foreign traits locally. Implementers test their
-own implementations. No crate exports test code or has a fixtures feature. Tests and probes cover only their own crate
-with local mocks and inputs. They never use another crate’s test code or test inputs.
+own implementations. No crate exports test code, except a contract's `-test` checks crate, or has a fixtures feature.
+Tests and probes cover only their own crate with local mocks and inputs. They use no other crate's test code or test
+inputs, except an implementer's dev-dependency on its contract's checks crate.
 
 BUILD.md stages the language contract before its nine providers within wave 5. They land at the same wave gate.
 Each provider measures the complete read_tree traversal with a discard writer on the same sample. Python includes
@@ -173,8 +174,11 @@ Open: none.
 20. [accepted] Which index builder lands? **Move from_keys and its reuse caps with upgrades 1 and 2 in the first
     build**. Why: Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md
     §6.
-21. [accepted] Where do tests live? **All table checks and mocks are local. The crate has no Cargo features and exports
-    no test code**. Why: Owner D8: “we should just assume that contract is correct and we're just running that crate”.
+21. [accepted] Where do tests live? **The allocation checks run on a local store in this crate. The trait's promises are
+    one test-only crate, `idiomatic-sh-ryo-table-test` (5.5), run by the store and the project crate as
+    dev-dependencies. The crate has no Cargo features and exports no test code**. Why: Owner D8: “we should just assume
+    that contract is correct and we're just running that crate”; On the shared contract checks: “draft up how this
+    pattern should work please in ryo” / “and include that in all of the specs then”.
 
 (The interface's name, its file layout and the home of `column_number` are settled by the domain pattern; they are not a
 decision.)
@@ -292,9 +296,10 @@ decision.)
     `(first..).zip(words)`**. Why: a reading of the code: the same numbers, no cast, nothing silenced
 12. [made] How do callers read a Folder or NameRef? **Reciprocal From conversions preserve the borrowed text. Display
     and Folder’s AsRef<Path> are retained**. Why: structure, opaque text values
-13. [accepted] Where do tests obtain a writer? **Test this crate directly with local mocks. All test code is private and
-    the crate declares no Cargo features**. Why: Owner D8: "crates should be self contained" / "we should just assume
-    that contract is correct and we're just running that crate"
+13. [accepted] Where do tests obtain a writer? **Test this crate directly with local mocks. The `Rows` promises are one
+    test-only crate, `idiomatic-sh-ryo-relations-test` (5.5), run by the language's filler writer. The crate declares no
+    Cargo features**. Why: Owner D8: "crates should be self contained" / "we should just assume that contract is correct
+    and we're just running that crate"; on the shared contract checks: "and include that in all of the specs then"
 14. [accepted] When do measured upgrades land? **Apply upgrades.md from the first implementation. Section 4 shares the
     prepared subset; relations supplies catalog inputs. Section 7 keeps whole fills over the general catalog; benchmarks
     lands the I001 rewrite and proves the §7.4 targets in this build**. Why: Owner D7: "i thought we were aligning on
@@ -386,8 +391,9 @@ decision.)
     call-level dictionary. Share shapes, matcher-free selects and their kernel recipes, static file tests and compiled
     literal patterns**. Why: owner D7: "because we had many forks of perf gians we want the best of all"
 24. [accepted] Where do operators tests obtain adapters? **Tests and probes implement foreign traits locally. Tests
-    cover operator behavior and its implementations directly. No crate imports or exports test code**. Why: owner D8:
-    "we should just assume that contract is correct and we're just running that crate"
+    cover operator behavior and its implementations directly. This crate imports no test code; the promises of
+    `PlanInputs` and `Resources` are the test-only crate of section 5.5, which execute and the cross-file crate run**.
+    Why: owner D8: "we should just assume that contract is correct and we're just running that crate"
 
 ## 6. domain/ryoql
 
@@ -582,8 +588,9 @@ decision.)
     `CompileService`), so the public `WitnessProgram` is the only one of that name**. Why: structure: names only
 15. [made] Witness coverage: **Whole includes the empty no-reader lend. Recovered syntax suppresses witnesses; resolve
     deferred candidates after fill**. Why: reading of the code, check_session.rs:1108,1153,1280
-16. [accepted] Test and probe collaborators: **Mock foreign traits locally. Keep tests private. Probe only screen’s
-    public interface**. Why: Owner D8: "crates should be self contained" / "you can just mock the fixutr"
+16. [accepted] Test and probe collaborators: **Mock foreign traits locally. Keep this crate's own test code private; the
+    promises of `ScreenFile` are the test-only crate of section 5.5. Probe only screen’s public interface**. Why: Owner
+    D8: "crates should be self contained" / "you can just mock the fixutr"
 
 ## 10. application/execute
 
@@ -674,8 +681,10 @@ decision.)
 32. [made] Which node records belong to the worker? **The worker completes context-dependent bindings at each node's
     first ask and keeps them across files. A bad pattern faults only in files reaching it. Section 4 shares the
     immutable recipes and compiled literals**. Why: reading of finish.rs:1220-1250, D1: "1. im not folowing"
-33. [accepted] Where do test doubles live? **Execute owns its mocks. All tests are private and exercise execute with
-    local mocks**. Why: Owner D8: "crates should be self contained"
+33. [accepted] Where do test doubles live? **Execute owns its mocks. Its tests are private and exercise execute with
+    local mocks of every trait it only uses; for the traits it implements it also runs the contract crates' checks
+    (section 5.5), and the checks of its own traits are the test-only crate of section 5.5**. Why: Owner D8: "crates
+    should be self contained"
 
 ## 11. application/project
 
@@ -820,8 +829,9 @@ decision.)
     walk holds**. Why: all nine walks call it (build 139's public `fillers::file_source`), and only it sees a fill's
     rows and answer
 17. [settled] Test scope: **Local mocks exercise only this crate. Probes compose the language listing. Tests assert
-    language behavior with locally defined doubles for dependencies**. Why: D8: “Every single crate needs to be
-    self-contained.”
+    language behavior with locally defined doubles for dependencies. The promises the nine languages share are shipped
+    as `idiomatic-sh-ryo-language-test` (section 5.5), and each language runs them**. Why: D8: “Every single crate needs
+    to be self-contained.”
 18. [settled] Case storage: **Each case owns its local column mock. Growth uses separate whole and keyed sinks**. Why:
     D8
 19. [settled] Allocation comparison: **A private test compares the numbered walk against its local parser on identical
@@ -897,8 +907,10 @@ decision.)
     the shared index builder where needed**. Why: Owner D7: "because we had many forks of perf gians we want the best of
     all"; "i thought we were aligning on moving the speed upgrades in right off the bat".
 20. [accepted] Which kit do tests use? **Use private local Instruments mocks in tests, compile probes and the crate
-    benchmark. Test Store and Stores directly with private test inputs. Export and import no test code**. Why: Owner D8:
-    "crates should be self contained" and "you can just mock the fixutr".
+    benchmark. Test Store and Stores directly with private test inputs, and run domain/table's two macros for the store
+    once each (5.5). Export no test code and import no other test code**. Why: Owner D8: "crates should be self
+    contained" and "you can just mock the fixutr"; on the shared contract checks: "and include that in all of the specs
+    then".
 
 ## 14. outbound/cache
 
@@ -1093,8 +1105,8 @@ decision.)
     aligning on moving the speed upgrades in right off the bat".
 17. [accepted] Where do tests and benches obtain collaborators? **Implement imported traits locally for every test,
     compile probe and benchmark. Use local recording or no-op instruments and a local CachePort. Test each
-    implementation directly in its own private tests**. Why: Owner D8: "crates should be self contained"; "you can just
-    mock the fixutr".
+    implementation directly in its own private tests, and run the checks crate of each contract lint implements (5.5)**.
+    Why: Owner D8: "crates should be self contained"; "you can just mock the fixutr".
 
 ## 18. inbound/validate
 
@@ -1199,9 +1211,10 @@ Dropped. The folder retains its number, README and sheet accounting for the buil
 17. [accepted] When to apply the speed upgrades: **Build with one admission in lint and shared preparation from the
     start. Owner D7: "because we had many forks of perf gians we want the best of all" / "i thought we were aligning on
     moving the speed upgrades in right off the bat"**. Why: owner D7; upgrades.md §§3–4
-18. [accepted] Where test doubles live: **The SDK exports no test code, enables no Cargo features and tests its own
-    Measured implementation against a local LintUseCase double**. Why: owner D8: "we should just assume that contract is
-    correct and we're just running that crate"
+18. [accepted] Where test doubles live: **The SDK exports no test code, enables no Cargo features, tests its own
+    Measured behaviour (events, empty batch) against a local LintUseCase double and runs the contract's `_cases!` macros
+    for each lower trait it implements (5.5)**. Why: owner D8: "we should just assume that contract is correct and we're
+    just running that crate"
 
 ## 21. edges/cli
 
@@ -1257,8 +1270,9 @@ Dropped. The folder retains its number, README and sheet accounting for the buil
 17. [made] How `query run`'s failure is printed: **Forward the RunError returned by rows. At printing use
     `map_err(|error| error.to_string())`**. Why: structure: build 139's SDK mapping (query/run/schemas.rs:39-69) moved
     to lint (ledger L54); the texts are lint's
-18. [accepted] CLI test inputs (D8): **Test CLI implementations directly with local mocks. Export no tests or features
-    and import no shared cases**. Why: Owner: "crates should be self contained" / "you can just mock the fixutr".
+18. [accepted] CLI test inputs (D8): **Test CLI implementations directly with local mocks, and run the lint checks crate
+    for `CliRefusal` and `Headings` (5.5). Export no tests or features**. Why: Owner: "crates should be self contained"
+    / "you can just mock the fixutr".
 
 ## 22. languages
 
@@ -1294,9 +1308,9 @@ Dropped. The folder retains its number, README and sheet accounting for the buil
    `Unsupported(RenderReason::from(u8::from(UNRENDERED)))`**. Why: structure over the scalar render in M2.89: the same
    text and the same reason (24) build 139 prints
 10. [accepted] Where do provider test helpers live? **Each provider has no Cargo features. Its probes compose its public
-    factories with local doubles. Its tests own their doubles and expected data. All nine test their own walk and
-    project directly, including absence reasons in providers without manifests**. Why: Owner D8: "crates should be self
-    contained" / "you can just mock the fixutr"
+    factories with local doubles. Its tests own their doubles and expected data, and run outbound/language's shared
+    contract checks (5.5). All nine test their own walk and project directly, including absence reasons in providers
+    without manifests**. Why: Owner D8: "crates should be self contained" / "you can just mock the fixutr"
 11. [made] The allocation reference: **Use the language read_tree traversal with its target-local discard writer through
     allocation_samples(I, dir). Three paired warmups precede two serial windows of twenty traversals of the same
     SourceFile. Compare walked <= parser in dhat blocks. Both use the sample path and bytes, file zero and unwanted
@@ -1409,8 +1423,10 @@ Dropped. The folder retains its number, README and sheet accounting for the buil
 10. [made] Where the `'static` bound every erasing caller needs is written? **On the trait: `Instruments: Clone + Send +
     Sync + 'static`; no caller writes `I: 'static`**. Why: one bound instead of one per factory line; every adapter owns
     its state (fit.rs `linked`, `erase`)
-11. [accepted] Where are tests defined? **All test code stays private to measure. The crate declares no Cargo
-    features**. Why: Owner D8: "Every single crate needs to be self-contained."
+11. [accepted] Where are tests defined? **The Off's and the mock's tests stay private to measure. The trait's promises
+    are one test-only crate, `idiomatic-sh-ryo-measure-test` (5.5), run by measure and by ryo_profile. The crate
+    declares no Cargo features**. Why: Owner D8: "Every single crate needs to be self-contained."; on the shared
+    contract checks: "and include that in all of the specs then".
 12. [made] How is nested measurement tested? **A private mock checks both workers’ paired counts and outcomes**. Why:
     The Start belongs to its originating thread.
 

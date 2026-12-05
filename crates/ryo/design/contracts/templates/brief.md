@@ -99,9 +99,12 @@ from the first step. Follow upgrades.md on a conflict and record the precise aff
 
 5. WRITE THE TESTS (tests.tsv, N rows)
 
-   Cover only this crate in its tests and fit.rs probe. Mock other crates' traits locally, create inputs locally
-   and test implemented traits here. No crate exports test code or has a Cargo feature for tests, including `fixtures`.
-   No crate uses another crate's test code or test inputs.
+   Cover only this crate in its tests and fit.rs probe. Mock other crates' traits locally and create inputs locally.
+   For each trait this crate implements, add the contract's checks crate as a dev-dependency and call its
+   `<trait_snake>_cases!` as spec 5.5 names. If this crate is a contract crate, build its checks crate as spec 5.5
+   gives (path, macro, promises table) and add the done-when line "every `_cases!` macro passes for every implementer
+   named in 5.5". No crate exports test code, except a contract's `-test` checks crate, or has a Cargo feature for
+   tests, including `fixtures`. No crate uses another crate's test code or test inputs, except that dev-dependency.
 
    Name the owning target for each carried, restated or new test. Quote the owner's authorization for each dropped
    row. For hot paths name the listing's borrowed accessor, allocation and zero-owned-cell tests, fixture sizes,

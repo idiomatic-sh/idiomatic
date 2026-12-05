@@ -34,7 +34,7 @@ and the `I: Instruments` adapter.
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface in USE CASES, PORTS and FACTORIES your built crate must equal |
 | moves.tsv | every file or range to move, from where, and how it changes (198 rows) |
-| tests.tsv | every test that must pass (104 rows) |
+| tests.tsv | every test that must pass (124 rows: 105 of this crate, 19 of the checks crate) |
 | sheet.md | the evidence: sections 5a-5f (one per-file contract, one linked language, the author surface, the hot path, keys, what stops being public), 5o and 5v (no Option), 5t (files), 5u (domain pattern), 6 (proof), 7 (perf gains), 9 (checks), 10 (decisions 12.1-12.16), and the sections "Reconciled with the other crates' needs" and "Profiling" |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../mechanisms.md | M13: each file's own words stay the reader's, lent with the file |
@@ -46,6 +46,7 @@ and the `I: Instruments` adapter.
   `STUB_LOCK=<scratch>/Cargo.lock python3 C/checks/stub-workspace.py C <out>`, the lock from
   `2a207464c:crates/ryo/Cargo.lock`).
   Declare no Cargo features. Normal and dev dependencies use only production interfaces. Each test owns its doubles.
+  The promises the nine languages share are the checks crate of step 1a, built beside this crate.
   Ryo crates you import (6): idiomatic-sh-ryo-table, -tree, -symbols, -relations, -operators, -measure.
   Outside crates (build 139's language crate, unchanged): thiserror =2.0.20, hashbrown =0.17.1, rustc-hash =2.1.3,
   Dev dependencies: sha2 =0.10.9, dhat =0.3.3, cargo_metadata =0.23.1, cucumber =0.23.0, tokio =1.53.1 (macros, rt),
@@ -180,7 +181,8 @@ per-element reader fails.
       [dependencies] exactly: idiomatic-sh-ryo-table, idiomatic-sh-ryo-tree, idiomatic-sh-ryo-symbols,
       idiomatic-sh-ryo-relations,
          idiomatic-sh-ryo-operators, idiomatic-sh-ryo-measure, thiserror, hashbrown, rustc-hash
-      [dev-dependencies] sha2 =0.10.9, dhat =0.3.3, cargo_metadata, cucumber, tokio, trybuild, divan
+      [dev-dependencies] sha2 =0.10.9, dhat =0.3.3, cargo_metadata, cucumber, tokio, trybuild, divan,
+      idiomatic-sh-ryo-relations-test (the `rows_cases!` call; not in IMPORTS)
       [[test]] name = "bdd", harness = false; [[bench]] name = "performance", harness = false
       No outbound crate (no store), no SDK.
    The src tree (sheet 5t; every file named by its primitive):
@@ -266,6 +268,19 @@ per-element reader fails.
        └── domain/{completion,diagnostics,flow_table,kind_index,reasons,words}.rs  # private modules as at build 139;
                                                   # kind_index/service.rs gains `kinds!` (about 215 lines)
    ```
+
+1a. BUILD THE CHECKS CRATE (spec.md 5.5)
+   Path `crates/outbound/idiomatic-sh-ryo-language-test`, library `ryo_language_test`, `publish = false`, no Cargo
+   features, `[dependencies]` exactly `idiomatic-sh-ryo-language` (the tree, table, relations, symbols and operators
+   names come through its re-exports), no Ryo dev dependency. `src/lib.rs` exports one `pub fn` per row of the
+   promises table in spec.md 5.5 (19 checks, named as that table names them, each generic over the engines of one
+   `LanguageConnection`, with its inputs and expected answers built in the crate from the language's samples) and the
+   macros `connection_cases!(<make>, <samples>)` (the first 13 checks), `file_project_cases!(<make>)` (the next four) and
+   `language_registration_cases!(<make>)` (the last two), each expanding to one `#[test]` per check, each evaluating
+   `<make>` itself. It
+   exports no fake, mock, recorder or helper. It checks only what the trait lines promise: a language's own rows,
+   kinds and reasons stay in that language's tests. This crate implements no `WalkUseCase` or `ProjectUseCase`, so it
+   has no `tests/contract.rs`. Its rows are in tests.tsv with destination `src/lib.rs` of the checks crate.
 
    Each author-library concept: `interface.rs` named for its directory (`Builders`, `Decoded`, `ElementReads`, ..) whose
    methods are build 139's public functions, same names, `&self` first, on a unit `<Dir>Service` made by `Default`.
@@ -377,7 +392,7 @@ per-element reader fails.
    Swappable parts taken instead: whole languages, through `WalkEngine` and `ProjectEngine` in `LanguageConnection::new`
    and
    `Languages` in `factory::linked`.
-5. WRITE THE TESTS (tests.tsv, 104 rows)
+5. WRITE THE TESTS (tests.tsv, 124 rows)
    Exercise the local adapter and writer directly through their production interfaces.
    Compile the private test language and PointLog into the local integration targets and bench.
    Exercise file_source_forwards_render_outcomes with local fillers and the file dictionary.
@@ -387,7 +402,11 @@ per-element reader fails.
    rows_in, rows_out and outcome.<name> counts. The recording test asserts the full point set including every
    declared fill and projection and each expected value against that oracle. The crate-local point driver uses the same
    fixture, including successful and failed walks and written and absent fills. Each tool receives the same requests.
-   Counts: 59 restated, 23 carried, 22 new = 104.
+   Counts: 59 restated, 23 carried, 23 new = 105 in this crate, and 19 new in the checks crate (spec.md 5.5, step 1a);
+   the first 13 run through each language's `connection_cases!` call, the next four through inbound/lint's
+   `file_project_cases!` calls, the last two through edges/sdk's `language_registration_cases!` call. This crate runs
+   `ryo_relations_test::rows_cases!` once, on `ColumnsWriter` (dev-dependency `idiomatic-sh-ryo-relations-test`, not
+   on the `IMPORTS:` line).
    In the names service tests use two local collision inputs. Resolve hash 7 at two logged
    places to bee/bee and bee/bat, asserting one entity and EntityInTwoSources respectively.
    The mixed-manifest test keeps the readable rows and the failed path’s author and then reads the next language.
@@ -788,7 +807,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | G2 | stderr keys and tracing events the gate reads are still produced | the gate reads no stderr key or tracing event of this crate (item 6b) | Builder |
 | H1 | "Owns" is one thing, without "and" | sheet.md section 1: "The language contract" | Builder |
 | H2 | each perf lever could be changed inside this crate alone | levers L26, L27 inside a language; L9, L10, L19, L41 other crates'; L28 additive by design | Builder |
-| H3 | Self-contained tests | Use local column, row and instrument implementations; check the six imports and their features. | Builder |
+| H3 | Self-contained tests | Use local column, row and instrument implementations; check the six imports and their features. The checks crate (spec.md 5.5) depends on this crate only. | Builder |
 | H4 | Minimal public surface | Check surface.md against source moves and api.txt. | Builder |
 | I1 | no open choice; every DONE WHEN line starts with a command | `python3 C/checks/check-workorders.py C` prints nothing for outbound/language | Builder |
 | I2 | moves.tsv covers every file of the concept, paths and ranges real | `python3 C/checks/coverage.py C` prints nothing for outbound/language | Builder |
@@ -884,6 +903,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | B4 | clippy passes with warnings as errors | see B4 below | exits 0 |
 | B5 | no withdrawn per-file twin, layout or word name is left | see B5 below | prints nothing |
 | B6 | the profiling contract holds in the sources | see B6 below | prints nothing |
+| B7 | every `_cases!` macro passes for every implementer named in spec.md 5.5 | see B7 below | exits 0 with each of the 13 `connection_cases!` checks run in each of the nine languages and `rows_cases!` on `ColumnsWriter`, none ignored |
 
 Use a Bash shell with `set -eu` and `C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts`.
 
@@ -925,6 +945,14 @@ if git grep -n -E 'ParseUseCase|NumberedVisit|NumberedFacts|FileRelations|ParseE
 # B6: the profiling contract holds in the sources.
 python3 $C/checks/profiling.py static outbound/language
 # Exit 0 and empty diagnostics.
+
+# B7: the checks crate builds with its one dependency, and every language passes the checks.
+grep -c idiomatic-sh-ryo crates/ryo/crates/outbound/idiomatic-sh-ryo-language-test/Cargo.toml
+# Prints 2: the package name and its one dependency, idiomatic-sh-ryo-language.
+for lang in css go html json markdown python rust toml typescript; do
+  cargo test --offline -p "idiomatic-sh-ryo-$lang" --lib -- every_span_lies_inside_the_file an_empty_project_resolves_with_no_rows || exit 1
+done
+# Exit 0; the filter names two of the 13 checks, and the language's own run of connection_cases! lists all 13 (cargo test --list).
 ```
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)

@@ -284,8 +284,9 @@ None. `tables/` and `store_factory/` are contract concepts with no service; an e
 which implements `Tables` and `StoreFactory`, and hands it in. Callers are generic over `S: Tables`, never `dyn`, except
 `TableFill`.
 
-The allocation binary owns the private store and counter modules under tests/support.
-The table allocation binary runs its private checks on the local store. The library exports production code only.
+The allocation binary owns the private store and counter modules under tests/support. The table allocation binary runs
+its private checks on the local store. The library exports production code only. The trait's promises are checked by
+the test-only crate `idiomatic-sh-ryo-table-test` (5.5), which the store and the project crate run.
 
 ### 5.4 Key types
 
@@ -501,6 +502,49 @@ seeds reserved identities before looking up ordinary source spellings and caches
 ColumnName owns a private boxed spelling. Its String conversions transfer ownership; AsRef<str> borrows it for lookup.
 
 The full listing is `api.txt`.
+
+### 5.5 Contract checks
+
+The checks crate is `crates/domain/idiomatic-sh-ryo-table-test`, library `ryo_table_test`, `publish = false`, depending
+on `idiomatic-sh-ryo-table` only. It has three macros. `ryo_table_test::tables_cases!(<make>)`, where `<make>` is an
+expression that builds a `Tables` store, evaluated in each generated test; it covers `Tables` with the readers and
+writers its associated types name (`StoredRead`, `TableRead`, `ColumnRead`, `TableWrite`, `AnswerWrite`, `TableFill`),
+and each check builds its inputs and expected answers itself. `ryo_table_test::store_factory_cases!(<make>)`, where
+`<make>` builds a `StoreFactory`; each check opens a store with `worker(WorkerShare(Count::from(1)))`.
+`ryo_table_test::carry_numbers_cases!(<make>)`, where `<make>` builds a `CarryNumbers`. The crate exports one `pub fn`
+per check, generic over the trait, and the macros; no fake, mock or helper. A check covers the trait's promises only,
+never a store's layout or speed (the allocation checks stay on the local store in tests/allocations.rs). Implementers:
+`idiomatic-sh-ryo-store` (`Stores`, as a `StoreFactory`, and its `Store` with `WorkerReader`, `WorkerWriter`,
+`AnswerRowsWriter`, the packed table and the answer rows, as `Tables`) runs `tables_cases!` and `store_factory_cases!`;
+`idiomatic-sh-ryo-project` (the private mapper lent by `FileHandover::numbers`) runs `carry_numbers_cases!`. The
+`CarryNumbers` checks are `file_reuses_or_assigns_an_id` and `word_propagates_a_refusal`; `pack` takes the mapper as
+input, so `a_packed_table_reads_as_its_table` builds its own.
+
+| Promise | Trait line it checks | Check |
+|---|---|---|
+| a cell reads the word written at its row and column | `StoredRead::cell`: reads the named cell in place | the_cell_at_a_column_is_the_value_there |
+| a set keeps the first of equal rows, in order | `Tables::distinct`: first of equal rows kept, in order | a_repeated_row_is_kept_once_the_first_in_place |
+| a set with no repeat is the same table | `Tables::distinct`: the same table back if none repeats | rows_without_repeats_are_kept_as_they_are |
+| gather appends the chosen rows of the named columns | `TableWrite::gather`: appends the chosen rows of the named source columns | gather_appends_rows_by_cursor |
+| append adds every row of a table | `TableWrite::append`: appends every row of another table | append_adds_every_row_of_a_reader |
+| a prefix writer takes whole columns after the copied ones | `Tables::write_prefix`, `TableWrite::column` | a_writer_carries_columns_then_takes_whole_columns |
+| matching lists a key's rows in row order into the caller's list | `TableRead::matching`: replaces what `into` holds | matching_lists_the_rows_of_one_key |
+| rows_of answers a key's rows in row order, the empty slice for an absent key | `TableRead::rows_of` | rows_of_borrows_the_rows_of_one_key |
+| find stops at the first hit | `TableRead::find`: stops at the first `Hit` | find_stops_at_the_first_hit |
+| a packed table reads as its table | `Tables::pack`: packs a file's table to leave its worker | a_packed_table_reads_as_its_table |
+| renumber maps file and symbol cells and keeps the rest | `Tables::renumber`: re-numbers a carried block once | renumber_maps_file_and_symbol_cells |
+| a population reads its pieces in file order | `Tables::population`: the packed pieces in file order | population_reads_its_pieces_in_file_order |
+| a piece of another shape is refused | `Tables::population`: refuse ProviderShapesDiffer before ShapesDiffer | population_refuses_a_piece_of_another_shape |
+| a key reads only its file's pieces | `Tables::pieces`, `Tables::reach` | a_key_reads_only_its_files_pieces |
+| answers read back as written, with their places | `AnswerWrite::answer`, `Tables::write_answers` | answers_read_as_the_located_table |
+| a retained table reads as the same rows written | `Tables::write_retained` | a_retained_table_reads_as_written |
+| a filled symbol or node column reads its run words | `Tables::filled`, `bind_words`, `bound` | a_filled_symbol_cell_reads_as_its_run_word |
+| a fill of the wrong shape is refused | `Tables::filled`: checks nonempty width and all lengths | a_fill_of_the_wrong_shape_is_refused |
+| distinct keys outlive the reader for one batched probe | `Tables::each_key` | keys_survive_one_batched_probe |
+| two populations compare by piece content | `Tables::same_rows` | population_equality_compares_piece_content |
+| workers keep separate tables | `StoreFactory::worker`: opens a worker's store | worker_handles_keep_separate_tables |
+| a known file keeps its id and a new file gets one | `CarryNumbers::file`: reusing its id or assigning one on first use | file_reuses_or_assigns_an_id |
+| a refused word is passed on | `CarryNumbers::word`: propagate either word refusal | word_propagates_a_refusal |
 
 ## 6. Requirements
 
@@ -770,7 +814,7 @@ contract's calls are benched by the store's bench through `Stores`.
 | 18 | What does the slot snapshot share? | Only ReservedWords shares its Rc<FxHashMap<u32, u32>>; each slot owns compact base-plus-own ids | Made | the code's way: built per worker at bind (check_session.rs:888-889, reader.rs:44-48); nothing crosses threads |
 | 19 | What does population check? | Compare providers including empty pieces to the first, adding nonempty counts with checked usize addition. Then compare accumulated shape to prepared. With no providers return the step’s empty table. | Made | population.rs:398-405; session.rs:77-80 |
 | 20 | Which index builder lands? | Move from_keys and its reuse caps with upgrades 1 and 2 in the first build. | Accepted | Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md §6. |
-| 21 | Where do tests live? | All table checks and mocks are local. The crate has no Cargo features and exports no test code. | Accepted | Owner D8: “we should just assume that contract is correct and we're just running that crate”. |
+| 21 | Where do tests live? | The allocation checks run on a local store in this crate. The trait's promises are one test-only crate, `idiomatic-sh-ryo-table-test` (5.5), run by the store and the project crate as dev-dependencies. The crate has no Cargo features and exports no test code. | Accepted | Owner D8: “we should just assume that contract is correct and we're just running that crate”; On the shared contract checks: “draft up how this pattern should work please in ryo” / “and include that in all of the specs then”. |
 
 ## 11. Open items and not checked
 
