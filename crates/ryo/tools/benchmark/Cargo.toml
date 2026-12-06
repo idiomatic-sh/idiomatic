@@ -1,5 +1,5 @@
 [package]
-workspace = "../../joined"
+workspace = "../../tmp"
 name = "idiomatic-sh-ryo-replay"
 version.workspace = true
 edition.workspace = true

@@ -272,7 +272,7 @@ def check_local_dependency(owner, dep, joined, instrumentation):
 
 def joined_packages(product):
     """Check the two Cargo roots and return the real members of the refactor workspace."""
-    joined_root = product / "joined"
+    joined_root = product / "tmp"
     manifests = [tomllib.loads((root / "Cargo.toml").read_text()) for root in (product, joined_root)]
     released, joined = [doc["workspace"] for doc in manifests]
     if joined["lints"] != released["lints"]:

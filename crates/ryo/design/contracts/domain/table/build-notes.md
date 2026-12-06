@@ -7,7 +7,7 @@ This branch adds one crate above measure at `00721d23d8`.
 
 ## Verification in the joined workspace
 
-From `crates/ryo`, select `--manifest-path joined/Cargo.toml` for table Cargo commands.
+From `crates/ryo`, select `--manifest-path tmp/Cargo.toml` for table Cargo commands.
 The all-target, all-feature compiler and Clippy checks pass with warnings denied. The signed
 nightly public API listing matches. All 21 unit cases, 21 public contracts, 16 independent
 allocation tests, and the doctests pass. The complete package Tastemaker check reports zero

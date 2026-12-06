@@ -32,7 +32,7 @@ def main():
         if Path(tomllib.loads(text)["dependencies"]["idiomatic-sh-ryo-table"]["path"]) != TABLE:
             raise ValueError("tree consumer did not bind the built table package")
         manifest.write_text(text)
-        shutil.copy2(RYO / "joined/Cargo.lock", tree / "Cargo.lock")
+        shutil.copy2(RYO / "tmp/Cargo.lock", tree / "Cargo.lock")
         result = subprocess.run(
             ["cargo", "test", "--offline", "--manifest-path", manifest, "--test", "fit",
              "--", CASE, "--exact"],

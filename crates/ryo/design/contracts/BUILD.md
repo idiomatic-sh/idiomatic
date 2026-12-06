@@ -35,10 +35,10 @@ inapplicable. Code and Tastemaker-on-code lines remain in each builder's or inte
 ### Cargo selection during the refactor
 
 The released CLI, SDK, language providers and their release jobs use `crates/ryo/Cargo.toml`.
-Each built refactor package sets `package.workspace` to `crates/ryo/joined`. That virtual manifest
+Each built refactor package sets `package.workspace` to `crates/ryo/tmp`. That virtual manifest
 lists the work orders integrated so far and their local development dependencies. Cargo commands
 run from a package directory automatically use its owning lock. For a whole refactor-project
-check, run from `crates/ryo/joined` or pass `--manifest-path crates/ryo/joined/Cargo.toml`.
+check, run from `crates/ryo/tmp` or pass `--manifest-path crates/ryo/tmp/Cargo.toml`.
 The two Asymptote entries `joined-build` and `joined-lints` run these workspace gates.
 The domain suite gate checks actual membership, local dependency ownership, shared package metadata,
 lint levels, shared dependency pins and compiler profiles. Each workspace owns its version until
@@ -148,7 +148,7 @@ respective runners. For a restated unit predicate whose source name differs, rec
 name in the inventory’s `cargo_case` column. The fixture check compares the work-order paths,
 manifest roles and SHA-256 digests before running a suite.
 
-From `crates/ryo/joined`, the table owner runs both integration targets and the performance target.
+From `crates/ryo/tmp`, the table owner runs both integration targets and the performance target.
 
 ```bash
 cargo test --locked -p idiomatic-sh-ryo-table --test contracts
@@ -158,7 +158,7 @@ cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
 
 ### 2.2 Landing a crate PR
 
-Verify the exact crate PR head before stacking a dependent implementation. From the package directory (or `crates/ryo/joined`), run the package checks below with each work order’s applicable toolchain and lockfile.
+Verify the exact crate PR head before stacking a dependent implementation. From the package directory (or `crates/ryo/tmp`), run the package checks below with each work order’s applicable toolchain and lockfile.
 
 ```sh
 cargo fmt -p "$pkg" -- --check

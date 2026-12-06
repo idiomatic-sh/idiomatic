@@ -29,7 +29,7 @@ old = reference / "crates/ryo"
 pkg = Path("crates/domain/idiomatic-sh-ryo-table")
 # The reference uses the candidate's real Cargo graph, collector and verification code.
 # The table implementation under comparison stays exactly as recorded by Git.
-joined = Path("joined")
+joined = Path("tmp")
 (old / joined).mkdir(exist_ok=True)
 for name in ("Cargo.toml", "Cargo.lock"):
     shutil.copy2(new / joined / name, old / joined / name)

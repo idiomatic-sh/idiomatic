@@ -404,7 +404,7 @@ bind::service::input resolves ordinary inputs during bind. A supplied address id
 ### 5t. Tastemaker
 
 The public environments live beside their services. Their collaborators are generic and injected.
-**Files.** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.2.0`):
+**Files.** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.2.2`):
 
 See the complete [package directory tree](spec.md#programs-crate-directory-structure) and its source role ownership table.
 

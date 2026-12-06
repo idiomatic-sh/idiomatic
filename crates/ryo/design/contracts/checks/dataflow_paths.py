@@ -124,13 +124,13 @@ _LINT_BODY = [
     _s("lint", "project", "ProjectPopulationUseCase::project_population", "`&Programs`, selected ordinals, `ProjectInputs` -> `ProjectPopulation<S::Packed>` (packed blocks of the store, pick 4)", "run (per root)", "borrowed (`observe`: lint's `FileProject` over its corpus value)"),
     _s("lint", "lint (globset adapter)", "PathGlobsPort::select", "`&[FilePath]`, `&Self::Compiled` -> `ListedNumber`", "run (per rule)", "borrowed in, out-list"),
     _s("lint", "execute", "ScanWorkers::share", "`ScanInputs { loads, bindings, languages, targets, paths, hosted }` -> `Shared`", "run", "borrowed inputs moved in; bind and prepare each target before spreading workers"),
-    _s("execute", "symbols", "Dictionary::seeded", "`&FrozenDictionary` (`Programs::symbols()`) -> `Dictionary`", "call (per load)", "owner seeds the dictionary before bind (M12)"),
+    _s("execute", "symbols", "ryo_symbols::intern::service::seeded", "`&FrozenDictionary` (`Programs::symbols()`) -> `Dictionary`", "call (per load)", "owner seeds the dictionary before bind (M12)"),
     _s("execute", "programs", "Bind::bind", "`&Programs`, `BindRequest { language, bindings, kind_words }`, `&mut Dictionary` -> `BoundPrograms`", "call (per target)",
        "owner borrows the kind words for bind; workers share the bound programs"),
     _s("execute", "screen", "PrepareScreensUseCase::prepare_screens", "`&Programs`, `&ScreenRequirements`, `&BoundPrograms`, admitted ordinals, `ScreenTarget`, `&mut Dictionary` -> `Screens`", "call (per target)", "shared by all workers"),
     _s("lint", "scheduler", "SchedulerPort::run", "`Box<dyn FnMut(JobNumber) + Send>`", "run", "jobs borrow the run's `Programs`, screen offers, host tables, population; each job owns a `Handover`"),
     _s("lint (job)", "execute", "ScanWorkers::open", "`&Shared`, `WorkerShare`, `JobRules` -> `Self::Scratch`", "worker", "borrowed inputs; the scratch keeps the job's rules and owns the worker's host buffers and dictionary, and lends prepared programs/screens while owning its buffers (from the injected `Stores`)"),
-    _s("execute", "operators", "FileBuffers::open", "`&impl StoreFactory` (the injected `Stores`), `WorkerShare`", "worker", "the factory lent; the buffers own the worker's store"),
+    _s("execute", "operators", "ryo_operators::run::service::open", "`&impl StoreFactory` (the injected `Stores`), `WorkerShare`", "worker", "the factory lent; the buffers own the worker's store"),
     _s("execute", "language", "WalkEngine::open", "-> `Box<dyn NumberedReader>`", "worker", "owned (dyn: once per worker)"),
     _s("lint (job)", "corpus", "CorpusPort::read", "`&CorpusEntry` -> `FileVersion`", "file", "owned bytes, dropped after the file"),
     _s("lint (job)", "project", "Handover::file", "-> `FileHandover<'_, S>`", "file", "borrowed (one file's intake)"),
@@ -1189,7 +1189,7 @@ pub fn x_prepare(programs: &ryo_programs::Programs, connection: &ryo_language::L
     let prepare = Prices::new(ryo_screen::domain::price::service::PriceService::new(kit()), Cmp::new(kit()), Default::default(), Default::default(), kit());
     let bind = Bd::new(lower_service(), Prep::new(Kn::new(Cmp::new(kit()), kit()), kit()), ryo_relations::CatalogService::default(), kit());
     use ryo_symbols::Intern as _;
-    let mut words = ryo_symbols::Dictionary::seeded(programs.symbols());
+    let mut words = ryo_symbols::intern::service::seeded(programs.symbols());
     for unknown in connection.walk().unknown_reasons() {
         let reason: &str = unknown.text.into();
         let display = format!("unknown: {reason}");
@@ -1219,7 +1219,7 @@ pub fn x_scan_body(stores: &Stores, connection: &ryo_language::LanguageConnectio
     use ryo_table::TableWrite as _;
     let screen = Screen::new(ryo_screen::domain::clauses::service::ClausesService::new(kit()), ryo_screen::domain::witness_run::service::WitnessRunService::new(kit()), kit());
     let run = RunS::new(Kn::new(Cmp::new(kit()), kit()), ryo_operators::stops::service::StopsService::new(kit()), kit());
-    let mut buffers: ryo_operators::FileBuffers<Store> = ryo_operators::FileBuffers::open(stores, share);
+    let mut buffers: ryo_operators::FileBuffers<Store> = ryo_operators::run::service::open(stores, share);
     let mut words = base.layer();
     let mut reader = ryo_language::WalkEngine::open(connection.walk());
     let mut tree = ryo_tree::FileTree::default();

@@ -78,7 +78,7 @@ def published_products(root):
             manifest = product / "Cargo.toml"
             if manifest.is_file():
                 paths.add(manifest)
-            joined = product / "joined/Cargo.toml"
+            joined = product / "tmp/Cargo.toml"
             if joined.is_file():
                 paths.add(joined)
             tools = product / "tools"

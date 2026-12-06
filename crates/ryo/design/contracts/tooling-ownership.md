@@ -120,7 +120,7 @@ isolated replay and Off microbenchmark each answer a narrower question.
    Inspect the actual shipping invocation per root with `cargo tree -p <product> -e normal,features` and its resolved
    build edges, then build that package with its release features. Workspace-wide feature unification can enable
    recording while testing a profiler. Also exercise the product configuration that requests the optional recorder. The
-   released workspace is `crates/ryo/Cargo.toml`. The joined workspace is `crates/ryo/joined/Cargo.toml`. Joined
+   released workspace is `crates/ryo/Cargo.toml`. The joined workspace is `crates/ryo/tmp/Cargo.toml`. Joined
    consumers are the packages already registered there.
 
 The prototype demonstrated the isolation test on the packaged default library with the network disabled and product

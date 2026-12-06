@@ -4,6 +4,6 @@ At the repository root run:
   python3 ci/scripts/checks/global_tool_dependencies.py --fetch
   python3 tools/instrumentation/checks/isolated.py
   python3 tools/instrumentation/checks/off.py
-  cargo test --locked --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-replay -p idiomatic-sh-ryo-profiler --all-targets --all-features
+  cargo test --locked --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-replay -p idiomatic-sh-ryo-profiler --all-targets --all-features
 The first three commands cover all dependency kinds, both signed interfaces, an independent scanner, default and opt-in recording cases, exact Off instruction parity and allocation controls. Ryo owns the frozen Django fixture and verifies its named observations, output, timing and attribution using its two development tools. For the complete gates see tooling-ownership.md, the tools' READMEs and BUILD.md.
 The formerly proposed role, target tree and fixtures of domain/measure are preserved in crates/ryo/design/snapshots/pre-tooling/domain/measure/. The product's final observer and release budgets remain in BUILD.md and profiling.md.
