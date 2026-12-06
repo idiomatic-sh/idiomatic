@@ -70,7 +70,7 @@ pub(super) fn intern(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
-        .bench_local_values(|mut dict| {
+        .bench_local_refs(|dict| {
             for text in &words {
                 let _id = black_box(dict.intern(text.as_ref().into()));
             }
@@ -82,7 +82,7 @@ pub(super) fn reserve(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
-        .bench_local_values(|mut dict| {
+        .bench_local_refs(|dict| {
             for text in &words {
                 let _id = black_box(dict.reserve(text.as_ref().into()));
             }
@@ -94,7 +94,7 @@ pub(super) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
-        .bench_local_values(|mut dict| {
+        .bench_local_refs(|dict| {
             let Ok(()) =
                 dict.intern_all(words.iter().map(Ok::<_, core::convert::Infallible>), |id| {
                     let _id = black_box(id);
@@ -115,11 +115,15 @@ pub(super) fn base(bench: Bencher<'_, '_>, count: u32) {
 /// Measure layer at the supplied workload size.
 pub(super) fn layer(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
-    bench.bench_local(|| {
-        for _ in 0..count {
-            let _layer = black_box(service::layer(&frozen));
-        }
-    });
+    bench
+        .with_inputs(|| {
+            Vec::with_capacity(usize::try_from(count).expect("bounded growth workload"))
+        })
+        .bench_local_refs(|layers| {
+            for _ in 0..count {
+                layers.push(black_box(service::layer(&frozen)));
+            }
+        });
 }
 
 /// Measure clear at the supplied workload size.
@@ -127,7 +131,7 @@ pub(super) fn clear(bench: Bencher<'_, '_>, count: u32) {
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
-        .bench_local_values(|mut words| service::clear(black_box(&mut words)));
+        .bench_local_refs(|words| service::clear(black_box(words)));
 }
 
 /// Measure freeze at the supplied workload size.
