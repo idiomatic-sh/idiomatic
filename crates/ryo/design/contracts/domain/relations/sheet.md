@@ -479,8 +479,8 @@ is named in api.txt's `# NO LONGER PUBLIC`.
 **How it is built.** Nothing: static data and compile-time code. No constructor, no port, no `dyn`.
 The edge constructs the four unit services and hands each using service its dependencies through new.
 
-Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
-The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+Each opaque record lives in its owning concept’s types.rs with its representation and transparent conversions.
+The service owns checked construction and explicit const constructors. Integer constants use from_le_bytes and borrowed
 text constants use literal. Runtime callers use From in each direction.
 Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
 PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
@@ -541,7 +541,7 @@ No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, 
 ### 5g. Domain pattern
 
 Applied from the domain pattern and `PATTERN.md`; enforced by the `domain-relations` entry
-(`idiomatic.arch/domain@0.1.0`,
+(`idiomatic.arch/domain@0.2.0`,
 `contracts = ["row_writer"]`, `item-trait = []`; tm-entries.md section 5). Every type on the listing is kept; nothing is
 renamed.
 
@@ -650,135 +650,7 @@ rule adds (constants and words that Tastemaker allows in a `constants.rs`; the o
 **Files.** The concept tree (`PATTERN.md` sections 2 and 3; the domain pattern). Files are named only by
 primitive; each directory's sibling module file holds `mod` lines only.
 
-```text
-crates/ryo/crates/domain/idiomatic-sh-ryo-relations/src/
-├── lib.rs                        # concept `mod` lines (`mod form;` crate-private); flat `pub use`; 78 item re-exports
-├── catalog/folder.rs  # mod lines only
-├── catalog/name_ref.rs  # mod lines only
-├── terms/reason_name.rs  # mod lines only
-├── terms/unknown_reason.rs  # mod lines only
-├── terms/symbol.rs  # mod lines only
-├── cells/file_id.rs  # mod lines only
-├── cells/integer.rs  # mod lines only
-├── cells/node_id.rs  # mod lines only
-├── cells/place_number.rs  # mod lines only
-├── cells/text_hash.rs  # mod lines only
-├── cells/worker_number.rs  # mod lines only
-├── row_writer/report_text.rs  # mod lines only
-├── row_writer/row_kind.rs  # mod lines only
-├── description/language_name.rs  # mod lines only
-├── description/relation_name.rs  # mod lines only
-├── description/kind_word.rs  # mod lines only
-├── description/field_word.rs  # mod lines only
-├── description/fixed_name.rs  # mod lines only
-├── description/host_column_name.rs  # mod lines only
-├── description/host_relation_name.rs  # mod lines only
-├── catalog.rs                    # mod lines of catalog/
-├── catalog/<value>/value.rs  # folder, name_ref: private representation and conversions
-├── catalog/                      # what a query and a plan read of each relation
-│   ├── interface.rs              # Catalog (18 methods)
-│   ├── service.rs                # CatalogService; form methods via FormService; the list macros (about 340 lines)
-│   ├── service_test.rs           # the catalog rows
-│   ├── types.rs                  # Relation, Column, FactForm, the lookups, TreeReading, Folder, NameRef (about 350 lines)
-│   ├── constants.rs              # BOOLEAN .. UNPARSED, the 20 private words
-│   ├── collections.rs            # pub mod relations;
-│   ├── collections/relations.rs  # one `mod` per item (78)
-│   └── collections/relations/    # the collection: one sealed item per relation
-│       ├── interface.rs          # RelationsItem and CatalogMembership
-│       ├── analyzed_source.rs  # mod lines only
-│       ├── annotates.rs  # mod lines only
-│       ├── annotation_evaluation.rs  # mod lines only
-│       ├── assigns.rs  # mod lines only
-│       ├── attribute_path.rs  # mod lines only
-│       ├── binding_event.rs  # mod lines only
-│       ├── binding_read.rs  # mod lines only
-│       ├── binding_resolution.rs  # mod lines only
-│       ├── binding_shadow.rs  # mod lines only
-│       ├── binding_use.rs  # mod lines only
-│       ├── brace_format_field.rs  # mod lines only
-│       ├── brace_format_parse.rs  # mod lines only
-│       ├── bytes_literal.rs  # mod lines only
-│       ├── call_argument.rs  # mod lines only
-│       ├── comment.rs  # mod lines only
-│       ├── compiler_feature.rs  # mod lines only
-│       ├── constant_key.rs  # mod lines only
-│       ├── decorates.rs  # mod lines only
-│       ├── defines.rs  # mod lines only
-│       ├── directive.rs  # mod lines only
-│       ├── embedded_expression.rs  # mod lines only
-│       ├── entry.rs  # mod lines only
-│       ├── expression_shape.rs  # mod lines only
-│       ├── expression_type.rs  # mod lines only
-│       ├── file_package.rs  # mod lines only
-│       ├── filesystem_executable.rs  # mod lines only
-│       ├── filesystem_file.rs  # mod lines only
-│       ├── filesystem_line_count.rs  # mod lines only
-│       ├── filesystem_read_failure.rs  # mod lines only
-│       ├── flow_block.rs  # mod lines only
-│       ├── flow_edge.rs  # mod lines only
-│       ├── flow_member.rs  # mod lines only
-│       ├── flow_step.rs  # mod lines only
-│       ├── format_field.rs  # mod lines only
-│       ├── format_parse.rs  # mod lines only
-│       ├── format_specification.rs  # mod lines only
-│       ├── function.rs  # mod lines only
-│       ├── function_terminal.rs  # mod lines only
-│       ├── identifier.rs  # mod lines only
-│       ├── implicit_symbol.rs  # mod lines only
-│       ├── inherits.rs  # mod lines only
-│       ├── interpolated_string_literal.rs  # mod lines only
-│       ├── language_target.rs  # mod lines only
-│       ├── literal_expression_parse.rs  # mod lines only
-│       ├── literal_properties.rs  # mod lines only
-│       ├── lookup_scope.rs  # mod lines only
-│       ├── manifest_diagnostic.rs  # mod lines only
-│       ├── mapping.rs  # mod lines only
-│       ├── module_identity.rs  # mod lines only
-│       ├── numeric_literal.rs  # mod lines only
-│       ├── package_dependency.rs  # mod lines only
-│       ├── parameter.rs  # mod lines only
-│       ├── pattern_child.rs  # mod lines only
-│       ├── pattern_parse.rs  # mod lines only
-│       ├── pattern_syntax.rs  # mod lines only
-│       ├── project_namespace_membership.rs  # mod lines only
-│       ├── prose.rs  # mod lines only
-│       ├── qualified_name.rs  # mod lines only
-│       ├── raw_format_field.rs  # mod lines only
-│       ├── raw_format_segment.rs  # mod lines only
-│       ├── reference.rs  # mod lines only
-│       ├── resolves.rs  # mod lines only
-│       ├── scope.rs  # mod lines only
-│       ├── semantic_child.rs  # mod lines only
-│       ├── semantic_syntax.rs  # mod lines only
-│       ├── sequence_element.rs  # mod lines only
-│       ├── source_dependency.rs  # mod lines only
-│       ├── source_location.rs  # mod lines only
-│       ├── standard_library_import.rs  # mod lines only
-│       ├── static_call.rs  # mod lines only
-│       ├── static_import.rs  # mod lines only
-│       ├── string_literal.rs  # mod lines only
-│       ├── syntax_child.rs  # mod lines only
-│       ├── syntax_error.rs  # mod lines only
-│       ├── syntax_tree.rs  # mod lines only
-│       ├── token_link.rs  # mod lines only
-│       ├── visibility.rs  # mod lines only
-│       ├── workspace_member.rs  # mod lines only
-│       └── <module>/{item.rs,item_test.rs,constants.rs}   # .. 78 item directories; constants: name, column_name
-├── form.rs                       # crate-private: `pub(crate) mod interface; pub(crate) mod service;`
-├── form/{interface.rs, service.rs}   # Form, FormService, declared_lookups!, is_key, tree_reading, relation_row!
-├── description/<value>/value.rs  # Private boxed spelling, conversions and borrowed view
-├── description.rs                # mod lines of description/
-├── description/{interface.rs, service.rs, service_test.rs, types.rs}   # Description (6 methods), the shared names
-├── terms.rs                      # mod lines of terms/
-├── terms/<value>/value.rs  # reason_name, unknown_reason, symbol: private representation and conversions
-├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Terms, the word sets, NO_SYMBOL
-├── cells.rs                      # mod lines of cells/
-├── cells/<value>/value.rs  # file_id, integer, node_id, place_number, text_hash, worker_number: private representation and conversions
-├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Cells, the typed cells, the constants
-├── row_writer.rs                 # mod lines; #[cfg(test)] mod interface_test;
-├── row_writer/<value>/value.rs  # report_text, row_kind: private representation and conversions
-└── row_writer/{interface.rs, types.rs, constants.rs, interface_test.rs}   # RowWriter, Rows, private test
-```
+See the complete [package directory tree](spec.md#relations-crate-directory-structure) and its source role ownership table.
 
 What each file holds beyond the comment:
 
@@ -872,7 +744,7 @@ listing, pages and every line its moves.tsv carries, read as the builder writes 
   puts a concept's macros (`root-declares`); `#[macro_export]` exports `each_relation!` at the root. `relation_names!`
   (defined in `catalog/service.rs`) and each relation's declaration macro (defined in its `item.rs`, where the tip's
   `crate::<relation>!(crate::relation_row)` call sits) are listed at the root path their `#[macro_export]` gives them.
-- `RelationsItem` names the table's `ryo_table::tables::types::{CellWord, CellKind}`, its concept module, which
+- `RelationsItem` names the table's `ryo_table::table::types::{CellWord, CellKind}`, its concept module, which
   `collection` 0.1.2's
   interface allowlist admits for a domain crate (0.1.1 refused the flat root name).
 

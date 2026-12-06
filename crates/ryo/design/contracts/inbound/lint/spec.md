@@ -821,7 +821,7 @@ and bound_proofs with current session totals; distinct_pairs is exact_inputs[0].
 and bulk files at bulk selection. Add OpenCounters once per open and ScanCounters once per file including late
 refusals. Count visit_projects once per distinct successful layout. Publish RoundTally once and emit
 `instruments.outcome(LintPoint::Lint.into(), EPOCH_COMPLETE)`. The lint types module includes constants.rs,
-which defines its private EPOCH_COMPLETE with OutcomeName::literal(b"epoch_complete"). Post charged for decode_chunk
+which defines its private EPOCH_COMPLETE with instrumentation::outcome_literal(b"epoch_complete"). Post charged for decode_chunk
 on owner after successful join (:755).
 Post charged for decode before leaving at :818. Receipt and part failures (:739,744) discard staged deltas.
 Delivery has no completed-call clone window. CheckSessionLineAdapter writes live, reason and epoch records with zero

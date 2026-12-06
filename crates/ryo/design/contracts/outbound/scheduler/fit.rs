@@ -2,7 +2,7 @@
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::{Instruments, OutcomeName, PointName, MeasurementCount};
 use ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase;
 use ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl;
 use ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase;
@@ -14,32 +14,32 @@ use ryo_scheduler::{
 };
 
 /// Job extent owning its start until return or unwind (build 139 jobs.rs:11-15).
-struct Extent<'a, I: Instruments> {
+struct Extent<'a, I: Instruments, const N: usize> {
     /// The measuring adapter that issued the token.
     kit: &'a I,
     /// Taken exactly once by Drop.
     token: Option<I::Start>,
     /// Counts already held by the caller.
-    rows: (RowsIn, RowsOut),
+    counts: [MeasurementCount; N],
 }
 
-impl<'a, I: Instruments> Extent<'a, I> {
-    /// Completed the call successfully.
-    const RAN: OutcomeName = OutcomeName::literal(b"ran");
-    /// No closure supplied.
-    const NO_WORKERS: OutcomeName = OutcomeName::literal(b"no_workers");
-    /// Pool refused the call.
-    const UNAVAILABLE: OutcomeName = OutcomeName::literal(b"unavailable");
+/// Completed the call successfully.
+const RAN: OutcomeName = instrumentation::outcome_literal(b"ran");
+/// No closure supplied.
+const NO_WORKERS: OutcomeName = instrumentation::outcome_literal(b"no_workers");
+/// Pool refused the call.
+const UNAVAILABLE: OutcomeName = instrumentation::outcome_literal(b"unavailable");
+impl<'a, I: Instruments, const N: usize> Extent<'a, I, N> {
     /// Enter on this thread and close with the specified rows.
-    fn enter(kit: &'a I, point: PointName, input: u64, output: u64) -> Self {
-        Self { kit, token: Some(kit.enter(point)), rows: (input.into(), output.into()) }
+    fn enter(kit: &'a I, point: PointName, counts: [MeasurementCount; N]) -> Self {
+        Self { kit, token: Some(kit.enter(point)), counts }
     }
 }
 
-impl<I: Instruments> Drop for Extent<'_, I> {
+impl<I: Instruments, const N: usize> Drop for Extent<'_, I, N> {
     fn drop(&mut self) {
         if let Some(start) = self.token.take() {
-            self.kit.leave(start, self.rows.0, self.rows.1);
+            self.kit.leave(start, &self.counts);
         }
     }
 }
@@ -100,7 +100,7 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
         jobs: Vec<J>,
         work: impl Fn(J) -> T + Sync,
     ) -> Spread<T> {
-        let _span = Extent::enter(&self.instruments, SPREAD, 0, 0);
+        let _span = Extent::enter(&self.instruments, SPREAD, []);
         let count = jobs.len();
         let total = u32::try_from(count).ok();
         assert!(total.is_some(), "at most u32::MAX jobs in one set");
@@ -125,8 +125,8 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
         let point = SPREAD;
         if let Err(error) = &ran {
             let outcome = match error {
-                SchedulerError::NoWorkers => Extent::<I>::NO_WORKERS,
-                SchedulerError::Unavailable { .. } => Extent::<I>::UNAVAILABLE,
+                SchedulerError::NoWorkers => NO_WORKERS,
+                SchedulerError::Unavailable { .. } => UNAVAILABLE,
             };
             self.instruments.outcome(point, outcome);
             assert!(ran.is_ok(), "the scheduler runs the jobs: {error:?}");
@@ -137,7 +137,7 @@ impl<I: Instruments> SpreadUseCase for MovedSpread<I> {
             assert!(value.is_some(), "every job ran");
             values.extend(value);
         }
-        self.instruments.outcome(point, Extent::<I>::RAN);
+        self.instruments.outcome(point, RAN);
         Spread { values }
     }
 }
@@ -161,9 +161,9 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
         let point = RUN;
         let count = u32::from(count);
         let supplied = u64::try_from(workers.len()).unwrap_or(u64::MAX);
-        let _span = Extent::enter(&self.instruments, RUN, u64::from(count), supplied);
+        let _span = Extent::enter(&self.instruments, RUN, row_counts(u64::from(count), supplied));
         if workers.is_empty() {
-            self.instruments.outcome(point, Extent::<I>::NO_WORKERS);
+            self.instruments.outcome(point, NO_WORKERS);
             return Err(SchedulerError::NoWorkers);
         }
         let ordinary = u32::try_from(workers.len()).ok().and_then(|w| count.checked_add(w)).is_some();
@@ -176,8 +176,8 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
                 scope.spawn(move |_| {
                     let off_owner = std::thread::current().id() != caller;
                     let mut dispatch = |job| {
-                        let _job = Extent::enter(kit, JOB, 0, 0);
-                        let _off = off_owner.then(|| Extent::enter(kit, OFF_OWNER, 0, 0));
+                        let _job = Extent::enter(kit, JOB, []);
+                        let _off = off_owner.then(|| Extent::enter(kit, OFF_OWNER, row_counts(0, 0)));
                         worker(JobNumber::from(job));
                     };
                     if ordinary {
@@ -194,13 +194,13 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
                 });
             }
         });
-        self.instruments.outcome(point, Extent::<I>::RAN);
+        self.instruments.outcome(point, RAN);
         Ok(())
     }
 
     fn on_owner(&self, job: &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError> {
         let point = ON_OWNER;
-        let _span = Extent::enter(&self.instruments, ON_OWNER, 0, 0);
+        let _span = Extent::enter(&self.instruments, ON_OWNER, []);
         if self.pool.current_thread_index() == Some(0) {
             job();
         } else if self.pool.current_num_threads() == 1 {
@@ -213,7 +213,7 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
                 }
             });
         }
-        self.instruments.outcome(point, Extent::<I>::RAN);
+        self.instruments.outcome(point, RAN);
         Ok(())
     }
 }
@@ -360,7 +360,7 @@ struct LocalOff;
 impl Instruments for LocalOff {
     type Start = ();
     fn enter(&self, _: PointName) {}
-    fn leave(&self, _: (), _: RowsIn, _: RowsOut) {}
+    fn leave(&self, _: (), _: &[MeasurementCount]) {}
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
@@ -374,7 +374,7 @@ impl Instruments for LocalLog {
         self.0.lock().unwrap_or_else(PoisonError::into_inner).push((point, thread, true));
         (point, thread)
     }
-    fn leave(&self, (point, thread): Self::Start, _: RowsIn, _: RowsOut) {
+    fn leave(&self, (point, thread): Self::Start, _: &[MeasurementCount]) {
         assert_eq!(thread, std::thread::current().id());
         self.0.lock().unwrap_or_else(PoisonError::into_inner).push((point, thread, false));
     }
@@ -382,17 +382,17 @@ impl Instruments for LocalLog {
 }
 
 /// Stable name observed by the probe.
-const SPREAD: PointName = PointName::literal(b"scheduler.spread");
+const SPREAD: PointName = instrumentation::point_literal(b"scheduler.spread");
 /// Stable name observed by the probe.
-const JOB: PointName = PointName::literal(b"scheduler.job");
+const JOB: PointName = instrumentation::point_literal(b"scheduler.job");
 /// Stable name observed by the probe.
-const RUN: PointName = PointName::literal(b"scheduler.run");
+const RUN: PointName = instrumentation::point_literal(b"scheduler.run");
 /// Stable name observed by the probe.
-const SIZING: PointName = PointName::literal(b"scheduler.workers_to_start");
+const SIZING: PointName = instrumentation::point_literal(b"scheduler.workers_to_start");
 /// Stable name observed by the probe.
-const ON_OWNER: PointName = PointName::literal(b"scheduler.on_owner");
+const ON_OWNER: PointName = instrumentation::point_literal(b"scheduler.on_owner");
 /// K4 M1.5: static name of the off-caller CPU point (2a207464c jobs.rs:13).
-const OFF_OWNER: PointName = PointName::literal(b"scheduler.off_owner_job");
+const OFF_OWNER: PointName = instrumentation::point_literal(b"scheduler.off_owner_job");
 
 /// K4 M2.99: round-trip job and worker counts (2a207464c scheduler/types.rs:4-14).
 fn counts() {
@@ -429,4 +429,13 @@ fn drop_on_caller(port: &impl SchedulerPort) -> Result<(), SchedulerError> {
     drop(workers);
     assert_eq!(*drops.lock().unwrap_or_else(PoisonError::into_inner), vec![std::thread::current().id()]);
     Ok(())
+}
+
+/// The two counters this Ryo operation reports.
+fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+    use instrumentation::count_literal;
+    [
+        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+    ]
 }

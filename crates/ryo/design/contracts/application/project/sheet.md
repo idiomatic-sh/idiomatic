@@ -968,8 +968,8 @@ No divan bench measures the phase on either side.
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per file
 

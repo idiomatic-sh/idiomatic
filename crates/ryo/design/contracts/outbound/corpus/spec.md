@@ -40,7 +40,7 @@ Picking which files a rule's path globs name is lint's.
 | `Unstable` | The observed byte count differs from the fstat length or the entry stamp differs at that fstat. |
 | given-first answer | build 139's `Environment::entry` (`project.rs:637-646`): a path given beside the disk answers `File`, a prefix of one `Directory`, before the disk; lint's bridge for a file's walk, never this crate's. |
 | stat family | the `stat`, `statx`, `newfstatat`, `fstat` syscalls counted by `strace -f -c` (perf row 51). |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | form C | The outer FileProject call is erased. Both lint bridges are generic over the concrete corpus. |
 
@@ -77,7 +77,7 @@ pub(crate) enum CorpusPoint {
     /// Counts the actual open result at closed collection.
     MissingContribution,
 }
-// impl From<CorpusPoint> for ryo_measure::instruments::types::PointName: corpus.inventory, corpus.read, ..
+// impl From<CorpusPoint> for instrumentation::PointName: corpus.inventory, corpus.read, ..
 ```
 
 ### 5.2 Ports (what the crate needs or implements)

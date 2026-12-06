@@ -83,7 +83,7 @@ pub macro ryo_language::kinds!
 # The composing arm of link! passes the checked numbered walk and linked project by value to register.
 pub trait ryo_language::LanguageRegistration
 pub type ryo_language::LanguageRegistration::Registered
-pub fn ryo_language::LanguageRegistration::register<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::Instruments, P: ryo_language::ProjectEngine + 'static>(&mut self, ryo_relations::LanguageName, ryo_language::LanguageBuild, ryo_language::NumberedWalk<W, I>, P) -> Self::Registered
+pub fn ryo_language::LanguageRegistration::register<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments, P: ryo_language::ProjectEngine + 'static>(&mut self, ryo_relations::LanguageName, ryo_language::LanguageBuild, ryo_language::NumberedWalk<W, I>, P) -> Self::Registered
 pub macro ryo_language::link!
 pub macro ryo_language::reads!
 pub trait ryo_language::domain::connection::interface::Connection
@@ -91,7 +91,7 @@ pub fn ryo_language::domain::connection::interface::Connection::fixed(&self, &ry
 pub fn ryo_language::domain::connection::interface::Connection::syntax_error_rows(&self, &ryo_tree::FileTree, ryo_relations::FileId, &mut ryo_symbols::Dictionary, &mut impl ryo_relations::Rows<ryo_relations::syntax_error::SyntaxErrorRow>)
 pub fn ryo_language::domain::connection::interface::Connection::filled<I: ryo_language::FillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill where ryo_relations::CatalogMembership: From<[I::Relation; 0]>
 pub fn ryo_language::domain::connection::interface::Connection::filled_keyed<I: ryo_language::KeyedFillItem>(&self, &mut <I::Walk as ryo_language::Fillers>::File<'_>, &mut ryo_symbols::Dictionary, &ryo_operators::Demand, &mut impl ryo_relations::Rows<<I::Relation as ryo_relations::RelationsItem>::Row>) -> ryo_language::Fill where ryo_relations::CatalogMembership: From<[I::Relation; 0]>
-pub fn ryo_language::domain::connection::interface::Connection::file_source<'a, 'f: 'a, W: ryo_language::Fillers, I: ryo_measure::instruments::interface::Instruments>(&self, &'a mut W::File<'f>, &'a I) -> impl ryo_language::FactSource + 'a
+pub fn ryo_language::domain::connection::interface::Connection::file_source<'a, 'f: 'a, W: ryo_language::Fillers, I: instrumentation::Instruments>(&self, &'a mut W::File<'f>, &'a I) -> impl ryo_language::FactSource + 'a
 pub use ryo_language::domain::connection::interface::Connection
 pub struct ryo_language::LanguageConnection
 pub fn ryo_language::LanguageConnection::build(&self) -> &ryo_language::LanguageBuild
@@ -463,10 +463,10 @@ pub use ryo_symbols::FrozenDictionary
 pub use ryo_operators::ColumnSet
 pub use ryo_operators::RenderReason
 pub use ryo_tree::Presence
-pub use ryo_measure::RowsIn
-pub use ryo_measure::instruments::types::PointName
-pub use ryo_measure::instruments::types::OutcomeName
-pub use ryo_measure::RowsOut
+pub use instrumentation::MeasurementCount
+pub use instrumentation::PointName
+pub use instrumentation::OutcomeName
+pub use instrumentation::CountName
 pub use ryo_relations::NameRef
 pub use ryo_tree::Line
 pub use ryo_tree::LineColumn
@@ -796,11 +796,11 @@ impl core::marker::Copy for ryo_language::domain::connection::service::Connectio
 impl core::default::Default for ryo_language::domain::connection::service::ConnectionService
 pub use ryo_language::domain::connection::service::ConnectionService
 pub fn ryo_language::LanguageConnection::new<W: ryo_language::WalkEngine + 'static, P: ryo_language::ProjectEngine + 'static>(ryo_relations::LanguageName, ryo_language::LanguageBuild, W, P) -> ryo_language::LanguageConnection
-pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments>
+pub struct ryo_language::NumberedWalk<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments>
 pub fn ryo_language::NumberedWalk::open_typed(&self) -> impl ryo_language::TypedReader + '_
 pub fn ryo_language::NumberedWalk::new(W, I) -> Result<Self, ryo_language::FixedNamesError>
-impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::WalkEngine for ryo_language::NumberedWalk<W, I>
-pub fn ryo_language::outbound::language::factory::linked<I: ryo_measure::instruments::interface::Instruments>(ryo_language::Languages, I) -> impl ryo_language::LanguagePort
+impl<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments> ryo_language::WalkEngine for ryo_language::NumberedWalk<W, I>
+pub fn ryo_language::outbound::language::factory::linked<I: instrumentation::Instruments>(ryo_language::Languages, I) -> impl ryo_language::LanguagePort
 pub struct ryo_language::domain::builders::service::BuildersService
 impl ryo_language::domain::builders::interface::Builders for ryo_language::domain::builders::service::BuildersService
 impl core::clone::Clone for ryo_language::domain::builders::service::BuildersService
@@ -877,13 +877,13 @@ impl core::default::Default for ryo_language::domain::trees::service::TreesServi
 #   language walk/numbered.rs:113, :145; walk/fillers/types.rs:329), and `ryo_relations::Rows` (the fill's columns writer, walk/fillers/types.rs:282).
 
 # the constructors that take the kit and the injected parts
-pub struct ryo_language::LinkedProject<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments>
+pub struct ryo_language::LinkedProject<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: instrumentation::Instruments>
 pub fn ryo_language::LinkedProject::new(P, I) -> Self
-impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>
+impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: instrumentation::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>
 # the spec's `pub macro ryo_language::link!` line is the one already listed above (one definition)
-pub use ryo_measure::instruments::interface::Instruments
+pub use instrumentation::Instruments
 pub use ryo_measure::instruments::kit::value::Kit  -- removed: no kit type; a language names `Instruments` and passes on what it is handed
-pub use ryo_measure::instruments::service::InstrumentsOff
+pub use instrumentation::Off
 pub use ryo_tree::TreeText
 
 # NO LONGER PUBLIC
@@ -920,7 +920,7 @@ impl core::marker::Copy for ryo_language::LanguagePoint  -- SURFACE private: ser
 impl core::fmt::Debug for ryo_language::LanguagePoint  -- SURFACE private: services emit stable PointName values through Instruments
 impl core::cmp::PartialEq for ryo_language::LanguagePoint  -- SURFACE private: services emit stable PointName values through Instruments
 impl core::cmp::Eq for ryo_language::LanguagePoint  -- SURFACE private: services emit stable PointName values through Instruments
-impl core::convert::From<ryo_language::LanguagePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: services emit stable PointName values through Instruments
+impl core::convert::From<ryo_language::LanguagePoint> for instrumentation::PointName  -- SURFACE private: services emit stable PointName values through Instruments
 pub struct ryo_language::CollectedCause  -- private test support: each case owns its buffers; test utilities and doubles are local
 impl core::convert::From<String> for ryo_language::CollectedCause  -- private test support: each case owns its buffers; test utilities and doubles are local
 impl core::convert::From<ryo_language::CollectedCause> for String  -- private test support: each case owns its buffers; test utilities and doubles are local

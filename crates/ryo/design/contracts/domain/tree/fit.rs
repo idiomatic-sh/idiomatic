@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock, PoisonError};
 
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::{Instruments, OutcomeName, PointName, MeasurementCount};
 use ryo_table::{
     ByteSpan, ColumnIndex, Count, IndexKey, IndexSpare, NO_SPAN, NameText, Offset, Position, RowCount, RowNumber,
 };
@@ -24,7 +24,9 @@ fn index(at: Position) -> usize {
 /// columns, the start and end probes in `OnceLock<ColumnIndex>`, the attached children and roots in
 /// `OnceLock<Vec<..>>`, the probes' spare buffers in a `Mutex<IndexSpare>`; mirrors `pub by_start:
 /// RefCell<Option<Index>>,` @2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:20.
+#[derive(Default)]
 struct MovedTree {
+    instruments: PointLog,
     kind: Vec<KindBits>,
     parent: Vec<Position>,
     subtree_end: Vec<Position>,
@@ -74,7 +76,7 @@ impl MovedTree {
                     .map_or(u64::MAX, |at| u64::from(u32::from(*at))),
             )
         };
-        ColumnIndex::build(RowCount::from(column.len()), key, &mut spare)
+        ryo_table::row_lookup::service::build(RowCount::from(column.len()), key, &mut spare, &self.instruments)
     }
 
     /// Finding 2, L10: `writer` takes the probes and the lazies back for the next file and hands the probes' buffers to
@@ -83,7 +85,7 @@ impl MovedTree {
     fn invalidate_indexes(&mut self) {
         let spare = self.spare.get_mut().unwrap_or_else(PoisonError::into_inner);
         for probe in [self.by_start.take(), self.by_end.take()].into_iter().flatten() {
-            probe.give_back(spare);
+            ryo_table::row_lookup::service::give_back(probe, spare);
         }
         self.attached.take();
         self.roots.take();
@@ -239,8 +241,7 @@ impl TreeRead for MovedTree {
     /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:1066.
     fn ending_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_end.get_or_init(|| self.probe(&self.end));
-        probe
-            .get(IndexKey::from(u64::from(u32::from(at))))
+        ryo_table::row_lookup::service::get(probe, IndexKey::from(u64::from(u32::from(at))))
             .0
             .iter()
             .map(|row| Position::from(u32::from(*row)))
@@ -274,8 +275,7 @@ impl TreeRead for MovedTree {
     /// &self.by_end };` @2a207464c:crates/ryo/crates/executor/src/finish.rs:1060.
     fn starting_at(&self, at: Offset) -> impl Iterator<Item = Position> + '_ {
         let probe = self.by_start.get_or_init(|| self.probe(&self.start));
-        probe
-            .get(IndexKey::from(u64::from(u32::from(at))))
+        ryo_table::row_lookup::service::get(probe, IndexKey::from(u64::from(u32::from(at))))
             .0
             .iter()
             .map(|row| Position::from(u32::from(*row)))
@@ -318,13 +318,13 @@ fn c<T: TreeRead>(t: &T, p: Position, code: FieldCode, limit: Position) -> usize
 /// Finding 4, L11 proof: the screen's kind walk through `kinds_present`; mirrors `kinds_present(tree).0.iter()`
 /// @2a207464c:crates/ryo/crates/executor/src/pair_skip.rs:390.
 fn n<T: TreeRead>(tree: &T) -> usize {
-    tree.kinds_present().kinds().count()
+    ryo_tree::tree_read::service::kinds(tree.kinds_present()).count()
 }
 
 /// Finding 4, L11: python's table laws ask one kind's presence; mirrors `present.0`
 /// @2a207464c:crates/ryo/languages/python/src/fixtures/table_laws.rs:159.
 fn has(present: &KindsPresent, kind: KindBits) -> bool {
-    present.presence_of(kind) == Presence::Present
+    ryo_tree::tree_read::service::presence_of(present, kind) == Presence::Present
 }
 
 /// Finding 8: `ElementSets` public with typed fields, written and updated as the structured writer does; mirrors
@@ -479,18 +479,22 @@ impl TreeWrite for CallLog {
 
 /// Records entry and exit order across locator clones for the per-file assertions.
 #[derive(Clone, Default)]
-struct PointLog(std::sync::Arc<Mutex<Vec<(PointName, bool)>>>);
+struct PointLog {
+    events: std::sync::Arc<Mutex<Vec<(PointName, bool)>>>,
+    counts: std::sync::Arc<Mutex<Vec<(PointName, Vec<MeasurementCount>)>>>,
+}
 
 impl Instruments for PointLog {
     type Start = PointName;
 
     fn enter(&self, name: PointName) -> PointName {
-        self.0.lock().unwrap().push((name, true));
+        self.events.lock().unwrap().push((name, true));
         name
     }
 
-    fn leave(&self, name: PointName, _: RowsIn, _: RowsOut) {
-        self.0.lock().unwrap().push((name, false));
+    fn leave(&self, name: PointName, counts: &[MeasurementCount]) {
+        self.counts.lock().unwrap().push((name, counts.to_vec()));
+        self.events.lock().unwrap().push((name, false));
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}
@@ -509,9 +513,9 @@ fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
         recorder.0,
         ["enter_node", "token", "leave_node"]
     );
-    let mut writer = tree.writer(Count::from(2));
+    let mut writer = ryo_tree::tree_write::service::writer(tree, Count::from(2));
     traversal(&mut writer);
-    writer.classify_written_fields(|partial, id| {
+    ryo_tree::tree_write::service::classify_written_fields(&mut writer, |partial, id| {
         let _hits = partial.starting_at(Offset::from(0)).count();
         let _roots = partial.attached_roots().len();
         partial.field_of(id)
@@ -524,7 +528,7 @@ fn traversal_and_walk(tree: &mut ryo_tree::FileTree) {
         },
     );
     traversal(&mut writer);
-    let read = writer.finished();
+    let read = ryo_tree::tree_write::service::finished(&mut writer);
     assert_eq!(read.node_count(), Count::from(1));
     for (id, form) in [
         ElementForm::Node,
@@ -546,29 +550,29 @@ fn points() {
     let kit = PointLog::default();
     let mut locate = LocateService::new(kit.clone());
     let bytes = PlaceBytes::from(&b"x"[..]);
-    let reset = PointName::literal(b"tree.locate.next_file");
-    let fill = PointName::literal(b"tree.locate.line_starts");
+    let reset = instrumentation::point_literal(b"tree.locate.next_file");
+    let fill = instrumentation::point_literal(b"tree.locate.line_starts");
     for file in 0..2 {
         locate.next_file();
         assert!(matches!(locate.place_of(bytes, Offset::from(2)), Place::Missing));
-        assert_eq!(kit.0.lock().unwrap().len(), 4 * file + 2);
+        assert_eq!(kit.events.lock().unwrap().len(), 4 * file + 2);
         for _ in 0..2 {
             assert!(matches!(locate.place_of(bytes, Offset::from(1)), Place::At { .. }));
         }
-        assert_eq!(kit.0.lock().unwrap()[4 * file..],
+        assert_eq!(kit.events.lock().unwrap()[4 * file..],
             [(reset, true), (reset, false), (fill, true), (fill, false)]);
     }
 }
 
 /// Relations initializes its diagnostic id base in constants.rs:106 at build 139.
-const DIAGNOSTIC_BASE: ChildOrdinal = ChildOrdinal::from_le_bytes(0x8000_0000u32.to_le_bytes());
+const DIAGNOSTIC_BASE: ChildOrdinal = ryo_tree::tree_read::service::child_ordinal_from_le_bytes(0x8000_0000u32.to_le_bytes());
 
 /// M1.5 and M2.113: static fixture values may be constructed in a const context.
-const fn fixture_points() -> (ryo_measure::PointName, ryo_tree::Line, ryo_tree::LineColumn) {
+const fn fixture_points() -> (instrumentation::PointName, ryo_tree::Line, ryo_tree::LineColumn) {
     (
-        ryo_measure::PointName::literal(b"tree.locate.line_starts"),
-        ryo_tree::Line::from_le_bytes(1u32.to_le_bytes()),
-        ryo_tree::LineColumn::from_le_bytes(2u32.to_le_bytes()),
+        instrumentation::point_literal(b"tree.locate.line_starts"),
+        ryo_tree::locate::service::line_from_le_bytes(1u32.to_le_bytes()),
+        ryo_tree::locate::service::line_column_from_le_bytes(2u32.to_le_bytes()),
     )
 }
 
@@ -600,13 +604,13 @@ fn pending_text(
 
 /// Inspect missing IDs and repeated writes through the concrete writer (service.rs:660-680,999,1076).
 fn properties_and_missing(tree: &mut ryo_tree::FileTree) -> std::fmt::Result {
-    let mut w = tree.writer(Count::from(1));
+    let mut w = ryo_tree::tree_write::service::writer(tree, Count::from(1));
     let key = PropertyId::default();
     w.node_property_fmt(key, format_args!("ignored"))?;
     w.enter_implied_node(KindBits::from(0), FieldCode::default());
     w.node_property(key, NameText::from("first"));
     w.node_property_fmt(key, format_args!("second"))?;
-    let finished = w.finished();
+    let finished = ryo_tree::tree_write::service::finished(&mut w);
     assert!(
         matches!(finished.property_of(Position::from(0), key), PropertyText::Recorded(t)
         if <&str>::from(t) == "second")
@@ -625,13 +629,13 @@ fn properties_and_missing(tree: &mut ryo_tree::FileTree) -> std::fmt::Result {
 /// Findings 4 and 20: public presence checks and resetting an indexed file, node_table/service.rs:55-77,216-237.
 fn reopen_tree(tree: &mut ryo_tree::FileTree) {
     for kind in [329u16, 3] {
-        let mut writer = tree.writer(Count::from(4));
+        let mut writer = ryo_tree::tree_write::service::writer(tree, Count::from(4));
         writer.enter_node(KindBits::from(kind), FieldCode::default(), Offset::from(0));
         writer.leave_node(Offset::from(1));
-        let read = writer.finished();
-        assert!(read.kinds_present().kinds().eq([KindBits::from(kind)]));
+        let read = ryo_tree::tree_write::service::finished(&mut writer);
+        assert!(ryo_tree::tree_read::service::kinds(read.kinds_present()).eq([KindBits::from(kind)]));
         assert_eq!(
-            read.kinds_present().presence_of(KindBits::from(329)) == Presence::Present,
+            ryo_tree::tree_read::service::presence_of(read.kinds_present(), KindBits::from(329)) == Presence::Present,
             kind == 329
         );
         assert!(read.starting_at(Offset::from(0)).eq([Position::from(0)]));
@@ -664,25 +668,25 @@ fn limited_reads(tree: &mut MovedTree) {
 /// The prepared clause meets the file in word two, as file_skip.rs:99 tests zipped words.
 fn clause_intersection() {
     let mut tree: ryo_tree::FileTree = Default::default();
-    let mut writer = tree.writer(Count::from(66));
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(66));
     writer.enter_node(KindBits::from(65), FieldCode::default(), Offset::from(0));
     writer.leave_node(Offset::from(1));
-    let file = writer.finished().kinds_present();
+    let file = ryo_tree::tree_write::service::finished(&mut writer).kinds_present();
     for (codes, expected) in [([3, 65], Presence::Present), ([3, 64], Presence::Absent)] {
         let clause = codes.into_iter().map(KindBits::from).collect::<KindsPresent>();
-        assert_eq!(file.intersects(&clause), expected);
+        assert_eq!(ryo_tree::tree_read::service::intersects(file, &clause), expected);
     }
 }
 
 /// Read the accepted two-element file through FileTree and its public TreeText interface.
 fn reads_written_file() {
     let mut tree = ryo_tree::FileTree::default();
-    let mut writer = tree.writer(Count::from(66));
+    let mut writer = ryo_tree::tree_write::service::writer(&mut tree, Count::from(66));
     writer.enter_node(KindBits::from(3), FieldCode::default(), Offset::from(0));
     writer.decoded_token(KindBits::from(65), FieldCode::from(1), Offset::from(0), Offset::from(1), NameText::from("x"));
     writer.leave_node(Offset::from(1));
     writer.set_syntax_acceptance(SyntaxAcceptance::Accepted);
-    let tree = writer.finished();
+    let tree = ryo_tree::tree_write::service::finished(&mut writer);
     assert_eq!(tree.ordinal_of(Position::from(1)), ChildOrdinal::from(0));
     mod author {
         pub use ryo_tree::TreeText;
@@ -711,4 +715,24 @@ fn placed(bytes: PlaceBytes<'_>, starts: &[u32], at: Offset) -> Place {
         line: ryo_tree::Line::from(u32::try_from(line).unwrap_or(u32::MAX).saturating_add(1)),
         column: ryo_tree::LineColumn::from(u32::try_from(column).unwrap_or(u32::MAX).saturating_add(1)),
     }
+}
+
+/// Two queries share the parent kit and initialize a single real table index.
+#[test]
+fn lazy_tree_index_reports_its_actual_table_counters() {
+    let instruments = PointLog::default();
+    let tree = MovedTree {
+        instruments: instruments.clone(),
+        start: vec![Offset::from(9), Offset::from(8), Offset::from(9)],
+        ..MovedTree::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(tree.starting_at(Offset::from(9)).map(u32::from).collect::<Vec<_>>(), [0, 2]);
+    }
+    let observed = instruments.counts.lock().unwrap();
+    assert_eq!(observed.len(), 1);
+    let (point, counts) = &observed[0];
+    assert_eq!(<&str>::from(*point), "table.row_lookup.build");
+    let quantities: Vec<_> = counts.iter().map(|count| (<&str>::from(count.name), u64::from(count.value))).collect();
+    assert_eq!(quantities, [("rows_in", 3), ("rows_out", 3)]);
 }

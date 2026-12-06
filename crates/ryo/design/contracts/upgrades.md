@@ -540,7 +540,7 @@ come with its fewer evaluated pairs: the per-file filter (section 1) and one set
 
 ### 6.3 What the builders do
 
-- **domain/table.** `ColumnIndex::from_keys` (domain/table/api.txt:153; table moves.tsv:44) moves as it is.
+- **domain/table.** `ryo_table::row_lookup::service::from_keys` (domain/table/api.txt:153; table moves.tsv:44) moves as it is.
 - **domain/operators.** The keyed kernels call it as build 139 does. Nothing new is built for this section.
 - Capture paired fastapi traces by gate-nocopy §8.1 with GATE_CONFIG the absolute join-split/gate-paths-1cpu.conf.
   Require equal findings. From the evidence build directory with TAG the fresh trace tag:
@@ -554,14 +554,14 @@ import runpy, sys
 sys.argv = sys.argv[1:]
 arms = runpy.run_path(sys.argv[0])
 for rows, name in [(arms['B'][1], '<executor::finish::Index>::from_keys'),
-                   (arms['N'][1], '<ryo_table::column_index::value::ColumnIndex>::from_keys')]:
+                   (arms['N'][1], '<ryo_table::row_lookup::types::ColumnIndex>::from_keys')]:
     hits = [(key, ir) for key, ir in rows.items() if key[1] == name]
     assert hits and all('::' in key[1] for key, ir in hits), (name, hits)
     print(name, hits, sum(ir for key, ir in hits))
 PY
 for arm in old entry; do
   pat='^<ryo_executor::finish::Index>::from_keys$'
-  if [[ $arm == entry ]]; then pat='^<ryo_table::column_index::value::ColumnIndex>::from_keys$'; fi
+  if [[ $arm == entry ]]; then pat='^<ryo_table::row_lookup::types::ColumnIndex>::from_keys$'; fi
   python3 -I "$J/js-callers.py" "$A/$arm/trace.cg" "$pat" "$(wc -l < "$A/$arm/trace.cg")" |
     awk '/callees matched 0;/ {exit 1} $3=="calls" {gsub(/,/,"",$2); n+=$2} END {print n; if (!n) exit 1}'
 done
@@ -575,7 +575,7 @@ caller shares even for functions outside the printed top rows.
 <table>
 <tr><th>Line</th><th>Build 139</th><th>Target</th><th>Source</th></tr>
 <tr>
-<td><code>ColumnIndex::from_keys</code>, fastapi one worker</td>
+<td><code>ryo_table::row_lookup::service::from_keys</code>, fastapi one worker</td>
 <td>548,984,111 Ir, 109,162 calls</td>
 <td>the control's <code>Index::build</code>, about 391 M Ir</td>
 <td>BYFILE:91; REPORT.md:83</td>

@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use ryo_measure::Instruments;
+use instrumentation::Instruments;
 use ryo_cross_file::domain::budget::interface::RuleBudget;
 use ryo_cross_file::inbound::use_cases::cross_file::interface::CrossFileUseCase;
 use ryo_cross_file::inbound::use_cases::cross_file::use_case::{CrossFileEnv, CrossFileUseCaseImpl};
@@ -332,7 +332,7 @@ fn publish_answer<S: Tables, E: CrossFileEnv>(
         return Ok(RuleAnswer::Empty { partial });
     };
     let shape = plan.shape(node);
-    let key = emit.key.iter().map(|name| shape.column_number(name.as_ref().into())).collect::<Result<_, _>>()
+    let key = emit.key.iter().map(|name| ryo_table::table::service::column_number(shape, name.as_ref().into())).collect::<Result<_, _>>()
         .map_err(ryo_execute::FileRefusal::Table)?;
     let bound = ryo_programs::BoundEmit { node, subject: emit.subject_column, key };
     let descriptor = ryo_execute::AnswerEmit { bound: &bound, rows: rule.rows,
@@ -349,7 +349,7 @@ fn publish_answer<S: Tables, E: CrossFileEnv>(
             let word = u64::from(read.cell(row, col));
             if word == u64::MAX { return None; }
             let span = ryo_table::ByteSpan { start: ((word >> 32) as u32).into(), end: (word as u32).into() };
-            (span != ryo_table::NO_SPAN).then(|| (shape.columns()[u32::from(col) as usize].name.as_ref(), span))
+            (span != ryo_table::NO_SPAN).then(|| (ryo_table::table::service::columns(shape)[u32::from(col) as usize].name.as_ref(), span))
         });
         locating.locate_row(coordinates, files, subject_path, spans)
     };
@@ -563,7 +563,7 @@ impl<I: Instruments> RuleBudget for ResidentBudget<I> {
         let outcome = match &result { Ok(BudgetCheck::Fits) => "fits", Ok(BudgetCheck::Exceeds) => "exceeds",
                                       Err(_) => "read_error" };
         self.kit.outcome(point, outcome.into());
-        self.kit.leave(start, 1u64.into(), 1u64.into());
+        self.kit.leave(start, &row_counts(1, 1));
         result
     }
 }
@@ -673,7 +673,7 @@ fn coverage<'a>(run: &ryo_cross_file::CrossFileRun<'_>, request: &'a ryo_cross_f
 
 /// Project's point assertions share counters across retained layouts and closed workers.
 #[derive(Clone, Default)]
-struct PointLog(Arc<Mutex<HashMap<ryo_measure::PointName, PointCounts>>>);
+struct PointLog(Arc<Mutex<HashMap<instrumentation::PointName, PointCounts>>>);
 
 /// Counts the calls, rows and named outcomes observed at a single point.
 #[derive(Default)]
@@ -682,44 +682,43 @@ struct PointCounts {
     enters: u64,
     /// Completions compared with starts to detect an unfinished operation.
     leaves: u64,
-    /// Input rows accumulated across this point’s completed operations.
-    rows_in: u64,
-    /// Output rows accumulated across this point’s completed operations.
-    rows_out: u64,
+    /// Reported counters summed by the producing operation’s label.
+    named: HashMap<&'static str, u64>,
     /// Occurrences by stable outcome name, so tests can distinguish branch results.
     outcomes: HashMap<&'static str, u64>,
 }
 
 impl Instruments for PointLog {
-    type Start = ryo_measure::PointName;
+    type Start = instrumentation::PointName;
 
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.0.lock().unwrap().entry(point).or_default().enters += 1;
         point
     }
 
-    fn leave(&self, point: Self::Start, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
+    fn leave(&self, point: Self::Start, supplied: &[instrumentation::MeasurementCount]) {
         let mut log = self.0.lock().unwrap();
         let counts = log.entry(point).or_default();
         counts.leaves += 1;
-        counts.rows_in += u64::from(input);
-        counts.rows_out += u64::from(output);
+        for count in supplied {
+            *counts.named.entry(count.name.into()).or_default() += u64::from(count.value);
+        }
     }
 
-    fn outcome(&self, point: Self::Start, name: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: Self::Start, name: instrumentation::OutcomeName) {
         let mut log = self.0.lock().unwrap();
         *log.entry(point).or_default().outcomes.entry(name.into()).or_default() += 1;
     }
 }
 
 impl PointLog {
-    fn enters(&self, point: ryo_measure::PointName) -> u64 {
+    fn enters(&self, point: instrumentation::PointName) -> u64 {
         self.0.lock().unwrap().get(&point).map_or(0, |counts| counts.enters)
     }
 }
 
 /// Every expected stage of finish_projects must run and leave as often as it entered (batch.rs:675-885).
-fn points(kit: &PointLog, expected: &[ryo_measure::PointName]) {
+fn points(kit: &PointLog, expected: &[instrumentation::PointName]) {
     let log = kit.0.lock().unwrap();
     assert_eq!(log.len(), expected.len());
     for point in expected {
@@ -940,4 +939,13 @@ fn population_contract<S: Tables, I: Instruments>(
     let layout = service.project_population(programs, &selected, inputs);
     assert_eq!(layout.per_file(selected[0]), ryo_cross_file::ProjectReach::PerFile);
     assert_eq!(layout.per_file(selected[1]), ryo_cross_file::ProjectReach::WholeProject);
+}
+
+/// The two counters this Ryo operation reports.
+fn row_counts(input: u64, output: u64) -> [instrumentation::MeasurementCount; 2] {
+    use instrumentation::count_literal;
+    [
+        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+    ]
 }

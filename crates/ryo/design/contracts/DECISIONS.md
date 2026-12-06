@@ -137,7 +137,7 @@ Open: none.
     ids; the map holds these words, the reserved words and the absent word, read by `run_word`**. Why: build 139
     snapshots the map at bind, after the fill added the file's words (packet.rs:93, :104-120) and reads three things
     (fact_view.rs:38-41)
-11. [made] Is the name lookup public? **yes: `Shape::column_number` and `TableError`; operators' prep resolves every
+11. [made] Is the name lookup public? **yes: `ryo_table::table::service::column_number` and `TableError`; operators' prep resolves every
     column name through it**. Why: one lookup (finish.rs:276-278), not a second in operators; a private one is dead code
 12. [made] Does `matching` clear the caller's list? **yes: it replaces what the list holds; it is a population's
     whole-key read, and every other keyed read borrows (`rows_of`) or stops at the first hit (`find`), decision 15**.
@@ -1386,7 +1386,8 @@ Dropped. The folder retains its number, README and sheet accounting for the buil
 2. [accepted] One kit holding every tool, or one port per tool? **One injected thing; decision 8 makes it one adapter of
    one trait**. Why: owner: "we should have a data structure which holds all of our tools and we inject that"
 3. [made] Who imports measure? **Measured services receive Instruments. Languages import its language-contract
-   re-export. Table and symbols have no normal dependency on measure**. Why: The import graph places real tools in
+   re-export. Table imports measure for its index-build point. Symbols keeps its existing caller-owned
+   measurement**. Why: The import graph places real tools in
    outbound/profile.
 4. [made] Where allocation counts come from? **`dhat`, as build 139: each allocation test's binary declares
    `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks`; this

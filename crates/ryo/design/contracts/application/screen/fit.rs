@@ -498,21 +498,21 @@ struct PointLog(Arc<Mutex<Vec<PointEvent>>>);
 /// Distinguish phase boundaries from outcomes so the tests can count each pass independently.
 #[derive(Debug, PartialEq)]
 enum PointEvent {
-    Enter(ryo_measure::PointName),
-    Leave(ryo_measure::PointName),
-    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+    Enter(instrumentation::PointName),
+    Leave(instrumentation::PointName),
+    Outcome(instrumentation::PointName, instrumentation::OutcomeName),
 }
 
-impl ryo_measure::Instruments for PointLog {
-    type Start = ryo_measure::PointName;
+impl instrumentation::Instruments for PointLog {
+    type Start = instrumentation::PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.0.lock().unwrap().push(PointEvent::Enter(point));
         point
     }
-    fn leave(&self, point: Self::Start, _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {
+    fn leave(&self, point: Self::Start, _: &[instrumentation::MeasurementCount]) {
         self.0.lock().unwrap().push(PointEvent::Leave(point));
     }
-    fn outcome(&self, point: Self::Start, name: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: Self::Start, name: instrumentation::OutcomeName) {
         self.0.lock().unwrap().push(PointEvent::Outcome(point, name));
     }
 }
@@ -521,7 +521,7 @@ impl ryo_measure::Instruments for PointLog {
 fn point_pair(program: &mut ryo_screen::WitnessProgram) {
     use ryo_screen::domain::price::interface::Price;
     let kit = PointLog::default();
-    let point = ryo_measure::PointName::literal(b"screen.prepare.arrange");
+    let point = instrumentation::point_literal(b"screen.prepare.arrange");
     PriceService::new(kit.clone()).arrange(program);
     assert_eq!(*kit.0.lock().unwrap(), [PointEvent::Enter(point), PointEvent::Leave(point)]);
 }

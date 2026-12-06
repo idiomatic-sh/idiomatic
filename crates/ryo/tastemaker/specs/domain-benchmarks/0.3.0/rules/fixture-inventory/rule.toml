@@ -1,0 +1,63 @@
+description = "Each domain replay fixture lists its payloads, roles and digests in its own manifest."
+why = "Comparing case-local files with the [[files]] rows keeps unlisted inputs and unbacked manifest entries visible. The runner separately validates provenance, role values and actual file digests."
+query = '''
+let disk = capture(from="filesystem.file", path="path", pattern="{*lead}tests/fixtures/{subject}/{case}/{*payload}", captures=["lead","subject","case","payload"]);
+let manifests = select * from disk where payload = "case.toml";
+let payloads = select * from disk where payload != "case.toml";
+let entries = project(from="entry", columns=["file", "owner", "occurrence", "key", "decoded", "kind"]);
+let files = select * from entries where key = "files" and kind = "sequence-of-mappings";
+let elements = select r.occurrence as element from files as l join "sequence-element" as r on l.occurrence = r.owner;
+let members = select * from "mapping" where kind = "sequence-member";
+let tables = select r.id as id from elements as l join members as r on l.element = r.owner;
+let fields = select e.file as file, e.owner as owner, e.key as key, e.kind as kind, e.decoded as decoded from entries as e join tables as t on e.owner = t.id;
+let names = select * from fields where key = "path" and kind = "string";
+let hashes = select * from fields where key = "sha256" and kind = "string";
+let roles = select * from fields where key = "roles" and kind = "sequence";
+let hashed = select n.file as file, n.decoded as payload, n.owner as owner from names as n join hashes as h on n.owner = h.owner;
+let typed = select h.file as file, h.payload as payload from hashed as h join roles as r on h.owner = r.owner;
+let declared = select m.path as path, m.lead as lead, m.subject as subject, m.case as case, d.payload as payload from manifests as m join typed as d on m.path = d.file;
+let unlisted = antijoin(left=payloads, right=declared, left-on=["lead","subject","case","payload"], right-on=["lead","subject","case","payload"]);
+let unavailable = antijoin(left=declared, right=payloads, left-on=["lead","subject","case","payload"], right-on=["lead","subject","case","payload"]);
+let empty = antijoin(left=manifests, right=declared, left-on=["path"], right-on=["path"]);
+let extra = project(from=unlisted, columns=["path","payload"]);
+let absent = project(from=unavailable, columns=["path","payload"]);
+let malformed = project(from=empty, columns=["path","payload"]);
+let gaps = union(left=extra, right=absent);
+let findings = union(left=gaps, right=malformed);
+emit findings subject "path" key("payload");
+'''
+[diagnostic]
+primary = "path"
+message = "case inventory and the fixture files differ at {payload}"
+help = "List each file relative to this case in [[files]], with its roles and sha256 digest."
+
+[given]
+include = ["engine/tests/fixtures/**"]
+
+[[scenarios]]
+id = "shared-input-and-answer"
+scenario = "An immutable binary can supply both input and expected records."
+given.files.'engine/tests/fixtures/alpha/django/case.toml' = '''
+[[files]]
+path = "input.bin"
+roles = ["input", "expected"]
+sha256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+'''
+given.files.'engine/tests/fixtures/alpha/django/input.bin' = ''
+
+[[scenarios]]
+id = "unlisted"
+scenario = "An unlisted payload is outside the case contract."
+given.files.'engine/tests/fixtures/alpha/django/stray.bin' = ''
+then.findings = [{ path = "engine/tests/fixtures/alpha/django/stray.bin" }]
+
+[[scenarios]]
+id = "missing-digest"
+scenario = "A listed file requires a digest in the same manifest row."
+given.files.'engine/tests/fixtures/alpha/django/case.toml' = '''
+[[files]]
+path = "input.bin"
+roles = ["input", "expected"]
+'''
+given.files.'engine/tests/fixtures/alpha/django/input.bin' = ''
+then.findings = [{ path = "engine/tests/fixtures/alpha/django/case.toml" }, { path = "engine/tests/fixtures/alpha/django/input.bin" }]

@@ -93,9 +93,9 @@ impl From<String> for ryo_cache::CacheFailure
 pub struct ryo_cache::CacheDirectory(pub std::path::PathBuf)  [derives: Clone, Debug, PartialEq, Eq, Hash]
 
 # FACTORIES (not a contract)
-pub fn ryo_cache::outbound::cache::factory::discard<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
-pub fn ryo_cache::outbound::cache::factory::file<I: ryo_measure::instruments::interface::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
-pub fn ryo_cache::outbound::cache::factory::memory<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::discard<I: instrumentation::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::file<I: instrumentation::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::memory<I: instrumentation::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
 pub fn ryo_cache::outbound::cache::factory::running_build() -> Result<ryo_cache::BuildIdentity, ryo_cache::CacheError>
 pub struct ryo_cache::BuildIdentity  [derives: Clone, Debug, PartialEq, Eq, Hash]
 impl From<String> for ryo_cache::BuildIdentity
@@ -109,7 +109,7 @@ pub ryo_cache::CachePoint::ReadDecode  -- SURFACE private: private instrumentati
 pub ryo_cache::CachePoint::Keep  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
 pub ryo_cache::CachePoint::KeepEncode  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
 pub ryo_cache::CachePoint::KeepIo  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
-impl core::convert::From<ryo_cache::CachePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+impl core::convert::From<ryo_cache::CachePoint> for instrumentation::PointName  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
 pub fn ryo_cache::KeptKey::from_field(ryo_cache::KeyField<'_>) -> Result<ryo_cache::KeptKey, ryo_cache::RecordTruncated>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers
 impl From<ryo_cache::RecordBytes<'_>> for ryo_cache::KeptRecord  -- omitted trait impl: raw container codec stays inside the file adapter; lint uses framed writers and readers
 pub fn ryo_cache::KeptRecord::bytes(&self) -> ryo_cache::RecordBytes<'_>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers

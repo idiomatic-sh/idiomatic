@@ -348,26 +348,26 @@ struct LocalInstruments(Arc<Mutex<Vec<Event>>>);
 #[derive(Debug, PartialEq)]
 enum Event {
     /// A service began measuring the named operation.
-    Enter(ryo_measure::PointName),
+    Enter(instrumentation::PointName),
     /// The operation ended with its input and output counts.
-    Leave(ryo_measure::PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    Leave(instrumentation::PointName, Vec<instrumentation::MeasurementCount>),
     /// The service reported a named result at this point.
-    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+    Outcome(instrumentation::PointName, instrumentation::OutcomeName),
 }
 
-impl ryo_measure::Instruments for LocalInstruments {
-    type Start = ryo_measure::PointName;
+impl instrumentation::Instruments for LocalInstruments {
+    type Start = instrumentation::PointName;
 
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.0.lock().unwrap().push(Event::Enter(point));
         point
     }
 
-    fn leave(&self, point: Self::Start, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
-        self.0.lock().unwrap().push(Event::Leave(point, input, output));
+    fn leave(&self, point: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        self.0.lock().unwrap().push(Event::Leave(point, counts.to_vec()));
     }
 
-    fn outcome(&self, point: Self::Start, outcome: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: Self::Start, outcome: instrumentation::OutcomeName) {
         self.0.lock().unwrap().push(Event::Outcome(point, outcome));
     }
 }
@@ -385,23 +385,23 @@ fn points(valid_named_select: ryo_ryoql::QueryRequest) {
     let parser = SyntaxService::<ObservedParser>::new(kit.clone());
     let text = QueryView::from("let f = select * from \"function\"; emit f subject \"file\" key(\"span\");");
     assert!(parser.read(text).is_ok());
-    let point = ryo_measure::PointName::from("ryoql.syntax.read");
+    let point = instrumentation::PointName::from("ryoql.syntax.read");
     let events = kit.0.lock().unwrap();
     assert_eq!(events.iter().filter(|e| **e == Event::Enter(point)).count(), 1);
-    assert_eq!(events.iter().filter(|e| matches!(e, Event::Leave(p, _, _) if *p == point)).count(), 1);
+    assert_eq!(events.iter().filter(|e| matches!(e, Event::Leave(p, _) if *p == point)).count(), 1);
     assert!(matches!(events.first(), Some(Event::Enter(p)) if *p == point));
-    assert!(matches!(events.last(), Some(Event::Leave(p, _, _)) if *p == point));
+    assert!(matches!(events.last(), Some(Event::Leave(p, _)) if *p == point));
     drop(events);
 
     let check = compose(kit.clone());
     assert!(ryo_ryoql::Check::check(&check, valid_named_select).is_ok());
-    let point = ryo_measure::PointName::from("ryoql.check");
-    let accepted = ryo_measure::OutcomeName::literal(b"accepted");
+    let point = instrumentation::PointName::from("ryoql.check");
+    let accepted = instrumentation::outcome_literal(b"accepted");
     let events = kit.0.lock().unwrap();
     let at_check = events.iter().filter(|e| match e {
-        Event::Enter(p) | Event::Leave(p, _, _) | Event::Outcome(p, _) => *p == point,
+        Event::Enter(p) | Event::Leave(p, _) | Event::Outcome(p, _) => *p == point,
     }).collect::<Vec<_>>();
-    assert!(matches!(at_check.as_slice(), [Event::Enter(_), Event::Outcome(_, result), Event::Leave(_, _, _)]
+    assert!(matches!(at_check.as_slice(), [Event::Enter(_), Event::Outcome(_, result), Event::Leave(_, _)]
         if *result == accepted));
 }
 

@@ -11,6 +11,12 @@ person can read, placed in the text. It runs the front checks: syntax, names, li
 It does not lower to a plan and does not run the checks that need an input's columns; `plan` does both.
 Its callers: programs' load calls `Parse` (the lint path); validate and the SDK's `query run` call `Check`.
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -82,95 +88,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    values, not plan.
    The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
 
-   ```text
-   idiomatic-sh-ryo-ryoql/
-   ├── Cargo.toml                        # the manifest of step 1: exact dependencies, no Cargo features
-   ├── README.md                         # what ryoql owns: the syntax, the parse and the front checks
-   ├── LICENSE                           # the crate's licence, as main's
-   ├── benches/                          # benchmarks only; never built into the product
-   │   └── performance.rs                # divan bench of `parse`, `check`, `syntax` at N and 4N (harness = false)
-   ├── tests/                            # the crate's integration tests
-   │   ├── bdd.rs                        # runs the features; declares `#[path = "check/acceptance.rs"] mod check;`
-   │   ├── check/                        # the check features, run by tests/bdd.rs
-   │   │   ├── acceptance.rs             # the steps of the two typecheck scenarios, restated against `Check`
-   │   │   └── acceptance.feature        # the two typecheck scenarios
-   │   ├── allocations.rs                # isolated borrowed constructor allocation check
-   │   └── points.rs                     # `ryoql_enters_every_point` over a local instruments mock
-   └── src/                              # the crate's code, laid out by concept
-       ├── lib.rs                        # the three concept mod lines and the flat `pub use` of every listed item
-       ├── cases.rs                      # the private case-table runner for unit tests, shared by the crate's row tables
-       ├── syntax.rs                     # mod lines of the syntax concept
-       ├── syntax/                       # RyoQL text to a written program: the port and its adapter
-       │   ├── interface.rs              # `Syntax`, the port ParseService and CheckService need
-       │   ├── service.rs                # `SyntaxService<E>`, `SyntaxEnv`, impl Syntax; `identity_of`, `identified` (private)
-       │   ├── service_test.rs           # private module declarations and parser tests
-       │   ├── service_test/scenarios.rs  # mod lines only
-       │   ├── service_test/scenarios/test.rs  # 24 scenario rows and both runners
-       │   ├── service_test/scenarios/fixtures.rs  # AST and fragment predicates
-       │   ├── service_test/grammar.rs  # mod lines only
-       │   ├── service_test/grammar/test.rs  # parser and token coverage
-       │   ├── service_test/test.rs     # private tests of SyntaxService
-       │   ├── constants.rs              # lexical constants; cfg(test) GrammarLine and GRAMMAR, for grammar-lists-every-parser
-       │   ├── types.rs                  # the written program's shared types (QuerySpan, ByteOffset, QueryText, QueryView,
-       │   │                             # QueryOrigin, QueryTraceSite, Attribution, CatalogContent,
-       │   │                             # ParameterDeclaration, ParameterType, ...); CatalogSource; private BareWord, QuerySpelling
-       │   ├── byte_offset/value.rs  # query byte position
-       │   ├── query_view/value.rs  # borrowed query text
-       │   ├── step_identity/value.rs  # assigned step identity
-       │   ├── errors.rs                 # `SyntaxError`
-       │   ├── ryo_ql_query.rs           # mod lines of the value
-       │   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}   # `RyoQlQuery`, its tests, `QueryBundleError`
-       │   ├── query_module_catalog.rs   # mod lines of the value
-       │   ├── query_module_catalog/{value.rs, value_test.rs}       # `QueryModuleCatalog` and its tests
-       │   ├── query_module_source.rs    # mod lines of the value
-       │   ├── query_module_source/{value.rs, value_test.rs}        # `QueryModuleSource` and its tests
-       │   ├── query_source_id.rs        # mod lines of the value
-       │   ├── query_source_id/{value.rs, value_test.rs}            # `QuerySourceId` and its tests
-       │   ├── query_trace.rs            # mod lines of the value
-       │   └── query_trace/{value.rs, value_test.rs}                # `QueryTrace` and its tests
-       ├── parse.rs                      # mod lines of the parse concept
-       ├── parse/                        # the lint path's front end
-       │   ├── interface.rs              # `Parse`
-       │   ├── service.rs                # `ParseService<S, I>`, impl<S: Syntax, I: Instruments> Parse
-       │   ├── service_test.rs           # `parse_rules_and_modules`, `parse_through_fixture`
-       │   ├── types.rs                  # RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery, RyoqlPoint
-       │   │                             # (+ From for PointName)
-       │   ├── service_test/fixtures.rs    # local counting Syntax mock
-       │   ├── service_test/test.rs     # private tests of ParseService
-       │   ├── parsed_modules.rs         # mod lines of the value
-       │   ├── parsed_modules/{value.rs, value_test.rs}             # `ParsedModules` and its tests
-       │   ├── shared_program.rs         # mod lines of the value
-       │   └── shared_program/{value.rs, value_test.rs}             # `SharedProgram` and its tests
-       ├── check.rs                      # mod lines of the check concept
-       ├── check/                        # the front checks validate and `query run` call
-       │   ├── interface.rs              # `Check`
-       │   ├── service.rs                # `CheckService<E>`, `CheckEnv`, impl Check (the nine front concepts below)
-       │   ├── service_test.rs           # the restated refusal rows, `check_through_fixtures`
-       │   ├── service_test/test.rs     # private tests of CheckService
-       │   ├── types.rs                  # QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName,
-       │   │                             # ObservationColumn, ObservationName, PlanParameter, RefusedKind, RefusalMessage,
-       │   │                             # RefusedQuery (+ From<CheckError>)
-       │   ├── refusal_message/value.rs  # refusal text and its conversions
-       │   └── errors.rs                 # `CheckError`
-       │                                 # the crate-private sibling concepts below: interface.rs one `pub(crate)` trait whose
-       │                                 # methods are the tip module's `pub(crate)` entry functions; service.rs its
-       │                                 # `<Dir>Service` preserves the module's effect order
-       ├── binding.rs, binding/{interface.rs, service.rs, service_test.rs, types.rs}                   # names and links
-       ├── checking.rs, checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # the front checks
-       ├── expanding.rs, expanding/{interface.rs, service.rs, service_test.rs, constants.rs}           # import expansion
-       ├── linking.rs, linking/{interface.rs, service.rs, service_test.rs, errors.rs}                  # module linking
-       ├── observation_inputs.rs, observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs}  # observe inputs
-       ├── remapping.rs, remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs} # name remapping
-       ├── rooting.rs, rooting/{interface.rs, service.rs, service_test.rs}                             # the root's frame
-       ├── validation.rs, validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}  # declarations
-       ├── operation_shapes.rs, operation_shapes/{interface.rs, service.rs, constants.rs, types.rs, service_test.rs}              # what an operation looks like
-       ├── program_text.rs, program_text/{interface.rs, service.rs}      # the parser's first part (whole programs)
-       ├── program_line.rs, program_line/{interface.rs, service.rs}      # the parser's second part (lines and steps)
-       ├── conditions.rs, conditions/{interface.rs, service.rs}          # the parser's third part (conditions)
-       ├── program.rs, program/types.rs                                  # the written program vocabulary, exported via syntax::types and crate root
-       ├── query_syntax.rs, query_syntax/types.rs                        # the query syntax vocabulary, exported via syntax::types and crate root
-       └── query_tokens.rs, query_tokens/{types.rs, constants.rs}        # the token vocabulary, exported via syntax::types and crate root
-   ```
+See the complete [package directory tree](spec.md#ryoql-crate-directory-structure) and its source role ownership table.
 
 Binding borrows the source, trace, preceding steps, inherited inputs and parameters, and root declarations.
 Expansion borrows the fragment and import indexes and threads mutable identity, origins, step origins and contracts
@@ -228,7 +146,7 @@ Record each origin before descending. Expose only the nested result to the calle
    | Use cases | `Parse` (modules, rules), `Check` (check, check_parsed, locate, summary), each `Send + Sync` with private service tests |
    | Values a user makes | RyoQlQuery, QueryModuleCatalog, QueryModuleSource, QuerySourceId, QueryTrace, ParsedModules, SharedProgram |
    | Types | QueryRequest, CheckedQuery, QuerySummary, NamedRelationSchema, PlanParameter, RuleText, RuleProgram, UnreadFragment, UnreadQuery, Attribution, CheckError, SyntaxError, QueryBundleError, RefusedQuery (+ Display), RefusedKind, RefusalMessage (+ Display), the observation names, and the written program with every field and variant (WrittenProgram, FragmentProgram, LetStep, Expression, Select, Condition, ... as listed) |
-   | Private points | `RyoqlPoint` (13 variants, parse/types.rs) and `impl From<RyoqlPoint> for ryo_measure::instruments::types::PointName` |
+   | Private points | `RyoqlPoint` (13 variants, parse/types.rs) and `impl From<RyoqlPoint> for instrumentation::PointName` |
    | Port | `Syntax` (read, read_bundle, read_fragment, read_root) |
    | Factories (not a contract) | `SyntaxService<E>` + `new(E::Instruments)`, `SyntaxEnv { Instruments }`; `ParseService<S, I>` + `new(S, I)`; `CheckService<E>` + `new(E::Syntax, E::Catalog, E::Operators, E::Instruments)`, `CheckEnv { Syntax, Catalog, Operators, Instruments }` |
 
@@ -247,7 +165,7 @@ Record each origin before descending. Expose only the nested result to the calle
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `SyntaxService::<E>::new(E::Instruments)` where `E: SyntaxEnv` | the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
+   | `SyntaxService::<E>::new(E::Instruments)` where `E: SyntaxEnv` | the adapter (`instrumentation::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
    | `ParseService::new(S, I)`, `impl<S: Syntax, I: Instruments> Parse` | a `Syntax` (SyntaxService); the adapter | the same edges, handed to programs' load |
    | `CheckService::<E>::new(E::Syntax, E::Catalog, E::Operators, E::Instruments)` where `E: CheckEnv` | a `Syntax`; relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the adapter | the same edges, handed to inbound/validate and the SDK's `query run` |
 
@@ -265,7 +183,7 @@ Record each origin before descending. Expose only the nested result to the calle
    c) NO CONFIG FLAGS: no Cargo features, environment reads, mode arguments or boolean algorithm switches.
    Keep unit-test helpers under cfg(test). Inject the parser through Syntax.
    d) Measuring: the services enter 13 points through the injected adapter; nothing inside a per-token loop. Default
-   compositions (the product, every gate image) pass `ryo_measure::InstrumentsOff`.
+   compositions (the product, every gate image) pass `instrumentation::Off`.
 
 5. WRITE THE TESTS (tests.tsv, 66 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
@@ -294,8 +212,8 @@ Record each origin before descending. Expose only the nested result to the calle
 
 6. PROFILE
    TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`: each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
-      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
+      the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `ryoql.parse.modules` (`ParseModules`, in ParseService::modules); `ryoql.parse.rules` (`ParseRules`, in
       ParseService::rules); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`);
       `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`) (the four in SyntaxService);
@@ -309,7 +227,7 @@ Record each origin before descending. Expose only the nested result to the calle
       (api.txt:408)
    OWNS: P38 (shared with plan, programs)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
-      InstrumentsOff::new() and fixtures prepared before timing. Time each method separately at N and 4N.
+      instrumentation::Off and fixtures prepared before timing. Time each method separately at N and 4N.
       Parse::modules takes a supplied catalog; rules takes ordered rule texts. Check::check takes valid requests;
       check_parsed borrows shared parsed modules. locate receives the CheckedQuery and comparison word; summary
       receives a successfully judged CheckedQuery. Syntax::read takes standalone text; read_bundle takes a root
@@ -317,7 +235,7 @@ Record each origin before descending. Expose only the nested result to the calle
       Divide elapsed ns by input count for each size and print both ns-per-element
       values and 100 * (normalized_4n / normalized_n - 1) as growth-percent.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table, relations, operators, measure (the injected adapter); external dev dependencies only; every one as
+   MAY IMPORT: table, relations, operators, instrumentation (the injected adapter); external dev dependencies only; every one as
    package idiomatic-sh-ryo-<name>
    DONE WHEN: B4, I11, I18, I12, I14, I13, I15, I16
 
@@ -326,7 +244,7 @@ Record each origin before descending. Expose only the nested result to the calle
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 40: Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s); parse in process into typed programs, no text plan | syntax/service.rs and the parser concepts | `Syntax::read`, `WrittenProgram` |
-   | 8: pack lowered once per request (fastapi 888 -> 586 M instructions): modules once per catalog per round, rules once per load, each module read once | parse/service.rs | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind its private field; lint groups rules by the catalog's Eq through `RyoQlQuery::modules` |
+   | 8: pack lowered once per request (fastapi 888 -> 586 M instructions): modules once per catalog per round, rules once per load, each module read once | parse/service.rs | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind its private field; lint groups rules by the catalog's Eq through `syntax::service::modules` |
    | 1: one front end (start-up 341.3 -> 317.9 ms): ordinary lint admission only lowers | lint uses RefusalPort only for a lowering refusal eligible for validation | `Check` separate from `Parse`; Tastemaker `lint-path-never-checks` |
    | 45: 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s) | the grammar and the front checks, unchanged | `Syntax`, `Check`; the 22 texts pass `check` with the same answer |
    | 13 (upgrades section 4): parse outputs shared by workers | parse/shared_program, parse/parsed_modules, syntax/query_source_id | `SharedProgram`, `ParsedModules`, `QuerySourceId` are Send + Sync (Arc behind private fields; no Rc, RefCell, Cell) |
@@ -394,7 +312,7 @@ At observation binding, compare against catalog, hosted and named sources before
 returns SourceCollision through ObservationInputs.
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-OutcomeName::literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+instrumentation::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 
@@ -496,7 +414,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N33 | rows in and out | `ryoql.parse.*` counts rows carry texts in and out (`rows_in`, `rows_out`) | Integrator |
 | N34 | outcomes | P35 counts accepted/refused at each check entry and parsed/unread at each parse entry; points fixture exercises all outcomes | Integrator |
 | N35 | growth at N and 4N | BENCH line of step 6; `profiling.py static` | Integrator |
-| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `parse`, `check`, `syntax` benches | Integrator |
+| N36 | micro-bench of every use case through public `new` with `instrumentation::Off` | `parse`, `check`, `syntax` benches | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (step 7) | Integrator |
 | N38 | binary size by crate | I18 P39-binary-bytes for every linked image, reconciled to its symbol sizes | Integrator |
 | N39 | compile time by crate | I18 P40-compile-s for the actual ryoql Cargo unit, matched to its timing receipt | Integrator |
@@ -517,7 +435,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N54 | zero cost off | Off produces zero METER rows with identical answers; G1 and both positive controls at G4–G6 | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | - |
 | N56 | brief has its PROFILE item | PROFILE resolves to B4 and I11–I16 plus I18; static check exits 0 and prints nothing | Builder |
-| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; step 6 MAY IMPORT | Builder |
+| N57 | IMPORTS and MAY IMPORT name instrumentation | sheet.md section 9 IMPORTS; step 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
 | N59 | the crate appears in every per-crate measure | I13 matrix-set exits 0 with no diagnostic; I15 verifies original meter and raw evidence | Integrator |
 
@@ -530,13 +448,16 @@ Run B2 from the builder workspace root against the crate with its stub dependenc
 revision and its validated three-pass one-shard price traces from builds/26-integrate.txt. For I9 use the candidate
 tag and fresh reference self-window tag from builds/27-gate.txt as GATE_TAG and NF139_TAG.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | exits 0 and prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-ryoql --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-ryoql --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | the PROFILE item and the listing agree | `(cd "$C" && python3 checks/profiling.py static domain/ryoql)` | prints nothing |
 
 ```bash

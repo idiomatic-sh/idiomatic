@@ -1,7 +1,7 @@
 # Build outbound/store
 
 BEAD: ryo-fmx3.1.13.23.5.16            WORKTREE: /workspaces/ryo-build/store
-BRANCH: claude/ryo-tree-store            PR BASE: claude/ryo-tree-tree
+BRANCH: claude/ryo-tree-store            PR BASE: claude/ryo-tree-programs
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-store  (library ryo_store)
 
 C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
@@ -64,7 +64,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (section 5) | in the worktree, against the stubs |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (147 public lines) | Builder (section 5) | in the worktree |
-| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (39 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (39 rows) passes, none ignored; the three NOCOPY binaries alone in their process | Builder; Integrator for the full run | worktree; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's | Integrator, gate | after the layer joins |
 | Instructions in this crate and total (G1) | `price-root-split.py` with `PRICE_BY_CRATE=1`, pack, renumber, population and answers in the same image (decision 7) | TOTAL within +0.2%; ryo_store within +0.2% at >=1% of baseline Ir on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 |
@@ -207,8 +207,8 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    | domain/tables/store/value.rs, value_test.rs | F.rs:172-184 rewritten; M facts/interface.rs:34-73 rewritten; M facts/adapters/memory/adapter_test.rs rewritten | `Store<P: ColumnPool, I>` (not Send): holds `P::Share`, whose drop restores the share (no `Drop` of its own; decision 12); main's `FactsWorker` mapped onto `Tables`; the memory adapter's 3 rows |
    | domain/tables/prepared_shape/value.rs | F.rs:142-144 rewritten; X/reader_run/packet.rs:157, 226-240 rewritten | a clone of the step's `Shape` (shared behind one `Arc`, a reference count; no column name or kind copied); the fill's spare columns, outside the size-class pool; the shape check of packet.rs:234-240 is `filled`'s refusal |
    | domain/tables/worker_table/value.rs | F.rs:148-153, 239-257, 288-291 rewritten | `WorkerTable<P: ColumnPool, I>`: every field private behind one shared handle (Clone shares, never copies; not Send); `Drop` of the last handle gives the columns back through `P::give` (a filled table's to its spare); `copy` goes |
-   | domain/tables/kept_indexes/value.rs, value_test.rs; worker_room/value.rs | F.rs:3958-3989 rewritten; F/population.rs:171-197 rewritten; one new | one `ryo_table::ColumnIndex` per column of a table, built on the first `rows_of`, `matching` or `find`, kept in the table; a lent column's keys read in one pass into `IndexSpare::keys()` then `from_keys` (L71); the store's `WorkerRoom` holds the `IndexSpare`, the kept index allocations and each packed table's piece block (L36) |
-   | domain/tables/worker_reader/value.rs, value_test.rs; worker_column/value.rs | F/fact_view.rs:1-175, 21-81, 133-149, 176-214 rewritten | one Copy reader (one pointer), the Copy cursor matched once per column, the lent column's threshold-triggered translation through the word cache (M13), a filled Symbol cell read through `WordMap::run_word` (base or own word, else reserved, else absent; the map installed at `bind_words`), a filled Node cell without its file half; `rows_of` borrows a key's rows, `find` stops at the first hit (L5); build 139's reserved-cells test as it is |
+   | domain/tables/kept_indexes/value.rs, value_test.rs; worker_room/value.rs | F.rs:3958-3989 rewritten; F/population.rs:171-197 rewritten; one new | one `ryo_table::ColumnIndex` per column of a table, built on the first `rows_of`, `matching` or `find`, kept in the table; a lent column's keys read in one pass into `ryo_table::row_lookup::service::take_keys()` then `from_keys` (L71); the store's `WorkerRoom` holds the `IndexSpare`, the kept index allocations and each packed table's piece block (L36) |
+   | domain/tables/worker_reader/value.rs, value_test.rs; worker_column/value.rs | F/fact_view.rs:1-175, 21-81, 133-149, 176-214 rewritten | one Copy reader (one pointer), the Copy cursor matched once per column, the lent column's threshold-triggered translation through the word cache (M13), a filled Symbol cell read through `ryo_table::table::service::run_word` (base or own word, else reserved, else absent; the map installed at `bind_words`), a filled Node cell without its file half; `rows_of` borrows a key's rows, `find` stops at the first hit (L5); build 139's reserved-cells test as it is |
    | domain/tables/worker_writer/value.rs, value_test.rs; worker_filler.rs, worker_filler/value.rs | language/src/domain/facts/types.rs:265-277 rewritten; four new | Open all columns at write, or exactly the source width at write_prefix, in one pool borrow. Append uses source.width() even for empty inputs. A computed tail vector is adopted directly; an explicit take acquires its own column. Drop returns acquired buffers. filled checks width if the first column has rows, then all lengths against the first. raw lends original words. The caller checks raw Node, Span and File extents in catalog order; bind_words installs the snapshot once at the first nonempty Symbol. Only then does bound share the slot as a table. |
    | domain/tables/answer_rows/value.rs, value_test.rs | F/answer.rs:101-105 rewritten; one new; answer.rs:1-58, 268-340 are application/execute's (its moves.tsv) | AnswerWrite::answer adopts the finished boxed cell slice and stores AnswerLocation separately. Execute types directly into that boxed slice; lint decodes through execute's AnswerWords. |
    | domain/tables/packed_words/value.rs | F/population.rs:36-49, 103-151 rewritten | `enum Words` (Constant, Sequence, Byte, Short, Int, Full) and `Words::pack`/`at`/`append`; the stored form stays behind (decision 17) |
@@ -262,7 +262,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `Stores::<P, I>::new(P, I)` | the column pool (`P: ColumnPool`, `ColumnPoolService` the one implementation the edges pass), the adapter `I: ryo_measure::Instruments` | the two edges (sdk, cli), once; `Stores` is then the `StoreFactory` handed to execute's, cross_file's and operators' `new` |
+   | `Stores::<P, I>::new(P, I)` | the column pool (`P: ColumnPool`, `ColumnPoolService` the one implementation the edges pass), the adapter `I: instrumentation::Instruments` | the two edges (sdk, cli), once; `Stores` is then the `StoreFactory` handed to execute's, cross_file's and operators' `new` |
    | `ColumnPoolService::new(kit.clone())` | the same kit used by Stores | the two edges |
    | `StoreFactory::worker(WorkerShare) -> Store` | the job's share (`ryo_table::WorkerShare`: the workers active in a file-scan job; cross-file jobs and the coordinator pass `WorkerShare(Count::from(1))`) | execute's `ScanWorkers::open`, cross_file's jobs |
 
@@ -384,8 +384,8 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
 6. PROFILE
    TAKES INSTRUMENTS: ColumnPoolService::new and `Stores::new` (with the injected pool `P: ColumnPool`)   each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter
-      (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn); the edge hands a clone of its adapter
+      (`instrumentation::Off` in the product and gate images)
    POINTS: `store.factory.worker` (`FactoryWorker`); `store.tables.prepare` (`TablesPrepare`) (per step);
       `store.tables.write` (`TablesWrite`); `store.tables.write_retained` (`TablesWriteRetained`);
       `store.tables.write_filled` (`TablesWriteFilled`); `store.tables.distinct` (`TablesDistinct`);
@@ -400,7 +400,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    OUTCOMES: filled, pack and population each emit one ok or refused at their own point from constants.rs.
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own);
       measured out of process by crate
-      `WordMap::run_word` (a filled Symbol cell's word): none: per-cell
+      `ryo_table::table::service::run_word` (a filled Symbol cell's word): none: per-cell
       `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
       `WorkerReader::cell`: none: per-cell
       `WorkerColumn::at`: none: per-cell
@@ -435,7 +435,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          column or population), `store.writer.*` (per set, per table), `store.fill.take`, `store.fill.column` (per
          filled column), `store.pool.take` (once per batch of columns taken),
          store.pool.share/list/give and store.tables.filled (once per call)
-   MAY IMPORT: table, measure (idiomatic-sh-ryo-measure); dev: dhat (allocation counts), divan
+   MAY IMPORT: table, instrumentation (idiomatic-instrumentation); dev: dhat (allocation counts), divan
    DONE WHEN: I11, I12, I13, I14
 
 7. HOLD THE PERFORMANCE
@@ -451,7 +451,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
    | 32 row-id lists borrow the index (cold-list django 2.144 -> 0.961 s) | kept_indexes: `rows_of` borrows the key's rows from the kept index, as build 139's `Index::get` (L5) | `TableRead::rows_of` on `WorkerReader` |
    | 37 size-class pool, 32 MB, 1/16 cap (jemalloc -14 to -17%; second-half allocations -67 to -73%) | column_pool (`ColumnPoolService`); `release` and drop return to the worker's pools, one borrow per table; tables not Send | `ColumnPool::{list, take, give}`, `Stores::new(P, I)`, `Tables::release` |
    | 54 share per active worker (ten workers, peak down 7 to 10%) | store/value: the share set on the job's thread by `ColumnPool::share`, restored when the store drops its guard | `StoreFactory::worker(WorkerShare)` |
-   | 39 text cells to symbol ids through a word cache (django 16.29 -> 13.93 CPU-s; `native_get` 229.2 M -> 12.5 M calls) | worker_reader: the filled column's threshold-triggered translation through the word cache, cached in the filled table's inner (M13) | `Tables::bind_words`, `WordMap::run_word`, `WorkerColumn::at` |
+   | 39 text cells to symbol ids through a word cache (django 16.29 -> 13.93 CPU-s; `native_get` 229.2 M -> 12.5 M calls) | worker_reader: the filled column's threshold-triggered translation through the word cache, cached in the filled table's inner (M13) | `Tables::bind_words`, `ryo_table::table::service::run_word`, `WorkerColumn::at` |
 
    Upgrades §4 and §6 keep constants on their worker and use the unchanged index builder. Price fastapi at six
    shards (412 bindings) and at one worker (index calls and Ir, target about 391 M Ir).
@@ -624,7 +624,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | N54 | zero cost off: G1, G4, G5 | section 5 Integrator checks: I9 verifies each image and all six gate receipts; the G1 loop within +0.2% | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | B6 and I11–I14: static passes; each referenced command produces its stated receipts | Integrator |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I12–I14: join original run, bench, zero-file and build by workload and check raw point evidence | Integrator |
 
@@ -634,13 +634,16 @@ Run in Bash from the candidate root. Bind the contracts directory before the bui
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | listing-diff compares supported item shapes; the pool integration test imports the public paths | see B2 below | prints nothing |
-| B3 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy is clean | `cargo clippy --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --all-targets --all-features -- -D warnings` | exits 0 |
 | B5 | no copying read, no `lend`, no feature, no `dyn`, no real tool, no clock in the crate | see B5 below | prints nothing |
 | B6 | the PROFILE item, work order and listing agree | `python3 $C/checks/profiling.py static outbound/store && python3 "$C/checks/check-workorders.py" "$C"` | prints nothing |

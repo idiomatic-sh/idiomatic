@@ -16,7 +16,7 @@ use ryo_language::{
     Bytes, FilePath, GivenProjectInventory, ObservedEntryState, ProjectInventoryCompleteness,
     RootPath,
 };
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::{Instruments, OutcomeName, PointName, MeasurementCount};
 
 /// Local observation log shared by the test and its injected adapter.
 #[derive(Clone, Default)]
@@ -28,7 +28,7 @@ enum PointEvent {
     /// The adapter entered this point.
     Enter(PointName),
     /// Its matching leave carries the actual row counts.
-    Leave(PointName, RowsIn, RowsOut),
+    Leave(PointName, Vec<MeasurementCount>),
     /// The adapter supplied this outcome for the point.
     Answer(PointName, OutcomeName),
 }
@@ -39,8 +39,8 @@ impl Instruments for PointLog {
         self.0.lock().unwrap().push(PointEvent::Enter(point));
         point
     }
-    fn leave(&self, point: PointName, rows_in: RowsIn, rows_out: RowsOut) {
-        self.0.lock().unwrap().push(PointEvent::Leave(point, rows_in, rows_out));
+    fn leave(&self, point: PointName, counts: &[MeasurementCount]) {
+        self.0.lock().unwrap().push(PointEvent::Leave(point, counts.to_vec()));
     }
     fn outcome(&self, point: PointName, answer: OutcomeName) {
         self.0.lock().unwrap().push(PointEvent::Answer(point, answer));
@@ -473,7 +473,7 @@ fn walk_point(root: RootPath) -> Result<(), CorpusError> {
     assert_eq!(seen(), 0);
     disk.inventory(CorpusListing::Walked)?;
     assert_eq!(seen(), 1);
-    assert_eq!(log.0.lock().unwrap().iter().filter(|e| matches!(e, PointEvent::Leave(p, _, _) if *p == point)).count(), 1);
+    assert_eq!(log.0.lock().unwrap().iter().filter(|e| matches!(e, PointEvent::Leave(p, _) if *p == point)).count(), 1);
     Ok(())
 }
 

@@ -419,11 +419,11 @@ fn grouped<C: ryo_operators::Compare + Send + Sync>(compare: &C, patterns: &[ryo
 #[derive(Clone, Copy)]
 struct LocalOff;
 
-impl ryo_measure::Instruments for LocalOff {
+impl instrumentation::Instruments for LocalOff {
     type Start = ();
-    fn enter(&self, _: ryo_measure::PointName) {}
-    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
-    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+    fn enter(&self, _: instrumentation::PointName) {}
+    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
 }
 
 /// The local instrument records complete spans so a test can check point names and row counts.
@@ -434,23 +434,23 @@ struct LocalInstruments(Arc<Mutex<Vec<PointEvent>>>);
 #[derive(Debug, PartialEq, Eq)]
 enum PointEvent {
     /// Marks the opening of a span.
-    Enter(ryo_measure::PointName),
+    Enter(instrumentation::PointName),
     /// Retains the opening point and both row counts.
-    Leave(ryo_measure::PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    Leave(instrumentation::PointName, Vec<instrumentation::MeasurementCount>),
     /// Retains the point that made the decision and its answer.
-    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+    Outcome(instrumentation::PointName, instrumentation::OutcomeName),
 }
 
-impl ryo_measure::Instruments for LocalInstruments {
-    type Start = ryo_measure::PointName;
+impl instrumentation::Instruments for LocalInstruments {
+    type Start = instrumentation::PointName;
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.0.lock().unwrap().push(PointEvent::Enter(point));
         point
     }
-    fn leave(&self, point: Self::Start, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
-        self.0.lock().unwrap().push(PointEvent::Leave(point, input, output));
+    fn leave(&self, point: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        self.0.lock().unwrap().push(PointEvent::Leave(point, counts.to_vec()));
     }
-    fn outcome(&self, point: Self::Start, outcome: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: Self::Start, outcome: instrumentation::OutcomeName) {
         self.0.lock().unwrap().push(PointEvent::Outcome(point, outcome));
     }
 }
@@ -462,9 +462,9 @@ fn points<S: Tables>(plan: &PreparedProgram, node: PlanNodeId, buffers: &mut Fil
     let kernels = KernelsService::new(CompareService::new(kit.clone()), kit.clone());
     RunService::new(kernels, StopsService::new(kit.clone()), kit.clone()).run(plan, node, buffers, inputs, resources)?;
     let events = kit.0.lock().unwrap();
-    let point = ryo_measure::PointName::literal(b"operators.run");
+    let point = instrumentation::point_literal(b"operators.run");
     assert_eq!(events.first(), Some(&PointEvent::Enter(point)));
-    assert!(matches!(events.last(), Some(PointEvent::Leave(name, _, _)) if *name == point));
+    assert!(matches!(events.last(), Some(PointEvent::Leave(name, _)) if *name == point));
     Ok(())
 }
 

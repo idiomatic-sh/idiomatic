@@ -6,11 +6,11 @@ use std::{error::Error, io::Write};
 #[derive(Clone)]
 struct ImageKit;
 
-impl ryo_measure::Instruments for ImageKit {
+impl instrumentation::Instruments for ImageKit {
     type Start = ();
-    fn enter(&self, _: ryo_measure::PointName) {}
-    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
-    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+    fn enter(&self, _: instrumentation::PointName) {}
+    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
 }
 
 /// Findings 7 and 8, profile_tools/src/lib.rs:51-91. Distinguish unavailable load from a measured zero on the public observer.

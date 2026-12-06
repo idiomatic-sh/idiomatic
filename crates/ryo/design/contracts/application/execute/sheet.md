@@ -919,9 +919,9 @@ clocks.nodes_made += exec.made.iter().filter(|made| **made).count() as u64;  @2a
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, instrumentation
 `measure` is imported because the crate's services take the injected kit `I:
-ryo_measure::instruments::interface::Instruments` (PATTERN.md section 9).
+instrumentation::Instruments` (PATTERN.md section 9).
 CROSSED: per file
 
 - Directions: `application` may import `domain` and `outbound`, and `screen` before `execute`: table, symbols,

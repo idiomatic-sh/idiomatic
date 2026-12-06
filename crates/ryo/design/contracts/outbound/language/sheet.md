@@ -347,7 +347,7 @@ relations holds; symbols' `Intern`, `Lookup`, `TextId`, `TextBytes`, without whi
 `text` on the run's layer do not resolve): 83 lines; then the ten tree words the nine write in their syntax adapters or
 receive from tree calls (`SyntaxAcceptance`, `DiagnosticCode`, `TokenText`, ..) and `LanguageName`, which `link!`
 expands to: 94 lines; then `FrozenDictionary` and `ColumnSet` (a file's words with no loaded programs and a whole
-demand, ledger L52), `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn` (the kit's checks, ledger L59) `RenderReason`
+demand, ledger L52), `MeasurementCount`, `CountName`, `NameRef`, `Line`, `LineColumn` (the kit's checks, ledger L59) `RenderReason`
 (an unprovable render's reason, ledger L81) and `Presence` (`KindsPresent::presence_of`, ledger L11): 103 lines.
 The author functions `syntax_error_rows` (all nine call it) and `fixed` (python) were missing
 too and are in section 2.
@@ -957,8 +957,8 @@ counters
 
 The crate-local tests own selects! and compare emitted point names. See surface.md for each visibility decision.
 
-IMPORTS: table, tree, symbols, relations, operators, measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: table, tree, symbols, relations, operators, instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per file
 

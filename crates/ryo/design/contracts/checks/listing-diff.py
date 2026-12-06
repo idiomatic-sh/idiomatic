@@ -9,7 +9,9 @@ The benchmark comparison uses rust-analyzer to parse those Rust declarations, in
 BUILT is either
 - rustdoc JSON of the built crate (`.json`; nightly `rustdoc -Z unstable-options --output-format json`, which is what
   `cargo public-api` reads), or
-- the text `cargo public-api -p <package> -sss` prints (one item per line).
+- the text `cargo public-api -p <package> -sss` prints. From the crate workspace the checker verifies
+  this text against the rustdoc JSON the command produced in target/doc. For archived output, place the matching
+  <library>.json beside the text. The display alone flattens re-exports and cannot identify their targets.
 
 The listing side is read with checks/stub-workspace.py's own parser (its notations: `{ pub a: T }` field groups,
 `::{A, B}` variant groups, grouped impls, the collection templates instantiated with the pinned active relations), so the two
@@ -18,9 +20,9 @@ dropped (`  -- `) and every tag (`  [..]`) are ignored.
 
 Both sides compare qualified definitions, their members and exported paths. Type spellings retain qualification,
 generic arguments and lifetimes.
-- derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): api.txt omits them (a type's derives
-  are written once, `[derives: ..]` on its own line), the text form (`-sss`) drops them, and in rustdoc JSON an impl whose
-  `attrs` hold `#[automatically_derived]` is skipped; on the listing side an `impl` line of a derivable std trait (`Clone`,
+- unlisted derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): a type's derives
+  are written once, `[derives: ..]` on its own line. The text form (`-sss`) drops them, and in rustdoc JSON an impl whose
+  `attrs` hold `#[automatically_derived]` is included only when the listing explicitly requires its exact signature; on the listing side an `impl` line of a derivable std trait (`Clone`,
   `Copy`, `Debug`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`) is compared only when tagged `hand-written`;
 - a struct's or a variant's fields are one key each (`field ryo_table::ByteSpan::start: Offset`), so an opaque struct
   lists none.
@@ -28,6 +30,7 @@ The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not
 
 """
 import importlib.util, json, os, re, subprocess, sys
+from pathlib import Path
 from source_checkout import REPO
 
 if len(sys.argv) < 3:
@@ -42,6 +45,8 @@ SEG = re.compile(r"\b(?:[A-Za-z_][A-Za-z0-9_]*::)+([A-Za-z_][A-Za-z0-9_]*)")
 
 ALIASES = {}
 RUSTDOC_PATHS = {}
+ITERATOR_PATHS = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
+                  "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
 
 
 def nty(s, owner=None):
@@ -61,11 +66,19 @@ def nty(s, owner=None):
         s = re.sub(r"\bstd::(fmt::Display|error::Error)\b", r"core::\1", s)
     if owner:
         s = re.sub(r"\bSelf\b(?!::)", owner, s)
+    # Prelude iterator bounds and their public core::iter paths identify the same traits.
+    s = re.sub(r"(?<![\w:])core::iter::(ExactSizeIterator|Iterator)\b", r"\1", s)
     s = s.replace(" ", "")
     return "" if s in ("", "()") else s
 
 
 def nfn(prefix, params, ret, owner=None, gen="", where=""):
+    # A bound on a single method type parameter can be written inline or in its WHERE clause.
+    # Preserve the complete bound and leave mixed declarations and existing predicates alone.
+    inline = re.fullmatch(r"<([A-Za-z_]\w*)\s*:(?!:)\s*([^,<>]+)>", gen)
+    if inline and not where:
+        gen = "<" + inline[1] + ">"
+        where = inline[1] + ": " + inline[2]
     ps = []
     for p in params:
         p = p.strip()
@@ -122,6 +135,15 @@ def listing_keys():
 DERIVABLE = re.compile(r"^(Clone|Copy|Debug|Default|PartialEq|Eq|PartialOrd|Ord|Hash)$")
 
 
+PRELUDE_BOUNDS = {"Clone": "core::clone::Clone", "Send": "core::marker::Send", "Sync": "core::marker::Sync"}
+
+
+def listed_bounds(bounds, crate):
+    """Resolve bare prelude trait names in the contract, preserving qualified and local names."""
+    return nty(re.sub(r"(?<![\w:])(?:Clone|Send|Sync)\b(?!::)",
+                      lambda m: m[0] if m[0] in crate.byname else PRELUDE_BOUNDS[m[0]], bounds))
+
+
 def keys_of(c, sw):
     keys = set()
     for i, (mod, target, alias) in enumerate(c.uses):
@@ -134,7 +156,7 @@ def keys_of(c, sw):
         own = d.path
         if c.flat and d.mod:
             keys.add(f"use {LIB}::{d.name} = {nty(own)}")
-        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {nty(d.bounds)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
+        keys.add(f"{d.kind} {own}{nty(d.gen)}" + (f": {listed_bounds(d.bounds, c)}" if d.bounds else "") + (f" where {nty(d.where)}" if d.where else ""))
         if d.kind in ("struct", "union"):
             body = d.body.strip()
             if body.startswith("{"):
@@ -167,7 +189,7 @@ def keys_of(c, sw):
             for m in d.methods:
                 keys.add(nfn(f"{own}::{m.name}", m.params, m.ret, gen=m.gen, where=m.where))
             for name, gen, bounds, where in d.assoc:
-                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {nty(bounds)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
+                keys.add(f"type {own}::{name}{nty(gen)}" + (f": {listed_bounds(bounds, c)}" if bounds else "") + (f" where {nty(where)}" if where else ""))
             for name, ty in d.consts:
                 keys.add(f"const {own}::{name}: {nty(ty)}")
         for m in d.inherent:
@@ -284,7 +306,17 @@ def render_poly(p):
     tr = p.get("trait", {})
     params = p.get("generic_params", [])
     binder = "for<" + ", ".join(param["name"] for param in params) + "> " if params else ""
-    return binder + tr.get("path", tr.get("name", "")) + render_args(tr.get("args"))
+    path = tr.get("path", tr.get("name", ""))
+    canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
+    # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
+    if canonical and (re.fullmatch(r"ryo(?:_\w+)?", canonical[0]) or canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
+        identity = "::".join(canonical)
+        path = ITERATOR_PATHS.get(identity, identity)
+    # The private defining module is part of the signed package's source identity.
+    # Its public trait is re-exported at the root of the independent crate.
+    if canonical == ["instrumentation", "interface", "Instruments"]:
+        path = "instrumentation::Instruments"
+    return binder + path.removeprefix("::") + render_args(tr.get("args"))
 
 
 def render_bound(b):
@@ -342,6 +374,34 @@ def built_keys_json(path):
     def item(i):
         return index.get(str(i)) or index.get(i)
 
+    # Rustdoc records the defining path even for an opaque type in a private module. Resolve
+    # it to an actual public spelling before comparing signatures, impls and re-export targets.
+    exports = {}
+    def public_paths(module_id, path, ancestors):
+        for child_id in item(module_id)["inner"]["module"]["items"]:
+            child = item(child_id)
+            if not child or child["visibility"] != "public":
+                continue
+            kind, body = next(iter(child["inner"].items()))
+            target_id = body.get("id") if kind == "use" else child_id
+            target = item(target_id)
+            if not target or target.get("crate_id") != crate_id:
+                continue
+            name = body["name"] if kind == "use" else child["name"]
+            public = path + [name]
+            exports.setdefault(str(target_id), set()).add("::".join(public))
+            if "module" in target["inner"] and target_id not in ancestors:
+                public_paths(target_id, public, ancestors | {target_id})
+
+    public_paths(doc["root"], [LIB], {doc["root"]})
+    for target_id, paths in exports.items():
+        descriptor = RUSTDOC_PATHS.get(target_id)
+        if descriptor and "::".join(descriptor["path"]) not in paths:
+            # Prefer the declared public type over one of its listed aliases. All candidates
+            # come from the built module tree, so a missing export remains observable.
+            public = min(paths, key=lambda p: (p in ALIASES, p.count("::"), p))
+            descriptor["path"] = public.split("::")
+
     def visit(i, depth=0, module=LIB):
         if i in seen or depth > 40:
             return
@@ -363,12 +423,13 @@ def built_keys_json(path):
             if vis == "public" and body.get("id") is not None:
                 descriptor = doc.get("paths", {}).get(str(body["id"]), {})
                 target = "::".join(descriptor.get("path", [])) or body.get("source", "")
-                keys.add(f"use {module}::{body['name']} = {nty(target)}")
+                if module + "::" + body["name"] != target:
+                    keys.add(f"use {module}::{body['name']} = {nty(target)}")
                 visit(body["id"], depth + 1, target.rpartition("::")[0] or module)
             return
         if vis != "public":
             return
-        own = f"{module}::{name}"
+        own = "::".join(RUSTDOC_PATHS.get(str(i), {}).get("path", [])) or f"{module}::{name}"
         if kind in ("struct", "union"):
             keys.add(f"{kind} {own}" + signature_suffix(body))
             sk = body.get("kind", {})
@@ -446,9 +507,10 @@ def built_keys_json(path):
         b = it["inner"]["impl"]
         if b.get("is_synthetic") or b.get("synthetic") or b.get("blanket_impl") is not None or b.get("is_negative"):
             return
-        if any("automatically_derived" in json.dumps(a) for a in it.get("attrs", [])):
-            return   # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared (api.txt omits it)
+        derived = any("automatically_derived" in json.dumps(a) for a in it.get("attrs", []))
         if b.get("trait") is None:
+            if derived:
+                return
             for x in b.get("items", []):
                 mi = item(x)
                 if mi and mi.get("visibility") == "public":
@@ -464,11 +526,12 @@ def built_keys_json(path):
         if nty(trait).split("<")[0].endswith("StructuralPartialEq"):
             return   # RECONCILE 29 Nov (scheduler's REVIEW 29 Nov item 5): the marker every derived `PartialEq` adds; no listing writes it
         head = trait.partition("<")[0]
-        standard = {"core::iter::traits::iterator::Iterator": "core::iter::Iterator",
-                    "core::iter::traits::exact_size::ExactSizeIterator": "core::iter::ExactSizeIterator"}
-        trait = standard.get(head, head) + trait[len(head):]
+        trait = ITERATOR_PATHS.get(head, head) + trait[len(head):]
         gen, where = generic_parts(b)
-        keys.add(f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else ""))
+        signature = f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else "")
+        # A named public obligation must exist even when a macro generates its implementation.
+        if not derived or signature in want:
+            keys.add(signature)
 
     visit(doc["root"])
     return keys
@@ -806,8 +869,31 @@ def bench_keys(sw, listing, moves):
     return expected
 
 
+def matching_rustdoc(dump):
+    """Verify the exact public-api display came from this JSON before following its item IDs."""
+    text = Path(dump).read_bytes()
+    sidecar = Path(dump).with_name(LIB + ".json")
+    if sidecar.is_file():
+        artifact = sidecar
+    else:
+        metadata = json.loads(subprocess.check_output([
+            "cargo", "metadata", "--no-deps", "--offline", "--format-version", "1",
+        ]))
+        artifact = Path(metadata["target_directory"]) / "doc" / (LIB + ".json")
+    if not artifact.is_file():
+        raise SystemExit(f"missing rustdoc artifact {artifact}; place {LIB}.json beside {dump}")
+    rendered = subprocess.check_output(["cargo", "public-api", "--rustdoc-json", str(artifact), "-sss"])
+    if rendered != text:
+        raise SystemExit(f"{dump} differs from the public API rendered from {artifact}")
+    return str(artifact)
+
+
 want, (SW, BYLIB) = listing_keys()
-have = (built_keys_json(BUILT) if BUILT.endswith(".json") or open(BUILT).read(1) == "{"
+with open(BUILT) as source:
+    first = source.readline().strip()
+if first == "pub mod " + LIB:
+    BUILT = matching_rustdoc(BUILT)
+have = (built_keys_json(BUILT) if BUILT.endswith(".json") or first.startswith("{")
         else built_keys_text(BUILT, SW, BYLIB))
 if BUILT.endswith(".json") and any("size_of::<usize>()" in key for key in want):
     with open(BUILT) as source:

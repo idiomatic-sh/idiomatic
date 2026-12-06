@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
-"""check-graph.py [CONTRACTS_DIR]: reads the `IMPORTS:` line of every sheet.md; fails on a cycle, on an import against
-the directions, and on an import of a crate with no sheet. PROFILING 29 Nov (bead ryo-fmx3.1.13.23.4.166; owner chose "B": "the tools
-we're injecting in are just part of the logic. we noop them when we dont want to measure"): `domain/measure` is first in
-the domain order: it imports nothing. Language providers import only outbound/language."""
+"""Check direct imports and release-domain ordering against the active product catalog.
+The independently built instrumentation contract contributes a leaf outside the Ryo product."""
 import os, re, sys
 from contract_folders import ACTIVE
 from pathlib import Path
 from sheet_lines import line_value
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-ORDER = {"domain": ["measure", "table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
+ORDER = {"domain": ["table", "tree", "symbols", "relations", "operators", "ryoql", "plan", "programs"],
          "application": ["screen", "execute", "project"]}
 MAY = {"domain": {"domain"}, "outbound": {"domain", "outbound"}, "languages": {"domain", "outbound"},
        "application": {"domain", "outbound", "application"}, "inbound": {"domain", "outbound", "application"},
        "edges": {"domain", "outbound", "application", "inbound", "languages"}}
-crates, imports, fails = {}, {}, 0
+manifest = Path(ROOT).resolve().parents[3] / "tools/instrumentation/Cargo.toml"
+import tomllib
+if tomllib.loads(manifest.read_text())["package"]["name"] != "idiomatic-instrumentation":
+    sys.exit(f"{manifest}: shared instrumentation package identity does not match")
+crates, imports, fails = {"instrumentation": "tools"}, {}, 0
 LANGUAGE_PACKAGES = "python typescript rust go html css markdown json toml".split()
 for rel in ACTIVE:
     base = Path(ROOT, rel)
@@ -28,6 +30,8 @@ for rel in ACTIVE:
         fails += 1
     if name == "benchmarks":
         direct = set(re.findall(r"idiomatic-sh-ryo-([a-z]+)", brief))
+        if "idiomatic-instrumentation" in brief:
+            direct.add("instrumentation")
         if "the nine languages" in brief:
             direct.update(LANGUAGE_PACKAGES)
     else:
@@ -50,6 +54,7 @@ for name, deps in imports.items():
         if not d: continue
         if d not in crates: print(f"{f}/{name}: imports {d}, which has no sheet"); fails += 1; continue
         g = crates[d]
+        if g == "tools": continue
         if g not in MAY.get(f, set()): print(f"{f}/{name}: imports {g}/{d}, against the directions"); fails += 1
         elif f == g and f in ORDER and ORDER[f].index(d) >= ORDER[f].index(name):
             print(f"{f}/{name}: imports {d}, which comes after it in the {f} order"); fails += 1

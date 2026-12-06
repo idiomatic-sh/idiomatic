@@ -1,5 +1,211 @@
 # ryoql: Technical Requirements
 
+## Ryoql crate directory structure
+
+Target package layout derived from the [move inventory](moves.tsv), [test inventory](tests.tsv) and [build
+brief](brief.md). The Django capture filenames below are proposed deliverables.
+
+```text
+idiomatic-sh-ryo-ryoql/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── binding.rs
+│   ├── binding/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── cases.rs
+│   ├── check.rs
+│   ├── check/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── checking.rs
+│   ├── checking/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── conditions.rs
+│   ├── conditions/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── describe/
+│   │   └── service_test.rs
+│   ├── expanding.rs
+│   ├── expanding/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── lib.rs
+│   ├── linking.rs
+│   ├── linking/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── observation_inputs.rs
+│   ├── observation_inputs/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── operation_shapes.rs
+│   ├── operation_shapes/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── parse.rs
+│   ├── parse/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── fixtures.rs
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── program.rs
+│   ├── program/
+│   │   └── types.rs
+│   ├── program_line.rs
+│   ├── program_line/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── program_text.rs
+│   ├── program_text/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── query_syntax.rs
+│   ├── query_syntax/
+│   │   └── types.rs
+│   ├── query_tokens.rs
+│   ├── query_tokens/
+│   │   ├── constants.rs
+│   │   └── types.rs
+│   ├── remapping.rs
+│   ├── remapping/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── rooting.rs
+│   ├── rooting/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── syntax.rs
+│   ├── syntax/
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── grammar.rs
+│   │   │   ├── grammar/
+│   │   │   │   └── test.rs
+│   │   │   ├── scenarios.rs
+│   │   │   ├── scenarios/
+│   │   │   │   ├── fixtures.rs
+│   │   │   │   └── test.rs
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── validation.rs
+│   └── validation/
+│       ├── errors.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── binding.rs
+│       ├── check.rs
+│       ├── checking.rs
+│       ├── conditions.rs
+│       ├── expanding.rs
+│       ├── linking.rs
+│       ├── observation_inputs.rs
+│       ├── operation_shapes.rs
+│       ├── parse.rs
+│       ├── program_line.rs
+│       ├── program_text.rs
+│       ├── remapping.rs
+│       ├── rooting.rs
+│       ├── syntax.rs
+│       └── validation.rs
+└── tests/
+    ├── allocations.rs
+    ├── bdd.rs
+    ├── check/
+    │   ├── acceptance.feature
+    │   └── acceptance.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── check/
+    │       └── django/
+    │           ├── case.toml
+    │           ├── expected.capture
+    │           └── rule.ryoql
+    ├── suites/
+    │   ├── check/
+    │   │   └── contract.rs
+    │   └── syntax/
+    │       └── allocations.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `check` | RefusalMessage holds diagnostic text. | Compose and report refusals during checking. |
+| `parse` | ParsedModules and SharedProgram retain parsed fragments and a shared program. | Resolve fragments and lend or construct the parsed program. |
+| `syntax` | ByteOffset, QueryModuleCatalog, QueryModuleSource, QuerySourceId, QueryTrace, QueryView, RyoQlQuery and StepIdentity carry syntax data. QueryBundleError belongs in errors.rs. | Validate query inputs and identifiers, build catalogs and module queries, compare catalog identities and read trace sites. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+### Package suites and migration
+
+Apply the [domain test suites](../../PATTERN.md#domain-test-suites) at this package’s PR. Use the destinations below
+when an older ledger row or command names the previous target. The named predicates and budgets carry forward.
+
+| Inventory item | Target package location | Required evidence |
+|---|---|---|
+| `tests/points.rs` | `tests/suites/check/contract.rs` via `--test contracts` | `ryoql_enters_every_point` runs its recorded inputs through the public services, checks all 13 points and their outcomes, and verifies balanced checks for accepted and refused inputs. |
+| Test body in `tests/allocations.rs` | `tests/suites/syntax/allocations.rs` via the thin `tests/allocations.rs` target | `borrowed_standalone_allocations` checks the empty view and compares the valid input with the build-139 borrowed constructor. |
+| Local point recorder | `tests/support/instruments/recorder.rs` | Restore its individual event and outcome expectations. |
+| `tests/bdd.rs`, `tests/check/acceptance.feature`, `tests/check/acceptance.rs` | Same BDD target, feature and steps shown above | Preserve the native scenarios. |
+
+The proposed Django case stores real rule text with the recorded parse/check result or diagnostic.
+Run `contracts`, `allocations` and `bdd` independently. Keep the parser and checker unit tests at their
+source roles. Preserve the original rule text, outcomes and N/4N lock when exercising the performance target.
+
+The suite roots register ordinary `#[test]` functions. CI verifies that the expected test names actually pass. Run
+the allocation target alone with `-- --test-threads=1` and reset the profiler for each test. TM checks the domain
+suite placement and the replay files paired with the production services. Use
+`cargo bench -p idiomatic-sh-ryo-ryoql --bench performance` for the crate-local replay comparison.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -117,7 +323,7 @@ impl<E: SyntaxEnv> SyntaxService<E> {
 /// What `SyntaxService` is built from; the edge names one marker type that implements it.
 pub trait SyntaxEnv: Send + Sync {
     /// The measuring kit.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 
 /// The lint path's parse over a `Syntax`; holds only this crate's parser, so no environment trait.
@@ -145,7 +351,7 @@ pub trait CheckEnv: Send + Sync {
     /// `QuerySummary.operators` is collected.
     type Operators: ryo_operators::OperatorCatalog + Send + Sync;
     /// The measuring kit.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 ```
 
@@ -374,7 +580,7 @@ pub struct QueryTrace;
 ```
 
 External syntax adapters borrow root_id(), root(), and modules().sources() in catalog key order. CatalogSource lends
-the lookup name, document id and text separately. QuerySourceId::text lends the id spelling. Eq compares contents.
+the lookup name, document id and text separately. syntax::service::query_source_id_text lends the id spelling. Eq compares contents.
 CatalogIdentity retains the catalog's Arc and compares and hashes its address. During one scope encoding, lint
 indexes a HashMap by catalog.identity(), digesting ordered (name, document id, text) triples once per backing.
 Frame that content digest after every rule's root id and text, including cache hits. Separate equal backings encode
@@ -506,7 +712,7 @@ Feature: measuring points
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | perf-gains row 40: the in-process lowering replaces the earlier out-of-process chain (pack preparation 8.0-8.8 to 0.093-0.095 CPU-s); the parse is in process into typed programs, no text plan | `syntax/service.rs` and the parser concepts | `Syntax::read`, `WrittenProgram` |
-| row 8: pack lowered once per request (fastapi lowering and parsing 888 to 586 M instructions): modules once per catalog per round, rules once per load, each module read once | `parse/service.rs` | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind a private field; rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq` |
+| row 8: pack lowered once per request (fastapi lowering and parsing 888 to 586 M instructions): modules once per catalog per round, rules once per load, each module read once | `parse/service.rs` | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind a private field; rules grouped by catalog through `syntax::service::modules` and the catalog's `Eq` |
 | row 1: one front end (start-up 341.3 to 317.9 ms) | Ordinary admission only parses and lowers; a refused lowering obtains its message through validation. | direct dependency rule |
 | row 45: 21 rules and one fragment rewritten as per-candidate checks (19.93 to 15.00 CPU-s) | the grammar and the front checks, unchanged | `Syntax`, `Check`; the 22 texts pass `check` with the same answer |
 | row 13 (upgrades section 4): parse outputs shared by workers | `parse/shared_program`, `parse/parsed_modules`, `syntax/query_source_id` | `SharedProgram`, `ParsedModules`, `QuerySourceId` are `Send + Sync` |
@@ -574,19 +780,19 @@ RyoQL declares no Cargo features.
 | `ryoql.check.summary` (`CheckSummary`) | `CheckService::summary` after successful judge | no |
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-OutcomeName::literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+instrumentation::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 
 ```rust
 /// Count a successful check at the entry that accepted it.
-const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted");
+const ACCEPTED: OutcomeName = instrumentation::outcome_literal(b"accepted");
 /// Count a refused check at the entry that returned the error.
-const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+const REFUSED: OutcomeName = instrumentation::outcome_literal(b"refused");
 /// Count the parse result a caller can hand on to lowering.
-const PARSED: OutcomeName = OutcomeName::literal(b"parsed");
+const PARSED: OutcomeName = instrumentation::outcome_literal(b"parsed");
 /// Count the parse result that carries a refusal to the loader.
-const UNREAD: OutcomeName = OutcomeName::literal(b"unread");
+const UNREAD: OutcomeName = instrumentation::outcome_literal(b"unread");
 ```
 
 The points are one private enum, `RyoqlPoint` (`parse/types.rs`), with `From<RyoqlPoint> for PointName`; no `PointName(`

@@ -56,7 +56,8 @@ Implementation and measurements require their own evidence.
 START_HEADER = """# Ryo crate contracts
 
 Start with the numbered contract folder for the part you are building. Use the dependency waves in BUILD.md section 3
-to order the work. The stable numbers below identify decisions.
+to order the work. Use the [crate PR landing gate](BUILD.md#22-landing-a-crate-pr) for each implementation and its affected migrated
+consumers before stacking the next dependent PR. The stable numbers below identify decisions.
 
 ## 1. Purpose
 

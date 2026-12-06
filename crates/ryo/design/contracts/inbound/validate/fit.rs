@@ -3,7 +3,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use ryo_language::LanguagePort;
-use ryo_measure::{Instruments, OutcomeName, RowsIn, RowsOut};
+use instrumentation::{Instruments, OutcomeName, MeasurementCount};
 use ryo_plan::{JudgedQuery, Lower, PlanError};
 use ryo_relations::KindVocabularies;
 use ryo_ryoql::{
@@ -11,7 +11,7 @@ use ryo_ryoql::{
     RefusedQuery,
 };
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
-use ryo_measure::PointName;
+use instrumentation::PointName;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidateEnv, ValidatePorts, ValidateUseCaseImpl};
 use ryo_validate::{CheckPort, JudgePort, ValidateError, ValidateReport, ValidateRequest};
 
@@ -35,12 +35,12 @@ enum ValidatePoint {
 impl From<ValidatePoint> for PointName {
     fn from(key: ValidatePoint) -> Self {
         match key {
-            ValidatePoint::Validate => Self::literal(b"validate.validate"),
-            ValidatePoint::Kinds => Self::literal(b"validate.validate.kinds"),
-            ValidatePoint::Check => Self::literal(b"validate.validate.check"),
-            ValidatePoint::Judge => Self::literal(b"validate.validate.judge"),
-            ValidatePoint::Locate => Self::literal(b"validate.validate.locate"),
-            ValidatePoint::Summary => Self::literal(b"validate.validate.summary"),
+            ValidatePoint::Validate => instrumentation::point_literal(b"validate.validate"),
+            ValidatePoint::Kinds => instrumentation::point_literal(b"validate.validate.kinds"),
+            ValidatePoint::Check => instrumentation::point_literal(b"validate.validate.check"),
+            ValidatePoint::Judge => instrumentation::point_literal(b"validate.validate.judge"),
+            ValidatePoint::Locate => instrumentation::point_literal(b"validate.validate.locate"),
+            ValidatePoint::Summary => instrumentation::point_literal(b"validate.validate.summary"),
         }
     }
 }
@@ -59,13 +59,13 @@ fn reported(report: &ValidateReport) -> (String, bool) {
 }
 
 /// Point outcome for a valid verdict.
-const VALID: OutcomeName = OutcomeName::literal(b"valid");
+const VALID: OutcomeName = instrumentation::outcome_literal(b"valid");
 /// Point outcome for a refused verdict.
-const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+const REFUSED: OutcomeName = instrumentation::outcome_literal(b"refused");
 /// Point outcome for an uncompilable verdict.
-const UNCOMPILABLE: OutcomeName = OutcomeName::literal(b"uncompilable");
+const UNCOMPILABLE: OutcomeName = instrumentation::outcome_literal(b"uncompilable");
 /// Point outcome for an unknown-kind verdict.
-const UNKNOWN_KIND: OutcomeName = OutcomeName::literal(b"unknown_kind");
+const UNKNOWN_KIND: OutcomeName = instrumentation::outcome_literal(b"unknown_kind");
 
 /// Findings 1 to 4 and notes 1, 2: the moved body over the listed ports, as build 139 orders it: the kinds asked first on
 /// every call, then the checks, then `judge`, each `PlanError` mapped to its variant, the unknown word located through
@@ -86,7 +86,7 @@ fn moved_validate<E: ValidateEnv>(
     ports
         .instruments()
         .outcome(ValidatePoint::Validate.into(), outcome);
-    ports.instruments().leave(whole, RowsIn::from(0), RowsOut::from(0));
+    ports.instruments().leave(whole, &[]);
     answer
 }
 
@@ -97,7 +97,7 @@ fn checked_verdict<E: ValidateEnv>(
 ) -> Result<ValidateReport, ValidateError> {
     let kinds_start = ports.instruments().enter(ValidatePoint::Kinds.into());
     let kinds = ports.language().kind_vocabularies();
-    ports.instruments().leave(kinds_start, RowsIn::from(0), RowsOut::from(0));
+    ports.instruments().leave(kinds_start, &[]);
     let span = QuerySpan {
         start: ByteOffset::from(0),
         end: ByteOffset::from(<&str>::from(request.text.root()).len()),
@@ -274,19 +274,19 @@ mod check {
                     fn check(&self, request: QueryRequest) -> Result<CheckedQuery, CheckError> {
                         let start = self.kit.enter(ValidatePoint::Check.into());
                         let result = self.check.check(request);
-                        self.kit.leave(start, 0.into(), 0.into());
+                        self.kit.leave(start, &[]);
                         result
                     }
                     fn summary(&self, checked: &CheckedQuery) -> ryo_ryoql::QuerySummary {
                         let start = self.kit.enter(ValidatePoint::Summary.into());
                         let result = self.check.summary(checked);
-                        self.kit.leave(start, 0.into(), 0.into());
+                        self.kit.leave(start, &[]);
                         result
                     }
                     fn locate(&self, checked: &CheckedQuery, word: QueryView<'_>) -> Attribution {
                         let start = self.kit.enter(ValidatePoint::Locate.into());
                         let result = self.check.locate(checked, word);
-                        self.kit.leave(start, 0.into(), 0.into());
+                        self.kit.leave(start, &[]);
                         result
                     }
                 }
@@ -297,7 +297,7 @@ mod check {
         use super::super::{Check, CheckPort};
         use super::adapters::ryoql::adapter::CheckRyoqlAdapter;
         /// Build the internal adapter with visibility confined to this crate.
-        pub(crate) fn ryoql<C: Check, I: ryo_measure::Instruments>(check: C, kit: I) -> impl CheckPort {
+        pub(crate) fn ryoql<C: Check, I: instrumentation::Instruments>(check: C, kit: I) -> impl CheckPort {
             CheckRyoqlAdapter::new(check, kit)
         }
     }
@@ -333,7 +333,7 @@ mod judge {
                     ) -> Result<JudgedQuery, PlanError> {
                         let start = self.kit.enter(ValidatePoint::Judge.into());
                         let result = self.lower.judge(checked, kinds);
-                        self.kit.leave(start, 0.into(), 0.into());
+                        self.kit.leave(start, &[]);
                         result
                     }
                 }
@@ -344,7 +344,7 @@ mod judge {
         use super::super::{JudgePort, Lower};
         use super::adapters::plan::adapter::JudgePlanAdapter;
         /// Build the internal adapter with visibility confined to this crate.
-        pub(crate) fn plan<L: Lower, I: ryo_measure::Instruments>(lower: L, kit: I) -> impl JudgePort {
+        pub(crate) fn plan<L: Lower, I: instrumentation::Instruments>(lower: L, kit: I) -> impl JudgePort {
             JudgePlanAdapter::new(lower, kit)
         }
     }
@@ -488,7 +488,7 @@ enum RecordedEvent {
     /// Point opened.
     Entered(PointName),
     /// Point completed with its row counts.
-    Left(PointName, RowsIn, RowsOut),
+    Left(PointName, Vec<MeasurementCount>),
     /// Verdict attributed to its point.
     Answered(PointName, OutcomeName),
 }
@@ -505,8 +505,8 @@ impl Instruments for TestInstruments {
         point
     }
 
-    fn leave(&self, point: PointName, input: RowsIn, output: RowsOut) {
-        self.0.lock().unwrap().push(RecordedEvent::Left(point, input, output));
+    fn leave(&self, point: PointName, counts: &[MeasurementCount]) {
+        self.0.lock().unwrap().push(RecordedEvent::Left(point, counts.to_vec()));
     }
 
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
@@ -523,7 +523,7 @@ fn recorded(ports: impl ValidateEnv<Instruments = TestInstruments>, cases: Vec<V
     let events = ports.instruments().0.lock().unwrap();
     for point in [Validate, Kinds, Check, Judge, Locate, Summary].map(PointName::from) {
         let starts = events.iter().filter(|e| **e == RecordedEvent::Entered(point)).count();
-        let ends = events.iter().filter(|e| **e == RecordedEvent::Left(point, 0.into(), 0.into())).count();
+        let ends = events.iter().filter(|e| **e == RecordedEvent::Left(point, Vec::new())).count();
         assert!(starts > 0);
         assert_eq!(starts, ends);
     }
@@ -632,9 +632,9 @@ fn front_refusal_events(request: ValidateRequest, failure: CheckError) {
         vec![
             RecordedEvent::Entered(whole),
             RecordedEvent::Entered(ValidatePoint::Kinds.into()),
-            RecordedEvent::Left(ValidatePoint::Kinds.into(), 0.into(), 0.into()),
-            RecordedEvent::Answered(whole, OutcomeName::literal(b"refused")),
-            RecordedEvent::Left(whole, 0.into(), 0.into()),
+            RecordedEvent::Left(ValidatePoint::Kinds.into(), Vec::new()),
+            RecordedEvent::Answered(whole, instrumentation::outcome_literal(b"refused")),
+            RecordedEvent::Left(whole, Vec::new()),
         ]
     );
 }
@@ -644,7 +644,7 @@ struct PointKey<const N: usize>;
 
 impl<const N: usize> PointKey<N> {
     /// Point emitted at the outside of each call, regardless of verdict.
-    const WHOLE: ryo_measure::PointName = ryo_measure::PointName::literal(b"validate.validate");
+    const WHOLE: instrumentation::PointName = instrumentation::point_literal(b"validate.validate");
 }
 
 /// Finding 2: SDK range and independent attribution, 2a207464c:crates/ryo/crates/sdk/src/resources/query/validate/schemas.rs:251–268.

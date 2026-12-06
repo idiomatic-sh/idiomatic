@@ -483,7 +483,7 @@ reexports = [
   { resource = "linter", path = "ryo_corpus::FileSize", as = "FileSize" },
   { resource = "linter", path = "ryo_cache::CacheError", as = "CacheError" },
   { resource = "linter", path = "ryo_language::FixedNamesError", as = "FixedNamesError" },
-  { resource = "linter", path = "ryo_measure::InstrumentsOff", as = "InstrumentsOff" },
+  { resource = "linter", path = "instrumentation::Off", as = "InstrumentsOff" },
   { resource = "linter", path = "ryo_relations::HostColumnName", as = "HostColumnName" },
   { resource = "linter", path = "ryo_relations::HostKind", as = "HostKind" },
   { resource = "linter", path = "ryo_relations::HostRelationName", as = "HostRelationName" },

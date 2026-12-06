@@ -716,8 +716,8 @@ evaluation counter (5e).
 
 ## 9. Checks
 
-IMPORTS: measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per call (one snapshot lookup per linked runnable batch; scope per request; port.keep consumes the call)
 

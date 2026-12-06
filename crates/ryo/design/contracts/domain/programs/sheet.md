@@ -282,8 +282,8 @@ and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refu
 project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
 During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
 Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
-repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
-seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
+repeated names. load::service::bases(rule) lends these ProgramBase records so project can select relations by name and
+seed every matching node in load::service::plan(rule). A rule with no base steps lends an empty slice.
 
 ### 5b. What a caller hands in
 
@@ -302,12 +302,12 @@ at least one such host is numbered and no occurrence of a File-bearing host base
 nonlocal occurrences is Unsliced. Record filesystem.file inventory need and layout eligibility separately from the
 actual layout choice. From the emit walk reachable inputs in reverse, propagating negative dependence from each
 absence-sensitive operand by file/project scope. Keep the emit scope, frontier steps, reached relations and both
-negative relation sets for the ordinary cut and eligible file slice. Programs::coverage lends these to both runners.
+negative relation sets for the ordinary cut and eligible file slice. load::service::coverage lends these to both runners.
 
 Load interns ordinary empty, link words and the declared terms supplied by Terms::declared_terms. Its only reservation
 is the empty-spelling absent sentinel. Load retains its TextId and freezes the dictionary after single-rule preparation.
 Execute reserves each selected language reason with the spelling `unknown: {reason}` and interns ordinary kind names.
-Both runners use Programs::absent_word() in their seeded dictionaries.
+Both runners use load::service::absent_word() in their seeded dictionaries.
 
 ### 5d. The prepared set
 
@@ -316,7 +316,7 @@ one WorkerRule per actual binding in call order, including its load ordinal, bin
 BindingSlice. Execute assigns one alias to each actual host table or layout part and keeps the address-to-table array.
 Supplier index and provider-local table number distinguish actual host tables with equal declarations. A supplied base
 uses PlanInput::Supplied(address).
-BoundPrograms::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
+bind::service::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
 overrides before testing named declarations or project availability. An unlaid project base in the closed half succeeds.
 Consult the injected Catalog::scope_of, fact_form and tree_reading for ordinary bases, including Unclaimed.
 Refuse a reached unlaid project base. Apply the selected language supply to ordinary file inputs.
@@ -325,7 +325,7 @@ Call prepare_screens(programs, requirements, bound, admitted, target, symbols). 
 ordinal it visits bound.bindings(ordinal) in call order, excluding refused bindings. Execute unions clause-derived
 Fields/Words with the binding's base and render needs before projection. Crossing origin and input position are static;
 screen evaluates demand for the file.
-Screen reads BoundPrograms::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
+Screen reads bind::service::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
 Intern each crossing directly with words.intern(key.text.bytes()). Merge accepted bindings by alias substitution
 and ordinal remap,
 without a fresh semantic check. In Lower::logical's callback, prepare the merged graph and move its StepNodes into
@@ -368,9 +368,9 @@ a moved caller or the crate's downstream performance target even when outside pr
 
 | Public item or variant | Consumer |
 |---|---|
-| ProgramBase | Programs::bases returns each matching occurrence. batch.rs:253 reads its name. |
-| BoundCrossing, BoundKey | BoundPrograms::crossings returns keys. check_session.rs:667–674 binds their columns and words. |
-| InputSource | BoundPrograms::input classifies one input. check_session.rs:619–645 consumes that classification. |
+| ProgramBase | load::service::bases returns each matching occurrence. batch.rs:253 reads its name. |
+| BoundCrossing, BoundKey | bind::service::crossings returns keys. check_session.rs:667–674 binds their columns and words. |
+| InputSource | bind::service::input classifies one input. check_session.rs:619–645 consumes that classification. |
 | HostSlicing, InventoryNeed, LayoutUse | Admission fields read by batch.rs:274, 286 and 319. |
 | Unkeyed, Proved, Unproved | batch.rs:286 and 319 distinguish both layout and file-key states. |
 | Fields | RuleReads.tree preserves the field demand read at check_session.rs:1039. |
@@ -382,16 +382,16 @@ The value constructors let each implementer assemble its own results.
 
 ### 5h. Domain pattern
 
-Each concept publishes interface, service and types. The sealed result lives in its value directory.
+Each concept publishes interface, service and types. The sealed result lives in its concept’s types.rs and the service reads it.
 
 Private service tests exercise LoadService and BindService directly with local mocks.
 Load's mixed case retains the accepted rule's own plan and returns the bad rule's ordinal and refusal.
 Bind's mixed case checks the successful binding's emit and reads, and reads the failure at the refused binding.
-Load implementers call Programs::new with the frozen dictionary, its reserved absent ID, the owned lowered
+Load implementers call load::service::programs with the frozen dictionary, its reserved absent ID, the owned lowered
 catalogs and LoadEntry records keyed by original ordinal. The accepted AdmittedRule owns its graph, bases,
 hosts, flags and coverage for each eligible slice. Read cut and emit from its catalog plan by ordinal.
 Retain refused ordinals and reasons. LoadedRules.refused lists them in request order.
-Bind implementers call BoundPrograms::new with the merged graph, StepNodes, inputs indexed by relation input
+Bind implementers call bind::service::bound_programs with the merged graph, StepNodes, inputs indexed by relation input
 and BindEntry records in attempt order. Index each entry by actual binding number. Publish successful
 bindings by original ordinal in that order. BoundRule carries its effective cut, emit, reads and crossings.
 Both constructors move their inputs. Tests and probes use local mocks for imported traits.
@@ -399,42 +399,14 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 
 ### 5s. System review
 
-BoundPrograms::input resolves ordinary inputs during bind. A supplied address identifies an actual table/layout.
+bind::service::input resolves ordinary inputs during bind. A supplied address identifies an actual table/layout.
 
 ### 5t. Tastemaker
 
 The public environments live beside their services. Their collaborators are generic and injected.
-**Files.** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.1.0`):
+**Files.** The concept tree (`PATTERN.md`; files named only by primitive; spec `idiomatic.arch/domain@0.2.0`):
 
-```text
-crates/domain/idiomatic-sh-ryo-programs/src/
-├── lib.rs                        # pub mod load; pub mod bind; root exports in api.txt
-├── load.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod programs; #[cfg(test)] mod service_test;`
-├── load/                         # concept load: prepares one compatible group
-│   ├── interface.rs              # pub trait Load: Send + Sync { fn load(&self, LoadRequest<'_>) -> LoadedRules; }
-│   ├── service.rs                # pub struct LoadService<E>; pub trait LoadEnv { Parse, Lower, Prepare, Terms, Instruments }; new; impl Load for it
-│   ├── service_test.rs           # the restated and missing load rows of section 6, the restated scenarios among them
-│   ├── types.rs                  # LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply,
-│   │                             LoadedRules, RefusedRule, RuleRefusal, ProgramBase, Admission, HostFiles, HostSlicing, InventoryNeed, LayoutUse
-│   ├── programs.rs               # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
-│   └── programs/                 # the load's value, read by every worker
-│       ├── value.rs              # pub struct Programs (private fields): bases, cut, emit, symbols; Clone (shares), Debug;
-│       │                         public new takes the dictionary seed, absent word, catalog plans and rule entries
-│       └── value_test.rs         # Send + Sync assertion; Clone shares; nothing changes after load
-├── bind.rs                       # mod lines: `pub mod interface; pub mod service; pub mod types; pub mod bound_programs; #[cfg(test)] mod service_test;`
-└── bind/                         # concept bind: once per compatible load and language, all selected bindings prepared
-    ├── interface.rs              # pub trait Bind: Send + Sync { fn bind(&self, &Programs, BindRequest<'_>, &mut impl Intern) -> BoundPrograms; }
-    ├── service.rs                # pub struct BindService<E>; pub trait BindEnv { Lower, Prepare, Catalog, Instruments }; new; impl Bind for it; the
-    │                             private binding of one rule and the reader-plan merge (the tip's bind, ReaderPlan)
-    ├── service_test.rs           # the binding rows of section 6
-    ├── types.rs                  # BindRequest, BindLanguage, RuleReads, FilledRead, TreeNeed, InputSource, BoundEmit,
-    │                             BoundCrossing, BoundKey
-    ├── bound_programs.rs         # mod lines: `pub mod value; #[cfg(test)] mod value_test;`
-    └── bound_programs/           # the shared bound rules for one language
-        ├── value.rs              # pub struct BoundPrograms (private fields): plan, effective cut, emit, reads, input, crossings; Debug;
-        │                         public new takes the merged graph, step map, inputs and binding entries
-        └── value_test.rs         # two binds of one Programs give equal reads; nothing in Programs changes
-```
+See the complete [package directory tree](spec.md#programs-crate-directory-structure) and its source role ownership table.
 
 Publish load, bind and their listed submodules. Keep data fields of both shared plans private.
 
@@ -522,7 +494,7 @@ Measure both services through their public constructors using the generated-rule
 
 ## 9. Checks
 
-IMPORTS: table, symbols, relations, operators, ryoql, plan, measure
+IMPORTS: table, symbols, relations, operators, ryoql, plan, instrumentation
 
 CROSSED: per compatible group (load); per compatible load/language on the owner (bind)
 
@@ -597,7 +569,7 @@ step scopes,
 
 The edges compose LoadService::new(parse, lower, prepare, terms, kit) and BindService::new(lower, prepare, catalog,
 kit).
-Screen reads both sets. Project runs Programs::plan(rule) and borrows the rule’s selected coverage.
+Screen reads both sets. Project runs load::service::plan(rule) and borrows the rule’s selected coverage.
 
 ## Profiling (spec.md section 9; PATTERN.md section 9)
 

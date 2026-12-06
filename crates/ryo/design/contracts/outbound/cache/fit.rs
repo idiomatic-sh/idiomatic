@@ -8,8 +8,8 @@ use ryo_cache::{
     BuildIdentity, CacheDirectory, CacheError, CacheFailure, CacheLocation, KeyField, KeyWriter, Kept, KeptKey,
     KeptRecord, KeptScope, RecordBytes, RecordNumber, RecordReader, RecordTruncated, RecordWriter, ScopeLookup,
 };
-use ryo_measure::instruments::interface::Instruments;
-use ryo_measure::instruments::types::{OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::Instruments;
+use instrumentation::{OutcomeName, PointName, MeasurementCount};
 
 /// Ledger L57 and L79 (proof): the cache makes the running build's identity or answers why it cannot, as build 139's
 /// `?` does (mirrors `let executable = std::env::current_exe()?;`
@@ -111,7 +111,7 @@ impl Instruments for LocalKit {
         point
     }
 
-    fn leave(&self, point: Self::Start, _: RowsIn, _: RowsOut) {
+    fn leave(&self, point: Self::Start, _: &[MeasurementCount]) {
         self.events.lock().unwrap().push((point, false));
     }
 

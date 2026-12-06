@@ -1,5 +1,109 @@
 # table: Technical Requirements
 
+## Table crate directory structure
+
+```text
+idiomatic-sh-ryo-table/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   ├── suites.rs
+│   └── suites/
+│       ├── row_key.rs
+│       ├── row_lookup.rs
+│       └── table.rs
+├── src/
+│   ├── lib.rs
+│   ├── row_key.rs
+│   ├── row_lookup.rs
+│   ├── store_factory.rs
+│   ├── table.rs
+│   ├── row_key/
+│   │   ├── constants.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── row_lookup/
+│   │   ├── constants.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── store_factory/
+│   │   ├── interface.rs
+│   │   └── types.rs
+│   └── table/
+│       ├── constants.rs
+│       ├── errors.rs
+│       ├── errors_test.rs
+│       ├── interface.rs
+│       ├── interface_test.rs
+│       ├── schema.rs
+│       ├── schema_test.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── types_test.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── row_lookup/
+    │       └── django-index/
+    │           ├── case.toml
+    │           └── django-index.bin
+    ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
+    │   ├── row_key/
+    │   │   ├── allocations.rs
+    │   │   └── allocations_suite.rs
+    │   ├── row_lookup/
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
+    │   ├── store_factory/
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
+    │   └── table/
+    │       ├── allocations.rs
+    │       ├── allocations_suite.rs
+    │       ├── contract.rs
+    │       ├── contracts_suite.rs
+    │       ├── allocations/
+    │       │   ├── fill.rs
+    │       │   ├── handoff.rs
+    │       │   └── projection.rs
+    │       └── contract/
+    │           ├── crossing.rs
+    │           └── population.rs
+    └── support/
+        ├── ports.rs
+        ├── store_factory.rs
+        ├── stored_read.rs
+        ├── table_read.rs
+        ├── table_write.rs
+        ├── tables.rs
+        ├── row_lookup/
+        │   └── builder.rs
+        ├── store_factory/
+        │   └── fake.rs
+        ├── stored_read/
+        │   └── fake.rs
+        ├── table_read/
+        │   └── fake.rs
+        ├── table_write/
+        │   └── fake.rs
+        └── tables/
+            ├── builder.rs
+            ├── fake.rs
+            └── recorder.rs
+```
+
+The table work order implements this package tree on the next stack head.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

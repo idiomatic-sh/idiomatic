@@ -1,7 +1,7 @@
 use ryo_language::inbound::use_cases::walk::interface::WalkUseCase;
 use ryo_language::{
     FixedNamesError, Instruments, LanguageBuild, LanguageConnection, LanguageName, LanguageRegistration,
-    NumberedWalk, OutcomeName, PointName, ProjectEngine, RowsIn, RowsOut,
+    NumberedWalk, OutcomeName, PointName, ProjectEngine, MeasurementCount,
 };
 
 /// Supply the caller's kit so each provider can construct its walk and project.
@@ -10,7 +10,7 @@ struct QuietKit;
 impl Instruments for QuietKit {
     type Start = ();
     fn enter(&self, _: PointName) {}
-    fn leave(&self, _: (), _: RowsIn, _: RowsOut) {}
+    fn leave(&self, _: (), _: &[MeasurementCount]) {}
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 

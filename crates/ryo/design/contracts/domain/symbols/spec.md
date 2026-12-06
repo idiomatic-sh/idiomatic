@@ -1,5 +1,84 @@
 # symbols: Technical Requirements
 
+## Symbols crate directory structure
+
+```text
+idiomatic-sh-ryo-symbols/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── intern.rs
+│   ├── intern/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── lib.rs
+│   ├── lookup.rs
+│   └── lookup/
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── types_test.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── intern.rs
+│       └── lookup.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── intern/
+    │       └── django-words/
+    │           ├── case.toml
+    │           └── words.bin
+    ├── suites/
+    │   ├── intern/
+    │   │   ├── allocations.rs
+    │   │   └── contract.rs
+    │   └── lookup/
+    │       └── contract.rs
+    └── support/
+        └── intern/
+            ├── builder.rs
+            └── fake.rs
+```
+
+The Django capture in `words.bin` records 11,075 ordinary interning calls and their returned IDs.
+The initial state contains 306 base and 1,170 own entries. The lookup suite replays 1,218 consecutive observed hits.
+The test-only `support/intern/builder.rs` restores that state for both suites.
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `intern` | Dictionary and its private mutable state. | Implement Intern. Own base, clear, freeze, layer, seeded and share. |
+| `lookup` | FrozenDictionary, TextId, TextBytes, TextCount, TextLookup and BodyMatch. | Implement Lookup on each dictionary. Own same and count_from_le_bytes. TextId uses From<u32>. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+The
+proposed package suites preserve the existing `Intern` and `Lookup` contracts. Move
+`generic_dictionary_contract` and its local `LocalWords` implementation into the intern contract
+suite and fake. Move `root_contract` into the lookup contract suite. Keep its root export,
+conversion, concurrency and trait checks for both dictionary implementations. Existing role tests
+and privacy doctests continue to run.
+
+The intern allocation suite owns `intern_allocations_independent_of_n` in the isolated DHAT
+target. Keep its warm-up and equality checks. Both service replays restore the same crate-owned
+capture of real input spellings, reserved and base IDs, layer state and expected results.
+Compare assigned IDs, ordered text and failed lookups. Measure the token sequence in batches.
+
+Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
+and allocation cases as ordinary `#[test]` functions under their respective Cargo targets. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
+Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -78,25 +157,24 @@ pub trait Intern: Lookup {
         -> Result<(), E> where B: AsRef<[u8]>;
 }
 
-impl FrozenDictionary {
-    /// A file's words over this base: numbers below the base's count are the base's words. Open separate fact and named layers per worker.
-    pub fn layer(&self) -> Dictionary;
-    /// Whether two frozen dictionaries are one body, so the worker can reuse its cached base-to-run translation.
-    pub fn same(&self, other: &FrozenDictionary) -> BodyMatch;
-}
+// src/intern/service.rs
+/// A file's words over this base: numbers below the base's count are the base's words. Open separate fact and named layers per worker.
+pub fn layer(frozen_dictionary: &FrozenDictionary) -> Dictionary;
+// src/lookup/service.rs
+/// Whether two frozen dictionaries are one body, so the worker can reuse its cached base-to-run translation.
+pub fn same(frozen_dictionary: &FrozenDictionary, other: &FrozenDictionary) -> BodyMatch;
 
-impl Dictionary {
-    /// A worker's own dictionary: a copy of the declared words under the same numbers, reserved marks kept, empty base.
-    pub fn seeded(words: &FrozenDictionary) -> Dictionary;
-    /// Share immutable backing, including reserved slots, without copying spelling bytes; detach on mutation.
-    pub fn share(&self) -> FrozenDictionary;
-    /// The frozen base this dictionary reads below its count; `base().count()` is a file's base count.
-    pub fn base(&self) -> &FrozenDictionary;
-    /// Forgets this dictionary's own texts between files; their numbers go to other texts.
-    pub fn clear(&mut self);
-    /// Turns the dictionary into a frozen one (a language's base, the declared words, the call-level words for worker seeds).
-    pub fn freeze(self) -> FrozenDictionary;
-}
+// src/intern/service.rs
+/// A worker's own dictionary: a copy of the declared words under the same numbers, reserved marks kept, empty base.
+pub fn seeded(words: &FrozenDictionary) -> Dictionary;
+/// Share immutable backing, including reserved slots, without copying spelling bytes; detach on mutation.
+pub fn share(dictionary: &Dictionary) -> FrozenDictionary;
+/// The frozen base this dictionary reads below its count; `base().count()` is a file's base count.
+pub fn base(dictionary: &Dictionary) -> &FrozenDictionary;
+/// Forgets this dictionary's own texts between files; their numbers go to other texts.
+pub fn clear(dictionary: &mut Dictionary);
+/// Turns the dictionary into a frozen one (a language's base, the declared words, the call-level words for worker seeds).
+pub fn freeze(dictionary: Dictionary) -> FrozenDictionary;
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -105,8 +183,8 @@ None. The crate needs no other crate's contract.
 
 ### 5.3 Factories (how an edge builds it)
 
-None. The values are made by `FrozenDictionary::default()`, `Dictionary::seeded`, `FrozenDictionary::layer`,
-`Dictionary::share` and `Dictionary::freeze`; an edge builds nothing here.
+None. The values are made by `FrozenDictionary::default()`, `intern::service::seeded`, `intern::service::layer`,
+`intern::service::share` and `intern::service::freeze`; an edge builds nothing here.
 
 ### 5.4 Key types
 
@@ -147,8 +225,8 @@ pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table
 pub struct Dictionary { /* private: its base and its own texts */ }
 ```
 
-TextCount exposes its const little-endian constructor. TextId converts from and into u32. TextBytes converts both ways
-with a borrowed byte slice of the same lifetime. The lookup types module re-exports these private-field values.
+lookup::service::count_from_le_bytes constructs TextCount at compile time. TextId converts from and into u32. TextBytes converts both ways
+with a borrowed byte slice of the same lifetime. The lookup types module declares these records and their transparent conversions.
 
 The full listing (47 public lines and one private constructor) is `api.txt`.
 
@@ -251,7 +329,7 @@ Feature: Sharing bodies
 |---|---|---|
 | row 21: a text predicate's answer reused per interned text (57.226 -> 36.237 CPU-s) | the worker's seeded `Dictionary` | `TextId` dense from zero, one text one id in a dictionary never cleared (the answer pages index `id / 512`) |
 | row 22: symbol tests bound once per distinct text (set-ups 557,238 -> 24,973; regex calls 325.3 M -> 8.7 M) | the same | the same property of `TextId` |
-| row 39: a text cell becomes a run number through the word cache (django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls) | post-fill snapshot per qualifying relation; store applies the shared read thresholds | `Dictionary::base`, `FrozenDictionary::same` with `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
+| row 39: a text cell becomes a run number through the word cache (django 16.29 -> 13.93 CPU-s; native_get 229.2 M -> 12.5 M calls) | post-fill snapshot per qualifying relation; store applies the shared read thresholds | `intern::service::base`, `lookup::service::same` with `BodyMatch`, `Lookup::count`/`text`, `Intern::intern` |
 | row 13 (upgrades.md §4) | execute seeds call words from Programs, binds once per target and compatible load (including unclaimed), prepares screens with that interner and freezes before spread | each worker copies the frozen slots with seeded; literal ids stay valid |
 
 | Mechanism it must not change | Why |
@@ -299,8 +377,8 @@ Executor finish.rs:360–369 casts the ordinary slot index to u32. Only reserved
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
 | `FrozenDictionary::default` | nothing | programs' load, a language's base |
-| `Dictionary::seeded` | `&FrozenDictionary` (the declared words) | execute's `open`, cross_file's closed workers |
-| `FrozenDictionary::layer` | nothing (its own base) | outbound/language opens fact and named layers independently |
+| `intern::service::seeded` | `&FrozenDictionary` (the declared words) | execute's `open`, cross_file's closed workers |
+| `intern::service::layer` | nothing (its own base) | outbound/language opens fact and named layers independently |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|

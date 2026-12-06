@@ -11,8 +11,8 @@ use ryo_lint::inbound::use_cases::lint::interface::LintUseCase;
 use ryo_lint::inbound::use_cases::lint::use_case::{LintEnv, LintPorts, LintUseCaseImpl};
 use ryo_lint::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_lint::{KeptRunPort, SessionReportPort};
-use ryo_measure::instruments::interface::Instruments;
-use ryo_measure::instruments::types::{PointName, RowsIn, RowsOut};
+use instrumentation::Instruments;
+use instrumentation::{PointName, MeasurementCount};
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 use ryo_validate::inbound::use_cases::validate::use_case::{ValidatePorts, ValidateUseCaseImpl};
 
@@ -204,13 +204,12 @@ mod domain {
                     if requests.is_empty() {
                         return Vec::new();
                     }
-                    let asked = RowsIn::from(u64::try_from(requests.len()).unwrap_or(u64::MAX));
+                    let asked = u64::try_from(requests.len()).unwrap_or(u64::MAX);
                     let start = self.kit.enter(SdkPoint::LinterLint.into());
                     let answers = self.inner.lint(requests);
                     self.kit.leave(
                         start,
-                        asked,
-                        RowsOut::from(u64::try_from(answers.len()).unwrap_or(u64::MAX)),
+                        &row_counts(asked, u64::try_from(answers.len()).unwrap_or(u64::MAX)),
                     );
                     answers
                 }
@@ -641,7 +640,7 @@ fn instrumented_with_stores<F: ryo_table::StoreFactory + Clone + Send + 'static,
         Box::new(move |root, given| disk(root, given, &skips, walked.as_ref(), disk_kit.clone())),
     );
     let inner = LintUseCaseImpl::new(ports);
-    kit.leave(start, RowsIn::from(0), RowsOut::from(0));
+    kit.leave(start, &[]);
     Box::new(Measured { inner, kit })
 }
 /// Owner D4, D6: `Linter::new` composes through the instrumented path with the plain report.
@@ -1008,12 +1007,12 @@ fn measured_lint_forwards_one_ordered_batch(mut first: ryo_lint::LintRequest, mu
     assert_eq!(actual, &report);
     assert_eq!(reason.as_ref(), "refused");
     let events = subject.kit.0.lock().unwrap();
-    let [Measurement::Enter(start), Measurement::Leave(end, input, output)] = events.as_slice() else {
+    let [Measurement::Enter(start), Measurement::Leave(end, counts)] = events.as_slice() else {
         panic!("expected one completed measurement");
     };
     assert_eq!(*start, PointName::from("sdk.linter.lint"));
     assert_eq!(start, end);
-    assert_eq!((u64::from(*input), u64::from(*output)), (2, 2));
+    assert_eq!(counts.as_slice(), row_counts(2, 2));
 }
 
 /// Keep completed measurements on the kit shared with the public constructor.
@@ -1024,7 +1023,7 @@ enum Measurement {
     /// Opened point on the shared kit.
     Enter(PointName),
     /// Completed point with the observed input and output counts.
-    Leave(PointName, RowsIn, RowsOut),
+    Leave(PointName, Vec<MeasurementCount>),
 }
 impl Instruments for LocalInstruments {
     type Start = PointName;
@@ -1032,10 +1031,10 @@ impl Instruments for LocalInstruments {
         self.0.lock().unwrap().push(Measurement::Enter(point));
         point
     }
-    fn leave(&self, point: PointName, input: RowsIn, output: RowsOut) {
-        self.0.lock().unwrap().push(Measurement::Leave(point, input, output));
+    fn leave(&self, point: PointName, counts: &[MeasurementCount]) {
+        self.0.lock().unwrap().push(Measurement::Leave(point, counts.to_vec()));
     }
-    fn outcome(&self, _: PointName, _: ryo_measure::OutcomeName) {}
+    fn outcome(&self, _: PointName, _: instrumentation::OutcomeName) {}
 }
 
 /// Count completed jobs after invoking the supplied worker.
@@ -1068,15 +1067,15 @@ fn local_ports(languages: ryo::linter::LanguageRegistrations<LocalInstruments>, 
     assert!(matches!(linter.lint(vec![request]).as_slice(), [Ok(_)]));
     assert!(scheduler.0.load(std::sync::atomic::Ordering::Relaxed) > 0);
     let completed = kit.0.lock().unwrap();
-    for (name, input, output) in [("sdk.linter.new", 0, 0), ("sdk.linter.lint", 1, 1)] {
+    for (name, expected) in [("sdk.linter.new", Vec::new()), ("sdk.linter.lint", row_counts(1, 1).to_vec())] {
         let point = PointName::from(name);
         let entries = completed.iter().filter(|m| matches!(m, Measurement::Enter(p) if *p == point)).count();
         assert_eq!(entries, 1);
         let rows: Vec<_> = completed.iter().filter_map(|m| match m {
-            Measurement::Leave(p, i, o) if *p == point => Some((u64::from(*i), u64::from(*o))),
+            Measurement::Leave(p, counts) if *p == point => Some(counts.as_slice()),
             _ => None,
         }).collect();
-        assert_eq!(rows, [(input, output)]);
+        assert_eq!(rows, [expected.as_slice()]);
     }
 }
 /// Size and build the caller's actual pool through composition (lint/entry.rs:92–97).
@@ -1098,7 +1097,7 @@ pub mod registration {
     use ryo_execute::inbound::use_cases::scan::use_case::{ScanEnv, ScanUseCaseImpl};
     use ryo_execute::{ScanResult, WholeFileOpeners, WholeFileWorker, WorkerFile};
     use ryo_language::LanguageNumber;
-    use ryo_measure::Instruments;
+    use instrumentation::Instruments;
     use ryo_table::StoreFactory;
     use std::sync::Arc;
     /// Metadata and worker registration share the single checked walk from each language factory.
@@ -1190,7 +1189,7 @@ pub mod registration {
     impl<
         E: ScanEnv,
         W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase,
-        I: ryo_measure::Instruments,
+        I: instrumentation::Instruments,
     > Entry<E> for ryo_language::NumberedWalk<W, I>
     {
         fn open<'s>(
@@ -1304,4 +1303,13 @@ fn registered_lint<K: Instruments, W: ryo_language::inbound::use_cases::walk::in
     let mut replies = linter.lint(vec![request]);
     assert_eq!(replies.len(), 1);
     replies.pop().unwrap().unwrap()
+}
+
+/// The two counters this Ryo operation reports.
+fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+    use instrumentation::count_literal;
+    [
+        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+    ]
 }

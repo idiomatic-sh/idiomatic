@@ -1,8 +1,14 @@
 # Build domain/relations
 
 BEAD: ryo-fmx3.1.13.23.5.7            WORKTREE: /workspaces/ryo-build/relations
-BRANCH: claude/ryo-tree-relations            PR BASE: claude/ryo-tree-profile
+BRANCH: claude/ryo-tree-relations            PR BASE: claude/ryo-tree-tree
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations  (library ryo_relations)
+
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
 
 ## 0. Beads
 
@@ -86,7 +92,7 @@ CAP=$(mktemp -d)
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` (section 5) | Builder (against stubs) |
 | S2 | public interface equals api.txt | prints nothing | rustdoc JSON through `domain/relations/catalog_diff.py` (section 5) | Builder (against stubs) |
-| S3 | every tests.tsv test passes | the 124 rows, nextest and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
+| S3 | every tests.tsv test passes | the 124 rows, nextest and doc tests, all pass, none ignored | section 5 | Builder; Integrator for the full run at join |
 | S4 | checklist A to N | every applicable line PASS | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md section 2, "Same answers") | `bash "$P/short-check.sh" "$PWD" --images "$images"` | Integrator after the domain layer joins, gate |
 | S6 | instructions in ryo_relations (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68); Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | `PRICE_BY_CRATE=1` (section 5) | Integrator, gate |
@@ -133,51 +139,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
 
-   ```text
-   crates/ryo/crates/domain/idiomatic-sh-ryo-relations/
-   ├── Cargo.toml                             # manifest: table, tree, strum; dev dhat, divan, trybuild
-   ├── README.md                              # unchanged from build 139
-   ├── LICENSE                                # symlink to ../../../../../LICENSE
-   ├── benches/                               # benchmarks only, never in the product
-   │   └── performance.rs                     # divan, harness = false: one bench per method (item 7)
-   ├── tests/                                 # tests that need their own process or the compiler
-   │   ├── allocations.rs                     # dhat::Alloc as #[global_allocator]; one test alone
-   │   ├── compile_fail.rs                    # trybuild integration driver for the seal case
-   │   └── ui/                                # compile-fail tests
-   │       └── fail_relation_defined_by_a_language.{rs,stderr}   # the seal's compile-fail test
-   └── src/                                   # the crate's code, by concept
-       ├── lib.rs                             # concept mod lines (`mod form;` crate-private); flat pub use; 78 item re-exports
-       ├── cases.rs                           # the case harness every carried test names (cfg(test))
-       ├── catalog.rs                         # mod lines of catalog/
-       ├── catalog/<value>/value.rs  # folder, name_ref: private representation and conversions
-       ├── catalog/                           # what a query and a plan read of each relation
-       │   ├── interface.rs                   # Catalog (18 methods)
-       │   ├── service.rs                     # CatalogService; each_relation! and the private list macros (about 340 lines)
-       │   ├── service_test.rs                # the catalog rows (14) and the restated check rows
-       │   ├── types.rs                       # Relation, Column, Class, FactForm, .. TreeReading, Folder, NameRef (about 350 lines)
-       │   ├── constants.rs                   # BOOLEAN .. UNPARSED: the 20 words, private
-       │   ├── collections.rs                 # pub mod relations;
-       │   ├── collections/relations.rs       # one mod line per item (78)
-       │   └── collections/relations/         # the collection: one sealed item per relation
-       │       ├── interface.rs               # RelationsItem and its opaque CatalogMembership
-       │       ├── <module>.rs                # 78 item module files
-       │       └── <module>/{item.rs, item_test.rs, constants.rs}   # 78 item directories: declaration, its test, its words
-       ├── form.rs                            # pub(crate) mod interface; pub(crate) mod service;
-       ├── form/{interface.rs, service.rs}    # crate-private: Form, FormService, relation_row!, tree_reading (about 370 lines)
-       ├── description/<value>.rs             # mod value only
-       ├── description/<value>/value.rs       # seven owned names, private boxed text and conversions
-       ├── description.rs                     # mod lines of description/
-       ├── description/{interface.rs, service.rs, service_test.rs, types.rs}   # Description (6 methods), the shared names
-       ├── terms.rs                           # mod lines of terms/
-       ├── terms/<value>/value.rs  # reason_name, unknown_reason, symbol: private representation and conversions
-       ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Terms (handle Term), NO_SYMBOL
-       ├── cells.rs                           # mod lines of cells/
-       ├── cells/<value>/value.rs  # file_id, integer, node_id, place_number, text_hash, worker_number: private representation and conversions
-       ├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Cells, the typed cells
-       ├── row_writer.rs                      # mod lines; #[cfg(test)] mod interface_test;
-       ├── row_writer/<value>/value.rs  # report_text, row_kind: private representation and conversions
-       └── row_writer/{interface.rs, types.rs, constants.rs, interface_test.rs}   # RowWriter, Rows<Row>, private test
-   ```
+See the complete [package directory tree](spec.md#relations-crate-directory-structure) and its source role ownership table.
 
    Each value directory has a sibling module file declaring its value module. The types files re-export the
    opaque values. The 26 value and module destinations are listed individually in moves.tsv.
@@ -266,8 +228,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | values/hosted/types.rs:53-66 | description/types.rs and value modules | signature | `HostColumnName`, `HostKind` |
    | 2a207464c:sdk/src/domain/host/types.rs:13-21 | description/types.rs and value modules | signature | `HostRelationName` and its Display; the SDK names ryo_relations' |
 
-Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
-The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+Each opaque record lives in its owning concept’s types.rs with its representation and transparent conversions.
+The service owns checked construction and explicit const constructors. Integer constants use from_le_bytes and borrowed
 text constants use literal. Runtime callers use From in each direction.
 Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
 PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
@@ -472,7 +434,7 @@ measures its own traversal. A kit held by a `Copy + Default` unit service that
       exercise each Catalog, Description, Terms and Cells method and report ns-per-element, ns-per-element-4n
       and growth-percent. Compare each keyed performance/relations lock entry.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table, tree (no measure in [dependencies]); dev only: dhat =0.3.3 (the allocation test, build 139's
+   MAY IMPORT: table, tree (no instrumentation in [dependencies]); dev only: dhat =0.3.3 (the allocation test, build 139's
       counter)
    DONE WHEN: B9, I7, I8, I9
 
@@ -534,7 +496,7 @@ BoundPrograms. D1 keeps other worker-local records at first ask.
    | Entry | What it holds |
    |---|---|
    | `crate-relations` | (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49) |
-   | `domain-relations` | (`idiomatic.arch/domain@0.1.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
+   | `domain-relations` | (`idiomatic.arch/domain@0.2.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
    | `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` | (tm-entries.md:51) |
    | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
    | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
@@ -568,7 +530,7 @@ C = the contracts folder (`$SHEETS`).
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
 | C7 | a fixture can implement each use case in a few lines; a test drives the crate | local sinks and the private blanket-implementation test in tests.tsv | Builder |
-| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.1.0` | Integrator (`tm check`) |
+| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.0` | Integrator (`tm check`) |
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |
@@ -664,7 +626,7 @@ C = the contracts folder (`$SHEETS`).
 | N54 | zero cost off | I5 and builds/27-gate.txt require G1, G4/G5 symbol checks with metered controls and G6 install/dependency receipts | Integrator, gate |
 | N55 | per-step point landing-gate line | n/a: no per-step point | - |
 | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/relations` prints nothing | Builder |
-| N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | n/a: takes no kit; no measure dependency | - |
+| N57 | a crate taking the kit names `instrumentation` in IMPORTS and MAY IMPORT | n/a: takes no kit; no instrumentation dependency | - |
 | N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
 | N59 | the crate appears in every per-crate measure | I8/I9 match original raw artifacts, targets, units and components | Integrator |
 
@@ -694,14 +656,17 @@ No local point emits P35. Judge and load capture their respective outcomes in th
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing |
-| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-relations --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
-| B4 | every doctest that reaches no stub body passes | `cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast` | none ignored; each failing doctest panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo nextest run -p idiomatic-sh-ryo-relations --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B4 | all applicable doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test exists by name | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-relations --all-targets -- -D warnings` | exits 0 with no warning |
 | B7 | all 78 items are present | `ls crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations \| grep -c '\.rs$'` | prints 79 (78 item module files + interface.rs) |

@@ -22,8 +22,8 @@
 # on cell asks or asked*4 >= rows on column asks. Until then translate only requested cells.
 # Clear own-prefix state per file and retain the base cache. Earlier slots keep their original snapshots.
 # Two concepts, `lookup/` (the read trait `Lookup`) and `intern/` (the adding trait `Intern`), each an interface
-# (`interface.rs`) and its service (`service.rs`); the values `FrozenDictionary` (`lookup/frozen_dictionary/value.rs`) and
-# `Dictionary` (`intern/dictionary/value.rs`) implement them and keep their methods; the shared types sit in
+# (`interface.rs`) and its service (`service.rs`); the values `FrozenDictionary` (`lookup/types.rs`) and
+# `Dictionary` (`intern/types.rs`) implement those traits in their owning services; the shared types sit in
 # `lookup/types.rs`. Each line's path shows its concept directory and primitive file; `src/lib.rs` re-exports each
 # item at the root (the root section below), so `ryo_symbols::TextId` etc. stay the names callers write. Neither trait is
 # sealed: a fixture or a second backend implements the same trait (PATTERN.md rule 3).
@@ -50,23 +50,23 @@ pub trait ryo_symbols::lookup::interface::Lookup
 pub fn ryo_symbols::lookup::interface::Lookup::count(&self) -> ryo_symbols::lookup::types::TextCount
 pub fn ryo_symbols::lookup::interface::Lookup::find(&self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup
 pub fn ryo_symbols::lookup::interface::Lookup::text(&self, ryo_symbols::lookup::types::TextId) -> ryo_symbols::lookup::types::TextBytes<'_>
-pub struct ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary  [derives: Debug]
+pub struct ryo_symbols::lookup::types::FrozenDictionary  [derives: Debug]
 # Layer shares its base by identity and starts empty. A language interns empty then the checked fixed names
 # in order, then ordinary base words, and freezes. The checked count stays in language. Each reader opens independent fact and named layers and clears both between files.
 # A run share retains immutable backing without copying spellings. Detach on later mutation while shared.
-pub fn ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary::layer(&self) -> ryo_symbols::intern::dictionary::value::Dictionary
-pub fn ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary::same(&self, &ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary) -> ryo_symbols::lookup::types::BodyMatch
-pub struct ryo_symbols::intern::dictionary::value::Dictionary  [derives: Debug]
-pub fn ryo_symbols::intern::dictionary::value::Dictionary::base(&self) -> &ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-pub fn ryo_symbols::intern::dictionary::value::Dictionary::clear(&mut self)
-pub fn ryo_symbols::intern::dictionary::value::Dictionary::freeze(self) -> ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-pub fn ryo_symbols::intern::dictionary::value::Dictionary::seeded(&ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary) -> ryo_symbols::intern::dictionary::value::Dictionary
-pub fn ryo_symbols::intern::dictionary::value::Dictionary::share(&self) -> ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-impl core::clone::Clone for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-impl core::default::Default for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-impl ryo_symbols::intern::interface::Intern for ryo_symbols::intern::dictionary::value::Dictionary
-impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
-impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::intern::dictionary::value::Dictionary
+pub fn ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary) -> ryo_symbols::intern::types::Dictionary
+pub fn ryo_symbols::lookup::service::same(&ryo_symbols::FrozenDictionary, &ryo_symbols::lookup::types::FrozenDictionary) -> ryo_symbols::lookup::types::BodyMatch
+pub struct ryo_symbols::intern::types::Dictionary  [derives: Debug]
+pub fn ryo_symbols::intern::service::base(&ryo_symbols::Dictionary) -> &ryo_symbols::lookup::types::FrozenDictionary
+pub fn ryo_symbols::intern::service::clear(&mut ryo_symbols::Dictionary)
+pub fn ryo_symbols::intern::service::freeze(ryo_symbols::Dictionary) -> ryo_symbols::lookup::types::FrozenDictionary
+pub fn ryo_symbols::intern::service::seeded(&ryo_symbols::lookup::types::FrozenDictionary) -> ryo_symbols::intern::types::Dictionary
+pub fn ryo_symbols::intern::service::share(&ryo_symbols::Dictionary) -> ryo_symbols::lookup::types::FrozenDictionary
+impl core::clone::Clone for ryo_symbols::lookup::types::FrozenDictionary
+impl core::default::Default for ryo_symbols::lookup::types::FrozenDictionary
+impl ryo_symbols::intern::interface::Intern for ryo_symbols::intern::types::Dictionary
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::lookup::types::FrozenDictionary
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::intern::types::Dictionary
 # FrozenDictionary is Send + Sync and its Clone shares, never copies; Dictionary is Send (Sync neither promised nor
 # forbidden). Auto traits are not listed by the generator, so a compile-time assertion holds them
 # (sheet section 6, "missing").
@@ -77,7 +77,7 @@ pub struct ryo_symbols::lookup::types::TextBytes<'a>  [derives: Clone, Copy, Deb
 impl<'a> core::convert::From<&'a [u8]> for ryo_symbols::lookup::types::TextBytes<'a>
 impl<'a> core::convert::From<ryo_symbols::lookup::types::TextBytes<'a>> for &'a [u8]
 pub struct ryo_symbols::lookup::types::TextCount  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
-pub const fn ryo_symbols::lookup::types::TextCount::from_le_bytes([u8; 8]) -> Self
+pub const fn ryo_symbols::lookup::service::count_from_le_bytes([u8; 8]) -> ryo_symbols::TextCount
 impl core::convert::From<u64> for ryo_symbols::lookup::types::TextCount
 impl core::convert::From<ryo_symbols::lookup::types::TextCount> for u64
 pub enum ryo_symbols::lookup::types::TextLookup  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
@@ -86,9 +86,9 @@ pub enum ryo_symbols::lookup::types::TextLookup::Missing
 pub enum ryo_symbols::lookup::types::BodyMatch  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 pub enum ryo_symbols::lookup::types::BodyMatch::Separate
 pub enum ryo_symbols::lookup::types::BodyMatch::Shared
-pub use ryo_symbols::intern::dictionary::value::Dictionary
+pub use ryo_symbols::intern::types::Dictionary
 pub use ryo_symbols::intern::interface::Intern
-pub use ryo_symbols::lookup::frozen_dictionary::value::FrozenDictionary
+pub use ryo_symbols::lookup::types::FrozenDictionary
 pub use ryo_symbols::lookup::interface::Lookup
 pub use ryo_symbols::lookup::types::BodyMatch
 pub use ryo_symbols::lookup::types::TextBytes
@@ -103,6 +103,7 @@ pub use ryo_symbols::lookup::types::TextLookup
 # none: an edge builds nothing here
 
 # A new file or run slot requires a checked conversion of its old length to u32. Document exhaustion under # Panics.
+
 
 # NO LONGER PUBLIC
 # Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.

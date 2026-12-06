@@ -6,7 +6,66 @@ let nodes = select id, file, span, kind from "syntax-tree" where text = "";
 let roots = select * from nodes where kind = "source-file";
 let top-edges = select r.child as id from roots as l join "syntax-child" as r on l.id = r.parent;
 let top = select r.id as id, r.file as file, r.span as span, r.kind as kind from top-edges as l join nodes as r on l.id = r.id;
-let misplaced = select file, span from top where kind not in ["use", "attr", "struct", "enum", "union", "type-alias", "impl"];
+
+let free = select id, file, span from top where kind = "fn";
+let children = select l.id as fun, l.file as file, r.child as child from free as l join "syntax-child" as r on l.id = r.parent;
+let vis = select l.fun as fun, r.id as id from children as l join nodes as r on l.child = r.id where r.kind = "visibility";
+let super-tokens = select id from "syntax-tree" where kind = "super-kw";
+let supers = axis(from=vis, relation="syntax-child", direction=descendant, domain=super-tokens);
+let restricted-names = select id from "syntax-tree" where kind in ["colon2","in-kw"];
+let broad-vis = axis(from=vis,relation="syntax-child",direction=descendant,domain=restricted-names);
+let scoped = antijoin(left=supers,right=broad-vis,left-on=["fun"],right-on=["fun"]);
+let const-tokens = select id from "syntax-tree" where kind = "const-kw";
+let constant = select l.fun as fun from children as l join const-tokens as r on l.child = r.id;
+let params-free = select owner as fun, name from "parameter";
+let several = select l.fun as fun from params-free as l join params-free as r on l.fun = r.fun where l.name != r.name;
+let unique-param = antijoin(left=params-free, right=several, left-on=["fun"], right-on=["fun"]);
+let local-records = select file, name from "defines" where kind = "struct";
+let body = select l.fun as fun, l.file as file, r.id as id from children as l join nodes as r on l.child = r.id where r.kind = "block-expr";
+let contents = axis(from=body, relation="syntax-child", direction=descendant, domain=nodes);
+let free-shape = select l.fun as fun, l.file as file, r.kind as kind, r.id as id from contents as l join nodes as r on l.related = r.id;
+let bad-shape = select fun from free-shape where kind not in ["stmt-list","call-expr","arg-list","path-expr","path","path-segment","name-ref","field-expr"];
+let identifiers-free = select id, text from "syntax-tree" where kind = "ident";
+let occurrences = axis(from=body, relation="syntax-child", direction=descendant, domain=identifiers-free);
+let names-free = select l.fun as fun, r.text as name from occurrences as l join identifiers-free as r on l.related = r.id;
+let calls-free = select l.fun as fun, l.file as file, r.target as name from free-shape as l join "static-call" as r on l.id = r.occurrence;
+let matches-type = select l.fun as fun, l.name as name from calls-free as l join local-records as r on l.file = r.file and l.name = r.name;
+let call-nodes = select fun,id from free-shape where kind = "call-expr";
+let several-calls = select l.fun as fun from call-nodes as l join call-nodes as r on l.fun = r.fun where l.id != r.id;
+let fields-free = select fun,id from free-shape where kind = "field-expr";
+let multi-fields = select l.fun as fun from fields-free as l join fields-free as r on l.fun = r.fun where l.id != r.id;
+let non-parameters = antijoin(left=names-free, right=unique-param, left-on=["fun","name"], right-on=["fun","name"]);
+let foreign-names = antijoin(left=non-parameters, right=matches-type, left-on=["fun","name"], right-on=["fun","name"]);
+let passed = select l.fun as fun from names-free as l join unique-param as r on l.fun = r.fun and l.name = r.name;
+let raw-wrap = select l.fun as fun from matches-type as l join constant as r on l.fun = r.fun;
+let arg-lists-free = select fun,id from free-shape where kind = "arg-list";
+let path-values = select id from nodes where kind = "path-expr";
+let arguments = select l.fun as fun, r.child as child from arg-lists-free as l join "syntax-child" as r on l.id = r.parent;
+let passed-values = select l.fun as fun,r.id as id from arguments as l join path-values as r on l.child=r.id;
+let multiple-values = select l.fun as fun from passed-values as l join passed-values as r on l.fun=r.fun where l.id != r.id;
+let one-wrap = antijoin(left=raw-wrap,right=multiple-values,left-on=["fun"],right-on=["fun"]);
+let pure-wrap = antijoin(left=one-wrap,right=fields-free,left-on=["fun"],right-on=["fun"]);
+let wrap = antijoin(left=pure-wrap,right=several-calls,left-on=["fun"],right-on=["fun"]);
+let zero = select id from "syntax-tree" where text = "0";
+let zero-index = axis(from=fields-free,relation="syntax-child",direction=descendant,domain=zero);
+let single = antijoin(left=zero-index,right=multi-fields,left-on=["fun"],right-on=["fun"]);
+let unwrapped = antijoin(left=single,right=call-nodes,left-on=["fun"],right-on=["fun"]);
+let param-nodes = select id from nodes where kind = "param-list";
+let lists-free = select l.fun as fun, l.file as file, r.id as id from children as l join param-nodes as r on l.child = r.id;
+let arg-idents = axis(from=lists-free,relation="syntax-child",direction=descendant,domain=identifiers-free);
+let types-free = select l.fun as fun,l.file as file,r.text as name from arg-idents as l join identifiers-free as r on l.related = r.id;
+let local-parameters = select l.fun as fun from types-free as l join local-records as r on l.file = r.file and l.name = r.name;
+let projectable = select l.fun as fun from unwrapped as l join local-parameters as r on l.fun = r.fun;
+let candidates = union(left=wrap,right=projectable);
+let taken = select l.fun as fun from candidates as l join passed as r on l.fun = r.fun;
+let private-candidates = select l.fun as fun from taken as l join scoped as r on l.fun = r.fun;
+let clean = antijoin(left=private-candidates,right=bad-shape,left-on=["fun"],right-on=["fun"]);
+let legitimate = antijoin(left=clean,right=foreign-names,left-on=["fun"],right-on=["fun"]);
+let rejected = antijoin(left=free,right=legitimate,left-on=["id"],right-on=["fun"]);
+
+let misplaced-base = select file, span from top where kind not in ["use", "attr", "struct", "enum", "union", "type-alias", "impl", "fn"];
+let rejected-files = project(from=rejected,columns=["file","span"]);
+let misplaced = union(left=misplaced-base, right=rejected-files);
 let bad-items = extend(from=misplaced, values={"problem": "is outside the data declarations and representation impls allowed here"});
 
 let impls = select * from top where kind = "impl";
@@ -118,3 +177,36 @@ impl Retain for Count { fn capacity(&self) -> u32 { self.0 } }
 fn capacity(value: Count) -> u32 { value.0 }
 '''
 then.findings = [{ path = "src/lookup/types.rs", line = 2 }, { path = "src/lookup/types.rs", line = 3 }]
+
+[[scenarios]]
+id = "opaque-representation"
+scenario = "A private direct const wrap and an unwrapping projection preserve opaque fields."
+given.files.'src/count/types.rs' = """
+pub struct Count(u32);
+pub(super) const fn wrap_count(value: u32) -> Count { Count(value) }
+pub(super) fn raw_count(value: Count) -> u32 { value.0 }
+"""
+
+[[scenarios]]
+id = "no-service-in-types"
+scenario = "Refuse public factories, runtime factories, checks, unrelated calls and nonlocal projection."
+given.files.'src/count/types.rs' = """
+pub struct Count(u32);
+pub const fn public_wrap(value: u32) -> Count { Count(value) }
+pub(super) fn runtime_wrap(value: u32) -> Count { Count(value) }
+pub(super) const fn check(value: u32) -> Count { Count(if value > 0 { value } else { 0 }) }
+pub(super) const fn convert(value: u32) -> Count { Count(other(value)) }
+pub(super) fn other_value(value: Foreign) -> u32 { value.0 }
+"""
+then.findings = [{path="src/count/types.rs",line=2},{path="src/count/types.rs",line=3},{path="src/count/types.rs",line=4},{path="src/count/types.rs",line=5},{path="src/count/types.rs",line=6}]
+
+[[scenarios]]
+id = "duplicate-input-is-not-transparent"
+scenario = "One parameter cannot be duplicated into a pair and the owner cannot export the helper to its grandparent."
+given.files.'src/count/types.rs' = """
+struct Pair(u32,u32);
+pub(super) const fn duplicated(value: u32) -> Pair { Pair(value,value) }
+struct Count(u32);
+pub(in super::super) const fn far(value: u32) -> Count { Count(value) }
+"""
+then.findings = [{path="src/count/types.rs",line=2},{path="src/count/types.rs",line=4}]

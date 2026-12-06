@@ -349,20 +349,20 @@ digraph dataflow {
   }
   subgraph "cluster_domain" { label="domain";
     subgraph "cluster_ryo_measure" { label="measure";
-      n195 [label="Instruments\n<interface>", shape=box, tooltip="ryo_measure::instruments::interface::Instruments"];
-      n196 [label="InstrumentsService\n<adapter>", shape=note, tooltip="ryo_measure::instruments::service::InstrumentsService"];
-      n197 [label="InstrumentsService::new()\n<factory>", shape=ellipse, tooltip="ryo_measure::instruments::service::InstrumentsService::new"];
+      n195 [label="Instruments\n<interface>", shape=box, tooltip="instrumentation::Instruments"];
+      n196 [label="InstrumentsService\n<adapter>", shape=note, tooltip="instrumentation::InstrumentsService"];
+      n197 [label="service::off()\n<factory>", shape=ellipse, tooltip="instrumentation::Off"];
     }
     subgraph "cluster_ryo_table" { label="table";
       n349 [label="StoreFactory\n<port>", shape=component, tooltip="ryo_table::store_factory::interface::StoreFactory"];
-      n350 [label="AnswerWrite\n<port>", shape=component, tooltip="ryo_table::tables::interface::AnswerWrite"];
-      n351 [label="CarryNumbers\n<port>", shape=component, tooltip="ryo_table::tables::interface::CarryNumbers"];
-      n352 [label="ColumnRead\n<port>", shape=component, tooltip="ryo_table::tables::interface::ColumnRead"];
-      n353 [label="StoredRead\n<port>", shape=component, tooltip="ryo_table::tables::interface::StoredRead"];
-      n354 [label="TableFill\n<port>", shape=component, tooltip="ryo_table::tables::interface::TableFill"];
-      n355 [label="TableRead\n<port>", shape=component, tooltip="ryo_table::tables::interface::TableRead"];
-      n356 [label="TableWrite\n<port>", shape=component, tooltip="ryo_table::tables::interface::TableWrite"];
-      n357 [label="Tables\n<port>", shape=component, tooltip="ryo_table::tables::interface::Tables"];
+      n350 [label="AnswerWrite\n<port>", shape=component, tooltip="ryo_table::table::interface::AnswerWrite"];
+      n351 [label="CarryNumbers\n<port>", shape=component, tooltip="ryo_table::table::interface::CarryNumbers"];
+      n352 [label="ColumnRead\n<port>", shape=component, tooltip="ryo_table::table::interface::ColumnRead"];
+      n353 [label="StoredRead\n<port>", shape=component, tooltip="ryo_table::table::interface::StoredRead"];
+      n354 [label="TableFill\n<port>", shape=component, tooltip="ryo_table::table::interface::TableFill"];
+      n355 [label="TableRead\n<port>", shape=component, tooltip="ryo_table::table::interface::TableRead"];
+      n356 [label="TableWrite\n<port>", shape=component, tooltip="ryo_table::table::interface::TableWrite"];
+      n357 [label="Tables\n<port>", shape=component, tooltip="ryo_table::table::interface::Tables"];
     }
     subgraph "cluster_ryo_tree" { label="tree";
       n361 [label="Locate\n<interface>", shape=box, tooltip="ryo_tree::locate::interface::Locate"];

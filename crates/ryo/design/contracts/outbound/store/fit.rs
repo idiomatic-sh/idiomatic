@@ -2,8 +2,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use ryo_measure::Instruments;
-use ryo_measure::instruments::types::{OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::Instruments;
+use instrumentation::{OutcomeName, PointName, MeasurementCount};
 use ryo_store::domain::column_pool::{interface::ColumnPool, types::PoolColumns};
 use ryo_store::{ColumnPoolService, PackedTable, PreparedShape, Store, Stores, WorkerTable};
 use ryo_table::{
@@ -365,7 +365,7 @@ impl Instruments for LocalInstruments {
         point
     }
 
-    fn leave(&self, point: PointName, _: RowsIn, _: RowsOut) {
+    fn leave(&self, point: PointName, _: &[MeasurementCount]) {
         self.calls.lock().unwrap().entry(point).or_default().1 += 1;
     }
 
@@ -374,7 +374,7 @@ impl Instruments for LocalInstruments {
 
 /// Multi-column pool batch (finish.rs:231-235): record the point, verify its event and check one completed store pool crossing.
 fn recorded(shape: &Shape, row: &[CellWord]) {
-    const TAKE: ryo_measure::PointName = ryo_measure::PointName::literal(b"store.pool.take");
+    const TAKE: instrumentation::PointName = instrumentation::point_literal(b"store.pool.take");
     let kit = LocalInstruments::default();
     let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = factory.worker(WorkerShare(Count::from(1)));
@@ -382,7 +382,7 @@ fn recorded(shape: &Shape, row: &[CellWord]) {
     let mut writer = store.write(&prepared, RowCount::from(1));
     writer.row(row);
     store.release(writer.finish());
-    let point: ryo_measure::PointName = ryo_store::domain::tables::types::StorePoint::PoolTake.into();
+    let point: instrumentation::PointName = ryo_store::domain::tables::types::StorePoint::PoolTake.into();
     assert_eq!(point, TAKE);
     assert!(row.len() > 1);
     assert_eq!(kit.calls.lock().unwrap().get(&point), Some(&(1, 1)));
@@ -398,9 +398,9 @@ fn bind_cases() -> Result<(), TableError> {
         ryo_table::ShapeColumn { name: "n".to_owned().into(), kind: CellKind::Node },
     ]);
     let step = store.prepare(&shape);
-    let make = || ryo_table::WordMap::new(
+    let make = || ryo_table::table::service::word_map(
         ryo_table::WordRenumbering(&[ryo_table::Half::from(17)]),
-        ryo_table::ReservedWords::new(CellWord::from(9)),
+        ryo_table::table::service::reserved_words(CellWord::from(9)),
     );
     delayed_bind(&mut store, &step, make)?;
     let mut unequal = store.write_filled(&step, RowCount::from(0));

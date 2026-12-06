@@ -22,7 +22,7 @@ composes `query run` itself, as the released version did: lint's `RowsUseCaseImp
 `composition.rs`, with its own one language list (the nine languages, always linked) and no SDK dependency. Its public
 surface is the edge's entry: `resources`, `resources::command()`, `resources::run(RootPath, WorkerCount, CommandLine,
 I)` and the `CommandLine` it parses. The `ryo`
-binary's `main` passes `InstrumentsOff::new()` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
+binary's `main` passes `instrumentation::Off` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
 The package has ONE binary: `ryo-profile` is the tools package `tools/profiler`, which calls `resources::run` with a
 `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of ryo"; ledger L48, L77); this package does not depend on
 idiomatic-sh-ryo-profile. The `ryo` binary has no `--timings` and prints no timings (spec.md section 9). The command line
@@ -203,7 +203,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    | Destination concept | Source -> destination | Kind | What changes |
    |---|---|---|---|
    | crate root (4) | Cargo.toml, build.rs (rewritten); LICENSE (path-only), README.md (rewritten) | as kind | manifest of item 1; build.rs writes ONE language list (`connections<I>(I) -> Result<Languages, FixedNamesError>`, skips from each connection's `WalkEngine::skips`), from `../../languages/idiomatic-sh-ryo-<name>`, with no feature check |
-   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `InstrumentsOff::new()` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
+   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `instrumentation::Off` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
    | src/ top level (6) | lib.rs, edge.rs, cases.rs, resources.rs, languages_test.rs (signature); languages.rs (rewritten: generated registration, replacing `linked`, `linked_connections`, `linked_sdk`, `skipped`) | signature, rewritten | types to their owners (`RootPath`, `WorkerCount`, `CacheDirectory`); `run` takes `CommandLine`; 4 public lines |
    | outcome (4) | outcome.rs, remedy.rs and their tests | signature | Assert ExitStatus.0 and the reachable Fix and Report remedies. |
    | output (22) | output, progress, schemas, pager and their tests; core row sink becomes private writer | moves.tsv | Pass render through print helpers. Terminal write_with closes and waits. Restate the dry-run module test rows over the selected render and usage handling (M3.29). |
@@ -243,7 +243,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`InstrumentsOff::new()`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
+   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`instrumentation::Off`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
    | `query run` composition | Build the scheduler once. Pass the paired opener registry to the scan constructor before the kit. ScopeConfiguration owns the configuration spelling through From<String>. Implement sheet 5r’s captured-budget lint factory, headings adapter and injected scan. | run command |
    | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (fit.rs `validate`) | `query validate`'s `command.rs` |
 
@@ -299,18 +299,18 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    Test the CLI refusal mapper and private output writer directly. Supply all mock implementations locally.
 
 6. PROFILE
-   MAY IMPORT: measure, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
+   MAY IMPORT: instrumentation, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
       screen, execute, project, relations, table, tree, the nine languages; never profile (owner D5);
       tests implement local rows, validation, scheduler and measuring mocks.
    TAKES INSTRUMENTS: `run<I>` takes the adapter and hands a clone to every service's `new`; `ryo`'s main passes
-      `ryo_measure::InstrumentsOff::new()` (the product and gate images); the tools package's `ryo-profile` passes a
+      `instrumentation::Off` (the product and gate images); the tools package's `ryo-profile` passes a
       `ryo_profile` adapter
    POINTS: none (no point of its own); its two commands are measured by tools/profiler calling resources::run
       with the selected kit. The metered lint images call the SDK. Profile product children externally by crate.
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its
       own); measured out of process by crate
       one cell rendered: none: per-cell
-   SWAPPABLE PARTS: the adapter `run<I>` is handed -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; a
+   SWAPPABLE PARTS: the adapter `run<I>` is handed -> `instrumentation::Instruments` (`InstrumentsOff` in `ryo`; a
       `ryo_profile` adapter in the tools package's `ryo-profile`, whose lines are the only timing output); `--format`
       -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
    The collector gives each observed child its own FIFO. That child constructs one PerfControl and shares clones.
@@ -493,7 +493,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | N54 zero cost off | `ryo` passes `InstrumentsOff`; G4, G5, G6 | read the built crate | Integrator |
 | N55 per-step landing-gate line | n/a: no per-step point | n/a | n/a |
 | N56 profile work order | B9 checks both scripts. I4 and I7–I11 exercise the resolved commands. | Section 5 | Builder and integrator |
-| N57 IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | read the built crate | Builder |
+| N57 IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | read the built crate | Builder |
 | N58 no withdrawn design | `profiling.py static` prints nothing | `profiling.py static` | Builder |
 | N59 complete profile evidence | I8 checks workload identity, matrix components and original receipts. | Section 5 | Integrator |
 
@@ -504,7 +504,10 @@ N40-N47, N50, N55).
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Run from the integration repository root. Set C to the absolute contracts directory. Use Bash for the fenced commands.
 
@@ -513,7 +516,7 @@ Run from the integration repository root. Set C to the absolute contracts direct
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing and exits 0 |
 | B3 | clippy is clean | `cargo clippy --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B4 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B4 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | main's 3 smoke tests build (they run at release, decision 8) | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --test smoke --no-run` | exits 0 |
 | B6 | no SDK, old crate, flag, clock or timing span in the crate | see B6 below | prints nothing |
 | B7 | the package names no `ryo_profile` and depends on no idiomatic-sh-ryo-profile (owner D5) | see B7 below | prints nothing |

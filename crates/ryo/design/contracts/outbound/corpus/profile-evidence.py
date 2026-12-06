@@ -11,7 +11,7 @@ import sys
 POINTS = ("inventory", "inventory.walk", "read", "root", "stat", "observe_entry", "observed", "missing_contribution")
 TOOLS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
-    "counts": "calls rows_in rows_out", "trace": "calls", "run_counters": "calls cpu_ns",
+    "counts": "calls", "trace": "calls", "run_counters": "calls cpu_ns",
     "hardware": "calls cycles instructions cache_misses branch_misses",
     "allocations": "calls allocs alloc_bytes", "heap": "calls live_bytes live_blocks peak_bytes peak_growth_bytes",
     "instructions": "calls", "samples": "calls",
@@ -40,6 +40,11 @@ def check_rows(file, expected, tools):
         key = name, tool
         values = dict(field.split("=", 1) for field in fields)
         require(point == "corpus." + name and key not in rows and len(values) == len(fields), line)
+        if tool == "counts":
+            counters = {k for k in values if k != 'calls' and not k.startswith('outcome.')}
+            require(counters == ({"rows_out"} if name in {"inventory", "inventory.walk", "observed"} else set()), f"{key}: wrong named counters")
+            require(all(values[k].isascii() and values[k].isdigit() for k in counters),
+                    f"{key}: invalid counter value")
         for field in TOOLS[tool].split():
             require(values.get(field, "").isascii() and values[field].isdigit(), line)
         require(int(values["calls"]) > 0, line)

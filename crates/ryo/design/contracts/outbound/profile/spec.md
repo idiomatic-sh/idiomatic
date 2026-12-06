@@ -11,7 +11,7 @@
 ## 1. Purpose
 
 `outbound/profile` (package `idiomatic-sh-ryo-profile`, library `ryo_profile`, published) holds every real measuring
-tool, each as one adapter of the one trait `ryo_measure::Instruments`: a clock, allocation counts, row counts, trace
+tool, each as one adapter of the one trait `instrumentation::Instruments`: a clock, allocation counts, named counters, trace
 spans, Callgrind instructions, perf samples, heap snapshots, hardware counters and build 139's run clocks, plus a tenth
 adapter, `InstrumentsOnAdapter`, which runs at once the five tools that need no outside observer and no counting
 allocator. It is its own crate so that no default build links any real tool: the product, every gate image,
@@ -84,7 +84,7 @@ artifacts. The two tools/profiler binaries supply the in-process R2 diagnostics 
 ### 5.1 Use cases (what the crate offers)
 
 ```rust
-// none: the crate offers no use case of its own; it implements ryo_measure::Instruments for an edge to pass
+// none: the crate offers no use case of its own; it implements instrumentation::Instruments for an edge to pass
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -92,7 +92,7 @@ artifacts. The two tools/profiler binaries supply the in-process R2 diagnostics 
 ```rust
 /// An Instruments (ryo_measure's one trait) that also answers its METER rows; every adapter of this crate implements
 /// it, so an edge can pass any of them as `I: Instruments` and print what it measured afterwards.
-pub trait InstrumentsPort: ryo_measure::instruments::interface::Instruments {
+pub trait InstrumentsPort: instrumentation::Instruments {
     /// The METER rows this adapter measured so far, one per point entered and tool; called by the edge after the run.
     fn lines(&self) -> MeterLines;
     /// Finalize instance output after joins so the edge can safely exit; repeated calls are harmless.
@@ -121,14 +121,14 @@ pub struct ClocksLine(String);
 Group by entered point, emitting library and tool. Resolve the static prefix using the crate map (sdk maps to ryo).
 Language libraries supply their own prefix. The shared contract uses language.*. Count supplied outcomes verbatim
 at their producing point.
-Profile tests supply nested events, row counts and named outcomes directly to each adapter. For each entered point,
+Profile tests supply nested events, named counts and named outcomes directly to each adapter. For each entered point,
 check the METER emitter, tool, call total and the fields that tool reports.
 
 | Tool (`<tool>`) | Keys | Read from |
 |---|---|---|
 | `clock` | `calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns` | At leave retain exact max_ns and log2 wall-ns bucket counts. For p50/p90/p99 return the lower edge of the first bucket reaching ceil(p*N); zero has its own bucket. Emit no row for an unentered point. self_cpu_ns excludes child CPU on this thread. |
 | `allocations` | `calls allocs alloc_bytes` | dhat's process-wide `total_blocks`, `total_bytes` between enter and leave |
-| `counts` | `calls rows_in rows_out`, one `outcome.<name>` per outcome | `leave` and `outcome` |
+| `counts` | `calls`, the sum for each supplied counter name, and one `outcome.<name>` per outcome | `leave` and `outcome` |
 | `trace` | `calls` | the Chrome trace file holds the spans |
 | `instructions` | `calls` (`collect=unsupported` off Linux) | Callgrind's output holds the instructions |
 | `samples` | calls; control=unsupported on unavailable control | perf's output holds the samples |
@@ -154,7 +154,7 @@ pub fn clock() -> impl InstrumentsPort;
 /// dhat's allocated blocks and bytes per point; starts the process's one dhat profiler, so the binary's global
 /// allocator is `dhat::Alloc` and it builds no other dhat adapter; returns the allocations adapter.
 pub fn allocations() -> impl InstrumentsPort;
-/// Calls, rows in, rows out and outcomes per point; returns the counts adapter.
+/// Calls, supplied counters and outcomes per point; returns the counts adapter.
 pub fn counts() -> impl InstrumentsPort;
 /// Record Chrome begin/end events through this instance’s writer; finish flushes the named file after joins.
 pub fn trace(file: TraceFile) -> impl InstrumentsPort;
@@ -209,7 +209,7 @@ impl PerfControl {
     pub fn new(path: std::path::PathBuf) -> Self { Self { session: Mutex::new(ControlSession::new(path)).into() } }
 }
 
-// MeterLines, MeterLine, ClocksLine (5.2); the rest is ryo_measure's: Instruments, PointName, RowsIn, RowsOut,
+// MeterLines, MeterLine, ClocksLine (5.2); the rest is ryo_measure's: Instruments, PointName, MeasurementCount, CountName,
 // OutcomeName, Unmeasured
 // 29 public lines in all: 0 USE CASES, 14 PORTS, 15 FACTORIES
 ```
@@ -288,7 +288,7 @@ Feature: each adapter keeps the contract
 
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| none (no perf-gains.tsv row); it costs the product nothing because no default composition links it | the whole crate | every `Start = Unmeasured`; default compositions pass `ryo_measure::InstrumentsOff` |
+| none (no perf-gains.tsv row); it costs the product nothing because no default composition links it | the whole crate | every `Start = Unmeasured`; default compositions pass `instrumentation::Off` |
 
 | Mechanism it must not change | Why |
 |---|---|

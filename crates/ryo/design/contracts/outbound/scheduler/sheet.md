@@ -502,11 +502,11 @@ No benchmark names `JobCount`, `JobNumber` or `SchedulerError` outside the core 
 
 ## 9. Checks
 
-IMPORTS: measure
+IMPORTS: instrumentation
 CROSSED: per set (one request phase)
 
 - **Directions.** Imports one Ryo crate, `measure` (the services take the injected
-  `I: ryo_measure::instruments::interface::Instruments`;
+  `I: instrumentation::Instruments`;
   PATTERN.md section 9). Outside crates: `rayon` (adapter), `thiserror` (error); `dhat` in dev-dependencies
   (`CountingSchedulerFake`). No `cpu-time`: `InstrumentsRunCountersAdapter` is ryo_profile's. Imported by:
   application/project (`SchedulerPort`, `WorkerCount`), inbound/lint, the SDK and the command line. Same-layer imports

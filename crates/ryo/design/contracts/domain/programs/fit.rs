@@ -1,5 +1,5 @@
 // Downstream compile probes of the domain/programs contract.
-use ryo_measure::{OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::{OutcomeName, PointName, MeasurementCount};
 use ryo_operators::{OperatorFault, PlanNodeId, Prepare, PreparedProgram, RuleOrdinal, StepNumber};
 use ryo_plan::{BindingNumber, BindingSlice, Lower, Plan, StepNodes};
 use ryo_programs::bind::service::BindEnv;
@@ -22,7 +22,7 @@ where
     L: Lower,
     K: Prepare + Send + Sync,
     T: ryo_relations::Terms + Send + Sync,
-    I: ryo_measure::Instruments,
+    I: instrumentation::Instruments,
 {
     type Parse = P;
     type Lower = L;
@@ -38,7 +38,7 @@ where
     L: Lower,
     K: Prepare + Send + Sync,
     T: Send + Sync,
-    I: ryo_measure::Instruments,
+    I: instrumentation::Instruments,
 {
     type Catalog = C;
     type Lower = L;
@@ -76,7 +76,7 @@ where
     L: Lower + Clone,
     K: Prepare + Clone + Send + Sync,
     T: ryo_relations::Terms + Send + Sync,
-    I: ryo_measure::Instruments,
+    I: instrumentation::Instruments,
 {
     let loader = microbench_loader::<Composition<P, L, K, T, C, I>>(
         parser,
@@ -170,21 +170,21 @@ struct LocalEvents(Arc<Mutex<Vec<Event>>>);
 #[derive(PartialEq, Debug)]
 enum Event {
     Enter(PointName),
-    Leave(PointName, RowsIn, RowsOut),
+    Leave(PointName, Vec<MeasurementCount>),
     Answer(PointName, OutcomeName),
 }
 
-impl ryo_measure::Instruments for LocalEvents {
+impl instrumentation::Instruments for LocalEvents {
     type Start = PointName;
     fn enter(&self, point: PointName) -> PointName {
         self.0.lock().unwrap().push(Event::Enter(point));
         point
     }
-    fn leave(&self, point: PointName, input: RowsIn, output: RowsOut) {
+    fn leave(&self, point: PointName, counts: &[MeasurementCount]) {
         self.0
             .lock()
             .unwrap()
-            .push(Event::Leave(point, input, output));
+            .push(Event::Leave(point, counts.to_vec()));
     }
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         self.0.lock().unwrap().push(Event::Answer(point, outcome));
@@ -237,16 +237,19 @@ fn reports<P, L, K, T>(
         assert_eq!(
             events
                 .iter()
-                .filter(|e| matches!(e, Event::Leave(p, _, _) if *p == name))
+                .filter(|e| matches!(e, Event::Leave(p, _) if *p == name))
                 .count(),
             count
         );
     }
-    assert!(events.contains(&Event::Leave(Load.into(), 3u64.into(), 2u64.into())));
+    assert!(events.contains(&Event::Leave(Load.into(), vec![
+        MeasurementCount { name: instrumentation::count_literal(b"rows_in"), value: 3.into() },
+        MeasurementCount { name: instrumentation::count_literal(b"rows_out"), value: 2.into() },
+    ])));
     for (point, accepted, refused) in [(LoadAssemble, 2, 1), (BindRule, 1, 2)] {
         for (answer, count) in [
-            (OutcomeName::literal(b"accepted"), accepted),
-            (OutcomeName::literal(b"refused"), refused),
+            (instrumentation::outcome_literal(b"accepted"), accepted),
+            (instrumentation::outcome_literal(b"refused"), refused),
         ] {
             assert_eq!(
                 events
@@ -502,12 +505,12 @@ fn fake_answer(
 
 /// Emit the actual result once at each decision point, independently of input/output row counts.
 fn record_attempt(
-    kit: &impl ryo_measure::Instruments,
+    kit: &impl instrumentation::Instruments,
     binding: BindingNumber,
     bound: &BoundPrograms,
 ) {
-    const ACCEPTED: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"accepted");
-    const REFUSED: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"refused");
+    const ACCEPTED: instrumentation::OutcomeName = instrumentation::outcome_literal(b"accepted");
+    const REFUSED: instrumentation::OutcomeName = instrumentation::outcome_literal(b"refused");
     let outcome = match bound.reads(binding) {
         Ok(_) => ACCEPTED,
         Err(_) => REFUSED,

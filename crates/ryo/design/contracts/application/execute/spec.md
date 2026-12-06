@@ -1,5 +1,187 @@
 # execute: Technical Requirements
 
+## Execute crate directory structure
+
+Target package layout for the refactor. The proposed `tests/fixtures/django/scan.capture` stores the
+inputs, expected results and capture metadata for the component replays in §9.1.
+
+```text
+idiomatic-sh-ryo-execute/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   ├── domain/
+│   │   ├── carrying.rs
+│   │   ├── completeness.rs
+│   │   ├── crossing_origins.rs
+│   │   ├── file_relations.rs
+│   │   ├── scanning.rs
+│   │   └── screening_pass.rs
+│   └── inbound/
+│       └── use_cases/
+│           └── scan.rs
+├── src/
+│   ├── cases.rs
+│   ├── domain.rs
+│   ├── inbound.rs
+│   ├── lib.rs
+│   ├── domain/
+│   │   ├── carrying.rs
+│   │   ├── completeness.rs
+│   │   ├── crossing_origins.rs
+│   │   ├── file_relations.rs
+│   │   ├── scanning.rs
+│   │   ├── screening_pass.rs
+│   │   ├── carrying/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── completeness/
+│   │   │   ├── interface.rs
+│   │   │   ├── relation_read.rs
+│   │   │   ├── service.rs
+│   │   │   ├── service_test.rs
+│   │   │   └── relation_read/
+│   │   │       ├── value.rs
+│   │   │       └── value_test.rs
+│   │   ├── crossing_origins/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── file_relations/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── scanning/
+│   │   │   ├── answer_words.rs
+│   │   │   ├── constants.rs
+│   │   │   ├── errors.rs
+│   │   │   ├── file_answers.rs
+│   │   │   ├── file_columns.rs
+│   │   │   ├── file_inputs.rs
+│   │   │   ├── interface.rs
+│   │   │   ├── scan_scratch.rs
+│   │   │   ├── service.rs
+│   │   │   ├── service_test.rs
+│   │   │   ├── types.rs
+│   │   │   ├── answer_words/
+│   │   │   │   └── value.rs
+│   │   │   ├── file_answers/
+│   │   │   │   ├── value.rs
+│   │   │   │   └── value_test.rs
+│   │   │   ├── file_columns/
+│   │   │   │   └── value.rs
+│   │   │   ├── file_inputs/
+│   │   │   │   ├── value.rs
+│   │   │   │   └── value_test.rs
+│   │   │   └── scan_scratch/
+│   │   │       ├── value.rs
+│   │   │       └── value_test.rs
+│   │   └── screening_pass/
+│   │       ├── interface.rs
+│   │       ├── service.rs
+│   │       └── service_test.rs
+│   └── inbound/
+│       ├── use_cases.rs
+│       └── use_cases/
+│           ├── scan.rs
+│           └── scan/
+│               ├── acceptance.feature
+│               ├── acceptance.rs
+│               ├── errors.rs
+│               ├── interface.rs
+│               ├── types.rs
+│               ├── use_case.rs
+│               ├── use_case_test.rs
+│               └── use_case_test/
+│                   ├── boundary.rs
+│                   ├── combined.rs
+│                   ├── compiled_rules.rs
+│                   ├── completion.rs
+│                   ├── file_analysis.rs
+│                   ├── file_intents.rs
+│                   ├── file_pass.rs
+│                   ├── file_run.rs
+│                   ├── mode_order.rs
+│                   ├── preflight.rs
+│                   ├── publication.rs
+│                   ├── refusal_order.rs
+│                   ├── request.rs
+│                   ├── resources.rs
+│                   ├── scheduler.rs
+│                   ├── seams.rs
+│                   ├── shared_walk.rs
+│                   ├── submission.rs
+│                   ├── union_rows.rs
+│                   ├── boundary/
+│                   │   └── test.rs
+│                   ├── combined/
+│                   │   └── test.rs
+│                   ├── compiled_rules/
+│                   │   └── test.rs
+│                   ├── completion/
+│                   │   └── test.rs
+│                   ├── file_analysis/
+│                   │   └── test.rs
+│                   ├── file_intents/
+│                   │   └── test.rs
+│                   ├── file_pass/
+│                   │   └── test.rs
+│                   ├── file_run/
+│                   │   └── test.rs
+│                   ├── mode_order/
+│                   │   └── test.rs
+│                   ├── preflight/
+│                   │   └── test.rs
+│                   ├── publication/
+│                   │   └── test.rs
+│                   ├── refusal_order/
+│                   │   └── test.rs
+│                   ├── request/
+│                   │   └── test.rs
+│                   ├── resources/
+│                   │   └── test.rs
+│                   ├── scheduler/
+│                   │   └── test.rs
+│                   ├── seams/
+│                   │   └── test.rs
+│                   ├── shared_walk/
+│                   │   └── test.rs
+│                   ├── submission/
+│                   │   └── test.rs
+│                   └── union_rows/
+│                       └── test.rs
+└── tests/
+    ├── allocations.rs
+    ├── bdd.rs
+    ├── crossings.rs
+    ├── points.rs
+    ├── worker.rs
+    ├── fixtures/
+    │   └── django/
+    │       └── scan.capture
+    └── support/
+        └── mocks.rs
+```
+
+### Execute test placement audit for review
+
+The [test inventory](tests.tsv) names 185 cases. Of 181 source-owned cases, 151 are Rust scan use-case cases, 11 are scenarios in the scan acceptance feature, 17 belong to scanning, one to completeness and one to screening pass. Four cases use package test targets. The following proposal applies to execute and preserves those case IDs.
+
+| Owner and access | Proposed placement |
+| --- | --- |
+| Public scan use case, crossing counts and worker substitution | `tests/suites/inbound/use_cases/scan/contract.rs` holds `scan_crossings_equal_the_cells_read` and `replacement_owns_its_worker`. Register both as ordinary libtest cases. |
+| Public scan use case, point accounting | `tests/suites/inbound/use_cases/scan/points.rs` holds `execute_enters_every_point`. It checks every expected enter, leave and outcome, independently of elapsed time. |
+| Public scan use case, heap | `tests/suites/inbound/use_cases/scan/allocations.rs` holds `scan_allocates_nothing_per_cell`. The dedicated allocator target owns the DHAT process. |
+| Scan orchestration and native BDD | Keep private Rust cases under the owning `use_case_test` module. Keep the 11 named scenarios, steps and `tests/bdd.rs` in their native acceptance harness. |
+| Private domain services | Keep module tests beside `carrying`, `completeness`, `crossing_origins`, `file_relations`, `scanning` and `screening_pass`. An independently justified public service contract would use `tests/suites/domain/<service>/contract.rs`. |
+
+A domain crate can use a subject such as `tests/suites/row_lookup/` because its source assigns one service owner to that subject. A nu-hex crate can have both an inbound use case and a domain service for the same subject. Keeping the source role in the path identifies which implementation the test drives. Execute has seven independently replayable implementations, one use case and the six services above. Section 9.1 maps all seven. Replays that reach private constructors, methods or outputs compile into the optimized library harness under `#[cfg(test)]`.
+
+The [move inventory](moves.tsv) and [sheet](sheet.md) specify the local doubles. A recording `CrossFileSink` and `HostTables` collect calls, and fixed `ProjectTables` supplies answers. `CrossingRun` counts the real trait calls made by the production scan, `LocalOff` removes observation for the allocation proof, `PointRecorder` checks point events and `ScriptedWorker` tests worker ownership. Keep each double local to its consumers. The checked real-project input and expected outputs belong under `tests/fixtures/`.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -974,6 +1156,60 @@ Places with deliberately no point: locating one row (per row), decoding a filled
 count (per element), and the five unit services (`ScanningService`, `CarryingService`, `CrossingOriginsService`,
 `CompletenessService`, `FileRelationsService`), which take no kit and are measured at the points around them. The point
 type `ExecutePoint` and its `From<ExecutePoint> for PointName` are private.
+
+### 9.1 Component replays
+
+Execute uses the nu-hex source roles in [its sheet](sheet.md). Each bench file exercises its own production
+component directly. These are all seven covered implementation files in [the move inventory](moves.tsv).
+
+| Production source | Replay file |
+|---|---|
+| `src/inbound/use_cases/scan/use_case.rs` | `benches/inbound/use_cases/scan.rs` |
+| `src/domain/scanning/service.rs` | `benches/domain/scanning.rs` |
+| `src/domain/screening_pass/service.rs` | `benches/domain/screening_pass.rs` |
+| `src/domain/carrying/service.rs` | `benches/domain/carrying.rs` |
+| `src/domain/crossing_origins/service.rs` | `benches/domain/crossing_origins.rs` |
+| `src/domain/completeness/service.rs` | `benches/domain/completeness.rs` |
+| `src/domain/file_relations/service.rs` | `benches/domain/file_relations.rs` |
+
+The shared trait and execution order are defined in [ReplayCase and the shared runner](../../profiling.md#replaycase-and-the-shared-runner).
+
+Tastemaker enforces three rules on this layout.
+
+1. Each covered source file has its matching bench file.
+2. Each matching bench file contains at least one implementation of the shared dev-tooling trait `ReplayCase`.
+3. Every type implementing that trait in the file has a name ending in `Replay`. The crate chooses the prefix.
+
+`benches/performance.rs` is the Cargo entry point for the shared runner. Compile the case modules in the
+package's optimized library test harness under `#[cfg(test)]` at their owning modules. The runner selects
+cases there so even a private service and its result can be exercised directly. Prepare the harness before
+sampling. This keeps test access private and allows each case to run from a clean checkout with only the
+execute package and its dependencies. Keep the existing N/4N growth checks.
+
+Use a crate-owned capture from a pinned Django run. Record its project and engine revisions, settings,
+file identity, worker state and fixture digest alongside the expected outputs. Restore inputs and recorded
+collaborator replies in the original order. The shared runner supplies the kit, calls `prepare` before each
+sample, measures `run`, and calls `verify` after measurement. Two independently selectable examples follow.
+
+| Case | Prepare | Run | Verify |
+|---|---|---|---|
+| `ScanReplay` | Construct the production `ScanUseCaseImpl` with fixture-backed ports, the recorded scan input and worker scratch. | Call `ScanUseCase::scan` for that file. | Compare the scan counters, ordered findings, frontier writes and observed collaborator calls against the capture. |
+| `ScreeningPassReplay` | Construct the production `ScreeningPassService` with the recorded screen responses and runner's kit. Restore the file's lent facts, symbols and scratch. | Call `ScreeningPass::pass` directly. | Compare the ordered binding identities and verdicts in `ScreenedFile::rules()` against the capture. |
+
+For a local comparison, run the selected case on reference and candidate with the same capture and tool settings.
+Both must reproduce the expected result. Keep fixture decoding and verification outside the measured interval.
+The per-file case can report its CPU and the allocation or heap evidence from their separate profiler runs.
+For a hot helper, measure the captured batch and retain the enclosing production point specified above.
+
+### 9.2 Whole-program proof
+
+Run the metered executable on the same pinned project and settings. The root supplies the kit to the real
+scan and screening implementations and their dependencies. Verify the full findings against the reference.
+For a captured file that exercises both screening passes, check its `execute.scan` span and the nested
+`execute.scan.contents`, `execute.scan.fill` and `execute.scan.checks` spans. Compare local evidence using
+the same point names and capture identity. Separate inclusive scan time from child time. Report process-wide
+heap at process scope. Require the applicable tool evidence and documented host refusals specified in
+[the profiling contract](../../profiling.md#92-where-the-numbers-come-out).
 
 ## 10. Decisions
 

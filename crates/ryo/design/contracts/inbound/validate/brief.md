@@ -1,7 +1,7 @@
 # Build inbound/validate
 
 BEAD: ryo-fmx3.1.13.23.5.22            WORKTREE: /workspaces/ryo-build/validate
-BRANCH: claude/ryo-tree-validate            PR BASE: claude/ryo-tree-programs
+BRANCH: claude/ryo-tree-validate            PR BASE: claude/ryo-tree-languages
 CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate  (library ryo_validate)
 
 ## 0. Beads
@@ -242,10 +242,10 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.9):
    passes no table value (sheet 9).
 
 6. PROFILE
-   MAY IMPORT: table, relations, operators, ryoql, plan, language, measure; dev: divan
+   MAY IMPORT: table, relations, operators, ryoql, plan, language, instrumentation; dev: divan
    TAKES INSTRUMENTS: both adapter factories and `ValidateUseCaseImpl::new`, `I:
-   ryo_measure::instruments::interface::Instruments` (generic, never
-      dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and every judged image)
+   instrumentation::Instruments` (generic, never
+      dyn); the edge hands a clone of its adapter (`instrumentation::Off` in the product and every judged image)
    POINTS: `validate.validate` (`Validate`); `validate.validate.kinds` (`Kinds`); `validate.validate.check` (`Check`);
       `validate.validate.judge` (`Judge`); `validate.validate.locate` (`Locate`); `validate.validate.summary`
       (`Summary`)
@@ -434,7 +434,7 @@ Verify every line before you say done.
 | N54 | zero cost off | product and gate images pass `InstrumentsOff`; I9 and I12 require G1, G4–G6 | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | n/a |
 | N56 | PROFILE item complete | item 6; `profiling.py static inbound/validate` prints nothing | Builder |
-| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
+| N57 | IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | Builder |
 | N58 | no withdrawn profiling design | none on the listing | Builder |
 | N59 | crate in every per-crate measure | I7/I8/I11 verify raw receipts, full keys, units, targets, positive samples, zero I/O and every point | Integrator |
 
@@ -455,7 +455,10 @@ Put a compile_fail,E0603 doctest on ValidateRequest that imports the private Val
 Put one compile_fail,E0603 doctest on each public factory. Each imports its private adapter by the full module
 path in api.txt. These verify the visibility of all three paths against the real crate.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::ThreadId;
 use std::time::{Duration, Instant};
 
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut, Unmeasured};
+use instrumentation::{Instruments, OutcomeName, PointName, MeasurementCount, Unmeasured};
 use ryo_profile::outbound::instruments::factory;
 use ryo_profile::outbound::instruments::interface::{InstrumentsPort, RunClocksPort};
 use ryo_profile::outbound::instruments::types::{InstructionControl, ClocksLine, MeterLine, MeterLines, PerfControl, TraceFile};
@@ -156,8 +156,7 @@ impl Instruments for RunClocks {
         open.entry(std::thread::current().id()).or_default().push(OpenPoint { point, began, charged: false });
         Unmeasured
     }
-    fn leave(&self, _start: Self::Start, rows_in: RowsIn, rows_out: RowsOut) {
-        let _row_counts = (u64::from(rows_in), u64::from(rows_out));
+    fn leave(&self, _start: Self::Start, _: &[MeasurementCount]) {
         let now = self.origin.elapsed();
         let mut open = self.open.lock().unwrap_or_else(PoisonError::into_inner);
         let stack = open.entry(std::thread::current().id()).or_default();
@@ -192,7 +191,7 @@ impl Instruments for RunClocks {
         entry.1 += spent;
     }
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        const EPOCH_COMPLETE: OutcomeName = OutcomeName::literal(b"epoch_complete");
+        const EPOCH_COMPLETE: OutcomeName = instrumentation::outcome_literal(b"epoch_complete");
         if <&'static str>::from(point) == "lint.lint" && outcome == EPOCH_COMPLETE {
             self.publish_epoch();
             return;
@@ -269,26 +268,26 @@ fn owner_and_workers() -> ClocksLine {
     let clocks = RunClocks::new();
     let spread = clocks.enter(PointName::from("scheduler.spread"));
     let on_owner = clocks.enter(PointName::from("scheduler.job"));
-    clocks.leave(on_owner, RowsIn::from(1), RowsOut::from(1));
+    clocks.leave(on_owner, &row_counts(1, 1));
     let worker = clocks.clone();
     let joined = std::thread::spawn(move || {
         let job = worker.enter(PointName::from("scheduler.job"));
         let marker = worker.enter(PointName::from("scheduler.off_owner_job"));
         let versions = worker.enter(PointName::from("lint.lint.versions"));
-        worker.leave(versions, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(versions, &row_counts(1, 1));
         let register = worker.enter(PointName::from("lint.lint.register"));
         worker.outcome(PointName::from("lint.lint.register"), OutcomeName::from("charged"));
-        worker.leave(register, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(register, &row_counts(1, 1));
         let delivery = worker.enter(PointName::from("lint.lint.decode"));
         worker.outcome(PointName::from("lint.lint.decode"), OutcomeName::from("charged"));
-        worker.leave(delivery, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(delivery, &row_counts(1, 1));
         let checks = worker.enter(PointName::from("execute.scan.checks"));
-        worker.leave(checks, RowsIn::from(1), RowsOut::from(1));
-        worker.leave(marker, RowsIn::from(0), RowsOut::from(0));
-        worker.leave(job, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(checks, &row_counts(1, 1));
+        worker.leave(marker, &[]);
+        worker.leave(job, &row_counts(1, 1));
     })
     .join();
-    clocks.leave(spread, RowsIn::from(2), RowsOut::from(2));
+    clocks.leave(spread, &row_counts(2, 2));
     if joined.is_err() {
         return ClocksLine::from(String::new());
     }
@@ -310,15 +309,15 @@ fn printed_after_run<P: RunClocksPort>(adapter: P) -> (MeterLines, ClocksLine) {
 /// A measured service as every engine crate writes it: the adapter through `new`, a point around its work, a clone
 /// moved to a worker (mirrors `pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {` @2a207464c:crates/ryo/crates/values/src/profile.rs:113).
 fn service<I: Instruments>(instruments: I) {
-    const WALK: PointName = PointName::literal(b"language.walk");
+    const WALK: PointName = instrumentation::point_literal(b"language.walk");
     let start = instruments.enter(WALK);
     let worker = instruments.clone();
     let joined = std::thread::spawn(move || {
         let job = worker.enter(PointName::from("scheduler.job"));
-        worker.leave(job, RowsIn::from(1), RowsOut::from(1));
+        worker.leave(job, &row_counts(1, 1));
     })
     .join();
-    instruments.leave(start, RowsIn::from(1), RowsOut::from(u64::from(joined.is_ok())));
+    instruments.leave(start, &row_counts(1, u64::from(joined.is_ok())));
 }
 
 /// Findings 2, 4, 6 and 7, ledger L48 and PM ruling R2: the composition the profiler package's two binaries make, one
@@ -400,9 +399,9 @@ fn finish_writers(a: TraceFile, b: TraceFile) {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let left = first.enter(PointName::from("execute.scan"));
-            first.leave(left, RowsIn::from(1), RowsOut::from(2));
+            first.leave(left, &row_counts(1, 2));
             let right = second.enter(PointName::from("lint.lint.decode"));
-            second.leave(right, RowsIn::from(3), RowsOut::from(4));
+            second.leave(right, &row_counts(3, 4));
         });
     });
     let kept = first.clone();
@@ -417,7 +416,7 @@ fn shared_control(control: PerfControl) {
     let second = factory::samples(control);
     let a = first.enter(PointName::from("execute.scan"));
     service(second);
-    first.leave(a, RowsIn::from(0), RowsOut::from(0));
+    first.leave(a, &[]);
 }
 /// The edge's paths: build 139's Chrome trace file and a collector's FIFO (mirrors
 /// `let file = std::env::temp_dir().join(format!("ryo-trace-{}.json", std::process::id()));` @2a207464c:crates/ryo/cli/src/timings.rs:132).
@@ -455,7 +454,7 @@ fn library_rows() -> MeterLines {
     let kit = RunClocks::new();
     for name in ["alpha.walk.syntax", "beta.walk.syntax"] {
         let point = kit.enter(PointName::from(name));
-        kit.leave(point, RowsIn::from(1), RowsOut::from(1));
+        kit.leave(point, &row_counts(1, 1));
     }
     let lines = kit.lines();
     assert!(lines.0.iter().any(|row| row.as_ref().contains("\tryo_alpha\t")));
@@ -549,8 +548,8 @@ fn instruction_windows() {
     let point = PointName::from("probe.nested");
     let a = outer.enter(point);
     let b = inner.enter(point);
-    inner.leave(b, RowsIn::from(1), RowsOut::from(1));
-    outer.leave(a, RowsIn::from(1), RowsOut::from(1));
+    inner.leave(b, &row_counts(1, 1));
+    outer.leave(a, &row_counts(1, 1));
     inner.finish();
     outer.finish();
 }
@@ -563,19 +562,19 @@ fn refused_windows() {
         let start = kit.enter(PointName::from(name));
         if name == "execute.scan.evaluation" {
             let layout = kit.enter(PointName::from("execute.scan.project_tables"));
-            kit.leave(layout, RowsIn::from(1), RowsOut::from(0));
+            kit.leave(layout, &row_counts(1, 0));
         }
         if name == "lint.lint.decode" {
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     let off = kit.enter(PointName::from("scheduler.off_owner_job"));
                     let chunk = kit.enter(PointName::from("lint.lint.decode_chunk"));
-                    kit.leave(chunk, RowsIn::from(1), RowsOut::from(0));
-                    kit.leave(off, RowsIn::from(1), RowsOut::from(0));
+                    kit.leave(chunk, &row_counts(1, 0));
+                    kit.leave(off, &row_counts(1, 0));
                 });
             });
         }
-        kit.leave(start, RowsIn::from(1), RowsOut::from(0));
+        kit.leave(start, &row_counts(1, 0));
         assert!(kit.lines().0.iter().any(|row| row.as_ref().contains(name)));
         let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
         for phase in [ClockKey::Assembly, ClockKey::Second, ClockKey::ReadParse] {
@@ -587,15 +586,15 @@ fn refused_windows() {
 
 /// Exercise accepted/refused with zero output rows and independent per-point totals (entry.rs:319-336).
 fn supplied_outcomes() {
-    const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted");
-    const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
+    const ACCEPTED: OutcomeName = instrumentation::outcome_literal(b"accepted");
+    const REFUSED: OutcomeName = instrumentation::outcome_literal(b"refused");
     let kit = factory::counts();
     for name in ["alpha.judge", "beta.lower"] {
         let point = PointName::from(name);
         for answer in [ACCEPTED, REFUSED, ACCEPTED] {
             let start = kit.enter(point);
             kit.outcome(point, answer);
-            kit.leave(start, RowsIn::from(1), RowsOut::from(0));
+            kit.leave(start, &row_counts(1, 0));
         }
         let records = kit.lines();
         let line = records.0.iter().find(|row| row.as_ref().split('\t').nth(1) == Some(name)).unwrap();
@@ -603,6 +602,15 @@ fn supplied_outcomes() {
             assert!(line.as_ref().split('\t').any(|value| value == field));
         }
     }
+    let point = PointName::from("alpha.scan");
+    let start = kit.enter(point);
+    kit.leave(start, &[MeasurementCount {
+        name: instrumentation::count_literal(b"files_scanned"), value: 4.into(),
+    }]);
+    let records = kit.lines();
+    let scan = records.0.iter().find(|row| row.as_ref().split('\t').nth(1) == Some("alpha.scan")).unwrap();
+    assert!(scan.as_ref().split('\t').any(|field| field == "files_scanned=4"));
+    assert!(!scan.as_ref().split('\t').any(|field| field.starts_with("rows_")));
     kit.finish();
 }
 
@@ -620,7 +628,7 @@ fn delivery_postings() {
             let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
             assert_eq!(RunClocks::seconds(&sums, ClockKey::Assembly), 2.0);
         }
-        kit.leave(start, RowsIn::from(1), RowsOut::from(0));
+        kit.leave(start, &row_counts(1, 0));
         assert!(kit.delivery_workers.lock().unwrap_or_else(PoisonError::into_inner).is_zero());
     }
     let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
@@ -642,4 +650,13 @@ pub fn probes() -> usize {
     finish_writers(trace.clone(), TraceFile(PathBuf::from("second.json")));
     let (rows, clocks) = compose("on", trace, control);
     rows.0.len() + clocks.as_ref().len() + owner_and_workers().as_ref().len() + nested_switch()
+}
+
+/// The two counters this Ryo operation reports.
+fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+    use instrumentation::count_literal;
+    [
+        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+    ]
 }

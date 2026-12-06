@@ -180,7 +180,7 @@ fn constants(terms: &impl Terms, cause: AbsenceCause) -> usize {
 
 /// Ledger L34 (proof): the one column index, the line probe's (finish.rs:1074).
 fn g(i: &ColumnIndex) -> usize {
-    i.get(IndexKey::from(0_u64)).0.len()
+    ryo_table::row_lookup::service::get(i, IndexKey::from(0_u64)).0.len()
 }
 
 /// Ledger L76 (proof, plan's half; ryoql is not on this crate's IMPORTS line): the rules a worker binds, each with
@@ -798,7 +798,7 @@ fn intern_capture(resources: &mut impl Resources, file: CellWord) -> Result<Vec<
 /// Number the absent sentinel before constructing the file translation snapshot (reader_run/packet.rs:104-120).
 fn reserved(source: ryo_execute::AbsentWord) -> Result<ryo_table::ReservedWords, TableError> {
     match source {
-        ryo_execute::AbsentWord::Known(id) => Ok(ryo_table::ReservedWords::new(u64::from(u32::from(id)).into())),
+        ryo_execute::AbsentWord::Known(id) => Ok(ryo_table::table::service::reserved_words(u64::from(u32::from(id)).into())),
         ryo_execute::AbsentWord::Missing => Err(TableError::MissingPublicNull),
     }
 }
@@ -892,10 +892,10 @@ impl<S: Tables> Run<S> for CrossingRun {
 #[derive(Clone, Copy)]
 struct LocalOff;
 
-impl ryo_measure::Instruments for LocalOff {
+impl instrumentation::Instruments for LocalOff {
     type Start = ();
     fn enter(&self, _: PointName) {}
-    fn leave(&self, _: (), _: RowsIn, _: RowsOut) {}
+    fn leave(&self, _: (), _: &[MeasurementCount]) {}
     fn outcome(&self, _: PointName, _: OutcomeName) {}
 }
 
@@ -1115,11 +1115,11 @@ fn symbol_snapshot<S: Tables>(buffers: &mut FileBuffers<S>, slot: &S::Validated,
                 }
                 *previous = file.base().clone();
             }
-            let mut map = ryo_table::WordMap::new(ryo_table::WordRenumbering(base), reserved);
+            let mut map = ryo_table::table::service::word_map(ryo_table::WordRenumbering(base), reserved);
             for raw in base.len() as u64..u64::from(file.count()) {
                 let id = TextId::from(u32::try_from(raw).expect("word ID"));
                 let mapped = run.intern(file.text(id));
-                map.own(raw.into(), u64::from(u32::from(mapped)).into());
+                ryo_table::table::service::own(&mut map, raw.into(), u64::from(u32::from(mapped)).into());
             }
             map
         });
@@ -1233,7 +1233,7 @@ fn typed_visit<W, I, E>(walk: &ryo_language::NumberedWalk<W, I>, request: ryo_la
     needs: ryo_language::RelationNeeds<'_>, named: &[&ryo_language::FileRelation], observer: &dyn ryo_language::FileProject,
     tree: &mut ryo_tree::FileTree, symbols: &mut ryo_language::Symbols, visit: &mut RenderVisit<'_, E>)
     -> Result<Result<(), OperatorFault>, ryo_language::WalkError>
-where W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::Instruments,
+where W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments,
     E: FnMut(ryo_operators::RenderOutcome) -> Result<(), OperatorFault> {
     use ryo_language::TypedReader;
     walk.open_typed().visit(request, needs, named, observer, tree, symbols, visit)?;
@@ -1358,7 +1358,7 @@ fn screen_in_order<F: ScreenFile>(service: &impl ryo_screen::inbound::use_cases:
     verdicts
 }
 
-use ryo_measure::instruments::types::{PointName, OutcomeName, RowsIn, RowsOut};
+use instrumentation::{PointName, OutcomeName, MeasurementCount};
 
 /// Retain ordered point observations across the five fixture bindings (session.rs:434).
 #[derive(Clone, Default)]
@@ -1370,19 +1370,19 @@ enum PointEvent {
     /// Opens a measured interval.
     Enter(PointName),
     /// Closes the interval with its measured row counts.
-    Leave(PointName, RowsIn, RowsOut),
+    Leave(PointName, Vec<MeasurementCount>),
     /// Records the decision committed by the scan.
     Answer(PointName, OutcomeName),
 }
 
-impl ryo_measure::instruments::interface::Instruments for PointRecorder {
+impl instrumentation::Instruments for PointRecorder {
     type Start = PointName;
     fn enter(&self, point: PointName) -> Self::Start {
         self.0.lock().unwrap().push(PointEvent::Enter(point));
         point
     }
-    fn leave(&self, point: PointName, input: RowsIn, output: RowsOut) {
-        self.0.lock().unwrap().push(PointEvent::Leave(point, input, output));
+    fn leave(&self, point: PointName, counts: &[MeasurementCount]) {
+        self.0.lock().unwrap().push(PointEvent::Leave(point, counts.to_vec()));
     }
     fn outcome(&self, point: PointName, name: OutcomeName) {
         self.0.lock().unwrap().push(PointEvent::Answer(point, name));
@@ -1402,7 +1402,7 @@ fn recording_outcomes<'s, U: ScanUseCase, X: CrossFileSink<U::Store>>(scan: &'s 
     for event in events.iter() {
         match event {
             PointEvent::Enter(point) => entered.push(*point),
-            PointEvent::Leave(point, _, _) => assert_eq!(entered.pop(), Some(*point)),
+            PointEvent::Leave(point, _) => assert_eq!(entered.pop(), Some(*point)),
             PointEvent::Answer(_, _) => (),
         }
     }
@@ -1449,7 +1449,7 @@ trait Entry<E: ScanEnv>: Send + Sync {
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's>;
 }
 
-impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::Instruments>
+impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments>
     Entry<E> for ryo_language::NumberedWalk<W, I> {
     fn open<'s>(&'s self, service: &'s ScanUseCaseImpl<E>)
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {

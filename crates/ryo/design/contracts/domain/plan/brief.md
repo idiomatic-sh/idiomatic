@@ -1,8 +1,14 @@
 # Build domain/plan
 
 BEAD: ryo-fmx3.1.13.23.5.10            WORKTREE: /workspaces/ryo-build/plan
-BRANCH: claude/ryo-tree-plan            PR BASE: claude/ryo-tree-language
+BRANCH: claude/ryo-tree-plan            PR BASE: claude/ryo-tree-ryoql
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-plan  (library ryo_plan)
+
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
 
 ## 0. Beads
 
@@ -72,7 +78,7 @@ Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
 | 11 | `judge` with observations: no kind check, the typed checked step count or its deferred error |
 | 12 | the kind check binds each pattern when asked, per rule, as `names_kind` |
 | 13 | an observing rule's pack refusal is `PlanError::UnplannedPack`, build 139's joined lines |
-| 14 | `Steps` carries every fact the cut reads; `PartitionedRule::new` |
+| 14 | `Steps` carries every fact the cut reads; `partition::service::partitioned_rule` |
 | 15 | `Plan.relations: Vec<PlanRelation>`; the cut's `origin` and `native_child` move here |
 | 16 | Owner D7: take upgrades 2 and 3 in this build; one batch lowering and admission from retained shapes |
 | 17 | Accepted D8: tests and probes mock imported traits locally; plan exports no test code and has no Cargo features |
@@ -112,72 +118,7 @@ Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
    performance, path benches/performance.rs, harness = false. Declare no Cargo features. The src tree (sheet 5t Files; every
    `<dir>.rs` holds `mod` lines only):
 
-   ```text
-   idiomatic-sh-ryo-plan/
-   ├── Cargo.toml                          # the manifest: the seven Ryo crates and five outside crates of item 1, the bench
-   ├── benches/                            # benchmarks only; never built into the product
-   │   └── performance.rs                  # divan: lower/*, passes/*, partition/* at N and 4N
-   ├── tests/                              # integration tests that need the crate's public face only
-   │   └── points.rs                       # plan_enters_every_point over a local Instruments event log
-   └── src/                                # the crate's code, one folder per concept
-       ├── lib.rs                          # concept mod lines and the flat pub use of the listing
-       ├── lower.rs                        # mod lines of the lower concept
-       ├── lower/                          # the public concept: lowering, merging, judging
-       │   ├── interface.rs                # Lower contract for load, merge and validation
-       │   ├── service.rs                  # LowerService<E>, new; LowerEnv (eight members); impl Lower
-       │   ├── service_test.rs             # the lowering, split, merge and judge tests
-       │   ├── types.rs                    # the request, plan, emit and context types, PlanLoweringError, PlanPoint (+ From)
-       │   ├── constants.rs                # the capture separator "/", a constant at every caller today
-       │   ├── errors.rs                   # PlanError { MissingEmit, UnknownKind, Unplanned, Refused, UnplannedPack, Admission }
-       │   ├── step_nodes.rs               # mod lines of the step_nodes value
-       │   ├── step_nodes/                 # the (binding, local step) to node map
-       │   │   ├── value.rs                # StepNodes (private slot lists, one per binding), node
-       │   │   └── value_test.rs           # step_nodes_answer_slots
-       │   ├── rule_id.rs                  # mod lines of the rule_id value
-       │   └── rule_id/                    # the one rule id, checked at construction
-       │       ├── value.rs                # RuleId: TryFrom<WrittenText>, Display
-       │       ├── value_test.rs           # blank text refused
-       │       └── errors.rs               # RuleIdSchemaError { Blank }, Display and Error
-       ├── expansion.rs                    # mod lines of the expansion concept
-       ├── expansion/                      # crate-private: numbered, hash-consed steps and argument reading
-       │   ├── interface.rs                # pub(crate) trait Expansion { expand }
-       │   ├── service.rs                  # the lowering; argument reading (given, operators, filters) with its faults
-       │   ├── service_test.rs             # the lowering's carried and restated rows
-       │   ├── types.rs                    # SourceFrame, SharedSteps (append, finish: the one hash-consing)
-       │   ├── constants.rs                # MISSING_RETURNED_STEP
-       │   ├── steps.rs                    # mod lines of the steps value
-       │   └── steps/                      # one pack's steps, named by the two seams
-       │       ├── value.rs                # Steps (public, private fields)
-       │       └── value_test.rs           # its own tests
-       ├── typing.rs                       # mod lines of the typing concept
-       ├── typing/                         # crate-private: each step's typed columns and the refusals that need them
-       │   ├── interface.rs                # pub(crate) trait Typing { typed, contracted, emitted }
-       │   ├── service.rs                  # TypingService<'c, O: OperatorCatalog>
-       │   ├── service_test.rs             # judge tests for plan-owned section 7 rows
-       │   ├── types.rs                    # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide, ArgumentFault, LocatedFault
-       │   └── errors.rs                   # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-       ├── passes.rs                       # mod lines of the passes concept
-       ├── passes/                         # the injected marking passes
-       │   ├── interface.rs                # pub trait Passes { mark }
-       │   ├── service.rs                  # PassesService<I>: semijoins, counts, axes with pushdown
-       │   └── service_test.rs             # the carried pass tests
-       ├── kind_check.rs                   # mod lines of the kind_check concept
-       ├── kind_check/                     # crate-private: each rule's first unknown kind word
-       │   ├── interface.rs                # pub(crate) trait KindCheck { unknown }
-       │   ├── service.rs                  # binds each pattern through operators' Compare when asked, per rule
-       │   ├── service_test.rs             # main's 20 kind rows restated
-       │   └── types.rs                    # KindVerdict
-       ├── partition.rs                    # mod lines of the partition concept
-       ├── partition/                      # the injected cut
-       │   ├── interface.rs                # pub trait Partition { cut }
-       │   ├── service.rs                  # PartitionService<I>: build 139's cut, per rule at load; origin, native_child
-       │   ├── service_test.rs             # the cut contract with its planted bugs; main's cut rows
-       │   ├── types.rs                    # RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice
-       │   ├── partitioned_rule.rs         # mod lines of the partitioned_rule value
-       │   └── partitioned_rule/           # one rule's cut as the seam answers it
-       │       ├── value.rs                # PartitionedRule (private fields), new(RuleCut, RuleSlice, scopes)
-       │       └── value_test.rs           # its own tests
-   ```
+See the complete [package directory tree](spec.md#plan-crate-directory-structure) and its source role ownership table.
 
    No nu-hex folder; no `dyn`; every interface without default bodies.
 
@@ -219,7 +160,7 @@ Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
    | Use case | `Lower` (lower, logical, judge), `Send + Sync` |
    | Injected seams (named for their dirs) | `Passes` (mark, over `&mut Steps`), `Partition` (cut, over `&Steps` and a `RuleOrdinal`); the values `Steps` (private fields: every fact the cut reads, spec.md 5.2), `PartitionedRule` (private fields, `new(RuleCut, RuleSlice, scopes)`) |
    | Types | LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue, DeclaredShape, ObservationProducer, RuleRole, RuleId, RuleIdSchemaError, Plan, PlanRelation, RelationSource, WorkerRule, BindingNumber, BindingSlice, GivenBase, BaseAlias, PlannedRule, UnplannedRule, UnplannedPack, UnplannedLine, PackAlias, RuleEmit, PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanError (Clone, Debug, Display), PlanLoweringError, StepNodes; the cut: BaseUse, RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice |
-   | Points | Private `PlanPoint` (12 variants, lower/types.rs) and `impl From<PlanPoint> for ryo_measure::instruments::types::PointName` |
+   | Points | Private `PlanPoint` (12 variants, lower/types.rs) and `impl From<PlanPoint> for instrumentation::PointName` |
    | Ports | none |
    | Factories (not a contract) | `LowerService<E>` + `new(E::Compare, E::Catalog, E::Description, E::Terms, E::Operators, E::Passes, E::Partition, E::Instruments)`, `LowerEnv` with its eight members; `PassesService<I>` + `new(I)`; `PartitionService<I>` + `new(I)` |
    | Must not be public (NO LONGER PUBLIC gives each reason) | Expansion, Typing, KindCheck and their services; SharedSteps, SourceFrame, StepColumns, TypingError, ArgumentFault, LocatedFault, KindVerdict, PlanningStage; build 139's `plan_lowering::{lowered, mark_through, passed}`, FinishPlan, `kind_check::{asked, unknown_word, unknown_message}`; the executor's partition and demand functions; test code is private |
@@ -301,7 +242,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `LowerService::<E>::new(E::Compare, E::Catalog, E::Description, E::Terms, E::Operators, E::Passes, E::Partition, E::Instruments)` where `E: LowerEnv` | operators' comparisons (`ryo_operators::Compare + Send + Sync`); relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the passes (`ryo_plan::passes::interface::Passes`); the cut (`ryo_plan::partition::interface::Partition`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`) compositions; handed to programs and validate |
+   | `LowerService::<E>::new(E::Compare, E::Catalog, E::Description, E::Terms, E::Operators, E::Passes, E::Partition, E::Instruments)` where `E: LowerEnv` | operators' comparisons (`ryo_operators::Compare + Send + Sync`); relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the passes (`ryo_plan::passes::interface::Passes`); the cut (`ryo_plan::partition::interface::Partition`); the adapter (`instrumentation::Instruments`) | edges/cli (`resources::run`), edges/sdk (`Linter::new`, `query::run`) compositions; handed to programs and validate |
    | `PassesService::new(I)` | the adapter | the same edges, passed in as `E::Passes` |
    | `PartitionService::new(I)` | the adapter | the same edges, passed in as `E::Partition` |
 
@@ -321,7 +262,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
    replay/batch}.rs). spec.md section 9: D8 requires a featureless manifest. The capture
    separator, today an `Option<&str>` threaded through query_parts/finish_plan, is the constant "/" in
    lower/constants.rs. Swappable parts instead: the passes and the cut. Measuring: 12 points through the injected
-   adapter, none inside a per-element loop; default compositions pass `ryo_measure::InstrumentsOff`.
+   adapter, none inside a per-element loop; default compositions pass `instrumentation::Off`.
 
 5. WRITE THE TESTS (tests.tsv, 182 rows)
 
@@ -357,11 +298,11 @@ first-seen producer aliases. A single NotGiven retains the query wording.
    types named are load-time data (sheet 9).
 
 6. PROFILE
-   MAY IMPORT: table, tree, symbols, relations, operators, ryoql, measure; dev: divan
+   MAY IMPORT: table, tree, symbols, relations, operators, ryoql, instrumentation; dev: divan
    TAKES INSTRUMENTS: `LowerService::new`, `PassesService::new`, `PartitionService::new`: each
-      `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its
+      `I: instrumentation::Instruments` (generic, never dyn), or `E::Instruments` of its
       environment;
-      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `plan.lower` (`Lower`, Lower::lower); `plan.lower.pack` (`LowerPack`, one compatible catalog group);
       `plan.expansion` (`Expansion`); `plan.typing` (`Typing`); `plan.passes.uses` (`PassUses`, in PassesService before
       the passes); `plan.passes.semijoins` (`PassSemijoins`); `plan.passes.counts` (`PassCounts`); `plan.passes.axes`
@@ -380,13 +321,13 @@ first-seen producer aliases. A single NotGiven retains the query wording.
       through `LowerEnv::Partition`; `PartitionService::new(I)` is build 139's cut
    OWNS: none. P38 covers plan. Benchmarks owns the per-rule compile and case times in bench-verify.
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
-      `InstrumentsOff::new()` and bench-local inputs: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing
+      `instrumentation::Off` and bench-local inputs: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing
       ns-per-element, ns-per-element-4n, growth-percent. Benchmark LowerService::lower(request),
       logical(plan, bindings, continuation) and judge(checked, kinds) on N and 4N rules or steps.
       PassesService::mark(&mut steps(n)) and PartitionService::cut(&steps(n), first_rule) exercise actual graph shapes.
       The bench target includes src/lib.rs at its root to use crate-private step construction in setup.
       Keep its chain builder private to benches/performance.rs. Give each timed mark a fresh chain.
-      Each uses the public constructor and InstrumentsOff::new(). Compare both sizes against their keyed locks.
+      Each uses the public constructor and instrumentation::Off. Compare both sizes against their keyed locks.
    LANDING GATE: none (no per-step point)
    DONE WHEN: I11, I12, I13, I14, I16
 
@@ -461,7 +402,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt section headings | Builder |
 | A2 | one trait per concept, each method covered by local service tests | `Lower` (lower, logical, judge); `Passes`, `Partition` named for their dirs (api.txt, USE CASES) | Builder |
 | A3 | each port declared by the crate that uses it | plan owns both consumed seams in USE CASES; PORTS is empty | Builder |
-| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `PartitionedRule::new` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
+| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `partition::service::partitioned_rule` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
 | A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt, FACTORIES) | Builder |
 | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_plan` prints nothing | Builder |
@@ -552,7 +493,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | N33 | rows in and out | `plan.lower` rules in and out, `plan.expansion` steps out, `plan.logical` rules in, nodes out | Integrator |
 | N34 | outcomes | each emitting rule at Lower and each judgment at Judge calls Instruments::outcome with ACCEPTED or REFUSED; verify both exact counts in counts rows | Integrator |
 | N35 | growth at N and 4N | BENCH line of item 6 | Integrator |
-| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `lower/*`, `passes/*`, `partition/*` | Integrator |
+| N36 | micro-bench of every use case through public `new` with `instrumentation::Off` | `lower/*`, `passes/*`, `partition/*` | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 7) | Integrator |
 | N38 | binary size by crate | `P39-binary-bytes` in build-profile for every linking image, with image identity | Integrator |
 | N39 | compile time by crate | `P40-compile-s` for the actual compilation unit in build-profile | Integrator |
@@ -573,7 +514,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | N54 | zero cost off | G1 and all G4–G6 plain-image, twin, install and feature checks in I15 | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | n/a |
 | N56 | brief has its PROFILE item | item 6 and I11–I16; B4 runs profiling.py static and check-workorders.py | Builder |
-| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
+| N57 | IMPORTS and MAY IMPORT name instrumentation | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
 | N59 | complete profile evidence | I12–I14 join build, crate bench, workload and zero-file by ryo_plan; reconcile every kind, component and entered point to raw captures | Integrator |
 
@@ -588,13 +529,16 @@ B1–B4 run in the assembled crate workspace.
 Run the integration blocks in order in one Bash session with `set -eu -o pipefail`.
 Supply the verified REPLAY_GATE_CONFIG from the paired reference replay bundle (gate-nocopy.md §8.1).
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-plan --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | exits 0 with an empty diff |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-plan --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-plan --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | the PROFILE item and the listing agree | `python3 "$C/checks/profiling.py" static domain/plan && python3 "$C/checks/check-workorders.py"` | exits 0 with no diagnostics |
 
 ```bash

@@ -289,8 +289,8 @@ figures below are orientation only):
 6. PROFILE
    TAKES INSTRUMENTS: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`,
       `factory::rayon_over`,
-      `factory::sequential`, each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge
-      hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      `factory::sequential`, each `I: instrumentation::Instruments` (generic, never dyn); the edge
+      hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `scheduler.spread` (`Spread`); `scheduler.run` (`Run`); `scheduler.job` (`Job`) (per step);
       `scheduler.off_owner_job` (`OffOwnerJob`) (per step); `scheduler.on_owner`
       (`OnOwner`); `scheduler.workers_to_start` (`WorkersToStart`). Build 139's clocks: every job runs inside one
@@ -326,7 +326,7 @@ figures below are orientation only):
       admission or delivery chunk): +0.2% instructions or
       less against build 139 on fastapi and dagster,
          with InstrumentsOff.
-   MAY IMPORT: measure (idiomatic-sh-ryo-measure); no Ryo dev dependencies.
+   MAY IMPORT: instrumentation (idiomatic-instrumentation); no Ryo dev dependencies.
    DONE WHEN: B4, I1, I7, I8, I9, I10, I11, I12
 
 7. HOLD THE PERFORMANCE
@@ -408,7 +408,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 | D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; the tree of step 1 | Builder |
 | D3 | behaviour one trait in interface.rs, impl in the role file, no I/O in domain | use cases in `inbound/use_cases/*/{interface,use_case}.rs`; no domain concept | Builder |
 | D4 | no file over the length rule, no catch-all names | names of step 1 | Integrator (`tm check`) |
-| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `measure` = MAY IMPORT | Builder |
+| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `instrumentation` = MAY IMPORT | Builder |
 | E1 | no open tm-entries.md section 5.15 row | V65 FIXED | Builder |
 | E2 | `crate-scheduler` and spec entry exist at the new path | step 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | `port-takes-no-settings` glob holds at the new path | Builder |
@@ -500,7 +500,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 | N54 | zero cost off: product and gate pass `InstrumentsOff` | G1 lines of section 5; edges compose | Integrator |
 | N55 | per-step points have landing-gate lines | LANDING GATE for Job and OffOwnerJob | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static outbound/scheduler` prints nothing | Builder |
-| N57 | IMPORTS names measure | sheet IMPORTS `measure` = MAY IMPORT | Builder |
+| N57 | IMPORTS names instrumentation | sheet IMPORTS `instrumentation` = MAY IMPORT | Builder |
 | N58 | no withdrawn profiling design | profiling.py static | Builder |
 | N59 | crate in every per-crate measure's output | I11/I12 verify four distinct profile roles, six points, raw observer artifacts and quiet Off | Integrator |
 
@@ -516,13 +516,16 @@ root. Use Bash with the built collector, ryo, ryo-profile and ryo-profile-alloc 
 priced image directories and tag prepared
 by gate-nocopy.md §8.1 and §8.4 in the same shell. Define install_g6 from §8.6 for I9.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | normalized listing plus real-crate caller probes and full listing match api.txt (39 lines) | see B2 below | normalized diff is empty; real probes compile; the full listing matches |
-| B3 | workspace lints and every test that reaches no stub body passes | `cargo clippy -p idiomatic-sh-ryo-scheduler --all-targets --all-features -- -D warnings` and `cargo test -p idiomatic-sh-ryo-scheduler --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B3 | workspace lints and all applicable package tests pass | `cargo clippy -p idiomatic-sh-ryo-scheduler --all-targets --all-features -- -D warnings` and `cargo test -p idiomatic-sh-ryo-scheduler --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | complete PROFILE and work order | `python3 "$C/checks/profiling.py" static outbound/scheduler && python3 "$C/checks/check-workorders.py" "$C"` | both exit 0 |
 
 ```bash

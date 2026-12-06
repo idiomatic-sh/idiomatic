@@ -712,8 +712,8 @@ listing line now names its concept directory and primitive file (`ryo_plan::lowe
 - **Argument reading stays in plan** (`expansion`: `given`, `operators`, `filters`), so each operator's arguments are
   read once and its argument-shape refusals (the G rows of spec.md section 7) are decided there; operators sits below
   ryoql and cannot name `Call` (decision 2).
-- **`RuleId`'s `TryFrom<WrittenText>`** lives in its value file `src/lower/rule_id/value.rs` with `RuleIdSchemaError` in
-  `src/lower/rule_id/errors.rs` (V73): a value's checked construction is its `value.rs`, not a `schemas.rs`.
+- **`RuleId`'s `TryFrom<WrittenText>`** lives in its value file `src/lower/types.rs` with `RuleIdSchemaError` in
+  `src/lower/errors.rs` (V73): lower/service.rs validates RuleId and implements the checked conversion.
 - **Start-up.** A lint load runs no typed check (decision 9, owner D3): typing runs in `judge`, which lint asks only to
   word a rule lowering refused, so the lint path's start-up work is build 139's.
 Types kept: every type of the listing; none renamed but the two above. Listing: 212 lines, 47 of them root
@@ -744,68 +744,11 @@ paired String conversions`;
   gives the text).
   Where that conversion is written (a `schemas.rs`, V73) is part of the pending layout.
 - Rows V19, V36, V44 and V73 of tm-entries.md section 5.15 are resolved by the domain pattern (5g): `Lower` re-exported
-  at the root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/rule_id/value.rs`.
+  at the root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/types.rs`.
 
-**Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.1.0`):
+**Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.2.0`):
 
-```text
-crates/ryo/crates/domain/idiomatic-sh-ryo-plan/src/
-├── lib.rs                        # mod lines and the flat pub use of the listing
-├── lower.rs                      # mod lines only
-├── lower/                        # the public concept: lowering, merging, judging
-│   ├── interface.rs              # pub trait Lower: Send + Sync { lower, logical, judge }
-│   ├── service.rs                # LowerService<E>, new; LowerEnv { Compare, Catalog, Description, Terms, Operators, Passes, Partition, Instruments }; impl Lower: lower runs
-│   │                             expand and mark each compatible batch, split emitting rules, then check kinds and partition each
-│   │                             rule's plan; logical merges the given rules through SharedSteps
-│   ├── service_test.rs           # the tests of the file beside it
-│   ├── types.rs                  # LowerRequest, PackPrograms, PackRule, RuleContext, ContextObservation, ContextTable, ContextEntry, ContextValue,
-│   │                             DeclaredShape, ObservationProducer, RuleRole, Plan, PlannedRule, UnplannedRule, RuleEmit,
-│   │                             PlanEmit, EmitSubject, JudgedQuery, UnknownKind, WrittenText, PlanLoweringError
-│   ├── constants.rs              # the capture separator "/"
-│   ├── errors.rs                 # PlanError { MissingEmit, UnknownKind, Unplanned, Refused, UnplannedPack, Admission }
-│   ├── step_nodes.rs             # mod lines only
-│   ├── step_nodes/               # the (binding, local step) to node map logical hands over
-│   │   ├── value.rs              # StepNodes (private slot lists, one per binding), node
-│   │   └── value_test.rs         # the tests of the file beside it
-│   ├── rule_id.rs                # mod lines only
-│   └── rule_id/                  # the one rule id, checked when made
-│       ├── value.rs              # RuleId: TryFrom<WrittenText>, Display
-│       ├── value_test.rs         # the tests of the file beside it
-│       └── errors.rs             # RuleIdSchemaError
-├── expansion.rs                  # mod lines only
-├── expansion/                    # crate-private: numbered, hash-consed steps and argument reading
-│   ├── interface.rs              # pub(crate) trait Expansion { expand }: numbered, hash-consed steps; argument reading
-│   │                             (given, operators, filters) with its faults; the SourceFrame each fragment instance pushes
-│   ├── service.rs                # the lowering itself, argument faults included
-│   ├── service_test.rs           # the tests of the file beside it
-│   ├── types.rs                  # SourceFrame, SharedSteps (crate-private: append, finish; the one hash-consing, used by
-│   │                             each pack's numbering, each rule's split and logical's merge)
-│   ├── constants.rs              # MISSING_RETURNED_STEP (moved from ryoql's assembling)
-│   ├── steps.rs                  # mod lines only
-│   └── steps/                    # numbered calls and facts borrowed by the seams
-│       ├── value.rs              # public Steps with private graph and provenance
-│       └── value_test.rs         # direct readers, emitted steps and ordered bases
-├── typing.rs                     # mod lines only
-├── typing/                       # crate-private: each step's typed columns and the refusals that need them
-│   ├── interface.rs              # pub(crate) trait Typing { typed, contracted, emitted }
-│   ├── service.rs                # TypingService<'c, O: OperatorCatalog>
-│   ├── service_test.rs           # the tests of the file beside it
-│   ├── types.rs                  # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide,
-│   │                             ArgumentFault (25 reasons), LocatedFault { origin, error }
-│   └── errors.rs                 # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-├── passes.rs                     # mod lines only
-├── passes/{interface.rs, service.rs, service_test.rs}             # pub trait Passes: Send + Sync { mark }; PassesService<I>, new(I): semijoins, counts, axes with pushdown, build 139's `mark_through`
-├── kind_check.rs                 # mod lines only
-├── kind_check/{interface.rs, service.rs, service_test.rs, types.rs}  # pub(crate) trait KindCheck { unknown }; KindVerdict
-├── partition.rs                  # mod lines only
-├── partition/{interface.rs, service.rs, service_test.rs, types.rs}   # pub trait Partition: Send + Sync { cut }; PartitionService<I>, new(I), origin, native_child;
-│                                 types.rs: the public RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes,
-│                                 NodeDemand, RuleSlice, FileSlice
-├── partition/partitioned_rule.rs  # mod lines only
-└── partition/partitioned_rule/   # each rule's ordinary scopes, cut and slice
-    ├── value.rs                  # PartitionedRule with a public constructor
-    └── value_test.rs             # preserves scopes for project-only rules
-```
+See the complete [package directory tree](spec.md#plan-crate-directory-structure) and its source role ownership table.
 
 No nu-hex folder (`no-hex-folders`); no `dyn` (`static-domain-interfaces`); every interface without default bodies.
 
@@ -823,11 +766,11 @@ The following names are implicit at their call sites or appear only in a public 
 | ContextEntry, ContextValue, EmitSubject, PackAlias, UnplannedLine | Public table inputs, written emits and refusal payloads nest these values. Programs reads them through their containing types. |
 | Cut, FileSlice, BindingSlice::FileSlice, RuleEmit, KeyBytes and bytes | Admission retains the actual cut and slice. Programs interns each borrowed crossing key; execute reads the written emit. |
 | NotGiven, OperatorArgument, RelationArgument, UnknownFragment, UnknownParameter, UnknownStep, UnnamedColumn, Unread | Alternatives of the public PlanLoweringError carried by PlanError and UnplannedLine. |
-| Passes::mark, Partition::cut, Steps::{calls, readers, replace, shape, emitted, emit, bases}, BaseUse, PartitionedRule::new | LowerEnv admits outside implementations. Marking reads emitted flags even for steps with readers (plan_lowering/readers/service.rs:21–32). Cutting needs actual catalog and host facts (replay/batch.rs:149–165). |
+| Passes::mark, Partition::cut, Steps::{calls, readers, replace, shape, emitted, emit, bases}, BaseUse, partition::service::partitioned_rule | LowerEnv admits outside implementations. Marking reads emitted flags even for steps with readers (plan_lowering/readers/service.rs:21–32). Cutting needs actual catalog and host facts (replay/batch.rs:149–165). |
 | StepNodes::{new, node} | Implementations of Lower::logical record the actual merged nodes in binding-local order. Callers read the binding-local mapping, as at check_session/shared.rs:43–58. |
 
 Only plan emits PlanPoint. Keep its twelve variants and From conversion in lower/types.rs. Binding aliases come from
-the caller’s numeric registry. The byte-order constructor has no consumer. StepNodes::new serves
+the caller’s numeric registry. The byte-order constructor has no consumer. lower::service::step_nodes serves
 both the production service and an independent Lower implementation.
 
 ### 5L. Leaks
@@ -920,7 +863,7 @@ and this crate's cut); the observing-rule load cost (ryoql's `Arc`, `RuleRole::O
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, ryoql, measure
+IMPORTS: table, tree, symbols, relations, operators, ryoql, instrumentation
 
 CROSSED: per request
 
@@ -942,7 +885,7 @@ load and target.
   cannot arise here: the table types this listing names are load-time data.
 - `dyn`: none; `LowerService` is generic over the comparisons and both catalogs.
 - Tastemaker: `fact-reads-through-lookup` must follow `plan_lowering` to its new path; `crate-plan` and `domain-plan`
-  (`idiomatic.arch/domain@0.1.0`, tm-entries.md) entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
+  (`idiomatic.arch/domain@0.2.0`, tm-entries.md) entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 
@@ -1057,7 +1000,7 @@ load and target.
 14. **What the two seams' values carry.** Example: build 139's cut reads the run and the catalog (batch.rs:150-204,
     partition.rs:191, demand.rs:485-495). Made (structure, review findings 1 and 2): `Steps` carries every fact the cut
     reads, so `cut` needs nothing else and Steps exposes calls, readers, shape, emitted, emit, bases and replace;
-    `PartitionedRule::new(RuleCut, RuleSlice, scopes)` lets a cut written elsewhere answer.
+    `partition::service::partitioned_rule(RuleCut, RuleSlice, scopes)` lets a cut written elsewhere answer.
 15. **Where each relation input's source and shape live.** Example: `exec.schema(run, i)` and `native_of` read the
     run (partition.rs:191, finish.rs:603-611). Made (structure, ledger L21 and L62, review findings 3 and 4):
     `Plan.relations: Vec<PlanRelation>`, so `logical` declares each reached non-node input; tree inputs through

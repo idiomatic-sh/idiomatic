@@ -1,5 +1,516 @@
 # domain/relations: Technical Requirements
 
+## Relations crate directory structure
+
+Target package layout derived from the [move inventory](moves.tsv), [test inventory](tests.tsv) and [build
+brief](brief.md). The Django capture filenames below are proposed deliverables.
+
+```text
+idiomatic-sh-ryo-relations/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── cases.rs
+│   ├── catalog.rs
+│   ├── catalog/
+│   │   ├── collections.rs
+│   │   ├── collections/
+│   │   │   ├── relations.rs
+│   │   │   └── relations/
+│   │   │       ├── analyzed_source.rs
+│   │   │       ├── analyzed_source/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── annotates.rs
+│   │   │       ├── annotates/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── annotation_evaluation.rs
+│   │   │       ├── annotation_evaluation/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── assigns.rs
+│   │   │       ├── assigns/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── attribute_path.rs
+│   │   │       ├── attribute_path/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── binding_event.rs
+│   │   │       ├── binding_event/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── binding_read.rs
+│   │   │       ├── binding_read/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── binding_resolution.rs
+│   │   │       ├── binding_resolution/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── binding_shadow.rs
+│   │   │       ├── binding_shadow/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── binding_use.rs
+│   │   │       ├── binding_use/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── brace_format_field.rs
+│   │   │       ├── brace_format_field/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── brace_format_parse.rs
+│   │   │       ├── brace_format_parse/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── bytes_literal.rs
+│   │   │       ├── bytes_literal/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── call_argument.rs
+│   │   │       ├── call_argument/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── comment.rs
+│   │   │       ├── comment/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── compiler_feature.rs
+│   │   │       ├── compiler_feature/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── constant_key.rs
+│   │   │       ├── constant_key/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── decorates.rs
+│   │   │       ├── decorates/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── defines.rs
+│   │   │       ├── defines/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── directive.rs
+│   │   │       ├── directive/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── embedded_expression.rs
+│   │   │       ├── embedded_expression/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── entry.rs
+│   │   │       ├── entry/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── expression_shape.rs
+│   │   │       ├── expression_shape/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── expression_type.rs
+│   │   │       ├── expression_type/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── file_package.rs
+│   │   │       ├── file_package/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── filesystem_executable.rs
+│   │   │       ├── filesystem_executable/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── filesystem_file.rs
+│   │   │       ├── filesystem_file/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── filesystem_line_count.rs
+│   │   │       ├── filesystem_line_count/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── filesystem_read_failure.rs
+│   │   │       ├── filesystem_read_failure/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── flow_block.rs
+│   │   │       ├── flow_block/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── flow_edge.rs
+│   │   │       ├── flow_edge/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── flow_member.rs
+│   │   │       ├── flow_member/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── flow_step.rs
+│   │   │       ├── flow_step/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── format_field.rs
+│   │   │       ├── format_field/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── format_parse.rs
+│   │   │       ├── format_parse/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── format_specification.rs
+│   │   │       ├── format_specification/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── function.rs
+│   │   │       ├── function/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── function_terminal.rs
+│   │   │       ├── function_terminal/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── identifier.rs
+│   │   │       ├── identifier/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── implicit_symbol.rs
+│   │   │       ├── implicit_symbol/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── inherits.rs
+│   │   │       ├── inherits/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── interface.rs
+│   │   │       ├── interpolated_string_literal.rs
+│   │   │       ├── interpolated_string_literal/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── language_target.rs
+│   │   │       ├── language_target/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── literal_expression_parse.rs
+│   │   │       ├── literal_expression_parse/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── literal_properties.rs
+│   │   │       ├── literal_properties/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── lookup_scope.rs
+│   │   │       ├── lookup_scope/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── manifest_diagnostic.rs
+│   │   │       ├── manifest_diagnostic/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── mapping.rs
+│   │   │       ├── mapping/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── module_identity.rs
+│   │   │       ├── module_identity/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── numeric_literal.rs
+│   │   │       ├── numeric_literal/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── package_dependency.rs
+│   │   │       ├── package_dependency/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── parameter.rs
+│   │   │       ├── parameter/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── pattern_child.rs
+│   │   │       ├── pattern_child/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── pattern_parse.rs
+│   │   │       ├── pattern_parse/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── pattern_syntax.rs
+│   │   │       ├── pattern_syntax/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── project_namespace_membership.rs
+│   │   │       ├── project_namespace_membership/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── prose.rs
+│   │   │       ├── prose/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── qualified_name.rs
+│   │   │       ├── qualified_name/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── raw_format_field.rs
+│   │   │       ├── raw_format_field/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── raw_format_segment.rs
+│   │   │       ├── raw_format_segment/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── reference.rs
+│   │   │       ├── reference/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── resolves.rs
+│   │   │       ├── resolves/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── scope.rs
+│   │   │       ├── scope/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── semantic_child.rs
+│   │   │       ├── semantic_child/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── semantic_syntax.rs
+│   │   │       ├── semantic_syntax/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── sequence_element.rs
+│   │   │       ├── sequence_element/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── source_dependency.rs
+│   │   │       ├── source_dependency/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── source_location.rs
+│   │   │       ├── source_location/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── standard_library_import.rs
+│   │   │       ├── standard_library_import/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── static_call.rs
+│   │   │       ├── static_call/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── static_import.rs
+│   │   │       ├── static_import/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── string_literal.rs
+│   │   │       ├── string_literal/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── syntax_child.rs
+│   │   │       ├── syntax_child/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── syntax_error.rs
+│   │   │       ├── syntax_error/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── syntax_tree.rs
+│   │   │       ├── syntax_tree/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── token_link.rs
+│   │   │       ├── token_link/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── visibility.rs
+│   │   │       ├── visibility/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── workspace_member.rs
+│   │   │       └── workspace_member/
+│   │   │           ├── constants.rs
+│   │   │           ├── item.rs
+│   │   │           └── item_test.rs
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── cells.rs
+│   ├── cells/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── description.rs
+│   ├── description/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── form.rs
+│   ├── form/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── lib.rs
+│   ├── row_writer.rs
+│   ├── row_writer/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── interface_test.rs
+│   │   └── types.rs
+│   ├── terms.rs
+│   └── terms/
+│       ├── constants.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── catalog.rs
+│       ├── cells.rs
+│       ├── description.rs
+│       ├── form.rs
+│       └── terms.rs
+└── tests/
+    ├── allocations.rs
+    ├── compile_fail.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── catalog/
+    │       └── django/
+    │           ├── case.toml
+    │           ├── columns.capture
+    │           └── requests.capture
+    ├── suites/
+    │   └── catalog/
+    │       ├── allocations.rs
+    │       └── contract.rs
+    └── ui/
+        ├── fail_relation_defined_by_a_language.rs
+        └── fail_relation_defined_by_a_language.stderr
+```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `catalog` | Folder and NameRef wrap catalog identities. | Resolve names and folders through the catalog. |
+| `cells` | FileId, Integer, NodeId, PlaceNumber, TextHash and WorkerNumber carry cell representations. | Interpret cell contents and perform domain operations in the owning service. |
+| `description` | LanguageName, RelationName, KindWord, FieldWord, FixedName, HostColumnName and HostRelationName carry spellings. | Construct or validate names where required and resolve relation descriptions. |
+| `row_writer` | ReportText and RowKind carry writer inputs. | Write rows and apply row-kind semantics. |
+| `terms` | ReasonName, Symbol and UnknownReason represent term identities. | Interpret terms and resolve reason and symbol names. |
+
+The 20 wrappers above share five concept type files. Each named relation in the catalog still has its own
+collection entry, module, `item.rs` implementation and listed proof. Catalog lookup stays in the catalog service.
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+### Package suites and migration
+
+Apply the [domain test suites](../../PATTERN.md#domain-test-suites) at this package’s PR. Use the destinations below
+when an older ledger row or command names the previous target. The named predicates and budgets carry forward.
+
+| Inventory item | Target package location | Required evidence |
+|---|---|---|
+| Public catalog calls on a captured request sequence | `tests/suites/catalog/contract.rs` via `--test contracts` | Compare ordered relation descriptors and columns with the recorded results. |
+| Test body in `tests/allocations.rs` | `tests/suites/catalog/allocations.rs` via the thin `tests/allocations.rs` target | `columns_answer_a_static_slice` keeps the same DHAT block count while querying all 78 catalog entries. |
+| `tests/compile_fail.rs` and `tests/ui/` | Same trybuild target, input and expected `.stderr` shown above | Keep the sealed relation membership refusal and its diagnostic. |
+
+The Django case records its catalog requests and expected column sequence. Keep package-local service tests,
+including the six tree relations. Run `contracts`, `allocations` and `compile_fail` independently and retain
+the trybuild diagnostic comparison. The public `row_writer` interface has no service implementation in this
+crate and creates no matching replay suite.
+
+The suite roots register ordinary `#[test]` functions. CI verifies that the expected test names actually pass. Run
+the allocation target alone with `-- --test-threads=1` and reset the profiler for each test. TM checks the domain
+suite placement and the replay files paired with the production services. Use
+`cargo bench -p idiomatic-sh-ryo-relations --bench performance` for the crate-local replay comparison.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -205,7 +716,7 @@ pub trait RelationsItem: Sized + 'static where CatalogMembership: From<[Self; 0]
     /// The relation's column enum, one unit variant per column.
     type Column: Copy;
     /// A row's cells as table words (`[CellWord; N]` on the stack).
-    type Words: AsRef<[ryo_table::tables::types::CellWord]>;
+    type Words: AsRef<[ryo_table::table::types::CellWord]>;
     /// The relation's class.
     const CLASS: Class;
     /// Per file or per project.
@@ -225,9 +736,9 @@ pub trait RelationsItem: Sized + 'static where CatalogMembership: From<[Self; 0]
     /// The item's columns in row order, a static slice.
     fn columns() -> &'static [Self::Column];
     /// The cell kinds in row order.
-    fn kinds() -> &'static [ryo_table::tables::types::CellKind];
+    fn kinds() -> &'static [ryo_table::table::types::CellKind];
     /// The cell kind of one column.
-    fn kind(column: Self::Column) -> ryo_table::tables::types::CellKind;
+    fn kind(column: Self::Column) -> ryo_table::table::types::CellKind;
 }
 // ryo_relations::catalog::types
 /// One entry of `NODE_COLUMNS`: a relation column and the tree node column it is read from.
@@ -310,7 +821,7 @@ Callers reach the services as methods: outbound/language re-exports `Catalog`, `
 `CellsService`, `Terms`, `TermsService`; the command line calls `Cells::location`; plan calls `Catalog::scope_of`; the
 SDK's `ryo::languages` re-exports follow.
 
-The inherent helpers kind_column, kind_name, capability_relation and is_declaring belong to their services.
+The domain functions kind_column, kind_name, capability_relation and is_declaring belong to their services.
 Only crate code can name them or their private result enums.
 
 The private unit test exercises the blanket RowWriter implementation using local sinks for all admitted row types.
@@ -591,8 +1102,7 @@ pub enum Origin {
 Every `ryo_relations::Name` path a caller writes keeps working: `src/lib.rs` re-exports each listed item flat and each
 item module as `<module>` (`ryo_relations::syntax_error::SyntaxErrorRow`).
 
-Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
-The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+Each concept declares its opaque payloads and transparent conversions in types.rs. Its service owns checked construction and nontrivial access. Integer constants use from_le_bytes and borrowed
 text constants use literal. Runtime callers use From in each direction.
 Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
 PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.

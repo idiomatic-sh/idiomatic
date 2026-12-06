@@ -1,11 +1,15 @@
 // Compile probes of domain/table: its listed interface used the way the moved code uses it.
+use instrumentation::{Instruments, Off};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use ryo_table::{
-    ByteSpan, CarryNumbers, CellKind, CellWord, ColumnIndex, ColumnNumber, ColumnRead, Count,
-    IndexKey, IndexSpare, InlineKey, MatchedRows, NO_SPAN, RowCount, RowHit, RowNumber, Shape,
-    StoreFactory, StoredRead, TableError, TableFill, TableRead, TableWrite, Tables, WorkerShare,
+use ryo_table::row_lookup::types::{ColumnIndex, IndexKey, IndexSpare};
+use ryo_table::store_factory::{interface::StoreFactory, types::WorkerShare};
+use ryo_table::table::{
+    constants::NO_SPAN, errors::TableError,
+    interface::{CarryNumbers, ColumnRead, StoredRead, TableFill, TableRead, TableWrite, Tables},
+    schema::Shape,
+    types::{ByteSpan, CellKind, CellWord, ColumnNumber, Count, MatchedRows, RowCount, RowHit, RowNumber},
 };
 
 /// One column's cells in a probe table, shared by every handle of the table.
@@ -22,6 +26,7 @@ struct ProbeTable {
     rows: RowCount,
     indexes: Arc<Vec<OnceLock<ColumnIndex>>>,
     spare: Arc<Mutex<IndexSpare>>,
+    instruments: Off,
 }
 
 impl ProbeTable {
@@ -34,6 +39,7 @@ impl ProbeTable {
             rows,
             indexes,
             spare: Arc::default(),
+            instruments: Off,
         }
     }
 }
@@ -65,11 +71,10 @@ fn slot(n: u32) -> usize {
 
 impl StoredRead for ProbeTable {
     fn width(&self) -> Count {
-        Count::from(self.shape.columns().len())
+        Count::from(ryo_table::table::service::columns(&self.shape).len())
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        self.shape
-            .columns()
+        ryo_table::table::service::columns(&self.shape)
             .get(slot(u32::from(column)))
             .map_or(CellKind::Number, |c| c.kind)
     }
@@ -105,13 +110,14 @@ impl TableRead for ProbeTable {
                 .spare
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            ColumnIndex::build(
+            ryo_table::row_lookup::service::build(
                 self.rows,
                 |row| IndexKey::from(u64::from(cursor.at(row))),
                 &mut spare,
+                &self.instruments,
             )
         });
-        index.get(IndexKey::from(u64::from(key)))
+        ryo_table::row_lookup::service::get(index, IndexKey::from(u64::from(key)))
     }
     fn find(
         &self,
@@ -384,34 +390,37 @@ fn index_of<R: TableRead>(
     table: &R,
     columns: &[ColumnNumber],
     spare: &mut IndexSpare,
+    kit: &impl Instruments,
 ) -> ColumnIndex {
     if let [column] = columns {
         let cursor = table.column(*column);
-        return ColumnIndex::build(
+        return ryo_table::row_lookup::service::build(
             table.rows(),
             |row| IndexKey::from(u64::from(cursor.at(row))),
             spare,
+            kit,
         );
     }
-    ColumnIndex::build(
+    ryo_table::row_lookup::service::build(
         table.rows(),
-        |row| ColumnIndex::key_of(columns.iter().map(|column| table.cell(row, *column))),
+        |row| ryo_table::row_lookup::service::key_of(columns.iter().map(|column| table.cell(row, *column))),
         spare,
+        kit,
     )
 }
 
 /// Read the posting length for key zero (finish.rs:3901-3911); callers can supply an index containing zero.
 fn zero_key_postings(i: &ColumnIndex) -> usize {
-    i.get(IndexKey::from(0)).0.len()
+    ryo_table::row_lookup::service::get(i, IndexKey::from(0)).0.len()
 }
 
 /// Ledger L34: an index built from keys a caller filled, read, then its buffers given back
 /// (mirrors `pub fn from_keys(n: usize, keys: Vec<u64>, mut fill: Vec<u32>, mut order: Vec<(u64, u32)>) -> Index {`
 /// @2a207464c:crates/ryo/crates/executor/src/finish.rs:3854).
-fn recycled(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) -> usize {
-    let index = ColumnIndex::from_keys(rows, keys, spare);
-    let found = index.get(IndexKey::from(1)).0.len();
-    index.give_back(spare);
+fn recycled(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare, kit: &impl Instruments) -> usize {
+    let index = ryo_table::row_lookup::service::from_keys(rows, keys, spare, kit);
+    let found = ryo_table::row_lookup::service::get(&index, IndexKey::from(1)).0.len();
+    ryo_table::row_lookup::service::give_back(index, spare);
     found
 }
 
@@ -498,11 +507,12 @@ fn build_column<R: TableRead>(
     table: &R,
     column: ColumnNumber,
     spare: &mut IndexSpare,
+    kit: &impl Instruments,
 ) -> ColumnIndex {
-    let mut keys = spare.keys();
+    let mut keys = ryo_table::row_lookup::service::take_keys(spare);
     let cursor = table.column(column);
     keys.extend(ordinals(table.rows()).map(|row| IndexKey::from(u64::from(cursor.at(row)))));
-    ColumnIndex::from_keys(table.rows(), keys, spare)
+    ryo_table::row_lookup::service::from_keys(table.rows(), keys, spare, kit)
 }
 
 /// Findings 1 and 14: exercise one-to-three append and read all cells (finish.rs:2072-2089).
@@ -538,7 +548,7 @@ fn append_three_columns() {
 /// Finding 2: hit a repeated wide key by borrowed slice and emit its stored cells (finish.rs:2019-2030).
 fn group_wide(cells: [CellWord; 5]) {
     use std::borrow::Borrow;
-    let mut groups = HashMap::from([(InlineKey::of(&cells), 1_usize)]);
+    let mut groups = HashMap::from([(ryo_table::row_key::service::from_cells(&cells), 1_usize)]);
     if let Some(count) = groups.get_mut(&cells[..]) {
         *count += 1;
     }
@@ -636,9 +646,9 @@ fn repeat<S: Tables>(
 
 /// Bind reserved words using the public root type (packet.rs:117-119).
 fn reserved(absent: CellWord, file: CellWord, run: CellWord) -> CellWord {
-    let mut reserved = ryo_table::ReservedWords::new(absent);
-    reserved.reserve(file, run);
-    ryo_table::WordMap::new(ryo_table::WordRenumbering(&[]), reserved).run_word(file)
+    let mut reserved = ryo_table::table::service::reserved_words(absent);
+    ryo_table::table::service::reserve(&mut reserved, file, run);
+    ryo_table::table::service::run_word(&ryo_table::table::service::word_map(ryo_table::WordRenumbering(&[]), reserved), file)
 }
 
 /// File byte endpoints use one Offset type (relations/types.rs:166-173).
@@ -698,9 +708,9 @@ fn counted_bind<S: Tables>(store: &mut S, shape: &S::Prepared) -> Result<(), Tab
     let calls = std::cell::Cell::new(0);
     let make = || {
         calls.set(calls.get() + 1);
-        ryo_table::WordMap::new(
+        ryo_table::table::service::word_map(
             ryo_table::WordRenumbering(&[ryo_table::Half::from(7)]),
-            ryo_table::ReservedWords::new(CellWord::from(99)),
+            ryo_table::table::service::reserved_words(CellWord::from(99)),
         )
     };
     let word = [CellWord::from(0)];
@@ -780,8 +790,8 @@ const fn fixture_coordinates() -> (
     ryo_table::NameText<'static>,
 ) {
     (
-        ryo_table::Position::from_le_bytes(2_u32.to_le_bytes()),
-        ryo_table::NameText::literal(b"column"),
+        ryo_table::table::service::position_from_le_bytes(2_u32.to_le_bytes()),
+        ryo_table::table::service::name_literal(b"column"),
     )
 }
 
@@ -856,14 +866,14 @@ fn pack_with_lent_mapper<S: Tables>(
 
 /// The captured prefix wins over a reserved mapping, and a wide word cannot alias a reserved ID (fact_view.rs:40).
 fn prefix_before_reserved() {
-    let mut reserved = ryo_table::ReservedWords::new(CellWord::from(99));
-    reserved.reserve(CellWord::from(0), CellWord::from(17));
-    let map = ryo_table::WordMap::new(
+    let mut reserved = ryo_table::table::service::reserved_words(CellWord::from(99));
+    ryo_table::table::service::reserve(&mut reserved, CellWord::from(0), CellWord::from(17));
+    let map = ryo_table::table::service::word_map(
         ryo_table::WordRenumbering(&[ryo_table::Half::from(7)]),
         reserved,
     );
-    assert_eq!(map.run_word(CellWord::from(0)), CellWord::from(7));
-    assert_eq!(map.run_word(CellWord::from(1u64 << 32)), CellWord::from(99));
+    assert_eq!(ryo_table::table::service::run_word(&map, CellWord::from(0)), CellWord::from(7));
+    assert_eq!(ryo_table::table::service::run_word(&map, CellWord::from(1u64 << 32)), CellWord::from(99));
 }
 
 /// Decode both coordinates through the sendable reader alone (answer.rs:333–337).

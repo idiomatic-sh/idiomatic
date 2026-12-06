@@ -1,5 +1,111 @@
 # tree: Technical Requirements
 
+## Tree crate directory structure
+
+```text
+idiomatic-sh-ryo-tree/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── cases.rs
+│   ├── lib.rs
+│   ├── locate.rs
+│   ├── locate/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── numbering.rs
+│   ├── numbering/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── tree_read.rs
+│   ├── tree_read/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── tree_text.rs
+│   ├── tree_text/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── tree_write.rs
+│   └── tree_write/
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── locate.rs
+│       ├── numbering.rs
+│       ├── tree_read.rs
+│       ├── tree_text.rs
+│       └── tree_write.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── tree_write/
+    │       ├── django-file/
+    │       │   ├── case.toml
+    │       │   └── tree.bin
+    │       └── writer-reference/
+    │           ├── case.toml
+    │           └── writer-reference.tsv
+    ├── suites/
+    │   ├── locate/
+    │   │   └── contract.rs
+    │   ├── tree_read/
+    │   │   ├── allocations.rs
+    │   │   └── contract.rs
+    │   ├── tree_text/
+    │   │   └── contract.rs
+    │   └── tree_write/
+    │       ├── allocations.rs
+    │       └── contract.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `tree_read` | FileTree columns, lazy indexes and KindsPresent bitset. | Read and cache index probes, traverse nodes, and query presence in tree_read. Put writer factories, cache invalidation and column reuse in tree_write. |
+| `tree_write` | FileTreeWriter and its mutable writer state. | Open a writer, classify fields, append nodes and tokens, finish the tree, and implement TreeWrite. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+Numbering is a crate-private service. Keep the role-local unit tests and public documentation examples. The
+contract target includes the public read, text, write and locate conformance cases. Its locate
+suite also runs `tree_enters_every_point` against the private instrument recorder.
+
+The allocation target runs `tree_reads_cross_no_owned_cell` for tree reads and both
+`constant_file_allocations` and `writer_growth_on_reused_columns` for tree writes.
+Keep the two keyed reference counts for N=256 and 4N=1024 in `writer-reference.tsv`.
+Pin its producing revision and digest in the sibling manifest. Load both budgets before
+starting DHAT and retain the existing per-size comparisons and fixed-depth equality check.
+
+The separate pinned Django case contains real source bytes, writer events, location requests,
+and their expected node/token order, text, spans and places. Rebuild the starting tree in
+`prepare` for read, text and locate cases. Replay writes against fresh writer state.
+Numbering is crate-private. Register its suite from the owning module in the optimized test
+harness and replay the original numbering input. The product library keeps its private boundary.
+
+Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
+and allocation cases as ordinary `#[test]` functions under their respective Cargo targets. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
+Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -161,31 +267,29 @@ pub trait Locate {
 #[derive(Default)]
 pub struct FileTree(FileTreeColumns);
 
-impl FileTree {
-    /// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
-    /// for `kinds` kinds.
-    pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;
-    /// As `writer`, numbering a structured column per enclosing kind set.
-    pub fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'_>;
-    /// The kind column as typed words; the one raw column, for a language's walk.
-    pub fn kind_codes(&self) -> &[KindBits];
-}
+// src/tree_write/service.rs
+/// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
+/// for `kinds` kinds.
+pub fn writer(file_tree: &mut FileTree, kinds: Count) -> FileTreeWriter<'_>;
+/// As `writer`, numbering a structured column per enclosing kind set.
+pub fn structured_writer<'t>(file_tree: &'t mut FileTree, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'t>;
+// src/tree_read/service.rs
+/// The kind column as typed words; the one raw column, for a language's walk.
+pub fn kind_codes(file_tree: &FileTree) -> &[KindBits];
 
-impl FileTreeWriter<'_> {
-    /// Ends the pass and lends the finished tree.
-    pub fn finished(&mut self) -> &FileTree;
-    /// Classifies provisional elements. Discard callback caches before restoring fields or appending.
-    pub fn classify_written_fields(&mut self, field: impl Fn(&FileTree, Position) -> FieldCode);
-}
+// src/tree_write/service.rs
+/// Ends the pass and lends the finished tree.
+pub fn finished<'w>(file_tree_writer: &'w mut FileTreeWriter<'_>) -> &'w FileTree;
+/// Classifies provisional elements. Discard callback caches before restoring fields or appending.
+pub fn classify_written_fields(file_tree_writer: &mut FileTreeWriter<'_>, field: impl Fn(&FileTree, Position) -> FieldCode);
 
-impl KindsPresent {
-    /// Each kind the tree holds, in code order (the screen's kind walk).
-    pub fn kinds(&self) -> impl Iterator<Item = KindBits> + '_;
-    /// Whether the tree holds one kind (a language's table laws).
-    pub fn presence_of(&self, kind: KindBits) -> Presence;
-    /// Checks prepared clause words in place and stops on the first common bit.
-    pub fn intersects(&self, clause: &Self) -> Presence;
-}
+// src/tree_read/service.rs
+/// Each kind the tree holds, in code order (the screen's kind walk).
+pub fn kinds(kinds_present: &KindsPresent) -> impl Iterator<Item = KindBits> + '_;
+/// Whether the tree holds one kind (a language's table laws).
+pub fn presence_of(kinds_present: &KindsPresent, kind: KindBits) -> Presence;
+/// Checks prepared clause words in place and stops on the first common bit.
+pub fn intersects(kinds_present: &KindsPresent, clause: &KindsPresent) -> Presence;
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -378,7 +482,7 @@ ElementSets derives Default using KindBits zero and the default Rootedness::Chil
 Scalar values support reciprocal From conversions.
 ChildOrdinal, KindBits, FieldCode, PropertyId, Line and LineColumn
 preserve little-endian bits in public const constructors.
-DiagnosticCode::literal validates UTF-8 in const evaluation. PlaceBytes borrows the input slice.
+tree_read::service::diagnostic_code_literal validates UTF-8 in const evaluation. PlaceBytes borrows the input slice.
 
 The full listing, with `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `EmbeddedText`, `Expanded`, `ExpansionId`,
 `Extent`, `Flags`, `TOKEN`, `IMPLIED`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`,
@@ -530,7 +634,7 @@ Feature: Locating an offset
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | row 33: the writer takes nodes in one pass, child ids by parent (first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) | `tree_write/service.rs`, `numbering/service.rs` | `TreeWrite` (`enter_node`, `token`, `leave_node`) unchanged, implemented by `FileTreeWriter` |
-| row 22, tree half: start, end and parent probes set up once per file (the figure, set-ups 557,238 -> 24,973, -5.645 CPU-s, is row 22's whole change; the tree half has no figure of its own) | `tree_read/file_tree/value.rs`, `tree_read/service.rs` | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
+| row 22, tree half: start, end and parent probes set up once per file (the figure, set-ups 557,238 -> 24,973, -5.645 CPU-s, is row 22's whole change; the tree half has no figure of its own) | `tree_read/types.rs`, `tree_read/service.rs` | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
 
 | Mechanism it must not change | Why |
 |---|---|
@@ -551,9 +655,9 @@ Feature: Locating an offset
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `LocateService::new` | `I: ryo_measure::Instruments` (generic, never `dyn`) | the edges, for execute (`ScanEnv::Locate`) and project's cross-file run |
-| `FileTree::default` (value) | nothing | a language's walk, execute, project, once per worker |
-| `FileTree::writer`, `structured_writer` (value) | language kind count (e.g. 4 for 10,000 elements of four kinds); enclosing kind sets only for structured_writer | a language's walk, once per file |
+| `LocateService::new` | `I: instrumentation::Instruments` (generic, never `dyn`) | the edges, for execute (`ScanEnv::Locate`) and project's cross-file run |
+| `FileTree::default` (derived Default) | nothing | a language's walk, execute, project, once per worker |
+| `tree_write::service::writer`, `tree_write::service::structured_writer` (writer service) | language kind count (e.g. 4 for 10,000 elements of four kinds); enclosing kind sets only for structured_writer | a language's walk, once per file |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -566,8 +670,8 @@ Feature: Locating an offset
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| `tree.locate.next_file` (`TreePoint::NextFile`) | `locate/service.rs`, around `next_file`, once per file | no (`RowsIn::from(0)`, `RowsOut::from(0)`) |
-| `tree.locate.line_starts` (`TreePoint::LineStarts`) | `locate/service.rs`, the line-start fill on the first in-range place_of including EOF; reject past EOF before entering the point | no |
+| `tree.locate.next_file` (`TreePoint::NextFile`) | `locate/service.rs`, around `next_file`, once per file | no (pass `&[]` to `leave`) |
+| `tree.locate.line_starts` (`TreePoint::LineStarts`) | `locate/service.rs`, the line-start fill on the first in-range place_of including EOF; reject past EOF before entering the point | no (pass `&[]` to `leave`) |
 
 Places with deliberately no point (measured out of process by crate): every `TreeRead` and `TreeText` read on `FileTree`
 (per element); every `TreeWrite` call on `FileTreeWriter` (per element); `starting_at`, `ending_at`, `child_rows`,
@@ -590,7 +694,7 @@ are measured at the calling service's point.
 | 9 | What a reused tree promises about allocation | Reset retains column capacities. Writer scratch is per file. Compare the warmed, fixed-vocabulary workload in tests.tsv to build 139 at both sizes. | Made | reading of builder and bucket growth at service.rs:55-92,207 |
 | 10 | How `Locate` is held per file | `next_file` clears the line starts and keeps the room; its answers equal a fresh value per file. Execute keeps one per worker; project one clone per file id across a batch | Made | a reading of check_session.rs:1432 (a fresh value per file) and batch.rs:849 (one per file id) |
 | 11 | The start and end probes, the attached children and roots | the start and end probes are `ryo_table::ColumnIndex` (L34), each held in a `std::sync::OnceLock` on the finished tree, with provisional reads discarded at callback exit and writer mutation, built on the first `starting_at`/`ending_at` (build 139's `RefCell<Option<Index>>` in FileVersion, its `Sync` form), its buffers kept in the FileTree's `IndexSpare` (in a `std::sync::Mutex`, locked once per build) and taken back by `writer`; no thread-local. `child_rows` and `attached_roots` keep their lists in `OnceLock`s the same way | Made | a reading of file_version.rs:20-21, :71-93 (lazy per-file caches) |
-| 12 | What `starting_at`/`ending_at` answer | `impl Iterator<Item = Position> + '_`, the index's borrowed rows mapped to positions, as `child_rows` | Made | structure: table's `ColumnIndex::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the rows are read in place, with no copy |
+| 12 | What `starting_at`/`ending_at` answer | `impl Iterator<Item = Position> + '_`, the index's borrowed rows mapped to positions, as `child_rows` | Made | structure: table's `ryo_table::row_lookup::service::get` answers `MatchedRows` of `RowNumber`, which no safe code hands out as `&[Position]`; the rows are read in place, with no copy |
 | 13 | Test dependencies | Tree tests its implementations directly and mocks imported traits locally. All test code stays private. | Accepted | Owner D8 |
 
 ## 11. Open items and not checked

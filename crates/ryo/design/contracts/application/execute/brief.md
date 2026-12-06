@@ -54,7 +54,7 @@ dhat (allocation tests).
 |---|---|---|---|---|
 | S1 | compiles clean | 0 errors, 0 warnings; clippy clean; release build | B1, B5, B6 | Builder (in the worktree, against the stubs) |
 | S2 | interface | the built listing equals api.txt (204 public lines) | B2 | Builder |
-| S3 | tests | every test that reaches no stub passes, none ignored; each stub failure listed as STUB-GAP in build-notes.md; no MISSING line; the full run passes | B3, B4; I2, I3 | Builder; Integrator (bead .26) for the full run |
+| S3 | tests | every applicable test passes on the PR head, none ignored; no MISSING line; the full run passes | B3, B4; I2, I3 | Builder; Integrator (bead .26) for the full run |
 | S4 | checklist | every line of section 4 PASS, or n/a with its reason | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical findings on all twelve workloads | `short-check.sh` | Integrator, gate (after the layer joins) |
 | S6 | instructions in this crate (G1) | At >=1% reference Ir share, Callgrind exclusive Ir of `ryo_execute::` no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md G1) | I5, after gate-nocopy.md G1 step 1 traced HEAD | Integrator |
@@ -341,7 +341,7 @@ transfer world once at shard end.
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Openers, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the relation catalog, term conversion, the ordinal opener registry, the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
+   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Openers, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the relation catalog, term conversion, the ordinal opener registry, the adapter `I: instrumentation::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
    | `ScreeningPassService::<PassEnv>::new(PassEnv::Screen, PassEnv::Instruments)` | screen's `ScreenUseCase`, the adapter `I` (a clone of the edge's) | the same edges |
    | `ScanWorkers::share(inputs)` / `open(&shared, WorkerShare, JobRules)` | per call / per worker and job; `open` keeps the job's rules and makes the host buffers from the injected factory | inbound/lint (it computes each job's `JobRules` from the files it gave the job, and numbers each distinct selection into `EnabledRules.selection`) |
 
@@ -582,8 +582,8 @@ transfer world once at shard end.
       `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'
    readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names.
    TAKES INSTRUMENTS: `ScanUseCaseImpl::new`, `ScreeningPassService::new`: each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
-      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
+      the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `execute.open` (`Open`); `execute.open.host_tables` (`OpenHostTables`); `execute.share` (`Share`);
       `execute.scan` (`Scan`) (per file); `execute.scan.bind` (`ScanBind`); `execute.scan.demand` (`ScanDemand`); `execute.scan.read_parse`
       (`ScanReadParse`); `execute.scan.contents` (`ScanContents`); `execute.scan.fill` (`ScanFill`);
@@ -640,7 +640,7 @@ transfer world once at shard end.
          with InstrumentsOff.
       The injected `ScreeningPass::pass` seam (per file, generic, never `dyn`): +0.2% instructions or less against build
          139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, instrumentation
       (idiomatic-sh-ryo-measure); dev: dhat for allocation counts and divan for benchmarks
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a
@@ -838,7 +838,7 @@ transfer world once at shard end.
 | N54 | zero cost off: G1, G4–G6 | gate-nocopy.md §8 checks plain and planted symbols, clocks, and installation; I5 prints `CRATE ryo_execute` and TOTAL within +0.2% (individual only at >=1% reference share), no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | B8 and check-workorders.py resolve the profile commands; execute I6 through I10 at integration. | Integrator |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I7 and I8 join the identified build, bench, exercising workload and zero-file evidence and check original raw artifacts. | Integrator |
 
@@ -849,13 +849,16 @@ Use the prepared worktree and the matched trace TAG from gate-nocopy.md §8.1. R
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-execute --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-execute --all-features --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-execute --all-features --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | every tests.tsv test whose destination is a test file of this crate exists | see B4 below | prints nothing |
 | B5 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-execute --all-targets --all-features -- -D warnings` | exits 0 |
 | B6 | the release build compiles | `cargo build -p idiomatic-sh-ryo-execute --release` | exits 0 |

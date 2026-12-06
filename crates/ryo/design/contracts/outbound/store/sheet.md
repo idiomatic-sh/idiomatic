@@ -605,7 +605,7 @@ point type
 | `Tables::renumber` | build 139's `CarriedBlock::receive` (finish/population.rs:628-640) (M4) |
 | `Tables::population`, `pieces`, `reach`, `WorkerPieces` | build 139's `Population` (finish/population.rs:341-560), resolved once per reader (M5); `pieces` is `find`'s piece choice and `reach` is `can_probe` (:468-527), so the moved kernels read each piece in hand (`contains_keys`, `neighbors`, `probe`, :536-567); a whole read is `full()` (:415-428) |
 | `Tables::write_answers`, `Tables::Answers`, `AnswerRows`, `AnswerRowsWriter` | build 139's `Reported.rows` and its `Row.words` (finish/answer.rs:101-105, finish/answer/report.rs:5-9), each kept row written once as `typed` builds it (answer.rs:293-340); `typed`, `Layout` and `Words` are execute's (store decision 9) |
-| `StorePoint`, `From<StorePoint> for PointName` | new: the crate's points; convert with PointName::literal |
+| `StorePoint`, `From<StorePoint> for PointName` | new: the crate's points; convert with instrumentation::point_literal |
 | `Stores::new(P, I)` | called once per run by the two edges (SDK `Linter::new`, the command line), which inject it at scan's and cross-file's `new`; the edges hand `InstrumentsOff` in the product and gate images, a real adapter in the measuring (`*_metered`) images |
 
 ## 6. Proof it brings
@@ -682,7 +682,7 @@ row 39 is the store's by M13
 | 39 | text cells to symbol ids through a word cache: django 16.29 -> 13.93 CPU-s, `native_get` 229.2 M -> 12.5 M calls | the lent column's threshold-triggered translation through the word cache (mechanisms.md M13, decision 5) | `WorkerColumn::at` over the translated column, the cache in the filled table's inner (`fact_view.rs`); the file's word map comes in with `Tables::bind_words` (decision 8) |
 
 Upgrades §4.3 keeps constant tables on their worker, created at first ask. The six-shard fastapi gate expects 412
-bindings. Under §6 the store calls the same ColumnIndex::from_keys; count its calls and Ir on fastapi at one worker.
+bindings. Under §6 the store calls the same ryo_table::row_lookup::service::from_keys; count its calls and Ir on fastapi at one worker.
 
 **Which past changes would have landed inside this crate alone under the draft.** `712f78c3bd` and `7ba74b8bb1`
 (size classes; the pool's room): pool policy only, inside the store. `e0d0dbb81b` (lists, answers, indexes reused):
@@ -713,8 +713,8 @@ this crate only through G1's per-crate split, which places instructions by sourc
 
 ## 9. Checks
 
-IMPORTS: table, measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: table, instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per table, column and key; static cell reads in place
 (`scheduler` goes: `Stores::worker` takes the table's `WorkerShare` (it implements `ryo_table::StoreFactory`), so
@@ -834,7 +834,7 @@ filled checks width if the first column has rows, then all lengths against the f
 caller checks raw Node, Span and File extents
   in catalog order; bind_words installs the
 snapshot once at the first nonempty Symbol. Only then does bound share the slot as a table. The
-store reads the retained snapshot through WordMap::run_word.
+store reads the retained snapshot through ryo_table::table::service::run_word.
 9. **Answer rows.** AnswerWrite::answer adopts the finished boxed cell slice and stores AnswerLocation
 separately. Execute types directly into that boxed slice; lint decodes through execute's AnswerWords.
 10. **Pack inputs.** Partition normalizes against the complete width, retaining every ordinal except explicit false.
@@ -1010,7 +1010,7 @@ Points: one `StorePoint` enum on the listing with `From<StorePoint> for PointNam
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 
-- `WordMap::run_word` (a filled Symbol cell's word): none: per-cell
+- `ryo_table::table::service::run_word` (a filled Symbol cell's word): none: per-cell
 - `Tables::read` (`WorkerReader`, a pointer copy): none: per-cell
 - `WorkerReader::cell`: none: per-cell
 - `WorkerColumn::at`: none: per-cell

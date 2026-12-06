@@ -36,7 +36,7 @@ its wiring ("the edge owned by the sdk composes"), and every name a user writes 
 | kept run | what the cache keeps between runs, behind lint's `KeptRunPort`. |
 | session report | the measurement lines build 139 printed after a run, behind lint's `SessionReportPort`. |
 | marker type | a private unit struct that fills an environment trait (`ScanEnv`, `LintEnv`, ...) with concrete types. |
-| the kit | the injected measuring adapter `K: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in `new`. |
+| the kit | the injected measuring adapter `K: instrumentation::Instruments`; `InstrumentsOff` in `new`. |
 | round | one `Linter::lint` call over a list of requests, spread over the workers. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
@@ -104,7 +104,7 @@ pub trait cache::KeptRun: ryo_lint::KeptRunPort {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-/// The store that keeps nothing: lint's `kept_run::factory::off(InstrumentsOff::new())`, no key made, no read. A one-call process
+/// The store that keeps nothing: lint's `kept_run::factory::off(instrumentation::Off)`, no key made, no read. A one-call process
 /// passes it; `query::run` composes it.
 pub fn cache::off() -> impl cache::KeptRun;
 /// The store that reuses within the process: lint's `kept_run::factory::cached` over the cache's `memory`. A
@@ -120,7 +120,7 @@ pub fn cache::at_with<I: Instruments>(directory: std::path::PathBuf, kit: I) -> 
 pub fn report::off() -> impl ryo_lint::SessionReportPort;
 /// The session report that writes build 139's `CHECK_SESSION live` lines; the lint images pass it to
 /// `instrumented`, keep a clone (its `Clone` shares the tally) and call its `write` after the run.
-pub fn report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<ryo_measure::InstrumentsOff>;
+pub fn report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<instrumentation::Off>;
 /// The session report that emits build 139's `ryo::node_counters` event; the benchmark harness passes it.
 pub fn report::node_counters_event() -> impl ryo_lint::SessionReportPort;
 /// Shares the measured live tally with its eventual writer.
@@ -208,7 +208,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(instrumentation::Off).word(name) in validate/composition.rs.
 
 The SDK passes the caller’s session report into lint. A local double verifies report forwarding.
 
@@ -351,7 +351,7 @@ candidate Root at or below 35,393,101,848 Ir, retaining the 7.3% join gain. Lint
 | `sdk.linter.new` (`SdkPoint::LinterNew`) | around the composition in `Linter::new` and `Linter::instrumented` | no |
 | `sdk.linter.lint` (`SdkPoint::LinterLint`) | around `inner.lint(requests)` in the private `Measured<U, K>` that `Linter` holds; not entered for an empty round | in: requests; out: reports |
 
-`SdkPoint` is private (`src/domain/wiring/types.rs`, with `From<SdkPoint> for ryo_measure::PointName`). Places with
+`SdkPoint` is private (`src/domain/wiring/types.rs`, with `From<SdkPoint> for instrumentation::PointName`). Places with
 deliberately no point: none; one report's findings mapped per row is lint's `Decode`. The query calls take no kit.
 
 ## 10. Decisions

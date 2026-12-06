@@ -35,7 +35,7 @@ section 5(e) names the product items they consume. Review both in .25. Use the s
 test inventories,
 and the crate's build notes. Each sheet names the files by role.
 
-For injection use domain/measure/api.txt (Instruments is Clone + Send + Sync + 'static), domain/table/api.txt
+For injection use the signed shared interface at tools/instrumentation/checks/api.txt (Instruments is Clone + Send + Sync + 'static), domain/table/api.txt
 (Tables::Reader is TableRead + Copy where Self outlives the loan, Packed is StoredRead + Send + Sync + 'static).
 Stores<P,I> implements StoreFactory; its worker Store<P,I> implements Tables. Preserve both contracts on a store
 replacement. The cache and scheduler adapters likewise change in their own crate behind their injected ports.
@@ -69,6 +69,11 @@ inbound/lint/api.txt respectively. SDK signatures are in edges/sdk/api.txt. Cach
 
 ## 3. Delivery and evidence
 
+Use the [ordered PR table and replay checkpoints](BUILD.md#pull-requests-one-per-work-order-stacked)
+for each of the 29 work orders. The shared [replay contract](profiling.md#replaycase-and-the-shared-runner)
+defines the crate-only, real-input run and its matching whole-program profile. Record the isolated proof with
+the owning PR and the integrated proof with .26.
+
 1. Prep .1 and .29 merge pinned main into claude/ryo-tree, prove the full product pin and deliver the released
    placements and contract CI, and open draft PR 0. The steward supplies fresh merged versions, roles fixtures and
    the three profile template changes first. Validate both complete manifests and record actual totals and individual
@@ -76,7 +81,8 @@ inbound/lint/api.txt respectively. SDK signatures are in edges/sdk/api.txt. Cach
    builds/1-prep-branch.txt.
 2. .2 updates the same PR with its four named test fixes. Require exactly one passing test per invocation and the
    scaffold isolation and pinning checks in builds/2-prep-tests.txt. Empty the failure allowance when all four pass.
-3. Use BUILD.md's waves and PR stack. One builder owns each crate, with one work order covering the nine languages.
+3. Apply the [crate PR landing gate](BUILD.md#22-landing-a-crate-pr) on the actual head before stacking a dependent implementation.
+   Use BUILD.md's waves and PR stack. One builder owns each crate, with one work order covering the nine languages.
    At most five builders work at once. Start a wave only after the preceding wave passes. Only the coordinator
    changes shared contracts through the ledger. Resolve the S1 table proof before releasing affected builders.
 4. One integrator joins PRs 1-24 on claude/ryo-tree-integration in /workspaces/ryo-build/integration. Review changed

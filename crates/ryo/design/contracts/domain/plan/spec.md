@@ -1,5 +1,116 @@
 # domain/plan: Technical Requirements
 
+## Plan crate directory structure
+
+Target at the plan work order, with the existing source roles and the domain suite layout.
+
+```text
+idiomatic-sh-ryo-plan/
+├── Cargo.toml
+├── README.md
+├── src/
+│   ├── expansion.rs
+│   ├── expansion/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── kind_check.rs
+│   ├── kind_check/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── lib.rs
+│   ├── lower.rs
+│   ├── lower/
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── partition.rs
+│   ├── partition/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── passes.rs
+│   ├── passes/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── typing.rs
+│   └── typing/
+│       ├── errors.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── expansion.rs
+│       ├── kind_check.rs
+│       ├── lower.rs
+│       ├── partition.rs
+│       ├── passes.rs
+│       └── typing.rs
+└── tests/
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── lower/
+    │       └── django/
+    │           ├── boundaries.bin
+    │           └── case.toml
+    ├── suites/
+    │   └── instruments/
+    │       └── contract.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `expansion` | Steps stores plan steps and their metadata. | Read, expand or replace steps. |
+| `lower` | RuleId carries the checked spelling and StepNodes holds bound slots. Keep the validation error in errors.rs. | Validate rule identifiers, implement their checked conversion and resolve bound nodes. |
+| `partition` | PartitionedRule stores the cut and its planned slices. | Construct and inspect partitions. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+### Package test and replay migration
+
+Apply the following destination overrides when consuming [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv).
+Carry the remaining source and role-local tests to their listed paths.
+
+| Existing proof or source | Destination and owner |
+|---|---|
+| `tests/points.rs` in the move and test inventories | `tests/suites/instruments/contract.rs`, run by `tests/contracts.rs`. Preserve `plan_enters_every_point`: compare ordered entries, exits, counts and outcomes, including accepted zero-step and refused judgments and the mixed lower result. |
+| Local point log | `tests/support/instruments/recorder.rs` observes the actual `LowerService`, `PassesService` and `PartitionService` point emissions. |
+| Lowering, passes and cut growth checks in `benches/performance.rs` | Keep the Cargo entry point and N/4N comparisons. It dispatches replay cases from all six `benches/suites/` files. |
+| Captured production boundaries | `tests/fixtures/lower/django/case.toml` identifies the pinned Django workload. Its checked `boundaries.bin` contains the inputs, state and expected outputs for each service crossing in that load. |
+
+The capture manifest lists all six consuming subjects and records each one's boundary inputs and answers.
+Replay each service directly. Lower checks the resulting plans or located refusals. Expansion, typing and kind
+checking restore their own inputs and check steps, typed columns and kind verdicts. Passes checks marked steps.
+Partition checks the cut and slice. Compile cases for private services at their owner in the optimized library
+test harness. Time only the actual invocation. Check recorded point names, row counts and outcomes on the
+whole-program path under §9.
+
+For the builder, `cargo test -p idiomatic-sh-ryo-plan --test contracts` must execute the named point
+case. Run the package's ordinary unit tests and doctests as well. Select the component cases through
+`cargo bench -p idiomatic-sh-ryo-plan --bench performance`. CI compares the required subjects and
+case identities with actual passing runs and rejects an orphaned file, an ignored case or a digest mismatch.
+The integrator retains the existing allocation gate on the whole workload. This crate has no specified
+package-local allocation budget. See the [domain suite contract](../../PATTERN.md#domain-test-suites).
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -48,7 +159,7 @@ redesigning them (mechanisms.md M9, M11).
 | typed refusal | a refusal that needs an input's columns (section 7), answered by `judge` as ryoql's located `CheckError` through `From<LocatedFault> for CheckError`, so validate and `query run` print the same bytes. |
 | judge | the plan half of `query validate` and `query run`: lower one checked query and answer `JudgedQuery` or `PlanError`. |
 | `Observed` | `RuleRole::Observed`: a rule lowered only because another rule observes it; never reported, left out of the marks. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | form B | PATTERN.md section 7: a service holding several other crates' services takes one environment trait (`LowerEnv`). |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
@@ -180,22 +291,21 @@ pub trait Partition: Send + Sync {
 }
 /// One pack's expanded steps and the facts the cut reads; fields private, public so the two seams can name it.
 pub struct Steps { /* private */ }
-impl Steps {
-    /// Lends typed calls in step order so a pass can inspect their payloads.
-    pub fn calls(&self) -> &[OperatorCall];
-    /// Lends the current reader list for an input so the cut can follow its consumers.
-    pub fn readers(&self, step: StepNumber) -> &[StepNumber];
-    /// Lends the admitted output shape so frontiers can retain computed columns.
-    pub fn shape(&self, step: StepNumber) -> &Shape;
-    /// Reports emit use even for a step with readers so passes protect observable results.
-    pub fn emitted(&self, step: StepNumber) -> Presence;
-    /// Lends this rule’s emit to classify its locality.
-    pub fn emit(&self, rule: RuleOrdinal) -> &RuleEmit;
-    /// Lends direct base uses in operand order so partition can distinguish their provenance.
-    pub fn bases(&self, step: StepNumber) -> &[BaseUse];
-    /// Installs a shape-preserving rewrite and updates both sides of the affected edges.
-    pub fn replace(&mut self, step: StepNumber, call: OperatorCall, inputs: StepInputs);
-}
+// src/expansion/service.rs
+/// Lends typed calls in step order so a pass can inspect their payloads.
+pub fn calls(steps: &Steps) -> &[OperatorCall];
+/// Lends the current reader list for an input so the cut can follow its consumers.
+pub fn readers(steps: &Steps, step: StepNumber) -> &[StepNumber];
+/// Lends the admitted output shape so frontiers can retain computed columns.
+pub fn shape(steps: &Steps, step: StepNumber) -> &Shape;
+/// Reports emit use even for a step with readers so passes protect observable results.
+pub fn emitted(steps: &Steps, step: StepNumber) -> Presence;
+/// Lends this rule’s emit to classify its locality.
+pub fn emit(steps: &Steps, rule: RuleOrdinal) -> &RuleEmit;
+/// Lends direct base uses in operand order so partition can distinguish their provenance.
+pub fn bases(steps: &Steps, step: StepNumber) -> &[BaseUse];
+/// Installs a shape-preserving rewrite and updates both sides of the affected edges.
+pub fn replace(steps: &mut Steps, step: StepNumber, call: OperatorCall, inputs: StepInputs);
 /// One base operand and the facts used to determine its locality.
 pub enum BaseUse {
     /// A built-in base, including the node extent for node tables.
@@ -221,10 +331,9 @@ pub enum BaseUse {
 }
 /// One rule's `RuleCut` and `RuleSlice` as the cut answers them; fields private, read by `lower`.
 pub struct PartitionedRule { /* private */ }
-impl PartitionedRule {
-    /// Makes a cut's answer, so a cut written outside this crate can answer. In: the cut and the slice. Out: the value.
-    pub fn new(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> Self;
-}
+// src/partition/service.rs
+/// Makes a cut's answer, so a cut written outside this crate can answer. In: the cut and the slice. Out: the value.
+pub fn partitioned_rule(cut: RuleCut, slice: RuleSlice, scopes: Vec<StepScope>) -> PartitionedRule;
 ```
 
 `Steps` carries everything build 139's cut reads (replay/batch.rs:150-204, partition.rs, demand.rs), so `cut` needs no
@@ -275,7 +384,7 @@ pub trait LowerEnv: Send + Sync {
     /// The cut; build 139's is `PartitionService`.
     type Partition: Partition;
     /// The measuring adapter; `InstrumentsOff` in the product and gate images.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 impl<E: LowerEnv> LowerService<E> {
     /// Builds the plan service once, at an edge. In: the eight collaborators. Out: the service; never fails.
@@ -509,12 +618,11 @@ pub struct JudgedQuery {
 }
 /// The map from (binding, local step) to the merged program's node; fields private.
 pub struct StepNodes { /* private */ }
-impl StepNodes {
-    /// Takes each binding’s node IDs in local-step order for the logical continuation.
-    pub fn new(bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> Self;
-    /// Answers the node a rule's step became in the merged program. In: the binding and local step. Out: the node.
-    pub fn node(&self, binding: BindingNumber, step: StepNumber) -> PlanNodeId;
-}
+// src/lower/service.rs
+/// Takes each binding’s node IDs in local-step order for the logical continuation.
+pub fn step_nodes(bindings: BTreeMap<BindingNumber, Vec<PlanNodeId>>) -> StepNodes;
+/// Answers the node a rule's step became in the merged program. In: the binding and local step. Out: the node.
+pub fn node(step_nodes: &StepNodes, binding: BindingNumber, step: StepNumber) -> PlanNodeId;
 
 // src/partition/types.rs: each rule's cut, decided at load
 /// Where a rule runs.
@@ -714,11 +822,11 @@ Types named from other crates, never redefined here: operators' `OperatorCall`, 
 `CheckError`, `QuerySourceId`, `RuleProgram`, `ParsedModules`,
 `ObservationName`; table's `ColumnName`, `ColumnNumber`, `Shape`; relations' `Catalog`, `HostedRelation`, `Relation`,
 `RelationName`, `NodeExtent`, `KindVocabularies`, `KindWord`, `LanguageName`. Numbering promised on `Plan`: relation
-input n reads `Plan.relations[n]`; a rule's step n is `StepNodes::node(binding, n)` in the program `logical` wrote.
+input n reads `Plan.relations[n]`; a rule's step n is `lower::service::node(binding, n)` in the program `logical` wrote.
 `PlanError`, `PlanLoweringError`, `UnknownKind`, `UnplannedPack` and `UnplannedLine` are `Clone` and `Debug`
 (`Programs` keeps the load's refusals, ledger L27); `PlanError`'s Display is the text this section gives each variant.
 
-Lower moves the completed binding-to-node map into StepNodes::new before invoking the continuation.
+Lower moves the completed binding-to-node map into lower::service::step_nodes before invoking the continuation.
 Private tests beside each service exercise plan’s own implementation with local mocks of its imported traits.
 
 - LowerService returns the planned rule, the mapped node through the continuation, and the judged headings and count.
@@ -734,7 +842,7 @@ Private tests beside each service exercise plan’s own implementation with loca
 | REQ-PLAN-2 | Each admitted rule's cut (`FileLocal`, `ProjectOnly` or `Split(Cut)`, and what crosses) MUST be in the plan when `lower` returns; nothing about it MUST be worked out per worker, file or row. | tests `rule_cut_three_cases`, `cut_contract` |
 | REQ-PLAN-3 | A rule the crate cannot plan MUST land in `Plan.unplanned` with a typed `PlanError` whose message equals build 139's byte for byte, an unknown kind word included. | tests `domain::kind_check::service_test::succeeds` (20 rows), `observing_pack_refusal` |
 | REQ-PLAN-4 | `lower` and `judge` MUST share the one lowering; `judge` MUST add the typed checks of section 7 to it and `lower` MUST run none of them, so a rule with a typed fault that lowers is planned; the crate MUST NOT keep a second lowering. | tests `lower_and_judge_refuse_alike`, typecheck's 3 success rows, oracle regenerated |
-| REQ-PLAN-5 | Relation input n MUST be `Plan.relations[n]`, and a rule's step n MUST be node `StepNodes::node(binding, n)` of the program `logical` wrote. | test `step_numbers_map_to_nodes` |
+| REQ-PLAN-5 | Relation input n MUST be `Plan.relations[n]`, and a rule's step n MUST be node `lower::service::node(binding, n)` of the program `logical` wrote. | test `step_numbers_map_to_nodes` |
 | REQ-PLAN-6 | No public signature MUST name storage: the plan speaks of steps, columns and keys, never rows, cells or table layout. | listing check "the plan names no storage" |
 | REQ-PLAN-7 | The `Emits` rule of an observing rule's pack with an unplanned rule MUST be unplanned with build 139's joined text, one "unplanned {alias} {reason}" line per unplanned rule in recording order, producers aliased `producer {i}`. | test `observing_pack_refusal` |
 | REQ-PLAN-8 | `judge` MUST answer the first of `Refused`, then the first plan failure (including `Admission`) or `MissingEmit`, then `UnknownKind`; for a query with observations it MUST run no kind check. | tests `judge_order`, `judge_with_observations` |
@@ -981,8 +1089,8 @@ Record the 64 ms observer and 19 ms empty-epoch removals, the remaining part of 
 | `plan.logical` (`Logical`) | `Lower::logical` | yes: rules / nodes |
 | `plan.judge` (`Judge`) | `Lower::judge` | typed count in JudgedQuery; accepted/refused outcome |
 
-In lower/types.rs define `const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted")` and
-`const REFUSED: OutcomeName = OutcomeName::literal(b"refused")`. Call Instruments::outcome once at Judge per
+In lower/types.rs define `const ACCEPTED: OutcomeName = instrumentation::outcome_literal(b"accepted")` and
+`const REFUSED: OutcomeName = instrumentation::outcome_literal(b"refused")`. Call Instruments::outcome once at Judge per
 judgment and once at Lower per emitting rule’s final decision, including accepted zero-step judgments.
 Record step quantities separately from these counts.
 
@@ -1007,7 +1115,7 @@ program. P38 covers plan. Benchmarks owns the per-rule compile and case times in
 | 11 | Judge with observations | Preserve the typed checked count or its deferred error on the unified walk. Without observations count runnable steps. | Made | Reading of assembling/service.rs:136 and typecheck/use_case.rs:141-160. |
 | 12 | How the kind check matches a word | Per rule, in build 139's `asked` order; exact words compared directly; each pattern bound through `Compare::bind` when asked and tested against each kind with `BoundComparison::holds`, as `names_kind` builds its matcher per call (kind_check/service.rs:116-117); nothing kept across rules | Made | the code's way (review finding 10) |
 | 13 | An observing rule's pack with an unplanned rule | The `Emits` rule is unplanned with `PlanError::UnplannedPack` (one "unplanned {alias} {reason}" line per unplanned rule in recording order, joined by "\n", producers `producer {i}`, lower.rs:100, :211-216); a single `NotGiven` refusal is `PlanError::Unplanned(NotGiven)` (lower.rs:211-213) | Made | the code's way (review finding 8; ledger L27) |
-| 14 | What the two seams' values carry | `Steps` carries per rule its split plan with each step's output shape, each relation input's `PlanRelation`, its catalog scope and child extent, the hosted relations with `File` cells and the emit, so `cut` needs nothing else; `PartitionedRule::new(RuleCut, RuleSlice, scopes)` constructs a cut; Steps exposes calls, reader adjacency, shape and shape-preserving replace, emitted, emit and direct base facts | Made | structure (review findings 1, 2) |
+| 14 | What the two seams' values carry | `Steps` carries per rule its split plan with each step's output shape, each relation input's `PlanRelation`, its catalog scope and child extent, the hosted relations with `File` cells and the emit, so `cut` needs nothing else; `partition::service::partitioned_rule(RuleCut, RuleSlice, scopes)` constructs a cut; Steps exposes calls, reader adjacency, shape and shape-preserving replace, emitted, emit and direct base facts | Made | structure (review findings 1, 2) |
 | 15 | Where each relation input's source and shape live | `Plan.relations: Vec<PlanRelation>` (name, `RelationSource`, `Shape`), so logical declares only reached inputs and retains the fallback relation address; `logical` builds tree inputs with `Catalog::tree_reading` (build 139's `native_of`, finish.rs:603-611); the cut's `origin` (demand.rs:191-298) and `native_child` (:485-495) move into `partition/service.rs` | Made | structure (ledger L21, L62; review findings 3, 4) |
 | 16 | Lowering and admission at load | Lower observers with their batch, read producer output by ordinal, and partition from retained shapes. Prepare the merged bindings once per compatible load and target language before spread. | Accepted | Owner D7: "because we had many forks of perf gians we want the best of all" and "i thought we were aligning on moving the speed upgrades in right off the bat"; upgrades.md sections 2 and 3 |
 | 17 | D8: self-contained contract tests | Plan exports no test code and has no Cargo features. Its private tests cover its own services and mock imported traits locally, including Instruments. | Accepted | Owner D8: "we should just assume that contract is correct and we're just running that crate". |

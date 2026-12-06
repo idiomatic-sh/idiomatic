@@ -13,7 +13,7 @@ use ryo_language::{
     ProjectRequest, ProjectSearchScope, RelationNeeds, Resolved, SkippedDirectory, SourcePath, Symbols, WalkError,
     WalkRequest,
 };
-use ryo_measure::{Instruments, PointName};
+use instrumentation::{Instruments, PointName};
 use ryo_operators::{Demand, RenderOutcome, RenderRequest};
 use ryo_relations::{FileId, Relation, Rows};
 use ryo_symbols::Dictionary;
@@ -68,9 +68,9 @@ enum PointEvent {
     /// A caller entered this point.
     Enter(PointName),
     /// A caller left this point with its row counts.
-    Leave(PointName, ryo_measure::RowsIn, ryo_measure::RowsOut),
+    Leave(PointName, Vec<instrumentation::MeasurementCount>),
     /// The operation reported this named outcome.
-    Outcome(PointName, ryo_measure::OutcomeName),
+    Outcome(PointName, instrumentation::OutcomeName),
 }
 
 impl Instruments for PointLog {
@@ -79,10 +79,10 @@ impl Instruments for PointLog {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Enter(point));
         point
     }
-    fn leave(&self, point: PointName, input: ryo_measure::RowsIn, output: ryo_measure::RowsOut) {
-        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Leave(point, input, output));
+    fn leave(&self, point: PointName, counts: &[instrumentation::MeasurementCount]) {
+        self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Leave(point, counts.to_vec()));
     }
-    fn outcome(&self, point: PointName, outcome: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: PointName, outcome: instrumentation::OutcomeName) {
         self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(PointEvent::Outcome(point, outcome));
     }
 }
@@ -94,7 +94,7 @@ impl PointLog {
         for event in events.iter() {
             match event {
                 PointEvent::Enter(point) if <&str>::from(*point) == name => counts.0 += 1,
-                PointEvent::Leave(point, _, _) if <&str>::from(*point) == name => counts.1 += 1,
+                PointEvent::Leave(point, _) if <&str>::from(*point) == name => counts.1 += 1,
                 _ => {}
             }
         }

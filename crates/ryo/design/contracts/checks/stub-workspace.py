@@ -5,7 +5,7 @@ into Rust (bead ryo-fmx3.1.13.23.4.110), so `cargo check` proves the drafted con
 One crate per listing, named and libbed as the listing's header says (`# idiomatic-sh-ryo-table  library ryo_table`); the
 languages listing gives nine crates (`ryo_css` .. `ryo_typescript`). Dependencies are exactly the sheet's `IMPORTS:` line
 plus the external crates the sheet or the listing names, at the versions of crates/ryo/Cargo.toml at 2a207464c. Each item
-sits at its listed path (`ryo_table::tables::interface::Tables` -> src/tables/interface.rs); an item listed flat at the
+sits at its listed path (`ryo_table::table::interface::Tables` -> src/table/interface.rs); an item listed flat at the
 root (`ryo_execute::ScanFile`) sits in the file the sheet's `Files` paragraph names for it, else in src/lib.rs, and is
 re-exported at the root. Traits get their methods with no default bodies; structs and enums their fields and variants
 (an opaque one a private marker field); functions and methods `todo!()` bodies; `-> impl Trait` returns a private
@@ -55,7 +55,7 @@ generator checks both inputs and outputs for suppressions. A probe file holding 
 is refused here. The languages folder's one `fit.rs` goes into each of the nine language stubs, its crate named through
 the alias `lang` (`extern crate ryo_css as lang;`). A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
 --all-targets`.
-UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct ryo_measure::instruments::types::Unmeasured;`
+UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct instrumentation::Unmeasured;`
 as `cargo public-api` prints a unit struct) is written as a unit struct, so any crate makes its value; a struct line
 with no body stays opaque (a private marker field).
 OPAQUE 4 Dec: constant initializers use the listed byte and literal constructors, which build their own private markers.
@@ -67,6 +67,7 @@ WITNESSES 4 Dec: closures witness FnMut and concrete layer types omit opaque cap
 PROBES 4 Dec: the Python, TypeScript and Rust fit targets invoke their own fixture macros."""
 import os, re, sys, shutil, collections
 import tempfile
+import json
 import tomllib
 from pathlib import Path
 import relation_schemas as schemas
@@ -75,18 +76,21 @@ from sheet_lines import line_value
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUT = sys.argv[2] if len(sys.argv) > 2 else "/workspaces/idiomatic-target/ryo-contract-stubs"
 LOCK = os.environ.get("STUB_LOCK")  # crates/ryo/Cargo.lock at 2a207464c, copied in when given
-FOLDERS = ["domain/measure", "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
+FOLDERS = [ "domain/table", "domain/tree", "domain/symbols", "domain/relations", "domain/operators", "domain/ryoql",
            "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
            "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
            "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages",
            "outbound/profile"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov; outbound/profile added OPT-IN 29 Nov
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
-EXTERNAL = {"strum": '{ version = "=0.27.2", features = ["derive"] }', "rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
+EXTERNAL = {"zerocopy": '{ version = "=0.8.63", features = ["derive"] }', "strum": '{ version = "=0.27.2", features = ["derive"] }', "rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',
             "thiserror": '"=2.0.20"', "clap": '{ version = "=4.6.6", features = ["color", "derive", "wrap_help"] }',
             "tracing": '"=0.1.44"', "globset": '"=0.4.18"', "ignore": '"=0.4.33"', "regex": '"=1.13.1"',
             "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
             "sysinfo": '{ version = "=0.39.6", default-features = false, features = ["system"] }'}
+# Compile dispatch and capture probes against the real independent instrumentation package.
+instrumentation_package = Path(ROOT).resolve().parents[3] / "tools/instrumentation"
+EXTERNAL["instrumentation"] = '{ package = "idiomatic-instrumentation", path = ' + json.dumps(str(instrumentation_package)) + ' }'
 RELATIONS = [(module, entry[0]) for module, entry in schemas.declarations().items()]
 NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), (r"\balloc::string::String\b", "String"),
             (r"\balloc::sync::Arc\b", "std::sync::Arc"), (r"\bcore::result::Result\b", "Result"),
@@ -99,6 +103,7 @@ STD_METHODS = {"Clone": ["fn clone(&self) -> Self"], "Default": ["fn default() -
                "Display": ["fn fmt(&self, _f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result"],
                "Drop": ["fn drop(&mut self)"], "Copy": [], "Eq": [], "Error": [], "Send": [], "Sync": [],
                "PartialEq": ["fn eq(&self, _other: &Self) -> bool"], "Hash": ["fn hash<H: core::hash::Hasher>(&self, _state: &mut H)"],
+               "FromIterator": ["fn from_iter<T: IntoIterator<Item = {target}>>(_iter: T) -> Self"],
                "AsRef": ["fn as_ref(&self) -> &{target}"], "EnumCount": [],
                "IntoEnumIterator": ["fn iter() -> Self::Iterator"],
                "ExactSizeIterator": ["fn len(&self) -> usize"],
@@ -245,8 +250,13 @@ def read_listing(path):
         if not line.strip() or (line.lstrip().startswith("#") and not line.lstrip().startswith("#[")): continue
         if "  -- " in line: continue                       # an item the listing marks dropped
         body = re.split(r"  \[", line, maxsplit=1)[0].rstrip()
-        dm = re.search(r"\[derives: ([A-Za-z, ]+)\]", line)   # RECHECK-SHARED 29 Nov: A7: a type's derives, written on its own line
-        if dm and re.match(r"^pub (struct|enum) ", body): body = f"#[derive({dm.group(1)})] " + body
+        dm = re.search(r"\[derives: ([\w:, ]+)\]", line)   # RECHECK-SHARED 29 Nov: A7: a type's derives, written on its own line
+        if dm and re.match(r"^pub (struct|enum) ", body):
+            # Error messages are deliberately absent from the listing. Its explicit Display
+            # and Error implementations carry that contract in the generated fit.
+            derives = [part.strip() for part in dm[1].split(",") if part.strip() != "thiserror::Error"]
+            if derives:
+                body = f"#[derive({', '.join(derives)})] " + body
         fm = re.search(r"\[FILE src/([A-Za-z0-9_/]+)\.rs\]", line)
         if fm: FILEMARK[(path, n)] = fm.group(1).split("/")
         out.append((n, body))
@@ -343,6 +353,7 @@ def load():
         for d in deps:
             if d == "languages":
                 c.deps += [bylib["ryo_" + l] for l in LANGUAGES]
+            elif d in {"measure", "instrumentation"}: c.external.add("instrumentation")
             elif d in byfolder: c.deps.append(byfolder[d])
         text = open(c.sheet, errors="replace").read() + "\n".join(b for _, b in c.lines)
         for ext in EXTERNAL:
@@ -734,9 +745,37 @@ def is_copy(c, d):
 # the listing says only that the struct is generic over the kit; a value field would make a `Copy` reader (the store's
 # `WorkerReader<'t, I>`) uncopyable and ask `I: 't` of every borrow, which the real type (a pointer to its table) does not
 
+def constant_input(ctor):
+    """A usable constant argument for a scalar constructor in the listing."""
+    if not isinstance(ctor, Method) or not ctor.const or len(ctor.params) != 1:
+        return None
+    param = ctor.params[0]
+    if re.fullmatch(r"&(?:'\w+ )?\[u8; N\]", param):
+        return 'b""'
+    array = re.fullmatch(r"\[u8; (.+)\]", param)
+    if array:
+        return f"[0; {array[1]}]"
+    return None
+
+
+def const_result(c, ctor):
+    """The opaque data record constructed by a listed module-level byte constructor."""
+    if constant_input(ctor) is None:
+        return None
+    path = ctor.ret.partition("<")[0]
+    if not path.startswith(c.lib + "::"):
+        return None
+    d = resolve_owner(c, path)
+    if d and d.kind == "struct" and not d.body and not d.fields:
+        return d
+    return None
+
+
 def emit_struct(c, d):
     w = f" where {d.where}" if d.where else ""
     a = ((d.attrs + " ") if d.attrs else "")
+    if "zerocopy::IntoBytes" in a:
+        a = "#[repr(C)] " + a
     if d.path == "ryo_language::ParseConfigurationIdentity" and not d.body and d.gen == "<'a>":
         return f"{a}pub struct {d.name}{d.gen} {{ _text: &'a str, _private: {phantom(d.gen)} }}"
     if d.body.startswith("{"):
@@ -754,7 +793,8 @@ def emit_struct(c, d):
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w};"
     if d.fields:
         return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {', '.join('pub ' + n + ': ' + t for n, t in d.fields)}, _private: {phantom(d.gen, is_copy(c, d))} }}"
-    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ _private: {phantom(d.gen, is_copy(c, d))} }}"
+    marker_vis = "pub(crate) " if any(const_result(c, item) is d for _, item in c.free) else ""
+    return f"{a}{"pub(crate) " if d.private else "pub "}struct {d.name}{d.gen}{w} {{ {marker_vis}_private: {phantom(d.gen, is_copy(c, d))} }}"
 
 def emit_enum(c, d):
     w = f" where {d.where}" if d.where else ""
@@ -851,7 +891,7 @@ def emit_impl(c, im):
     if tname in STD_METHODS or tname in ("From", "TryFrom"):
         for m in im.methods: lines.append(impl_method_code(c, im, m, im.mod))
         for s in STD_METHODS.get(tname, []):
-            if tname == "AsRef":
+            if tname in ("AsRef", "FromIterator"):
                 s = s.format(target=im.trait.split("<", 1)[1][:-1])
             if re.search(r"\bfn (\w+)", s).group(1) not in listed: lines.append(f"    {s} {{ todo!() }}")
         if im.trait == "strum::EnumCount":
@@ -943,6 +983,10 @@ def synth(c, ty, depth=0):
     oc, d = owner
     if isinstance(d, tuple): oc, d = d
     if d.kind == "struct":
+        for module, function in oc.free:
+            if const_result(oc, function) is d and not getattr(function, "private", False):
+                path = "::".join([oc.lib, *module, function.name])
+                return f"{path}({constant_input(function)})"
         for ctor in d.inherent:
             if not ctor.const or ctor.ret != "Self": continue
             if ctor.name == "literal": return f'{base}::literal(b"")'
@@ -980,7 +1024,7 @@ def reexported(lib, base):
     return None
 
 def emit_standin(c, mod, name, traits):
-    lines = [f"#[derive(Clone, Debug)]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `ryo_measure::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
+    lines = [f"#[derive(Clone, Debug)]\nstruct {name};"]  # LAYOUT 29 Nov: Clone, so a stand-in meets `instrumentation::Instruments: Clone` (profile's `-> impl InstrumentsPort` factories)
     for t in traits:
         td = trait_def(c, t)
         impl_trait = t
@@ -996,6 +1040,12 @@ def emit_standin(c, mod, name, traits):
                     positional.append(arg)
             impl_trait = base + ("<" + ", ".join(positional) + ">" if positional else "")
         lines.append(f"impl {impl_trait} for {name} {{")
+        if impl_trait == "instrumentation::Instruments":
+            # The adapter comes from a real package outside the generated product.
+            lines.extend(["    type Start = ();",
+                          "    fn enter(&self, _: instrumentation::PointName) {}",
+                          "    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}",
+                          "    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}"])
         if td is not None:
             for an, gen, bounds, where in td.assoc:
                 rhs = bindings.get(an, assoc_standin(c, bounds))
@@ -1008,6 +1058,8 @@ def emit_standin(c, mod, name, traits):
             # supertraits of the crate's own vocabulary
             for sup in split_top(td.bounds, "+"):
                 sup = sup.strip()
+                if sup == "instrumentation::Instruments" and sup not in traits:
+                    traits.append(sup)
                 sd = trait_def(c, sup) if sup and not sup.startswith("'") and sup not in ("Send", "Sync", "Debug") and "Sealed" not in sup else None
                 if sd is not None and sup not in traits:
                     traits.append(rewrite(c, sup if "::" in sup else td.path.rsplit("::", 1)[0] + "::" + sup))
@@ -1050,6 +1102,9 @@ def build(crates):
         for im in c.impls:
             if im.self_def is not None: im.mod = im.self_def.mod
             if (c.listing, im.line) in FILEMARK: im.mod = FILEMARK[(c.listing, im.line)]
+            if im.self_def is not None and im.trait.startswith("zerocopy::") and im.trait in im.self_def.attrs:
+                # The derive emits the trait's sealed implementation on this locally defined type.
+                continue
             code = emit_impl(c, im)
             if "fixtures" not in im.mod:
                 source = re.fullmatch(r"(?:core::convert::)?From<(" + c.lib + r"::[\w:]+)>", im.trait)
@@ -1060,6 +1115,11 @@ def build(crates):
         for mod, item in c.free:
             if isinstance(item, Method):
                 body = body_for(c, item.ret, mod)
+                result = const_result(c, item)
+                if result is not None:
+                    marker = "core::marker::PhantomData" if result.gen else "()"
+                    validate = 'assert!(core::str::from_utf8(_a0).is_ok()); ' if constant_input(item) == 'b""' else ""
+                    body = f"{{ {validate}{result.path} {{ _private: {marker} }} }}"
                 if c.lib == "ryo_language" and mod == ["contract"] and item.const and item.name == "name":
                     body = "{ ryo_language::contract::ExpectedText::Written(_a0) }"
                 if item.gen and not getattr(item, "private", False):
@@ -1215,9 +1275,9 @@ const _: fn() = || {
         let _ = render.write_with(Box::new(|_| {}));
         let _ = render.progress_shown();
     };
-    let _ = crate::resources::query::run::<ryo_measure::InstrumentsOff>;
-    let _ = crate::resources::query::run::command::run::<ryo_measure::InstrumentsOff>;
-    let _ = crate::resources::query::validate::command::run::<ryo_measure::InstrumentsOff>;
+    let _ = crate::resources::query::run::<instrumentation::Off>;
+    let _ = crate::resources::query::run::command::run::<instrumentation::Off>;
+    let _ = crate::resources::query::validate::command::run::<instrumentation::Off>;
 };
 """
 
@@ -1302,7 +1362,7 @@ def write_probe(crates):
     manifest = (f'[package]\nname = "{pkg}"\nversion = "0.0.0"\nedition = "2024"\npublish = false\n'
                 '[lib]\nname = "ryo_probe"\n[dependencies]\n')
     manifest += dep_line(next(c for c in crates if c.lib == "ryo")) + "\n[dev-dependencies]\n"
-    deps = [dep_line(c) for c in crates if c.lib != "ryo"] + [f"rayon = {EXTERNAL['rayon']}"]
+    deps = [dep_line(c) for c in crates if c.lib != "ryo"] + [f"rayon = {EXTERNAL['rayon']}", f"instrumentation = {EXTERNAL['instrumentation']}"]
     (directory / "Cargo.toml").write_text(manifest + "\n".join(deps) + "\n")
     (directory / "src/lib.rs").write_text(sdk)
     (directory / "tests").mkdir()
@@ -1321,11 +1381,11 @@ COMPOSITION = """//! The SDK's composition (sheet 5a) as types: each bound `Lint
 /// The test kit exercises generic composition without a measuring dependency in the probe.
 #[derive(Clone)]
 pub struct Kit;
-impl ryo_measure::Instruments for Kit {
+impl instrumentation::Instruments for Kit {
     type Start = ();
-    fn enter(&self, _: ryo_measure::PointName) {}
-    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
-    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+    fn enter(&self, _: instrumentation::PointName) {}
+    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
 }
 fn kit() -> Kit { Kit }
 type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
@@ -1460,7 +1520,7 @@ fn tables<T: ryo_table::Tables>() {}
 fn factory<T: ryo_table::StoreFactory<Store = Store> + Clone + Send + Sync>() {}
 fn operators<T: ryo_operators::OperatorCatalog + Send + Sync + 'static>() {}
 fn shared<T: Send + Sync>() {}
-fn instruments<T: ryo_measure::instruments::interface::Instruments>() {}
+fn instruments<T: instrumentation::Instruments>() {}
 fn lower_service() -> Lw {
     Lw::new(Cmp::new(kit()), Default::default(), Default::default(), Default::default(), Ops::new(kit()),
             ryo_plan::passes::service::PassesService::new(kit()), ryo_plan::partition::service::PartitionService::new(kit()), kit())

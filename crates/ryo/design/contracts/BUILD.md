@@ -32,6 +32,19 @@ this brief, 26-31 for launch instructions and 32-44 for assets and shared docume
 a PASS for all applicable before-build checklist lines and Q1-Q7 for each build document. Record why any line is
 inapplicable. Code and Tastemaker-on-code lines remain in each builder's or integrator's done-when.
 
+### Cargo selection during the refactor
+
+The released CLI, SDK, language providers and their release jobs use `crates/ryo/Cargo.toml`.
+Each built refactor package sets `package.workspace` to `crates/ryo/joined`. That virtual manifest
+lists the work orders integrated so far and their local development dependencies. Cargo commands
+run from a package directory automatically use its owning lock. For a whole refactor-project
+check, run from `crates/ryo/joined` or pass `--manifest-path crates/ryo/joined/Cargo.toml`.
+The two Asymptote entries `joined-build` and `joined-lints` run these workspace gates.
+The domain suite gate checks actual membership, local dependency ownership, shared package metadata,
+lint levels, shared dependency pins and compiler profiles. Each workspace owns its version until
+cutover, so release-plz can publish the existing product independently. Work order .26 changes the release entry point
+once the CLI, SDK and all remaining product packages are integrated and the final gate passes.
+
 ## 1. Inputs
 
 Read the assigned spec, sheet, api.txt, brief, moves.tsv, tests.tsv, PATTERN.md section 6, this page and the
@@ -61,6 +74,7 @@ G=$P/../tm-int/scripts
 - **Bar table.** Follow builds/27-gate.txt for gate-window.py and gate-compare.py, fresh self floors and both arms.
   Compare medians of three alternating passes in the same quiet window. Relative cells allow reference times
   (1 + NF). Store allows reference bytes plus the workload's byte spread. Peak heap is measured in MiB.
+  Each cell also passes only at or under its target in the table below; build 139 is the floor, not the target.
   One worker runs on CPU 4 and ten on CPUs 0-9. Reject unmatched masks; the window harness uses CPUs 4-9.
 - **Instructions and allocations.** G1 allows +0.2% total and individually for non-std crates contributing at least
   1% of that workload's reference Ir. Smaller crates count in total. G3 allows +0.5% allocator calls. Run both on
@@ -80,14 +94,106 @@ G=$P/../tm-int/scripts
 - **Tastemaker.** Run the pinned product suite including scaffold. Use the SDK replay for the six judged replay cells;
   the live product's warm, one-edit and kept-store cells require its subsequent SDK migration.
 
-Build 139 reference figures for orientation. The gate remeasures both arms in one window.
+Targets: the fastest figures on record, cold, start-up included (the owner's bar, bead ryo-fmx3.1.16; CPU, wall and
+peak from `build/workers/one-shard/runs/window-1795529141708301339.md` in the evidence repository). The gate passes a
+cell only at or under its target, as the median of three passes in its quiet window.
 
-| Workload | CPU 1 (s) | Wall 10 (s) | Peak heap MiB | Warm ms | Edit ms | Startup ms | CPU floor |
-|---|---|---|---|---|---|---|---|
-| dagster | 18.167 | 4.385 | 419.3 | 225.2 | 5,384 | 299.1 | 0.75% |
-| Django | 8.195 | 1.899 | 386.1 | 85.8 | 2,313 | 297.8 | 1.30% |
-| pandas | 10.260 | 2.142 | 361.3 | 77.5 | 2,525 | 297.8 | 1.85% |
-| fastapi | 1.990 | 0.807 | 240.0 | 33.9 | 836 | 298.5 | 1.67% |
+| Workload | CPU 1 (s) | Wall 10 (s) | Peak heap MiB | Warm ms | Edit ms | Startup ms |
+|---|---|---|---|---|---|---|
+| dagster | 9.53 | 1.73 | 288 | 50 | 228 | 74 |
+| Django | 4.61 | 0.91 | 271 | 32 | 177 | 74 |
+| pandas | 6.14 | 1.16 | 268 | 30 | 177 | 74 |
+| fastapi | 0.86 | 0.28 | 179 | 19 | 122 | 74 |
+
+### 2.1 Domain package test acceptance
+
+At each domain build step select the current domain role placement and compare the whole
+package with its [closed inventory](PATTERN.md#closed-domain-package-inventory). Use the
+target paths in its first tree and its explicit test-migration table. Source revision,
+path and range columns retain their historical meaning. A mixed source range can appear
+twice when its state and its operations go to different roles; carry each part once.
+
+
+For every domain PR, place package-level contract and allocation cases under `tests/suites/<subject>/`
+and replay cases under `benches/suites/<concept>.rs`. The Cargo entry points remain in `tests/` and
+`benches/`. The [domain test suites](PATTERN.md#domain-test-suites) define the roles for tests, support
+and fixture manifests. Keep source-local unit tests and native UI or BDD harnesses with their existing
+assertions. When migrating an older work order, carry its named cases, inputs, expected answers and bounds
+to the new locations. The migration crosswalk at the top of each linked domain spec governs the target
+paths and command names wherever an older brief, sheet or inventory still uses the previous destination.
+Keep the original revisions, source paths, predicate names and expected results for traceability. Update
+the destination columns and command consumers when implementing the migration.
+
+1. **Prep (PR 0).** Resolve the domain TM placement and prove the layout against clean and deliberately
+   broken examples. Use the [domain test placement](tm-entries.md#domain-test-placement) for the controls.
+2. **Measure and table (PRs 1 and 2).** Compile and run the applicable contract and allocation targets
+   separately. These contain ordinary Rust `#[test]` functions. Run the shared runner's report/parser
+   regression in its own dev-tooling package. Table only depends on that tooling for development.
+3. **Remaining domain PRs (3, 4, 9, 10, 11, 13 and 16).** Apply the same placement to each package.
+   The work order determines which subjects have contract cases and which have allocation guarantees.
+   Use the existing PR table for each package's concrete workload. Exercise each native harness separately.
+4. **Integration (.26).** For each domain join, compare Cargo's discovered tests and actual passing names
+   against the required cases in the crate's tests.tsv. Reject an empty run or a suite Cargo never reached.
+   Run each profiled allocator case in a fresh process, or serialize with a verified fresh counter per case.
+   When validating an individual invocation, use the exact libtest name and require one test to pass.
+   Keep the existing checks on measured blocks, bytes, growth and final product performance.
+
+The Ryo CI `check` group runs `domain-layout` and `domain-suites`. To reproduce the runtime
+check from this workspace, run `python3 scripts/verify-domain-suites.py`; add
+`--package idiomatic-sh-ryo-table` for one joined crate. It reads the package’s independent
+`tests.tsv`, checks Cargo discovery and verifies passing case names, including the subject and
+role in each native module path. Each allocation case gets a fresh process. Ordinary unit tests,
+named rows of a case table, compile-fail doctests, BDD scenarios and UI diagnostics retain their
+respective runners. For a restated unit predicate whose source name differs, record its Cargo
+name in the inventory’s `cargo_case` column. The fixture check compares the work-order paths,
+manifest roles and SHA-256 digests before running a suite.
+
+From `crates/ryo/joined`, the table owner runs both integration targets and the performance target.
+
+```bash
+cargo test --locked -p idiomatic-sh-ryo-table --test contracts
+cargo test --locked -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+```
+
+### 2.2 Landing a crate PR
+
+Verify the exact crate PR head before stacking a dependent implementation. From the package directory (or `crates/ryo/joined`), run the package checks below with each work order’s applicable toolchain and lockfile.
+
+```sh
+cargo fmt -p "$pkg" -- --check
+RUSTFLAGS=-Dwarnings cargo check --locked --offline --all-targets --all-features -p "$pkg"
+cargo clippy --locked --offline --all-targets --all-features -p "$pkg" -- -D warnings
+cargo test --locked --offline --all-features --no-fail-fast -p "$pkg"
+```
+
+Run the applicable unit, integration, doc, native UI/BDD and isolated allocation tests. Run the package's
+real-data replays and compare the checked answers and costs on the same capture. Run the full Tastemaker
+check scoped to the package and all other applicable lints from section 5. Record commands, revision,
+results and remaining findings.
+
+When a Rust declaration uses `#[must_use]`, put the reason at the declaration, for example
+`#[must_use = "Dropping the guard releases the lock."]`. The compiler shows this message to
+the caller. Tastemaker's `idiomatic.ryo/must-use-reason` checks the built-in attribute on
+all Ryo package source and test targets, including attributes inside `cfg_attr`. It requires a
+string literal containing a non-whitespace character after Rust decodes it. A raw string is
+valid. Macro expressions such as `concat!(…)` and `include_str!(…)` must be replaced by the
+literal reason. Tastemaker checks written attributes before macro expansion. Review checks that
+the reason explains the consequence of ignoring this particular result.
+
+Every ignored test states why it is skipped. Clippy's `ignore_without_reason` checks bare
+`#[ignore]`. Tastemaker's `idiomatic.ryo/nonblank-ignore-reason` rejects an explicit empty
+or whitespace-only string, including one inside `cfg_attr`.
+
+When a public contract changes, compile every already migrated consumer affected by that contract
+against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
+the new revision. A package passes when all applicable checks pass and findings are resolved.
+An unchanged baseline count or a passing replay accounts for only the check it measures.
+
+At the first stack head that links the whole engine, run the integrated program on the pinned
+real corpus. Verify its outputs and that the profiling kit reaches the declared component
+points. The package gates provide feedback as each crate lands; the integrated run verifies
+the linked path across crate boundaries.
 
 ## 3. Steps
 
@@ -98,7 +204,7 @@ branch. Verify both parents, all fourteen pin entries, the graph and locked buil
 fresh project 0.3.7 and rust 0.1.18. Keep the occupied versions. Resolve both manifests with complete definitions,
 roles fixtures and version-specific plants. The steward supplies the three profile template changes before acceptance.
 Install the complete reviewed contracts, root Vale assets, tools and CI history before checking the clean checkout.
-Before releasing measure, validate the three idiomatic.ryo injection, composition and purity rule assets and
+Before shipping a measured domain consumer, validate the three idiomatic.ryo injection, composition and purity rule assets and
 their clean and refusal cases, including renamed, inherited and target-specific normal declarations. Resolve
 both manifests and verify the selected versions in the lock.
 Prep owns the Ryo placements and lock; benchmarks owns the repository-root benchmark entries. Workspace move rows:
@@ -116,12 +222,14 @@ Use only that test's locks and inputs. Update PR 0 with the tested SHA. Empty th
 
 ### Step 3. Build in dependency waves
 
-There are 24 work orders. Assign each crate one builder; the languages order covers nine packages. Cap active
+Complete the six tooling foundations in the stack table, then build the eight engine domains in their recorded order. Each green package supplies the real predecessor. Assign each crate one builder; the languages order covers nine packages. Cap active
 builders at five. Start from .2's tested prep SHA in the worktree and branch named by the brief. Carry its measured
 upgrades in the first implementation. Require the S1 receipt (gate-outcome.md section 8.9) before releasing work
 whose listing names a ryo_table type. On failure return the exact interface and measurement to the coordinator.
 
-Generate the other crates from the frozen listings. From the builder checkout use a private scratch directory:
+Use the migrated dependencies on the actual PR base for package acceptance under [§2.2](#22-landing-a-crate-pr).
+Generate stubs of pending interfaces separately to verify that the frozen listings compose. From the builder
+checkout use a private scratch directory:
 
 ```bash
 # Generate 31 stub crates and the composition probe from this contracts revision.
@@ -151,18 +259,13 @@ directly with another. Within the last wave CLI joins before the benchmark and p
 
 | Wave | Work orders | Beads |
 |---|---|---|
-| 1 | domain/measure, domain/table, domain/symbols | .3, .4, .6 |
-| 2 | domain/tree, outbound/store, outbound/cache, outbound/scheduler, outbound/profile | .5, .16, .17, .19, .28 |
-| 3 | domain/relations, domain/operators | .7, .8 |
-| 4 | domain/ryoql | .9 |
-| 5 | outbound/language, domain/plan, outbound/corpus, languages (nine crates) | .15, .10, .18, .20 |
-| 6 | domain/programs, inbound/validate | .11, .22 |
-| 7 | application/screen | .12 |
-| 8 | application/execute | .13 |
-| 9 | application/project | .14 |
-| 10 | inbound/lint | .21 |
-| 11 | edges/sdk | .23 |
-| 12 | edges/cli, then benchmarks and tools/profiler assembly | .24, .25, .28 |
+| Foundation | reviewed design, repository ownership, instrumentation, recorder, Ryo benchmark, Ryo profiler | .30.1–.30.6 |
+| 1 | domain/table, domain/symbols, domain/tree, domain/relations, domain/operators, domain/ryoql, domain/plan, domain/programs, one green PR each | .4, .6, .5, .7, .8, .9, .10, .11 |
+| 2 | outbound/store, outbound/cache, outbound/scheduler, outbound/profile | .16, .17, .19, .28 |
+| 3 | outbound/language, outbound/corpus, languages (nine packages) | .15, .18, .20 |
+| 4 | inbound/validate, application/screen, application/execute, application/project | .22, .12, .13, .14 |
+| 5 | inbound/lint, edges/sdk and edges/cli | .21, .23, .24 |
+| 6 | integrated benchmark images, collector wiring and the release gate | .25, .26, .27, .28 |
 
 ### Step 4. Integrate and gate each wave
 
@@ -170,7 +273,8 @@ One integrator runs builds/26-integrate.txt. Start the integration branch at pre
 each wave. In wave 5 stage outbound/language first for its consumers. Land it and all nine providers together
 at the wave gate after PR 15. Before rebasing, review the branch scope against its moves, applicable workspace rows
 and upgrade rows.
-Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
+At each wave join, repeat the [crate PR gates](#22-landing-a-crate-pr) for affected packages and compiled consumers
+on the joined revision. Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
 source available until every staged move is reconciled. Run available real-dependency tests, listing, BENCH and
 workspace checks at each wave. Track deferred IDs with their required artifact and producing join. Close the wave
 only when all currently runnable rows pass and later-input rows have an assigned checkpoint.
@@ -197,44 +301,82 @@ Record the cell evidence. A failed cell returns to its owning PR and .26. Only t
 
 ### Pull requests: one per work order, stacked
 
-Bead suffixes refer to build epic ryo-fmx3.1.13.23.5. Each draft PR gives its brief, results, checklist, neighboring
+Bead suffixes refer to build epic ryo-fmx3.1.13.23.5. Native GitHub stack [#79](https://api.github.com/repos/idiomatic-sh/idiomatic/stacks/79) retains the existing PR URLs. Each draft PR gives its brief, results, checklist, neighboring
 PRs and joined SHA. .26 maintains the stack. The owner alone merges PR 25 into claude/tm-one-path.
 
-| PR | Assignment | Bead | Head | Base |
-|---|---|---|---|---|
-| 0 | prep | .1, .2, .29 | `claude/ryo-tree` | `claude/tm-one-path` |
-| 1 | domain/measure | .3 | `claude/ryo-tree-measure` | `claude/ryo-tree` |
-| 2 | domain/table | .4 | `claude/ryo-tree-table` | `claude/ryo-tree-measure` |
-| 3 | domain/symbols | .6 | `claude/ryo-tree-symbols` | `claude/ryo-tree-table` |
-| 4 | domain/tree | .5 | `claude/ryo-tree-tree` | `claude/ryo-tree-symbols` |
-| 5 | outbound/store | .16 | `claude/ryo-tree-store` | `claude/ryo-tree-tree` |
-| 6 | outbound/cache | .17 | `claude/ryo-tree-cache` | `claude/ryo-tree-store` |
-| 7 | outbound/scheduler | .19 | `claude/ryo-tree-scheduler` | `claude/ryo-tree-cache` |
-| 8 | outbound/profile | .28 | `claude/ryo-tree-profile` | `claude/ryo-tree-scheduler` |
-| 9 | domain/relations | .7 | `claude/ryo-tree-relations` | `claude/ryo-tree-profile` |
-| 10 | domain/operators | .8 | `claude/ryo-tree-operators` | `claude/ryo-tree-relations` |
-| 11 | domain/ryoql | .9 | `claude/ryo-tree-ryoql` | `claude/ryo-tree-operators` |
-| 12 | outbound/language | .15 | `claude/ryo-tree-language` | `claude/ryo-tree-ryoql` |
-| 13 | domain/plan | .10 | `claude/ryo-tree-plan` | `claude/ryo-tree-language` |
-| 14 | outbound/corpus | .18 | `claude/ryo-tree-corpus` | `claude/ryo-tree-plan` |
-| 15 | languages | .20 | `claude/ryo-tree-languages` | `claude/ryo-tree-corpus` |
-| 16 | domain/programs | .11 | `claude/ryo-tree-programs` | `claude/ryo-tree-languages` |
-| 17 | inbound/validate | .22 | `claude/ryo-tree-validate` | `claude/ryo-tree-programs` |
-| 18 | application/screen | .12 | `claude/ryo-tree-screen` | `claude/ryo-tree-validate` |
-| 19 | application/execute | .13 | `claude/ryo-tree-execute` | `claude/ryo-tree-screen` |
-| 20 | application/project | .14 | `claude/ryo-tree-project` | `claude/ryo-tree-execute` |
-| 21 | inbound/lint | .21 | `claude/ryo-tree-lint` | `claude/ryo-tree-project` |
-| 22 | edges/sdk | .23 | `claude/ryo-tree-sdk` | `claude/ryo-tree-lint` |
-| 23 | edges/cli | .24 | `claude/ryo-tree-cli` | `claude/ryo-tree-sdk` |
-| 24 | benchmarks | .25 | `claude/ryo-tree-benchmarks` | `claude/ryo-tree-cli` |
-| 25 | integration | .26 | `claude/ryo-tree-integration` | `claude/tm-one-path` |
+| PR | Assignment | Bead | Head | Base | Replay and profiling proof |
+|---|---|---|---|---|---|
+| 0 | prep | .1, .2, .29 | `claude/ryo-tree` | `claude/tm-one-path` | .1 fixes both source-role mappings and stages the reference capture procedure. .29 pins the TM release that checks them. .2 runs the three replay refusal plants and the separate domain suite placement and wiring controls, then restores the passing fixtures. |
+| 1a | [Ownership design](https://github.com/idiomatic-sh/idiomatic/pull/77) | .30.1 | `claude/ryo-tooling-ownership-design` | `claude/ryo-tree` | Review the dependency directions and staged gates. |
+| 1b | [Global Cargo ownership policy](https://github.com/idiomatic-sh/idiomatic/pull/78) | .30.2 | `claude/ryo-tooling-ownership-policy` | `claude/ryo-tooling-ownership-design` | Exercise aliases, local edges, registry/Git provenance and cold-cache controls. |
+| 1c | [Independent instrumentation](https://github.com/idiomatic-sh/idiomatic/pull/73) | .30.3 | `claude/ryo-tree-measure` | `claude/ryo-tooling-ownership-policy` | Package the real archive, compile the external scanner, sign the interface and compare bare/Off instructions and allocations. |
+| 1d | [Optional generic recording](https://github.com/idiomatic-sh/idiomatic/pull/80) | .30.4 | `claude/ryo-global-recorder` | `claude/ryo-tree-measure` | Verify thread nesting, logical counters, outcome totals and abandoned spans under the opt-in feature. |
+| 1e | [Ryo benchmark tooling](https://github.com/idiomatic-sh/idiomatic/pull/81) | .30.5 | `claude/ryo-benchmark-foundation` | `claude/ryo-global-recorder` | Verify typed replay and the independent Django span in the Ryo joined workspace. |
+| 1f | [Ryo profiler tooling](https://github.com/idiomatic-sh/idiomatic/pull/82) | .30.6 | `claude/ryo-profiler-foundation` | `claude/ryo-benchmark-foundation` | Verify the CLI, worker handoff, digest, count values and isolated clocks on the same capture. |
+| 2 | [domain/table](domain/table/spec.md) | .4 | `claude/ryo-tree-table` | `claude/ryo-profiler-foundation` | .4 captures a real Django index build on the pinned reference and delivers the crate-owned fixture. From a clean checkout, build table and its dependencies only. Reproduce row IDs and compare reference/candidate cost for the same keys. Run the table contract and allocation binaries independently, including the four/five-cell row-key check. Retain the typed build point for the integrated check. |
+| 3 | [domain/symbols](domain/symbols/spec.md) | .6 | `claude/ryo-tree-symbols` | `claude/ryo-tree-table` | .6 replays a captured token sequence through the symbol service and verifies the resulting word IDs. Time per-token calls in batches. |
+| 4 | [domain/tree](domain/tree/spec.md) | .5 | `claude/ryo-tree-tree` | `claude/ryo-tree-symbols` | .5 restores real file contents and location requests. Verify the tree service returns the captured locations. |
+| 5 | [domain/relations](domain/relations/spec.md) | .7 | `claude/ryo-tree-relations` | `claude/ryo-tree-tree` | .7 restores catalog requests and verifies their relation descriptors. Measure hot scalar requests in a batch. |
+| 6 | [domain/operators](domain/operators/spec.md) | .8 | `claude/ryo-tree-operators` | `claude/ryo-tree-relations` | .8 restores a real operator input and worker scratch, verifies result rows, and proves the same kit reaches table index construction. |
+| 7 | [domain/ryoql](domain/ryoql/spec.md) | .9 | `claude/ryo-tree-ryoql` | `claude/ryo-tree-operators` | .9 replays parsing and checking on captured rule text and verifies the results or diagnostics. |
+| 8 | [domain/plan](domain/plan/spec.md) | .10 | `claude/ryo-tree-plan` | `claude/ryo-tree-ryoql` | .10 replays lowering and planning from captured inputs and checks the resulting plan against the recorded result. |
+| 9 | [domain/programs](domain/programs/spec.md) | .11 | `claude/ryo-tree-programs` | `claude/ryo-tree-plan` | .11 restores the actual rule load and binding inputs and verifies the prepared result. |
+| 10 | outbound/store | .16 | `claude/ryo-tree-store` | `claude/ryo-tree-programs` | .16 replays store services with the captured worker share and table state. Verify results and that a measured index build receives the store kit. |
+| 11 | outbound/cache | .17 | `claude/ryo-tree-cache` | `claude/ryo-tree-store` | .17 exercises each concrete cache adapter with recorded keys and starting state. Verify hit/miss and retained data. |
+| 12 | outbound/scheduler | .19 | `claude/ryo-tree-scheduler` | `claude/ryo-tree-cache` | .19 exercises each scheduler implementation with a recorded job set and worker configuration. Verify jobs and outcomes and retain the worker count with the reading. |
+| 13 | outbound/profile | .28 | `claude/ryo-tree-profile` | `claude/ryo-tree-scheduler` | .28 supplies real collector adapters. Run an isolated case with the applicable tools and validate outputs and documented host refusals. Queue process checks until profiler assembly after CLI. |
+| 14 | outbound/language | .15 | `claude/ryo-tree-language` | `claude/ryo-tree-profile` | .15 replays the applicable linked-language roles and verifies the ordered observations at the provider boundary. |
+| 15 | outbound/corpus | .18 | `claude/ryo-tree-corpus` | `claude/ryo-tree-language` | .18 replays inventory and corpus reads through their concrete adapters and verifies files and bytes for the pinned corpus. |
+| 16 | languages | .20 | `claude/ryo-tree-languages` | `claude/ryo-tree-corpus` | .20 runs each of the nine providers against its own pinned real source input through its language placement and existing provider target. Preserve production forwarding through the language contract. |
+| 17 | inbound/validate | .22 | `claude/ryo-tree-validate` | `claude/ryo-tree-languages` | .22 drives the validate use case with its recorded inputs and verifies diagnostics, including their order. |
+| 18 | application/screen | .12 | `claude/ryo-tree-screen` | `claude/ryo-tree-validate` | .12 exercises the screen use case and its service separately. Compare recorded decisions for the same file and rules. |
+| 19 | application/execute | .13 | `claude/ryo-tree-execute` | `claude/ryo-tree-screen` | .13 runs scan and each covered service independently, including private roles through the optimized package test harness. Demonstrate scan orchestration and the screening pass on the captured file. |
+| 20 | application/project | .14 | `claude/ryo-tree-project` | `claude/ryo-tree-execute` | .14 replays the cross-file use cases with recorded handovers and verifies project results. |
+| 21 | inbound/lint | .21 | `claude/ryo-tree-lint` | `claude/ryo-tree-project` | .21 replays lint orchestration with recorded session state. Check the kit handed down the real lint pipeline at integration. |
+| 22 | edges/sdk | .23 | `claude/ryo-tree-sdk` | `claude/ryo-tree-lint` | .23 tests the default and instrumented SDK compositions. Use a recorder to verify forwarding through a real session. |
+| 23 | edges/cli | .24 | `claude/ryo-tree-cli` | `claude/ryo-tree-sdk` | .24 runs the plain CLI and metered command composition on the same pinned workload. Compare findings and check which root selected the kit. |
+| 24 | benchmarks | .25 | `claude/ryo-tree-benchmarks` | `claude/ryo-tree-cli` | .25 joins the shared collector to the metered process and crate runner. Link runs by corpus revision, fixture digest and expected production point. Reuse the distinct allocator and hardware evidence procedures. |
+| 25 | integration | .26 | `claude/ryo-tree-integration` | `claude/tm-one-path` | .26 reruns crate proofs at each join and the pinned metered Django run on the final SHA. .27 judges that same SHA against the existing bar and identity gates. |
 
 ### The benchmarks that prove the code
 
 Use the BENCH target and lock in each brief. Languages use the provider target in benchmarks/provider/bench.rs.
 Run the crate's measured operations with fixtures at matched N and 4N, check both sizes against the lock and compare
-growth. Cross-revision cost is judged on the integrated images. The parity, twelve-workload identity, allocator,
+growth. The integrated images supply the release verdict on cross-revision cost. The parity, twelve-workload identity, allocator,
 instruction, bar-table and retention checks have distinct receipts in .26 and .27.
+
+### Isolated replay and the whole-program run
+
+Follow the [shared replay contract](profiling.md#replaycase-and-the-shared-runner) at each stack checkpoint above.
+Domain and nu-hex builders apply the [three TM checks](tm-entries.md#10e-component-replays) to each covered
+implementation file. Domain replays use `benches/suites/<concept>.rs` under [§2.1](#21-domain-package-test-acceptance).
+The provider, SDK, CLI and tool packages retain their own placements, workloads and process checks.
+
+1. The package owner captures a production boundary on the pinned reference engine before its implementation moves.
+   Commit the fixture or its reproducible pinned artifact reference and digest with the owning package. Record the engine
+   and corpus revisions, settings, ordered inputs, initial state and expected results. A clean package checkout with
+   those artifacts can replay the case independently of the capture producer and the full engine.
+2. The package's performance target invokes the shared runner. At PR 2, run the following from the Ryo
+   workspace in a clean checkout. Inspect all normal, build and dev dependencies that Cargo resolves for table.
+
+   ```bash
+   cargo tree --locked -p idiomatic-sh-ryo-table -e normal,build,dev
+   cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+   ```
+
+   Require the comparison and checked rows using just the table package, its production dependencies and
+   lightweight dev tooling. Refuse SDK, execute and the engine executable anywhere in this closure, including
+   transitive dependencies of the runner. The existing benchmark contracts package depends on the SDK.
+   Attaching it as a table dev dependency would defeat this check.
+3. Keep replay support in development dependencies.
+   Record the selected case, fixture digest, results and applicable tool readings on both revisions under matched
+   settings. Continue to run the existing N/4N growth and allocation checks. Package results become due at the
+   owning PR. The integrated production check becomes due when its actual callers and metered root join.
+4. CI profiles the pinned real workload through the metered composition. Verify findings, the expected production
+   boundaries and the applicable tool readings. For the table example match the selected Django index build and
+   its row counts to the crate fixture. A reference/candidate timing comparison requires two passing correctness
+   runs with the same input and collector settings. The first table PR proves package isolation and names the
+   remaining integration check. The final integration receipt supplies the matching whole-program run.
 
 ## 4. Checklist
 
@@ -252,7 +394,7 @@ of the nine language packages to its own ryo_NAME. Benchmark tools and images us
 ```bash
 # Resolve the current package and its library target from Cargo metadata.
 set -euo pipefail
-C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts
+C="$(git rev-parse --show-toplevel)/crates/ryo/design/contracts"
 manifest="$PWD/Cargo.toml"
 meta=$(cargo metadata --offline --no-deps --format-version 1)
 pkg=$(jq -er --arg m "$manifest" '.packages[] | select(.manifest_path==$m).name' <<< "$meta")
@@ -270,7 +412,7 @@ B1/B3 require zero warnings and successful exits. B2 requires an empty normalize
 public path, re-export, lifetime, generic parameter and bound against the listing. Retain listing-diff's documented
 derive/blanket exclusions. B4 requires every crate-local test to pass against its local mocks. At I1-I3 rerun the
 crate tests on the joined build and check production composition. Use crate-owned fixtures for benches and allocation
-checks. Run each brief's Tastemaker placements.
+checks. Run the full Tastemaker check scoped to each changed package, including both workspace and package-specific rules.
 Use the product toolchain (1.100.0, MSRV 1.97), build-139 rust-toolchain.toml and workspace.lints.rust and
 workspace.lints.clippy on every real member. Run cargo-machete, cargo-deny bans/licenses/sources, formatting, Clippy
 and the scoped product CI groups. Stage the workspace checks with their joined inputs.

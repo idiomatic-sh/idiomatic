@@ -8,7 +8,7 @@ POINTS = ("tree.locate.next_file", "tree.locate.line_starts")
 KEYS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
     "allocations": "calls allocs alloc_bytes",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "instructions": "calls",
     "samples": "calls",
@@ -42,6 +42,8 @@ def read_capture(path, tools):
                 continue
             require(raw.isascii() and raw.isdigit(), f"{key}: invalid {name}")
         require(int(values["calls"]) > 0, f"{key}: zero calls")
+        if tool == "counts":
+            require(set(values) == {"calls"}, f"{key}: tree supplied unexpected counters")
         if tool == "clock":
             quantiles = [int(values[k]) for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")]
             require(quantiles == sorted(quantiles), f"{key}: unordered latency")

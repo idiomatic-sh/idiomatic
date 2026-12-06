@@ -1,0 +1,103 @@
+description = "Each concrete nu-hex implementation maps to its bench module in the same package."
+why = "Use cases, application and domain services, and concrete adapters can be replayed independently. Resolve cardinality per port and package so a second adapter gets its own distinct case module."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let inbound-src-paths = capture(from=files, path="path", pattern="{*root}src/inbound/use_cases/{subject}/use_case.rs", captures=["root", "subject"]);
+let inbound-src-roles = extend(from=inbound-src-paths, values={"role": "inbound", "adapter": "/"});
+let inbound-src = project(from=inbound-src-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let inbound-bench-paths = capture(from=files, path="path", pattern="{*root}benches/inbound/use_cases/{subject}.rs", captures=["root", "subject"]);
+let inbound-bench-roles = extend(from=inbound-bench-paths, values={"role": "inbound", "adapter": "/"});
+let inbound-bench = project(from=inbound-bench-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let application-src-paths = capture(from=files, path="path", pattern="{*root}src/application/{subject}/service.rs", captures=["root", "subject"]);
+let application-src-roles = extend(from=application-src-paths, values={"role": "application", "adapter": "/"});
+let application-src = project(from=application-src-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let application-bench-paths = capture(from=files, path="path", pattern="{*root}benches/application/{subject}.rs", captures=["root", "subject"]);
+let application-bench-roles = extend(from=application-bench-paths, values={"role": "application", "adapter": "/"});
+let application-bench = project(from=application-bench-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let domain-src-paths = capture(from=files, path="path", pattern="{*root}src/domain/{subject}/service.rs", captures=["root", "subject"]);
+let domain-src-roles = extend(from=domain-src-paths, values={"role": "domain", "adapter": "/"});
+let domain-src = project(from=domain-src-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let domain-bench-paths = capture(from=files, path="path", pattern="{*root}benches/domain/{subject}.rs", captures=["root", "subject"]);
+let domain-bench-roles = extend(from=domain-bench-paths, values={"role": "domain", "adapter": "/"});
+let domain-bench = project(from=domain-bench-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let adapters = capture(from=files, path="path", pattern="{*root}src/outbound/{subject}/adapters/{adapter}/adapter.rs", captures=["root", "subject", "adapter"]);
+let sizes = group-count(from=adapters, keys=["root", "subject"], distinct="adapter", count="n");
+let singles = select * from sizes where n = 1;
+let multis = select * from sizes where n > 1;
+let flat-source = select a.path as path, a.root as root, a.subject as subject from adapters as a join singles as s on a.root = s.root and a.subject = s.subject;
+let nested-source = select a.path as path, a.root as root, a.subject as subject, a.adapter as adapter from adapters as a join multis as s on a.root = s.root and a.subject = s.subject;
+let flat-bench = capture(from=files, path="path", pattern="{*root}benches/outbound/{subject}.rs", captures=["root", "subject"]);
+let nested-bench = capture(from=files, path="path", pattern="{*root}benches/outbound/{subject}/{adapter}.rs", captures=["root", "subject", "adapter"]);
+let flat-src-roles = extend(from=flat-source, values={"role": "outbound", "adapter": "/"});
+let nested-src-roles = extend(from=nested-source, values={"role": "outbound"});
+let keys-flat-src = project(from=flat-src-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let keys-nested-src = project(from=nested-src-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let src-keys-0 = union(left=inbound-src, right=application-src);
+let src-keys-1 = union(left=src-keys-0, right=domain-src);
+let src-keys-2 = union(left=src-keys-1, right=keys-flat-src);
+let src-keys-3 = union(left=src-keys-2, right=keys-nested-src);
+let flat-bench-roles = extend(from=flat-bench, values={"role": "outbound", "adapter": "/"});
+let nested-bench-roles = extend(from=nested-bench, values={"role": "outbound"});
+let keys-flat-bench = project(from=flat-bench-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let keys-nested-bench = project(from=nested-bench-roles, columns=["path", "root", "subject", "role", "adapter"]);
+let bench-keys-0 = union(left=inbound-bench, right=application-bench);
+let bench-keys-1 = union(left=bench-keys-0, right=domain-bench);
+let bench-keys-2 = union(left=bench-keys-1, right=keys-flat-bench);
+let bench-keys-3 = union(left=bench-keys-2, right=keys-nested-bench);
+let missing = antijoin(left=src-keys-3, right=bench-keys-3, left-on=["root","subject","role","adapter"], right-on=["root","subject","role","adapter"]);
+let extra = antijoin(left=bench-keys-3, right=src-keys-3, left-on=["root","subject","role","adapter"], right-on=["root","subject","role","adapter"]);
+let absent = extend(from=missing, values={"problem": "missing replay"});
+let orphan = extend(from=extra, values={"problem": "missing source implementation"});
+let problems = union(left=absent, right=orphan);
+emit problems subject "path" key("problem");
+'''
+[diagnostic]
+primary = "path"
+message = "{problem} for the {role} implementation of {subject}"
+help = "Follow the owning role's source-to-bench mapping in the package contract."
+[given]
+include = ["**"]
+
+[[scenarios]]
+id = "matching-roles"
+scenario = "Each covered role has a replay. A port interface and a schema create no obligation."
+given.files.'engine/src/inbound/use_cases/work/use_case.rs' = ''
+given.files.'engine/src/application/work/service.rs' = ''
+given.files.'engine/src/domain/work/service.rs' = ''
+given.files.'engine/benches/inbound/use_cases/work.rs' = ''
+given.files.'engine/benches/application/work.rs' = ''
+given.files.'engine/benches/domain/work.rs' = ''
+given.files.'engine/src/outbound/input/interface.rs' = ''
+given.files.'engine/src/domain/schema/schema.rs' = ''
+given.files.'engine/src/outbound/input/adapters/file/adapter.rs' = ''
+given.files.'engine/benches/outbound/input.rs' = ''
+
+[[scenarios]]
+id = "several-adapters"
+scenario = "Two implementations of the same port each have a distinct replay module."
+given.files.'engine/src/outbound/input/adapters/file/adapter.rs' = ''
+given.files.'engine/src/outbound/input/adapters/network/adapter.rs' = ''
+given.files.'engine/benches/outbound/input/file.rs' = ''
+given.files.'engine/benches/outbound/input/network.rs' = ''
+
+[[scenarios]]
+id = "wrong-service-layer"
+scenario = "Another service layer cannot cover a missing domain replay."
+given.files.'engine/src/domain/read/service.rs' = ''
+given.files.'engine/benches/application/read.rs' = ''
+then.findings = [{ path = "engine/src/domain/read/service.rs" }, { path = "engine/benches/application/read.rs" }]
+
+[[scenarios]]
+id = "split-adapter"
+scenario = "One port-level replay cannot cover a pair of concrete implementations."
+given.files.'one/src/outbound/input/adapters/file/adapter.rs' = ''
+given.files.'one/src/outbound/input/adapters/net/adapter.rs' = ''
+given.files.'one/benches/outbound/input.rs' = ''
+then.findings = [{ path = "one/src/outbound/input/adapters/file/adapter.rs" }, { path = "one/src/outbound/input/adapters/net/adapter.rs" }, { path = "one/benches/outbound/input.rs" }]
+
+[[scenarios]]
+id = "same-name-in-another-package"
+scenario = "A service in another Cargo package cannot cover an orphan replay."
+given.files.'one/src/inbound/use_cases/run/use_case.rs' = ''
+given.files.'two/benches/inbound/use_cases/run.rs' = ''
+then.findings = [{ path = "one/src/inbound/use_cases/run/use_case.rs" }, { path = "two/benches/inbound/use_cases/run.rs" }]

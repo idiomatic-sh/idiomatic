@@ -1,21 +1,22 @@
 // All probe helpers and test inputs are local to this test binary.
-// Compile consumers against the same nine root names that the built crate exports.
+// Exercise the nine root data and trait exports and the operations under intern::service and lookup::service.
 use ryo_symbols::{
     BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
     TextLookup,
 };
+use ryo_symbols::{intern::service as intern, lookup::service as lookup};
 use std::collections::HashMap;
 
 /// packet.rs:103-119. A layer exposes its base identity and lends spellings for interning in a seeded dictionary.
 fn layered_lookup_and_seeded_intern(words: &mut Dictionary, text: TextBytes<'_>) {
     let id = words.intern(text);
-    let frozen = words.share();
-    let mut layer = frozen.layer();
-    let _: BodyMatch = layer.base().same(&frozen);
-    let mut seeded = Dictionary::seeded(&frozen);
+    let frozen = intern::share(words);
+    let mut layer = intern::layer(&frozen);
+    let _: BodyMatch = lookup::same(intern::base(&layer), &frozen);
+    let mut seeded = intern::seeded(&frozen);
     let _: TextId = seeded.intern(layer.text(id));
-    layer.clear();
-    let _: FrozenDictionary = layer.freeze();
+    intern::clear(&mut layer);
+    let _: FrozenDictionary = intern::freeze(layer);
 }
 
 /// Findings 11 and 19, facts/types.rs:192 and finish.rs:360. Exercise conversions, derives and both read impls.
@@ -27,9 +28,9 @@ fn root_contract(raw: u32, bytes: &[u8]) {
         value
     }
     let frozen = FrozenDictionary::default();
-    let mut words = frozen.layer();
+    let mut words = intern::layer(&frozen);
     let id = ordered(copied(TextId::from(raw)));
-    let count = ordered(copied(TextCount::from_le_bytes(
+    let count = ordered(copied(lookup::count_from_le_bytes(
         u64::from(raw).to_le_bytes(),
     )));
     assert_eq!(u32::from(id), u32::from(TextId::from(raw)));
@@ -37,7 +38,7 @@ fn root_contract(raw: u32, bytes: &[u8]) {
     let text = copied(TextBytes::from(bytes));
     let _: &[u8] = text.into();
     let _ = (
-        ordered(copied(frozen.same(&frozen.clone()))),
+        ordered(copied(lookup::same(&frozen, &frozen.clone()))),
         copied(frozen.find(text)),
         words.intern(text),
     );
@@ -50,6 +51,15 @@ fn auto_traits() {
     fn moved<T: Send>() {}
     shared::<FrozenDictionary>();
     moved::<Dictionary>();
+}
+
+/// Exercise the coordinator's snapshot and worker's seeded layer as a downstream application.
+#[test]
+fn caller_uses_the_public_data_and_service_contracts() {
+    auto_traits();
+    root_contract(7, b"entry");
+    let mut words = intern::layer(&FrozenDictionary::default());
+    layered_lookup_and_seeded_intern(&mut words, TextBytes::from(b"entry".as_slice()));
 }
 
 /// Finding 23, finish.rs:308-309. A separate crate can implement both traits using owned spellings and an ordinary index.
@@ -141,7 +151,7 @@ fn generic_dictionary_contract() {
         assert_eq!(words.find(x), TextLookup::Found(ids[0]));
     }
     exercise(&mut LocalWords::default());
-    exercise(&mut FrozenDictionary::default().layer());
+    exercise(&mut intern::layer(&FrozenDictionary::default()));
 }
 
 /// U6, packed vec/finish.rs:471. Ordinary IDs use the combined old length after a membership miss.

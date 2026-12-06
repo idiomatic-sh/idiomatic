@@ -1,5 +1,5 @@
 description = "A string literal (text, byte or C string) outside the paths that may hold text: inside the engine, names, kinds, columns and ids are enums and numbers, never text."
-why = "Text inside the engine is the shape that costs the most: a name compared as a string is a typo no compiler sees, a column looked up by text is a lookup that fails at run time, and a string key is a hash of bytes where an enum is one integer. Text belongs only where it enters (RyoQL source, file paths from disk) or leaves (messages, CLI and SDK output). A reached concept/test.rs normally declared as #[cfg(test)] mod test; by its reached concept.rs is test code; its role is proven from module syntax, exact cfg metadata and analyzed-source, never its filename alone. Mixed ungated declarations refuse this exception. As module membership is not a resolved fact, production include! or an explicit path/cfg_attr literal naming a generic test.rs conservatively refuses the new exception across all candidate roles, since cross-package redirection cannot be resolved from these facts; decoded literals handle escaped and raw spelling without pretending to normalize paths. Existing module-declares and test-directory-layout placements enforce the surrounding ownership. Legacy test/support placement exclusions remain as before. Every literal in a file outside `allowed-paths` and these registered test roles is reported, except a literal inside an attribute (`#[error(\"..\")]`, `#[path = \"..\"]`, `#[cfg(feature = \"..\")]`), found by walking from the literal's token up to an `attr` node. A format macro written inside another macro's tokens (`vec![format!(\"..\")]`) is not parsed as a call: its template is recognised from the tokens, a token tree whose previous sibling is a `!` whose previous sibling is the macro's name. The format string of a format-family macro (`format`, `format_args`, `write`, `writeln`, `print`, `println`, `eprint`, `eprintln`, `panic`, `unreachable`, `todo`, `unimplemented`, `assert*`, `debug_assert*`, `info`, `warn`, `error`, `debug`, `trace`, and the span macros `span`, `info_span`, `debug_span`, `trace_span`, `warn_span`, `error_span`, whose first literal is the span's name in the trace that leaves the engine) is the output text that leaves the engine and is exempt: the first string literal directly in the macro call's token tree; a second literal or a literal in a normal call is reported. A byte string (`b\"..\"`, `br\"..\"`) and a C string (`c\"..\"`) are text like any other and are reported the same way. Not seen: a literal nested in a token subtree of a macro."
+why = "Text inside the engine is the shape that costs the most: a name compared as a string is a typo no compiler sees, a column looked up by text is a lookup that fails at run time, and a string key is a hash of bytes where an enum is one integer. Text belongs only where it enters (RyoQL source, file paths from disk) or leaves (messages, CLI and SDK output). A reached concept/test.rs normally declared as #[cfg(test)] mod test; by its reached concept.rs is test code; its role is proven from module syntax, exact cfg metadata and analyzed-source, never its filename alone. Mixed ungated declarations refuse this exception. As module membership is not a resolved fact, production include! or an explicit path/cfg_attr literal naming a generic test.rs conservatively refuses the new exception across all candidate roles, since cross-package redirection cannot be resolved from these facts; decoded literals handle escaped and raw spelling without pretending to normalize paths. Existing module-declares and test-directory-layout placements enforce the surrounding ownership. Legacy test/support placement exclusions remain as before. Every literal in a file outside `allowed-paths` and these registered test roles is reported, except a literal inside an attribute (`#[error(\"..\")]`, `#[path = \"..\"]`, `#[cfg(feature = \"..\")]`), found by walking from the literal's token up to an `attr` node. A format macro written inside another macro's tokens (`vec![format!(\"..\")]`) is not parsed as a call: its template is recognised from the tokens, a token tree whose previous sibling is a `!` whose previous sibling is the macro's name. The format string of a format-family macro (`format`, `format_args`, `write`, `writeln`, `print`, `println`, `eprint`, `eprintln`, `panic`, `unreachable`, `todo`, `unimplemented`, `assert*`, `debug_assert*`, `info`, `warn`, `error`, `debug`, `trace`, and the span macros `span`, `info_span`, `debug_span`, `trace_span`, `warn_span`, `error_span`, whose first literal is the span's name in the trace that leaves the engine) is the output text that leaves the engine and is exempt: the first string literal directly in the macro call's token tree; a second literal or a literal in a normal call is reported. A byte string (`b\"..\"`, `br\"..\"`) and a C string (`c\"..\"`) are text like any other and are reported the same way. An empty representation in concept constants is accepted only alongside its immediately checked UTF-8 decoder and error arm. Not seen: a literal nested in a token subtree of a macro."
 
 query = '''
 param allowed-paths: set<string>;
@@ -89,7 +89,80 @@ let allowed = select * from bare where glob_any(file, $allowed-paths);
 let outside = antijoin(left=bare, right=allowed, left-on=["id"], right-on=["id"]);
 let production = antijoin(left=outside, right=test-roles, left-on=["file"], right-on=["file"]);
 let reported = antijoin(left=production, right=template, left-on=["id"], right-on=["token"]);
-emit reported subject "file" key("span");
+
+let neutral-files = capture(from=tree-nodes,path="file",pattern="{*parent}/constants.rs",captures=["parent"]);
+let neutral-constants = select id,file,parent from neutral-files where kind="const";
+let neutral-kids = select l.id as item,l.file as file,l.parent as parent,r.child as child from neutral-constants as l join "syntax-child" as r on l.id=r.parent;
+let neutral-name-nodes = select l.item as item,l.parent as parent,r.id as id from neutral-kids as l join tree-nodes as r on l.child=r.id where r.kind="name";
+let neutral-identifiers = select id,text from tree-tokens where kind="ident";
+let neutral-ids = axis(from=neutral-name-nodes,relation="syntax-child",direction=descendant,domain=neutral-identifiers);
+let neutral-names = select l.item as item,l.parent as parent,r.text as name from neutral-ids as l join neutral-identifiers as r on l.related=r.id;
+let neutral-literal = select l.item as item,r.id as id from neutral-kids as l join tree-nodes as r on l.child=r.id where r.kind="literal";
+let empty-token = select id from tree-tokens where kind="string" and matches(text,"^..$");
+let neutral-values = axis(from=neutral-literal,relation="syntax-child",direction=descendant,domain=empty-token);
+let neutral-storage = select l.related as id,r.parent as parent,r.name as name from neutral-values as l join neutral-names as r on l.item=r.item;
+let decoders = capture(from=tree-nodes,path="file",pattern="{*parent}/service.rs",captures=["parent"]);
+let decoder-functions = select id,parent from decoders where kind="fn";
+let decoder-nodes = axis(from=decoder-functions,relation="syntax-child",direction=descendant,domain=tree-nodes);
+let decoder-items = select l.id as fun,l.parent as parent,r.kind as kind,r.id as id from decoder-nodes as l join tree-nodes as r on l.related=r.id;
+let decoder-lets = select fun,id from decoder-items where kind="let-stmt";
+let decoder-calls = select occurrence as id from "static-call" where target="str::from_utf8" or target="core::str::from_utf8" or target="std::str::from_utf8";
+let decoding-bindings = axis(from=decoder-lets,relation="syntax-child",direction=descendant,domain=decoder-calls);
+let declared = select l.fun as fun,l.id as initializer,r.child as child from decoding-bindings as l join "syntax-child" as r on l.id=r.parent;
+let bindings = select l.fun as fun,l.initializer as initializer,r.id as id from declared as l join tree-nodes as r on l.child=r.id where r.kind="ident-pat";
+let binding-ids = axis(from=bindings,relation="syntax-child",direction=descendant,domain=neutral-identifiers);
+let decoded = select l.fun as fun,l.initializer as initializer,r.text as name from binding-ids as l join neutral-identifiers as r on l.related=r.id;
+let macros-in-fn = select fun,id from decoder-items where kind="macro-call";
+let macros-names = select id from tree-tokens where text="assert";
+let assertion-named = axis(from=macros-in-fn,relation="syntax-child",direction=descendant,domain=macros-names);
+let macros-kids = select l.fun as fun,r.child as child from assertion-named as l join "syntax-child" as r on l.id=r.parent;
+let assertions = select l.fun as fun,r.id as id from macros-kids as l join tree-nodes as r on l.child=r.id where r.kind="token-tree";
+let token-positions = select l.fun as fun,l.id as tree,r.child as child,r.ordinal as pos from assertions as l join "syntax-child" as r on l.id=r.parent;
+let tokens-at = select l.fun as fun,l.tree as tree,l.pos as pos,r.text as name from token-positions as l join tree-tokens as r on l.child=r.id;
+let receiver = select fun,tree,name from tokens-at where pos=1;
+let dot = select tree from tokens-at where pos=2 and name=".";
+let method = select tree from tokens-at where pos=3 and name="is_ok";
+let end = select tree from tokens-at where pos=5 and name in [",",")"];
+let receivers = select l.fun as fun,r.initializer as initializer,l.tree as tree from receiver as l join decoded as r on l.fun=r.fun and l.name=r.name;
+let dotted = select l.fun as fun,l.initializer as initializer,l.tree as tree from receivers as l join dot as r on l.tree=r.tree;
+let called-ok = select l.fun as fun,l.initializer as initializer,l.tree as tree from dotted as l join method as r on l.tree=r.tree;
+let guarded = select l.fun as fun,l.tree as id,l.initializer as initializer from called-ok as l join end as r on l.tree=r.tree;
+let matches-utf = select fun,parent,id from decoder-items where kind="match-expr";
+let match-kids = select l.fun as fun,l.id as matcher,l.parent as parent,r.child as child from matches-utf as l join "syntax-child" as r on l.id=r.parent;
+let subjects = select l.fun as fun,l.matcher as matcher,r.id as id from match-kids as l join tree-nodes as r on l.child=r.id where r.kind="path-expr";
+let subject-names = axis(from=subjects,relation="syntax-child",direction=descendant,domain=neutral-identifiers);
+let matched = select l.fun as fun,l.matcher as matcher,r.text as name from subject-names as l join neutral-identifiers as r on l.related=r.id;
+let verified = select l.fun as fun,l.matcher as matcher from matched as l join decoded as r on l.fun=r.fun and l.name=r.name;
+let statement-list = select id from tree-nodes where kind="stmt-list";
+let parents-in-block = select l.id as block,r.child as id,r.ordinal as position from statement-list as l join "syntax-child" as r on l.id=r.parent;
+let expression-statements = select id from tree-nodes where kind="expr-stmt";
+let guard-statements = axis(from=guarded,relation="syntax-child",direction=nearest-ancestor,domain=expression-statements);
+let guard-sites = select l.fun as fun,l.initializer as initializer,r.block as block,r.position as position from guard-statements as l join parents-in-block as r on l.related=r.id;
+let initialized = select l.fun as fun,l.block as block,l.position as position,r.position as before from guard-sites as l join parents-in-block as r on l.initializer=r.id and l.block=r.block;
+let checked-blocks = select fun,block,position from initialized where before < position;
+let matches-as-nodes = select fun,matcher as id from verified;
+let owners-of-match = axis(from=matches-as-nodes,relation="syntax-child",direction=nearest-ancestor,domain=parents-in-block);
+let match-child = select l.fun as fun,l.id as matcher,r.block as block,r.position as position from owners-of-match as l join parents-in-block as r on l.related=r.id;
+let match-tail = select l.fun as fun,l.id as matcher,r.block as block,r.position as position from matches-as-nodes as l join parents-in-block as r on l.id=r.id;
+let match-statements = union(left=match-child,right=match-tail);
+let paired = select l.matcher as matcher,l.position as position,r.position as before from match-statements as l join checked-blocks as r on l.fun=r.fun and l.block=r.block;
+let guarded-match = select matcher from paired where before < position;
+let arm-lists = select l.fun as fun,l.matcher as matcher,l.parent as parent,r.id as id from match-kids as l join tree-nodes as r on l.child=r.id where r.kind="match-arm-list";
+let arms = select l.matcher as matcher,l.parent as parent,r.child as child from arm-lists as l join "syntax-child" as r on l.id=r.parent;
+let arm-sites = select l.matcher as matcher,l.parent as parent,r.id as id from arms as l join tree-nodes as r on l.child=r.id where r.kind="match-arm";
+let arm-kids = select l.id as arm,l.parent as parent,l.matcher as matcher,r.child as child from arm-sites as l join "syntax-child" as r on l.id=r.parent;
+let err-patterns = select l.arm as arm,r.id as id from arm-kids as l join tree-nodes as r on l.child=r.id where r.kind="tuple-struct-pat";
+let err-tokens = select id from tree-tokens where text="Err";
+let err-arms = axis(from=err-patterns,relation="syntax-child",direction=descendant,domain=err-tokens);
+let returned = select l.arm as arm,l.parent as parent,l.matcher as matcher,r.id as id from arm-kids as l join tree-nodes as r on l.child=r.id where r.kind="path-expr";
+let read-labels = axis(from=returned,relation="syntax-child",direction=descendant,domain=neutral-identifiers);
+let names-read = select l.arm as arm,l.parent as parent,l.matcher as matcher,r.text as name from read-labels as l join neutral-identifiers as r on l.related=r.id;
+let rejected-fallback = select l.parent as parent,l.matcher as matcher,l.name as name from names-read as l join err-arms as r on l.arm=r.arm;
+let verified-use = select l.parent as parent,l.name as name from rejected-fallback as l join guarded-match as r on l.matcher=r.matcher;
+let representation = select l.id as id from neutral-storage as l join verified-use as r on l.parent=r.parent and l.name=r.name;
+
+let ordinary-literals = antijoin(left=reported,right=representation,left-on=["id"],right-on=["id"]);
+emit ordinary-literals subject "file" key("span");
 '''
 
 [params.allowed-paths]
@@ -862,3 +935,115 @@ then.findings = [
   { path = 'crate_b/src/concept/test.rs', line = 1 },
   { path = 'crate_a/src/lib.rs', line = 1 },
 ]
+
+[[scenarios]]
+id = 'validated-neutral'
+scenario = 'The neutral storage belongs to its guarded UTF-8 input boundary.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "must be UTF-8");
+    match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+
+[[scenarios]]
+id = 'nonempty-neutral'
+scenario = 'A nonempty constant is runtime text.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "fallback";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "must be UTF-8");
+    match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'unused-neutral'
+scenario = 'Unreferenced empty storage has no decoder owner.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "must be UTF-8");
+    match decoded { Ok(name) => name, Err(_) => SOMETHING_ELSE }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'unchecked-neutral'
+scenario = 'The decoder must assert this exact result.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(true, "must be UTF-8");
+    match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'different-result'
+scenario = 'The checked result must also select the error arm.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "must be UTF-8");
+    match another { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'unrelated-module'
+scenario = 'An unrelated service cannot own the constant.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/b/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "must be UTF-8");
+    match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'conditional-guard'
+scenario = 'A check inside a conditional block cannot guard the outer match.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    if false { assert!(decoded.is_ok(), "must be UTF-8"); }
+    match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING }
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]
+
+[[scenarios]]
+id = 'late-guard'
+scenario = 'Validation after matching cannot guard the fallback.'
+given.params = { allowed-paths = [] }
+given.files.'src/a/constants.rs' = 'pub(super) const EMPTY_SPELLING: &str = "";'
+given.files.'src/a/service.rs' = '''
+pub(super) const fn read(bytes: &[u8]) -> &str {
+    let decoded = str::from_utf8(bytes);
+    let output = match decoded { Ok(name) => name, Err(_) => EMPTY_SPELLING };
+    assert!(decoded.is_ok(), "must be UTF-8");
+    output
+}
+'''
+then.findings = [{path='src/a/constants.rs',line=1}]

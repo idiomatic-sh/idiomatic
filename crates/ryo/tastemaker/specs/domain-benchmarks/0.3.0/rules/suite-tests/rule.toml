@@ -1,0 +1,52 @@
+description = "Each ordinary domain suite contains an ordinary Rust test."
+why = "The Cargo roots run #[test] functions. A helper or a comment cannot stand in for an executable case."
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let identifiers = select * from tree-tokens where kind = "ident";
+let functions = select * from tree-nodes where kind = "fn";
+let function-children = select r."child" as "child", l."id" as "function" from functions as l join "syntax-child" as r on l."id" = r."parent";
+let attributes = select * from tree-nodes where kind = "attr";
+let function-attributes = select l."function" as "function", r."id" as "id" from function-children as l join attributes as r on l."child" = r."id";
+let attribute-starts = project(from=function-attributes, columns=["id"]);
+let attribute-meta-edges = select l."id" as "attribute", r."child" as "child" from attribute-starts as l join "syntax-child" as r on l."id" = r."parent";
+let metas = select * from tree-nodes where glob_any(kind, "*-meta");
+let attribute-metas = select l."attribute" as "attribute", r."id" as "child" from attribute-meta-edges as l join metas as r on l."child" = r."id";
+let attribute-path-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-metas as l join "syntax-child" as r on l."child" = r."parent";
+let attribute-paths = select * from tree-nodes where kind = "path";
+let attribute-path-nodes = select l."attribute" as "attribute", r."id" as "child" from attribute-path-edges as l join attribute-paths as r on l."child" = r."id";
+let attribute-segment-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-path-nodes as l join "syntax-child" as r on l."child" = r."parent";
+let attribute-segments = select * from tree-nodes where kind = "path-segment";
+let attribute-segment-nodes = select l."attribute" as "attribute", r."id" as "child" from attribute-segment-edges as l join attribute-segments as r on l."child" = r."id";
+let attribute-reference-edges = select l."attribute" as "attribute", r."child" as "child" from attribute-segment-nodes as l join "syntax-child" as r on l."child" = r."parent";
+let name-references = select * from tree-nodes where kind = "name-ref";
+let attribute-references = select l."attribute" as "attribute", r."id" as "child" from attribute-reference-edges as l join name-references as r on l."child" = r."id";
+let attribute-reference-children = select l."attribute" as "attribute", r."child" as "child" from attribute-references as l join "syntax-child" as r on l."child" = r."parent";
+let test-attribute-words = select * from identifiers where text = "test";
+let test-attributes = select l."attribute" as "attribute" from attribute-reference-children as l join test-attribute-words as r on l."child" = r."id";
+let test-marked = select r."function" as "function" from test-attributes as l join function-attributes as r on l."attribute" = r."id";
+let test-functions = project(from=test-marked, columns=["function"]);
+let tests = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from functions as l join test-functions as r on l."id" = r."function";
+let checked = project(from=tests, columns=["file"]);
+let targets = select path as file from "filesystem.file";
+let empty = antijoin(left=targets, right=checked, left-on=["file"], right-on=["file"]);
+emit empty subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "this suite declares no ordinary Rust test"
+help = "Implement the domain case as a Rust function with #[test]."
+
+[given]
+include = ["tests/suites/*/contract.rs", "tests/suites/*/allocations.rs"]
+
+[[scenarios]]
+id = "ordinary-test"
+scenario = "A contract suite defines its own Rust test."
+given.files.'tests/suites/io/contract.rs' = '#[test] fn checks_io() {}'
+
+[[scenarios]]
+id = "comment-only"
+scenario = "A comment and a helper are insufficient."
+given.files.'tests/suites/io/allocations.rs' = '// #[test] fn only_a_comment() {}'
+then.findings = [{ path = "tests/suites/io/allocations.rs" }]

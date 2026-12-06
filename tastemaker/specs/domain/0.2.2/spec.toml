@@ -7,7 +7,7 @@ templates = [
   { alias = "concept-module", template = "idiomatic.arch/part-module@0.1.0", file = "src/{concept:dir}.rs", description = "The concept declares its role modules." },
 ]
 rules = [
-  { alias = "domain-dependencies", rule = "idiomatic.arch/internal-package-allowlist@0.2.0", include = ["Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = { param = "domain-packages" } }, description = "Internal dependencies resolve only to other domain packages." },
+  { alias = "domain-dependencies", rule = "idiomatic.arch/internal-package-allowlist@0.3.0", include = ["Cargo.toml"], params = { internal-packages = { param = "internal-packages" }, allowed-packages = { param = "normal-packages" }, dev-packages = { param = "dev-packages" } }, description = "Normal and build dependencies use declared contracts. Development-only helpers are admitted only under dev-dependencies." },
   { rule = "root-declares", include = ["src/lib.rs"], description = "The crate root declares modules and re-exports names." },
   { rule = "no-hex-folders", include = ["src/**"], description = "Each directory directly under src names a domain concept." },
   { rule = "idiomatic.arch/test-group-namespace@0.1.0", include = [{ placed-by = "concept-module" }], params = { case-table = "refused" }, description = "Concept module files contain module declarations." },
@@ -25,14 +25,15 @@ rules = [
 
 [params]
 collections = { type = "list<string>", description = "Names of concept directories whose entries each own an item.rs. Use [] for a crate without a collection." }
-domain-packages = { type = "list<string>", description = "Internal packages the product identifies as domain crates." }
+normal-packages = { type = "list<string>", description = "Internal contract packages consumed by this domain in production." }
+dev-packages = { type = "list<string>", description = "Internal packages allowed only for development targets in this domain." }
 internal-packages = { type = "list<string>", description = "All internal package identities of the product." }
 
 [given]
 files.'tastemaker.toml' = '''
 workspace = { name = "fixture", dependencies = [{ package = "idiomatic.arch", path = "../../.." }] }
 closed = false
-specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { collections = ["operators"], internal-packages = ["engine", "edge"], domain-packages = ["engine"] } }]
+specs = [{ spec = "idiomatic.arch/domain", include = ["engine"], params = { collections = ["operators"], internal-packages = ["engine", "edge", "replay", "metrics"], normal-packages = ["engine", "metrics"], dev-packages = ["replay"] } }]
 templates = [
   { template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
   { template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
@@ -237,3 +238,32 @@ impl Schema { pub const EMPTY: Self = Self(Vec::new()); }
 '''
 then.only = ["idiomatic.arch/domain/domain-operations"]
 then.findings = [{ rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 3 }, { rule = "idiomatic.arch/domain/domain-operations", path = "engine/src/table/service.rs", line = 5 }]
+
+[[scenarios]]
+id = "shared-contract-and-development-replay"
+scenario = "A domain uses its approved contract in production and its replay helper in tests."
+given.files.'engine/Cargo.toml' = """
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+metrics = "0.1"
+[dev-dependencies]
+replay = "0.1"
+"""
+then.findings = []
+
+[[scenarios]]
+id = "domain-refuses-normal-replay"
+scenario = "A development-only replay package cannot become a normal dependency through an alias."
+given.files.'engine/Cargo.toml' = """
+[package]
+name = "engine"
+version = "0.1.0"
+edition = "2024"
+[dependencies]
+driver = { package = "replay", version = "0.1" }
+"""
+then.only = ["idiomatic.arch/internal-package-allowlist"]
+then.findings = [{ rule = "idiomatic.arch/internal-package-allowlist", path = "engine/Cargo.toml", line = 1 }]

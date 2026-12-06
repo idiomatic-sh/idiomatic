@@ -54,7 +54,8 @@ declaration (renamed, workspace-inherited and target-specific) and a dev-only co
 Each Ryo package has an identity allowlist. The language spec owns each provider's Cargo.toml, README, crate root
 and case harness. Provider-package 0.1.1 retains the closed crate layout, package rules, integration tests and benches.
 Cargo-workspace 0.13.1 includes the crate and language placements in the member list.
-Table has no internal dependencies. Relations imports table and tree. Operators imports relations, table, tree,
+Table takes its injected kit from measure for bulk index construction. Relations imports table and tree.
+Operators imports relations, table, tree,
 symbols and measure. Plan imports tree as well as table, symbols, relations, operators, ryoql and measure.
 Tree has four public concepts: tree_read, tree_text, tree_write and locate; numbering is private.
 The SDK's reexports parameter contains one resource, path and as table for each live pub use in
@@ -156,6 +157,39 @@ No crate declares a `fixtures` feature or any other Cargo feature for test suppo
 under `#[cfg(test)]`. Integration tests, benches and compile probes own the support and inputs they need.
 No-fixtures-feature rejects a local declaration, even when unused. Foreign-fixtures checks dependency features
 and forwarding, including dev dependencies, renamed dependencies and weak forwarding through a workspace binding.
+
+#### Domain package placement
+
+For each domain build, compare every path with the crate's first-tree inventory
+under [closed domain package inventory](PATTERN.md#closed-domain-package-inventory).
+Select the current domain role placement and record the exact resolved version.
+Add the package's listed collection and unit-test group placements where needed.
+Model package roots, test and bench wiring, native harnesses and manifest-declared case
+payloads before checking for extra files or directories. This is a build requirement.
+The [baseline placement matrix](PATTERN.md#closed-domain-package-inventory) identifies
+the seven packages that still select the legacy domain placement before their build PRs.
+
+#### Domain test placement
+
+The domain placement derives required contract and allocation suites from the owning package's specified
+proofs. Resolve each applicable contract or budget to its subject, suite kind and named cases as part of the
+work order. Apply the crate's old-to-new path crosswalk to the inventory first, deriving the Cargo target,
+subject module and exact test name. Preserve the identity from the owning native harness for UI and BDD.
+A domain service's presence alone requires its component replay under §5.13 10e below.
+Its test-suite obligations depend on what the domain promises.
+
+| Placement check | Refusal plant |
+|---|---|
+| The applicable Cargo target is `tests/contracts.rs` or `tests/allocations.rs`. It wires the matching `tests/suites/<subject>/contract.rs` or `allocations.rs` file. | Remove a required module declaration while leaving its source file in place. |
+| Suites use ordinary Rust tests. Shared support is confined to the port's `fake.rs` or `recorder.rs`, or the concept's `builder.rs`, under `tests/support/`. | Place a shared helper outside a declared role. |
+| A file-backed case has `tests/fixtures/<subject>/<case>/case.toml` with provenance, relative file paths, roles and digests. Resolve each declared payload within that case. | Remove an expected file, change its bytes or leave a payload unlisted. |
+
+CI takes its expected suite and case identities from the package contract and test inventory, then runs the
+applicable Cargo targets. Compare this independent inventory with the tests that actually executed and
+passed. A missing module, an ignored case or a filter that selects zero tests must fail that proof.
+Run allocator cases with the process isolation or serialization defined in the
+[domain test suites](PATTERN.md#domain-test-suites). Preserve native UI and BDD runners and their outcomes.
+These domain test checks are separate from the three replay checks.
 
 #### 6d. Self-contained crates and minimal public surface
 
@@ -289,6 +323,7 @@ Measure supplies Instruments and InstrumentsOff. Consumers keep their recording 
 
 Classify constructors by the measured crossings listed in the sheets and their TAKES INSTRUMENTS inventory.
 The service rule receives the classified source files, including environment constructors taking E::Instruments.
+Check that measured children receive the inherited kit. A domain free function takes it for a bulk operation.
 Pure per-element services have no measurement constructor. Source and type-bound review covers the injected factories.
 No engine role reads a local clock. No-local-timing includes adapters, tests, fixtures and edge compositions.
 
@@ -305,6 +340,34 @@ The library-only condition recognizes a public outbound root with no inbound mod
 tools/<tool>.rs and tools/<tool>/service.rs beside adapters. The FIFO belongs to instruments/tools/samples/service.rs.
 G6 and the metered process test belong to the build.
 
+#### 10e. Component replays
+
+Apply the Ryo replay placement to domain and nu-hex packages. Use the component and implementation file
+roles supplied by their architecture placements, including private implementations. The prefix of a case
+type and the names of operations come from the owning crate.
+
+| Covered implementation in the package | Required path in the same package |
+|---|---|
+| Domain service in `src/<concept>/service.rs` | `benches/suites/<concept>.rs` |
+| Nu-hex inbound use case in `src/inbound/use_cases/<name>/use_case.rs` | `benches/inbound/use_cases/<name>.rs` |
+| Nu-hex application service in `src/application/<name>/service.rs` | `benches/application/<name>.rs` |
+| Nu-hex domain service in `src/domain/<concept>/service.rs` | `benches/domain/<concept>.rs` |
+| Nu-hex concrete adapter in `src/outbound/<port>/adapters/<adapter>/adapter.rs` | For a port with one adapter use `benches/outbound/<port>.rs`. For multiple adapters use `benches/outbound/<port>/<adapter>.rs` per implementation. |
+
+The replay placement has three checks.
+
+1. Each covered source file has its corresponding bench file.
+2. Each corresponding bench file contains at least one implementation of the shared `ReplayCase` trait.
+3. Every type implementing that trait in the corresponding file has a name ending in `Replay`.
+
+Run each refusal independently against a passing fixture in each placement. Remove a required bench file,
+remove its trait implementation while keeping the file, then rename a valid implementing type to drop the suffix.
+Require a finding at the affected component each time and a clean result after restoration. A bench file may
+contain several implementations. Schemas, port declarations and the Cargo runner are outside the source-role mapping.
+
+Production kit injection and forwarding use the separate measurement rules in §5.13 10b–10c. The
+[shared runner](profiling.md#replaycase-and-the-shared-runner) and CI exercise and verify the implementations.
+
 ### 5.14 Rules that reach Ryo
 
 The root and Ryo lock inventories identify the selected rules and nested specs. Validate their positive and
@@ -318,7 +381,8 @@ versioned rule with positive and negative scenarios. A design decision grants no
 
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
-| domain/table | V10, V55, V60 | Corrected listing |
+| domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
+| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. Implement the three component replay checks in §5.13 10e for each service role, with its fixture-backed replay in `benches/suites/<concept>.rs`. |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
 | domain/relations | V7 | Corrected listing |
@@ -385,6 +449,6 @@ relations, profiler package and prepared set described here.
 ## 11. Open items and not checked
 
 The integration gate requires both resolved manifests, all new releases and their placement controls to pass.
-CLI 0.14.2 passes RootPath, WorkerCount, CommandLine and instruments from main to run.
+CLI 0.14.3 passes RootPath, WorkerCount, CommandLine and the result of instrumentation::Off from main to run.
 See tm-assets/proof/landing.txt for placement evidence. Runtime crossings, installation,
 Root and replay measurements are the builders' gates.

@@ -420,7 +420,7 @@ What they write changes only through decision 5's re-export (field and variant n
 
 ## 9. Checks
 
-IMPORTS: table, relations, operators, ryoql, plan, language, measure
+IMPORTS: table, relations, operators, ryoql, plan, language, instrumentation
 
 CROSSED: per request
 

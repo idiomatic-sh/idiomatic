@@ -251,10 +251,10 @@ def check_static(folder, files, out):
                 say("N36", f"map public method {method} to its bench target and fixture invocation")
     if folder in {"edges/cli", "edges/sdk"}:
         before = api.partition("# NO LONGER PUBLIC")[0]
-        product = r"Linter::new`? composes `?(?:ryo_measure::)?InstrumentsOff::new" if folder.endswith("sdk") else (
-            r"main`? passes `?(?:ryo_measure::)?InstrumentsOff::new")
-        if not re.search(product, before):
-            say("N53", "default entry lacks its InstrumentsOff composition")
+        composition = r"Linter::new`? composes" if folder.endswith("sdk") else r"main`? passes"
+        factory = r"instrumentation::Off\(\)"
+        if not re.search(composition + r" `?" + factory, before):
+            say("N53", "default entry lacks its instrumentation::Off composition")
         if folder.endswith("sdk"):
             signature = next((line for _, line in items if "Linter::instrumented<" in line), "")
             kits = re.findall(r"(\w+): ryo_measure::(?:instruments::interface::)?Instruments\b", signature)
@@ -317,8 +317,8 @@ def check_static(folder, files, out):
                     point = lib + "::" + lib[4:].capitalize() + "Point"
                     if not any(l == f"impl core::convert::From<{point}> for ryo_language::PointName" for _, l in items):
                         say("N50", f"missing {point} conversion to ryo_language::PointName")
-            elif not any(re.match(r"^impl core::convert::From<\S+Point> for ryo_measure::instruments::types::PointName", l) for l in whole):
-                say("N50", "no `impl From<<Crate>Point> for ryo_measure::instruments::types::PointName` on the listing")
+            elif not any(re.match(r"^impl core::convert::From<\S+Point> for instrumentation::PointName", l) for l in whole):
+                say("N50", "no `impl From<<Crate>Point> for instrumentation::PointName` on the listing")
             if not any(r.split("\t")[2:3] and r.split("\t")[2].endswith("_enters_every_point") for r in tests.split("\n")):
                 say("N42", "tests.tsv has no `<crate>_enters_every_point` row")
         for _, l in items:
@@ -353,12 +353,11 @@ def check_static(folder, files, out):
         if not re.match(r"\s*none\b", imports_line(sheet)):
             say("N53", "measure's IMPORTS line is not `none`")
         # SIMPLER 29 Nov (owner: "simplify it"): one trait, one Off; `every-tool-has-off` retired (was: each tool trait has its Off and slot)
-        if not any(x.startswith("pub trait ryo_measure::instruments::interface::Instruments:") for _, x in items):
+        if not any(x.startswith("pub trait instrumentation::Instruments:") for _, x in items):
             say("one-off", "measure lists no `Instruments` trait")
-        service = "ryo_measure::instruments::service::InstrumentsService"
+        service = "instrumentation::InstrumentsService"
         declarations = {line for _, line in items}
-        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff",
-                         f"pub use ryo_measure::instruments::service::InstrumentsOff = {service}"):
+        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff"):
             if required not in declarations:
                 say("one-off", f"measure lacks `{required}`")
         for _, l in items:
@@ -412,12 +411,12 @@ NO_SYSCALLS = {"ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_ope
 NO_FILE_BYTES = NO_SYSCALLS | {"ryo_store", "ryo_scheduler", "ryo_validate"}
 ZERO_LIBS = {"P29": NO_SYSCALLS, "P30": NO_FILE_BYTES}
 KEYS = {"clock": ["calls", "cpu_ns", "self_cpu_ns", "wall_ns", "off_cpu_ns", "p50_ns", "p90_ns", "p99_ns", "max_ns"],
-        "allocations": ["calls", "allocs", "alloc_bytes"], "counts": ["calls", "rows_in", "rows_out"],
+        "allocations": ["calls", "allocs", "alloc_bytes"], "counts": ["calls"],
         "trace": ["calls"], "instructions": ["calls"], "samples": ["calls"],
         "heap": ["calls", "live_bytes", "live_blocks", "peak_bytes", "peak_growth_bytes"],
         "hardware": ["calls", "cycles", "instructions", "cache_misses", "branch_misses"],
         "run_counters": ["calls", "cpu_ns"]}
-POINT_FREE = {"ryo_table", "ryo_relations", "ryo_symbols", "ryo_measure", "ryo_profile", "ryo_cli",
+POINT_FREE = {"ryo_relations", "ryo_symbols", "ryo_measure", "ryo_profile", "ryo_cli",
               "benchmark", "benchmark_contracts", "profile_tools"}
 TWIN_TOOLS = {"clock", "counts", "trace", "hardware", "run_counters"}
 
@@ -589,8 +588,10 @@ def check_outputs(data, meter, cells, only, out, meter_hardware=None):
                 values[key] = value
             if twin and tool == "counts" and point in oracle.get(lib, {}):
                 expected_counts = oracle[lib][point]
-                if not isinstance(expected_counts, dict) or any(
-                        type(n) is not int or n < 0 or values.get(key) != str(n) for key, n in expected_counts.items()):
+                if (not isinstance(expected_counts, dict) or "calls" not in expected_counts
+                        or set(values) != set(expected_counts)
+                        or any(type(n) is not int or n < 0 or values.get(key) != str(n)
+                               for key, n in expected_counts.items())):
                     out.append(f"INVALID fixture counts {lib} {point}")
             for key in KEYS.get(tool, []):
                 if key not in values:
@@ -607,7 +608,9 @@ def check_outputs(data, meter, cells, only, out, meter_hardware=None):
                 if call_counts.setdefault(point, calls) != calls:
                     out.append(f"INCONSISTENT CALLS {point} {tool}")
             for key, value in values.items():
-                if key.startswith("outcome.") and (not value.isascii() or not value.isdigit()):
+                if tool == "counts" and (not value.isascii() or not value.isdigit()):
+                    out.append(f"INVALID COUNTER {point} {key}")
+                elif key.startswith("outcome.") and (not value.isascii() or not value.isdigit()):
                     out.append(f"INVALID OUTCOME {point} {key}")
             if tool == "clock" and all(values.get(k, "").isdigit() for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")):
                 times = [int(values[k]) for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")]
@@ -892,6 +895,10 @@ def plant(root):
             rows.append("\t".join(["METER", point, lib, tool, *(key + "=1" for key in KEYS[tool])]))
     fixture = {"ryo": {"sdk.linter.new": {"calls": 1}, "sdk.linter.lint": {"calls": 1}},
                "ryo_python": {"python.walk.finished": {"calls": 1}}}
+    for index, row in enumerate(rows):
+        if row.startswith("METER\tsdk.linter.lint\tryo\tcounts\t"):
+            rows[index] += "\tfiles_scanned=17\tfiles_skipped=0"
+    fixture["ryo"]["sdk.linter.lint"].update(files_scanned=17, files_skipped=0)
     twin = dict(full, target="image:vec_metered", expected_points=fixture)
     def measure_errors(records):
         errors = []
@@ -903,6 +910,10 @@ def plant(root):
         ("unexercised point", rows + [row.replace("sdk.linter.new", "sdk.linter.extra")
                                        for row in rows if "sdk.linter.new" in row]),
         ("wrong fixture calls", [row.replace("calls=1", "calls=2") for row in rows]),
+        ("missing named counter", [r.replace("\tfiles_skipped=0", "") for r in rows]),
+        ("changed named counter", [r.replace("files_scanned=17", "files_scanned=18") for r in rows]),
+        ("unexpected named counter", [r.replace("files_skipped=0", "files_skipped=0\tunknown=0") for r in rows]),
+        ("noninteger named counter", [r.replace("files_scanned=17", "files_scanned=text") for r in rows]),
         ("missing provider", [row for row in rows if "ryo_python" not in row]),
         ("false measure emitter", rows + [rows[0].replace("\tryo\t", "\tryo_measure\t")]),
         ("unsupported measured counter", [r.replace("cycles=1", "cycles=unsupported") for r in rows]),

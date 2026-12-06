@@ -186,7 +186,7 @@ in this build. The shipped checker keeps its release pin. I4 compares the produc
    `query/describe`, no `query/run/errors.rs` (`RunError` is lint's). `ryo::linter::cache::{off, memory, at, KeptRun}`
    and `ryo::linter::report::{off, check_session_line, node_counters_event, check_session_line_with,
    node_counters_event_with}`: `src/resources/linter/{cache,report}.rs`
-   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(InstrumentsOff::new())`; `cache::memory()`
+   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(instrumentation::Off)`; `cache::memory()`
    wraps `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(kit.clone()), kit)`;
    cache/composition.rs exposes its injected constructor to its parent with pub(super).
    Production supplies running_build as the lookup. Tests supply Unidentified.
@@ -270,7 +270,7 @@ Build ScopeConfiguration with From<String> from the provider identity and frame 
 
    1. `skips` from `metadata.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
       languages, kit.clone()))`.
-   2. `kit = ryo_measure::InstrumentsOff::new()` (in `instrumented`, the caller's `K`); a clone to every service's
+   2. `kit = instrumentation::Off` (in `instrumented`, the caller's `K`); a clone to every service's
       `new`.
    3. The production wrapper supplies the disk factory and `stores =
    ryo_store::Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())` once (row 54); clones to the scan and
@@ -363,7 +363,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(instrumentation::Off).word(name) in validate/composition.rs.
 
 5. WRITE THE TESTS (tests.tsv, 125 rows)
 
@@ -391,20 +391,20 @@ Exercise the SDK’s registration and scope mapping with local walks. Inject loc
    No allocation test of its own: the SDK holds no hot code (sheet 7); inbound/lint's allocation test covers the path.
 
 6. PROFILE
-   MAY IMPORT: measure, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
+   MAY IMPORT: instrumentation, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
       project, language, store, cache, corpus, scheduler; test instruments and the counting scheduler are local
-   TAKES INSTRUMENTS: supplies `InstrumentsOff::new()` in `Linter::new`, `query::run`,
+   TAKES INSTRUMENTS: supplies `instrumentation::Off` in `Linter::new`, `query::run`,
       `query::validate` (plain calls), a clone to every service's `new`; `Linter::instrumented(.., K,
       R)` takes a caller's adapter (the `*_metered` images, the tools)
    POINTS: `SdkPoint::LinterNew` = `sdk.linter.new` (around `Linter::new`'s and `Linter::instrumented`'s composition);
       `SdkPoint::LinterLint` = `sdk.linter.lint` (rows in = requests, rows out = reports), entered by the private
       `Measured<U, K>` that `Linter` holds as `Box<dyn LintUseCase>`, around `inner.lint(requests)`, not for an empty
       round. `SdkPoint` is private (`pub(crate)`, `src/domain/wiring/types.rs`, with `From<SdkPoint> for
-      ryo_measure::PointName`), so it is not on the listing
+      instrumentation::PointName`), so it is not on the listing
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own);
       measured out of process by crate
       none
-   SWAPPABLE PARTS: the adapter the SDK composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `new`, `K` in
+   SWAPPABLE PARTS: the adapter the SDK composes -> `instrumentation::Instruments` (`InstrumentsOff` in `new`, `K` in
       `instrumented`); the session report -> `ryo_lint::SessionReportPort` (`report::off()` in `new`, `R` in
       `instrumented`); the store -> `ryo::linter::cache::KeptRun` (`cache::off()`, `cache::memory()`,
       `cache::at(path)`); `SdkRefusal` ->
@@ -605,7 +605,7 @@ Verify every line before you say done.
 | N54 | zero cost off | `Linter::new` passes `InstrumentsOff`; G4, G5 (item 9) | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | n/a |
 | N56 | PROFILE item complete | item 6; `profiling.py static edges/sdk` prints nothing | Builder |
-| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
+| N57 | IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | Builder |
 | N58 | no withdrawn design | no `Linter::ledger`, `LedgerLines`, `Profile` on the listing | Builder |
 | N59 | crate in every measure | I7 matrix-set plus I8 point evidence and Off control | Integrator |
 
@@ -627,7 +627,10 @@ export SDK=crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/Cargo.toml
 export CARGO_TARGET_DIR="$(pwd)/target"
 ```
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
@@ -636,7 +639,7 @@ export CARGO_TARGET_DIR="$(pwd)/target"
 | B3 | the committed api.txt equals the built listing | see B3 below | prints nothing |
 | B4 | the flags F1 and F5 are gone from the public interface | see B4 below | prints 0 (F1, F5: `report::check_session_line` and `cache::{off, memory, at, memory_with, at_with}` stand in their place) |
 | B5 | clippy is clean | `cargo clippy --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B6 | every test that reaches no stub body passes | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B6 | all applicable package tests pass | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B7 | no old crate, flag or global remains in the source | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/sdk` | prints nothing |
 

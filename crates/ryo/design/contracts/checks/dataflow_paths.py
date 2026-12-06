@@ -13,7 +13,7 @@ _LINT_PARTS = [
     # (K1): the kit and every
     # part injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
     # and witness run, execute's screening pass, project's spread), which the probe already composes
-    "ryo_measure::instruments::service::InstrumentsService::new",  # (owner: "simplify it"): was `Kit::all_off`
+    "instrumentation::Off",  # (owner: "simplify it"): was `Kit::all_off`
     "ryo_operators::kernels::service::KernelsService::new",
     "ryo_operators::stops::service::StopsService::new",
     "ryo_plan::passes::service::PassesService::new",
@@ -302,7 +302,7 @@ DEFECTS = [
     ("D8", "outbound/language", "`GivenProjectInventory` has no constructor; the edges' `given_corpus` composes `memory(given, GivenProjectInventory::default())` (cli sheet 5).", "dataflow.py (no producer); probe E0277", "`impl core::default::Default for ryo_language::GivenProjectInventory` (the tip derives it).", "applied"),
     ("D9", "domain/programs", "`PackSource.fragments: &[FragmentText]`: lint holds a query's `QueryModuleCatalog` (`RyoQlQuery::modules()`, opaque) and has no way to its fragment texts.", "probe E0560", "`pub struct ryo_programs::PackSource<'a> { pub modules: &'a ryo_ryoql::QueryModuleCatalog, pub rules: &'a [RuleSource<'a>] }`: the load parses it with `Parse::modules(&QueryModuleCatalog)`.", "applied"),
     ("D10", "edges/sdk", "Tastemaker cannot make a `RuleId`, a `RyoQlQuery` or a `Glob` through the SDK: their `TryFrom` inputs (`WrittenText`, `QueryText`, `GlobSchema`) are not re-exported, and a pinned user depends on the SDK alone.", "probe E0425 (x3)", "`pub use ryo::linter::WrittenText = ryo_plan::WrittenText`, `pub use ryo::linter::GlobSchema = ryo_corpus::GlobSchema`, `pub use ryo::query::QueryText = ryo_ryoql::QueryText`.", "applied"),
-    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: ryo_measure::instruments::interface::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>` in FACTORIES, made by `LinkedProject::new(P, I)` (the language's project use case and the kit; outbound/language/spec.md section 9); the composition probe uses the public provider linker. [restated; was the blanket `impl<P: ProjectUseCase> ProjectEngine for P` (the tip's project/service.rs:118), now under NO LONGER PUBLIC]", "applied"),
+    ("D11", "outbound/language", "`link(name, build, W: WalkEngine, P: ProjectEngine)`: a language hands its `ProjectUseCase` value, but no listed impl makes it a `ProjectEngine`.", "probe E0277; dataflow.py (unimplemented, unreached `ProjectUseCase`)", "`impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I: instrumentation::Instruments> ryo_language::ProjectEngine for ryo_language::LinkedProject<P, I>` in FACTORIES, made by `LinkedProject::new(P, I)` (the language's project use case and the kit; outbound/language/spec.md section 9); the composition probe uses the public provider linker. [restated; was the blanket `impl<P: ProjectUseCase> ProjectEngine for P` (the tip's project/service.rs:118), now under NO LONGER PUBLIC]", "applied"),
     ("D12", "outbound/language", "`ProjectToRead` is opaque: project's population cannot call `LanguagePort::project` or `project_entries` (path b's cross-file phase). `Repository` is listed as a struct but is the tip's two-case enum; `ManifestFile` has no fields.", "dataflow.py (no producer)", "the tip's fields (core outbound/language/types.rs:114) in the language's words: `{ root: &'a RootPath, repository: Repository, search_scope: &'a ProjectSearchScope, given_inventory: &'a GivenProjectInventory, observed_entries: &'a ObservedEntries, manifests: &'a [ManifestFile], files: &'a [FilePath], notes: &'a [Bytes], wanted: &'a [ryo_relations::Relation] }` (`files` was corpus' `CorpusInput`, which language may not import; `notes` one `Bytes` per file, empty when none, as `CrossFileSink::notes`); `pub enum ryo_language::Repository { Disk, Given }`; `ManifestFile { pub path: FilePath, pub text: ManifestText }`; `ObservedEntries(pub std::sync::Arc<[EntryObservation]>)`. Needs the language sheet owner.", "Accepted (owner: sure.): applied (DECISIONS.md outbound/language 10)"),
     ("D13", "outbound/language, domain/relations, languages, inbound/lint", "Interfaces with no named implementation. Each is implemented privately; the listings do not say where, so the DAG cannot reach them.", "dataflow.py (unimplemented, 15)", "`# IMPLEMENTS` comment lines (execute's form): language: `ryo_language::FactSource`, `ryo_language::NumberedReader`, `ryo_language::FileVisit` (the numbered walk, tip walk/numbered.rs:113, :145; fillers/types.rs:329), `ryo_relations::Rows` (the fill's columns writer, fillers/types.rs:282); relations: `ryo_relations::RowWriter` (blanket over every writer of all the catalog's rows, relations/types.rs:266), `ryo_relations::Term` (each terms set), `ryo_relations::RelationsItem` (each `<Relation>` item); languages: `ryo_language::IdentifierTest`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest` (through `fills!`, `reads!`); lint: `ryo_language::FileProject` (lint's repository view over its corpus value: lint builds both `ScanFile.observe` and `ProjectInputs.observe`; corpus sheet 5b hands the bridge to execute, which never holds the corpus value).", "applied"),
     ("D14", "languages, application/execute, edges/cli, domain/relations", "Use cases reached by no edge: their callers call them privately and say so nowhere.", "dataflow.py (unreached, 28)", "`# CALLS` comment lines: languages: the language author library (`Builders` .. `Trees`) and `ryo_tree::TreeWrite`; execute: `ryo_relations::Terms` (per cell, as a held unit service) and `ryo_tree::Locate` (places found while the tree is lent), to confirm; cli: `ryo_relations::Cells` (`Cells::location`). `ryo_relations::Description` has had no caller since describe was dropped: an owner call (contracts are not dead code: flagged, not removed).", "Accepted (owner: sure.): applied (DECISIONS.md domain/relations 7; `# CALLS` lines); `Description`'s callers found by the rerun (D17)"),
@@ -338,11 +338,11 @@ use ryo_corpus::outbound::corpus::interface::CorpusPort;
 pub fn got<T, E>(r: Result<T, E>) -> T { match r { Ok(t) => t, Err(_) => todo!() } }
 
 // ---------------------------------------------------------------- the edges' marker types (sheets 5j)
-pub type Kit = ryo_measure::instruments::service::InstrumentsOff;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
+pub type Kit = instrumentation::Off;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
 /// PROFILING 29 Nov: the kit every service takes through `new`; PRODUCT-ALLOFF 29 Nov (owner, on O8: "wrong"): `AllOff` (SIMPLER 29 Nov: `InstrumentsOff`) in the
 /// product and every gate image, every slot Off, RunCounters included
 pub fn kit() -> Kit {
-    ryo_measure::instruments::service::InstrumentsOff::new()
+    instrumentation::Off
 }
 pub type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 pub type Cmp = ryo_operators::compare::service::CompareService<Kit>;
@@ -1058,7 +1058,7 @@ pub fn b_warm(port: &impl ryo_lint::KeptRunPort, inputs: &[ryo_lint::ScopeInputs
 }
 
 /// M3.24: acquire a single default pool, take the width from that instance, and use the caller's kit on it.
-pub fn default_pool<I: ryo_measure::instruments::interface::Instruments>(kit: I)
+pub fn default_pool<I: instrumentation::Instruments>(kit: I)
     -> Result<ryo::linter::WorkerPool, ryo_scheduler::SchedulerError> {
     let unavailable = |message: String| ryo_scheduler::SchedulerError::Unavailable {
         reason: ryo_scheduler::SchedulerFailure::from(message),
@@ -1070,7 +1070,7 @@ pub fn default_pool<I: ryo_measure::instruments::interface::Instruments>(kit: I)
 }
 
 /// M3.24: replay at one worker stays on the thread entering the session.
-pub fn inline_pool<I: ryo_measure::instruments::interface::Instruments>(kit: I) -> ryo::linter::WorkerPool {
+pub fn inline_pool<I: instrumentation::Instruments>(kit: I) -> ryo::linter::WorkerPool {
     let scheduler = ryo_scheduler::outbound::scheduler::factory::sequential(kit);
     ryo::linter::WorkerPool::over(Arc::new(scheduler), 1_u32.into())
 }

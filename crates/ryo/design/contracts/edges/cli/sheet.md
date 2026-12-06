@@ -756,10 +756,10 @@ and cross-file evidence. G1 and G3 also price root. G1 judges every total and ea
 ## 9. Checks
 
 IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen,
-  execute, project, relations, table, languages, measure
+  execute, project, relations, table, languages, instrumentation
 
 No profile: the package has no dependency on idiomatic-sh-ryo-profile (owner D5). Measure: `ryo`'s `main` passes
-`ryo_measure::InstrumentsOff`, and the composition hands a clone of whatever kit `run<I>` was given to every service's
+`instrumentation::Off`, and the composition hands a clone of whatever kit `run<I>` was given to every service's
 `new`.
 
 CROSSED: per request

@@ -4,6 +4,12 @@ BEAD: ryo-fmx3.1.13.23.5.5            WORKTREE: /workspaces/ryo-build/tree
 BRANCH: claude/ryo-tree-tree            PR BASE: claude/ryo-tree-symbols
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-tree      (package idiomatic-sh-ryo-tree, library ryo_tree)
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -69,70 +75,14 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 1. CREATE THE CRATE
    Cargo.toml: package idiomatic-sh-ryo-tree, lib ryo_tree. `[dependencies]`: idiomatic-sh-ryo-table,
       idiomatic-sh-ryo-measure,
-   memchr =2.8.3. `[dev-dependencies]`: dhat =0.3.3, divan =0.1.21.
-   The manifest declares no Cargo features. The four test binaries use ordinary Cargo discovery.
+   memchr =2.8.3. `[dev-dependencies]`: dhat =0.3.3, divan =0.1.21 and shared replay tooling.
+   The manifest declares no Cargo features. The contracts and allocations roots use ordinary libtest discovery.
    Set `[[bench]] name = "performance", harness = false`.
    Use an isolated workspace root with the pinned workspace lint tables and lock. Set [lints] workspace = true.
-   The tree to create (sheet.md 5t; every file under 400 lines, no ignore):
+   The [tree package layout](spec.md#tree-crate-directory-structure) lists the target source and suite files.
 
-   ```text
-   idiomatic-sh-ryo-tree/                 # the crate folder
-   ├── Cargo.toml                         # the manifest: production and dev dependencies
-   ├── README.md                          # the sheet's Owns sentence
-   ├── LICENSE                            # from language (path-only)
-   ├── benches/                           # the crate's bench
-   │   └── performance.rs                 # divan: every TreeRead, TreeWrite and Locate method at N and 4N (item 6 BENCH)
-   ├── tests/                             # the integration test targets
-   │   ├── writer-reference.tsv           # two measured allocator ceilings from the pinned reference driver
-   │   ├── constant_allocations.rs        # one dhat process for the fixed-depth test
-   │   ├── allocations.rs                 # dhat::Alloc as the global allocator; writer growth test, alone
-   │   ├── crossings.rs                   # dhat::Alloc as the global allocator; tree_reads_cross_no_owned_cell, alone
-   │   └── points.rs                      # tree_enters_every_point
-   └── src/                               # the crate's code
-       ├── lib.rs                         # mod lines and the flat `pub use` of the listing's names
-       ├── cases.rs                       # the case harness, cfg(test): Case, CaseName, Expect, Word, run
-       ├── tree_read.rs                   # mod lines for `tree_read/`
-       ├── tree_read/                     # reading the tree
-       │   ├── interface.rs               # pub trait TreeRead: TreeText (19 reads), each read's doc example on it
-       │   ├── service.rs                 # impl TreeRead for FileTree
-       │   ├── service_test.rs            # the tip's 10 case rows; the probe tests
-       │   ├── types.rs                   # the tree words (sheet.md 5t list), ElementSets public
-       │   ├── constants.rs               # IMPLIED, KIND_LIMIT, NO_FIELD, TOKEN (+ PRESENCE_BITS, PENDING, UNSPECIFIED_CODE pub(crate))
-       │   ├── file_tree.rs               # mod lines for `file_tree/`
-       │   ├── file_tree/                 # the tree value
-       │   │   ├── value.rs               # FileTree: derives Default; writer, structured_writer, kind_codes; its lazies; id_after, index
-       │   │   └── value_test.rs          # a_second_file_leaves_nothing_of_the_first
-       │   ├── kinds_present.rs           # mod lines for `kinds_present/`
-       │   └── kinds_present/             # the kinds a tree holds, a value
-       │       ├── value.rs               # KindsPresent: kinds, presence_of, intersects and clause collection
-       │       └── value_test.rs          # kinds_present_holds_each_written_kind_only
-       ├── tree_text.rs                   # mod lines for `tree_text/`
-       ├── tree_text/                     # the tree's texts and file-level facts
-       │   ├── interface.rs               # pub trait TreeText (6 reads)
-       │   └── service.rs                 # impl TreeText for FileTree; private text_of, clear, record, listed, count
-       ├── numbering.rs                   # mod lines for `numbering/`
-       ├── numbering/                     # the writer's numbering helpers, crate-private
-       │   ├── interface.rs               # pub(crate) trait Numbering
-       │   └── service.rs                 # NumberingService
-       ├── locate.rs                      # mod lines for `locate/`
-       ├── locate/                        # placing an offset as line and column
-       │   ├── interface.rs               # pub trait Locate { place_of, next_file }
-       │   ├── service.rs                 # LocateService<I>; its two points
-       │   ├── service_test.rs            # finding_columns_count_characters_and_accept_an_eof_span
-       │   └── types.rs                   # Place, Line, LineColumn, PlaceBytes, TreePoint
-       ├── tree_write.rs                  # mod lines for `tree_write/`
-       └── tree_write/                    # writing the tree in one pass
-           ├── interface.rs               # pub trait TreeWrite (12 writes), each write's doc example on it
-           ├── service.rs                 # impl TreeWrite for FileTreeWriter<'_>, over NumberingService
-           ├── service_test.rs            # form_of_answers_as_is_token_did; a_recorded_walk_replays_its_calls; unlocated
-           ├── file_tree_writer.rs        # mod lines for `file_tree_writer/`
-           └── file_tree_writer/          # the writer value
-               ├── value.rs               # FileTreeWriter: finished, classify_written_fields
-               └── value_test.rs          # finished_answers_the_tree_it_wrote
-   ```
-
-2. MOVE THE CODE (moves.tsv, 119 rows)
-   Count per kind: rewritten 40, signature 38, path-only 17, left-behind 24 (sum 119).
+2. MOVE THE CODE (moves.tsv, 133 rows)
+   Count per kind: rewritten 40, signature 38, path-only 17, left-behind 24, new 14 (sum 133).
    L = 2a207464c:crates/ryo/crates/language/src/domain; T = crates/ryo/crates/domain/idiomatic-sh-ryo-tree.
 
    The file and each embedded segment number opening nodes first and pending tokens next. Keep each embedded root,
@@ -166,13 +116,13 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
    | Concept | Source (rev:path:lines) | Destination | Kind | What changes |
    |---|---|---|---|---|
-   | tree_read | L/node_table/types.rs:13-31 | T/src/tree_read/file_tree/value.rs | signature | `NodeTable` renamed `FileTree`; its compile_fail,E0603 doctest kept |
-   | tree_read | L/node_table/types.rs:33-85 | T/src/tree_read/file_tree/value.rs | signature | private layout of `FileTree`: the kind column `Vec<KindBits>` (no cast; `unsafe_code` is forbid), `texts` a private `Vec<u8>`, and the lazies `by_start`, `by_end` (`OnceLock<ColumnIndex>`), `attached`, `roots` (`OnceLock<Vec<..>>`), `spare` (`Mutex<IndexSpare>`) |
-   | tree_read | L/node_table/types.rs:124-156; L/diagnostics/types.rs:6-27; L/elements/types.rs:360-371 | T/src/tree_read/file_tree/value.rs | path-only (3 rows) | private layout of `FileTree` (the diagnostics' text buffer a private `Vec<u8>`) |
+   | tree_read | L/node_table/types.rs:13-31 | T/src/tree_read/types.rs | signature | `NodeTable` renamed `FileTree`; its compile_fail,E0603 doctest kept |
+   | tree_read | L/node_table/types.rs:33-85 | T/src/tree_read/types.rs | signature | private layout of `FileTree`: the kind column `Vec<KindBits>` (no cast; `unsafe_code` is forbid), `texts` a private `Vec<u8>`, and the lazies `by_start`, `by_end` (`OnceLock<ColumnIndex>`), `attached`, `roots` (`OnceLock<Vec<..>>`), `spare` (`Mutex<IndexSpare>`) |
+   | tree_read | L/node_table/types.rs:124-156; L/diagnostics/types.rs:6-27; L/elements/types.rs:360-371 | T/src/tree_read/types.rs | path-only (3 rows) | private layout of `FileTree` (the diagnostics' text buffer a private `Vec<u8>`) |
    | tree_read | L/node_table/types.rs:1-11 | T/src/tree_read/types.rs | rewritten | imports: table words from ryo_table, tree words local |
    | tree_read | L/node_table/types.rs:87-97, 176-197, 199-209, 235-267, 371-391 | T/src/tree_read/types.rs | signature for KindSet and FieldCode; other rows path-only | `KindSet(pub [MaskWord; 4])`, `Implied`, `opaque FieldCode`, `EmbeddedRoot`, `EmbeddedText`, `EmbeddedSpan`; each with the derives api.txt tags (build 139's) |
    | tree_read | L/node_table/types.rs:99-122 | T/src/tree_read/types.rs | signature | `ElementSets`, public (decisions 6, 7), `#[repr(C, align(64))]`: `child_kinds: KindSet`, `child_fields: FieldSet` (new beside it), `parent_kind: KindBits`, `root: Rootedness { Child, Root }` |
-   | tree_read | L/node_table/types.rs:211-233 | T/src/tree_read/kinds_present/value.rs | signature | `KindsPresent` a value, field private; `PresenceWord` private |
+   | tree_read | L/node_table/types.rs:211-233 | T/src/tree_read/types.rs | signature | `KindsPresent` a value, field private; `PresenceWord` private |
    | tree_read | L/node_table/constants.rs | T/src/tree_read/constants.rs | rewritten | private usize width 64 without a cast; keep PENDING |
    | tree_read | L/diagnostics/types.rs:29-65; L/elements/types.rs:95-108 | T/src/tree_read/types.rs | signature for DiagnosticCode; SyntaxAcceptance path-only | `DiagnosticCode`, `DiagnosticPhase`, `TreeImpact`, `DiagnosticMetadata`; `SyntaxAcceptance` |
    | tree_read | L/diagnostics/types.rs:67-82 | T/src/tree_read/types.rs | signature | `Diagnostic<'a> { start, end, message: NameText<'a>, metadata: DiagnosticMetadata }` |
@@ -180,21 +130,21 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | tree_read | relations constants.rs:108-109, 186-187 | T/src/tree_read/constants.rs | path-only (2 rows) | `TOKEN`, `IMPLIED` |
    | tree_read | relations constants.rs:177-178; relations service.rs:238-239 | T/src/tree_read/constants.rs | signature (2 rows) | `NO_FIELD: FieldCode` (was `FieldId`); `KIND_LIMIT: Count` (was usize) |
    | tree_read | L/node_table/service.rs:1-22 | T/src/tree_read/service.rs | rewritten | imports: the cell words, `NO_SPAN`, `ColumnIndex`, `IndexKey`, `IndexSpare` from ryo_table (no ignore line) |
-   | tree_read | L/node_table/service.rs:23-26 | T/src/tree_read/file_tree/value.rs | path-only | `id_after`, `pub(crate)` (the writer and the reads call it); beside it `pub(crate) fn index(Position) -> usize` (`usize::try_from(u32::from(p))`), called wherever the tip wrote `usize::from(Position)` |
-   | tree_read | L/node_table/service.rs:28-93, 95-110 | T/src/tree_read/file_tree/value.rs | signature (2 rows) | `builder` -> `FileTree::writer(&mut self, Count) -> FileTreeWriter`; `structured` -> `FileTree::structured_writer(&mut self, Count, &[KindSet])` |
+   | tree_read | L/node_table/service.rs:23-26 | T/src/tree_read/service.rs | path-only | `id_after`, `pub(crate)` (the writer and the reads call it); beside it `pub(crate) fn index(Position) -> usize` (`usize::try_from(u32::from(p))`), called wherever the tip wrote `usize::from(Position)` |
+   | tree_write | L/node_table/service.rs:28-93, 95-110 | T/src/tree_write/service.rs | signature (2 rows) | `builder` -> `tree_write::service::writer(&mut FileTree, Count) -> FileTreeWriter`; `structured` -> `tree_write::service::tree_write::service::structured_writer(&mut FileTree, Count, &[KindSet])` |
    | tree_read | L/node_table/service.rs:929-1023, 1025-1052, 1054-1165, 1269-1329, 1392-1418, 1455-1487, 1489-1526 | T/src/tree_read/service.rs | signature (7 rows) | `impl TreeRead for FileTree`: `kind_of`, `parent_of`, `span_of`, `field_of`, `ordinal_of`, `subtree_end_of`, `children_of`, `ids_of_kind`, `ids_of_field`, `kinds_present`, `node_count`, `element_count`, `implied_of`, `own_end`; `is_token` -> `form_of -> ElementForm { Node, Token }`; `table: &NodeTable` becomes `&self`; bodies only |
    | tree_read | L/node_table/service.rs:929-1329 | T/src/tree_read/interface.rs | rewritten | each read's doc comment and example on its `TreeRead` declaration |
-   | tree_read | L/node_table/service.rs:1167-1185, 1187-1227 | T/src/tree_read/file_tree/value.rs | signature (2 rows) | `FileTree::kind_codes -> &[KindBits]` (was `&[u16]`), public inherent; `field_codes`, `parent_ids` private |
-   | tree_read | L/node_table/service.rs:1229-1267 | T/src/tree_read/file_tree/value.rs | signature | `starts`, `ends` private: each element's own offsets are `span_of`; the probes read them for their keys |
-   | tree_read | 2a207464c:executor/src/finish.rs:1059-1068 | T/src/tree_read/file_tree/value.rs | rewritten | the start and end probes `starting_at`/`ending_at` read: each a `ryo_table::ColumnIndex` built on the first ask by `ColumnIndex::build` (as finish.rs:1063), held in a `OnceLock`, its buffers from and back to the `Mutex<IndexSpare>`, taken back by `writer` (decision 11); `starting_at`/`ending_at` answer `impl Iterator<Item = Position>` over the index's rows (decision 12); the line probe stays with execute |
-   | tree_read | 2a207464c:executor/src/finish/file_version.rs:71-93 | T/src/tree_read/file_tree/value.rs | rewritten | what `child_rows` and `attached_roots` read: the attached roots per host and the nonzero self-parented positions in order with their fields (`extra_roots` as `AttachedRoot`), each in a `OnceLock` cleared by `writer` |
-   | tree_read | L/node_table/service_test.rs | T/src/tree_read/service_test.rs | signature | the case table over `FileTree`/`FileTreeWriter`; Assert kinds 3 and 329 via kinds()/presence_of(); assert six words only in kinds_present/value_test.rs. |
+   | tree_read | L/node_table/service.rs:1167-1185, 1187-1227 | T/src/tree_read/service.rs | signature (2 rows) | `tree_read::service::kind_codes -> &[KindBits]` (was `&[u16]`), public service function; `field_codes`, `parent_ids` private |
+   | tree_read | L/node_table/service.rs:1229-1267 | T/src/tree_read/service.rs | signature | `starts`, `ends` private: each element's own offsets are `span_of`; the probes read them for their keys |
+   | tree_read | 2a207464c:executor/src/finish.rs:1059-1068 | T/src/tree_read/service.rs | rewritten | the start and end probes `starting_at`/`ending_at` read: each a `ryo_table::ColumnIndex` built on the first ask by `ryo_table::row_lookup::service::build` (as finish.rs:1063), held in a `OnceLock`, its buffers from and back to the `Mutex<IndexSpare>`, taken back by `writer` (decision 11); `starting_at`/`ending_at` answer `impl Iterator<Item = Position>` over the index's rows (decision 12); the line probe stays with execute |
+   | tree_read | 2a207464c:executor/src/finish/file_version.rs:71-93 | T/src/tree_read/service.rs | rewritten | what `child_rows` and `attached_roots` read: the attached roots per host and the nonzero self-parented positions in order with their fields (`extra_roots` as `AttachedRoot`), each in a `OnceLock` cleared by `writer` |
+   | tree_read | L/node_table/service_test.rs | T/src/tree_read/service_test.rs | signature | the case table over `FileTree`/`FileTreeWriter`; Assert kinds 3 and 329 via kinds()/presence_of(); assert six words only in service_test.rs. |
    | tree_read | 2a207464c:executor/src/finish/file_version.rs:126-149 | T/src/tree_read/service_test.rs | rewritten | `parent_probe_includes_each_attached_root_and_concrete_child` over `FileTree` with `child_rows` |
    | crate | new (restating 2a207464c:language/src/cases.rs:1-19, 41-141) | T/src/cases.rs | rewritten | E belongs only on the runner Result. The discovered succeeds test calls run(CASES, Word::Succeeds, subject). Keep only what the ten rows construct (`Word::Succeeds`, `Expect::Value`) |
    | tree_read | new | T/src/tree_read/types.rs | rewritten | `ElementForm`, `TokenText<'a> { Decoded(NameText<'a>), AsWritten }`, `PropertyText<'a> { Recorded(NameText<'a>), Unrecorded }` |
    | tree_read | new | T/src/tree_read/interface.rs | rewritten | `pub trait TreeRead: TreeText`, no default bodies |
-   | tree_read | new | T/src/tree_read.rs, T/src/tree_read/file_tree.rs, T/src/tree_read/kinds_present.rs | rewritten (3 rows) | module files |
-   | tree_read | new | T/src/tree_read/kinds_present/value_test.rs, T/src/tree_read/file_tree/value_test.rs | rewritten (2 rows) | `kinds_present_holds_each_written_kind_only`; `a_second_file_leaves_nothing_of_the_first` |
+   | tree_read | new | T/src/tree_read.rs, T/src/tree_read.rs, T/src/tree_read.rs | rewritten (3 rows) | module files |
+   | tree_read | new | T/src/tree_read/service_test.rs, T/src/tree_read/service_test.rs | rewritten (2 rows) | `kinds_present_holds_each_written_kind_only`; `a_second_file_leaves_nothing_of_the_first` |
    | tree_text | L/node_table/service.rs:1331-1342 | T/src/tree_text/service.rs | rewritten | Borrow the private text Vec directly. Convert both Offset endpoints via u32::from and usize::try_from, use checked range and UTF-8 reads with the empty fallback, and return NameText::from. |
    | tree_text | L/node_table/service.rs:1344-1390, 1420-1453, 1528-1556 | T/src/tree_text/service.rs | signature (3 rows) | `decoded_of -> TokenText`, `property_of -> PropertyText` (no Option); `acceptance_of`, `syntax_error_count`; `embedded_segments` |
    | tree_text | L/facts/service.rs:287-316 | T/src/tree_text/service.rs | rewritten | `diagnostics` reads the tree's diagnostics column as `syntax_error_rows` does; `syntax_error_rows` stays in outbound/language |
@@ -205,18 +155,18 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | numbering | new | T/src/numbering/interface.rs, T/src/numbering.rs | rewritten (2 rows) | `pub(crate) trait Numbering`; module file |
    | tree_write | L/node_table/service.rs:278-844 | T/src/tree_write/service.rs | signature | `impl TreeWrite for FileTreeWriter`: `enter_node`, `enter_implied_node`, `enter_unlocated_node`, `leave_node`, `token`, `decoded_token`, `node_property`, ..; `enter_unlocated_node` spans `ryo_table::NO_SPAN`; `diagnose` calls the private `record` with `NameText` |
    | tree_write | L/node_table/service.rs:278-844 | T/src/tree_write/interface.rs | rewritten | each writer function's doc comment and example on its `TreeWrite` declaration |
-   | tree_write | L/node_table/types.rs:269-287 | T/src/tree_write/file_tree_writer/value.rs | signature | `NodeTableBuilder` renamed `FileTreeWriter` |
-   | tree_write | L/node_table/types.rs:289-369; L/elements/types.rs:81-88; L/node_table/service.rs:1558-1578 | T/src/tree_write/file_tree_writer/value.rs | signature for builder state; private helpers follow moves.tsv | writer state |
-   | tree_write | L/node_table/service.rs:846-874, 876-927 | T/src/tree_write/file_tree_writer/value.rs | signature (2 rows) | `finished(&mut self) -> &FileTree`; `classify_written_fields` public inherent (go's walk calls it) |
-   | tree_write | new | T/src/tree_write/interface.rs, service_test.rs, file_tree_writer/value_test.rs, T/src/tree_write.rs, T/src/tree_write/file_tree_writer.rs | rewritten (5 rows) | `pub trait TreeWrite` (12 writes); the local CallLog; `form_of` as `is_token`; `finished_answers_the_tree_it_wrote`; module files |
+   | tree_write | L/node_table/types.rs:269-287 | T/src/tree_write/types.rs | signature | `NodeTableBuilder` renamed `FileTreeWriter` |
+   | tree_write | L/node_table/types.rs:289-369; L/elements/types.rs:81-88; L/node_table/service.rs:1558-1578 | T/src/tree_write/service.rs | signature for builder state; private helpers follow moves.tsv | writer state |
+   | tree_write | L/node_table/service.rs:846-874, 876-927 | T/src/tree_write/service.rs | signature (2 rows) | `finished(&mut self) -> &FileTree`; `classify_written_fields` public service function (go's walk calls it) |
+   | tree_write | new | T/src/tree_write/interface.rs, service_test.rs, service_test.rs, T/src/tree_write.rs, T/src/tree_write.rs | rewritten (5 rows) | `pub trait TreeWrite` (12 writes); the local CallLog; `form_of` as `is_token`; `finished_answers_the_tree_it_wrote`; module files |
    | locate | 2a207464c:core/src/inbound/use_cases/lint/coordinates.rs:1-31 | T/src/locate/service.rs | signature | `FindingCoordinates::at` becomes `impl Locate for LocateService<I>` (`place_of`: fill the line starts on a file's first in-range call) |
    | locate | coordinates.rs:33-46 | T/src/locate/service_test.rs | path-only | `finding_columns_count_characters_and_accept_an_eof_span`, its `None` row read as `Place::Missing` |
    | locate | 2a207464c:core/src/domain/finish/service.rs:24-58 | T/src/locate/service.rs | rewritten | Borrow the slice from PlaceBytes and convert Offset through u32::from. Preserve the LF scan, byte clamp, lossy UTF-8 character count, EOF placement and one-based saturating Line and LineColumn conversions in Place::At. |
    | locate | 2a207464c:core/src/domain/finish/types.rs:1-26 | T/src/locate/types.rs | signature | `FileLine`, `ColumnNumber`, `Point` are the public `Line`, `LineColumn`, `Place`; `LineStarts` private |
    | locate | new | T/src/locate.rs, T/src/locate/interface.rs | rewritten (2 rows) | module file; `pub trait Locate { place_of, next_file }` |
-   | crate | new | T/tests/allocations.rs | rewritten | writer_growth_on_reused_columns. Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using both pinned reference counts. |
-   | crate | new | T/tests/crossings.rs | rewritten | `tree_reads_cross_no_owned_cell`, its own binary with the same dhat allocator and testing profiler |
-   | crate | new | T/tests/points.rs | rewritten | `tree_enters_every_point` |
+   | crate | new | T/tests/suites/tree_write/allocations.rs | rewritten | writer_growth_on_reused_columns. Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using both pinned reference counts. |
+   | crate | new | T/tests/suites/tree_read/allocations.rs | rewritten | `tree_reads_cross_no_owned_cell`, the shared isolated allocations target with a fresh profiler session |
+   | crate | new | T/tests/suites/locate/contract.rs | rewritten | `tree_enters_every_point` |
    | crate | new | T/benches/performance.rs | rewritten | the divan bench of BENCH (item 6), through the public constructors only |
    | crate | new | T/src/lib.rs, T/Cargo.toml, T/README.md | rewritten (3 rows) | mod lines and flat `pub use`; manifest as item 1; the Owns sentence |
    | crate | 2a207464c:language/LICENSE | T/LICENSE | path-only | the crate licence |
@@ -263,9 +213,9 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `LocateService::new(I)` | the `I: ryo_measure::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `InstrumentsOff::new()`; `tree_enters_every_point` passes `PointLog::default()` |
-   | `FileTree::default()` (value) | nothing | once per worker by the language's walk, execute, project |
-   | `FileTree::writer(&mut self, Count)`, `structured_writer(&mut self, Count, &[KindSet])` (value) | the language kind count; only structured_writer also takes enclosing kind sets | once per file by the language's walk |
+   | `LocateService::new(I)` | the `I: instrumentation::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `instrumentation::Off`; `tree_enters_every_point` passes `PointLog::default()` |
+   | `FileTree::default()` (derived Default) | nothing | once per worker by the language's walk, execute, project |
+   | `tree_write::service::writer(&mut FileTree, Count)`, `tree_write::service::structured_writer(&mut FileTree, Count, &[KindSet])` (writer service) | the language kind count; only structured_writer also takes enclosing kind sets | once per file by the language's walk |
    | local CallLog (service_test.rs) | nothing | tests only |
 
    Every `TreeRead`/`TreeWrite` caller is generic (`impl TreeRead`, `ryo_screen::ScreenFile::Tree: TreeRead`, operators'
@@ -298,25 +248,25 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | Proves | Tests | File |
    |---|---|---|
    | the tip's case rows, carried (10) | `nodes_take_the_first_ids_in_pre_order_then_tokens_in_source_order`, `a_node_subtree_ends_after_its_last_descendant_node`, `children_merge_nodes_and_tokens_in_source_order`, `kinds_past_the_fourth_word_are_present`, `a_decoded_text_stays_with_its_token_once_tokens_are_numbered`, `an_embedded_segment_follows_the_tokens_under_its_host`, `a_table_with_no_embedded_segment_ends_its_own_tree_at_its_last_element`, `the_own_tree_ends_where_the_first_embedded_segment_starts`, `the_readers_answer_ordinal_kind_ids_property_acceptance_and_errors`, `an_implied_node_says_so_and_no_other_id_does` | src/tree_read/service_test.rs |
-   | the engine is out of reach (carried) | `NodeTable compile_fail,E0603 doctest` | src/tree_read/file_tree/value.rs |
+   | the engine is out of reach (carried) | `NodeTable compile_fail,E0603 doctest` | src/tree_read/types.rs |
    | the tree's indexes (restated, new) | `parent_probe_includes_each_attached_root_and_concrete_child` over `child_rows`; `start_and_end_probes_answer_each_element_at_its_offset` | src/tree_read/service_test.rs |
    | implementation tests | exercise FileTree, FileTreeWriter and LocateService directly as specified in tests.tsv | private service_test.rs modules |
-   | fixed-depth files | constant_file_allocations, exact equality at N and 4N | tests/constant_allocations.rs |
-   | writer growth (new) | `writer_growth_on_reused_columns`: compare warmed counts at both sizes to build 139 (tests.tsv) | tests/allocations.rs |
+   | fixed-depth files | constant_file_allocations, exact equality at N and 4N | tests/suites/tree_write/allocations.rs |
+   | writer growth (new) | `writer_growth_on_reused_columns`: compare warmed counts at both sizes to build 139 (tests.tsv) | tests/suites/tree_write/allocations.rs |
    | the doc examples (restated) | `the doc examples of the public calls`: one example per public method or call, on the trait or value call | src/ |
    | the unlocated span (new) | `an_unlocated_node_spans_no_span` | src/tree_write/service_test.rs |
    | form instead of a bool (restated) | `form_of_answers_as_is_token_did` | src/tree_write/service_test.rs |
    | locating (restated) | `finding_columns_count_characters_and_accept_an_eof_span`: CRLF and multibyte counted, end of file placed, past the end `Place::Missing` | src/locate/service_test.rs |
-   | thread safety (new) | `file_tree_and_writer_are_send_and_sync` | src/tree_read/file_tree/value.rs |
+   | thread safety (new) | `file_tree_and_writer_are_send_and_sync` | src/tree_read/types.rs |
    | the fixture (new) | `a_recorded_walk_replays_its_calls` | src/tree_write/service_test.rs |
-   | the values (new) | `a_second_file_leaves_nothing_of_the_first`, `kinds_present_holds_each_written_kind_only`, `finished_answers_the_tree_it_wrote` | file_tree/value_test.rs, kinds_present/value_test.rs, file_tree_writer/value_test.rs |
-   | no owned cell crosses (new) | `tree_reads_cross_no_owned_cell`: the seven ordinary reads in tests.tsv and warmed probe lookups allocate nothing | tests/crossings.rs |
+   | the values (new) | `a_second_file_leaves_nothing_of_the_first`, `kinds_present_holds_each_written_kind_only`, `finished_answers_the_tree_it_wrote` | service_test.rs, service_test.rs, service_test.rs |
+   | no owned cell crosses (new) | `tree_reads_cross_no_owned_cell`: the seven ordinary reads in tests.tsv and warmed probe lookups allocate nothing | tests/suites/tree_read/allocations.rs |
    | segment form, logical bytes, missing IDs and properties | the four named service cases in tests.tsv | src/tree_read/service_test.rs |
-   | provisional and unused indexes | classify/read/append/read and ordinary reads with all four caches empty | src/tree_read/file_tree/value_test.rs |
-   | every point entered (new) | `tree_enters_every_point`: `LocateService::new(PointLog::default())` over two fixture files; the local log contains balanced reset and fill events in order | tests/points.rs |
+   | provisional and unused indexes | classify/read/append/read and ordinary reads with all four caches empty | src/tree_read/service_test.rs |
+   | every point entered (new) | `tree_enters_every_point`: `LocateService::new(PointLog::default())` over two fixture files; the local log contains balanced reset and fill events in order | tests/suites/locate/contract.rs |
 
 6. PROFILE
-   TAKES INSTRUMENTS: `LocateService::new` (`I: ryo_measure::instruments::interface::Instruments`, generic): `Locate` is
+   TAKES INSTRUMENTS: `LocateService::new` (`I: instrumentation::Instruments`, generic): `Locate` is
          crossed per finding row, with per-file initialization (`next_file`, the line-start fill); `FileTree`,
          `FileTreeWriter` take none (per-element
             values,
@@ -339,7 +289,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
             `LocateService<I>`
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
-         `FileTree::writer` and its real `FileTreeWriter`, `LocateService::new(InstrumentsOff::new())`):
+         `tree_write::service::writer` and its real `FileTreeWriter`, `LocateService::new(instrumentation::Off)`):
             `tree/write`, `tree/read`, one bench
          per method of `TreeRead` (`tree_read/<method>`, 25), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
          (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n,
@@ -355,7 +305,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
       own_end, starting_at, ordinal_of, acceptance_of, decoded_of, diagnostics, embedded_segments,
       property_of, syntax_error_count
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside
+   MAY IMPORT: table (idiomatic-sh-ryo-table), instrumentation (idiomatic-instrumentation, `LocateService<I>`'s kit); outside
       memchr;
          and for tests dhat,
             divan
@@ -366,7 +316,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | Perf gain it carries (row, what it is) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 33: the tree writer takes nodes in one pass (first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) | tree_write/service.rs, numbering/service.rs | `TreeWrite` (`enter_node`, `token`, `leave_node`), the tip's calls unchanged, implemented by `FileTreeWriter` |
-   | 22 (tree half): start, end and parent probes once per file (row 22's whole change: set-ups 557,238 -> 24,973, -5.645 CPU-s; the tree half has no figure of its own) | tree_read/file_tree/value.rs, tree_read/service.rs | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
+   | 22 (tree half): start, end and parent probes once per file (row 22's whole change: set-ups 557,238 -> 24,973, -5.645 CPU-s; the tree half has no figure of its own) | tree_read/types.rs, tree_read/service.rs | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
 
    Joint screen target: S15, including matched §1.4 CPU and wall cells; every missed target is OWED.
 
@@ -380,7 +330,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | G1 by crate and total | `PRICE_BY_CRATE=1 price-root-split.py $GATE_TAG` on fastapi, dagster, hono, ripgrep, root (item 9) | Integrator |
    | G3 | `price-malloc-calls.py $GATE_TAG <project>` on the same five (item 9) | Integrator |
    | bar cells, rows 22 and 33 | gate-window.py and gate-compare.py (gate-outcome.md:76-79) | Integrator (bead .27) |
-   | allocations per file and per read | `cargo nextest run` (tests/allocations.rs, tests/crossings.rs) | Builder (stub-free), Integrator |
+   | allocations per file and per read | `cargo nextest run` (tests/allocations.rs, tests/suites/tree_read/allocations.rs) | Builder (stub-free), Integrator |
 
    The benchmarks that prove it:
 
@@ -427,7 +377,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | B2 | no bare primitives | check-plain.py; `KindSet(pub [MaskWord; 4])` a newtype | Builder |
    | B3 | one definition per concept | `python3 checks/check-types.py` | Builder |
    | B4 | enums list variants, structs fields | build against api.txt | Builder |
-   | B5 | no layout word in a signature | `kind_codes -> &[KindBits]` the one raw column, typed, inherent | Builder |
+   | B5 | no layout word in a signature | `kind_codes -> &[KindBits]` the one raw column, typed, from the read service | Builder |
    | C1 | long-lived dependencies through `new` | `Locate` injected through execute's and cross-file's environments | Builder |
    | C2 | no store in a method | `python3 checks/check-di.py` prints nothing for tree | Builder |
    | C3 | methods take only what they act on | each read takes its element; `place_of` takes the bytes and the offset | Builder |
@@ -439,7 +389,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | D2 | files are concept dir + primitive | `python3 checks/check-files.py "$C"` prints nothing for tree; tree equals item 1 | Builder |
    | D3 | one trait per concept, no I/O | each concept interface.rs plus service.rs | Builder |
    | D4 | no long file, no catch-all name, no ignore | item 9 BUILDER `find` (400 lines) and `git grep` ignore lines print nothing | Builder |
-   | D5 | imports only what directions allow | sheet IMPORTS `table, measure` equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
+   | D5 | imports only what directions allow | sheet IMPORTS `table, instrumentation` equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
    | E1 | no open tm-entries.md section 5.15 row | every tree row FIXED | Integrator |
    | E2 | `crate-tree`, `domain-tree` exist | tm-entries.md §5.5 and the Ryo manifest | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old tree path | - |
@@ -507,7 +457,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | N30 | kept-store size | n/a: Tree persists no kept store records | - |
    | N31 | session counters | n/a: feeds none | - |
    | N32 | node counters | n/a: Tree owns no executor node counters | - |
-   | N33 | rows in and out | n/a: its points make no rows (`RowsIn::from(0)`, `RowsOut::from(0)`) | - |
+   | N33 | rows in and out | n/a: its points make no rows (supply an empty counter slice to `leave`) | - |
    | N34 | outcomes | n/a: OUTCOMES none (`Place::Missing` is per row) | - |
    | N35 | growth N and 4N | every bench prints the three growth measures | Integrator |
    | N36 | micro-bench covers every method | `tree_read/<method>` (19 direct plus six inherited, enumerated under BENCH), `tree_write/<method>` (12), `locate/*` (2), `tree/write`, `tree/read` | Builder writes, Integrator runs |
@@ -531,7 +481,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | N54 | zero cost off | composes nothing; default compositions pass `InstrumentsOff`; G1 the gate's | Integrator |
    | N55 | per-step landing-gate line | n/a: no per-step point | - |
    | N56 | PROFILE item complete | `python3 checks/profiling.py static domain/tree` prints nothing | Builder |
-   | N57 | IMPORTS names measure | sheet IMPORTS `table, measure`; MAY IMPORT measure | Builder |
+   | N57 | IMPORTS names instrumentation | sheet IMPORTS `table, instrumentation`; MAY IMPORT instrumentation | Builder |
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | I10–I12 join build, bench, gate workloads and zero-file profiles, validate raw captures | Integrator |
 
@@ -539,12 +489,17 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Run every builder command in this Bash session. The harness lives at the package path in the worktree.
 
 Expect exit zero and two tab-separated rows from the pinned control, keyed by 256 and 1024, both positive.
-Include that file in the test with `include_str!("writer-reference.tsv")`. Parse both keyed counts before the
+Include that file in the test with
+`include_str!("../../fixtures/tree_write/writer-reference/writer-reference.tsv")`. Parse both keyed counts
+before the
 profiler starts. Translate reference.rs::file literally to the candidate calls, including the warmup, seven reads
 per position and both windows. Assert each delta is at most its reference. Carry the receipt into integration.
 
@@ -552,8 +507,8 @@ per position and both windows. Assert each delta is at most its reference. Carry
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-tree --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
-| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo nextest run -p idiomatic-sh-ryo-tree --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-tree --all-targets -- -D warnings` | passes |
 | B7 | no file is over the 400-line budget | see B7 below | prints nothing (every file at most 400 lines) |
@@ -566,7 +521,9 @@ set -euo pipefail
 C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts
 tree=/workspaces/ryo-build/tree/crates/ryo/crates/domain/idiomatic-sh-ryo-tree
 cd "$tree"
-python3 "$C/domain/tree/reference.py" > "$tree/tests/writer-reference.tsv"
+mkdir -p "$tree/target"
+python3 "$C/domain/tree/reference.py" > "$tree/target/writer-reference.tsv"
+cmp "$tree/target/writer-reference.tsv" "$tree/tests/fixtures/tree_write/writer-reference/writer-reference.tsv"
 RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-tree --all-targets --all-features --offline
 # B2: the public interface equals api.txt.
 cargo public-api -p idiomatic-sh-ryo-tree -sss > /tmp/ryo_tree.api \
@@ -582,9 +539,9 @@ cargo test -p idiomatic-sh-ryo-tree --doc -- --list > /tmp/tree-docs
 while IFS=$'\t' read -r rev path name dest fate why; do
   case "$name" in
     file_tree_and_writer_are_send_and_sync)
-      rg -q 'fn file_tree_and_writer_are_send_and_sync' "$tree/src/tree_read/file_tree/value.rs" || echo "$name";;
+      rg -q 'fn file_tree_and_writer_are_send_and_sync' "$tree/src/tree_read/types.rs" || echo "$name";;
     "NodeTable compile_fail,E0603 doctest")
-      line=$(rg -n '^\s*/// ```compile_fail,E0603' "$tree/src/tree_read/file_tree/value.rs" | cut -d: -f1 | head -1)
+      line=$(rg -n '^\s*/// ```compile_fail,E0603' "$tree/src/tree_read/types.rs" | cut -d: -f1 | head -1)
       grep -Eq "file_tree.*::FileTree \(line $line\)" /tmp/tree-docs || echo "$name";;
     "the doc examples of the public calls") # match rustdoc item paths to each example required by tests.tsv
       sed -nE '/^# NO LONGER PUBLIC/q; /::(TreeRead|TreeText|TreeWrite|Locate|FileTree|FileTreeWriter|KindsPresent)::/{

@@ -552,7 +552,7 @@ fn printable(lint: &LintError, mem: &MemoryError) -> (String, String) {
 }
 
 /// Findings 16-19, domain/capacity/types.rs:32-39. Copy a budget to both adapters and use named numeric conversions.
-fn budget<I: ryo_measure::Instruments>(kit: I, budget: ryo_lint::MemoryBudget, limit: usize) -> Result<usize, MemoryError> {
+fn budget<I: instrumentation::Instruments>(kit: I, budget: ryo_lint::MemoryBudget, limit: usize) -> Result<usize, MemoryError> {
     let rows = ryo_lint::outbound::memory::factory::sysinfo(budget, kit.clone());
     let closed = ryo_lint::outbound::memory::factory::sysinfo(budget, kit.clone());
     let _guard = ryo_lint::outbound::budget::factory::resident_memory(closed, rows.budget()?, kit);
@@ -581,32 +581,31 @@ struct LocalInstruments(Arc<std::sync::Mutex<Vec<Event>>>);
 
 #[derive(Clone)]
 enum Event {
-    Entered(ryo_measure::PointName),
-    Left(ryo_measure::PointName, ryo_measure::instruments::types::RowsOut),
-    Outcome(ryo_measure::PointName, ryo_measure::OutcomeName),
+    Entered(instrumentation::PointName),
+    Left(instrumentation::PointName, Vec<instrumentation::MeasurementCount>),
+    Outcome(instrumentation::PointName, instrumentation::OutcomeName),
 }
 
-impl ryo_measure::Instruments for LocalInstruments {
-    type Start = ryo_measure::PointName;
+impl instrumentation::Instruments for LocalInstruments {
+    type Start = instrumentation::PointName;
 
     fn enter(&self, point: Self::Start) -> Self::Start {
         self.0.lock().unwrap().push(Event::Entered(point));
         point
     }
 
-    fn leave(&self, point: Self::Start, _: ryo_measure::instruments::types::RowsIn,
-             out: ryo_measure::instruments::types::RowsOut) {
-        self.0.lock().unwrap().push(Event::Left(point, out));
+    fn leave(&self, point: Self::Start, counts: &[instrumentation::MeasurementCount]) {
+        self.0.lock().unwrap().push(Event::Left(point, counts.to_vec()));
     }
 
-    fn outcome(&self, point: Self::Start, outcome: ryo_measure::OutcomeName) {
+    fn outcome(&self, point: Self::Start, outcome: instrumentation::OutcomeName) {
         self.0.lock().unwrap().push(Event::Outcome(point, outcome));
     }
 }
 
 /// Assert each expected point and outcome using only the locally recorded events.
-fn points(kit: &LocalInstruments, expected: &[ryo_measure::PointName],
-          outcomes: &[(ryo_measure::PointName, ryo_measure::OutcomeName)]) {
+fn points(kit: &LocalInstruments, expected: &[instrumentation::PointName],
+          outcomes: &[(instrumentation::PointName, instrumentation::OutcomeName)]) {
     let events = kit.0.lock().unwrap();
     for point in expected {
         assert!(events.iter().any(|e| matches!(e, Event::Entered(p) if p == point)));
@@ -654,7 +653,7 @@ fn checked(check: &impl ryo_ryoql::check::interface::Check, query: &ryo_ryoql::C
 }
 
 /// M1.5 and M2.113, session/entry.rs:405. Point and expected-name fixtures can be constructed in static context.
-const REGISTER: ryo_measure::PointName = ryo_measure::PointName::literal(b"lint.lint.register");
+const REGISTER: instrumentation::PointName = instrumentation::point_literal(b"lint.lint.register");
 /// Finding 21, replay/batch.rs:252-273. In a fresh session, repeated identities hit and changed rules load.
 fn changed_rules<S: Tables>(live: &mut Live<S>, schema: &[HostedRelation], mut loader: impl FnMut() -> LoadedRules) {
     assert!(live.loaded.is_empty());
@@ -815,8 +814,8 @@ fn rows_prefix<E: LintEnv, R>(
     queries: &[ryo_ryoql::RyoQlQuery],
     run: impl FnOnce(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>, ryo_corpus::CorpusInventory) -> R,
 ) -> Result<R, RunError> {
-    use ryo_measure::Instruments;
-    let start = ports.instruments.enter(ryo_measure::PointName::literal(b"lint.rows"));
+    use instrumentation::Instruments;
+    let start = ports.instruments.enter(instrumentation::point_literal(b"lint.rows"));
     let answer = (|| {
         let _checked = headings(ports, queries)?;
         let inventory = (ports.disk)(root).inventory(ryo_corpus::CorpusListing::Walked)
@@ -826,7 +825,7 @@ fn rows_prefix<E: LintEnv, R>(
         })?;
         Ok(run((ports.lint)(bytes), inventory))
     })();
-    ports.instruments.leave(start, (queries.len() as u64).into(), u64::from(answer.is_ok()).into());
+    ports.instruments.leave(start, &row_counts(queries.len() as u64, u64::from(answer.is_ok())));
     answer
 }
 
@@ -838,10 +837,10 @@ fn rows_refusal<E: LintEnv<Instruments = LocalInstruments>>(
     let start = ports.instruments.0.lock().unwrap().len();
     assert!(rows_prefix(ports, root, queries, |_, _| panic!("refused request ran")).is_err());
     let events = ports.instruments.0.lock().unwrap();
-    let point = ryo_measure::PointName::literal(b"lint.rows");
+    let point = instrumentation::point_literal(b"lint.rows");
     let slice = &events[start..];
     assert!(matches!(slice.first(), Some(Event::Entered(p)) if *p == point));
-    assert!(matches!(slice.last(), Some(Event::Left(p, out)) if *p == point && *out == 0u64.into()));
+    assert!(matches!(slice.last(), Some(Event::Left(p, out)) if *p == point && out.as_slice() == row_counts(queries.len() as u64, 0)));
 }
 
 /// Session/entry.rs:303–309. A caller can hold independent compiled sets indexed by the original sorted glob keys.
@@ -907,7 +906,7 @@ impl ryo_programs::Load for FixtureLoad {
 }
 
 /// SDK session/entry.rs:173. Inject the fixture through the production adapter and retain each group's result.
-fn fake_load<I: ryo_measure::instruments::interface::Instruments>(
+fn fake_load<I: instrumentation::Instruments>(
     refusal: ryo_programs::RuleRefusal, programs: Vec<Programs>, groups: Vec<ryo_programs::LoadRequest<'_>>, kit: I,
 ) -> Vec<LoadedRules> {
     let expected = groups.len();
@@ -993,11 +992,11 @@ impl CachePort for LocalCache {
 #[derive(Clone, Copy)]
 struct LocalNoop;
 
-impl ryo_measure::Instruments for LocalNoop {
+impl instrumentation::Instruments for LocalNoop {
     type Start = ();
-    fn enter(&self, _: ryo_measure::PointName) {}
-    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
-    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+    fn enter(&self, _: instrumentation::PointName) {}
+    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
 }
 
 /// Retained fork kept.rs:333–369. Count scope framing separately from file encoding for each adapter on a cold call.
@@ -1085,13 +1084,13 @@ fn entry_results(lint: &impl LintUseCase, rows: &impl RowsUseCase, batch: Vec<Li
 }
 
 /// Session/entry.rs:319–336. Emit the typed completion only when a nonempty epoch has published its own tally.
-const EPOCH_COMPLETE: ryo_measure::OutcomeName = ryo_measure::OutcomeName::literal(b"epoch_complete");
+const EPOCH_COMPLETE: instrumentation::OutcomeName = instrumentation::outcome_literal(b"epoch_complete");
 /// Publish the actual epoch input-rule count before signaling completion to the composing adapter.
-fn completed(inputs: &[LintRequest], tally: &RoundTally, report: &impl SessionReportPort, kit: &impl ryo_measure::Instruments) {
+fn completed(inputs: &[LintRequest], tally: &RoundTally, report: &impl SessionReportPort, kit: &impl instrumentation::Instruments) {
     if inputs.is_empty() { return; }
     assert_eq!(usize::from(tally.requests), inputs.iter().map(|r| r.rules.len()).sum::<usize>());
     report.round(tally);
-    kit.outcome(ryo_measure::PointName::literal(b"lint.lint"), EPOCH_COMPLETE);
+    kit.outcome(instrumentation::point_literal(b"lint.lint"), EPOCH_COMPLETE);
 }
 
 /// Replay/batch.rs:253. Resolve the supplied table alias against the current binding's actual lowered base.
@@ -1125,7 +1124,7 @@ impl<S, I, F> ryo_cross_file::inbound::use_cases::project_population::interface:
     for LocalPopulation<F>
 where
     S: Tables,
-    I: ryo_measure::Instruments,
+    I: instrumentation::Instruments,
     F: Fn(&Programs, &[RuleOrdinal], ProjectInputs<'_>) -> ProjectPopulation<S::Packed, I> + Send + Sync,
 {
     fn project_population(&self, programs: &Programs, selected: &[RuleOrdinal], inputs: ProjectInputs<'_>)
@@ -1140,4 +1139,13 @@ struct LocalReceive<F>(F);
 impl<S: Tables, F: Fn(&mut ryo_cross_file::Handover<S>) + Send + Sync>
     ryo_cross_file::inbound::use_cases::receive::interface::ReceiveUseCase<S> for LocalReceive<F> {
     fn receive(&self, handover: &mut ryo_cross_file::Handover<S>) { (self.0)(handover); }
+}
+
+/// The two counters this Ryo operation reports.
+fn row_counts(input: u64, output: u64) -> [instrumentation::MeasurementCount; 2] {
+    use instrumentation::count_literal;
+    [
+        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+    ]
 }

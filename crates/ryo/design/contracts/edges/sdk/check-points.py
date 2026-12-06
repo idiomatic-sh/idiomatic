@@ -9,7 +9,7 @@ root = directory / "tools"
 points = {"sdk.linter.new", "sdk.linter.lint"}
 fields = {
     "clock": "cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
-    "counts": "rows_in rows_out",
+    "counts": "",
     "trace": "",
     "run_counters": "cpu_ns",
     "allocations": "allocs alloc_bytes",
@@ -66,6 +66,7 @@ for point in points:
 expected = json.loads((directory / "by-crate.json").read_text())["expected_points"]["ryo"]
 require(set(expected) == points, "wrong SDK fixture inventory")
 for point, counts in expected.items():
+    require(set(rows[point, "counts"]) == set(counts), f"{point}: counts differ from fixture")
     for field, count in counts.items():
         require(int(rows[point, "counts"][field]) == count, f"{point}: wrong {field}")
 

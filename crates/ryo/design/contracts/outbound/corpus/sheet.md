@@ -714,8 +714,8 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 
 ## 9. Checks
 
-IMPORTS: language, measure
-The crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: language, instrumentation
+The crate's services take the injected kit `I: instrumentation::Instruments`
 (spec.md section 9; PATTERN.md section 9).
 CROSSED: per file
 

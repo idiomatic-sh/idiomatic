@@ -223,7 +223,10 @@ language linter benches and crates/tastemaker/benchmarks/project/live.
 directory plus a primitive file name (`interface.rs`, `service.rs`, `types.rs`, `value.rs`, `constants.rs`,
 `errors.rs`, `item.rs`, `fixtures.rs` and `fixtures/`, `*_test.rs` and, outside `domain/`, the nu-hex and edge spec
 roles), the crate root, a manifest, or a `<dir>.rs` module file beside its directory that the sheet shows holding
-only `mod` lines.
+only `mod` lines. For domain package tests and benchmarks use the additional paths in the
+[domain test suites](PATTERN.md#domain-test-suites). Check each applicable Cargo root and its suite wiring
+against the TM placement. Independently verify that Cargo ran the expected named tests under each target.
+Run allocation cases serially with fresh profiler state. Keep the crate's native UI and BDD checks.
 
 **D3.** Each concept declares its trait in `interface.rs`. A local implementation lives in `service.rs`. A
 contract-only concept has no local service: table declares StoreFactory and outbound/store implements it. Domain has
@@ -298,6 +301,14 @@ Why: keep the benchmarks we wrote.
 |---|---|---|
 | G1 | Bench builds and measures equivalent work | Before: trace callers. Build: joined benchmarks. |
 | G2 | Stderr keys and tracing events | Before: read process contracts. Build: smoke tests and N31/N48. |
+
+For a domain or nu-hex package, check [the three TM replay rules](tm-entries.md#10e-component-replays)
+using its real source layout. Verify that a clean checkout runs the crate target with the pinned capture,
+calls the production implementation, and reproduces the expected outputs. Check that the comparison uses the
+same capture digest and collector settings on both arms. File placement establishes the static layout.
+N49 and N53 cover production forwarding and root composition. N59 requires actual tool evidence from the
+exercised whole-program path. Use the [delivery checkpoints](BUILD.md#isolated-replay-and-the-whole-program-run)
+to attribute the isolated and integrated results.
 
 **G1.** Trace every baseline caller in benchmarks/sheet.md sections 5 and 8 to its current listing signature and
 specify the reference request, answer, receipt and metric meaning. Build the named targets and compare the same
@@ -662,7 +673,7 @@ of the measuring concept's `constants.rs`, referenced at each emission), so its 
 their respective references with identical operations and workers (profiling.md section 9.2).
 
 **N36.** Micro-bench (P37), bench: the crate registers `[[bench]]` targets covering every public use case and
-service method, through its public `new` (with `InstrumentsOff::new()`) and its own local fixtures only. Map each
+service method, through its public `new` (with `instrumentation::Off`) and its own local fixtures only. Map each
 method to
 its registered target and actual fixture invocation.
 
@@ -740,7 +751,7 @@ clocks nor METER records.
 
 **N49.** Instruments in every service: for each applicable measured service, every public constructor of a service,
 adapter or use-case implementation whose interface is CROSSED per file, step, worker or request (`Stores::new`, the
-adapters' factories, every `<Name>UseCaseImpl::new`) takes `I: ryo_measure::Instruments` (form A) or
+adapters' factories, every `<Name>UseCaseImpl::new`) takes `I: instrumentation::Instruments` (form A) or
 `E::Instruments` (form B), generic, never `dyn`, never built inside the crate. A `..Service::new` without it is
 named under the brief's NOT MEASURED AT A POINT with its per-element reason.
 

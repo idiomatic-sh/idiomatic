@@ -7,7 +7,7 @@ use ryo_language::LanguagePort;
 use ryo_lint::inbound::use_cases::lint::use_case::LintEnv;
 use ryo_lint::inbound::use_cases::rows::interface::RowsUseCase;
 use ryo_lint::inbound::use_cases::rows::use_case::{RowsPorts, RowsUseCaseImpl};
-use ryo_measure::instruments::interface::Instruments;
+use instrumentation::Instruments;
 use ryo_validate::inbound::use_cases::validate::interface::ValidateUseCase;
 
 /// The kernel set both runs hold: the comparisons inside, the kit beside them (ledger L66).
@@ -671,7 +671,7 @@ trait Entry<E: ScanEnv>: Send + Sync {
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's>;
 }
 
-impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: ryo_measure::Instruments>
+impl<E: ScanEnv, W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase, I: instrumentation::Instruments>
     Entry<E> for ryo_language::NumberedWalk<W, I> {
     fn open<'s>(&'s self, service: &'s ScanUseCaseImpl<E>)
         -> Box<dyn WholeFileWorker<<E::Stores as StoreFactory>::Store, E::Locate> + 's> {
@@ -1230,20 +1230,20 @@ fn reports<C, J, L, I>(
 #[derive(Clone)]
 struct PointCounter {
     /// The point whose invocation count the composition test checks.
-    point: ryo_measure::PointName,
+    point: instrumentation::PointName,
     /// All worker clones contribute to the same observation.
     count: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Instruments for PointCounter {
     type Start = ();
-    fn enter(&self, point: ryo_measure::PointName) {
+    fn enter(&self, point: instrumentation::PointName) {
         if point == self.point {
             self.count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
-    fn leave(&self, _: (), _: ryo_measure::RowsIn, _: ryo_measure::RowsOut) {}
-    fn outcome(&self, _: ryo_measure::PointName, _: ryo_measure::OutcomeName) {}
+    fn leave(&self, _: (), _: &[instrumentation::MeasurementCount]) {}
+    fn outcome(&self, _: instrumentation::PointName, _: instrumentation::OutcomeName) {}
 }
 
 /// Verify the command forwards a rows request once and preserves the refusal supplied by its dependency.
