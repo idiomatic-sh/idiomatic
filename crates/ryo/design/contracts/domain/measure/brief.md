@@ -77,7 +77,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    - no Cargo features;
    - `[[bench]] name = "performance", harness = false`.
 
-   Use the crate-readme template (name, purpose, usage, runnable Off span, instruments concept).
+   Use the crate-readme template (name, purpose, instruments concept). Keep the runnable Off span with the public off() factory docs.
    In lib.rs set `#![doc = include_str!("../README.md")]` and declare the test-only cases module.
 
    The [measure package layout](spec.md#measure-crate-directory-structure) lists the target source and suite files.
