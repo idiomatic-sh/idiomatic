@@ -222,7 +222,7 @@ Use only that test's locks and inputs. Update PR 0 with the tested SHA. Empty th
 
 ### Step 3. Build in dependency waves
 
-Complete the six tooling foundations in the stack table, then build the eight engine domains in their recorded order. Each green package supplies the real predecessor. Assign each crate one builder; the languages order covers nine packages. Cap active
+Complete the tooling foundations and shared consumer-contract checks in the stack table, then build the eight engine domains in their recorded order. Each green package supplies the real predecessor. Assign each crate one builder; the languages order covers nine packages. Cap active
 builders at five. Start from .2's tested prep SHA in the worktree and branch named by the brief. Carry its measured
 upgrades in the first implementation. Require the S1 receipt (gate-outcome.md section 8.9) before releasing work
 whose listing names a ryo_table type. On failure return the exact interface and measurement to the coordinator.
@@ -232,7 +232,7 @@ Generate stubs of pending interfaces separately to verify that the frozen listin
 checkout use a private scratch directory:
 
 ```bash
-# Generate 31 stub crates and the composition probe from this contracts revision.
+# Generate 30 product stubs and the composition probe; instrumentation is a real external package from this contracts revision.
 set -euo pipefail
 scratch=$(mktemp -d)
 git show 2a207464c:crates/ryo/Cargo.lock > "$scratch/Cargo.lock"
@@ -240,7 +240,7 @@ STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scr
 (
   cd "$scratch/out"
   cargo metadata --offline --no-deps --format-version 1 > "$scratch/meta.json"
-  jq -e '.workspace_members | length == 32' "$scratch/meta.json"
+  jq -e '.workspace_members | length == 31' "$scratch/meta.json"
   mapfile -t packages < <(jq -r '.packages[].name' "$scratch/meta.json")
   for pkg in "${packages[@]}"; do
     RUSTFLAGS=-Dwarnings cargo check -p "$pkg" --offline --all-targets --all-features --target-dir "$scratch/target"
@@ -248,7 +248,7 @@ STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scr
 )
 ```
 
-Require 32 packages including the probe, all fit targets, SDK test composition, no errors or warnings.
+Require 31 workspace members including the probe, all fit targets, SDK test composition, no errors or warnings.
 Benchmark process/tool probes run separately as benchmarks/brief.md specifies. In the isolated builder harness
 use absolute paths to generated dependencies, the pinned lock, build-139 toolchain and inherited Rust/Clippy lints.
 D8: Each crate's tests and fit.rs probes cover only that crate, using local mocks of other crates' production traits.
@@ -313,7 +313,8 @@ PRs and joined SHA. .26 maintains the stack. The owner alone merges PR 25 into c
 | 1d | [Optional generic recording](https://github.com/idiomatic-sh/idiomatic/pull/80) | .30.4 | `claude/ryo-global-recorder` | `claude/ryo-tree-measure` | Verify thread nesting, logical counters, outcome totals and abandoned spans under the opt-in feature. |
 | 1e | [Ryo benchmark tooling](https://github.com/idiomatic-sh/idiomatic/pull/81) | .30.5 | `claude/ryo-benchmark-foundation` | `claude/ryo-global-recorder` | Verify typed replay and the independent Django span in the Ryo joined workspace. |
 | 1f | [Ryo profiler tooling](https://github.com/idiomatic-sh/idiomatic/pull/82) | .30.6 | `claude/ryo-profiler-foundation` | `claude/ryo-benchmark-foundation` | Verify the CLI, worker handoff, digest, count values and isolated clocks on the same capture. |
-| 2 | [domain/table](domain/table/spec.md) | .4 | `claude/ryo-tree-table` | `claude/ryo-profiler-foundation` | .4 captures a real Django index build on the pinned reference and delivers the crate-owned fixture. From a clean checkout, build table and its dependencies only. Reproduce row IDs and compare reference/candidate cost for the same keys. Run the table contract and allocation binaries independently, including the four/five-cell row-key check. Retain the typed build point for the integrated check. |
+| 1g | Shared product conformance and fit support | .30.9 | `claude/ryo-consumer-contracts` | `claude/ryo-profiler-foundation` | Keep product dossiers, declared dependencies, per-domain suites and aggregate profiling requirements consistent. Verify the independent library and both Ryo tools retain their isolated gates before integrating table. |
+| 2 | [domain/table](domain/table/spec.md) | .4 | `claude/ryo-tree-table` | `claude/ryo-consumer-contracts` | .4 captures a real Django index build on the pinned reference and delivers the crate-owned fixture. From a clean checkout, build table and its dependencies only. Reproduce row IDs and compare reference/candidate cost for the same keys. Run the table contract and allocation binaries independently, including the four/five-cell row-key check. Retain the typed build point for the integrated check. |
 | 3 | [domain/symbols](domain/symbols/spec.md) | .6 | `claude/ryo-tree-symbols` | `claude/ryo-tree-table` | .6 replays a captured token sequence through the symbol service and verifies the resulting word IDs. Time per-token calls in batches. |
 | 4 | [domain/tree](domain/tree/spec.md) | .5 | `claude/ryo-tree-tree` | `claude/ryo-tree-symbols` | .5 restores real file contents and location requests. Verify the tree service returns the captured locations. |
 | 5 | [domain/relations](domain/relations/spec.md) | .7 | `claude/ryo-tree-relations` | `claude/ryo-tree-tree` | .7 restores catalog requests and verifies their relation descriptors. Measure hot scalar requests in a batch. |

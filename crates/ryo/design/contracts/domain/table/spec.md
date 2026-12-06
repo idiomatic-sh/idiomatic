@@ -102,7 +102,7 @@ idiomatic-sh-ryo-table/
             └── recorder.rs
 ```
 
-The table work order implements this package tree on the next stack head.
+The reviewed surface in [api.txt](api.txt) and this target inventory are inputs to the shared fit and placement checks. PR #75 supplies the Rust implementation, package tests, immutable Django capture and paired performance evidence.
 
 ## 0. Beads
 
