@@ -7,41 +7,49 @@ idiomatic-sh-ryo-symbols/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── benches/
+│   ├── performance.rs
+│   ├── suites.rs
+│   └── suites/
+│       ├── intern.rs
+│       └── lookup.rs
 ├── src/
 │   ├── intern.rs
+│   ├── lib.rs
+│   ├── lookup.rs
 │   ├── intern/
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── lib.rs
-│   ├── lookup.rs
 │   └── lookup/
 │       ├── interface.rs
 │       ├── service.rs
 │       ├── service_test.rs
 │       ├── types.rs
 │       └── types_test.rs
-├── benches/
-│   ├── performance.rs
-│   └── suites/
-│       ├── intern.rs
-│       └── lookup.rs
 └── tests/
     ├── allocations.rs
     ├── contracts.rs
+    ├── support.rs
     ├── fixtures/
     │   └── intern/
     │       └── django-words/
     │           ├── case.toml
     │           └── words.bin
     ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
     │   ├── intern/
     │   │   ├── allocations.rs
-    │   │   └── contract.rs
+    │   │   ├── allocations_suite.rs
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
     │   └── lookup/
-    │       └── contract.rs
+    │       ├── contract.rs
+    │       └── contracts_suite.rs
     └── support/
+        ├── intern.rs
         └── intern/
             ├── builder.rs
             └── fake.rs
@@ -219,7 +227,7 @@ pub enum BodyMatch {
 
 /// A read-only dictionary, safe to read from every worker at once (Send + Sync); `Clone` shares, never copies.
 #[derive(Debug)]
-pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table of numbers */ }
+pub struct FrozenDictionary { /* private: retained packed spellings and ordinary membership indexes */ }
 /// A dictionary that can add: its frozen base plus its own texts, numbered after the base (Send).
 #[derive(Debug)]
 pub struct Dictionary { /* private: its base and its own texts */ }
@@ -227,6 +235,22 @@ pub struct Dictionary { /* private: its base and its own texts */ }
 
 lookup::service::count_from_le_bytes constructs TextCount at compile time. TextId converts from and into u32. TextBytes converts both ways
 with a borrowed byte slice of the same lifetime. The lookup types module declares these records and their transparent conversions.
+
+A worker writes into a packed suffix. A snapshot retains its spelling bytes and the latest packed
+index. The first subsequent write opens a fresh suffix. Unchanged states reuse the same view.
+A packed seed already has a membership index. The first child to publish additions on a
+fragmented seed continues its parent's runs. A chain of single-child workers keeps the same
+amortized bounds as one repeatedly shared worker. Further siblings share one lazily initialized
+seed index, kept separate from their local additions. Initialization visits that seed's slots once.
+In a tree with a new branching point at every depth, each distinct branching seed can incur this
+linear cost. Total cost consequently depends on the sum of the sizes of those branching seeds.
+
+Local segments consolidate by slot count. An ordinary lookup probes at most one seed index,
+32 worker-local run indexes, the latest packed segment and the current writable suffix.
+Reading a known ID locates its run and segment by sorted offsets. A single size-class transition
+can consolidate every worker-local slot. Over successive snapshots in that worker, every
+previously indexed run chosen for consolidation advances by at least one size class. The
+32-bit ID range bounds those promotions, and consolidated entries retain their original hashes.
 
 The full listing (47 public lines and one private constructor) is `api.txt`.
 
