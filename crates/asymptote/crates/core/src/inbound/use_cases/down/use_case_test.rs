@@ -199,7 +199,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// The scenario, its tool listing no inputs.
 fn unlisted() -> Scenario {
     let mut manifest = ManifestFake::of(ROOT, &["lint"]);
-    for tool in &mut manifest.manifest.tools {
+    for _tool in &mut manifest.manifest.tools {
     }
     Scenario {
         manifest: Arc::new(manifest),

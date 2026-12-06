@@ -4,7 +4,7 @@ use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{HookTable, Products};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookName, Manifest, Output, Pathspec, ProductRoot, Seconds,
+    Argument, Argv, Fix, Group, Hook, HookName, Manifest, Output, ProductRoot, Seconds,
     Tool,
 };
 use asymptote_values::domain::violations::types::ToolId;

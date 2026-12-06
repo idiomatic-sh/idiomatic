@@ -1,7 +1,6 @@
 //! The `check` use case's own helper: the runs the next report keeps.
 
 use crate::outbound::check_store::types::KeptReport;
-use asymptote_values::domain::judgement::types::Status;
 use asymptote_values::domain::manifest::types::Tool;
 use asymptote_values::domain::reports::service::{retained};
 use asymptote_values::domain::reports::types::Scanned;

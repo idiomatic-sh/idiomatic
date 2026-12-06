@@ -4,15 +4,14 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::service::{
-    failures, moved, observed, range_ends, retained, reusable, stamp_parts, unlisted,
+    failures, moved, observed, retained, reusable, unlisted,
 };
 use super::types::{
     Digest, FileDigest, FileRecord, Keeping, Listed, Recorded, Report, Scanned, Stamped,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::judgement::types::{Failure as Ended, Inventory, Problem, Run, Status};
-use crate::domain::manifest::types::{Argument, Argv, Fix, Group, Output, Pathspec, Seconds, Tool};
-use crate::domain::operations::types::{Count, Day, Provenance, Reason, Record, Revision};
+use crate::domain::operations::types::{Count, Day, Provenance, Reason, Record};
 use crate::domain::renames::types::Head;
 use crate::domain::violations::types::{
     Fingerprint, Fingerprinted, Id, Key, Level, MessageText, Place, RepoPath, RuleId, Standing,
@@ -38,10 +37,6 @@ enum Question {
     Drops,
     /// A retained run is neither observed, a failure, nor measured.
     Hidden,
-    /// What the stamp of a tool that reads a git range comes to as the commits move.
-    Stamps,
-    /// The ends of the git ranges a command line names.
-    Ranges,
     /// Which files a record vouches for: one unchanged, one resized, one recorded racily, one new and one absent.
     Unread,
 }
@@ -103,22 +98,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Question::Drops,
         expect: Expect::Value(std::borrow::Cow::Borrowed("selected=0 failed=0 gone=0")),
     },
-    Case {
-        name: CaseName("the_commits_of_a_range_are_in_the_stamp_of_the_tool_that_reads_it"),
-        word: Word::Succeeds,
-        input: || Question::Stamps,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("commits differs")),
-    },
-    Case {
-        name: CaseName(
-            "the_ends_of_a_range_in_a_command_line_are_found_and_a_path_that_climbs_is_not_one",
-        ),
-        word: Word::Succeeds,
-        input: || Question::Ranges,
-        expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "origin/main HEAD|main v1|-|-|-|origin/main HEAD main",
-        )),
-    },
+
+
     Case {
         name: CaseName("a_retained_run_is_neither_observed_nor_a_failure"),
         word: Word::Succeeds,
@@ -196,59 +177,6 @@ fn recorded() -> Recorded {
     }
 }
 
-/// A tool whose command line is `words`.
-fn running(words: &[&str], output: Output) -> Tool {
-    Tool {
-        id: ToolId("t".into()),
-        run: Argv(words.iter().map(|word| Argument((*word).into())).collect()),
-        fix: Fix::Absent,
-        output,
-        groups: vec![Group("perf".into())],
-        timeout: Seconds(1),
-        tolerance: BTreeMap::new(),
-        inputs: vec![Pathspec(".".into())],
-    }
-}
-
-/// What the stamp of a tool that reads a range comes to with the commits it resolves to.
-fn stamps() -> String {
-    let named: BTreeMap<Pathspec, Option<Digest>> =
-        [(Pathspec(".".into()), Some(Digest("root".into())))].into();
-    let parts = |commits: &[Revision]| {
-        stamp_parts(&running(&["t"], Output::Sarif), &named, commits).map(|parts| parts.0.concat())
-    };
-    let moved = parts(&[Revision("a".into())]) != parts(&[Revision("b".into())]);
-    format!("commits {}", if moved { "differs" } else { "same" })
-}
-
-/// The ends of the ranges in a command line, `|` between commands; `-` for none.
-fn ranges() -> String {
-    let ends = |words: &[&str]| {
-        let found: Vec<String> = range_ends(&running(words, Output::ExitStatus))
-            .iter()
-            .map(|end| end.0.to_string())
-            .collect();
-        if found.is_empty() {
-            "-".to_owned()
-        } else {
-            found.join(" ")
-        }
-    };
-    [
-        ends(&[
-            "bash",
-            "-c",
-            "[ -z \"$(git rev-list origin/main..HEAD)\" ] || cz check --rev-range origin/main..HEAD",
-        ]),
-        ends(&["git", "log", "main...v1"]),
-        ends(&["cargo", "dylint", "--path", "../../tools/lints"]),
-        ends(&["t", "../x", "a/../b", "--flag=.."]),
-        ends(&["t", "src/..", "..", "..."]),
-        ends(&["t", "--rev-range=origin/main..HEAD", "main.."]),
-    ]
-    .join("|")
-}
-
 fn told(question: Input) -> String {
     let tool = ToolId("t".into());
     let again = |report: &Report, stamp: &str| {
@@ -310,8 +238,6 @@ fn told(question: Input) -> String {
                 retained(&done, &[], &[]).len()
             )
         }
-        Question::Stamps => stamps(),
-        Question::Ranges => ranges(),
         Question::Hidden => {
             let mut done = report(Status::Completed);
             done.scanned = retained(&done.scanned.clone(), std::slice::from_ref(&tool), &[]);

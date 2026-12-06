@@ -489,7 +489,7 @@ pub fn two_tools() -> Scenario {
 /// The product with a perf tool `bench` beside `lint`: its median of `wall-ms` is 70.
 #[must_use]
 pub fn improving() -> Scenario {
-    use asymptote_values::domain::manifest::types::{Output, Pathspec, Seconds, Tool};
+    use asymptote_values::domain::manifest::types::{Output, Seconds, Tool};
     let mut fake = ManifestFake::of(ROOT, &["lint"]);
     fake.manifest.tools.push(Tool {
         id: ToolId("bench".into()),

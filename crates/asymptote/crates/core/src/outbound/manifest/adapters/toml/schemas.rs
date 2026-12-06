@@ -3,10 +3,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::constants::{BMF, FIX_KEY, HEADER, PRODUCT, RUN_KEY, SARIF, TIMEOUT};
+use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
+    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Percent, Pin,
     Seconds, Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;

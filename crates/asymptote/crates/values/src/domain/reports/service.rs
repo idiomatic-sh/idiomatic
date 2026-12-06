@@ -1,18 +1,16 @@
 //! The `reports` service: whether a kept report or run still holds, with no IO and no ports.
 
 use super::constants::{
-    ABSENT, BMF, EXIT_STATUS, HEAD, OPTION_VALUE, RACY, RANGE_DOTS, SARIF, SHELL_PUNCTUATION,
-    SYMMETRIC_DOT,
+    ABSENT, RACY,
 };
 use super::types::{
-    Digest, FileDigest, FileRecord, FileState, HashParts, Keeping, Listed, NamedInput, Observed,
+    Digest, FileDigest, FileRecord, FileState, Keeping, Listed, NamedInput, Observed,
     Recorded, Report, Scanned, Stamped, Stats,
 };
-use crate::domain::manifest::types::{Output, Pathspec, Tool};
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::judgement::types::{Failure, Inventory, Run, Status};
-use crate::domain::operations::types::{PerfKey, Record, Revision};
+use crate::domain::operations::types::{PerfKey, Record};
 use crate::domain::perf::types::{Measured, Measurement};
 use crate::domain::violations::types::{RepoPath, ToolId, Violation};
 
@@ -214,18 +212,6 @@ pub fn measured(scanned: &[Scanned]) -> Vec<Measured> {
 }
 
 /// The two ends of the git range `word` writes (`a..b`, `a...b`), when both are written as revisions and not as paths that
-/// climb (`../x`, `a/../b`).
-fn range_of(word: &Revision) -> Option<[Revision; 2]> {
-    let (left, right) = word.0.split_once(RANGE_DOTS)?;
-    let right = right.strip_prefix(SYMMETRIC_DOT).unwrap_or(right);
-    // Git reads an end left out as `HEAD`: `main..` is `main..HEAD`.
-    let ends = [left, right].map(|end| if end.is_empty() { HEAD } else { end });
-    (left.len() + right.len() > 0
-        && ends.iter().all(|end| {
-            !end.contains(RANGE_DOTS) && !end.starts_with(['/', '.']) && !end.ends_with(['/', '.'])
-        }))
-    .then(|| ends.map(|end| Revision(end.into())))
-}
 
 /// The runs of the check that kept `previous` that the next one keeps beside its own: a completed, stamped run of a
 /// tool in `configured` that is not in `selected`, so a check of some groups forgets nothing of the others.

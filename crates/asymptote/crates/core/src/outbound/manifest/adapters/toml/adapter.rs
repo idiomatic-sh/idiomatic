@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use globset::GlobBuilder;
 
 use super::constants::{
-    CURRENT, FILE, INPUTS_JOIN, INSTALLED, NESTED, NESTED_HOOKS, NO_DIRECTORY, NO_MANIFEST,
-    NOT_TEXT, SPACE, TWICE, TWICE_END, UNBOUND, UNBOUND_INPUTS, UNDECLARED,
+    CURRENT, FILE, INSTALLED, NESTED, NESTED_HOOKS, NO_DIRECTORY, NO_MANIFEST, SPACE, UNDECLARED,
 };
 use super::schemas::{manifest, written};
 use crate::outbound::manifest::errors::ManifestError;

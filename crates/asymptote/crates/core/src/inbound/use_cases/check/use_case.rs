@@ -2,19 +2,17 @@
 //! The `check` use case: run each selected tool, read the accepted state, carry it
 //! through git's renames, and judge the one against the other.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
 use super::types::{
-    Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile, Reuse,
+    Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile,
 };
 use crate::outbound::bmf::types::BmfText;
-use crate::outbound::check_store::types::{KeptReport, Stored};
-use crate::outbound::digest::types::DigestParts;
+use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::sarif::types::{Reported, SarifText};
 use crate::outbound::tools::types::{Completion, Ending, Invocation};
-use asymptote_values::domain::inputs::service::named;
 use asymptote_values::domain::judgement::service::{compare, tail, verdict, with_perf};
 use asymptote_values::domain::judgement::types::{
     Code, Failure, Inventory, Problem, Run, Status, Tail,
@@ -22,18 +20,17 @@ use asymptote_values::domain::judgement::types::{
 use asymptote_values::domain::manifest::constants::MANIFEST;
 use asymptote_values::domain::manifest::service::selects;
 use asymptote_values::domain::manifest::types::{
-    Fix, Output, Pathspec, ProductRoot, Running, Tool,
+    Fix, Output, ProductRoot, Running, Tool,
 };
-use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
-use asymptote_values::domain::operations::types::{Operation, Record, Revision};
+use asymptote_values::domain::operations::types::{Operation, Record};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
 use asymptote_values::domain::reports::service::{
-    completed, failed, measured, range_ends, recorded, stamp_parts, unlisted, unread,
+    completed, failed, measured, recorded, unread,
 };
 use asymptote_values::domain::reports::types::{
-    DiagnosticText, Digest, FailureOutput, HashParts, Keeping, Listed, NamedInput, Report, Scanned,
+    DiagnosticText, FailureOutput, Report, Scanned,
     Stamped,
 };
 use asymptote_values::domain::violations::service::{anchor, normalize, relative, within};
