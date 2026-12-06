@@ -319,7 +319,7 @@ type and the names of operations come from the owning crate.
 | Nu-hex inbound use case in `src/inbound/use_cases/<name>/use_case.rs` | `benches/inbound/use_cases/<name>.rs` |
 | Nu-hex application service in `src/application/<name>/service.rs` | `benches/application/<name>.rs` |
 | Nu-hex domain service in `src/domain/<concept>/service.rs` | `benches/domain/<concept>.rs` |
-| Nu-hex outbound concrete adapter | For a port with one adapter use `benches/outbound/<port>.rs`. For multiple adapters use `benches/outbound/<port>/<adapter>.rs` per implementation. |
+| Nu-hex concrete adapter in `src/outbound/<port>/adapters/<adapter>/adapter.rs` | For a port with one adapter use `benches/outbound/<port>.rs`. For multiple adapters use `benches/outbound/<port>/<adapter>.rs` per implementation. |
 
 The replay placement has three checks.
 

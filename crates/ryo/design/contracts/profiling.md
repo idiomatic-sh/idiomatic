@@ -265,9 +265,12 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    capture of the matching reference boundary. At integration, exercise it through the candidate's real callers.
 2. **Replay.** Select the case and capture through the package's Cargo bench target. For every sample and
    collector pass, load the verified capture and call `prepare` with the runner's kit to restore fresh state.
-   Enable collection for `run`, which invokes the production implementation. End the measurement before
-   calling `verify` against the stored answer. Private components can run in the package's optimized
-   library test harness. Each use case, service and concrete adapter can be exercised in isolation.
+   Enable collection for `run`, which must complete the production work. Consume lazy iterators during
+   `run` when iteration is part of the operation. The output can borrow a completed result.
+   Pass the result through `std::hint::black_box` before ending the measurement. Verify against the stored
+   answer after collection. Include destruction in `run` when release is part of the production operation.
+   Otherwise retain the result through verification and dispose of it outside the sample.
+   Each use case, service and concrete adapter can be exercised in isolation.
 3. **Compare.** Run both revisions with the same capture digest, case, workers and collector settings. Require
    correctness on both arms before comparing costs. Index construction emits `table.row_lookup.build` in
    both the crate replay and the engine. For per-key `get`, replay the recorded sequence under one outer
@@ -282,6 +285,14 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    instructions and samples in their designated separate runs. Preserve actual host refusals and raw evidence.
    Report process-wide memory and external observer totals at the measured scope. A missing required reading,
    changed expected answer or dropped child point must fail CI even if the run exits successfully.
+
+Declare `benches/performance.rs` as the replay target and disable automatic bench discovery when
+`benches/*.rs` also contains case modules. Declare any other required benchmark targets explicitly.
+Compile each component file as a module of its target. For a private component, include that same file under
+`#[cfg(test)]` in its owning module. The Cargo entry point selects and runs its case in the owning package's
+optimized library test harness. Compile the executable before measuring. A CI run compares the mapped files
+to the case source files recorded by the runner after successful verification and fails on an orphaned file.
+This checks execution independently of the three structural TM rules.
 
 The [table replay](domain/table/spec.md#91-domain-replay-example) and
 [execute replays](application/execute/spec.md#91-component-replays) specify the files, prepared states and
