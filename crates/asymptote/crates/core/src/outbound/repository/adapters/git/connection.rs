@@ -43,9 +43,9 @@ impl StagedConnection {
         let checkout = std::sync::Arc::new(tempfile::tempdir().map_err(failed)?);
         let open = std::sync::Arc::downgrade(&checkout);
         on_signal(Box::new(move || {
-            if let Some(checkout) = open.upgrade() {
+            if let Some(interrupted) = open.upgrade() {
                 // The signal thread terminates the process without unwinding this checkout's owner.
-                std::fs::remove_dir_all(checkout.path()).unwrap_or_default();
+                std::fs::remove_dir_all(interrupted.path()).unwrap_or_default();
             }
         }));
         let snapshot = checkout.path();
