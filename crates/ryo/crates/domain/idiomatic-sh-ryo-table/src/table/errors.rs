@@ -10,7 +10,7 @@ use core::fmt;
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TableError {
-    /// The shape has no column of that name (`Shape::column_number`): `no column {name} in {names:?}`.
+    /// The shape has no column of that name ([`crate::table::service::column_number`]): `no column {name} in {names:?}`.
     NoSuchColumn {
         /// The name asked.
         name: ColumnName,

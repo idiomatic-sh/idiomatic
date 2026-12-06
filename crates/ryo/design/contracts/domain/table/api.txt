@@ -318,7 +318,7 @@ pub const ryo_executor::finish::POOL_CELLS: usize  -- the pool's size, the store
 pub const ryo_executor::finish::CLASSES: usize  -- the pool's size classes, the store's
 pub fn ryo_executor::finish::take_col(&mut ([Vec<Vec<u64>>; CLASSES], usize), usize) -> Vec<u64>  -- the pool's own call
 pub struct ryo_executor::finish::PoolBudget(usize)  -- the per-worker share of the pool, the store's
-pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes the public `ryo_table::Shape::column_number` on the step's shape
+pub fn ryo_executor::finish::Table::with / with_rows / copy / push_const_col / col / row  -- six inherent calls folded into `Tables`/`TableRead`/`TableWrite`; `col` becomes the public `ryo_table::table::service::column_number` on the step's shape
 pub fn ryo_executor::finish::distinct(Table) -> Table  -- Tables::distinct uses the retained seen set or sorted row indices of table_store.rs:151-187; finish.rs:3735-3743 is a separate wide-key algorithm.
 pub struct ryo_executor::finish::Index { pub dense, pub offs, pub at, pub rows }  -- becomes `ColumnIndex`, fields private (L34)
 pub fn ryo_executor::finish::Index::build_column(usize, fact_view::Column<'_>) -> Index  -- not carried: it reads the store's lent column; the store fills the keys and calls `from_keys` (L34)
