@@ -1,0 +1,100 @@
+// Decode a pinned reference dictionary and restore its state outside the measured calls.
+
+use ryo_replay::{Capture, ReplayError};
+use ryo_symbols::{
+    Dictionary, FrozenDictionary, Intern as _, TextId,
+    intern::service::{freeze, layer},
+};
+use std::ops::Range;
+
+/// Shared by the package's Cargo contract and benchmark targets.
+pub(crate) const MANIFEST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/intern/django-words/case.toml"
+);
+
+/// One production input and the ID returned by the reference execution.
+pub(crate) struct Call {
+    /// Input spelling at the reference boundary.
+    pub spelling: Box<[u8]>,
+    /// Observed return ID.
+    pub expected: TextId,
+}
+
+/// Mutable dictionary, ordered calls and selected read-only interval.
+pub(crate) struct CapturedWords {
+    /// Starting layer and frozen base.
+    pub words: Dictionary,
+    /// Ordered dictionary mutations and hits.
+    pub calls: Vec<Call>,
+    /// Longest contiguous run of read-only hits.
+    pub hits: Range<usize>,
+}
+
+/// Restore the base (shared) and initial writable slots from the reference binary.
+pub(crate) fn restore(capture: &Capture) -> Result<CapturedWords, ReplayError> {
+    let mut reader = capture.file("words.bin")?;
+    if take(&mut reader, 4)? != b"RYS1" {
+        return Err(ReplayError::new("unknown symbol capture version"));
+    }
+    let base_count = number(&mut reader)?;
+    let own_count = number(&mut reader)?;
+    let call_count = usize::try_from(number(&mut reader)?)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let hit_start = usize::try_from(number(&mut reader)?)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let hit_count = usize::try_from(number(&mut reader)?)
+        .map_err(|error| ReplayError::new(error.to_string()))?;
+    let hit_end = hit_start
+        .checked_add(hit_count)
+        .filter(|end| *end <= call_count)
+        .ok_or_else(|| ReplayError::new("symbol lookup interval exceeds capture"))?;
+    let mut base = layer(&FrozenDictionary::default());
+    for id in 0..base_count {
+        if base.intern(spelling(&mut reader)?.into()) != TextId::from(id) {
+            return Err(ReplayError::new("noncontiguous captured base"));
+        }
+    }
+    let mut words = layer(&freeze(base));
+    for id in 0..own_count {
+        if words.intern(spelling(&mut reader)?.into()) != TextId::from(base_count + id) {
+            return Err(ReplayError::new("noncontiguous captured layer"));
+        }
+    }
+    let calls = core::iter::repeat_with(|| {
+        let expected = TextId::from(number(&mut reader)?);
+        let spelling = Box::from(spelling(&mut reader)?);
+        Ok(Call { spelling, expected })
+    })
+    .take(call_count)
+    .collect::<Result<Vec<_>, ReplayError>>()?;
+    if !reader.is_empty() {
+        return Err(ReplayError::new("extra bytes in symbol capture"));
+    }
+    Ok(CapturedWords {
+        words,
+        calls,
+        hits: hit_start..hit_end,
+    })
+}
+
+/// Read a length-delimited byte field without trusting the embedded sizes.
+fn take<'a>(reader: &mut &'a [u8], count: usize) -> Result<&'a [u8], ReplayError> {
+    reader
+        .split_off(..count)
+        .ok_or_else(|| ReplayError::new("truncated symbol capture"))
+}
+
+/// Read one little-endian u32.
+fn number(reader: &mut &[u8]) -> Result<u32, ReplayError> {
+    Ok(u32::from_le_bytes(take(reader, 4)?.try_into().map_err(
+        |error: core::array::TryFromSliceError| ReplayError::new(error.to_string()),
+    )?))
+}
+
+/// Read a length-prefixed spelling.
+fn spelling<'a>(reader: &mut &'a [u8]) -> Result<&'a [u8], ReplayError> {
+    let count =
+        usize::try_from(number(reader)?).map_err(|error| ReplayError::new(error.to_string()))?;
+    take(reader, count)
+}
