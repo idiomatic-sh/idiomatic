@@ -19,9 +19,3 @@ A store factory opens the job's store on each worker.
 ### table
 
 Readers, cursors, writers and fillers use shared shapes, logical cell words, row keys and word translations.
-
-## Benchmarks
-
-Run `cargo bench -p idiomatic-sh-ryo-table --bench performance` for elapsed time at 256 and 1,024 elements. The paired report covers shape and word-map operations in `benches/table/`, key operations in `benches/row_key/`, and column indexes in `benches/row_lookup/`.
-
-Run `cargo test -p idiomatic-sh-ryo-table --test row_key_heap -- --nocapture` to measure allocation count and bytes while constructing one retained key at the four-cell inline limit and just beyond it at five cells.
