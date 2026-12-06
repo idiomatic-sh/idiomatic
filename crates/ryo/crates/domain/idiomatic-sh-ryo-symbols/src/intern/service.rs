@@ -17,6 +17,7 @@ pub fn layer(base: &FrozenDictionary) -> Dictionary {
         base: base.clone(),
         prefix: base.clone(),
         own: Arc::default(),
+        at_seed: true,
         snapshot: std::sync::OnceLock::new(),
     }
 }
@@ -31,6 +32,7 @@ pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
 pub fn clear(dictionary: &mut Dictionary) {
     drop(dictionary.snapshot.take());
     dictionary.prefix.clone_from(&dictionary.base);
+    dictionary.at_seed = true;
     if let Some(slots) = Arc::get_mut(&mut dictionary.own) {
         slots.ordinary.clear();
         slots.ends.clear();
@@ -47,6 +49,7 @@ pub fn seeded(words: &FrozenDictionary) -> Dictionary {
         base: FrozenDictionary::default(),
         prefix: words.clone(),
         own: Arc::default(),
+        at_seed: true,
         snapshot: std::sync::OnceLock::new(),
     }
 }
@@ -59,7 +62,13 @@ pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
     }
     dictionary
         .snapshot
-        .get_or_init(|| snapshot(&dictionary.prefix, Arc::clone(&dictionary.own)))
+        .get_or_init(|| {
+            snapshot(
+                &dictionary.prefix,
+                Arc::clone(&dictionary.own),
+                dictionary.at_seed,
+            )
+        })
         .clone()
 }
 
@@ -69,33 +78,100 @@ pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
     dictionary
         .snapshot
         .into_inner()
-        .unwrap_or_else(|| snapshot(&dictionary.prefix, dictionary.own))
+        .unwrap_or_else(|| snapshot(&dictionary.prefix, dictionary.own, dictionary.at_seed))
 }
 
-/// A run's size class is its highest occupied size bit. Appending a suffix only merges
-/// trailing runs in its class or smaller. Untouched prefix runs retain their existing indexes.
-/// Every carried prefix slot advances at least one class, at most 32 times over the ID range.
-/// An individual append can consolidate the entire prefix at a size-class boundary.
-fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
+/// Keep the newest suffix packed. The first share of a populated worker over one packed seed
+/// retains both indexes directly; it never scans either one's entries.
+fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>, at_seed: bool) -> FrozenDictionary {
     if own.ends.is_empty() {
         return prefix.clone();
     }
-    let mut runs = match prefix.0.as_ref() {
+    let (seed, runs) = match prefix.0.as_ref() {
         SymbolSnapshot::Empty => return FrozenDictionary(Arc::new(SymbolSnapshot::Packed(own))),
-        SymbolSnapshot::Packed(slots) => vec![SymbolRun {
-            first: TextId(0),
-            count: prefix.count(),
-            index: RunIndex::Packed(Arc::clone(slots)),
-        }],
-        SymbolSnapshot::Runs { runs, .. } => runs.clone(),
+        SymbolSnapshot::Packed(slots) => {
+            let run = SymbolRun {
+                first: TextId(0),
+                count: prefix.count(),
+                index: RunIndex::Packed(Arc::clone(slots)),
+            };
+            if at_seed {
+                (Some(run), Vec::new())
+            } else {
+                (None, vec![run])
+            }
+        }
+        SymbolSnapshot::Runs {
+            seed,
+            seed_index,
+            runs,
+            tail,
+            count,
+        } => {
+            if at_seed {
+                let common =
+                    seed_index.get_or_init(|| seal_seed(seed.as_ref(), runs, tail, *count));
+                (Some(common.clone()), Vec::new())
+            } else {
+                let mut retained = runs.clone();
+                seal_run(&mut retained, tail);
+                (seed.clone(), retained)
+            }
+        }
     };
     let start = prefix.count();
-    let suffix = SymbolRun {
+    let count = TextCount(start.0 + u64::try_from(own.ends.len()).unwrap_or(u64::MAX));
+    let tail = SymbolPart {
         first: TextId(u32::try_from(start.0).unwrap_or_default()),
-        count: TextCount(u64::try_from(own.ends.len()).unwrap_or(u64::MAX)),
-        index: RunIndex::Packed(own),
+        slots: own,
     };
-    let total = TextCount(start.0 + suffix.count.0);
+    FrozenDictionary(Arc::new(SymbolSnapshot::Runs {
+        seed,
+        seed_index: std::sync::OnceLock::new(),
+        runs,
+        tail,
+        count,
+    }))
+}
+
+/// Normalize one shared, fragmented seed once, when a child first publishes its own additions.
+/// All children of that immutable seed retain this same index across subsequent writes and clears.
+fn seal_seed(
+    seed: Option<&SymbolRun>,
+    runs: &[SymbolRun],
+    tail: &SymbolPart,
+    count: TextCount,
+) -> SymbolRun {
+    let mut postings = RunPostings::default();
+    for run in seed
+        .into_iter()
+        .chain(runs)
+        .cloned()
+        .chain(std::iter::once(packed_run(tail)))
+    {
+        add_run(&mut postings, run);
+    }
+    SymbolRun {
+        first: TextId(0),
+        count,
+        index: RunIndex::Merged(Arc::new(postings)),
+    }
+}
+
+/// Wrap an original segment without copying its bytes or membership table.
+fn packed_run(part: &SymbolPart) -> SymbolRun {
+    SymbolRun {
+        first: part.first,
+        count: TextCount(u64::try_from(part.slots.ends.len()).unwrap_or(u64::MAX)),
+        index: RunIndex::Packed(Arc::clone(&part.slots)),
+    }
+}
+
+/// A run's size class is its highest occupied size bit. Sealing the former tail only merges
+/// trailing runs in its class or smaller. Every carried prefix slot advances at least one class,
+/// at most 32 times over the ID range. A boundary can consolidate the entire worker-local prefix.
+fn seal_run(runs: &mut Vec<SymbolRun>, tail: &SymbolPart) {
+    let suffix = packed_run(tail);
     let mut length = suffix.count.0;
     let mut keep = runs.len();
     for run in runs.iter().rev() {
@@ -119,7 +195,6 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionar
             index: RunIndex::Merged(Arc::new(postings)),
         });
     }
-    FrozenDictionary(Arc::new(SymbolSnapshot::Runs { runs, count: total }))
 }
 
 /// Consolidate one carried index. Previously indexed spellings retain their cached hash.
@@ -164,6 +239,7 @@ fn add_run(postings: &mut RunPostings, run: SymbolRun) {
 fn resume(dictionary: &mut Dictionary) {
     if let Some(snapshot) = dictionary.snapshot.take() {
         dictionary.prefix = snapshot;
+        dictionary.at_seed = false;
         dictionary.own = Arc::default();
     }
 }

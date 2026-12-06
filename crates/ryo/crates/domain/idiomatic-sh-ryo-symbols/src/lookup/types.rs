@@ -94,8 +94,14 @@ pub(crate) enum SymbolSnapshot {
     Packed(Arc<SymbolSlots>),
     /// Search runs of strictly decreasing size class, all sharing their spelling bytes.
     Runs {
+        /// Shared worker seed in one separately protected index.
+        seed: Option<SymbolRun>,
+        /// Future workers sharing this exact snapshot initialize its seed index once.
+        seed_index: std::sync::OnceLock<SymbolRun>,
         /// Ordered by first global ID. Two runs never have the same leading size bit.
         runs: Vec<SymbolRun>,
+        /// Latest packed segment. It retains its own index until a later snapshot incorporates it.
+        tail: SymbolPart,
         /// Exclusive end including reserved slots.
         count: TextCount,
     },

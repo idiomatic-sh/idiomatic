@@ -228,14 +228,19 @@ pub struct Dictionary { /* private: its base and its own texts */ }
 lookup::service::count_from_le_bytes constructs TextCount at compile time. TextId converts from and into u32. TextBytes converts both ways
 with a borrowed byte slice of the same lifetime. The lookup types module declares these records and their transparent conversions.
 
-A worker writes into a packed suffix. A snapshot retains its spelling bytes and groups earlier
-segments into indexed runs by slot count. Each occupied size class appears at most once, so
-finding a spelling probes at most 32 immutable indexes plus the current writable suffix for
-32-bit IDs. Reading a known ID locates its run and segment by sorted offsets. Sharing the same
-worker state again returns its cached view. The first subsequent write opens a fresh suffix.
-A share that crosses several size classes can consolidate the whole prefix in one call. Over
-successive snapshots, each previously indexed slot advances at most 32 classes. Each
-consolidation reuses cached hashes for runs already merged.
+A worker writes into a packed suffix. A snapshot retains its spelling bytes and the latest packed
+index. The first subsequent write opens a fresh suffix. Unchanged states reuse the same view.
+The worker's frozen seed stays separate from its local additions. A packed seed already has a
+membership index. Workers over the same fragmented seed share one lazily initialized index.
+Its first initialization visits the seed's slots once. Each distinct fragmented seed has its own
+initialization cost, including when workers repeatedly fork from different growing snapshots.
+
+Local segments consolidate by slot count. An ordinary lookup probes at most one seed index,
+32 worker-local run indexes, the latest packed segment and the current writable suffix.
+Reading a known ID locates its run and segment by sorted offsets. A single size-class transition
+can consolidate every worker-local slot. Over successive snapshots in that worker, every
+previously indexed run chosen for consolidation advances by at least one size class. The
+32-bit ID range bounds those promotions, and consolidated entries retain their original hashes.
 
 The full listing (47 public lines and one private constructor) is `api.txt`.
 

@@ -77,22 +77,29 @@ fn find_frozen(
     match words.0.as_ref() {
         SymbolSnapshot::Empty => None,
         SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
-        SymbolSnapshot::Runs { runs, .. } => runs.iter().find_map(|run| match &run.index {
-            RunIndex::Packed(slots) => {
-                find_slot(slots, text, hash).map(|id| TextId(run.first.0 + id.0))
-            }
-            RunIndex::Merged(index) => index
-                .ordinary
-                .find(hash.0, |address| {
-                    spelling(
-                        &addressed_part(&index.parts, address.part).slots,
-                        address.slot,
-                    ) == text
-                })
-                .map(|address| {
-                    TextId(addressed_part(&index.parts, address.part).first.0 + address.slot.0)
-                }),
-        }),
+        SymbolSnapshot::Runs {
+            seed, runs, tail, ..
+        } => {
+            let prefix_match = seed.iter().chain(runs).find_map(|run| match &run.index {
+                RunIndex::Packed(slots) => {
+                    find_slot(slots, text, hash).map(|id| TextId(run.first.0 + id.0))
+                }
+                RunIndex::Merged(index) => index
+                    .ordinary
+                    .find(hash.0, |address| {
+                        spelling(
+                            &addressed_part(&index.parts, address.part).slots,
+                            address.slot,
+                        ) == text
+                    })
+                    .map(|address| {
+                        TextId(addressed_part(&index.parts, address.part).first.0 + address.slot.0)
+                    }),
+            });
+            prefix_match.or_else(|| {
+                find_slot(&tail.slots, text, hash).map(|slot| TextId(tail.first.0 + slot.0))
+            })
+        }
     }
 }
 
@@ -131,9 +138,18 @@ impl Lookup for FrozenDictionary {
         match self.0.as_ref() {
             SymbolSnapshot::Empty => TextBytes(&[]),
             SymbolSnapshot::Packed(slots) => spelling(slots, id),
-            SymbolSnapshot::Runs { runs, .. } => {
+            SymbolSnapshot::Runs {
+                seed, runs, tail, ..
+            } => {
+                if let Some(local) = id.0.checked_sub(tail.first.0) {
+                    return spelling(&tail.slots, TextId(local));
+                }
                 let end = runs.partition_point(|run| run.first.0 <= id.0);
-                let Some(run) = end.checked_sub(1).and_then(|n| runs.get(n)) else {
+                let Some(run) = end
+                    .checked_sub(1)
+                    .and_then(|n| runs.get(n))
+                    .or(seed.as_ref())
+                else {
                     return TextBytes(&[]);
                 };
                 match &run.index {
