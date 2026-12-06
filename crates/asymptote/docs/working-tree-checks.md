@@ -4,19 +4,19 @@ This design completes the development workflow for Asymptote 0.2.0. “My last c
 
 ## Choose the workload and the paths
 
-The project defines its groups. For example, `edit` can run a fast lint after a save, `commit` can run Clippy and the crate’s unit tests, and `ci` can run slower integration tests and performance checks. A check can belong to several groups. Choose the group for the work you want, then choose which paths select its checks.
+A project can group its checks by workload. For example, `edit` can run a fast lint after a save, `commit` can run Clippy and the crate’s unit tests, and `ci` can run integration tests and performance checks. The optional `--groups` filter selects a check if it belongs to any named group. Each selected check runs once.
 
-| When | Example invocation | Paths used to select checks |
+| When | Example invocation | What runs |
 | --- | --- | --- |
-| After saving a file | `asymptote check --groups edit --files crates/table/src/lookup.rs` | **Added by this design.** Only the paths the editor supplies. Other dirty files wait for their own save or a working-tree check. |
-| Before staging or committing | `asymptote check --groups commit --working-tree` | **Added by this design.** Files on disk that differ from the current branch’s `HEAD`, including staged edits still present on disk. |
-| After staging | `asymptote check --groups commit --staged` | **Added by this design.** Paths changed in the index relative to `HEAD`. Run the selected checks on the contents about to be committed. |
-| On a pull request | `asymptote check --groups ci --since origin/main` | **Already implemented in the 0.2.0 stack.** Committed changes from the merge base with the PR’s base branch to `HEAD`. |
-| Run the full workload | `asymptote check --groups ci` | **Already implemented in the 0.2.0 stack.** Every check in the chosen group, even on a clean tree. |
+| After saving a file | `asymptote check crates/table/src/lookup.rs --groups edit` | Checks whose target matches the supplied path. To select several files, pass multiple paths or a quoted Git glob such as `'crates/table/src/**/*.rs'`. |
+| Before staging or committing | `asymptote check --diff working-tree --groups commit` | Targeted checks for files on disk that differ from the current branch’s `HEAD`, including staged edits still present on disk. |
+| After staging | `asymptote check --diff staged --groups commit` | Targeted checks for paths changed in the index relative to `HEAD`. Commands read the contents about to be committed. |
+| On a pull request | `asymptote check --diff origin/main --groups ci` | Targeted checks for committed changes from the merge base with the PR’s base branch to `HEAD`, plus untargeted checks in the group. Use `--diff HEAD~1` for the latest commit alone. |
+| Run the full workload | `asymptote check` | All declared checks, even on a clean tree. Add `--groups ci` to run only that workload. |
 
-The three selectors added here run a check once when its declared target matches any selected path. A check without a target stays idle in these modes. The 0.2 `--since` mode runs untargeted checks in the chosen group.
+Supply positional paths or a single `--diff` selector. Positional paths, `--diff working-tree`, and `--diff staged` run a check only when its declared target matches a selected path. A revision or a full run also includes checks without a target. For `--diff <rev>`, Asymptote uses the merge base to select paths and judges findings against the accepted records from the merge base and the named revision.
 
-In the preceding implementation layer, `asymptote check --hook pre-commit` gets its groups from `[hooks]` and selects targets from staged paths. Its commands still read the working tree. For the 0.2.0 release, staged checks must read the full index snapshot, including when the hook invokes them. [0.2 target selection](https://github.com/idiomatic-sh/idiomatic/pull/90)
+`asymptote check --hook pre-commit` gets its groups from `[hooks]` and runs matching checks against the full index snapshot, preserving later edits on disk. Staged checks are read-only for the ratchet. They report the result without replacing the last working-tree report or updating a performance baseline. A staged invocation rejects `--fix` so it cannot discard a fix in a temporary checkout.
 
 ## Working-tree acceptance scenarios
 
