@@ -53,7 +53,7 @@ fn replay() -> Result<(), ReplayError> {
     let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/row_lookup/django-index");
     let manifest = Capture::manifest(&case_dir);
-    let mut suite = Suite::from_env()?;
+    let mut suite = Suite::from_env(std::io::stdout())?;
     suite.run::<row_lookup::FromKeysReplay>(&manifest)?;
     suite.run::<row_lookup::GetReplay>(&manifest)?;
     suite.run::<row_key::FromCellsReplay>(&manifest)?;

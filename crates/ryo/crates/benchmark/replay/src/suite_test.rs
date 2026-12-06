@@ -1,0 +1,79 @@
+//! Public replay-runner contract checks.
+use crate::OperationId;
+use crate::{Capture, RecordingKit, ReplayCase, ReplayError, Suite};
+use ryo_measure::{Instruments, PointName};
+
+struct VerifyCapture;
+
+impl ReplayCase<RecordingKit> for VerifyCapture {
+    const OPERATION: OperationId = OperationId::new("reader.decode");
+    type Prepared = ();
+    type Expected = u64;
+    type Output<'a> = u64;
+
+    fn prepare(capture: &Capture, kit: RecordingKit) -> Result<((), u64), ReplayError> {
+        let point = PointName::from("reader.item");
+        let start = kit.enter(point);
+        kit.leave(start, 2.into(), 1.into());
+        kit.verify_points(capture, OperationId::new("reference.read"))?;
+        assert!(capture.operation_count(OperationId::new("absent")).is_err());
+        assert_eq!(capture.only_input()?, b"abc");
+        assert_eq!(capture.file("input.txt")?, b"abc");
+        Ok(((), capture.operation_count(Self::OPERATION)?))
+    }
+
+    fn run((): &mut ()) -> u64 {
+        1
+    }
+
+    fn verify<'a>(expected: &u64, actual: u64) -> Result<(), ReplayError>
+    where
+        Self::Prepared: 'a,
+    {
+        if *expected == actual {
+            Ok(())
+        } else {
+            Err(ReplayError::new("capture count differs"))
+        }
+    }
+}
+
+#[test]
+fn collection_resets_preparation_and_checks_the_declared_count() {
+    let directory = std::env::temp_dir().join(format!("ryo-replay-suite-{}", std::process::id()));
+    std::fs::create_dir_all(&directory).expect("create test capture");
+    let manifest = Capture::manifest(&directory);
+    let source = r#"
+corpus_revision = "1111111111111111111111111111111111111111"
+engine_revision = "2222222222222222222222222222222222222222"
+[[files]]
+path = "input.txt"
+roles = ["input", "expected"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+[operations]
+"reader.decode" = 1
+[[points]]
+operation = "reference.read"
+point = "reader.item"
+calls = 1
+rows_in = 2
+rows_out = 1
+"#;
+    std::fs::write(directory.join("input.txt"), b"abc").expect("write test input");
+    std::fs::write(&manifest, source).expect("write test manifest");
+    let mut output = Vec::new();
+    let mut suite =
+        Suite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
+    suite
+        .run::<VerifyCapture>(manifest)
+        .expect("collect one capture");
+    suite.finish().expect("one matching case");
+    let report = str::from_utf8(&output).expect("text report");
+    assert!(report.contains("OPERATIONS\treader.decode\tcount=1"));
+    assert!(report.contains("REPLAY\treader.decode\tsample=1"));
+    std::fs::remove_dir_all(directory).expect("remove test capture");
+    // The public parser must also return an actionable error for libtest's own switches.
+    if let Err(error) = Suite::from_env(std::io::sink()) {
+        assert!(error.to_string().contains("unknown replay option"));
+    }
+}
