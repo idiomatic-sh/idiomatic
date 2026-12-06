@@ -72,11 +72,7 @@ pub(super) fn answer(
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     let workspace = super::composition::build(
         &request.start,
-        &super::connections::connect(
-            &edge.build,
-            &edge.store,
-            snapshot.as_ref(),
-        ),
+        &super::connections::connect(&edge.build, &edge.store, snapshot.as_ref()),
         on_signal,
     )
     .map_err(refused)?;

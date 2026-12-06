@@ -25,7 +25,8 @@ pub(crate) fn connect(
     snapshot: Option<&asymptote_core::outbound::repository::factory::StagedConnection>,
 ) -> RatchetCheckConnections {
     RatchetCheckConnections {
-        staged_artifacts: snapshot.map(asymptote_core::outbound::repository::factory::StagedConnection::artifacts),
+        staged_artifacts: snapshot
+            .map(asymptote_core::outbound::repository::factory::StagedConnection::artifacts),
         build: build.clone(),
         cache: cache.to_path_buf(),
     }

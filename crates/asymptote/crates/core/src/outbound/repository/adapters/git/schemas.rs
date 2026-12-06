@@ -20,10 +20,10 @@ pub(super) enum GitSchemaError {
     ObjectId(String),
     /// Git could not supply the absolute path to the selected index.
     #[error("git rev-parse did not return an absolute index path")]
-    IndexPath,    /// A Git path was empty or contained a NUL byte.
+    IndexPath,
+    /// A Git path was empty or contained a NUL byte.
     #[error("Git returned an empty or NUL-containing pathname")]
     InvalidPath,
-
 }
 
 /// What `git diff --name-status -z` printed.
