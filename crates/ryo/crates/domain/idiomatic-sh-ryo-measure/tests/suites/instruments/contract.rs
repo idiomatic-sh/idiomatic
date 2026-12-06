@@ -1,7 +1,7 @@
 //! Compile every exported spelling and check the reachable rustdoc paths.
 
 use ryo_measure as measure;
-use ryo_measure::instruments::{interface, service, types};
+use ryo_measure::instruments::{service, types};
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::process::Command;

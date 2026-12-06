@@ -87,3 +87,16 @@ manual parameters would leave edits to the checking inputs unchecked. I3 remains
 ## Domain role layout
 
 The four measurement types and their conversions now live in `src/instruments/types.rs`. Their sibling `types_test.rs` checks both conversion directions for each type. The service role checks UTF-8 in the two const literal constructors. Public callers keep the crate-root and `instruments::types` spellings exercised by the listing and compile probes.
+
+
+## Production Off replay
+
+The Django fixture retains a table-owned point observed while replaying build 139's
+captured index inputs. The measure package replays those arguments against the actual
+Off adapter. An untimed RecordingKit independently verifies the point's name, one call
+and both 1,043-row totals before the timed call. The expected Off return is the zero-sized
+`Unmeasured` token. Running the measure bench emits one REPLAY record and zero POINT
+records. Its runtime includes the replay harness. The paired instruction probes remain
+the overhead check for Off. Changing only the manifest's expected output rows to 1,042
+causes the bench to fail before it prints a timing. After both packages join the stack,
+the table package independently verifies the capture link against its binary inputs.

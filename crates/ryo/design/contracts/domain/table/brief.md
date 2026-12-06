@@ -151,7 +151,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    `RowHit`; `ColumnRead: Copy` (`at`);
    AnswerWrite adopts the boxed payload and AnswerLocation for each kept row.
    `TableWrite` (`Table`, `row`, `column`, `gather`, `append`, `finish`); `TableFill` (`column`, `take`); `CarryNumbers`
-   (`file`, `word`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `WordMap` (`new`, `own`, `run_word`);
+   (`file`, `word`); `StoreFactory: Sync` (`Store`, `worker`); `WorkerShare`; `table::service::{word_map, own, run_word}`;
    `ReservedWords` (`new`, `reserve`); `Shape` (derived `Clone`, `From<Vec<ShapeColumn>>`, `columns`,
    `column_number`); `TableError` (ten variants, `Display`, `Error`); `CellKind` (six variants); `CellWord`,
    `ColumnName`, `ColumnNumber`, `Count`, `RowCount`, `RowNumber`, `ShapeColumn`; `ColumnIndex` (`build`,
@@ -288,7 +288,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `WordMap` (`new`, `own`, `run_word`), `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `table::service::{word_map, own, run_word}`, `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
    | Django row-index replay | correct posting lists and comparable cost for the same real input | spec.md §9.1 | equal expected rows and matching build point and counts | Builder, Integrator |
    | the store's bench through `Stores` | every contract call (`tables/*`, `store_factory/worker`) | outbound/store's brief | as that brief | Integrator |
    | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run -p idiomatic-sh-ryo-table` | passes | Builder (stub-free), Integrator |

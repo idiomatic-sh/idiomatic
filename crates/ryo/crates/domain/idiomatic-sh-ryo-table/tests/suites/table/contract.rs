@@ -114,16 +114,20 @@ fn a_key_reads_only_its_files_pieces() {
 /// Require the reader and projection to be copyable.
 #[test]
 fn a_reader_and_a_cursor_are_copy() {
-    fn is_copy<T>(_: T)
-    where
-        T: Copy,
-    {
+    fn check_port<S: ryo_table::Tables>(store: &S, table: &S::Table) {
+        fn copied<T: Copy>(value: T) -> T {
+            value
+        }
+        let reader = store.read(table);
+        let cursor = reader.column(0.into());
+        assert_eq!(
+            copied(reader).cell(0.into(), 0.into()),
+            copied(cursor).at(0.into())
+        );
     }
     let mut store = CountingStore::default();
     let table = written(&mut store, &shape(&[CellKind::Number]), 1);
-    let row = store.read(&table);
-    is_copy(row);
-    is_copy(row.column(0.into()));
+    check_port(&store, &table);
 }
 
 /// Distinct retains the first instance and original order.

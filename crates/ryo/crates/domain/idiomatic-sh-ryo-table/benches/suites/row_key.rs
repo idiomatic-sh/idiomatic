@@ -61,6 +61,7 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
         _kit: I,
     ) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
         let data = crate::fixture::<Fixture>(capture)?.row_keys;
+        crate::check_count(capture, <Self as ReplayCase<I>>::OPERATION, data.len())?;
         let output = Vec::with_capacity(data.len());
         let words = |raw: Vec<u64>| raw.into_iter().map(CellWord::from).collect::<Vec<_>>();
         let (inputs, expected) = data.into_iter().map(|(i, e)| (words(i), words(e))).unzip();

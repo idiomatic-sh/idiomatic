@@ -117,6 +117,7 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
     type Output<'a> = ColumnIndex;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
         let data = crate::fixture::<Fixture>(capture)?.index;
+        crate::check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
         let (keys, spare) = data.inputs()?;
         let mut expected = BTreeMap::<IndexKey, Vec<RowNumber>>::new();
         if data.rows.len() != keys.len() {
@@ -163,6 +164,11 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     type Output<'a> = Vec<&'a [RowNumber]>;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
         let data = crate::fixture::<Fixture>(capture)?.index;
+        crate::check_count(
+            capture,
+            <Self as ReplayCase<I>>::OPERATION,
+            data.probes.len(),
+        )?;
         let (keys, mut spare) = data.inputs()?;
         let index = index::from_keys(keys.len().into(), keys, &mut spare, &kit);
         let (probes, expected): (Vec<_>, Vec<_>) = data
