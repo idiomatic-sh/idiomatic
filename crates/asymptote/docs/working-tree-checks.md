@@ -18,6 +18,8 @@ Supply positional paths or a single `--diff` selector. Positional paths, `--diff
 
 `asymptote check --hook pre-commit` gets its groups from `[hooks]` and runs matching checks against the full index snapshot, preserving later edits on disk. Staged checks are read-only for the ratchet. They report the result without replacing the last working-tree report or updating a performance baseline. A staged invocation rejects `--fix` so it cannot discard a fix in a temporary checkout.
 
+The staged checkout costs time and disk proportional to the files in the index. Cargo commands in one staged check share a private target and build directory. The next staged invocation starts cold, so a staged group that compiles large dependencies can take longer than a working-tree check. Normal Cargo checks keep using the caller’s build cache. A tool that explicitly writes to an absolute destination can still write outside the checkout.
+
 ## Working-tree acceptance scenarios
 
 ```gherkin

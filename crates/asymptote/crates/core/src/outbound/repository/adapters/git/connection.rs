@@ -82,6 +82,14 @@ impl StagedConnection {
         &self.start
     }
 
+    /// The private build output directory, shared only by tools checking this index.
+    #[must_use]
+    pub fn artifacts(&self) -> std::path::PathBuf {
+        self.checkout
+            .path()
+            .join(super::constants::STAGED_ARTIFACTS)
+    }
+
     /// The product name to report outside this temporary checkout.
     ///
     /// # Errors

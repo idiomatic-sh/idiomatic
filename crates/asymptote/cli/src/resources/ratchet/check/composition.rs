@@ -76,7 +76,8 @@ fn build_product(
         bmf, check_store, digest, lock, manifest, repository, sarif, sources, tools,
     };
 
-    let running = tools::factory::ToolsConnection::new();
+    let running = tools::factory::ToolsConnection::new()
+        .with_staged_artifacts(connections.staged_artifacts.clone());
     let stopping = running.clone();
     on_signal(Box::new(move || stopping.stop()));
     Box::new(CheckUseCaseImpl::new(CheckPorts {

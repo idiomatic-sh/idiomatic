@@ -43,3 +43,10 @@ pub(super) const PATH: &str = "PATH";
 /// The extensions Windows runs a program by, in the order its default `PATHEXT` lists them.
 #[cfg(windows)]
 pub(super) const EXTENSIONS: [&str; 4] = [".com", ".exe", ".bat", ".cmd"];
+
+/// Cargo environment overrides take precedence over user or workspace configuration files.
+pub(super) const CARGO_TARGETS: [&str; 2] = ["CARGO_TARGET_DIR", "CARGO_BUILD_TARGET_DIR"];
+/// Cargo's separate intermediate build directory can also be configured outside the checkout.
+pub(super) const CARGO_INTERMEDIATES: &str = "CARGO_BUILD_BUILD_DIR";
+/// Keep intermediate build files separate from final artifacts in the private output directory.
+pub(super) const INTERMEDIATES: &str = "intermediate";

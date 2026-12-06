@@ -1,7 +1,35 @@
 //! A staged check executes the indexed tree through both public entry points.
 
-use super::ratchet::{asymptote, git, said};
 use std::path::Path;
+use std::process::Command;
+
+/// Run one setup command against the test repository on every supported host.
+fn git(repo: &Path, args: &[&str]) -> std::io::Result<()> {
+    let output = Command::new("git")
+        .args(args)
+        .current_dir(repo)
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE")
+        .output()?;
+    assert!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(())
+}
+
+/// Invoke the real CLI outside any enclosing test runner's commit hook.
+fn cli(repo: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_asymptote"));
+    let _: &mut Command = command
+        .current_dir(repo)
+        .env_remove("GIT_INDEX_FILE")
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_WORK_TREE");
+    command
+}
 
 /// Both staged entry points check the index, preserve the disk and emit a real tool result.
 fn assert_result(
@@ -18,13 +46,13 @@ fn assert_result(
             .into_iter()
             .chain(mode.iter().copied())
             .collect();
-        let checked = asymptote(repo, &args);
+        let checked = cli(repo).args(args).output()?;
         let json: serde_json::Value = serde_json::from_slice(&checked.stdout)?;
         assert_eq!(
             checked.status.success(),
             passes,
             "staged {mode:?}: {}",
-            said(&checked)
+            String::from_utf8_lossy(&checked.stderr)
         );
         assert!(
             json.to_string().contains("assert-index"),
@@ -73,11 +101,11 @@ run = ["git", "diff", "--no-index", "--quiet", "--", "expected", "value"]
     let value = repo.join("member/value");
     std::fs::write(&value, b"base\n").expect("baseline");
     std::fs::write(repo.join("member/expected"), b"pass\n").expect("expected");
-    git(repo, &["init", "-q"]);
-    git(repo, &["config", "user.name", "Test"]);
-    git(repo, &["config", "user.email", "test@example.com"]);
-    git(repo, &["add", "."]);
-    git(repo, &["commit", "-qm", "baseline"]);
+    git(repo, &["init", "-q"])?;
+    git(repo, &["config", "user.name", "Test"])?;
+    git(repo, &["config", "user.email", "test@example.com"])?;
+    git(repo, &["add", "."])?;
+    git(repo, &["commit", "-qm", "baseline"])?;
     // A corrupt on-disk manifest would prevent either run if discovery consulted the working tree.
     std::fs::write(repo.join("member/asymptote.toml"), "invalid TOML!").expect("unstaged manifest");
     for (indexed, on_disk, passes) in [
@@ -85,10 +113,69 @@ run = ["git", "diff", "--no-index", "--quiet", "--", "expected", "value"]
         (&b"fail\n"[..], &b"pass\n"[..], false),
     ] {
         std::fs::write(&value, indexed).expect("to stage");
-        git(repo, &["add", "member/value"]);
+        git(repo, &["add", "member/value"])?;
         std::fs::write(&value, on_disk).expect("later edit");
         let index = std::fs::read(repo.join(".git/index")).expect("index before check");
         assert_result(repo, passes, on_disk, &index)?;
+    }
+    Ok(())
+}
+
+#[test]
+fn staged_cargo_builds_cannot_replace_a_working_tree_binary()
+-> Result<(), Box<dyn std::error::Error>> {
+    let scene = tempfile::tempdir()?;
+    let repo = scene.path().join("repo");
+    let shared = scene.path().join("shared-cargo-target");
+    std::fs::create_dir_all(repo.join("src"))?;
+    std::fs::create_dir_all(repo.join(".cargo"))?;
+    std::fs::write(
+        repo.join("Cargo.toml"),
+        "[package]\nname='indexed-proof'\nversion='0.0.0'\nedition='2024'\n",
+    )?;
+    std::fs::write(
+        repo.join("src/main.rs"),
+        r#"fn main() { assert_eq!(include_str!("../value"), "good"); }"#,
+    )?;
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        " [[tools]]\nid='cargo-proof'\ngroups=['local']\ntarget='value'\nrun=['cargo','run','--quiet','--offline']\n",
+    )?;
+    std::fs::write(
+        repo.join(".cargo/config.toml"),
+        format!(
+            "[build]\ntarget-dir = {}\n",
+            serde_json::to_string(&shared)?
+        ),
+    )?;
+    std::fs::write(repo.join("value"), "baseline")?;
+    git(&repo, &["init", "-q"])?;
+    git(&repo, &["config", "user.name", "Test"])?;
+    git(&repo, &["config", "user.email", "test@example.com"])?;
+    git(&repo, &["add", "."])?;
+    git(&repo, &["commit", "-qm", "baseline"])?;
+    for (index, disk, staged_passes) in [("good", "bad", true), ("bad", "good", false)] {
+        std::fs::write(repo.join("value"), index)?;
+        git(&repo, &["add", "value"])?;
+        std::fs::write(repo.join("value"), disk)?;
+        for (scope, pass) in [("staged", staged_passes), ("working-tree", !staged_passes)] {
+            let result = cli(&repo)
+                .env_remove("CARGO_TARGET_DIR")
+                .env_remove("CARGO_BUILD_TARGET_DIR")
+                .env_remove("CARGO_BUILD_BUILD_DIR")
+                .args(["check", "--json", "--diff", scope])
+                .output()?;
+            assert_eq!(
+                result.status.success(),
+                pass,
+                "{scope} must see its own Cargo artifacts, index={index}, disk={disk}: {}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            assert!(
+                String::from_utf8_lossy(&result.stdout).contains("cargo-proof"),
+                "Cargo must run in both modes"
+            );
+        }
     }
     Ok(())
 }

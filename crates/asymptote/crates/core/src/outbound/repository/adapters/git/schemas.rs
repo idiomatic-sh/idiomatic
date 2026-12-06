@@ -20,7 +20,10 @@ pub(super) enum GitSchemaError {
     ObjectId(String),
     /// Git could not supply the absolute path to the selected index.
     #[error("git rev-parse did not return an absolute index path")]
-    IndexPath,
+    IndexPath,    /// A Git path was empty or contained a NUL byte.
+    #[error("Git returned an empty or NUL-containing pathname")]
+    InvalidPath,
+
 }
 
 /// What `git diff --name-status -z` printed.
@@ -167,6 +170,9 @@ pub(super) fn paths(raw: &str) -> Vec<RepoPath> {
 
 /// Decode one raw Git pathname without replacing bytes on Unix.
 pub(super) fn wire_path(path: &[u8]) -> Result<&std::ffi::OsStr, RepositoryError> {
+    if path.is_empty() || path.contains(&0) {
+        return Err(failed(&GitSchemaError::InvalidPath));
+    }
     #[cfg(unix)]
     let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
     #[cfg(not(unix))]

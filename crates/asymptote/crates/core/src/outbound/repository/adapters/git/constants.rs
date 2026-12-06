@@ -172,3 +172,5 @@ pub(super) const RESTORED_PATHS: [&str; 5] = [
     "--pathspec-from-file=-",
     "--pathspec-file-nul",
 ];
+/// Private Cargo outputs shared by all tools in one staged checkout.
+pub(super) const STAGED_ARTIFACTS: &str = ".git/asymptote-artifacts";
