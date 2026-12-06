@@ -965,9 +965,10 @@ The `inst` column follows the independent utility when Ryo exercises it. P6 on a
 A focused aarch64 check ran 10,000 verified `table.row_lookup.build` operations on the frozen Django input (SHA-256 `100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f`) from [table PR #75](https://github.com/idiomatic-sh/idiomatic/pull/75). An independent gperftools 2.16-1 on-CPU timer captured 382 native stack samples; source-attributed frames include span close and snapshot in `tools/instrumentation/src/recording.rs` at lines 178 and 141 of the measured candidate. The raw profile SHA-256 was `a03302e9cd6a94e29676a38afecf66fab40e46b4ec426e2c458f476f776e4659`. A machine with access to Linux perf must also produce the integrated P6 collector receipt. The focused check can be repeated on a release benchmark with debug information:
 
 ```sh
-CPUPROFILE=/tmp/table-recording.prof CPUPROFILE_FREQUENCY=1000 LD_PRELOAD="$LIBPROFILER" \
-  "$TABLE_BENCH" --case table.row_lookup.build --samples 10000 > /tmp/table-recording.tsv
-google-pprof --text --lines --cum "$TABLE_BENCH" /tmp/table-recording.prof
+capture_dir=$(mktemp -d)
+CPUPROFILE="$capture_dir/table-recording.prof" CPUPROFILE_FREQUENCY=1000 LD_PRELOAD="$LIBPROFILER" \
+  "$TABLE_BENCH" --case table.row_lookup.build --samples 10000 > "$capture_dir/table-recording.tsv"
+google-pprof --text --lines --cum "$TABLE_BENCH" "$capture_dir/table-recording.prof"
 ```
 
 | Id | tab |tree|sym|rel|ops|rql|plan|prog|scr|exe|proj|lang|store|cache|corp|sched|L9|lint|val|sdk|cli|bm|prof|inst|

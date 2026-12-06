@@ -16,13 +16,13 @@ Refresh S1-S10 only in the new scope review, using its exact snapshot and receip
 For all 24 specs, verify each applicable REVIEW-CHECKLIST section 6 line checked by reading, script or stub compile.
 Record evidence for each PASS and reasons for inapplicable lines. Build and Tastemaker-on-code rows belong to the
 builder and integrator. Every build page must pass Q1-Q7. Require a fresh all-targets, all-features offline compile
-with warnings denied for the 32 generated packages, including fit tests, SDK test wiring and composition probe,
+with warnings denied for the generated packages, fit tests, SDK wiring and composition probe identified in [BUILD §3](BUILD.md#step-3-build-in-dependency-waves),
 and the separate benchmark tool/process probes. BUILD.md section 3 gives the harness.
 
 ## 2. Design and flow
 
 Build 139 supplies the reference answers and speed. Take the fastest measured code for each component from its named
-revision with all seven upgrades in the initial work. The domain owns measure, table, tree, symbols, relations,
+revision with all seven upgrades in the initial work. The domain owns table, tree, symbols, relations,
 operators, ryoql, plan and programs. Application owns screen, execute and project. Outbound owns language, store,
 cache, corpus, scheduler and profile. Nine languages implement the language contract. Inbound owns lint and validate.
 The SDK and command line compose the dependencies. The product package installs only ryo. Bead .28 owns the separate
@@ -122,3 +122,93 @@ cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-ryo-profiler --locke
 ```
 
 Require the three named cases in outbound/profile/tests.tsv rows 17-19 to execute and pass.
+
+## Domain package test acceptance
+
+At each domain build step select the current domain role placement and compare the whole
+package with its [closed inventory](PATTERN.md#closed-domain-package-inventory). Use the
+target paths in its first tree and its explicit test-migration table. Source revision,
+path and range columns retain their historical meaning. A mixed source range can appear
+twice when its state and its operations go to different roles; carry each part once.
+
+
+For every domain PR, place package-level contract and allocation cases under `tests/suites/<subject>/`
+and replay cases under `benches/suites/<concept>.rs`. The Cargo entry points remain in `tests/` and
+`benches/`. The [domain test suites](PATTERN.md#domain-test-suites) define the roles for tests, support
+and fixture manifests. Keep source-local unit tests and native UI or BDD harnesses with their existing
+assertions. When migrating an older work order, carry its named cases, inputs, expected answers and bounds
+to the new locations. The migration crosswalk at the top of each linked domain spec governs the target
+paths and command names wherever an older brief, sheet or inventory still uses the previous destination.
+Keep the original revisions, source paths, predicate names and expected results for traceability. Update
+the destination columns and command consumers when implementing the migration.
+
+1. **Prep (PR 0).** Resolve the domain TM placement and prove the layout against clean and deliberately
+   broken examples. Use the [domain test placement](tm-entries.md#domain-test-placement) for the controls.
+2. **First shipped domain package (table, PR 2).** Compile and run the applicable contract and allocation targets
+   separately. These contain ordinary Rust `#[test]` functions. Run the shared runner's report/parser
+   regression in its own dev-tooling package. Table only depends on that tooling for development.
+3. **Remaining domain PRs (3, 4, 9, 10, 11, 13 and 16).** Apply the same placement to each package.
+   The work order determines which subjects have contract cases and which have allocation guarantees.
+   Use the existing PR table for each package's concrete workload. Exercise each native harness separately.
+4. **Integration (.26).** For each domain join, compare Cargo's discovered tests and actual passing names
+   against the required cases in the crate's tests.tsv. Reject an empty run or a suite Cargo never reached.
+   Run each profiled allocator case in a fresh process, or serialize with a verified fresh counter per case.
+   When validating an individual invocation, use the exact libtest name and require one test to pass.
+   Keep the existing checks on measured blocks, bytes, growth and final product performance.
+
+The Ryo CI `check` group runs `domain-layout` and `domain-suites`. To reproduce the runtime
+check from this workspace, run `python3 scripts/verify-domain-suites.py`; add
+`--package idiomatic-sh-ryo-table` for one joined crate. It reads the package’s independent
+`tests.tsv`, checks Cargo discovery and verifies passing case names, including the subject and
+role in each native module path. Each allocation case gets a fresh process. Ordinary unit tests,
+named rows of a case table, compile-fail doctests, BDD scenarios and UI diagnostics retain their
+respective runners. For a restated unit predicate whose source name differs, record its Cargo
+name in the inventory’s `cargo_case` column. The fixture check compares the work-order paths,
+manifest roles and SHA-256 digests before running a suite.
+
+From `crates/ryo/tmp`, the table owner runs both integration targets and the performance target.
+
+```bash
+cargo test --locked -p idiomatic-sh-ryo-table --test contracts
+cargo test --locked -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+```
+
+## Crate PR landing gates
+
+Verify the exact crate PR head before stacking a dependent implementation. From the package directory (or `crates/ryo/tmp`), run the package checks below with each work order’s applicable toolchain and lockfile.
+
+```sh
+cargo fmt -p "$pkg" -- --check
+RUSTFLAGS=-Dwarnings cargo check --locked --offline --all-targets --all-features -p "$pkg"
+cargo clippy --locked --offline --all-targets --all-features -p "$pkg" -- -D warnings
+cargo test --locked --offline --all-features --no-fail-fast -p "$pkg"
+```
+
+Run the applicable unit, integration, doc, native UI/BDD and isolated allocation tests. Run the package's
+real-data replays and compare the checked answers and costs on the same capture. Run the full Tastemaker
+check scoped to the package and all other applicable lints from [BUILD §5](BUILD.md#5-done-when). Record commands, revision,
+results and remaining findings.
+
+When a Rust declaration uses `#[must_use]`, put the reason at the declaration, for example
+`#[must_use = "Dropping the guard releases the lock."]`. The compiler shows this message to
+the caller. Tastemaker's `idiomatic.ryo/must-use-reason` checks the built-in attribute on
+all Ryo package source and test targets, including attributes inside `cfg_attr`. It requires a
+string literal containing a non-whitespace character after Rust decodes it. A raw string is
+valid. Macro expressions such as `concat!(…)` and `include_str!(…)` must be replaced by the
+literal reason. Tastemaker checks written attributes before macro expansion. Review checks that
+the reason explains the consequence of ignoring this particular result.
+
+Every ignored test states why it is skipped. Clippy's `ignore_without_reason` checks bare
+`#[ignore]`. Tastemaker's `idiomatic.ryo/nonblank-ignore-reason` rejects an explicit empty
+or whitespace-only string, including one inside `cfg_attr`.
+
+When a public contract changes, compile every already migrated consumer affected by that contract
+against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
+the new revision. A package passes when all applicable checks pass and findings are resolved.
+An unchanged baseline count or a passing replay accounts for only the check it measures.
+
+At the first stack head that links the whole engine, run the integrated program on the pinned
+real corpus. Verify its outputs and that the profiling kit reaches the declared component
+points. The package gates provide feedback as each crate lands; the integrated run verifies
+the linked path across crate boundaries.

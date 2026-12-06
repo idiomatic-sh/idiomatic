@@ -563,7 +563,7 @@ impl<I: Instruments> RuleBudget for ResidentBudget<I> {
         let outcome = match &result { Ok(BudgetCheck::Fits) => "fits", Ok(BudgetCheck::Exceeds) => "exceeds",
                                       Err(_) => "read_error" };
         self.kit.outcome(point, outcome.into());
-        self.kit.leave(start, &row_counts(1, 1));
+        self.kit.leave(start, &row_counts(1.into(), 1.into()));
         result
     }
 }
@@ -683,7 +683,7 @@ struct PointCounts {
     /// Completions compared with starts to detect an unfinished operation.
     leaves: u64,
     /// Reported counters summed by the producing operation’s label.
-    named: HashMap<&'static str, u64>,
+    named: Vec<instrumentation::MeasurementCount>,
     /// Occurrences by stable outcome name, so tests can distinguish branch results.
     outcomes: HashMap<&'static str, u64>,
 }
@@ -701,7 +701,11 @@ impl Instruments for PointLog {
         let counts = log.entry(point).or_default();
         counts.leaves += 1;
         for count in supplied {
-            *counts.named.entry(count.name.into()).or_default() += u64::from(count.value);
+            if let Some(total) = counts.named.iter_mut().find(|total| total.name == count.name) {
+                total.value = (u64::from(total.value) + u64::from(count.value)).into();
+            } else {
+                counts.named.push(*count);
+            }
         }
     }
 
@@ -942,10 +946,10 @@ fn population_contract<S: Tables, I: Instruments>(
 }
 
 /// The two counters this Ryo operation reports.
-fn row_counts(input: u64, output: u64) -> [instrumentation::MeasurementCount; 2] {
+fn row_counts(input: instrumentation::CountAmount, output: instrumentation::CountAmount) -> [instrumentation::MeasurementCount; 2] {
     use instrumentation::count_literal;
     [
-        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
-        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output },
     ]
 }

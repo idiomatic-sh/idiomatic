@@ -825,7 +825,7 @@ fn rows_prefix<E: LintEnv, R>(
         })?;
         Ok(run((ports.lint)(bytes), inventory))
     })();
-    ports.instruments.leave(start, &row_counts(queries.len() as u64, u64::from(answer.is_ok())));
+    ports.instruments.leave(start, &row_counts((queries.len() as u64).into(), u64::from(answer.is_ok()).into()));
     answer
 }
 
@@ -840,7 +840,7 @@ fn rows_refusal<E: LintEnv<Instruments = LocalInstruments>>(
     let point = instrumentation::point_literal(b"lint.rows");
     let slice = &events[start..];
     assert!(matches!(slice.first(), Some(Event::Entered(p)) if *p == point));
-    assert!(matches!(slice.last(), Some(Event::Left(p, out)) if *p == point && out.as_slice() == row_counts(queries.len() as u64, 0)));
+    assert!(matches!(slice.last(), Some(Event::Left(p, out)) if *p == point && out.as_slice() == row_counts((queries.len() as u64).into(), 0.into())));
 }
 
 /// Session/entry.rs:303–309. A caller can hold independent compiled sets indexed by the original sorted glob keys.
@@ -1142,10 +1142,10 @@ impl<S: Tables, F: Fn(&mut ryo_cross_file::Handover<S>) + Send + Sync>
 }
 
 /// The two counters this Ryo operation reports.
-fn row_counts(input: u64, output: u64) -> [instrumentation::MeasurementCount; 2] {
+fn row_counts(input: instrumentation::CountAmount, output: instrumentation::CountAmount) -> [instrumentation::MeasurementCount; 2] {
     use instrumentation::count_literal;
     [
-        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
-        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_in"), value: input },
+        instrumentation::MeasurementCount { name: count_literal(b"rows_out"), value: output },
     ]
 }

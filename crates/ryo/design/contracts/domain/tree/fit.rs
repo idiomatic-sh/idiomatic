@@ -477,24 +477,37 @@ impl TreeWrite for CallLog {
     }
 }
 
+/// Boundary and direction observed by the per-file locator.
+#[derive(Debug, PartialEq, Eq)]
+enum SpanEvent {
+    Entered(PointName),
+    Left(PointName),
+}
+
+/// Point and counters emitted by the indexed tree operation.
+struct CompletedSpan {
+    point: PointName,
+    counts: Vec<MeasurementCount>,
+}
+
 /// Records entry and exit order across locator clones for the per-file assertions.
 #[derive(Clone, Default)]
 struct PointLog {
-    events: std::sync::Arc<Mutex<Vec<(PointName, bool)>>>,
-    counts: std::sync::Arc<Mutex<Vec<(PointName, Vec<MeasurementCount>)>>>,
+    events: std::sync::Arc<Mutex<Vec<SpanEvent>>>,
+    counts: std::sync::Arc<Mutex<Vec<CompletedSpan>>>,
 }
 
 impl Instruments for PointLog {
     type Start = PointName;
 
     fn enter(&self, name: PointName) -> PointName {
-        self.events.lock().unwrap().push((name, true));
+        self.events.lock().unwrap().push(SpanEvent::Entered(name));
         name
     }
 
     fn leave(&self, name: PointName, counts: &[MeasurementCount]) {
-        self.counts.lock().unwrap().push((name, counts.to_vec()));
-        self.events.lock().unwrap().push((name, false));
+        self.counts.lock().unwrap().push(CompletedSpan { point: name, counts: counts.to_vec() });
+        self.events.lock().unwrap().push(SpanEvent::Left(name));
     }
 
     fn outcome(&self, _: PointName, _: OutcomeName) {}
@@ -560,7 +573,7 @@ fn points() {
             assert!(matches!(locate.place_of(bytes, Offset::from(1)), Place::At { .. }));
         }
         assert_eq!(kit.events.lock().unwrap()[4 * file..],
-            [(reset, true), (reset, false), (fill, true), (fill, false)]);
+            [SpanEvent::Entered(reset), SpanEvent::Left(reset), SpanEvent::Entered(fill), SpanEvent::Left(fill)]);
     }
 }
 
@@ -731,7 +744,7 @@ fn lazy_tree_index_reports_its_actual_table_counters() {
     }
     let observed = instruments.counts.lock().unwrap();
     assert_eq!(observed.len(), 1);
-    let (point, counts) = &observed[0];
+    let CompletedSpan { point, counts } = &observed[0];
     assert_eq!(<&str>::from(*point), "table.row_lookup.build");
     let quantities: Vec<_> = counts.iter().map(|count| (<&str>::from(count.name), u64::from(count.value))).collect();
     assert_eq!(quantities, [("rows_in", 3), ("rows_out", 3)]);
