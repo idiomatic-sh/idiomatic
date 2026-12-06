@@ -728,6 +728,13 @@ native-suite-modules = [
 ]
 internal-crates = []
 test-contracts = [
+  { path = "ryo_measure::instruments::service::off" },
+  { path = "ryo_replay::Capture" },
+  { path = "ryo_replay::Capture::load" },
+  { path = "ryo_replay::Capture::manifest" },
+  { path = "ryo_replay::OperationId" },
+  { path = "ryo_replay::OperationId::new" },
+  { path = "ryo_replay::ReplayError" },
   { path = "ryo::linter::CaseSource" },
   { path = "ryo::linter::Cell::File" },
   { path = "ryo::linter::Cell::Text" },
@@ -812,8 +819,8 @@ rule = "idiomatic.arch/internal-package-allowlist"
 include = ["crates/domain/idiomatic-sh-ryo-table/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
-allowed-packages = []
-dev-packages = []
+allowed-packages = ["idiomatic-sh-ryo-measure"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
 rule = "idiomatic.arch/internal-package-allowlist"
