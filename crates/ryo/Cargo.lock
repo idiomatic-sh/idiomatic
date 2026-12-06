@@ -1533,6 +1533,7 @@ name = "idiomatic-sh-ryo-measure"
 version = "0.2.0"
 dependencies = [
  "divan",
+ "idiomatic-sh-ryo-replay",
 ]
 
 [[package]]

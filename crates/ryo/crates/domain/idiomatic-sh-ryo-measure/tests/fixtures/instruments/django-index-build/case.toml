@@ -1,0 +1,22 @@
+format = 1
+corpus = "django/django"
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "9ef7ff37a3d764be32cc1b2131844349d95ab338"
+reference_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+source = "django/db/models/query.py"
+workload = "One cold file, Python Ruff gate with 413 selected rules, one worker, first index. Build 139 supplied the keys and expected rows."
+producer = "On the engine revision above, run cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --case table.row_lookup.build --samples 1. Retain the POINT name, calls, rows_in and rows_out. The new adapter recorded the span during this candidate replay."
+table_capture_sha256 = "a7d49dedf067c254c507b04d1aff6f9fbde4a9327047849fafce2c7ed40cf473"
+selection = "One completed point with no outcome in the selected operation. Timing values vary and are excluded."
+[[files]]
+path = "spans.tsv"
+roles = ["input", "expected"]
+sha256 = "5d51a661180fc3125e933a3e88cdb9d0d486f33c3f64b0e39ac3019252dfa622"
+[operations]
+"measure.instruments.span" = 1
+[[points]]
+operation = "measure.instruments.span"
+point = "table.row_lookup.build"
+calls = 1
+rows_in = 1043
+rows_out = 1043
