@@ -9,6 +9,8 @@
 | `asymptote check --hook pre-commit` | Match staged paths against the tools in the hook’s configured groups. |
 | `asymptote check --groups local` | Select every tool in the group. |
 
+Commit as you go and run `asymptote check --groups local --since HEAD~1` from the product directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
+
 **Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. Without one, the tool runs every time its group is selected; keep shared and cross-product CI checks in this form.
 
 ### Example on the refactor branch
