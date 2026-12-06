@@ -417,8 +417,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          become a second `ColumnPool`, not a second store
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with a bench-local zero-sized
-   Instruments mock
-      and store-local inputs: main's `facts` restored over `Stores` (`read_keep_and_finish`), plus `tables/*`,
+      Instruments mock and store-local inputs: main's `facts` restored over `Stores` (`read_keep_and_finish`), plus `tables/*`,
       `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
       performance/store maps store_factory/worker to share and worker creation; tables/write to write, write_prefix,
       write_retained, row, append, gather, take, column and finish; tables/fill to write_filled, filled, raw,

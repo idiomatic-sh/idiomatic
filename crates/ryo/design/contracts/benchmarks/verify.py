@@ -189,7 +189,7 @@ def meter(directory):
                 require(int(values[outcome]) == count, f"wrong {lib}/{point}/{outcome}")
     problems = []
     checker["check_outputs"](data, (directory / "meter.txt").read_text(), checker["matrix"](str(CHECK.parents[1])),
-                             "ryo_measure", problems)
+                             "instrumentation", problems)
     # Native-only point captures need not run the out-of-process profilers.
     point_errors = [msg for msg in problems if not re.match(r"^(MISSING P[0-9]+ |INVALID (UNIT|BREAKDOWN|COMPONENT) |NONZERO P[0-9]+ )", msg)]
     require(not point_errors, "\n".join(point_errors))
@@ -201,7 +201,7 @@ def profile(directory):
 
 CHECK = Path(__file__).resolve().parents[1] / "checks/profiling.py"
 BUILD_KINDS = ("P39-binary-bytes", "P40-compile-s")
-BENCH_ONLY = set("benchmark benchmark_contracts profile_tools ryo_profile ryo_go ryo_html ryo_css "
+BENCH_ONLY = set("benchmark benchmark_contracts profile_tools ryo_replay ryo_profile ryo_profiler ryo_go ryo_html ryo_css "
                  "ryo_markdown ryo_json ryo_toml".split())
 
 
@@ -210,6 +210,44 @@ def raw(directory, row):
     require(path.is_relative_to(directory.resolve()), f"artifact outside capture {path}")
     require(path.is_file() and path.stat().st_size, f"missing raw evidence {path}")
     return path
+
+
+def startup_ir(report, image):
+    """Reconcile exclusive per-function Ir with the complete, identified plain or metered run."""
+    import shlex
+    command, = [line[4:].strip() for line in report.read_text().splitlines() if line.startswith("cmd:")]
+    require(Path(shlex.split(command)[0]).name == image, f"wrong Callgrind executable for {image}")
+    annotated = subprocess.check_output(["callgrind_annotate", "--inclusive=no", "--show=Ir", "--threshold=100",
+                                         "--show-percs=no", "--auto=no", str(report)], text=True)
+    raw_total, = re.findall(r"(?m)^\s*([\d,]+)\s+PROGRAM TOTALS$", annotated)
+    total = int(raw_total.replace(",", ""))
+    body = annotated.split("file:function", 1)[1]
+    entries = [(int(amount.replace(",", "")), symbol) for amount, symbol in
+               re.findall(r"(?m)^\s*([\d,]+)\s+([^\n]+)$", body)]
+    require(total > 0 and sum(amount for amount, _ in entries) == total, "incomplete startup instruction attribution")
+    require(any(re.search(r"(?:/crates/ryo/|\bryo(?:_\w+)?::)", symbol) and count > 0 for count, symbol in entries),
+            f"missing product debug attribution for {image}")
+    shared = recorded = 0
+    for count, entry in entries:
+        source, _, function = entry.partition(":")
+        # A product function generic over Off still belongs to the product.
+        if "/tools/instrumentation/src/" in source or function.lstrip("<").startswith("instrumentation::"):
+            shared += count
+        if "/tools/instrumentation/src/recording.rs" in source or function.lstrip("<").startswith("instrumentation::recording::"):
+            recorded += count
+    return shared, recorded
+
+
+def off_startup(directory, startup, control, row):
+    """Require measured zero on the actual Off binary and sensitivity on its same-revision metered twin."""
+    image = startup["target"].removeprefix("image:")
+    require(startup["target"] == "image:" + image and startup["workload"] == "zero-file", "expected plain zero-file image")
+    require(control["target"] == startup["target"] + "_metered" and control["revision"] == startup["revision"],
+            "wrong metered control for Off startup")
+    require(row["value"] == 0 and startup_ir(raw(directory, row), image)[0] == 0,
+            "plain startup executed attributable instrumentation instructions")
+    require(startup_ir(raw(directory, control), image + "_metered")[1] > 0,
+            "metered control has no attributable recorder instructions")
 
 
 def build_amount(build, receipt, measure, identity, library):
@@ -316,7 +354,10 @@ def join(build, bench, work, zero, libraries, single=False):
             checker["check_artifact"](folder, measure, lib, row)
             artifact = raw(folder, row)
             if measure == "P12":
-                require(row["value"] > 0, f"no startup instructions for {lib}")
+                if lib == "instrumentation":
+                    off_startup(folder, startup, row["recording_control"], row)
+                else:
+                    require(row["value"] > 0, f"no startup instructions for {lib}")
             if measure == "P6":
                 require(type(row["value"]) is int and row["value"] > 0, f"no samples for {lib}")
                 # The frame map names the decoded symbols, including inline frames, from this executable.

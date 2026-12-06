@@ -34,7 +34,7 @@ gate-outcome.md and gate-nocopy.md.
 | NF | The cell's measured noise floor from nf139. Compare both arms in the same window, three passes each. |
 | G1–G6 | Use gate-nocopy.md section 6 verbatim for every requirement, image and control. |
 | P1–P40 | The measures in profiling.md section 8.2. P10 is retired, leaving 39 active measures. |
-| Instruments | The injected measuring trait of domain/measure. InstrumentsOff is its no-op implementation. |
+| Instruments | The injected trait `instrumentation::Instruments`. The standalone package provides `instrumentation::Off`. |
 
 G1 applies on fastapi, dagster, hono, ripgrep and root replay. On each, both total Ir and each non-std crate with at
 least 1% of baseline workload Ir must stay within +0.2% of build 139. Smaller crates count in the total only.
@@ -156,7 +156,7 @@ equivalent types across callers even when their spellings differ.
 probe their public constructors and readers. A synthetic stub field supplies no evidence about the real layout.
 
 **B5.** No signature exposes physical storage or ownership (slot arrays, column buffers or owned cell vectors).
-Logical counts, shapes and projections such as RowsIn, RowsOut and ColumnNumber keep their domain meanings. Exercise
+Logical counts, shapes and projections such as table’s named `rows_in` and `rows_out` counters and its `ColumnNumber` keep their domain meanings. Exercise
 a second backend through the same signatures (PATTERN.md section 6.5).
 
 ### 6.C Dependency injection
@@ -543,7 +543,7 @@ process_cpu, request and provider.
 edit_cpu edit_wall` hold beyond NF (the one-edit bar unchanged).
 
 **N6.** CPU samples (P6), out of process: the crate's lib appears in `P6-samples` of the run profile (lint-path
-crates) or the crate's profile (others), non-zero.
+crates) or the crate's profile (others), non-zero. When the shared recorder runs, require an attributed `instrumentation::recording` frame in its metered stack evidence. Plain startup requires measured zero exclusive instrumentation Ir with a positive complete run and positive metered control (profiling.md `8.3).
 
 **N7.** Off-CPU (P7), point: every point of the crate has `off_cpu_ns` in its clock row (where applicable).
 
@@ -701,7 +701,7 @@ compilation unit in the build profile.
 | N48 | Run counters adapter | Before: read brief. Build: clock and process receipts. |
 
 **N40.** Tool: clock. The crate's points drive `InstrumentsClockAdapter`. The metered run has a clock row per point.
-With `InstrumentsOff`, none.
+With `Off`, none.
 
 **N41.** Tool: allocations. The crate's points drive `InstrumentsAllocationsAdapter`. An allocations row per point
 in the dedicated ryo-profile-alloc allocations run.
@@ -727,7 +727,7 @@ entered point in the dedicated ryo-profile-alloc heap run.
 host supports it, `unsupported` elsewhere.
 
 **N48.** Run counters: ScanClocks, spread's child_cpu, phase readings and worker_cpu are measured only through
-InstrumentsRunCountersAdapter. Product and gate mains inject InstrumentsOff. Metered mains inject
+InstrumentsRunCountersAdapter. Product and gate mains inject Off. Metered mains inject
 factory::on(TraceFile(..)). Check the seven phases in N3 plus bound_proofs and worker_cpu in CHECK_SESSION clocks.
 Match all nine to their build-139 sources (worker_cpu comes from child_cpu and feeds the signed admission residual).
 Compare phase performance on matched measuring runs separately from the bar gate. The plain image emits neither
@@ -772,11 +772,11 @@ and attach the receipt.
 
 **N53.** Only composition roots select tools. No engine crate names ryo_profile, profile_tools or a real tool, or
 calls a clock, allocator counter, tracing span or profiler directly. All product and gate compositions pass
-InstrumentsOff. Follow the dedicated profiler processes, metered image mains and SDK user's Linter::instrumented in
+Off. Follow the dedicated profiler processes, metered image mains and SDK user's Linter::instrumented in
 N40–N48. Apply instruments-composed-at-edge and no-local-timing. Verify the injected report, all enabled tools and
 the Off path.
 
-**N54.** The product and every gate image compose InstrumentsOff, including run counters, and emit no METER on gate
+**N54.** The product and every gate image compose Off, including run counters, and emit no METER on gate
 stderr. Apply G1 and every requirement of gate-nocopy.md G4–G6 as written. Inspect readable release symbol tables
 for all listed images and patterns, with the planted profiler control. Separately verify manifest, source, normal
 dependency tree, features, build and installed binaries. Installing idiomatic-sh-ryo builds and installs only ryo
@@ -784,13 +784,13 @@ and compiles no profiling tool crate. The standalone tools/profiler package supp
 ryo-profile-alloc (D5).
 
 **N55.** Each per-step point (a kernel run, about 1 µs) has the brief's landing-gate line "+0.2% instructions or
-less against build 139 on fastapi and dagster, with InstrumentsOff".
+less against build 139 on fastapi and dagster, with Off".
 
 **N56.** The work order states it: brief.md has its `PROFILE` item with TAKES INSTRUMENTS, POINTS, NOT MEASURED AT A
 POINT, SWAPPABLE PARTS, OWNS, BENCH and its DONE WHEN commands, each with its expected result and executor resolved
 as in I1/I4.
 
-**N57.** IMPORTS: every non-language crate that takes `Instruments` names `measure` in its sheet's IMPORTS line and
+**N57.** IMPORTS: every non-language crate that takes `Instruments` names `instrumentation` in its sheet's IMPORTS line and
 its brief's MAY IMPORT. A language reaches it through `ryo_language`'s re-export (`ryo_language::Instruments`), so
 its IMPORTS line and MAY IMPORT set are both exactly `language` (D5 import comparison).
 
@@ -814,7 +814,7 @@ from pathlib import Path
 import re
 
 layers = {
-    "domain": "measure table tree symbols relations operators ryoql plan programs",
+    "domain": "table tree symbols relations operators ryoql plan programs",
     "application": "screen execute project",
     "outbound": "language store cache corpus scheduler profile",
     "inbound": "lint validate",
