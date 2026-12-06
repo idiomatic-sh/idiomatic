@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 publish = true
 description = "Ryo executable-program ownership, admission and invocation lifecycle"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
 autobenches = false
 
 [lib]
