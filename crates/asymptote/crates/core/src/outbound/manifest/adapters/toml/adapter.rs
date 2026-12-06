@@ -12,9 +12,9 @@ use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{HookTable, Products};
 use asymptote_values::domain::inputs::constants::SEPARATOR;
-use asymptote_values::domain::manifest::service::{pinned};
+use asymptote_values::domain::manifest::service::pinned;
 use asymptote_values::domain::manifest::types::{
-    Group, Manifest, Member,  Pin, ProductRoot, Satisfaction, Version,
+    Group, Manifest, Member, Pin, ProductRoot, Satisfaction, Version,
 };
 
 /// The TOML manifest adapter.

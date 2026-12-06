@@ -1,16 +1,14 @@
 //! The `reports` service: whether a kept report or run still holds, with no IO and no ports.
 
-use super::constants::{
-    ABSENT, RACY,
-};
+use super::constants::{ABSENT, RACY};
 use super::types::{
-    Digest, FileDigest, FileRecord, FileState, Keeping, Listed, NamedInput, Observed,
-    Recorded, Report, Scanned, Stamped, Stats,
+    Digest, FileDigest, FileRecord, FileState, Keeping, NamedInput, Observed, Recorded, Report,
+    Scanned, Stamped, Stats,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::domain::judgement::types::{Failure, Inventory, Run, Status};
-use crate::domain::operations::types::{PerfKey, Record};
+use crate::domain::operations::types::PerfKey;
 use crate::domain::perf::types::{Measured, Measurement};
 use crate::domain::violations::types::{RepoPath, ToolId, Violation};
 
@@ -86,29 +84,6 @@ pub fn recorded(known: &Recorded, stats: &Stats, read: &[FileDigest]) -> Recorde
         files,
         taken: stats.taken,
     }
-}
-
-/// The run of `tool` a report kept under `stamp`, when it completed: inputs that did not move give the same answer.
-#[must_use]
-pub fn reusable<'a>(report: &'a Report, tool: &ToolId, stamp: &Digest) -> Option<&'a Scanned> {
-    report.scanned.iter().find(|scanned| {
-        &scanned.run.tool == tool
-            && scanned.run.status == Status::Completed
-            && scanned.stamp == Stamped::Digested(stamp.clone())
-    })
-}
-
-/// The files a judgement rests on beyond the tools' listed inputs: each a violation is in, and each a record judged
-/// is of, sorted.
-#[must_use]
-pub fn unlisted(listed: &Listed, violations: &[Violation], accepted: &[Record]) -> Vec<RepoPath> {
-    let touched: BTreeSet<&RepoPath> = violations
-        .iter()
-        .map(|found| &found.path)
-        .chain(accepted.iter().map(|record| &record.key.path))
-        .filter(|path| !listed.stamps.contains_key(*path))
-        .collect();
-    touched.into_iter().cloned().collect()
 }
 
 /// The runs of a report that failed.
@@ -224,25 +199,6 @@ pub fn retained(previous: &[Scanned], configured: &[ToolId], selected: &[ToolId]
             configured.contains(tool)
                 && !selected.contains(tool)
                 && scanned.run.status == Status::Completed
-                
-        })
-        .map(|scanned| Scanned {
-            keeping: Keeping::Retained,
-            ..scanned.clone()
-        })
-        .collect()
-}
-
-/// The completed, stamped runs of `previous` of the tools in `failed`, each kept only for a later check to reuse: a tool
-/// whose run failed this time keeps the answer of the last run that completed.
-#[must_use]
-pub fn replaced(previous: &[Scanned], failed: &[ToolId]) -> Vec<Scanned> {
-    previous
-        .iter()
-        .filter(|scanned| {
-            failed.contains(&scanned.run.tool)
-                && scanned.run.status == Status::Completed
-                
         })
         .map(|scanned| Scanned {
             keeping: Keeping::Retained,

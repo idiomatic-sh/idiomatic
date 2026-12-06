@@ -6,7 +6,7 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 /// A product whose one tool writes its process id and its background child's, then waits on the child.
-const MANIFEST: &str = "[[tools]]\nid = \"slow\"\ngroups = [\"check\"]\nrun = [\"sh\", \"-c\", \"sleep 120 & echo $! > child.pid; echo $$ > tool.pid; wait\"]\ninputs = [\"asymptote.toml\"]\n";
+const MANIFEST: &str = "[[tools]]\nid = \"slow\"\ngroups = [\"check\"]\nrun = [\"sh\", \"-c\", \"sleep 120 & echo $! > child.pid; echo $$ > tool.pid; wait\"]\n";
 
 /// Whether the process `pid` is still there, a zombie not yet reaped included.
 fn alive(pid: &str) -> bool {

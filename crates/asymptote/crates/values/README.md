@@ -4,10 +4,6 @@ The values asymptote's core and its adapters share: what a tool reported, the ma
 
 ## Domains
 
-### captures
-
-The `{name}`s a tool's inputs write, what each takes on disk, and the tool each match makes.
-
 ### git
 
 The words of git's command line the adapters that run git share.

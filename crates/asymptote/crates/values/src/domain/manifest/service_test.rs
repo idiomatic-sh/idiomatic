@@ -184,7 +184,6 @@ fn tool(id: &str) -> Tool {
         groups: vec![group("check")],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
-
     }
 }
 

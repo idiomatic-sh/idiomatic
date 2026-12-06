@@ -119,6 +119,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | `groups` | One or more labels selected by `--groups` or `[hooks]`. |
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
-| `inputs` | Paths the tool reads, each named; a path dependency it reads must be named too, or a change in it reuses the last result. When none changed, the last result is reused. |
 | `timeout-seconds` | How long the tool may run. Default 600. |
 | `tolerance-percent` | For a `bmf` tool: a table of measure name to how many whole percent over its best that measure may be before the run fails. Default 0 for every measure. |
+
+Each selected tool executes its literal argument vector on every check. Braces in an argument reach the command unchanged.

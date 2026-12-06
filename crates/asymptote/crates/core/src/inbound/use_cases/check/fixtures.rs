@@ -499,7 +499,6 @@ pub fn improving() -> Scenario {
         groups: vec![Group("perf".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
-
     });
     Scenario {
         manifest: Arc::new(fake),
@@ -553,34 +552,21 @@ pub fn improved(
     ))
 }
 
-/// The captured product's change that makes its manifest refused: its `run` writes a capture no input does.
-const UNCAPTURED: &str = "a capture no input names";
-
-/// A product on disk, in a git repository, whose one tool `unit` captures each directory of `areas` as `{area}` and
-/// runs once for each, over `areas/a` and `areas/b`; for `UNCAPTURED`, its `run` writes the capture and its inputs
-/// do not.
+/// A real command records the literal braces it received on each execution.
 ///
 /// # Errors
 ///
-/// When the directory cannot be written or git refuses to make it a repository.
-pub fn captured_product(change: &str) -> std::io::Result<tempfile::TempDir> {
+/// Returns the filesystem or Git error when the temporary checkout cannot be created.
+pub fn literal_product() -> std::io::Result<tempfile::TempDir> {
     let product = tempfile::tempdir()?;
     let root = product.path();
-    for area in ["a", "b"] {
-        let directory = root.join("areas").join(area);
-        std::fs::create_dir_all(&directory)?;
-        std::fs::write(directory.join("source.txt"), area)?;
-    }
-    let inputs = if change == UNCAPTURED {
-        "areas"
-    } else {
-        "areas/{area}"
-    };
     std::fs::write(
         root.join("asymptote.toml"),
-        format!(
-            "[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"test -f areas/{{area}}/source.txt\"]\ngroups=[\"check\"]\ninputs=[\"{inputs}\"]\n"
-        ),
+        r#"[[tools]]
+id = "unit"
+groups = ["check"]
+run = ["sh", "-c", 'echo "$1" >> calls', "literal", "{area}"]
+"#,
     )?;
     let git = std::process::Command::new("git")
         .args(["init", "-q"])
@@ -596,43 +582,4 @@ pub fn captured_product(change: &str) -> std::io::Result<tempfile::TempDir> {
         )));
     }
     Ok(product)
-}
-
-/// Applies `change` to the captured product at `root` between its two checks: `nothing`, `an edit in a` (to
-/// `areas/a`), or `a new directory c` (`areas/c`, which no manifest names).
-///
-/// # Errors
-///
-/// When a file cannot be written, or the change is not one of these.
-pub fn change_captured(root: &std::path::Path, change: &str) -> std::io::Result<()> {
-    match change {
-        "nothing" => Ok(()),
-        "an edit in a" => std::fs::write(root.join("areas/a/source.txt"), "edited\n"),
-        "a new directory c" => {
-            std::fs::create_dir_all(root.join("areas/c"))?;
-            std::fs::write(root.join("areas/c/source.txt"), "c")
-        }
-        other => Err(std::io::Error::other(format!(
-            "unknown captured change: {other}"
-        ))),
-    }
-}
-
-/// The tools a check of the captured product knew and those of them it reused: `tools a+b; reused a`, or `none`.
-#[must_use]
-pub fn captured_runs(report: &super::types::CheckReport) -> String {
-    let named = |reused: bool| {
-        let ids: Vec<&str> = report
-            .runs
-            .iter()
-            .filter(|run| !reused || run.reuse == super::types::Reuse::Reused)
-            .map(|run| &*run.run.tool.0)
-            .collect();
-        if ids.is_empty() {
-            "none".to_owned()
-        } else {
-            ids.join("+")
-        }
-    };
-    format!("tools {}; reused {}", named(false), named(true))
 }

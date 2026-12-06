@@ -196,17 +196,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     },
 ];
 
-/// The scenario, its tool listing no inputs.
-fn unlisted() -> Scenario {
-    let mut manifest = ManifestFake::of(ROOT, &["lint"]);
-    for _tool in &mut manifest.manifest.tools {
-    }
-    Scenario {
-        manifest: Arc::new(manifest),
-        ..scenario()
-    }
-}
-
 /// The scenario once its code moved: `src/a.rs` and `src/b.rs` holding `in_a` and `in_b`, the tool reporting `reported`.
 fn moved(first: Scenario, in_a: &str, in_b: &str, reported: &[(&str, u32)]) -> Scenario {
     first.sources.write("src/a.rs", in_a);
@@ -273,11 +262,7 @@ fn changed(scene: Scene, first: Scenario) -> Scenario {
 }
 
 fn told(scene: Input) -> Result<String, Failure> {
-    let first = if matches!(scene, Scene::Restored) {
-        unlisted()
-    } else {
-        scenario()
-    };
+    let first = scenario();
     if matches!(scene, Scene::CodeMovedPartly) {
         first.sources.write("src/a.rs", "fn a() {}\nfn a() {}\n");
     }

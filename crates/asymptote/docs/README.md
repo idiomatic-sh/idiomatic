@@ -32,17 +32,8 @@ output = "bmf"
 ### Tool keys
 
 A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
-`tolerance-percent` (a `bmf` tool only) and `inputs` when needed. A tool whose inputs did not move keeps its last run. A tool whose result depends on what the
-files do not hold, as a tool that reads git's history does, names the range in its `run`
-(`origin/main..HEAD`, or `a...b`): the stamp of a tool whose command line names a range holds the commits its two ends
-resolve to, so a new commit runs it again and an unchanged branch keeps its run. No key says so.
-
-An input may write a capture, `{name}`, with Tastemaker's syntax and meaning: one or more characters within one path
-segment, a name written twice taking one value. A tool whose inputs write one is one tool per entry they match on disk,
-sorted, its id `<id>/<value>` (each value after a `/`, in the order the inputs first write the names), and the value
-written into its `run`, `fix` and inputs; each is stamped, cached and reported on its own, so an edit in one directory
-reruns only its tool, and a directory that appears is a tool more with no edit of `asymptote.toml`. A `run` or `fix`
-that writes a capture no input does is refused. Braces around anything that is not a name (`{7}`, `{a,b}`) are text.
+and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
+`["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
 
 `run` and `fix` name a bare command on the PATH: asymptote assumes nothing about how a tool is installed, and a
 version or a launcher in the line is the installer's business, not the configuration's.
@@ -148,10 +139,10 @@ tools (it may carry only `members`):
 members = ["crates/*"]
 ```
 
-`asymptote check` at the root runs the root's own tools, then each member's, each member against its own lock, cache and
+`asymptote check` at the root runs the root's own tools, then each member's, each member against its own lock and
 report, with `--groups` and `--fix` applied to all of them. Every line is prefixed with the product's path (`.` for the
 root), and the run ends as the worst of them: 2 when a tool failed, then 1 for something new or resolved, then 0.
-`inputs` stay relative to the directory of the `asymptote.toml` that names them. Run inside a member (the nearest
+Run inside a member (the nearest
 `asymptote.toml` is the member's), `check` runs that member alone, and so do `up` and `down`, which never reach the
 workspace. At the root, `up` and `down` reach the products `check` reaches there, the root's own tools when it has any
 and then each member, each against its own lock and last check, every line prefixed with the product's path; `up`'s
@@ -210,25 +201,12 @@ crates/core/src/new.rs:12:9: cargo-clippy/clippy::unwrap_used: used `unwrap()` o
 1 introduced since origin/main, 0 resolved
 ```
 
-## Fast on a warm tree
+## The last check
 
-`check` keeps its report in `.asymptote/cache/check.store` (the directory ignores itself in git): flat tables, each text stored once, the build that wrote them kept once, so another build starts empty. Each tool's run is kept under the stamp
-of its inputs: its command line and the BLAKE3 digest of every file its `inputs` pathspecs name (the product, when
-`asymptote.toml` names none), the lock left out; an input git ignores counts when it is named by its own path. A
-tool's inputs reach only what they name: a compiling tool names each path dependency out of its product and the
-build configuration it reads (`inputs = [".", "../sdk", "../../.cargo", "../../rust-toolchain.toml"]`), so a change to
-a sibling SDK reruns it; asymptote reads no build manifest to find them. A tool whose stamp did not move is not run again.
-A check in which a tool fails still keeps its report: the failed run is recorded, so `up` and `down` refuse naming the
-tool, and the tool's last completed run is kept beside it, so the other tools, and the tool itself once its inputs are
-back, are reused, not run again.
-Digests are kept as git's index keeps them: each file's size, modification time and digest are recorded, and a file
-whose size and time still match keeps its digest unread. A record taken less than 2 s after the file was modified is
-racy, so the file is read again; a same-size write in the tick the record was taken in is never missed. A modification
-time restored by hand over changed content is accepted, as git and cargo accept it. Over a large Rust workspace (5
-warm runs each, no build running): 0.45-0.50 s, against 0.52-0.55 s when every input was read and digested and git
-was asked about ignored inputs once per pathspec; after a one-line edit of `cli/src/main.rs` every tool
-reruns and the check took 7.5 s; the first, cold, run takes the tools' minutes. `up` and `down` run no
-tool: they read that report, and refuse when the commit, `asymptote.toml` or a file it rests on has changed since.
+Each invocation of `check` runs its selected commands. It stores their findings, measurements and failures in
+`.asymptote/cache/check.store`. The directory ignores itself in Git. `up` and `down` read this report and verify the
+commit, manifest and files on which the judgement rests. A changed file or a failed tool prevents applying a stale
+judgement. Run `check` again after a repair to obtain fresh results.
 
 ## Design decisions
 
@@ -259,7 +237,7 @@ with them.
 | the tolerance of a measure is a key of its `bmf` tool, in whole percent over the best | the tool's definition is where its reason is written and reviewed, a writer prints what it measured, and a percent of the best is the same rule at any size |
 | perf is one more section of the same operations, one format, folded like the rest | the lock stays one immutable, content-addressed, merge-friendly store: a perf record is an operation like a finding, so `git` merges it and a descendant wins |
 | a failed tool is unknown, never clean: exit 2 | "A tool that failed outranks anything found. CI must never read "could not determine" as "determined it is fine"" |
-| the lock is folded afresh by each run; the store keeps only the check's runs | the store keeps what is shown or decides reuse; the merge model is unchanged |
+| the lock is folded afresh by each run; the store keeps only the check's runs | the store retains the evidence for the last judgement; the merge model is unchanged |
 
 Left out: `rekey` (a one-off migration from the retired rolling fingerprint), `record list` (no caller), the ruff JSON
 reader (ruff writes SARIF itself). `asymptote.toml` says `output = "sarif"` for a SARIF tool and nothing for an
@@ -269,8 +247,7 @@ exit-status one.
 
 1. Find the product: the nearest directory at or above the start holding `asymptote.toml`.
 2. Run each tool's `fix` under `--fix`.
-3. For each tool, stamp its inputs (`git ls-files` of its `inputs`, each file's BLAKE3 digest, the lock left out) and
-   reuse its last completed run under the same stamp; otherwise run it, in the product's directory, in a process
+3. Run each selected tool once, in the product's directory, in a process
    group of its own, held to its timeout and killed with everything in its group when SIGINT or SIGTERM ends the
    command, which then ends as the signal ends it; read its SARIF or its exit status. A SARIF log not of version 2.1.0, or a result with no rule, no physical location or a coordinate below
    1, is a failed tool: no finding is dropped unjudged.

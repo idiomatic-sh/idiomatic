@@ -6,9 +6,7 @@ use std::collections::BTreeMap;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
-use super::types::{
-    Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile,
-};
+use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile};
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::sarif::types::{Reported, SarifText};
@@ -19,19 +17,14 @@ use asymptote_values::domain::judgement::types::{
 };
 use asymptote_values::domain::manifest::constants::MANIFEST;
 use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{
-    Fix, Output, ProductRoot, Running, Tool,
-};
+use asymptote_values::domain::manifest::types::{Fix, Output, ProductRoot, Running, Tool};
 use asymptote_values::domain::operations::types::{Operation, Record};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
-use asymptote_values::domain::reports::service::{
-    completed, failed, measured, recorded, unread,
-};
+use asymptote_values::domain::reports::service::{completed, failed, measured, recorded, unread};
 use asymptote_values::domain::reports::types::{
-    DiagnosticText, FailureOutput, Report, Scanned,
-    Stamped,
+    DiagnosticText, FailureOutput, Report, Scanned, Stamped,
 };
 use asymptote_values::domain::violations::service::{anchor, normalize, relative, within};
 use asymptote_values::domain::violations::types::{
@@ -178,7 +171,14 @@ impl CheckUseCaseImpl {
             }
             Output::ExitStatus | Output::Sarif | Output::Bmf => return failed(exited),
         };
-        completed(&tool.id, violations, inventory, measurements, Stamped::Unstamped, Vec::new())
+        completed(
+            &tool.id,
+            violations,
+            inventory,
+            measurements,
+            Stamped::Unstamped,
+            Vec::new(),
+        )
     }
 
     /// Select the requested comparison and ask the accepted-state operation to prepare it.
@@ -294,7 +294,10 @@ impl CheckUseCase for CheckUseCaseImpl {
         let mut stored = self.ports.store.load();
         let head = self.ports.repository.head()?;
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
-        let scanned: Vec<Scanned> = tools.iter().map(|tool| self.scan(&root, tool, &mut read)).collect();
+        let scanned: Vec<Scanned> = tools
+            .iter()
+            .map(|tool| self.scan(&root, tool, &mut read))
+            .collect();
         let violations: Vec<Violation> = scanned
             .iter()
             .flat_map(|scanned| scanned.violations.iter().cloned())
@@ -305,7 +308,11 @@ impl CheckUseCase for CheckUseCaseImpl {
         accepted.retain(|record| !excluded.contains(&record.key.tool));
         // The files the judgement rests on beyond the inputs, and the manifest, are recorded beside them, so `up` and
         // `down` refuse when any moved.
-        let mut touched: Vec<RepoPath> = violations.iter().map(|finding| finding.path.clone()).chain(accepted.iter().map(|record| record.key.path.clone())).collect();
+        let mut touched: Vec<RepoPath> = violations
+            .iter()
+            .map(|finding| finding.path.clone())
+            .chain(accepted.iter().map(|record| record.key.path.clone()))
+            .collect();
         touched.sort_unstable();
         touched.dedup();
         touched.push(RepoPath(MANIFEST.into()));

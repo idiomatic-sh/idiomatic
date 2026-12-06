@@ -2,7 +2,7 @@
 
 use crate::outbound::check_store::types::KeptReport;
 use asymptote_values::domain::manifest::types::Tool;
-use asymptote_values::domain::reports::service::{retained};
+use asymptote_values::domain::reports::service::retained;
 use asymptote_values::domain::reports::types::Scanned;
 use asymptote_values::domain::violations::types::ToolId;
 
@@ -28,9 +28,7 @@ pub(super) fn keeping(
 }
 
 /// The current scans as command answers, preserving captured failures independently of stored history.
-pub(super) fn answered(
-    scanned: &[Scanned],
-) -> Vec<super::types::ToolRun> {
+pub(super) fn answered(scanned: &[Scanned]) -> Vec<super::types::ToolRun> {
     scanned
         .iter()
         .map(|scan| super::types::ToolRun {

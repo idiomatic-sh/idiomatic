@@ -3,7 +3,7 @@ Feature: check
   Rule: independent cache connections preserve complete results and rebuild invalid cache entries
 
     @succeeds
-    Scenario Outline: a persisted scan is reused only while its inputs and the store remain valid
+    Scenario Outline: a selected check runs after every session and preserves its report
       When the production cache is reopened after "<change>"
       Then every complete check report matches its expected lifecycle outcome
 
@@ -33,7 +33,7 @@ Feature: check
       When the real SARIF tool is checked
       Then check answers "Undetermined, 0 new"
 
-  Rule: check judges what the tools report against the lock, and reuses a run whose inputs did not move
+  Rule: check judges what the tools report against the lock, and executes all selected runs
 
     @succeeds
     Scenario Outline: check succeeds
@@ -44,7 +44,7 @@ Feature: check
       Examples:
         | name  | input | expected            |
         | first | first | 2 new, ran          |
-        | warm  | warm  | 2 new, reused       |
+        | warm  | warm  | 2 new, ran       |
         | since | since | 2 introduced, ran   |
         | fix fails, check still runs | fix-fails | 2 new, ran; lint fix exited 2: cannot fix |
         | fix times out | fix-times-out | 2 new, ran; lint fix timed out after 60 s |
@@ -60,23 +60,12 @@ Feature: check
         | name    | input   | expected                          |
         | nowhere | nowhere | no asymptote.toml at or above `/elsewhere` |
 
-  Rule: a tool whose inputs capture `{name}` is one tool per match, each reused while its own inputs hold
+  Rule: one literal manifest entry always produces one actual invocation
 
     @succeeds
-    Scenario Outline: a captured tool runs once for each directory, and reruns only where a directory moved
-      When the captured product is checked after "<change>"
-      Then check answers "<expected>"
-
-      Examples:
-        | change            | expected                                        |
-        | nothing           | tools unit/a+unit/b; reused unit/a+unit/b        |
-        | an edit in a      | tools unit/a+unit/b; reused unit/b               |
-        | a new directory c | tools unit/a+unit/b+unit/c; reused unit/a+unit/b |
-
-    @refuses
-    Scenario: a capture in run that no input writes is refused
-      When the captured product is checked after "a capture no input names"
-      Then check answers "`./asymptote.toml`: tool `unit`: `run` uses `{area}`, which no input captures: write it in one of its `inputs`, as in `<directory>/{area}`"
+    Scenario: two checks of an unchanged product each pass the literal argument through
+      When the literal product is checked twice
+      Then check answers "{area}+{area}"
 
   Rule: a perf tool is judged against the lock's best for each measure
 
@@ -124,7 +113,7 @@ Feature: check
 
       Examples:
         | input         | expected |
-        | all-then-lint | Changed; ran lint+bench+unit; regressed 0 unseeded 1 improved 0 resolved 0; best -; operations 0; reused lint+bench+unit |
+        | all-then-lint | Changed; ran lint+bench+unit; regressed 0 unseeded 1 improved 0 resolved 0; best -; operations 0; reused none |
 
     @fails
     Scenario Outline: a failing test tool fails the run and writes nothing to the lock

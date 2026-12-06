@@ -1,4 +1,4 @@
-// ignore: idiomatic.arch/file-length - the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of check over the fakes, the store's lifecycle among them (unchanged reuse reads no contents, an edit runs only the tools it touched, a refused write keeps the store), and the rows share one scenario and one runner.
+// ignore: idiomatic.arch/file-length - the use-case spec places one use_case_test.rs per use case and no second one: its case table proves every promise of check over the fakes, the store's lifecycle among them (unchanged inputs still run each command, fresh checks observe edits, a refused write keeps the store), and the rows share one scenario and one runner.
 //! What the `check` use case promises, against the fakes of the ports it calls.
 
 use super::errors::CheckError;
@@ -142,16 +142,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed ran 1")),
     },
     Case {
-        name: CaseName("a_check_whose_inputs_did_not_move_reuses_the_last_run"),
+        name: CaseName("a_check_whose_tree_did_not_move_executes_again"),
         word: Word::Succeeds,
         input: || Scene::Warm,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed reused 1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed ran 2")),
     },
     Case {
-        name: CaseName("a_tool_that_reads_a_git_range_is_reused_while_its_commits_did_not_move"),
+        name: CaseName("a_tool_that_reads_a_git_range_runs_while_its_commits_did_not_move"),
         word: Word::Succeeds,
         input: || Scene::RangeKept,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed reused 1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("2/0/0 Changed ran 2")),
     },
     Case {
         name: CaseName("a_tool_that_reads_a_git_range_runs_again_when_a_commit_of_it_moved"),
@@ -169,7 +169,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("violations_the_lock_accepts_pass"),
         word: Word::Succeeds,
         input: || Scene::Accepted,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("0/2/0 Pass reused 1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("0/2/0 Pass ran 2")),
     },
     Case {
         name: CaseName("against_a_branch_that_accepted_nothing_both_are_introduced"),
@@ -187,13 +187,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_check_whose_inputs_did_not_move_reads_no_input_contents"),
         word: Word::Succeeds,
         input: || Scene::Unread,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("reused; 0 contents read")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("ran; 0 contents read")),
     },
     Case {
         name: CaseName("an_edit_runs_again_only_the_tools_whose_inputs_hold_it"),
         word: Word::Succeeds,
         input: || Scene::OneInputEdited,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("lint reused, docs ran")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("lint ran, docs ran")),
     },
     Case {
         name: CaseName(
@@ -206,23 +206,21 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
-        name: CaseName(
-            "a_check_in_which_a_tool_fails_keeps_the_failure_and_the_last_completed_run_for_reuse",
-        ),
+        name: CaseName("a_check_in_which_a_tool_fails_keeps_the_failure_and_rechecks_after_repair"),
         word: Word::Succeeds,
         input: || Scene::FailedAfterWarm,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "failed true; failure kept true; reused after the edit is undone true",
+            "failed true; failure kept true; reran after the edit is undone true",
         )),
     },
     Case {
         name: CaseName(
-            "after_a_failing_check_up_reports_the_failed_tool_and_the_other_tools_last_completed_runs_are_reused",
+            "after_a_failing_check_up_reports_the_failed_tool_and_other_selected_tools_run_again",
         ),
         word: Word::Succeeds,
         input: || Scene::FailedBesideReused,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
-            "check: lint reused, docs failed; up: 1 tool(s) failed in the last check, `docs` among them; again: lint reused, docs failed; lint ran 0",
+            "check: lint ran, docs failed; up: 1 tool(s) failed in the last check, `docs` among them; again: lint ran, docs failed; lint ran 2",
         )),
     },
     Case {
@@ -342,7 +340,7 @@ fn initial(scene: Input) -> Scenario {
     }
 }
 
-/// Runs the first check of a scene, which fills the cache the second one is judged by, so it must have answered.
+/// Runs the first check of a scene, which records its findings, so it must have answered.
 fn warm(scenario: &Scenario) -> Result<(), Failure> {
     assert!(
         !said(scenario, request())?.is_empty(),
@@ -351,15 +349,20 @@ fn warm(scenario: &Scenario) -> Result<(), Failure> {
     Ok(())
 }
 
-/// A second check whose inputs did not move answers as the first did, its runs reused.
+/// Both invocations execute and judge the same finding independently.
 fn warm_as_cold(scenario: &Scenario) -> Result<String, Failure> {
-    let mut cold = use_case(scenario).check(request())?;
+    let cold = use_case(scenario).check(request())?;
     let warm = use_case(scenario).check(request())?;
-    for run in &mut cold.runs {
-        run.reuse = Reuse::Reused;
-    }
+    assert_eq!(scenario.tools.ran().len(), 2);
     assert_eq!(cold, warm);
-    said(scenario, request())
+    Ok(format!(
+        "{}/{}/{} {:?} ran {}",
+        warm.outcome.new.len(),
+        warm.outcome.accepted.len(),
+        warm.outcome.resolved.len(),
+        warm.verdict,
+        scenario.tools.ran().len()
+    ))
 }
 
 /// How many file contents a check reads when nothing moved since the one before it.
@@ -471,9 +474,12 @@ fn failed_after_warm(scenario: Scenario) -> Result<String, Failure> {
     };
     restored.sources.write("src/a.rs", "fn a() {}\nfn b() {}\n");
     let again = use_case(&restored).check(request())?;
-    let reused = again.runs.iter().all(|run| run.reuse == Reuse::Reused);
+    let reran = again
+        .runs
+        .iter()
+        .all(|run| run.reuse == Reuse::Ran && matches!(run.run.status, Status::Completed));
     Ok(format!(
-        "failed {failed}; failure kept {recorded}; reused after the edit is undone {reused}"
+        "failed {failed}; failure kept {recorded}; reran after the edit is undone {reran}"
     ))
 }
 
@@ -582,9 +588,9 @@ fn captured_failure(scenario: &Scenario, scene: Scene) -> Result<String, Failure
     assert!(
         matches!(
             inputs,
-            asymptote_values::domain::reports::types::Stamped::Digested(_)
+            asymptote_values::domain::reports::types::Stamped::Unstamped
         ),
-        "capture binds the command and input stamp"
+        "a newly captured failure requires no cache stamp"
     );
     Ok("retained full streams; failed twice".into())
 }

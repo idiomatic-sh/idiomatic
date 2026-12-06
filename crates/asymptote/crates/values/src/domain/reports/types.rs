@@ -40,16 +40,6 @@ pub struct Recorded {
     pub taken: Moment,
 }
 
-/// Every input of a check's tools: the files each pathspec names, none when it could not be listed, and each file's
-/// stamp.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Listed {
-    /// The files each pathspec names.
-    pub files: BTreeMap<Pathspec, Option<Vec<RepoPath>>>,
-    /// Each file's stamp.
-    pub stamps: BTreeMap<RepoPath, Digest>,
-}
-
 /// What one pathspec of a tool's inputs came to when it ran: the digest of the node it names in the input tree.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NamedInput {

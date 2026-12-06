@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Percent, Pin,
-    Seconds, Tool, Version,
+    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Percent, Pin, Seconds,
+    Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;
 use asymptote_values::domain::violations::types::ToolId;
@@ -98,7 +98,6 @@ pub(super) enum ManifestSchemaError {
     /// A tool names no group, or an empty one.
     #[error("tool `{0}`: `groups` requires one or more nonempty labels, such as [\"lint\"]")]
     NoGroup(String),
-
 }
 
 /// A written command line as the core's argument vector.

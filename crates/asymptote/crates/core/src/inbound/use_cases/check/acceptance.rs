@@ -5,8 +5,8 @@ use cucumber::{given, then, when};
 use crate::Behavior;
 
 use asymptote_core::inbound::use_cases::check::fixtures::{
-    captured_product, captured_runs, change_captured, fixing, lock_state, measured_product,
-    request, scenario, scene, seed_lock, use_case,
+    fixing, literal_product, lock_state, measured_product, request, scenario, scene, seed_lock,
+    use_case,
 };
 use asymptote_core::inbound::use_cases::check::interface::CheckUseCase as _;
 use asymptote_core::inbound::use_cases::check::types::{Against, CheckRequest, Fixing, Reuse};
@@ -165,7 +165,14 @@ fn measured(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::erro
             .filter(|run| run.reuse == Reuse::Reused)
             .map(|run| &*run.run.tool.0)
             .collect();
-        format!("; reused {}", reused.join("+"))
+        format!(
+            "; reused {}",
+            if reused.is_empty() {
+                "none".to_owned()
+            } else {
+                reused.join("+")
+            }
+        )
     } else {
         String::new()
     };
@@ -184,21 +191,24 @@ fn measured(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// Checks the captured product twice, the change applied between: the tools the second knew and reused, or the refusal.
-#[when(expr = "the captured product is checked after {string}")]
-fn captured(world: &mut Behavior, change: String) -> Result<(), Box<dyn std::error::Error>> {
-    let product = captured_product(&change)?;
+/// Exercise the real tool twice against the same persisted store.
+#[when("the literal product is checked twice")]
+fn literal(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
+    let product = literal_product()?;
     let root = product.path();
     let asked = CheckRequest {
         start: ProductRoot(root.display().to_string().into()),
         ..request()
     };
-    if let Err(error) = real_check(root).check(asked.clone()) {
-        world.answer = error.to_string().replace(&*root.display().to_string(), ".");
-        return Ok(());
+    for _ in 0..2 {
+        let report = real_check(root).check(asked.clone())?;
+        assert_eq!(report.runs.len(), 1);
+        assert_eq!(&*report.runs[0].run.tool.0, "unit");
     }
-    change_captured(root, &change.into_boxed_str())?;
-    world.answer = captured_runs(&real_check(root).check(asked)?);
+    world.answer = std::fs::read_to_string(root.join("calls"))?
+        .lines()
+        .collect::<Vec<_>>()
+        .join("+");
     Ok(())
 }
 
@@ -225,7 +235,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
     )?;
     std::fs::write(
         root.join("asymptote.toml"),
-        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\ninputs=[\"src/a.rs\",\"lint.sarif\"]\n",
+        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\n",
     )?;
     for args in [
         vec!["init", "--quiet"],
@@ -269,11 +279,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         other => return Err(format!("unknown lifecycle change: {other}").into()),
     }
     let has_finding = change.as_ref() != "source and tool output edit";
-    let reuse = if change.as_ref() == "no change" {
-        Reuse::Reused
-    } else {
-        Reuse::Ran
-    };
+    let reuse = Reuse::Ran;
     world
         .check_reports
         .push(real_check(root).check(asked.clone())?);
@@ -286,7 +292,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start, Reuse::Reused, has_finding));
+        .push(expected_report(asked.start, Reuse::Ran, has_finding));
     Ok(())
 }
 
