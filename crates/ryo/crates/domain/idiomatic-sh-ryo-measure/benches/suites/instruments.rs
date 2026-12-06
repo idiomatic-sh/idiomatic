@@ -1,6 +1,6 @@
 //! Replay the production Off adapter with arguments observed during a Django table index build.
 use ryo_measure::{Instruments, PointName, RowsIn, RowsOut, Unmeasured, instruments::service::off};
-use ryo_replay::{Capture, OperationId, RecordingKit, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError};
 use serde::Deserialize;
 use std::hint::black_box;
 
@@ -41,7 +41,7 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
     type Expected = ();
     type Output<'a> = Unmeasured;
 
-    fn prepare(capture: &Capture, _kit: I) -> Result<(Span, ()), ReplayError> {
+    fn prepare(capture: &Capture, _kit: I) -> Result<Preparation<Span, ()>, ReplayError> {
         if capture.only_input()? != CAPTURED_SPAN.as_bytes() {
             return Err(ReplayError::new(
                 "the static span differs from the verified input",
@@ -63,7 +63,10 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
         let audit = RecordingKit::default();
         let _start = dispatch(&audit, &span);
         audit.verify_points(capture, REFERENCE)?;
-        Ok((span, ()))
+        Ok(Preparation {
+            prepared: span,
+            expected: (),
+        })
     }
 
     fn run(span: &mut Span) -> Unmeasured {

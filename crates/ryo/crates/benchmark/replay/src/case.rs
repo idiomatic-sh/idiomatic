@@ -2,6 +2,15 @@
 use super::{capture::Capture, error::ReplayError, operation::OperationId};
 use ryo_measure::Instruments;
 
+/// Restored input state and the answer independently recorded by the reference.
+#[derive(Clone, Copy, Debug)]
+pub struct Preparation<State, Oracle> {
+    /// Fresh state supplied to the measured production operation.
+    pub prepared: State,
+    /// Independent oracle consumed after the measured interval.
+    pub expected: Oracle,
+}
+
 /// One repeatable production workload with a separately checked answer.
 pub trait ReplayCase<I: Instruments> {
     /// Name used for selection and comparison.
@@ -20,7 +29,10 @@ pub trait ReplayCase<I: Instruments> {
     /// # Errors
     ///
     /// Reports an unreadable capture or incompatible starting state.
-    fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError>;
     /// Execute the production work.
     fn run(state: &mut Self::Prepared) -> Self::Output<'_>;
     /// Verify outside the collection interval.

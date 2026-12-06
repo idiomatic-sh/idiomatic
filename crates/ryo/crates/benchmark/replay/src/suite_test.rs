@@ -1,6 +1,6 @@
 //! Public replay-runner contract checks.
-use crate::OperationId;
-use crate::{Capture, RecordingKit, ReplayCase, ReplayError, Suite};
+use crate::{Capture, RecordingKit, ReplayCase, ReplayError, suite::ReplaySuite};
+use crate::{OperationId, Preparation};
 use ryo_measure::{Instruments as _, PointName};
 
 struct VerifyCapture;
@@ -11,7 +11,7 @@ impl ReplayCase<RecordingKit> for VerifyCapture {
     type Expected = u64;
     type Output<'a> = u64;
 
-    fn prepare(capture: &Capture, kit: RecordingKit) -> Result<((), u64), ReplayError> {
+    fn prepare(capture: &Capture, kit: RecordingKit) -> Result<Preparation<(), u64>, ReplayError> {
         let point = PointName::from("reader.item");
         let start = kit.enter(point);
         kit.leave(start, 2.into(), 1.into());
@@ -22,7 +22,10 @@ impl ReplayCase<RecordingKit> for VerifyCapture {
         assert!(missing_count.to_string().contains("absent"));
         assert_eq!(capture.only_input()?, b"abc");
         assert_eq!(capture.file("input.txt")?, b"abc");
-        Ok(((), capture.operation_count(Self::OPERATION)?))
+        Ok(Preparation {
+            prepared: (),
+            expected: capture.operation_count(Self::OPERATION)?,
+        })
     }
 
     fn run((): &mut ()) -> u64 {
@@ -66,7 +69,7 @@ rows_out = 1
     std::fs::write(&manifest, source).expect("write test manifest");
     let mut output = Vec::new();
     let mut suite =
-        Suite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
+        ReplaySuite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
     suite
         .run::<VerifyCapture>(&manifest)
         .expect("collect one capture");
@@ -87,7 +90,7 @@ rows_out = 1
     assert!(missing.to_string().contains("requires input and expected"));
     std::fs::remove_dir_all(directory).expect("remove test capture");
     // The public parser must also return an actionable error for libtest's own switches.
-    if let Err(error) = Suite::from_env(std::io::sink()) {
+    if let Err(error) = ReplaySuite::from_env(std::io::sink()) {
         assert!(error.to_string().contains("unknown replay option"));
     }
 }
