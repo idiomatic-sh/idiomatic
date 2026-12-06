@@ -56,7 +56,7 @@ pub(super) fn answer(
         == asymptote_core::inbound::use_cases::check::types::Against::Staged
         || hook.as_deref() == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK);
     let snapshot = staged
-        .then(|| asymptote_core::outbound::repository::factory::staged_snapshot(&request.start))
+        .then(|| asymptote_core::outbound::repository::factory::StagedConnection::open(&request.start))
         .transpose()
         .map_err(|error| {
             crate::output::fail(

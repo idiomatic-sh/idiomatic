@@ -131,3 +131,25 @@ pub(super) const ENUMERATE_FILES: [&str; 5] = [
 pub(super) const WITH_HEAD: &str = "--with-tree=HEAD";
 /// Characters which introduce a Git wildcard.
 pub(super) const GLOB_BYTES: &[u8] = b"*?[";
+
+/// Clone immutable objects locally and materialize only the staged tree.
+pub(super) const SHARED_CLONE: [&str; 6] = [
+    "clone",
+    "--quiet",
+    "--local",
+    "--shared",
+    "--no-checkout",
+    "--",
+];
+/// Populate the private Git index and worktree from one exact tree.
+pub(super) const CHECKOUT_TREE: [&str; 3] = ["read-tree", "--reset", "-u"];
+/// Prevent the temporary checkout treating the developer's workspace as a push destination.
+pub(super) const UNSET_SOURCE_REMOTE: [&str; 3] = ["config", "--unset", "remote.origin.url"];
+/// Private copy whose cache-tree Git can safely refresh.
+pub(super) const COPIED_INDEX: &str = ".git/asymptote-source-index";
+/// Native Git serialization of a complete index.
+pub(super) const WRITE_TREE: &str = "write-tree";
+/// Git's destination for new tree objects.
+pub(super) const OBJECT_DIRECTORY: &str = "GIT_OBJECT_DIRECTORY";
+/// The private clone's object database with read-only access to the source's objects.
+pub(super) const CLONE_OBJECTS: &str = ".git/objects";
