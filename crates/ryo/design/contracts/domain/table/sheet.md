@@ -529,9 +529,19 @@ src/
     └── types_test.rs
 ```
 
-The crate keeps its allocation target in `tests/allocations.rs`. Its own
-`tests/support/` supplies the counting store and read checks. The Divan benchmark
-lives in `benches/performance.rs`, with its paired report in `benches/report.rs`.
+**Benchmark inventory.** For this package the directory paths beneath `benches/` mirror those
+beneath `src/` exactly. Tastemaker derives both sets from files belonging to the checked crate.
+Root `performance.rs` registers the Divan workloads and `report.rs` validates the paired medians.
+The three root module files load the measured concepts.
+
+| Benchmark directory | Evidence |
+|---|---|
+| `table/` | `workload.rs` and `elapsed.rs` exercise schema construction, access and clone, and word-map construction, update and lookup. |
+| `row_lookup/` | `workload.rs` and `elapsed.rs` exercise posting-index construction and lookup. |
+| `row_key/` | `workload.rs` and `elapsed.rs` exercise constructing and hashing a key. `heap.rs` measures allocations and allocated bytes across the inline capacity boundary. |
+| `store_factory/` | `README.md` identifies where opening a real worker store is measured. This crate defines the factory interface. |
+
+The allocation target in `tests/allocations.rs` continues to use the counting store in `tests/support/`.
 
 ### 5u. Domain pattern (bead ryo-fmx3.1.13.23.4.107)
 
@@ -1208,7 +1218,7 @@ No point here (one line per place: per cell, per row, per element or per token; 
 
 Swappable parts injected through `new`: swap the store as a whole (columnar, packed).
 
-Bench and allocation counter (N35, N36, N53): `benches/performance.rs` times the crate's own code, `shape/from`,
+The Divan target (N35, N36, N53) reports elapsed time for the crate's own operations, `shape/from`,
 `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`,
 `column_index/get`, `inline_key/of`, at N and 4N; the contract's calls are timed by the store's bench through `Stores`.
 `ryo_table::row_lookup::service::build` and `from_keys` run once per table and column set and are timed at their caller's point. The

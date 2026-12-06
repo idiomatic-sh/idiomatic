@@ -75,3 +75,14 @@ f4ae3bd802	crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs	
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/src/row_lookup/types_test.rs	rewritten	Check full-width posting-key conversions.
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/src/table/types_test.rs	rewritten	Check scalar representations and conversions.
 -	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/src/row_key/types.rs	rewritten	Define the opaque row-key storage and its standard comparison, borrow and hash implementations.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/table.rs	new	Declare the benchmark modules for schema and word-map operations.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/table/workload.rs	new	Prepare inputs and exercise public operations for schema and word-map operations.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/table/elapsed.rs	new	Register paired elapsed-time measurements for schema and word-map operations.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_lookup.rs	new	Declare the benchmark modules for column posting indexes.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_lookup/workload.rs	new	Prepare inputs and exercise public operations for column posting indexes.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_lookup/elapsed.rs	new	Register paired elapsed-time measurements for column posting indexes.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_key.rs	new	Declare the benchmark modules for row keys.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_key/workload.rs	new	Prepare inputs and exercise public operations for row keys.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_key/elapsed.rs	new	Register paired elapsed-time measurements for row keys.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/row_key/heap.rs	new	Measure allocated blocks and bytes for a retained key across the inline capacity boundary.
+-	-		crates/ryo/crates/domain/idiomatic-sh-ryo-table/benches/store_factory/README.md	new	Explain that opening a worker store is measured in the implementing store.

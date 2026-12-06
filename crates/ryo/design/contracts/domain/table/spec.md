@@ -741,10 +741,13 @@ cell; CarryNumbers::word runs per mapped Symbol cell under pack.
 Places with deliberately no point: `cell`, `ColumnRead::at` (per cell), `matching`, `rows_of`, `find`,
 `ryo_table::row_lookup::service::get` (per key), `ryo_table::row_key::service::from_cells` and `TableWrite::row` (per row), `ryo_table::table::service::own`, `ryo_table::table::service::run_word` and
 `ryo_table::table::service::reserve` (per token). `ryo_table::row_lookup::service::build` and `from_keys` run once per table and column set and are
-timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's own bench,
-`benches/performance.rs`, times its values (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
+timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's Divan
+target reports elapsed time from concept-local workloads (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`, `inline_key/of`) at N and 4N; the
-contract's calls are benched by the store's bench through `Stores`.
+contract's calls are benched by the store's bench through `Stores`. The set of directories implied by
+files under `benches/` must exactly match the set under `src/` in this crate. Registration and reporting
+are files at the benchmark root. Each concept chooses the metrics its implementation supports. For a
+retained key of four or five cells, `row_key_heap` measures both allocation count and allocated bytes.
 
 ## 10. Decisions
 

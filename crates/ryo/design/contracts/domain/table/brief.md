@@ -113,9 +113,11 @@ src/
     types.rs
 ```
 
-The crate keeps its allocation target in `tests/allocations.rs`. Its own
-`tests/support/` supplies the counting store and read checks. The Divan benchmark
-lives in `benches/performance.rs`, with its paired report in `benches/report.rs`.
+The allocation target in `tests/allocations.rs` uses the crate's counting store and read checks.
+For the benchmark, the set of directory paths implied by files under `benches/` must equal the
+set under `src/`, relative to their respective roots. The check derives both sets per crate.
+The benchmark root holds registration and reporting files. Within a concept, use only the
+workloads and measurements its implementation supports. See the benchmark inventory in sheet.md §5t.
 
 2. MOVE THE CODE
 
@@ -237,13 +239,11 @@ lives in `benches/performance.rs`, with its paired report in `benches/report.rs`
       is a
          second `StoreFactory` at the edge
    OWNS: none (the `Crossings` counters stay test-only)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public values: `shape/from`,
-      `shape/columns`, `shape/clone`,
-         `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`,
-         `inline_key/of`, each at N and 4N columns, words or rows, printing
-         ns-per-element, ns-per-element-4n,
-         growth-percent; the contract's calls (`tables/*`, `store_factory/worker`) are benched by the store's bench
-            through `Stores`
+   BENCH: benches/performance.rs registers nine elapsed-time operations at N and 4N through the public
+      table package. `table/` measures schema and word translation, `row_lookup/` measures building and
+      probing postings, and `row_key/` measures constructing and hashing row keys. Each workload has an
+      adjacent elapsed-time measurement. The separate row_key_heap test counts allocations and bytes for
+      one four-cell or five-cell key. Concrete store construction is measured at the implementing store.
    LANDING GATE: none (no per-step point)
    MAY IMPORT: no Ryo crate in [dependencies] (the crate takes no kit; rustc-hash only); dev only: dhat (the
       allocation binary's counter), divan
