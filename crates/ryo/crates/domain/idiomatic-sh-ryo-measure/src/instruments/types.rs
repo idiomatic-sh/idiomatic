@@ -67,3 +67,9 @@ impl From<RowsOut> for u64 {
 /// The zero-sized start returned when measurement is off.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Unmeasured;
+
+/// The bytes of a point or outcome literal before UTF-8 validation.
+pub(super) type MeasurementNameBytes<const N: usize> = [u8; N];
+
+/// Validated, borrowed UTF-8 spelling shared by point and outcome names.
+pub(super) type StaticNameText = &'static str;

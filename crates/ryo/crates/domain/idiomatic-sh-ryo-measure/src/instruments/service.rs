@@ -2,7 +2,9 @@
 
 use super::constants::EMPTY_NAME;
 use super::interface::Instruments;
-use super::types::{OutcomeName, PointName, RowsIn, RowsOut, Unmeasured};
+use super::types::{
+    MeasurementNameBytes, OutcomeName, PointName, RowsIn, RowsOut, StaticNameText, Unmeasured,
+};
 
 /// The zero-sized measurement adapter.
 #[derive(Clone, Copy, Debug, Default)]
@@ -49,7 +51,7 @@ impl Instruments for InstrumentsService {
 ///
 /// Panics if the bytes are invalid UTF-8.
 #[must_use = "pass the point name to the instrumentation call that records it"]
-pub const fn point_literal<const N: usize>(bytes: &'static [u8; N]) -> PointName {
+pub const fn point_literal<const N: usize>(bytes: &'static MeasurementNameBytes<N>) -> PointName {
     PointName(name_literal(bytes))
 }
 
@@ -59,12 +61,14 @@ pub const fn point_literal<const N: usize>(bytes: &'static [u8; N]) -> PointName
 ///
 /// Panics if the bytes are invalid UTF-8.
 #[must_use = "pass the outcome name to the instrumentation call that records it"]
-pub const fn outcome_literal<const N: usize>(bytes: &'static [u8; N]) -> OutcomeName {
+pub const fn outcome_literal<const N: usize>(
+    bytes: &'static MeasurementNameBytes<N>,
+) -> OutcomeName {
     OutcomeName(name_literal(bytes))
 }
 
 /// Decodes a static measurement name in const contexts.
-const fn name_literal(bytes: &'static [u8]) -> &'static str {
+const fn name_literal<const N: usize>(bytes: &'static MeasurementNameBytes<N>) -> StaticNameText {
     let (name, valid) = match str::from_utf8(bytes) {
         Ok(name) => (name, true),
         Err(_) => (EMPTY_NAME, false),
