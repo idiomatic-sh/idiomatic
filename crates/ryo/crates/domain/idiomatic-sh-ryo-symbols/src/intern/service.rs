@@ -11,7 +11,7 @@ use hashbrown::HashTable;
 use std::sync::Arc;
 
 /// Start an empty layer sharing all of the base's word IDs.
-#[must_use]
+#[must_use = "intern new spellings in the returned writable layer"]
 pub fn layer(base: &FrozenDictionary) -> Dictionary {
     Dictionary {
         base: base.clone(),
@@ -21,7 +21,7 @@ pub fn layer(base: &FrozenDictionary) -> Dictionary {
 }
 
 /// Borrow the immutable base of a file layer.
-#[must_use]
+#[must_use = "read the returned base to inspect the IDs this layer keeps when cleared"]
 pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
     &dictionary.base
 }
@@ -39,7 +39,7 @@ pub fn clear(dictionary: &mut Dictionary) {
 }
 
 /// Open a worker with the original IDs and an independent, initially empty write suffix.
-#[must_use]
+#[must_use = "use the returned dictionary for independent worker writes"]
 pub fn seeded(words: &FrozenDictionary) -> Dictionary {
     Dictionary {
         base: FrozenDictionary::default(),
@@ -49,13 +49,13 @@ pub fn seeded(words: &FrozenDictionary) -> Dictionary {
 }
 
 /// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
-#[must_use]
+#[must_use = "keep the snapshot to read these IDs after the writable dictionary changes"]
 pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
     snapshot(&dictionary.prefix, Arc::clone(&dictionary.own))
 }
 
 /// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
-#[must_use]
+#[must_use = "freezing consumes the dictionary, so keep the returned snapshot to read its IDs"]
 pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
     snapshot(&dictionary.prefix, dictionary.own)
 }

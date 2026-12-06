@@ -9,13 +9,13 @@ use core::hash::BuildHasher as _;
 use std::sync::Arc;
 
 /// Read the exclusive word count from its portable encoding.
-#[must_use]
+#[must_use = "use the decoded count as the exclusive upper bound on word IDs"]
 pub const fn count_from_le_bytes(bytes: [u8; 8]) -> TextCount {
     TextCount(u64::from_le_bytes(bytes))
 }
 
 /// Compare shared backing identity for a caller's cached translation.
-#[must_use]
+#[must_use = "check for BodyMatch::Shared before reusing a translation tied to the first snapshot"]
 pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
     if Arc::ptr_eq(&left.0, &right.0) {
         BodyMatch::Shared
