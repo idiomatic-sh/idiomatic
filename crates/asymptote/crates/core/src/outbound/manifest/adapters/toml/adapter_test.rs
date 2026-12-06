@@ -270,7 +270,7 @@ fn refused_member(error: &ManifestError, named: &str, said: &str) -> crate::case
     }
 }
 
-const TOOL: &str = "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroup = \"lint\"\n";
+const TOOL: &str = "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = [\"lint\"]\n";
 
 /// A directory `relative` to `base` holding `text` as its manifest.
 fn product(base: &std::path::Path, relative: &str, text: &str) {
@@ -391,7 +391,7 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
             let again =
                 std::fs::read_to_string(elsewhere.join(FILE)).expect("the manifest written again");
             Ok(written
-                == "# The tools asymptote runs, each in a group, a label of your choosing.\n# See `asymptote check --help`.\n\n[hooks]\npre-commit = [\"lint\"]\n"
+                == "# The tools asymptote runs, each in one or more groups of your choosing.\n# See `asymptote check --help`.\n\n[hooks]\npre-commit = [\"lint\"]\n"
                 && again == written)
         }
         Question::WriteExists => {
@@ -403,14 +403,14 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
         Question::CapturedUnbound => {
             std::fs::create_dir_all(base.join("languages/go")).expect("a directory");
             root(
-                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroup = \"check\"\ninputs = [\"langauges/{lang}\"]\n",
+                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroups = [\"check\"]\ninputs = [\"langauges/{lang}\"]\n",
             );
             ManifestTomlAdapter.read(&self::root(base)).map(|_| true)
         }
         Question::CapturedNotText => {
             std::fs::create_dir_all(base.join("languages/go/src")).expect("a directory");
             root(
-                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroup = \"check\"\ninputs = [\"languages/{lang}/src\"]\n",
+                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroups = [\"check\"]\ninputs = [\"languages/{lang}/src\"]\n",
             );
             let undo = unreadable_entry(base);
             let answer = ManifestTomlAdapter.read(&self::root(base)).map(|_| true);
@@ -480,7 +480,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::Contract => {
             std::fs::write(
                 path.join(FILE),
-                "[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroup = \"lint\"\n\n[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroup = \"lint\"\noutput = \"sarif\"\n",
+                "[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroups = [\"lint\"]\n\n[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n",
             )
             .expect("the manifest");
             std::fs::create_dir_all(path.join("src")).expect("a directory beneath it");
@@ -519,7 +519,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
             std::fs::create_dir_all(path.join("p")).expect("a member");
             std::fs::write(
                 path.join("p").join(FILE),
-                "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroup = \"lint\"\n",
+                "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroups = [\"lint\"]\n",
             )
             .expect("the member's manifest");
             ManifestTomlAdapter

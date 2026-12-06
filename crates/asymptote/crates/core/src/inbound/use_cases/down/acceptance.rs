@@ -133,7 +133,7 @@ fn real_down(
             ),
         ))),
         store: Arc::new(check_store::factory::postcard(
-            check_store::fixtures::fake::kept_beneath(&root),
+            check_store::fixtures::fake::kept_beneath(root),
         )),
         repository: Arc::new(repository::factory::git(
             asymptote_values::domain::manifest::types::ProductRoot(

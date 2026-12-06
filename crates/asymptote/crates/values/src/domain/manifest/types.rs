@@ -46,9 +46,9 @@ pub struct Group(pub Box<str>);
 /// Whether a check runs a tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Running {
-    /// Its group is selected.
+    /// At least one of its groups is selected.
     Runs,
-    /// Its group is not.
+    /// None of its groups are selected.
     Skips,
 }
 
@@ -85,7 +85,7 @@ pub struct Tool {
     /// What its run is read as.
     pub output: Output,
     /// What it is for.
-    pub group: Group,
+    pub groups: Vec<Group>,
     /// How long it may run.
     pub timeout: Seconds,
     /// The files it reads, which say whether its last run still holds: the product's own when the file names none.

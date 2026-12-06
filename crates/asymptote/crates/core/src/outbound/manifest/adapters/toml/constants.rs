@@ -5,7 +5,7 @@ pub(super) const FILE: &str = "asymptote.toml";
 /// The version of asymptote that runs, which a workspace root's `asymptote` must name.
 pub(super) const INSTALLED: &str = env!("CARGO_PKG_VERSION");
 /// What every `asymptote.toml` asymptote writes starts with.
-pub(super) const HEADER: &str = "# The tools asymptote runs, each in a group, a label of your choosing.\n# See `asymptote check --help`.\n\n";
+pub(super) const HEADER: &str = "# The tools asymptote runs, each in one or more groups of your choosing.\n# See `asymptote check --help`.\n\n";
 /// The `output` a SARIF tool names.
 pub(super) const SARIF: &str = "sarif";
 /// The `output` a Bencher Metric Format tool names.

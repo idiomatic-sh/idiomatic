@@ -208,7 +208,7 @@ pub fn instance(tool: &Tool, order: &[CaptureName], captures: &Captures) -> Tool
             Fix::Absent => Fix::Absent,
         },
         output: tool.output,
-        group: tool.group.clone(),
+        groups: tool.groups.clone(),
         timeout: tool.timeout,
         tolerance: tool.tolerance.clone(),
         inputs: tool

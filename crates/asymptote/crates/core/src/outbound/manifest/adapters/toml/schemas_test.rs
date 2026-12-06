@@ -11,21 +11,63 @@ type Failure = String;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("a_written_tool_preserves_each_group_membership"),
+        word: Word::Succeeds,
+        input: || "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']",
+        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:1")),
+    },
+    Case {
+        name: CaseName("a_tool_with_an_empty_group_array_is_refused"),
+        word: Word::Refuses,
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = []\n",
+        expect: Expect::Refusal(|actual| {
+            if actual.contains("`groups` requires one or more nonempty labels") {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("a_tool_with_an_empty_membership_label_is_refused"),
+        word: Word::Refuses,
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = [\"lint\", \"\"]\n",
+        expect: Expect::Refusal(|actual| {
+            if actual.contains("`groups` requires one or more nonempty labels") {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
+        name: CaseName("the_former_scalar_group_key_is_refused"),
+        word: Word::Refuses,
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroup = \"lint\"\n",
+        expect: Expect::Refusal(|actual| {
+            if actual.starts_with("unknown field `group`") {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
         name: CaseName("a_sarif_tool_and_an_exit_status_tool_are_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroup = \"lint\"\noutput = \"sarif\"\ninputs = [\".\", \"../shared\"]\n\n[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroup = \"lint\"\nfix = [\"fmt\", \"--write\"]\n",
+        input: || "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\ninputs = [\".\", \"../shared\"]\n\n[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroups = [\"lint\"]\nfix = [\"fmt\", \"--write\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("lint:Sarif:2 fmt:ExitStatus:1")),
     },
     Case {
         name: CaseName("a_perf_tool_reading_bencher_metric_format_is_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"bench\"\nrun = [\"bench\"]\ngroup = \"perf\"\noutput = \"bmf\"\n",
+        input: || "[[tools]]\nid = \"bench\"\nrun = [\"bench\"]\ngroups = [\"perf\"]\noutput = \"bmf\"\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("bench:Bmf:perf:1")),
     },
     Case {
         name: CaseName("a_perf_tool_with_a_tolerance_is_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"bench\"\nrun = [\"bench\"]\ngroup = \"perf\"\noutput = \"bmf\"\ntolerance-percent = { peak-megabytes = 5, store-bytes = 1 }\n",
+        input: || "[[tools]]\nid = \"bench\"\nrun = [\"bench\"]\ngroups = [\"perf\"]\noutput = \"bmf\"\ntolerance-percent = { peak-megabytes = 5, store-bytes = 1 }\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "bench:Bmf:perf:1:tolerance peak-megabytes=5,store-bytes=1",
         )),
@@ -33,7 +75,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_tolerance_on_a_tool_that_is_not_a_perf_tool_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroup = \"test\"\ntolerance-percent = { peak-megabytes = 5, store-bytes = 1 }\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = [\"test\"]\ntolerance-percent = { peak-megabytes = 5, store-bytes = 1 }\n",
         expect: Expect::Refusal(|actual| {
             if actual == "tool `t`: `tolerance-percent` applies to a tool whose `output` is `bmf`" {
                 crate::cases::Selection::Matches
@@ -45,7 +87,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_tolerance_that_names_no_measure_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"b\"\nrun = [\"b\"]\ngroup = \"perf\"\noutput = \"bmf\"\ntolerance-percent = {}\n",
+        input: || "[[tools]]\nid = \"b\"\nrun = [\"b\"]\ngroups = [\"perf\"]\noutput = \"bmf\"\ntolerance-percent = {}\n",
         expect: Expect::Refusal(|actual| {
             if actual
                 .starts_with("tool `b`: `tolerance-percent` names each measure and its percent")
@@ -59,7 +101,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_test_tool_reading_its_exit_status_is_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroup = \"test\"\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = [\"test\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("t:ExitStatus:test:1")),
     },
     Case {
@@ -73,7 +115,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Refuses,
         input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\n",
         expect: Expect::Refusal(|actual| {
-            if actual == "tool `a`: `group` is required: a label of your choosing, such as `lint`" {
+            if actual
+                == "tool `a`: `groups` requires one or more nonempty labels, such as [\"lint\"]"
+            {
                 crate::cases::Selection::Matches
             } else {
                 crate::cases::Selection::Differs
@@ -83,7 +127,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_timeout_of_zero_seconds_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroup = \"lint\"\ntimeout-seconds = 0\n",
+        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\ntimeout-seconds = 0\n",
         expect: Expect::Refusal(|actual| {
             if actual == "tool `a`: `timeout-seconds` is a positive number of seconds, not 0" {
                 crate::cases::Selection::Matches
@@ -107,7 +151,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("any_group_label_and_a_hooks_table_are_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"r\"\nrun = [\"r\"]\ngroup = \"release\"\n\n[hooks]\npre-commit = [\"lint\", \"test\"]\npre-push = [\"perf\"]\n",
+        input: || "[[tools]]\nid = \"r\"\nrun = [\"r\"]\ngroups = [\"release\"]\n\n[hooks]\npre-commit = [\"lint\", \"test\"]\npre-push = [\"perf\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "r:ExitStatus:release:1 hooks=pre-commit:[Group(\"lint\"), Group(\"test\")],pre-push:[Group(\"perf\")]",
         )),
@@ -115,7 +159,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("reuse_is_no_key_a_tool_that_reads_a_git_range_is_stamped_with_its_commits"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"c\"\nrun = [\"c\"]\ngroup = \"lint\"\nreuse = false\n",
+        input: || "[[tools]]\nid = \"c\"\nrun = [\"c\"]\ngroups = [\"lint\"]\nreuse = false\n",
         expect: Expect::Refusal(|actual| {
             if actual.starts_with("unknown field `reuse`") {
                 crate::cases::Selection::Matches
@@ -174,7 +218,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("two_tools_of_one_id_are_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroup = \"lint\"\n\n[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroup = \"lint\"\n",
+        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\n\n[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\n",
         expect: Expect::Refusal(|actual| {
             if actual == "two tools are named `a`" {
                 crate::cases::Selection::Matches
@@ -186,7 +230,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_output_asymptote_does_not_read_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroup = \"lint\"\noutput = \"ruff\"\n",
+        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\noutput = \"ruff\"\n",
         expect: Expect::Refusal(|actual| {
             if actual == "tool `a`: `output` is `sarif`, `bmf` or absent, not `ruff`" {
                 crate::cases::Selection::Matches
@@ -198,10 +242,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("v1_keys_are_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroup = \"lint\"\nparser = \"sarif\"\n",
+        input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\nparser = \"sarif\"\n",
         expect: Expect::Refusal(|actual| {
             if actual
-                == "unknown field `parser`, expected one of `id`, `run`, `fix`, `group`, `output`, `timeout-seconds`, `inputs`, `tolerance-percent`"
+                == "unknown field `parser`, expected one of `id`, `run`, `fix`, `groups`, `output`, `timeout-seconds`, `inputs`, `tolerance-percent`"
             {
                 crate::cases::Selection::Matches
             } else {
@@ -212,7 +256,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("an_empty_command_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"a\"\nrun = []\ngroup = \"lint\"\n",
+        input: || "[[tools]]\nid = \"a\"\nrun = []\ngroups = [\"lint\"]\n",
         expect: Expect::Refusal(|actual| {
             if actual == "tool `a` runs an empty command" {
                 crate::cases::Selection::Matches
@@ -224,13 +268,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_capture_in_inputs_is_read_as_written_and_expanded_on_disk"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"{lang}\"]\ngroup = \"check\"\ninputs = [\"languages/{lang}\", \"crates\"]\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"{lang}\"]\ngroups = [\"check\"]\ninputs = [\"languages/{lang}\", \"crates\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("t:ExitStatus:check:2")),
     },
     Case {
         name: CaseName("a_capture_in_run_that_no_input_writes_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"-p\", \"x-{lang}\"]\ngroup = \"check\"\ninputs = [\"languages\"]\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"-p\", \"x-{lang}\"]\ngroups = [\"check\"]\ninputs = [\"languages\"]\n",
         expect: Expect::Refusal(|actual| {
             if actual
                 == "tool `t`: `run` uses `{lang}`, which no input captures: write it in one of its `inputs`, as in `<directory>/{lang}`"
@@ -244,7 +288,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_capture_in_fix_that_no_input_writes_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\nfix = [\"t\", \"{dir}\"]\ngroup = \"lint\"\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\nfix = [\"t\", \"{dir}\"]\ngroups = [\"lint\"]\n",
         expect: Expect::Refusal(|actual| {
             if actual.starts_with("tool `t`: `fix` uses `{dir}`, which no input captures") {
                 crate::cases::Selection::Matches
@@ -256,13 +300,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("braces_around_no_name_are_text_in_run"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"g\"\nrun = [\"grep\", \"-E\", \"^={7}$\"]\ngroup = \"lint\"\n",
+        input: || "[[tools]]\nid = \"g\"\nrun = [\"grep\", \"-E\", \"^={7}$\"]\ngroups = [\"lint\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("g:ExitStatus:1")),
     },
     Case {
         name: CaseName("an_empty_id_is_refused"),
         word: Word::Refuses,
-        input: || "[[tools]]\nid = \"\"\nrun = [\"a\"]\ngroup = \"lint\"\n",
+        input: || "[[tools]]\nid = \"\"\nrun = [\"a\"]\ngroups = [\"lint\"]\n",
         expect: Expect::Refusal(|actual| {
             if actual == "a tool has an empty id" {
                 crate::cases::Selection::Matches
@@ -274,15 +318,23 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn told(text: Input) -> Result<String, Failure> {
-    let parsed = manifest(text)?;
+    let original = manifest(text)?;
+    let parsed = manifest(&super::written(&original)?)?;
+    assert_eq!(parsed, original);
     let mut parts: Vec<String> = parsed
         .tools
         .iter()
         .map(|tool| {
-            let group = if &*tool.group.0 == "lint" {
+            let names = tool
+                .groups
+                .iter()
+                .map(|group| group.0.as_ref())
+                .collect::<Vec<_>>()
+                .join(",");
+            let group = if names == "lint" {
                 String::new()
             } else {
-                format!(":{}", tool.group.0)
+                format!(":{names}")
             };
             let tolerance = if tool.tolerance.is_empty() {
                 String::new()

@@ -345,14 +345,14 @@ impl ManifestPort for ManifestTomlAdapter {
         let mut declared: Vec<Group> = manifest
             .tools
             .iter()
-            .map(|tool| tool.group.clone())
+            .flat_map(|tool| tool.groups.iter().cloned())
             .collect();
         for member in self.members(&root)?.0 {
             declared.extend(
                 self.read(&member)?
                     .tools
                     .iter()
-                    .map(|tool| tool.group.clone()),
+                    .flat_map(|tool| tool.groups.iter().cloned()),
             );
         }
         if declared.is_empty() {

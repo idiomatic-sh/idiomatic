@@ -43,9 +43,9 @@ struct ToolSchema {
     /// The command line that fixes what the tool finds, when it has one.
     #[serde(default)]
     fix: Option<Vec<String>>,
-    /// The label `check` selects the tool by; required, refused when absent or empty.
+    /// The memberships of the tool. Each label must be nonempty.
     #[serde(default)]
-    group: Option<String>,
+    groups: Vec<String>,
     /// What the tool writes for asymptote to read: `sarif`, `bmf`, or nothing beyond its exit code.
     #[serde(default)]
     output: Option<String>,
@@ -101,7 +101,7 @@ pub(super) enum ManifestSchemaError {
     #[error("tool `{0}`: `tolerance-percent` applies to a tool whose `output` is `bmf`")]
     ToleranceWithoutMeasures(String),
     /// A tool names no group, or an empty one.
-    #[error("tool `{0}`: `group` is required: a label of your choosing, such as `lint`")]
+    #[error("tool `{0}`: `groups` requires one or more nonempty labels, such as [\"lint\"]")]
     NoGroup(String),
     /// A tool's command line writes a capture none of its inputs does, so no match gives it a value.
     #[error(
@@ -156,10 +156,9 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
     {
         return Err(ManifestSchemaError::ToleranceEmpty(tool.id));
     }
-    let group = match tool.group {
-        Some(word) if !word.is_empty() => Group(word.into()),
-        Some(_) | None => return Err(ManifestSchemaError::NoGroup(tool.id)),
-    };
+    if tool.groups.is_empty() || tool.groups.iter().any(String::is_empty) {
+        return Err(ManifestSchemaError::NoGroup(tool.id));
+    }
     let read = Tool {
         id: ToolId(tool.id.into()),
         run: argv(tool.run),
@@ -168,7 +167,11 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
             .filter(|fix| !fix.is_empty())
             .map_or(Fix::Absent, |fix| Fix::Command(argv(fix))),
         output,
-        group,
+        groups: tool
+            .groups
+            .into_iter()
+            .map(|word| Group(word.into()))
+            .collect(),
         timeout: Seconds(tool.timeout_seconds.unwrap_or(TIMEOUT)),
         inputs: tool
             .inputs
@@ -257,8 +260,8 @@ impl TryFrom<ManifestSchema> for Manifest {
 pub(super) struct WrittenToolSchema {
     /// Its id.
     id: String,
-    /// Its group.
-    group: String,
+    /// Its memberships.
+    groups: Vec<String>,
     /// What runs it.
     run: Vec<String>,
     /// What fixes what it reports, when anything does.
@@ -325,7 +328,11 @@ impl From<&Manifest> for WrittenSchema {
                 .iter()
                 .map(|tool| WrittenToolSchema {
                     id: tool.id.0.to_string(),
-                    group: tool.group.0.to_string(),
+                    groups: tool
+                        .groups
+                        .iter()
+                        .map(|group| group.0.to_string())
+                        .collect(),
                     run: words(&tool.run),
                     fix: match &tool.fix {
                         Fix::Command(argv) => Some(words(argv)),

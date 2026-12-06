@@ -161,7 +161,7 @@ fn language_tool(run: &[&str]) -> Tool {
         run: Argv(run.iter().map(|word| Argument((*word).into())).collect()),
         fix: Fix::Absent,
         output: Output::ExitStatus,
-        group: Group("check".into()),
+        groups: vec![Group("check".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
         inputs: vec![

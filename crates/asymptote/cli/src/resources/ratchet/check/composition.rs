@@ -122,7 +122,7 @@ pub(crate) fn build_declared(
                 .read(&product.root)?
                 .tools
                 .into_iter()
-                .map(|tool| tool.group),
+                .flat_map(|tool| tool.groups),
         );
     }
     Ok(groups)

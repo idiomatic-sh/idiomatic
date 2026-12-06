@@ -14,7 +14,7 @@ fn project(root: &std::path::Path) {
         .expect("its branch is written");
     std::fs::write(
         root.join("asymptote.toml"),
-        "[[tools]]\nid = \"lint\"\ngroup = \"lint\"\nrun = [\"true\"]\n\n[[tools]]\nid = \"check\"\ngroup = \"check\"\nrun = [\"true\"]\n\n[hooks]\npre-commit = [\"lint\"]\n",
+        "[[tools]]\nid = \"lint\"\ngroups = [\"lint\"]\nrun = [\"true\"]\n\n[[tools]]\nid = \"check\"\ngroups = [\"check\"]\nrun = [\"true\"]\n\n[hooks]\npre-commit = [\"lint\"]\n",
     )
     .expect("the manifest is written");
 }

@@ -203,7 +203,7 @@ fn running(words: &[&str], output: Output) -> Tool {
         run: Argv(words.iter().map(|word| Argument((*word).into())).collect()),
         fix: Fix::Absent,
         output,
-        group: Group("perf".into()),
+        groups: vec![Group("perf".into())],
         timeout: Seconds(1),
         tolerance: BTreeMap::new(),
         inputs: vec![Pathspec(".".into())],
