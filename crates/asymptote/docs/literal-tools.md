@@ -17,7 +17,7 @@ Commit as you go and run `asymptote check --groups local --since HEAD~1` from th
 
 ### Where published crates declare their checks
 
-Each published crate keeps its own `asymptote.toml` beside `Cargo.toml`. CI runs Asymptote from that crate directory. The repository root declares repository-wide checks. The project’s Tastemaker spec requires the crate manifest and the runner entries appropriate to that crate.
+Each published crate keeps its own `asymptote.toml` beside `Cargo.toml`. Install the CLI once per repository environment or CI job at the version pinned in the topmost repository manifest. CI invokes that binary from each crate directory. The repository root declares repository-wide checks. The project’s Tastemaker spec requires the crate manifest and the runner entries appropriate to that crate.
 
 For example, these two files live beside their respective Cargo manifests on the [Ryo refactor branch](https://github.com/idiomatic-sh/idiomatic/tree/d85849bebefead541e25bf880080911bc62bdcb4/crates/ryo/crates/domain). In each file, `**` matches paths under that crate and Cargo selects its package from the current directory.
 
