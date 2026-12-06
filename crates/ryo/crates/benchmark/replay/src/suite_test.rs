@@ -63,7 +63,7 @@ rows_out = 1
     std::fs::write(&manifest, source).expect("write test manifest");
     let mut output = Vec::new();
     let mut suite =
-        Suite::with_output(["--samples".into(), "1".into()], &mut output).expect("one sample");
+        Suite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
     suite
         .run::<VerifyCapture>(manifest)
         .expect("collect one capture");
@@ -73,7 +73,7 @@ rows_out = 1
     assert!(report.contains("REPLAY\treader.decode\tsample=1"));
     std::fs::remove_dir_all(directory).expect("remove test capture");
     // The public parser must also return an actionable error for libtest's own switches.
-    if let Err(error) = Suite::from_env() {
+    if let Err(error) = Suite::from_env(std::io::sink()) {
         assert!(error.to_string().contains("unknown replay option"));
     }
 }

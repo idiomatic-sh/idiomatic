@@ -117,18 +117,18 @@ fn main() -> io::Result<()> {
             divan::Divan::default().sample_count(samples).run_benches();
         }
         [flag, count] if flag == "--sample-count" => {
-            replay(ryo_replay::Suite::from_args([
-                "--samples".into(),
-                count.clone(),
-            ]))?;
+            replay(ryo_replay::Suite::from_args(
+                ["--samples".into(), count.clone()],
+                io::stdout(),
+            ))?;
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => {
-            replay(ryo_replay::Suite::from_env())?;
+            replay(ryo_replay::Suite::from_env(io::stdout()))?;
             measure(3)?;
         }
         [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
-            replay(ryo_replay::Suite::from_env())?
+            replay(ryo_replay::Suite::from_env(io::stdout()))?
         }
         _ => divan::main(),
     }

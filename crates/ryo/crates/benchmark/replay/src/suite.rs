@@ -106,33 +106,22 @@ pub struct ReplaySuite<W = io::Stdout> {
     mode: OutputMode,
 }
 
-impl ReplaySuite {
-    /// Accept --case NAME, --samples N or --list from Cargo's bench entry point.
-    ///
-    /// # Errors
-    ///
-    /// Reports unknown options, missing values or an invalid sample count.
-    pub fn from_env() -> Result<Self, ReplayError> {
-        Self::from_args(std::env::args().skip(1))
-    }
-
-    /// Parse replay options supplied by a package bench.
-    ///
-    /// # Errors
-    ///
-    /// Reports unknown options, missing values or an invalid sample count.
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ReplayError> {
-        Self::with_output(args, io::stdout())
-    }
-}
-
 impl<W: Write> ReplaySuite<W> {
-    /// Collect the report into the destination selected by the caller.
+    /// Read Cargo's bench arguments and report to the supplied output.
     ///
     /// # Errors
     ///
     /// Reports invalid command-line options.
-    pub fn with_output(
+    pub fn from_env(output: W) -> Result<Self, ReplayError> {
+        Self::from_args(std::env::args().skip(1), output)
+    }
+
+    /// Parse the given replay options and collect the report into the chosen output.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid command-line options.
+    pub fn from_args(
         args: impl IntoIterator<Item = String>,
         output: W,
     ) -> Result<Self, ReplayError> {
