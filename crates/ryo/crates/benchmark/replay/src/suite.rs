@@ -1,5 +1,6 @@
-use super::{capture::Capture, case::ReplayCase, error::ReplayError, operation::OperationId};
-use cpu_time::ThreadTime;
+use super::{
+    capture::Capture, case::ReplayCase, collector, error::ReplayError, operation::OperationId,
+};
 use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
 use std::io::{self, Write};
 use std::num::NonZeroUsize;
@@ -7,7 +8,7 @@ use std::{
     collections::BTreeMap,
     path::Path,
     sync::{Arc, Mutex},
-    time::{Duration, Instant},
+    time::Duration,
 };
 
 #[derive(Debug, Default)]
@@ -29,13 +30,13 @@ struct Observed {
 pub struct RecordingKit(Arc<Mutex<Observed>>);
 
 impl Instruments for RecordingKit {
-    type Start = (PointName, Instant, ThreadTime);
+    type Start = collector::PointStart;
     fn enter(&self, point: PointName) -> Self::Start {
-        (point, Instant::now(), ThreadTime::now())
+        let (wall, cpu) = collector::start();
+        (point, wall, cpu)
     }
     fn leave(&self, (point, wall, cpu): Self::Start, inputs: RowsIn, outputs: RowsOut) {
-        let elapsed = wall.elapsed();
-        let cpu = cpu.elapsed();
+        let elapsed = collector::elapsed((wall, cpu));
         let mut observed = self
             .0
             .lock()
@@ -44,8 +45,8 @@ impl Instruments for RecordingKit {
         total.calls += 1;
         total.inputs += u64::from(inputs);
         total.outputs += u64::from(outputs);
-        total.cpu += cpu;
-        total.wall += elapsed;
+        total.cpu += elapsed.cpu;
+        total.wall += elapsed.wall;
     }
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
         *self
@@ -182,11 +183,9 @@ impl<W: Write> ReplaySuite<W> {
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner) = Observed::default();
             }
-            let cpu = ThreadTime::now();
-            let wall = Instant::now();
+            let start = collector::start();
             let actual = std::hint::black_box(C::run(&mut state));
-            let wall = wall.elapsed();
-            let cpu = cpu.elapsed();
+            let elapsed = collector::elapsed(start);
             C::verify(&expected, actual)?;
             kit.verify_points(&capture, C::OPERATION)?;
             let observed = kit
@@ -200,8 +199,8 @@ impl<W: Write> ReplaySuite<W> {
                 self.output,
                 "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
                 capture.digest,
-                wall.as_nanos(),
-                cpu.as_nanos()
+                elapsed.wall.as_nanos(),
+                elapsed.cpu.as_nanos()
             )?;
             for (point, t) in &observed.points {
                 writeln!(

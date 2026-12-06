@@ -270,6 +270,8 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    Pass the result through `std::hint::black_box` before ending the measurement. Verify against the stored
    answer after collection. Include destruction in `run` when release is part of the production operation.
    Otherwise retain the result through verification and dispose of it outside the sample.
+   The dev runner's `src/collector.rs` reads the monotonic wall clock and current-thread CPU clock for each
+   interval. Package cases and shipped engine operations receive instruments through their existing contracts.
    Each use case, service and concrete adapter can be exercised in isolation.
 3. **Compare.** Run both revisions with the same capture digest, case, workers and collector settings. Require
    correctness on both arms before comparing costs. Index construction emits `table.row_lookup.build` in

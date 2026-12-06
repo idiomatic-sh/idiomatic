@@ -1530,6 +1530,10 @@ field = [
 rule = "idiomatic.ryo/no-path-to"
 include = ["crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
 [rules.params]
+owned = [
+  { file = "crates/benchmark/replay/src/collector.rs", target = "std::time::Instant" },
+  { file = "crates/benchmark/replay/src/collector.rs", target = "cpu_time::ThreadTime" },
+]
 bans = [
   { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" },
   { scope = "crates/inbound/idiomatic-sh-ryo-lint/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },

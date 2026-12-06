@@ -1,6 +1,9 @@
 //! Run verified captures through production Ryo operations.
 mod capture;
 mod case;
+mod collector;
+#[cfg(test)]
+mod collector_test;
 mod error;
 mod operation;
 pub mod report;
