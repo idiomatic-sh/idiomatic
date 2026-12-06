@@ -32,6 +32,19 @@ this brief, 26-31 for launch instructions and 32-44 for assets and shared docume
 a PASS for all applicable before-build checklist lines and Q1-Q7 for each build document. Record why any line is
 inapplicable. Code and Tastemaker-on-code lines remain in each builder's or integrator's done-when.
 
+### Cargo selection during the refactor
+
+The released CLI, SDK, language providers and their release jobs use `crates/ryo/Cargo.toml`.
+Each built refactor package sets `package.workspace` to `crates/ryo/joined`. That virtual manifest
+lists the work orders integrated so far and their local development dependencies. Cargo commands
+run from a package directory automatically use its owning lock. For a whole refactor-project
+check, run from `crates/ryo/joined` or pass `--manifest-path crates/ryo/joined/Cargo.toml`.
+The two Asymptote entries `joined-build` and `joined-lints` run these workspace gates.
+The domain suite gate checks actual membership, local dependency ownership, shared package metadata,
+lint levels, shared dependency pins and compiler profiles. Each workspace owns its version until
+cutover, so release-plz can publish the existing product independently. Work order .26 changes the release entry point
+once the CLI, SDK and all remaining product packages are integrated and the final gate passes.
+
 ## 1. Inputs
 
 Read the assigned spec, sheet, api.txt, brief, moves.tsv, tests.tsv, PATTERN.md section 6, this page and the
@@ -135,7 +148,7 @@ respective runners. For a restated unit predicate whose source name differs, rec
 name in the inventory’s `cargo_case` column. The fixture check compares the work-order paths,
 manifest roles and SHA-256 digests before running a suite.
 
-From the Ryo workspace, the table owner runs both integration targets and the performance target.
+From `crates/ryo/joined`, the table owner runs both integration targets and the performance target.
 
 ```bash
 cargo test --locked -p idiomatic-sh-ryo-table --test contracts
@@ -145,8 +158,7 @@ cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
 
 ### 2.2 Landing a crate PR
 
-Verify the exact crate PR head before stacking a dependent implementation. From the Ryo Cargo
-workspace, run the package checks below with each work order’s applicable toolchain and lockfile.
+Verify the exact crate PR head before stacking a dependent implementation. From the package directory (or `crates/ryo/joined`), run the package checks below with each work order’s applicable toolchain and lockfile.
 
 ```sh
 cargo fmt -p "$pkg" -- --check

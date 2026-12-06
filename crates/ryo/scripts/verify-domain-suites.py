@@ -258,16 +258,55 @@ def check_package(package, workspace):
                 raise ValueError(f"{name}: missing native diagnostic proof for {case}")
 
 
+def joined_packages(product):
+    """Check the two Cargo roots and return the real members of the refactor workspace."""
+    joined_root = product / "joined"
+    manifests = [tomllib.loads((root / "Cargo.toml").read_text()) for root in (product, joined_root)]
+    released, joined = [doc["workspace"] for doc in manifests]
+    if joined["lints"] != released["lints"]:
+        raise ValueError("joined compiler lints differ from the released product")
+    for key in ("edition", "rust-version", "license", "repository"):
+        if joined["package"][key] != released["package"][key]:
+            raise ValueError(f"joined workspace.package.{key} differs from the released product")
+    for key in joined["dependencies"].keys() & released["dependencies"].keys():
+        if joined["dependencies"][key] != released["dependencies"][key]:
+            raise ValueError(f"joined dependency {key} differs from the released product")
+    for profile in ("dev", "bench", "release"):
+        if manifests[0]["profile"][profile] != manifests[1]["profile"][profile]:
+            raise ValueError(f"joined profile.{profile} differs from the released product")
+
+    def members(root):
+        metadata = json.loads(command(
+            ["cargo", "metadata", "--no-deps", "--locked", "--offline", "--format-version", "1"], root
+        ))
+        if Path(metadata["workspace_root"]) != root:
+            raise ValueError(f"Cargo selected {metadata['workspace_root']} instead of {root}")
+        return {Path(pkg["manifest_path"]).parent: pkg for pkg in metadata["packages"]
+                if pkg["id"] in metadata["workspace_members"]}
+
+    old, new = members(product), members(joined_root)
+    for owner, package in new.items():
+        if owner in old:
+            raise ValueError(f"{owner} belongs to both workspaces")
+        for dep in package["dependencies"]:
+            if dep.get("path") and Path(dep["path"]) not in new:
+                raise ValueError(f"{owner} depends on a local package outside the joined graph: {dep['path']}")
+    for folder in ("domain", "application", "inbound", "outbound", "edges", "languages"):
+        for path in (product / "crates" / folder).glob("*/Cargo.toml"):
+            if path.parent not in new:
+                raise ValueError(f"built package missing from joined Cargo workspace: {path}")
+    return new.values()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--workspace", type=Path, default=ROOT)
     parser.add_argument("--package", help="verify one joined domain package by its Cargo name")
     args = parser.parse_args()
     workspace = args.workspace.resolve()
-    metadata = json.loads(command(["cargo", "metadata", "--no-deps", "--locked", "--format-version", "1"], workspace))
+    joined = joined_packages(workspace)
     domains = workspace / "crates/domain"
-    packages = [p for p in metadata["packages"] if p["id"] in metadata["workspace_members"]
-                and Path(p["manifest_path"]).parent.parent == domains
+    packages = [p for p in joined if Path(p["manifest_path"]).parent.parent == domains
                 and (not args.package or p["name"] == args.package)]
     if not packages:
         raise ValueError("no matching joined domain Cargo packages")
