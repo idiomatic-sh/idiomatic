@@ -2,7 +2,7 @@ use crate::{CellKind, Shape, ShapeColumn, TableError};
 
 #[test]
 fn each_refusal_prints_its_text() {
-    let shape = |name: &str, kind| {
+    let schema = |name: &str, kind| {
         Shape::from(vec![ShapeColumn {
             name: name.to_owned().into(),
             kind,
@@ -11,7 +11,7 @@ fn each_refusal_prints_its_text() {
     let errors = [
         TableError::NoSuchColumn {
             name: "a".to_owned().into(),
-            shape: shape("b", CellKind::Number),
+            shape: schema("b", CellKind::Number),
         },
         TableError::WrongColumnCount {
             filled: 1.into(),
@@ -19,8 +19,8 @@ fn each_refusal_prints_its_text() {
         },
         TableError::UnequalColumnLengths,
         TableError::ProviderShapesDiffer {
-            existing: shape("b", CellKind::Number),
-            incoming: shape("a", CellKind::Symbol),
+            existing: schema("b", CellKind::Number),
+            incoming: schema("a", CellKind::Symbol),
         },
         TableError::ShapesDiffer,
         TableError::TooManyRows,

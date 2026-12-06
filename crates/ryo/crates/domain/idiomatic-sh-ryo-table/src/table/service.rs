@@ -126,11 +126,12 @@ fn lookup(reserved: &ReservedWords, word: CellWord) -> Half {
 /// Panics if the bytes are invalid UTF-8.
 #[must_use = "use the decoded name to identify a table column"]
 pub const fn name_literal<const N: usize>(bytes: &EncodedColumnName<N>) -> NameText<'_> {
-    let (name, valid) = match str::from_utf8(bytes) {
-        Ok(name) => (name, true),
-        Err(_) => (EMPTY_NAME, false),
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "names must be UTF-8");
+    let name = match decoded {
+        Ok(name) => name,
+        Err(_) => EMPTY_NAME,
     };
-    assert!(valid, "names must be UTF-8");
     wrap_name(name)
 }
 
