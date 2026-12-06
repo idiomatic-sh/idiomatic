@@ -90,7 +90,6 @@ cargo test --manifest-path tmp/Cargo.toml --workspace --all-features --no-fail-f
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-table --bench performance
 cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance
-cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3
 ''']
 timeout-seconds = 3600
 inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]

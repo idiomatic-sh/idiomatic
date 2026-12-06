@@ -86,7 +86,10 @@ Compare assigned IDs, ordered text and failed lookups. Measure the token sequenc
 Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
 and allocation cases as ordinary `#[test]` functions under their respective Cargo targets. The
 [domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
-Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+Each capture manifest pins its actual input and expected answers. From the crate directory,
+`cargo bench --locked --offline --bench performance` replays both Django workloads, verifies their
+results, then runs all 16 growth checks at 256 and 1,024 words. Use `-- --case symbols.lookup` for
+one replay or `-- --sample-count 3` for growth alone.
 
 ## 0. Beads
 

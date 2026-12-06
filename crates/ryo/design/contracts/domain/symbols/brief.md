@@ -318,7 +318,8 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
          (`count`, `find`, `text`) and per value call (`layer`, `same`, `base`, `clear`, `freeze`, `seeded`, `share`),
             over N
          and 4N words, each printing ns-per-element, ns-per-element-4n, growth-percent
-   Each operation above uses the prebuilt dictionary fixture at N and 4N through the registered performance target.
+   The default performance target verifies the Django intern and lookup replays before measuring all 16 subjects,
+   including retained shares, shared seeds across workers and single-child layers, on prebuilt inputs from the captured spellings at N and 4N.
    Read both keyed growth locks. I9 collects build, bench, exercising and zero-file profiles. I10 joins each workload.
    LANDING GATE: none (no per-step point)
    MAY IMPORT: none; external hashbrown and rustc-hash; dev only: DHAT, Divan and shared replay tooling
