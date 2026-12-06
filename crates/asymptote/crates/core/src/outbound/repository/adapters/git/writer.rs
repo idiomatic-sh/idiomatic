@@ -21,21 +21,38 @@ fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
             absolute.push(component);
         }
     }
-    let relative = absolute
-        .strip_prefix(top)
-        .map_err(|error| RepositoryError::Failed {
-            reason: format!(
-                "file '{}' is outside repository '{}': {error}",
-                path.display(),
-                top.display()
-            ),
-        })?;
+    // Preserve Git symlink names within the worktree. When the caller used another spelling of
+    // the repository itself, resolve its existing directory prefix, never the possibly deleted leaf.
+    let relative = if let Ok(relative) = absolute.strip_prefix(top) {
+        relative.to_path_buf()
+    } else {
+        let actual_top = top
+            .canonicalize()
+            .map_err(|error| RepositoryError::Failed {
+                reason: error.to_string(),
+            })?;
+        absolute
+            .ancestors()
+            .skip(1)
+            .find_map(|ancestor| {
+                let resolved = ancestor.canonicalize().ok()?;
+                let local = resolved.strip_prefix(&actual_top).ok()?;
+                Some(local.join(absolute.strip_prefix(ancestor).ok()?))
+            })
+            .ok_or_else(|| RepositoryError::Failed {
+                reason: format!(
+                    "file '{}' is outside repository '{}'",
+                    path.display(),
+                    top.display()
+                ),
+            })?
+    };
     if relative.as_os_str().is_empty() {
         return Err(RepositoryError::Failed {
             reason: format!("expected a file below '{}'", top.display()),
         });
     }
-    Ok(relative.to_path_buf())
+    Ok(relative)
 }
 
 /// A Git pathname uses slash separators, even on Windows.
@@ -44,6 +61,21 @@ fn git_name(path: &Path) -> std::ffi::OsString {
         .map(Component::as_os_str)
         .collect::<Vec<_>>()
         .join(std::ffi::OsStr::new(super::constants::SEPARATOR))
+}
+
+/// Ask Git for concrete matching paths in the index, HEAD, and nonignored working files.
+fn expand(
+    at: &ProductRoot,
+    head: &Head,
+    patterns: &GitArguments<'_>,
+) -> Result<std::process::Output, RepositoryError> {
+    let args = ENUMERATE_FILES
+        .into_iter()
+        .chain(matches!(head, Head::Commit(_)).then_some(WITH_HEAD))
+        .chain([super::constants::PATHS])
+        .chain(patterns.0.iter().copied())
+        .collect();
+    completed(at, &GitArguments(args), None, GitQuery::TargetPaths)
 }
 
 /// Existing literal filenames take precedence over glob syntax. Other patterns are expanded by Git against
@@ -61,30 +93,45 @@ pub(super) fn filenames(
     let mut globs = Vec::new();
     for path in files {
         let name = git_name(&relative(Path::new(&*at.0), path)?);
-        if name
-            .as_encoded_bytes()
-            .iter()
-            .any(|byte| GLOB_BYTES.contains(byte))
-            && path.symlink_metadata().is_err()
-        {
-            let text = std::str::from_utf8(name.as_encoded_bytes()).map_err(|error| {
-                RepositoryError::Failed {
-                    reason: format!("invalid glob '{}': {error}", path.display()),
-                }
+        let bytes = name.as_encoded_bytes();
+        let metadata = match path.symlink_metadata() {
+            Ok(meta) => Some(meta),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                None
+            }
+            Err(error) => return Err(io_error(error)),
+        };
+        let directory = metadata.as_ref().is_some_and(std::fs::Metadata::is_dir);
+        if directory || (metadata.is_none() && bytes.iter().any(|byte| GLOB_BYTES.contains(byte))) {
+            let text = std::str::from_utf8(bytes).map_err(|error| RepositoryError::Failed {
+                reason: format!("invalid path pattern '{}': {error}", path.display()),
             })?;
-            globs.push(format!(":(top,glob){text}"));
-        } else {
-            let _new = names.insert(name.as_encoded_bytes().to_vec());
+            let literal = format!(":(top,literal){text}");
+            if directory {
+                globs.push(literal);
+                continue;
+            }
+            // A tracked file named e.g. [slug] is still literal after deletion.
+            let exact = expand(at, head, &GitArguments(vec![&literal]))?;
+            if !exact
+                .stdout
+                .split(|byte| *byte == 0)
+                .any(|entry| entry == bytes)
+            {
+                globs.push(format!(":(top,glob){text}"));
+                continue;
+            }
         }
+        let _new = names.insert(bytes.to_vec());
     }
     if !globs.is_empty() {
-        let args = ENUMERATE_FILES
-            .into_iter()
-            .chain(matches!(head, Head::Commit(_)).then_some(WITH_HEAD))
-            .chain([super::constants::PATHS])
-            .chain(globs.iter().map(String::as_str))
-            .collect();
-        let listed = completed(at, &GitArguments(args), None, GitQuery::TargetPaths)?;
+        let patterns = GitArguments(globs.iter().map(String::as_str).collect());
+        let listed = expand(at, head, &patterns)?;
         names.extend(
             listed
                 .stdout
@@ -133,7 +180,7 @@ pub(super) fn include_restored(at: &ProductRoot, index: &Path) -> Result<(), Rep
             {
                 return Err(io_error(error));
             }
-            _ => {}
+            Ok(_) | Err(_) => {}
         }
     }
     if list.stream_position().map_err(io_error)? > 0 {

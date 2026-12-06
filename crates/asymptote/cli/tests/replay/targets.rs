@@ -218,8 +218,8 @@ fn a_member_matches_its_shared_target_independently_of_local_git_settings() {
     }
 }
 
-#[test]
-fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_disk() {
+/// A member with independently targeted commands and a committed literal bracket filename.
+fn editor_project() -> tempfile::TempDir {
     let scene = tempfile::tempdir().expect("scene");
     let repo = scene.path();
     let member = repo.join("member");
@@ -242,6 +242,18 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
     std::fs::write(member.join("tests/test"), "branch edit").expect("earlier developed test");
     git(repo, &["add", "."]);
     git(repo, &["commit", "-qm", "second"]);
+    std::fs::write(member.join("src/[id].rs"), "route").expect("bracket filename");
+    git(repo, &["--literal-pathspecs", "add", "member/src/[id].rs"]);
+    git(repo, &["commit", "-qm", "bracket file"]);
+    git(repo, &["tag", "last-tests-change", "HEAD~2"]);
+    scene
+}
+
+#[test]
+fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_disk() {
+    let scene = editor_project();
+    let repo = scene.path();
+    let member = repo.join("member");
     let dirty = [
         "check",
         "--groups",
@@ -299,6 +311,26 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
         reported(&asymptote(&member, &["check", "tests/*.ignored", "--json"])),
         Vec::<String>::new()
     );
+    std::fs::remove_file(member.join("src/[id].rs")).expect("delete tracked bracket file");
+    assert_eq!(
+        reported(&asymptote(&member, &["check", "src/[id].rs", "--json"])),
+        ["source"]
+    );
+    assert_eq!(
+        reported(&asymptote(&member, &["check", "src", "--json"])),
+        ["source"]
+    );
+    let outside = tempfile::tempdir().expect("sibling directory");
+    let alias = outside.path().join("same-repository");
+    std::os::unix::fs::symlink(repo, &alias).expect("symlink to repo");
+    let explicit = alias.join("member/src/data");
+    assert_eq!(
+        reported(&asymptote(
+            &member,
+            &["check", explicit.to_str().expect("path"), "--json"]
+        )),
+        ["source"]
+    );
     assert_eq!(
         reported(&asymptote(&member, &["check", "README", "--json"])),
         Vec::<String>::new()
@@ -306,9 +338,9 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
     assert_eq!(
         reported(&asymptote(
             &member,
-            &["check", "--diff", "HEAD~1", "--json"]
+            &["check", "--diff", "last-tests-change", "--json"]
         )),
-        ["tests", "always"]
+        ["source", "tests", "always"]
     );
     assert_eq!(
         reported(&asymptote(&member, &["check", "--json"])),

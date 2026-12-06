@@ -261,9 +261,7 @@ impl CheckUseCaseImpl {
         let allowed = allowances(tools);
         let mut perf = judge(&measured(scanned), &records, &ran, &allowed);
         let improved = rewritten(&perf);
-        if request.fixing == Fixing::Fix
-            || matches!(request.against, Against::Since(_) | Against::Staged)
-        {
+        if request.fixing == Fixing::Fix || request.against != Against::Lock {
             perf.rewriting = Rewriting::Withheld;
         } else if improved.is_empty() {
             // Nothing improved: the lock already holds every best.

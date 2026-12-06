@@ -18,6 +18,8 @@ Supply positional paths or a single `--diff` selector. Positional paths, `--diff
 
 `asymptote check --hook pre-commit` gets its groups from `[hooks]` and runs matching checks against the full index snapshot, preserving later edits on disk. Staged checks are read-only for the ratchet. They report the result without replacing the last working-tree report or updating a performance baseline. A staged invocation rejects `--fix` so it cannot discard a fix in a temporary checkout.
 
+Positional paths are relative to the invoking directory, even with `--root`. A directory selects its tracked and nonignored files. A literal filename, including a tracked name with brackets that was deleted, takes precedence over wildcard expansion. Quote globs to let Git expand them. Runs selected by paths or by `--diff` leave performance records unchanged. To compare a branch named `staged` or `working-tree`, use its full ref, such as `--diff refs/heads/staged`.
+
 The staged checkout costs time and disk proportional to the files in the index. Cargo commands in one staged check share a private target and build directory. The next staged invocation starts cold, so a staged group that compiles large dependencies can take longer than a working-tree check. Normal Cargo checks keep using the caller’s build cache. A tool that explicitly writes to an absolute destination can still write outside the checkout.
 
 ## Working-tree acceptance scenarios

@@ -242,3 +242,42 @@ fn an_editor_fix_runs_only_the_targeted_command_and_preserves_the_other_performa
         said(&remaining)
     );
 }
+
+#[test]
+fn narrowed_performance_comparisons_report_improvements_without_rewriting_the_lock() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "test"]);
+    git(repo, &["config", "user.email", "test@example.com"]);
+    let manifest = "[[tools]]\nid='bench'\ngroups=['perf']\ntarget='result.bmf'\noutput='bmf'\nrun=['cat','result.bmf']";
+    std::fs::write(repo.join("asymptote.toml"), manifest).expect("manifest");
+    let data = repo.join("result.bmf");
+    std::fs::write(&data, r#"{"bench":{"time":{"value":10}}}"#).expect("baseline");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "baseline"]);
+    let initial = asymptote(repo, &["check"]);
+    assert!(said(&initial).contains("1 unseeded"), "{}", said(&initial));
+    let seed = asymptote(repo, &["up", "--reason", "fixture"]);
+    assert!(seed.status.success(), "{}", said(&seed));
+    let operations = repo.join(".asymptote/operations");
+    let count = || operations.read_dir().expect("lock").count();
+    let previous = count();
+    std::fs::write(&data, r#"{"bench":{"time":{"value":4,"upper_value":5}}}"#)
+        .expect("better measurement");
+    for args in [
+        &["check", "--diff", "working-tree"][..],
+        &["check", "result.bmf"][..],
+    ] {
+        let narrowed = asymptote(repo, args);
+        assert!(
+            said(&narrowed).contains("1 improved"),
+            "{}",
+            said(&narrowed)
+        );
+        assert_eq!(count(), previous);
+    }
+    let full = asymptote(repo, &["check"]);
+    assert!(full.status.success(), "{}", said(&full));
+    assert!(count() > previous);
+}
