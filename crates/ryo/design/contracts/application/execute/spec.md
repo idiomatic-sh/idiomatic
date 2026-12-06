@@ -1,5 +1,171 @@
 # execute: Technical Requirements
 
+## Execute crate directory structure
+
+Target package layout for the refactor. The proposed `tests/fixtures/django/scan.capture` stores the
+inputs, expected results and capture metadata for the component replays in §9.1.
+
+```text
+idiomatic-sh-ryo-execute/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   ├── domain/
+│   │   ├── carrying.rs
+│   │   ├── completeness.rs
+│   │   ├── crossing_origins.rs
+│   │   ├── file_relations.rs
+│   │   ├── scanning.rs
+│   │   └── screening_pass.rs
+│   └── inbound/
+│       └── use_cases/
+│           └── scan.rs
+├── src/
+│   ├── cases.rs
+│   ├── domain.rs
+│   ├── inbound.rs
+│   ├── lib.rs
+│   ├── domain/
+│   │   ├── carrying.rs
+│   │   ├── completeness.rs
+│   │   ├── crossing_origins.rs
+│   │   ├── file_relations.rs
+│   │   ├── scanning.rs
+│   │   ├── screening_pass.rs
+│   │   ├── carrying/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── completeness/
+│   │   │   ├── interface.rs
+│   │   │   ├── relation_read.rs
+│   │   │   ├── service.rs
+│   │   │   ├── service_test.rs
+│   │   │   └── relation_read/
+│   │   │       ├── value.rs
+│   │   │       └── value_test.rs
+│   │   ├── crossing_origins/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── file_relations/
+│   │   │   ├── interface.rs
+│   │   │   ├── service.rs
+│   │   │   └── service_test.rs
+│   │   ├── scanning/
+│   │   │   ├── answer_words.rs
+│   │   │   ├── constants.rs
+│   │   │   ├── errors.rs
+│   │   │   ├── file_answers.rs
+│   │   │   ├── file_columns.rs
+│   │   │   ├── file_inputs.rs
+│   │   │   ├── interface.rs
+│   │   │   ├── scan_scratch.rs
+│   │   │   ├── service.rs
+│   │   │   ├── service_test.rs
+│   │   │   ├── types.rs
+│   │   │   ├── answer_words/
+│   │   │   │   └── value.rs
+│   │   │   ├── file_answers/
+│   │   │   │   ├── value.rs
+│   │   │   │   └── value_test.rs
+│   │   │   ├── file_columns/
+│   │   │   │   └── value.rs
+│   │   │   ├── file_inputs/
+│   │   │   │   ├── value.rs
+│   │   │   │   └── value_test.rs
+│   │   │   └── scan_scratch/
+│   │   │       ├── value.rs
+│   │   │       └── value_test.rs
+│   │   └── screening_pass/
+│   │       ├── interface.rs
+│   │       ├── service.rs
+│   │       └── service_test.rs
+│   └── inbound/
+│       ├── use_cases.rs
+│       └── use_cases/
+│           ├── scan.rs
+│           └── scan/
+│               ├── acceptance.feature
+│               ├── acceptance.rs
+│               ├── errors.rs
+│               ├── interface.rs
+│               ├── types.rs
+│               ├── use_case.rs
+│               ├── use_case_test.rs
+│               └── use_case_test/
+│                   ├── boundary.rs
+│                   ├── combined.rs
+│                   ├── compiled_rules.rs
+│                   ├── completion.rs
+│                   ├── file_analysis.rs
+│                   ├── file_intents.rs
+│                   ├── file_pass.rs
+│                   ├── file_run.rs
+│                   ├── mode_order.rs
+│                   ├── preflight.rs
+│                   ├── publication.rs
+│                   ├── refusal_order.rs
+│                   ├── request.rs
+│                   ├── resources.rs
+│                   ├── scheduler.rs
+│                   ├── seams.rs
+│                   ├── shared_walk.rs
+│                   ├── submission.rs
+│                   ├── union_rows.rs
+│                   ├── boundary/
+│                   │   └── test.rs
+│                   ├── combined/
+│                   │   └── test.rs
+│                   ├── compiled_rules/
+│                   │   └── test.rs
+│                   ├── completion/
+│                   │   └── test.rs
+│                   ├── file_analysis/
+│                   │   └── test.rs
+│                   ├── file_intents/
+│                   │   └── test.rs
+│                   ├── file_pass/
+│                   │   └── test.rs
+│                   ├── file_run/
+│                   │   └── test.rs
+│                   ├── mode_order/
+│                   │   └── test.rs
+│                   ├── preflight/
+│                   │   └── test.rs
+│                   ├── publication/
+│                   │   └── test.rs
+│                   ├── refusal_order/
+│                   │   └── test.rs
+│                   ├── request/
+│                   │   └── test.rs
+│                   ├── resources/
+│                   │   └── test.rs
+│                   ├── scheduler/
+│                   │   └── test.rs
+│                   ├── seams/
+│                   │   └── test.rs
+│                   ├── shared_walk/
+│                   │   └── test.rs
+│                   ├── submission/
+│                   │   └── test.rs
+│                   └── union_rows/
+│                       └── test.rs
+└── tests/
+    ├── allocations.rs
+    ├── bdd.rs
+    ├── crossings.rs
+    ├── points.rs
+    ├── worker.rs
+    ├── fixtures/
+    │   └── django/
+    │       └── scan.capture
+    └── support/
+        └── mocks.rs
+```
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
