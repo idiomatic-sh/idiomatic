@@ -253,5 +253,4 @@ legacy-domain = "0.1.0"
 provider-imports = "0.2.0"
 
 [packages."idiomatic.ryo".templates]
-paired-benchmark-report = "0.1.0"
 rustdoc-listing-probe = "0.1.0"
