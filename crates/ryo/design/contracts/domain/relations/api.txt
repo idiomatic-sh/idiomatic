@@ -11,8 +11,8 @@
 # per-cell call (`symbol_meaning`, `is_term`, `to_bits`) still inlines. Each definition line names its concept directory
 # and primitive file (`ryo_relations::catalog::types::Relation` is `src/catalog/types.rs`); `src/lib.rs` re-exports each
 # flat (the `pub use` section at the end), so other listings and the signatures here name `ryo_relations::Item`.
-# Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
-# The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+# Each opaque record lives in its owning concept’s types.rs with its representation and transparent conversions.
+# The service owns checked construction and explicit const constructors. Integer constants use from_le_bytes and borrowed
 # text constants use literal. Runtime callers use From in each direction.
 # Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
 # PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
@@ -147,7 +147,7 @@ impl core::convert::AsRef<std::path::Path> for ryo_relations::catalog::types::Fo
 pub struct ryo_relations::catalog::types::NameRef<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq]
 impl<'a> core::convert::From<&'a str> for ryo_relations::catalog::types::NameRef<'a>
 impl<'a> core::convert::From<ryo_relations::catalog::types::NameRef<'a>> for &'a str
-pub const fn ryo_relations::catalog::types::NameRef::literal<const N: usize>(&'a [u8; N]) -> Self
+pub const fn ryo_relations::catalog::service::name_ref_literal<'a, const N: usize>(&'a [u8; N]) -> ryo_relations::NameRef<'a>
 impl core::fmt::Display for ryo_relations::catalog::types::NameRef<'_>
 # `relation_row!` and the item macros generate, for each of the 78 relations (`indent_region` and `mention` are declared by their languages), a unit type, a row struct
 # with one pub field
@@ -382,17 +382,17 @@ pub enum ryo_relations::terms::types::Wordness::Name
 pub struct ryo_relations::terms::types::ReasonName  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 impl core::convert::From<&'static str> for ryo_relations::terms::types::ReasonName
 impl core::convert::From<ryo_relations::terms::types::ReasonName> for &'static str
-pub const fn ryo_relations::terms::types::ReasonName::literal<const N: usize>(&'static [u8; N]) -> Self
+pub const fn ryo_relations::terms::service::reason_name_literal<const N: usize>(&'static [u8; N]) -> ryo_relations::ReasonName
 pub struct ryo_relations::terms::types::UnknownName { pub reason: ryo_relations::UnknownReason, pub text: ryo_relations::ReasonName }  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 pub struct ryo_relations::terms::types::UnknownReason  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u8> for ryo_relations::terms::types::UnknownReason
 impl core::convert::From<ryo_relations::terms::types::UnknownReason> for u8
-pub const fn ryo_relations::terms::types::UnknownReason::from_le_bytes([u8; 1]) -> Self
+pub const fn ryo_relations::terms::service::unknown_reason_from_le_bytes([u8; 1]) -> ryo_relations::UnknownReason
 pub struct ryo_relations::terms::types::DeclaredTerm { pub symbol: ryo_relations::Symbol, pub text: ryo_table::NameText<'static> }
 pub struct ryo_relations::terms::types::Symbol  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_relations::terms::types::Symbol
 impl core::convert::From<ryo_relations::terms::types::Symbol> for u32
-pub const fn ryo_relations::terms::types::Symbol::from_le_bytes([u8; 4]) -> Self
+pub const fn ryo_relations::terms::service::symbol_from_le_bytes([u8; 4]) -> ryo_relations::Symbol
 pub const ryo_relations::terms::constants::NO_SYMBOL: ryo_relations::Symbol
 # The generated row structs and `Rows::partial_at` hold these types, so they live in this crate or below it. Outside this crate
 # at the tip `from_bits` has one caller, a language test fixture; `to_bits` none (inside, `relation_row!` builds each row's `words` from it).
@@ -422,11 +422,11 @@ pub enum ryo_relations::cells::types::Value::Flag(ryo_relations::Flag)
 pub struct ryo_relations::cells::types::FileId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u32> for ryo_relations::cells::types::FileId
 impl core::convert::From<ryo_relations::cells::types::FileId> for u32
-pub const fn ryo_relations::cells::types::FileId::from_le_bytes([u8; 4]) -> Self
+pub const fn ryo_relations::cells::service::file_id_from_le_bytes([u8; 4]) -> ryo_relations::FileId
 pub struct ryo_relations::cells::types::Integer  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<i64> for ryo_relations::cells::types::Integer
 impl core::convert::From<ryo_relations::cells::types::Integer> for i64
-pub const fn ryo_relations::cells::types::Integer::from_le_bytes([u8; 8]) -> Self
+pub const fn ryo_relations::cells::service::integer_from_le_bytes([u8; 8]) -> ryo_relations::Integer
 impl core::fmt::Display for ryo_relations::cells::types::Integer
 pub struct ryo_relations::cells::types::NodeId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::convert::From<u64> for ryo_relations::cells::types::NodeId
@@ -586,7 +586,7 @@ pub enum ryo_relations::row_writer::types::Missing::Kind(ryo_relations::RowKind)
 pub struct ryo_relations::row_writer::types::RowKind  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
 impl core::convert::From<&'static str> for ryo_relations::row_writer::types::RowKind
 impl core::convert::From<ryo_relations::row_writer::types::RowKind> for &'static str
-pub const fn ryo_relations::row_writer::types::RowKind::literal<const N: usize>(&'static [u8; N]) -> Self
+pub const fn ryo_relations::row_writer::service::row_kind_literal<const N: usize>(&'static [u8; N]) -> ryo_relations::RowKind
 # None. Every lookup is total over `Relation`, `Column` and `Symbol`. Each answer that could be empty is a named enum
 # (owner: no Option): `RelationLookup`, `ColumnLookup`, `RelationPromise`, `SymbolMeaning`, and the
 # extent and size ride in `FactForm`. Nothing here reads or writes outside the process. No concept has an `errors.rs`.
@@ -618,6 +618,7 @@ pub use ryo_relations::terms::service::TermsService
 # This crate IMPLEMENTS: `ryo_relations::RowWriter` (the blanket impl over every writer of all the catalog's rows, tip
 #   relations domain/relations/types.rs:266, listed under PORTS), `ryo_relations::Term` (the six closed sets, listed under PORTS),
 #   `ryo_relations::RelationsItem` (the 78 catalog item types; relation_row! generates one impl in each item module).
+
 
 # NO LONGER PUBLIC
 pub const fn ryo_relations::row_writer::types::ReportText::literal<const N: usize>(&'a [u8; N]) -> Self  -- SURFACE private: needed by constants inside relations only

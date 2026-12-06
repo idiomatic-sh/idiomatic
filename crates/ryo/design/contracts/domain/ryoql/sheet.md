@@ -301,10 +301,7 @@ and instruments, and CheckService takes syntax, both catalogs and instruments. O
   each kind without ryoql's private `parameter_kind_named`. `TypeName` and `WrittenParameter` are listed now that a
   listed type names them (moved vocabulary, unchanged).
 - RefusedQuery.span uses QuerySpan and preserves full usize byte offsets.
-- **Values own their checked construction** (V74, V82): `RyoQlQuery` (borrowed and owned conversions, `Display`, `modules`,
-  `with_modules`; error `QueryBundleError` in its `errors.rs`), `QueryModuleCatalog`, `QueryModuleSource`,
-  `QuerySourceId`, `ParsedModules`, `SharedProgram` sit in `<concept>/<value>/value.rs`; concept 0.2.0 places
-  `validation-at-edges` on the concept's own files, never a value's.
+- Query data lives in its concept’s types.rs. Syntax owns checked constructors and implements checked conversion traits in syntax/service.rs. Parse owns access to the parsed backing; check owns diagnostic construction.
 - **The 18 older-lowering modules leave no line here** (none was public): their 26 kept texts and `ArgumentFault`'s 25
   move verbatim to plan's `typing/errors.rs`; `plan_orders::OrderBound` and syntax/constants.rs:147-218, :284-291
   (the direction, bound and side words and three rendering constants) are left behind, their readers being the older
@@ -439,7 +436,7 @@ Names other sheets used and no listing defined; each now has its line, all moved
 - Standalone QueryView and QueryText conversions reject BlankQuery ("a query is not blank") before allocation.
   The bundled constructor checks BlankRootText ("root query text is blank"), BlankSourceId, then DuplicateSourceId.
   These errors and the syntax and check refusals implement Display and Error with their source messages.
-- CatalogSource lends lookup name, document id and text in key order. QuerySourceId::text and RyoQlQuery::root_id
+- CatalogSource lends lookup name, document id and text in key order. syntax::service::query_source_id_text and syntax::service::root_id
   supply the complete root identity. Eq compares content; identity() keys the temporary digest map.
   Import checking uses contains_key on supplied sources before expansion looks up the parsed fragment.
 
@@ -466,86 +463,14 @@ included).
   `ryo_relations::RelationName`; `DuplicateSourceId.id` is `QuerySourceId`.
 - ParsedModules::from consumes a fragment map and SharedProgram::from consumes a WrittenProgram. Each lends its contents.
 - Shared parse results keep their sharing behind private fields, so no public signature names `Arc`
-  (`no-sync-in-public-api`): `RuleProgram::Parsed(SharedProgram)` with `SharedProgram::program`, `ParsedModules` with
+  (`no-sync-in-public-api`): `RuleProgram::Parsed(SharedProgram)` with `parse::service::program`, `ParsedModules` with
   `fragments()`, `QuerySourceId` with `text()`.
 - Rows V21 (root re-export of the use-case traits), V37 and V38 (`Check`, `Parse` methods), V74 (where the validations
   are written) and V82 (inherent calls) of tm-entries.md section 5.15 are resolved by the domain concept layout.
 
 **Files.** The concept tree (the domain pattern; every file named by its primitive):
 
-```text
-crates/domain/idiomatic-sh-ryo-ryoql/src/
-├── lib.rs                    # the three concept `mod` lines and the flat `pub use` of every listed item
-├── syntax.rs  # module file: its `mod` lines
-├── syntax/  # the `syntax` folder
-│   ├── interface.rs          # Syntax (a port of this crate: ParseService and CheckService need it)
-│   ├── service.rs            # SyntaxService<E>, SyntaxEnv, impl Syntax (the winnow parsers: grammar-lists-every-parser's `parsers`); identity_of, identified
-│   ├── service_test.rs           # private module declarations and parser tests
-│   ├── service_test/scenarios.rs  # mod lines only
-│   ├── service_test/scenarios/test.rs  # 24 scenario rows and both runners
-│   ├── service_test/scenarios/fixtures.rs  # AST and fragment predicates
-│   ├── service_test/grammar.rs  # mod lines only
-│   ├── service_test/grammar/test.rs  # parser and token coverage
-│   ├── service_test/test.rs  # private tests of SyntaxService
-│   ├── constants.rs          # lexical constants; cfg(test) GrammarLine and GRAMMAR
-│   ├── types.rs              # the written program and its vocabulary as api.txt lists it (WrittenProgram .. Linking), ParsedQueryBundle,
-│   │                         QuerySpan, ByteOffset, QueryText, QueryView, QueryOrigin, QueryTraceSite, Attribution, CatalogContent,
-│   │                         ParameterDeclaration, ParameterType, TypeName, WrittenParameter and CatalogSource; private
-│   │                         BareWord and QuerySpelling
-│   ├── byte_offset/value.rs  # query byte position
-│   ├── query_view/value.rs  # borrowed query text
-│   ├── step_identity/value.rs  # assigned step identity
-│   ├── errors.rs             # SyntaxError
-│   ├── ryo_ql_query.rs  # module file: its `mod` lines
-│   ├── ryo_ql_query/{value.rs, # value_test.rs, errors.rs}     RyoQlQuery; QueryBundleError
-│   ├── query_module_catalog.rs  # module file: its `mod` lines
-│   ├── query_module_catalog/{value.rs, # value_test.rs}        QueryModuleCatalog
-│   ├── query_module_source.rs  # module file: its `mod` lines
-│   ├── query_module_source/{value.rs, # value_test.rs}         QueryModuleSource
-│   ├── query_source_id.rs  # module file: its `mod` lines
-│   ├── query_source_id/{value.rs, # value_test.rs}             QuerySourceId
-│   ├── query_trace.rs  # module file: its `mod` lines
-│   └── query_trace/{value.rs, # value_test.rs}                 QueryTrace
-├── parse.rs  # module file: its `mod` lines
-├── parse/  # the `parse` folder
-│   ├── interface.rs          # Parse
-│   ├── service.rs            # ParseService<S, I>, impl<S: Syntax, I: Instruments> Parse
-│   ├── service_test.rs  # the concept's service tests
-│   ├── types.rs              # RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery
-│   ├── service_test/test.rs  # private tests of ParseService
-│   ├── service_test/fixtures.rs  # local counting Syntax mock
-│   ├── parsed_modules.rs  # module file: its `mod` lines
-│   ├── parsed_modules/{value.rs, # value_test.rs}              ParsedModules
-│   ├── shared_program.rs  # module file: its `mod` lines
-│   └── shared_program/{value.rs, # value_test.rs}              SharedProgram
-├── check.rs  # module file: its `mod` lines
-├── check/  # the `check` folder
-│   ├── interface.rs          # Check
-│   ├── service.rs            # CheckService<E>, CheckEnv, impl Check (syntax, names, links, declarations, parameter types: the
-│   │                         front checks, calling the nine front concepts below with &E::Catalog, &E::Operators)
-│   ├── service_test.rs  # the concept's service tests
-│   ├── service_test/test.rs  # private tests of CheckService
-│   ├── types.rs              # QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName, ObservationColumn,
-│   │                         ObservationName, PlanParameter, RefusedKind, RefusalMessage, RefusedQuery (+ From<CheckError>)
-│   ├── refusal_message/value.rs  # refusal text and its conversions
-│   └── errors.rs             # CheckError
-│
-├── binding.rs, # binding/{interface.rs, service.rs, service_test.rs, types.rs}                       (tip domain/binding)
-├── checking.rs, # checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}       (tip domain/checking)
-├── expanding.rs, # expanding/{interface.rs, service.rs, service_test.rs, constants.rs}               (tip domain/expanding)
-├── linking.rs, # linking/{interface.rs, service.rs, service_test.rs, errors.rs}                      (tip domain/linking)
-├── observation_inputs.rs, # observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs} (tip domain/observation_inputs)
-├── remapping.rs, # remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}     (tip domain/remapping)
-├── rooting.rs, # rooting/{interface.rs, service.rs, service_test.rs}                                 (tip domain/rooting)
-├── validation.rs, # validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}      (tip domain/validation)
-├── operation_shapes.rs, # operation_shapes/{interface.rs, service.rs, constants.rs, types.rs, service_test.rs}                  (tip domain/syntax service and constants 8-291)
-├── program_text.rs, # program_text/{interface.rs, service.rs}        (winnow adapter.rs 178-449: the whole text, modules, signatures)
-├── program_line.rs, # program_line/{interface.rs, service.rs}        (adapter.rs 450-797: one line, the right side of a `let`)
-├── conditions.rs, # conditions/{interface.rs, service.rs}            (adapter.rs 798-1160: conditions, operands, arguments, words)
-├── program.rs, # program/types.rs              the written program's vocabulary (values program/types.rs 1-128, 133-198), exported through syntax::types and the crate root
-├── query_syntax.rs, # query_syntax/types.rs    (values query_syntax/types.rs), exported through syntax::types and the crate root
-└── query_tokens.rs, # query_tokens/{types.rs, constants.rs}   (values query_tokens/types.rs 99-220,231-241; its constants), exported through syntax::types and the crate root
-```
+See the complete [package directory tree](spec.md#ryoql-crate-directory-structure) and its source role ownership table.
 
 Outside src/ (not under D2): the crate's tests directory holds bdd.rs (the cucumber runner, moves.tsv row 187), which
 declares check/acceptance.rs, the steps of check/acceptance.feature (the two typecheck scenarios restated against
@@ -624,9 +549,9 @@ Every check of REVIEW-CHECKLIST.md, with what changed:
   `QueryTrace` (no `Arc` in a public line).
 - **Four items public again** (A2, A5): `ParameterDeclaration`, `ParameterType`, `TypeName`,
   `WrittenParameter` (reachable from `WrittenProgram.parameters` and `PlanParameter.kind`, which plan's `judge` reads);
-  `QueryModuleCatalog::content` (the benchmark tool calls it, G1: `if modules.content() ==
+  `syntax::service::content` (the benchmark tool calls it, G1: `if modules.content() ==
   ryo::query::CatalogContent::Empty` in crates/ryo/crates/benchmark/src/outbound/engine/adapters/local/schemas.rs);
-  `ParsedModules::fragments` (plan's expansion reads the parsed modules:
+  `parse::service::fragments` (plan's expansion reads the parsed modules:
   crates/ryo/crates/query_language/src/domain/plan_lowering/expansion/service.rs).
 - **Added**: `From<QueryView> for QuerySourceId` (plan finds an imported module's fragment by its path), `Display` for
   `QuerySourceId` and `UnreadFragment` (today's "module {id}: {error}").
@@ -667,7 +592,7 @@ The TSV has no row whose crate column is `domain/ryoql` alone; these name it or 
 | Row | State | Gain (TSV figure) | Crate column | What in the draft keeps it |
 |---|---|---|---|---|
 | 40 | live | Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s) | plan; ryoql | the parse half is the winnow adapter behind `Syntax::read`: in process, into typed programs, no text plan between parse and lowering, no shipped pack |
-| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | `Parse::modules` once per catalog; `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
+| 8 | live | pack lowered once per request (fastapi lowering and parsing 888 -> 586 M instructions) | programs; plan | `Parse::modules` once per catalog; `rules` once per load over every rule, never per rule; each module read once (`read_fragment`, `ParsedModules` an `Arc` map shared by every rule); rules grouped by catalog through `syntax::service::modules` and the catalog's `Eq`. The first draft's single `parse` re-read the catalog on every load and gave the lint path no way to group by catalog |
 | 10 | live | per-request hashing and a whole-call cache | outbound/cache; inbound/lint | Lint borrows root id/text and ordered source triples; identity() indexes retained catalog digests once. |
 | 1 | live | one front end, start-up 341.3 to 317.9 ms | plan; programs | Ordinary lint admission only parses and lowers. RefusalPort validates an eligible rejected lowering for its diagnostic. |
 | 45 | live | 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s on the operators engine) | languages/python | added: "RyoQL lets a rule be written as a per-candidate check" is ryoql's grammar and checks; both are carried unchanged. At risk only if decision 1 deletes the older lowering: the 22 rewritten texts must then pass `check` with the same answer |
@@ -903,7 +828,7 @@ CROSSED: per request
 Applied to this crate from the other crates' "Needs other crates" lists. Where a line above says otherwise, this
 section holds.
 
-- `RyoQlQuery::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone:
+- `syntax::service::root(&self) -> QueryView<'_>` listed beside `modules()` (validate's item 1). `Alias` is gone:
   `ColumnReference.alias` and `QuerySource.alias` are `ryo_operators::SourceAlias` (operators' item 5).
   `lint-path-never-checks` is placed (tm-entries.md 9d). I5 runs the ten private RyoQL front refusal cases.
   DECIDED 6.6 and 6.7.

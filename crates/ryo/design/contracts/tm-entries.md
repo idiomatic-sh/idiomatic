@@ -158,6 +158,17 @@ under `#[cfg(test)]`. Integration tests, benches and compile probes own the supp
 No-fixtures-feature rejects a local declaration, even when unused. Foreign-fixtures checks dependency features
 and forwarding, including dev dependencies, renamed dependencies and weak forwarding through a workspace binding.
 
+#### Domain package placement
+
+For each domain build, compare every path with the crate's first-tree inventory
+under [closed domain package inventory](PATTERN.md#closed-domain-package-inventory).
+Select the current domain role placement and record the exact resolved version.
+Add the package's listed collection and unit-test group placements where needed.
+Model package roots, test and bench wiring, native harnesses and manifest-declared case
+payloads before checking for extra files or directories. This is a build requirement.
+The [baseline placement matrix](PATTERN.md#closed-domain-package-inventory) identifies
+the seven packages that still select the legacy domain placement before their build PRs.
+
 #### Domain test placement
 
 The domain placement derives required contract and allocation suites from the owning package's specified

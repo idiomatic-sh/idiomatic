@@ -78,7 +78,7 @@ Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
 | 11 | `judge` with observations: no kind check, the typed checked step count or its deferred error |
 | 12 | the kind check binds each pattern when asked, per rule, as `names_kind` |
 | 13 | an observing rule's pack refusal is `PlanError::UnplannedPack`, build 139's joined lines |
-| 14 | `Steps` carries every fact the cut reads; `PartitionedRule::new` |
+| 14 | `Steps` carries every fact the cut reads; `partition::service::partitioned_rule` |
 | 15 | `Plan.relations: Vec<PlanRelation>`; the cut's `origin` and `native_child` move here |
 | 16 | Owner D7: take upgrades 2 and 3 in this build; one batch lowering and admission from retained shapes |
 | 17 | Accepted D8: tests and probes mock imported traits locally; plan exports no test code and has no Cargo features |
@@ -118,72 +118,7 @@ Decisions in force (spec.md section 10; DECISIONS.md, domain/plan):
    performance, path benches/performance.rs, harness = false. Declare no Cargo features. The src tree (sheet 5t Files; every
    `<dir>.rs` holds `mod` lines only):
 
-   ```text
-   idiomatic-sh-ryo-plan/
-   ├── Cargo.toml                          # the manifest: the seven Ryo crates and five outside crates of item 1, the bench
-   ├── benches/                            # benchmarks only; never built into the product
-   │   └── performance.rs                  # divan: lower/*, passes/*, partition/* at N and 4N
-   ├── tests/                              # integration tests that need the crate's public face only
-   │   └── points.rs                       # plan_enters_every_point over a local Instruments event log
-   └── src/                                # the crate's code, one folder per concept
-       ├── lib.rs                          # concept mod lines and the flat pub use of the listing
-       ├── lower.rs                        # mod lines of the lower concept
-       ├── lower/                          # the public concept: lowering, merging, judging
-       │   ├── interface.rs                # Lower contract for load, merge and validation
-       │   ├── service.rs                  # LowerService<E>, new; LowerEnv (eight members); impl Lower
-       │   ├── service_test.rs             # the lowering, split, merge and judge tests
-       │   ├── types.rs                    # the request, plan, emit and context types, PlanLoweringError, PlanPoint (+ From)
-       │   ├── constants.rs                # the capture separator "/", a constant at every caller today
-       │   ├── errors.rs                   # PlanError { MissingEmit, UnknownKind, Unplanned, Refused, UnplannedPack, Admission }
-       │   ├── step_nodes.rs               # mod lines of the step_nodes value
-       │   ├── step_nodes/                 # the (binding, local step) to node map
-       │   │   ├── value.rs                # StepNodes (private slot lists, one per binding), node
-       │   │   └── value_test.rs           # step_nodes_answer_slots
-       │   ├── rule_id.rs                  # mod lines of the rule_id value
-       │   └── rule_id/                    # the one rule id, checked at construction
-       │       ├── value.rs                # RuleId: TryFrom<WrittenText>, Display
-       │       ├── value_test.rs           # blank text refused
-       │       └── errors.rs               # RuleIdSchemaError { Blank }, Display and Error
-       ├── expansion.rs                    # mod lines of the expansion concept
-       ├── expansion/                      # crate-private: numbered, hash-consed steps and argument reading
-       │   ├── interface.rs                # pub(crate) trait Expansion { expand }
-       │   ├── service.rs                  # the lowering; argument reading (given, operators, filters) with its faults
-       │   ├── service_test.rs             # the lowering's carried and restated rows
-       │   ├── types.rs                    # SourceFrame, SharedSteps (append, finish: the one hash-consing)
-       │   ├── constants.rs                # MISSING_RETURNED_STEP
-       │   ├── steps.rs                    # mod lines of the steps value
-       │   └── steps/                      # one pack's steps, named by the two seams
-       │       ├── value.rs                # Steps (public, private fields)
-       │       └── value_test.rs           # its own tests
-       ├── typing.rs                       # mod lines of the typing concept
-       ├── typing/                         # crate-private: each step's typed columns and the refusals that need them
-       │   ├── interface.rs                # pub(crate) trait Typing { typed, contracted, emitted }
-       │   ├── service.rs                  # TypingService<'c, O: OperatorCatalog>
-       │   ├── service_test.rs             # judge tests for plan-owned section 7 rows
-       │   ├── types.rs                    # StepColumns, TypedColumn, ColumnWords, StepLocality, WrittenStep, ContractSide, ArgumentFault, LocatedFault
-       │   └── errors.rs                   # TypingError (texts verbatim); impl From<LocatedFault> for ryo_ryoql::CheckError
-       ├── passes.rs                       # mod lines of the passes concept
-       ├── passes/                         # the injected marking passes
-       │   ├── interface.rs                # pub trait Passes { mark }
-       │   ├── service.rs                  # PassesService<I>: semijoins, counts, axes with pushdown
-       │   └── service_test.rs             # the carried pass tests
-       ├── kind_check.rs                   # mod lines of the kind_check concept
-       ├── kind_check/                     # crate-private: each rule's first unknown kind word
-       │   ├── interface.rs                # pub(crate) trait KindCheck { unknown }
-       │   ├── service.rs                  # binds each pattern through operators' Compare when asked, per rule
-       │   ├── service_test.rs             # main's 20 kind rows restated
-       │   └── types.rs                    # KindVerdict
-       ├── partition.rs                    # mod lines of the partition concept
-       ├── partition/                      # the injected cut
-       │   ├── interface.rs                # pub trait Partition { cut }
-       │   ├── service.rs                  # PartitionService<I>: build 139's cut, per rule at load; origin, native_child
-       │   ├── service_test.rs             # the cut contract with its planted bugs; main's cut rows
-       │   ├── types.rs                    # RuleCut, Cut, Crossing, CrossingBound, CrossingKey, KeyBytes, NodeDemand, RuleSlice, FileSlice
-       │   ├── partitioned_rule.rs         # mod lines of the partitioned_rule value
-       │   └── partitioned_rule/           # one rule's cut as the seam answers it
-       │       ├── value.rs                # PartitionedRule (private fields), new(RuleCut, RuleSlice, scopes)
-       │       └── value_test.rs           # its own tests
-   ```
+See the complete [package directory tree](spec.md#plan-crate-directory-structure) and its source role ownership table.
 
    No nu-hex folder; no `dyn`; every interface without default bodies.
 
@@ -467,7 +402,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt section headings | Builder |
 | A2 | one trait per concept, each method covered by local service tests | `Lower` (lower, logical, judge); `Passes`, `Partition` named for their dirs (api.txt, USE CASES) | Builder |
 | A3 | each port declared by the crate that uses it | plan owns both consumed seams in USE CASES; PORTS is empty | Builder |
-| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `PartitionedRule::new` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
+| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `partition::service::partitioned_rule` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
 | A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt, FACTORIES) | Builder |
 | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_plan` prints nothing | Builder |

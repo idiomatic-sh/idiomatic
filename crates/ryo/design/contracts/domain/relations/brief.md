@@ -139,51 +139,7 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; each directory's module file `<dir>.rs` beside it holds `mod` lines only):
 
-   ```text
-   crates/ryo/crates/domain/idiomatic-sh-ryo-relations/
-   ├── Cargo.toml                             # manifest: table, tree, strum; dev dhat, divan, trybuild
-   ├── README.md                              # unchanged from build 139
-   ├── LICENSE                                # symlink to ../../../../../LICENSE
-   ├── benches/                               # benchmarks only, never in the product
-   │   └── performance.rs                     # divan, harness = false: one bench per method (item 7)
-   ├── tests/                                 # tests that need their own process or the compiler
-   │   ├── allocations.rs                     # dhat::Alloc as #[global_allocator]; one test alone
-   │   ├── compile_fail.rs                    # trybuild integration driver for the seal case
-   │   └── ui/                                # compile-fail tests
-   │       └── fail_relation_defined_by_a_language.{rs,stderr}   # the seal's compile-fail test
-   └── src/                                   # the crate's code, by concept
-       ├── lib.rs                             # concept mod lines (`mod form;` crate-private); flat pub use; 78 item re-exports
-       ├── cases.rs                           # the case harness every carried test names (cfg(test))
-       ├── catalog.rs                         # mod lines of catalog/
-       ├── catalog/<value>/value.rs  # folder, name_ref: private representation and conversions
-       ├── catalog/                           # what a query and a plan read of each relation
-       │   ├── interface.rs                   # Catalog (18 methods)
-       │   ├── service.rs                     # CatalogService; each_relation! and the private list macros (about 340 lines)
-       │   ├── service_test.rs                # the catalog rows (14) and the restated check rows
-       │   ├── types.rs                       # Relation, Column, Class, FactForm, .. TreeReading, Folder, NameRef (about 350 lines)
-       │   ├── constants.rs                   # BOOLEAN .. UNPARSED: the 20 words, private
-       │   ├── collections.rs                 # pub mod relations;
-       │   ├── collections/relations.rs       # one mod line per item (78)
-       │   └── collections/relations/         # the collection: one sealed item per relation
-       │       ├── interface.rs               # RelationsItem and its opaque CatalogMembership
-       │       ├── <module>.rs                # 78 item module files
-       │       └── <module>/{item.rs, item_test.rs, constants.rs}   # 78 item directories: declaration, its test, its words
-       ├── form.rs                            # pub(crate) mod interface; pub(crate) mod service;
-       ├── form/{interface.rs, service.rs}    # crate-private: Form, FormService, relation_row!, tree_reading (about 370 lines)
-       ├── description/<value>.rs             # mod value only
-       ├── description/<value>/value.rs       # seven owned names, private boxed text and conversions
-       ├── description.rs                     # mod lines of description/
-       ├── description/{interface.rs, service.rs, service_test.rs, types.rs}   # Description (6 methods), the shared names
-       ├── terms.rs                           # mod lines of terms/
-       ├── terms/<value>/value.rs  # reason_name, unknown_reason, symbol: private representation and conversions
-       ├── terms/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Terms (handle Term), NO_SYMBOL
-       ├── cells.rs                           # mod lines of cells/
-       ├── cells/<value>/value.rs  # file_id, integer, node_id, place_number, text_hash, worker_number: private representation and conversions
-       ├── cells/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # Cells, the typed cells
-       ├── row_writer.rs                      # mod lines; #[cfg(test)] mod interface_test;
-       ├── row_writer/<value>/value.rs  # report_text, row_kind: private representation and conversions
-       └── row_writer/{interface.rs, types.rs, constants.rs, interface_test.rs}   # RowWriter, Rows<Row>, private test
-   ```
+See the complete [package directory tree](spec.md#relations-crate-directory-structure) and its source role ownership table.
 
    Each value directory has a sibling module file declaring its value module. The types files re-export the
    opaque values. The 26 value and module destinations are listed individually in moves.tsv.
@@ -272,8 +228,8 @@ window, medians of three passes, NF from nf139 (gate-outcome.md:40-55). An expec
    | values/hosted/types.rs:53-66 | description/types.rs and value modules | signature | `HostColumnName`, `HostKind` |
    | 2a207464c:sdk/src/domain/host/types.rs:13-21 | description/types.rs and value modules | signature | `HostRelationName` and its Display; the SDK names ryo_relations' |
 
-Each opaque value lives in its concept’s snake-case value directory, with its payload and constructors in value.rs.
-The concept’s types.rs re-exports the value at its listed path. Integer constants use from_le_bytes and borrowed
+Each opaque record lives in its owning concept’s types.rs with its representation and transparent conversions.
+The service owns checked construction and explicit const constructors. Integer constants use from_le_bytes and borrowed
 text constants use literal. Runtime callers use From in each direction.
 Only NameRef, ReasonName, UnknownReason, FileId, Integer, Symbol and RowKind expose const construction.
 PlaceNumber, WorkerNumber and ReportText have crate-private const constructors for the local constants.
@@ -540,7 +496,7 @@ BoundPrograms. D1 keeps other worker-local records at first ask.
    | Entry | What it holds |
    |---|---|
    | `crate-relations` | (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49) |
-   | `domain-relations` | (`idiomatic.arch/domain@0.1.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
+   | `domain-relations` | (`idiomatic.arch/domain@0.2.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
    | `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` | (tm-entries.md:51) |
    | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
    | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
@@ -574,7 +530,7 @@ C = the contracts folder (`$SHEETS`).
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
 | C7 | a fixture can implement each use case in a few lines; a test drives the crate | local sinks and the private blanket-implementation test in tests.tsv | Builder |
-| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.1.0` | Integrator (`tm check`) |
+| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.0` | Integrator (`tm check`) |
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |

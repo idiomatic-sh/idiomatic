@@ -46,16 +46,16 @@ pub struct ryo_plan::lower::types::ObservationProducer { pub rule: ryo_operators
 pub struct ryo_plan::lower::types::PackPrograms { pub rules: Vec<ryo_plan::PackRule>, pub fragments: ryo_ryoql::ParsedModules }
 pub struct ryo_plan::lower::types::PackRule { pub rule: ryo_plan::RuleId, pub source: ryo_ryoql::QuerySourceId, pub program: ryo_ryoql::RuleProgram, pub role: ryo_plan::RuleRole, pub ordinal: ryo_operators::RuleOrdinal, pub context: ryo_plan::RuleContext }
 pub struct ryo_plan::lower::types::RuleContext { pub parameters: std::collections::BTreeMap<ryo_plan::RuleId, std::collections::BTreeMap<ryo_operators::ParameterName, ryo_operators::PlanConstant>>, pub tables: Vec<ryo_plan::ContextTable>, pub observations: Vec<ryo_plan::ContextObservation> }
-impl core::convert::TryFrom<ryo_plan::WrittenText> for ryo_plan::lower::rule_id::value::RuleId
-pub type ryo_plan::lower::rule_id::value::RuleId::Error = ryo_plan::RuleIdSchemaError
-impl core::fmt::Display for ryo_plan::lower::rule_id::value::RuleId
-pub struct ryo_plan::lower::rule_id::value::RuleId
-impl core::clone::Clone for ryo_plan::lower::rule_id::value::RuleId
-impl core::fmt::Debug for ryo_plan::lower::rule_id::value::RuleId
-impl core::cmp::PartialOrd for ryo_plan::lower::rule_id::value::RuleId
-impl core::cmp::Ord for ryo_plan::lower::rule_id::value::RuleId
-impl core::cmp::PartialEq for ryo_plan::lower::rule_id::value::RuleId
-impl core::cmp::Eq for ryo_plan::lower::rule_id::value::RuleId
+impl core::convert::TryFrom<ryo_plan::WrittenText> for ryo_plan::lower::types::RuleId
+pub type ryo_plan::lower::types::RuleId::Error = ryo_plan::RuleIdSchemaError
+impl core::fmt::Display for ryo_plan::lower::types::RuleId
+pub struct ryo_plan::lower::types::RuleId
+impl core::clone::Clone for ryo_plan::lower::types::RuleId
+impl core::fmt::Debug for ryo_plan::lower::types::RuleId
+impl core::cmp::PartialOrd for ryo_plan::lower::types::RuleId
+impl core::cmp::Ord for ryo_plan::lower::types::RuleId
+impl core::cmp::PartialEq for ryo_plan::lower::types::RuleId
+impl core::cmp::Eq for ryo_plan::lower::types::RuleId
 pub enum ryo_plan::lower::rule_id::errors::RuleIdSchemaError  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
 impl core::fmt::Display for ryo_plan::lower::rule_id::errors::RuleIdSchemaError
 impl core::error::Error for ryo_plan::lower::rule_id::errors::RuleIdSchemaError
@@ -84,7 +84,7 @@ pub struct ryo_plan::partition::types::Crossing { pub step: ryo_operators::StepN
 pub struct ryo_plan::partition::types::CrossingKey { pub column: ryo_table::ColumnNumber, pub text: ryo_plan::KeyBytes }
 pub struct ryo_plan::partition::types::KeyBytes
 impl<'a> core::convert::From<ryo_symbols::TextBytes<'a>> for ryo_plan::partition::types::KeyBytes
-pub fn ryo_plan::partition::types::KeyBytes::bytes(&self) -> ryo_symbols::TextBytes<'_>
+pub fn ryo_plan::partition::service::bytes(&ryo_plan::KeyBytes) -> ryo_symbols::TextBytes<'_>
 pub struct ryo_plan::partition::types::Cut { pub steps: Vec<ryo_operators::StepScope>, pub crossing: Vec<ryo_plan::Crossing>, pub emit: ryo_operators::StepScope }
 pub struct ryo_plan::partition::types::FileSlice { pub relations: Vec<ryo_relations::Relation>, pub steps: Vec<ryo_operators::StepScope> }
 pub enum ryo_plan::partition::types::RuleCut
@@ -98,9 +98,9 @@ impl core::convert::AsRef<str> for ryo_plan::lower::types::EmitSubject
 pub struct ryo_plan::lower::types::JudgedQuery { pub steps: ryo_operators::StepCount, pub headings: Vec<ryo_table::ColumnName> }
 pub struct ryo_plan::lower::types::Plan { pub relations: Vec<ryo_plan::PlanRelation>, pub rules: Vec<ryo_plan::PlannedRule>, pub unplanned: Vec<ryo_plan::UnplannedRule>, pub indices: std::collections::HashMap<ryo_operators::RuleOrdinal, ryo_table::Count> }
 pub struct ryo_plan::lower::types::PlanEmit { pub step: ryo_operators::StepNumber, pub subject: ryo_plan::EmitSubject, pub key: Vec<ryo_table::ColumnName>, pub subject_column: ryo_table::ColumnNumber }
-pub struct ryo_plan::lower::step_nodes::value::StepNodes
-pub fn ryo_plan::lower::step_nodes::value::StepNodes::new(std::collections::BTreeMap<ryo_plan::BindingNumber, Vec<ryo_operators::PlanNodeId>>) -> Self
-pub fn ryo_plan::lower::step_nodes::value::StepNodes::node(&self, ryo_plan::BindingNumber, ryo_operators::StepNumber) -> ryo_operators::PlanNodeId
+pub struct ryo_plan::lower::types::StepNodes
+pub fn ryo_plan::lower::service::step_nodes(std::collections::BTreeMap<ryo_plan::BindingNumber, Vec<ryo_operators::PlanNodeId>>) -> ryo_plan::StepNodes
+pub fn ryo_plan::lower::service::node(&ryo_plan::StepNodes, ryo_plan::BindingNumber, ryo_operators::StepNumber) -> ryo_operators::PlanNodeId
 pub struct ryo_plan::lower::types::PlanRelation { pub name: ryo_relations::RelationName, pub source: ryo_plan::RelationSource, pub shape: ryo_table::Shape }
 pub enum ryo_plan::lower::types::RelationSource
 pub enum ryo_plan::lower::types::RelationSource::Catalog(ryo_relations::Relation)
@@ -160,8 +160,8 @@ impl core::convert::AsRef<str> for ryo_plan::lower::types::WrittenText
 pub use ryo_plan::lower::errors::PlanError
 pub use ryo_plan::lower::interface::Lower
 pub use ryo_plan::lower::rule_id::errors::RuleIdSchemaError
-pub use ryo_plan::lower::rule_id::value::RuleId
-pub use ryo_plan::lower::step_nodes::value::StepNodes
+pub use ryo_plan::lower::types::RuleId
+pub use ryo_plan::lower::types::StepNodes
 pub use ryo_plan::lower::types::ContextEntry
 pub use ryo_plan::lower::types::ContextObservation
 pub use ryo_plan::lower::types::ContextTable
@@ -205,25 +205,25 @@ pub use ryo_plan::partition::types::RuleSlice
 
 # The two injected seams, the values they name, and the crate's measuring points (spec.md section 9)
 pub trait ryo_plan::passes::interface::Passes: Send + Sync
-pub fn ryo_plan::passes::interface::Passes::mark(&self, &mut ryo_plan::expansion::steps::value::Steps)
+pub fn ryo_plan::passes::interface::Passes::mark(&self, &mut ryo_plan::expansion::types::Steps)
 pub trait ryo_plan::partition::interface::Partition: Send + Sync
-pub fn ryo_plan::partition::interface::Partition::cut(&self, &ryo_plan::expansion::steps::value::Steps, ryo_operators::RuleOrdinal) -> ryo_plan::partition::partitioned_rule::value::PartitionedRule
-pub struct ryo_plan::expansion::steps::value::Steps
-pub fn ryo_plan::expansion::steps::value::Steps::calls(&self) -> &[ryo_operators::OperatorCall]
-pub fn ryo_plan::expansion::steps::value::Steps::readers(&self, ryo_operators::StepNumber) -> &[ryo_operators::StepNumber]
-pub fn ryo_plan::expansion::steps::value::Steps::shape(&self, ryo_operators::StepNumber) -> &ryo_table::Shape
-pub fn ryo_plan::expansion::steps::value::Steps::replace(&mut self, ryo_operators::StepNumber, ryo_operators::OperatorCall, ryo_operators::StepInputs)
-pub fn ryo_plan::expansion::steps::value::Steps::emitted(&self, ryo_operators::StepNumber) -> ryo_tree::Presence
-pub fn ryo_plan::expansion::steps::value::Steps::emit(&self, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleEmit
-pub fn ryo_plan::expansion::steps::value::Steps::bases(&self, ryo_operators::StepNumber) -> &[ryo_plan::BaseUse]
+pub fn ryo_plan::partition::interface::Partition::cut(&self, &ryo_plan::expansion::types::Steps, ryo_operators::RuleOrdinal) -> ryo_plan::partition::types::PartitionedRule
+pub struct ryo_plan::expansion::types::Steps
+pub fn ryo_plan::expansion::service::calls(&ryo_plan::Steps) -> &[ryo_operators::OperatorCall]
+pub fn ryo_plan::expansion::service::readers(&ryo_plan::Steps, ryo_operators::StepNumber) -> &[ryo_operators::StepNumber]
+pub fn ryo_plan::expansion::service::shape(&ryo_plan::Steps, ryo_operators::StepNumber) -> &ryo_table::Shape
+pub fn ryo_plan::expansion::service::replace(&mut ryo_plan::Steps, ryo_operators::StepNumber, ryo_operators::OperatorCall, ryo_operators::StepInputs)
+pub fn ryo_plan::expansion::service::emitted(&ryo_plan::Steps, ryo_operators::StepNumber) -> ryo_tree::Presence
+pub fn ryo_plan::expansion::service::emit(&ryo_plan::Steps, ryo_operators::RuleOrdinal) -> &ryo_plan::RuleEmit
+pub fn ryo_plan::expansion::service::bases(&ryo_plan::Steps, ryo_operators::StepNumber) -> &[ryo_plan::BaseUse]
 pub enum ryo_plan::partition::types::BaseUse
 pub enum ryo_plan::partition::types::BaseUse::Catalog { relation: ryo_relations::Relation, scope: ryo_relations::RowScope, form: ryo_relations::FactForm }
 pub enum ryo_plan::partition::types::BaseUse::Hosted { host: ryo_operators::HostedNumber, file_columns: Box<[ryo_table::ColumnNumber]> }
 pub enum ryo_plan::partition::types::BaseUse::Declared(ryo_relations::RelationName)
 pub enum ryo_plan::partition::types::BaseUse::Observation(ryo_operators::ObservationBindingId)
 pub use ryo_plan::partition::types::BaseUse
-pub struct ryo_plan::partition::partitioned_rule::value::PartitionedRule
-pub fn ryo_plan::partition::partitioned_rule::value::PartitionedRule::new(ryo_plan::RuleCut, ryo_plan::RuleSlice, Vec<ryo_operators::StepScope>) -> Self
+pub struct ryo_plan::partition::types::PartitionedRule
+pub fn ryo_plan::partition::service::partitioned_rule(ryo_plan::RuleCut, ryo_plan::RuleSlice, Vec<ryo_operators::StepScope>) -> ryo_plan::PartitionedRule
 
 
 # PORTS
@@ -251,6 +251,7 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::passes::inte
 pub struct ryo_plan::partition::service::PartitionService<I>
 pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
 impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>
+
 
 # NO LONGER PUBLIC
 pub const fn ryo_plan::lower::types::BaseAlias::from_le_bytes([u8; 4]) -> Self  -- removed: binding aliases are numeric identities; no consumer decodes bytes

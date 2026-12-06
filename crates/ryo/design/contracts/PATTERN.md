@@ -192,6 +192,43 @@ Unit tests sit beside the role whose behavior they prove. Only declared
 collections have nested entry directories. See the
 [Ryo domain ownership skill](../../../../.agents/skills/ryo-domain-ownership/SKILL.md).
 
+### Closed domain package inventory
+
+The first tree in each domain spec enumerates the package's files and directories. Match
+the built package to that tree before accepting its PR. Adding a role, directory, fixture
+file or native harness changes the spec and its corresponding placement in the same PR.
+
+| Path family | What the placement admits |
+|---|---|
+| Package root and `src/lib.rs` | The package metadata and Cargo target roots in its tree. The library root declares concepts and re-exports the public interface. |
+| `src/<concept>.rs` and `src/<concept>/` | The named concept shell, its selected roles from §6.2 and their adjacent proofs. The service implements domain operations; transparent representation conversions stay with the data. |
+| Declared collections | The named collection shell and any declared interface, the named entry shells, their `item.rs`, its proof and any listed entry constants. Operators has 48 implementations; relations has 78. The package placement must model the full catalog path. |
+| Private unit-test groups | The specific test-only module files and case helpers in the tree. Operators and RyoQL have nested groups. Measure, tree, operators, relations and RyoQL declare a crate-local `cases.rs`. The owning test module must reach each helper. |
+| `tests/` and `benches/` | The suite roots, subjects, support roles, fixture case manifests and listed payloads in this package. Native UI and BDD files are admitted only through their named harnesses. The three replay checks still apply to each production service. |
+
+The closure check compares both directory and file paths. A broad `src/**` or
+`tests/**` exception cannot identify who owns a new file. Build discovery supplies
+actual paths; the approved package tree supplies expected paths. Verify the applicable
+Rust test targets and recorded case identities independently under the suite rules below.
+
+| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Placement at the documentation baseline | Target and build acceptance |
+|---|---:|---:|---|---|
+| [measure](domain/measure/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [symbols](domain/symbols/spec.md) | 5 | 5 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [tree](domain/tree/spec.md) | 3 | 3 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [relations](domain/relations/spec.md) | 20 | 0 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [operators](domain/operators/spec.md) | 11 | 9 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [ryoql](domain/ryoql/spec.md) | 11 | 7 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [plan](domain/plan/spec.md) | 4 | 4 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [programs](domain/programs/spec.md) | 2 | 2 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+
+The placement column describes `crates/ryo/tastemaker.toml` at the starting revision
+`0578c8d`. Target trees and destination columns are build orders. Historical revision,
+path and line columns in the move inventories still locate the original implementation.
+A passing check on an unbuilt package or on the old placement provides no target proof.
+Verify the selected current placement against the built package at its own stack step.
+
 ### Domain test suites
 
 A domain package keeps its `src/<concept>/<role>_test.rs` unit tests. Cross-module behavior through the
@@ -419,7 +456,7 @@ Table groups the reader/writer interfaces, schemas, word mappings, logical types
 error and constants in the corresponding files. This package declares no collections.
 The measure concept `instruments` groups its measurement interfaces, service,
 constants and scalar types in role files. The seven domain packages awaiting
-migration retain `idiomatic.arch/domain@0.1.4` through the Ryo legacy-domain spec.
+migration have legacy placements at the baseline. Each of their build orders selects the current role spec and the closed inventory above.
 
 ### 6.4 Which namespace uses which crate spec
 

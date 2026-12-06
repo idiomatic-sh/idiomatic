@@ -110,36 +110,7 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.16):
    Use test-local collaborators. The src tree (sheet
    5t Files; every `<dir>.rs` holds `mod` lines only):
 
-   ```text
-   idiomatic-sh-ryo-programs/
-   ├── Cargo.toml                          # the manifest: the seven Ryo crates of item 1, no outside crate, the bench
-   ├── benches/                            # benchmarks only; never built into the product
-   │   └── performance.rs                  # divan: load/rules, bind/rules at N = 64 and 4N = 256
-   ├── tests/                              # integration tests that need the crate's public face only
-   │   └── points.rs                       # programs_enters_every_point over fixture Parse and Lower
-   └── src/                                # the crate's code, one folder per concept
-       ├── lib.rs                          # `pub mod load; pub mod bind;` and the flat pub use of the listed items
-       ├── load.rs                         # mod lines of the load concept
-       ├── load/                           # once per compatible group
-       │   ├── interface.rs                # pub trait Load: Send + Sync { load } (infallible)
-       │   ├── service.rs                  # LoadService<E>, LoadEnv { Parse, Lower, Prepare, Terms, Instruments }
-       │   ├── service_test.rs             # the load rows of tests.tsv (the restated scenarios are rows here)
-       │   ├── types.rs                    # request, language, refusal, admission types; ProgramBase, ProgramsPoint
-       │   ├── programs.rs                 # mod lines of the programs value
-       │   └── programs/                   # the load's value
-       │       ├── value.rs                # Programs (private fields, the reads, Clone shares, compile_fail doctest)
-       │       └── value_test.rs           # Send + Sync; Clone shares; nothing changes after load
-       ├── bind.rs                         # mod lines of the bind concept
-       └── bind/                           # once per compatible load/language on the owner
-           ├── interface.rs                # pub trait Bind: Send + Sync { bind }
-           ├── service.rs                  # BindService<E>, BindEnv { Lower, Prepare: Send, Catalog, Instruments }, impl Bind
-           ├── service_test.rs             # the bind rows of tests.tsv
-           ├── types.rs                    # BindRequest, BindLanguage, RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit
-           ├── bound_programs.rs           # mod lines of the bound_programs value
-           └── bound_programs/             # the shared bound rules
-               ├── value.rs                # BoundPrograms (private fields, compile_fail doctest)
-               └── value_test.rs           # two binds give equal reads
-   ```
+See the complete [package directory tree](spec.md#programs-crate-directory-structure) and its source role ownership table.
 
    No errors.rs, constants.rs, collections/ or acceptance files.
    Keep OnceLock, Mutex, Rc and RefCell out of production paths.
@@ -151,13 +122,13 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.16):
 
    | Destination | Rows | Source -> destination | Kind | What changes |
    |---|---|---|---|---|
-   | Cargo.toml, lib.rs, module files | 6 | new (Cargo.toml, lib.rs, load.rs, load/programs.rs, bind.rs, bind/bound_programs.rs) | 6 new | dependencies as item 1; lib.rs `pub mod load; pub mod bind;` and the flat pub use |
+   | Cargo.toml, lib.rs, module files | 6 | new (Cargo.toml, lib.rs, load.rs, load.rs, bind.rs, bind.rs) | 6 new | dependencies as item 1; lib.rs `pub mod load; pub mod bind;` and the flat pub use |
    | load/interface.rs, types.rs, service.rs | 5 | B133 inbound/use_cases/load/{interface, types, use_case, service}.rs; B133 domain/lowering/types.rs 150-174 | 5 restored-133 | LoadUseCase -> `Load` (infallible, no LoadError); LoadSource::Pack goes ("we aren't shipping rule packs"); `LoadedRules { programs, refused }` minus matched; LoadUseCaseImpl -> `LoadService<E: LoadEnv>` (Parse, Lower, Prepare, Terms, Instruments); `RefusedRule`; LoadRefusal -> `RuleRefusal { Plan(PlanError), Operator(OperatorFault), UnknownRelation { name }, ProjectFacts { name }, NoEngineSchema, Module(UnreadFragment) }`, `Clone` |
-   | load/programs/value.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `bases`, `hosted`, `admission`, `coverage`), Clone shares, Debug, public value constructor, its compile_fail doctest |
+   | load/types.rs | 1 | B133 domain/programs/types.rs | restored-133 | `Programs`: private fields, its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `bases`, `hosted`, `admission`, `coverage`), Clone shares, Debug, public value constructor, its compile_fail doctest |
    | load/service_test.rs (restored-133) | 6 | B133 load/{acceptance.feature, acceptance.rs, use_case_test.rs, use_case_test/{orders, unrun, words}/test.rs} | restored-133 | 4 of 12 scenarios restated as test rows over LoadService; the pack and statistics rows dropped |
    | load/ (build 139) | 11 | See moves.tsv, including named.rs 1–9,30–39 and completeness.rs 16–62 | rewritten | Load plans, flags, coverage, refusals and dictionary. |
    | load/service_test.rs (from build 139 and main) | 6 | X/check_session/kinds_test.rs; M compile_rules use_case_test.rs 99-135, rule_compilation service_test.rs 40-174, compile_rules and prepare acceptance.feature, tests/boundary_contract/compiled_rules/test.rs | 1 rewritten, 5 restored-main | the 5 kind tests driven through load (a fake language, checks/leaks.py); main's rows restated ("A repeated rule id is refused" -> inbound/lint) |
-   | load/programs/value_test.rs | 1 | new | new | Send + Sync; Clone shares; two loads give equal reads; nothing changes after load |
+   | load/service_test.rs | 1 | new | new | Send + Sync; Clone shares; two loads give equal reads; nothing changes after load |
    | bind/ | 11 | See moves.tsv, including named.rs 40–57 and 89d13a19ee worker.rs 49–56 | rewritten and new | Bind the selected bindings before workers start. |
    | tests/points.rs | 1 | new | new | `programs_enters_every_point` over test-local fixture Parse and Lower and a local Instruments recorder |
    | benches/performance.rs | 1 | new | new | the bench of item 6 (BENCH): `BenchEnv` over the real Parse, Lower, Prepare, Catalog and Terms, `load/rules`, `bind/rules` at N = 64 and 4N = 256 |
@@ -196,11 +167,11 @@ Decisions in force (spec.md section 10; DECISIONS.md 8.1 to 8.16):
 Private service tests exercise LoadService and BindService directly with local mocks.
 Load's mixed case retains the accepted rule's own plan and returns the bad rule's ordinal and refusal.
 Bind's mixed case checks the successful binding's emit and reads, and reads the failure at the refused binding.
-Load implementers call Programs::new with the frozen dictionary, its reserved absent ID, the owned lowered
+Load implementers call load::service::programs with the frozen dictionary, its reserved absent ID, the owned lowered
 catalogs and LoadEntry records keyed by original ordinal. The accepted AdmittedRule owns its graph, bases,
 hosts, flags and coverage for each eligible slice. Read cut and emit from its catalog plan by ordinal.
 Retain refused ordinals and reasons. LoadedRules.refused lists them in request order.
-Bind implementers call BoundPrograms::new with the merged graph, StepNodes, inputs indexed by relation input
+Bind implementers call bind::service::bound_programs with the merged graph, StepNodes, inputs indexed by relation input
 and BindEntry records in attempt order. Index each entry by actual binding number. Publish successful
 bindings by original ordinal in that order. BoundRule carries its effective cut, emit, reads and crossings.
 Both constructors move their inputs. Tests and probes use local mocks for imported traits.
@@ -226,8 +197,8 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
    During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
    Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
-   repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
-   seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
+   repeated names. load::service::bases(rule) lends these ProgramBase records so project can select relations by name and
+   seed every matching node in load::service::plan(rule). A rule with no base steps lends an empty slice.
 
    Use planned.scopes[step] for ordinary host locality and reverse coverage, including ProjectOnly with no slice.
    For an eligible layout use FileSlice.steps. Put the original ordinal in PackRule.ordinal.
@@ -239,14 +210,14 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    nonlocal occurrences is Unsliced. Record filesystem.file inventory need and layout eligibility separately from the
    actual layout choice. From the emit walk reachable inputs in reverse, propagating negative dependence from each
    absence-sensitive operand by file/project scope. Keep the emit scope, frontier steps, reached relations and both
-   negative relation sets for the ordinary cut and eligible file slice. Programs::coverage lends these to both runners.
+   negative relation sets for the ordinary cut and eligible file slice. load::service::coverage lends these to both runners.
 
    Load interns ordinary empty, link words and the declared terms supplied by Terms::declared_terms. Its only
    reservation
    is the empty-spelling absent sentinel. Load retains its TextId and freezes the dictionary after single-rule
    preparation.
    Execute reserves each selected language reason with the spelling `unknown: {reason}` and interns ordinary kind names.
-   Both runners use Programs::absent_word() in their seeded dictionaries.
+   Both runners use load::service::absent_word() in their seeded dictionaries.
 
    Execute's share calls Bind once per compatible load and language before spreading jobs. BindRequest.bindings contains
    one WorkerRule per actual binding in call order, including its load ordinal, binding number, given aliases and active
@@ -254,7 +225,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    array.
    Supplier index and provider-local table number distinguish actual host tables with equal declarations. A supplied
    base uses PlanInput::Supplied(address).
-   BoundPrograms::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
+   bind::service::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
    overrides before testing named declarations or project availability. An unlaid project base in the closed half
    succeeds.
    Consult the injected Catalog::scope_of, fact_form and tree_reading for ordinary bases, including Unclaimed.
@@ -265,7 +236,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    Fields/Words with the binding's base and render needs before projection. Crossing origin and input position are
    static;
    screen evaluates demand for the file.
-   Screen reads BoundPrograms::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
+   Screen reads bind::service::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
    Intern each crossing directly with words.intern(key.text.bytes()). Merge accepted bindings by alias substitution
    and ordinal remap,
    without a fresh semantic check. In Lower::logical's callback, prepare the merged graph and move its StepNodes into
@@ -367,7 +338,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
-   | 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | load/service.rs | `Load::load` takes every pack; `Programs::cut(rule)`, never per source or file |
+   | 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | load/service.rs | `Load::load` takes every pack; `load::service::cut(rule)`, never per source or file |
    | 8: one lowering per catalog group of two or more rules, as `prepare_many` (888 -> 586 M instructions) | load/service.rs | `LoadRequest.packs`, one `Lower::lower` |
    | 25: in process, no encoded plan (django 166.1 -> 77.6 ms) | load/service.rs, bind/service.rs | `Load::load` and `Bind::bind` call `Lower::logical` and `Prepare::prepare` in process |
    | 32: filters compiled once and kept, not per file (cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s on another base: not one chain) | operators (the node's bound record) | The owner prepares static file tests and literal patterns. Each worker binds regex selects on first ask and reuses them across files (upgrades.md §4). |
@@ -421,7 +392,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    | `lint-path-never-checks` | programs never names `Check`, `check` or `check_parsed` |
    | `entry-traits-witnessed` | line 71, re-pointed to lint; no other old-path rule names programs |
    | `service-takes-instruments`, `instruments-composed-at-edge`, `no-local-timing` | tm-entries.md section 10c |
-   | the domain spec's rules | `concept` 0.2.0 (an `interface.rs` with one trait named for its directory, a `service.rs` of impls only, values as `<value>/value.rs`), `domain-dependencies`, `no-hex-folders`, `root-declares`, `io-at-boundary`, `no-default-trait-methods`, `orphan-rust-files`, `hollow-artifacts` |
+   | the domain spec's rules | `concept` 0.3.0 (interfaces, data and service operations in the named roles), `domain-dependencies`, `no-hex-folders`, `root-declares`, `io-at-boundary`, `no-default-trait-methods`, `orphan-rust-files`, `hollow-artifacts` |
 
 ## 4. Checklist
 
@@ -472,7 +443,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | I5 | contracts compile together | stub workspace 0 errors 0 warnings | Builder |
 | J1 | quoted signatures match the code | `check-quotes.py` | Builder |
 | J2 | no trait without a fate | `check-ledger.py` | Builder |
-| J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, bases, hosted, admission}`, `Admission`, `BoundPrograms::node` | Builder |
+| J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, bases, hosted, admission}`, `Admission`, `bind::service::node` | Builder |
 | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new) (dataflow.dot cluster_ryo_programs); each service implements its trait | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K4 | fit probes exercise moved calls | Compile fit.rs with warnings denied; run the corresponding tests.tsv cases at I1 | Builder, Integrator |
@@ -483,7 +454,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | L4 | no benchmark pack read | `leaks.py`, `check-graph.py` | Builder |
 | M1 | new semantic families need no contract change | `InputSource`, `Supply`, `RuleReads` name relations by catalog value | Builder |
 | M2 | nothing assumes a parser-filled relation | `Supply::{Embedded, Filled, Tree, Unavailable}` | Builder |
-| M3 | repository-wide answers reach rules | `InputSource::Project`; `Programs::cut` | Builder |
+| M3 | repository-wide answers reach rules | `InputSource::Project`; `load::service::cut` | Builder |
 | M4 | a whole-program phase could be added | load (per group) and bind (per load/language) are separate calls | Builder |
 | M5 | nothing semantic folded or dropped | `RuleReads.tree` keeps every `TreeNeed` | Builder |
 | N1 | wall time | crate profile `P1-wall` | Integrator |

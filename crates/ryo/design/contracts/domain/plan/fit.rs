@@ -6,9 +6,9 @@ use ryo_operators::{
     LogicalProgram, ParameterName, PlanConstant, PlanInput, PlanNodeId,
     RuleOrdinal, StepNumber,
 };
-use ryo_plan::expansion::steps::value::Steps;
+use ryo_plan::expansion::types::Steps;
 use ryo_plan::partition::interface::Partition;
-use ryo_plan::partition::partitioned_rule::value::PartitionedRule;
+use ryo_plan::partition::types::PartitionedRule;
 use ryo_plan::passes::interface::Passes;
 use ryo_plan::{
     BaseAlias, GivenBase, Lower, PackAlias, Plan, PlanError, PlanLoweringError, RuleContext, RuleCut,
@@ -47,8 +47,8 @@ fn bind_worker<L: Lower>(lower: &L, plan: &Plan) -> Option<PlanNodeId> {
     };
     let bindings = [binding(0usize, BindingSlice::Ordinary), binding(1usize, BindingSlice::FileSlice)];
     let slots = lower.logical(plan, &bindings, |_, slots| slots);
-    let node = slots.node(bindings[0].binding, local);
-    assert_eq!(node, slots.node(bindings[1].binding, local));
+    let node = ryo_plan::lower::service::node(&slots, bindings[0].binding, local);
+    assert_eq!(node, ryo_plan::lower::service::node(&slots, bindings[1].binding, local));
     Some(node)
 }
 
@@ -66,7 +66,7 @@ impl Passes for TallyPasses {
     }
 }
 
-/// Review finding 2: a cut written outside the crate answers its value through `PartitionedRule::new` (mirrors
+/// Review finding 2: a cut written outside the crate answers its value through `ryo_plan::partition::service::partitioned_rule` (mirrors
 /// `pub fn partition(` @2a207464c:crates/ryo/crates/executor/src/finish/partition.rs:328), keeping each rule's answer.
 struct FixedCut {
     asked: Arc<Mutex<HashMap<RuleOrdinal, u64>>>,
@@ -78,19 +78,19 @@ impl Partition for FixedCut {
         *asked.entry(rule).or_default() += 1;
         use ryo_plan::{BaseUse, RuleEmit};
         use ryo_operators::StepScope;
-        let scopes: Vec<_> = steps.calls().iter().enumerate().map(|(i, _)| {
-            if steps.bases(i.into()).iter().any(|base| match base {
+        let scopes: Vec<_> = ryo_plan::expansion::service::calls(steps).iter().enumerate().map(|(i, _)| {
+            if ryo_plan::expansion::service::bases(steps, i.into()).iter().any(|base| match base {
                 BaseUse::Catalog { scope, .. } => matches!(scope, ryo_relations::RowScope::Project),
                 BaseUse::Hosted { file_columns, .. } => file_columns.is_empty(),
                 BaseUse::Declared(_) => true,
                 BaseUse::Observation(_) => false,
             }) { StepScope::CrossFile } else { StepScope::PerFile }
         }).collect();
-        let cut = match steps.emit(rule) {
+        let cut = match ryo_plan::expansion::service::emit(steps, rule) {
             RuleEmit::Written(emit) if matches!(scopes[usize::from(emit.step)], StepScope::PerFile) => RuleCut::FileLocal,
             _ => RuleCut::ProjectOnly,
         };
-        PartitionedRule::new(cut, RuleSlice::Unsliced, scopes)
+        ryo_plan::partition::service::partitioned_rule(cut, RuleSlice::Unsliced, scopes)
     }
 }
 
@@ -124,14 +124,14 @@ fn judge_elsewhere<L: Lower>(lower: &L, query: &CheckedQuery, kinds: &KindVocabu
 /// Findings 1, 6, 21. Read a select and its reader, replacing only a filtered probe mark
 /// with the original inputs (plan_lowering/pushdown.rs:25-34,65,92).
 fn unmark(steps: &mut Steps, index: StepNumber) {
-    if matches!(steps.emitted(index), ryo_tree::Presence::Present) || steps.readers(index).len() != 1 { return }
-    if let OperatorCall::Select(select) = &steps.calls()[usize::from(index)] {
+    if matches!(ryo_plan::expansion::service::emitted(steps, index), ryo_tree::Presence::Present) || ryo_plan::expansion::service::readers(steps, index).len() != 1 { return }
+    if let OperatorCall::Select(select) = &ryo_plan::expansion::service::calls(steps)[usize::from(index)] {
         if let (SelectedColumns::Items(items), RowCondition::Tested(test)) = (&select.columns, &select.condition) {
-            if items.items().iter().any(|i| &i.value == test.expression()) {
+            if ryo_operators::operator_catalog::service::items(items).iter().any(|i| &i.value == ryo_operators::compare::service::expression(test)) {
                 let inputs = ryo_operators::StepInputs(select.sources.iter().map(|s| s.step).collect());
                 let mut next = select.clone();
                 next.probe = ryo_operators::ProbeMark::Unmarked;
-                steps.replace(index, OperatorCall::Select(next), inputs);
+                ryo_plan::expansion::service::replace(steps, index, OperatorCall::Select(next), inputs);
             }
         }
     }
@@ -144,16 +144,16 @@ fn frontier(
 ) {
     let place = || PlanInput::Frontier(ryo_operators::FrontierPlace { rule, input: position.into() });
     let inputs = [place()];
-    let mut program = LogicalProgram::new();
-    program.input(place(), crossing.shape.clone());
-    let node = program.node(ryo_operators::LogicalNode {
+    let mut program = ryo_operators::prepare::service::logical_program();
+    ryo_operators::prepare::service::input(&mut program, place(), crossing.shape.clone());
+    let node = ryo_operators::prepare::service::node(&mut program, ryo_operators::LogicalNode {
         call, inputs: ryo_operators::PlanInputList(&inputs), scope: ryo_operators::StepScope::CrossFile,
     });
     match &crossing.subject {
         ryo_operators::SubjectScope::AdmittedBy(column) => {
-            program.subject(node, ryo_operators::SubjectScope::AdmittedBy(*column));
+            ryo_operators::prepare::service::subject(&mut program, node, ryo_operators::SubjectScope::AdmittedBy(*column));
         }
-        ryo_operators::SubjectScope::AllRows => program.subject(node, ryo_operators::SubjectScope::AllRows),
+        ryo_operators::SubjectScope::AllRows => ryo_operators::prepare::service::subject(&mut program, node, ryo_operators::SubjectScope::AllRows),
     }
 }
 
@@ -258,27 +258,27 @@ impl<L: Lower> Lower for Fixture<L> {
     fn lower(&self, request: ryo_plan::LowerRequest<'_>) -> Plan { self.0.lower(request) }
     fn logical<T>(&self, plan: &Plan, rules: &[WorkerRule],
         then: impl FnOnce(&LogicalProgram<'_>, ryo_plan::StepNodes) -> T) -> T {
-        let mut logical = LogicalProgram::new();
+        let mut logical = ryo_operators::prepare::service::logical_program();
         let mut mappings = BTreeMap::new();
         for rule in rules {
             let planned = &plan.rules[usize::from(plan.indices[&rule.rule])];
             let mut nodes = Vec::with_capacity(planned.steps.len());
             for (call, scope) in planned.steps.iter().zip(&planned.scopes) {
-                let node = logical.node(ryo_operators::LogicalNode {
+                let node = ryo_operators::prepare::service::node(&mut logical, ryo_operators::LogicalNode {
                     call, scope: *scope, inputs: ryo_operators::PlanInputList(&[]),
                 });
                 nodes.push(node);
             }
             mappings.insert(rule.binding, nodes);
         }
-        then(&logical, ryo_plan::StepNodes::new(mappings))
+        then(&logical, ryo_plan::lower::service::step_nodes(mappings))
     }
 }
 
 /// Exercise mark and cut on the two representative inputs supplied by the local bench (partition.rs:328).
 fn bench_inputs(passes: &impl Passes, partition: &impl Partition, n: usize, inputs: [Steps; 2]) {
     for (size, mut steps) in [n, 4*n].into_iter().zip(inputs) {
-        assert_eq!(steps.calls().len(), size);
+        assert_eq!(ryo_plan::expansion::service::calls(steps).len(), size);
         passes.mark(&mut steps);
         let _cut = partition.cut(&steps, 0u32.into());
     }
@@ -286,8 +286,8 @@ fn bench_inputs(passes: &impl Passes, partition: &impl Partition, n: usize, inpu
 
 /// The step map retains the exact node supplied by Lower for a binding's first step.
 fn mapped_node(binding: BindingNumber, node: PlanNodeId) {
-    let mapping = ryo_plan::StepNodes::new(BTreeMap::from([(binding, vec![node])]));
-    assert_eq!(mapping.node(binding, StepNumber::from(0usize)), node);
+    let mapping = ryo_plan::lower::service::step_nodes(BTreeMap::from([(binding, vec![node])]));
+    assert_eq!(ryo_plan::lower::service::node(&mapping, binding, StepNumber::from(0usize)), node);
 }
 
 /// Compare the mark and the cut inputs for equal calls at different emit and host positions (batch.rs:164-202).

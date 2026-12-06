@@ -94,6 +94,13 @@ cell only at or under its target, as the median of three passes in its quiet win
 
 ### 2.1 Domain package test acceptance
 
+At each domain build step select the current domain role placement and compare the whole
+package with its [closed inventory](PATTERN.md#closed-domain-package-inventory). Use the
+target paths in its first tree and its explicit test-migration table. Source revision,
+path and range columns retain their historical meaning. A mixed source range can appear
+twice when its state and its operations go to different roles; carry each part once.
+
+
 For every domain PR, place package-level contract and allocation cases under `tests/suites/<subject>/`
 and replay cases under `benches/suites/<concept>.rs`. The Cargo entry points remain in `tests/` and
 `benches/`. The [domain test suites](PATTERN.md#domain-test-suites) define the roles for tests, support

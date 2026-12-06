@@ -88,95 +88,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    values, not plan.
    The src tree (sheet 5t "Files"; every `<dir>.rs` holds `mod` lines only):
 
-   ```text
-   idiomatic-sh-ryo-ryoql/
-   ├── Cargo.toml                        # the manifest of step 1: exact dependencies, no Cargo features
-   ├── README.md                         # what ryoql owns: the syntax, the parse and the front checks
-   ├── LICENSE                           # the crate's licence, as main's
-   ├── benches/                          # benchmarks only; never built into the product
-   │   └── performance.rs                # divan bench of `parse`, `check`, `syntax` at N and 4N (harness = false)
-   ├── tests/                            # the crate's integration tests
-   │   ├── bdd.rs                        # runs the features; declares `#[path = "check/acceptance.rs"] mod check;`
-   │   ├── check/                        # the check features, run by tests/bdd.rs
-   │   │   ├── acceptance.rs             # the steps of the two typecheck scenarios, restated against `Check`
-   │   │   └── acceptance.feature        # the two typecheck scenarios
-   │   ├── allocations.rs                # isolated borrowed constructor allocation check
-   │   └── points.rs                     # `ryoql_enters_every_point` over a local instruments mock
-   └── src/                              # the crate's code, laid out by concept
-       ├── lib.rs                        # the three concept mod lines and the flat `pub use` of every listed item
-       ├── cases.rs                      # the private case-table runner for unit tests, shared by the crate's row tables
-       ├── syntax.rs                     # mod lines of the syntax concept
-       ├── syntax/                       # RyoQL text to a written program: the port and its adapter
-       │   ├── interface.rs              # `Syntax`, the port ParseService and CheckService need
-       │   ├── service.rs                # `SyntaxService<E>`, `SyntaxEnv`, impl Syntax; `identity_of`, `identified` (private)
-       │   ├── service_test.rs           # private module declarations and parser tests
-       │   ├── service_test/scenarios.rs  # mod lines only
-       │   ├── service_test/scenarios/test.rs  # 24 scenario rows and both runners
-       │   ├── service_test/scenarios/fixtures.rs  # AST and fragment predicates
-       │   ├── service_test/grammar.rs  # mod lines only
-       │   ├── service_test/grammar/test.rs  # parser and token coverage
-       │   ├── service_test/test.rs     # private tests of SyntaxService
-       │   ├── constants.rs              # lexical constants; cfg(test) GrammarLine and GRAMMAR, for grammar-lists-every-parser
-       │   ├── types.rs                  # the written program's shared types (QuerySpan, ByteOffset, QueryText, QueryView,
-       │   │                             # QueryOrigin, QueryTraceSite, Attribution, CatalogContent,
-       │   │                             # ParameterDeclaration, ParameterType, ...); CatalogSource; private BareWord, QuerySpelling
-       │   ├── byte_offset/value.rs  # query byte position
-       │   ├── query_view/value.rs  # borrowed query text
-       │   ├── step_identity/value.rs  # assigned step identity
-       │   ├── errors.rs                 # `SyntaxError`
-       │   ├── ryo_ql_query.rs           # mod lines of the value
-       │   ├── ryo_ql_query/{value.rs, value_test.rs, errors.rs}   # `RyoQlQuery`, its tests, `QueryBundleError`
-       │   ├── query_module_catalog.rs   # mod lines of the value
-       │   ├── query_module_catalog/{value.rs, value_test.rs}       # `QueryModuleCatalog` and its tests
-       │   ├── query_module_source.rs    # mod lines of the value
-       │   ├── query_module_source/{value.rs, value_test.rs}        # `QueryModuleSource` and its tests
-       │   ├── query_source_id.rs        # mod lines of the value
-       │   ├── query_source_id/{value.rs, value_test.rs}            # `QuerySourceId` and its tests
-       │   ├── query_trace.rs            # mod lines of the value
-       │   └── query_trace/{value.rs, value_test.rs}                # `QueryTrace` and its tests
-       ├── parse.rs                      # mod lines of the parse concept
-       ├── parse/                        # the lint path's front end
-       │   ├── interface.rs              # `Parse`
-       │   ├── service.rs                # `ParseService<S, I>`, impl<S: Syntax, I: Instruments> Parse
-       │   ├── service_test.rs           # `parse_rules_and_modules`, `parse_through_fixture`
-       │   ├── types.rs                  # RuleProgram, RuleText, UnreadFragment (+ Display), UnreadQuery, RyoqlPoint
-       │   │                             # (+ From for PointName)
-       │   ├── service_test/fixtures.rs    # local counting Syntax mock
-       │   ├── service_test/test.rs     # private tests of ParseService
-       │   ├── parsed_modules.rs         # mod lines of the value
-       │   ├── parsed_modules/{value.rs, value_test.rs}             # `ParsedModules` and its tests
-       │   ├── shared_program.rs         # mod lines of the value
-       │   └── shared_program/{value.rs, value_test.rs}             # `SharedProgram` and its tests
-       ├── check.rs                      # mod lines of the check concept
-       ├── check/                        # the front checks validate and `query run` call
-       │   ├── interface.rs              # `Check`
-       │   ├── service.rs                # `CheckService<E>`, `CheckEnv`, impl Check (the nine front concepts below)
-       │   ├── service_test.rs           # the restated refusal rows, `check_through_fixtures`
-       │   ├── service_test/test.rs     # private tests of CheckService
-       │   ├── types.rs                  # QueryRequest, CheckedQuery, BoundObservationInput, ObservationBindingName,
-       │   │                             # ObservationColumn, ObservationName, PlanParameter, RefusedKind, RefusalMessage,
-       │   │                             # RefusedQuery (+ From<CheckError>)
-       │   ├── refusal_message/value.rs  # refusal text and its conversions
-       │   └── errors.rs                 # `CheckError`
-       │                                 # the crate-private sibling concepts below: interface.rs one `pub(crate)` trait whose
-       │                                 # methods are the tip module's `pub(crate)` entry functions; service.rs its
-       │                                 # `<Dir>Service` preserves the module's effect order
-       ├── binding.rs, binding/{interface.rs, service.rs, service_test.rs, types.rs}                   # names and links
-       ├── checking.rs, checking/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs}   # the front checks
-       ├── expanding.rs, expanding/{interface.rs, service.rs, service_test.rs, constants.rs}           # import expansion
-       ├── linking.rs, linking/{interface.rs, service.rs, service_test.rs, errors.rs}                  # module linking
-       ├── observation_inputs.rs, observation_inputs/{interface.rs, service.rs, service_test.rs, errors.rs}  # observe inputs
-       ├── remapping.rs, remapping/{interface.rs, service.rs, service_test.rs, types.rs, constants.rs} # name remapping
-       ├── rooting.rs, rooting/{interface.rs, service.rs, service_test.rs}                             # the root's frame
-       ├── validation.rs, validation/{interface.rs, service.rs, service_test.rs, types.rs, errors.rs}  # declarations
-       ├── operation_shapes.rs, operation_shapes/{interface.rs, service.rs, constants.rs, types.rs, service_test.rs}              # what an operation looks like
-       ├── program_text.rs, program_text/{interface.rs, service.rs}      # the parser's first part (whole programs)
-       ├── program_line.rs, program_line/{interface.rs, service.rs}      # the parser's second part (lines and steps)
-       ├── conditions.rs, conditions/{interface.rs, service.rs}          # the parser's third part (conditions)
-       ├── program.rs, program/types.rs                                  # the written program vocabulary, exported via syntax::types and crate root
-       ├── query_syntax.rs, query_syntax/types.rs                        # the query syntax vocabulary, exported via syntax::types and crate root
-       └── query_tokens.rs, query_tokens/{types.rs, constants.rs}        # the token vocabulary, exported via syntax::types and crate root
-   ```
+See the complete [package directory tree](spec.md#ryoql-crate-directory-structure) and its source role ownership table.
 
 Binding borrows the source, trace, preceding steps, inherited inputs and parameters, and root declarations.
 Expansion borrows the fragment and import indexes and threads mutable identity, origins, step origins and contracts
@@ -332,7 +244,7 @@ Record each origin before descending. Expose only the nested result to the calle
    | Perf gain it carries (perf-gains.tsv row) | Where it lives in this crate | What in the interface it depends on |
    |---|---|---|
    | 40: Rust lowering replaces the Python chain (pack preparation 8.0-8.8 -> 0.093-0.095 CPU-s); parse in process into typed programs, no text plan | syntax/service.rs and the parser concepts | `Syntax::read`, `WrittenProgram` |
-   | 8: pack lowered once per request (fastapi 888 -> 586 M instructions): modules once per catalog per round, rules once per load, each module read once | parse/service.rs | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind its private field; lint groups rules by the catalog's Eq through `RyoQlQuery::modules` |
+   | 8: pack lowered once per request (fastapi 888 -> 586 M instructions): modules once per catalog per round, rules once per load, each module read once | parse/service.rs | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind its private field; lint groups rules by the catalog's Eq through `syntax::service::modules` |
    | 1: one front end (start-up 341.3 -> 317.9 ms): ordinary lint admission only lowers | lint uses RefusalPort only for a lowering refusal eligible for validation | `Check` separate from `Parse`; Tastemaker `lint-path-never-checks` |
    | 45: 21 rules and one fragment rewritten as per-candidate checks (19.93 -> 15.00 CPU-s) | the grammar and the front checks, unchanged | `Syntax`, `Check`; the 22 texts pass `check` with the same answer |
    | 13 (upgrades section 4): parse outputs shared by workers | parse/shared_program, parse/parsed_modules, syntax/query_source_id | `SharedProgram`, `ParsedModules`, `QuerySourceId` are Send + Sync (Arc behind private fields; no Rc, RefCell, Cell) |

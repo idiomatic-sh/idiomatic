@@ -8,33 +8,25 @@ Target at the programs work order, with the existing source roles and the domain
 idiomatic-sh-ryo-programs/
 ├── Cargo.toml
 ├── README.md
+├── src/
+│   ├── bind.rs
+│   ├── bind/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── lib.rs
+│   ├── load.rs
+│   └── load/
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
 ├── benches/
 │   ├── performance.rs
 │   └── suites/
 │       ├── bind.rs
 │       └── load.rs
-├── src/
-│   ├── bind.rs
-│   ├── lib.rs
-│   ├── load.rs
-│   ├── bind/
-│   │   ├── bound_programs.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── types.rs
-│   │   └── bound_programs/
-│   │       ├── value.rs
-│   │       └── value_test.rs
-│   └── load/
-│       ├── interface.rs
-│       ├── programs.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       ├── types.rs
-│       └── programs/
-│           ├── value.rs
-│           └── value_test.rs
 └── tests/
     ├── contracts.rs
     ├── fixtures/
@@ -53,6 +45,17 @@ idiomatic-sh-ryo-programs/
         └── parse/
             └── fake.rs
 ```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `bind` | BoundPrograms keeps its private plan, bindings and effective cut. | Bind inputs and read the bound plan, effective cut, emissions, bindings and crossings. |
+| `load` | Programs stores immutable loaded programs and shared backing. Keep its visibility doctests on the declaration. | Load, select and read plans, symbols, admission, coverage and program inputs. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
 
 ### Package test and replay migration
 
@@ -208,11 +211,11 @@ impl<E: BindEnv> Bind for BindService<E> {}
 Private service tests exercise LoadService and BindService directly with local mocks.
 Load's mixed case retains the accepted rule's own plan and returns the bad rule's ordinal and refusal.
 Bind's mixed case checks the successful binding's emit and reads, and reads the failure at the refused binding.
-Load implementers call Programs::new with the frozen dictionary, its reserved absent ID, the owned lowered
+Load implementers call load::service::programs with the frozen dictionary, its reserved absent ID, the owned lowered
 catalogs and LoadEntry records keyed by original ordinal. The accepted AdmittedRule owns its graph, bases,
 hosts, flags and coverage for each eligible slice. Read cut and emit from its catalog plan by ordinal.
 Retain refused ordinals and reasons. LoadedRules.refused lists them in request order.
-Bind implementers call BoundPrograms::new with the merged graph, StepNodes, inputs indexed by relation input
+Bind implementers call bind::service::bound_programs with the merged graph, StepNodes, inputs indexed by relation input
 and BindEntry records in attempt order. Index each entry by actual binding number. Publish successful
 bindings by original ordinal in that order. BoundRule carries its effective cut, emit, reads and crossings.
 Both constructors move their inputs. Tests and probes use local mocks for imported traits.
@@ -352,31 +355,30 @@ pub struct LoadEntry {
 /// Read `cut`, `emit`, `plan`,
 /// `bases`, `hosted` and `admission` are read for admitted rules. LoadedRules.refused carries refusals.
 pub struct Programs { /* private */ }
-impl Programs {
-    /// Owns the seed, its reserved absent word, lowered catalogs and ordered rule outcomes.
-    pub fn new(symbols: FrozenDictionary, absent: TextId, catalogs: Vec<Plan>, rules: Vec<LoadEntry>) -> Self;
-    /// Answers a rule's cut, read by project and lint. In: the rule. Out: file-local, project-only, or what crosses.
-    pub fn cut(&self, rule: RuleOrdinal) -> &RuleCut;
-    /// Answers a rule's findings step in its own plan. In: the rule. Out: its `PlanEmit`.
-    pub fn emit(&self, rule: RuleOrdinal) -> &PlanEmit;
-    /// The frozen load seed supplies ordinary empty, links, declared terms and words interned by the rule plans.
-    /// It retains the load's sole reservation so both execution paths can use absent_word().
-    pub fn symbols(&self) -> &FrozenDictionary;
-    /// The reserved empty-spelling NULL identity preserved in every worker seed.
-    pub fn absent_word(&self) -> TextId;
-    /// The split rule's plan uses only TextIds retained by the seed, as in build 139's Program.plan
-    /// (lower.rs:244), which the cross-file run runs (batch.rs:782-783). In: the rule. Out: its prepared plan.
-    pub fn plan(&self, rule: RuleOrdinal) -> &PreparedProgram;
-    /// Lends every base occurrence in lowered order so project can address each matching node in this rule's plan.
-    pub fn bases(&self, rule: RuleOrdinal) -> &[ProgramBase];
-    /// Answers the host relations a rule's plan names (batch.rs:252-259); lint dedups requests by it. In: the rule.
-    /// Out: their numbers.
-    pub fn hosted(&self, rule: RuleOrdinal) -> &[HostedNumber];
-    /// Answers a rule's admission flags, computed at load (batch.rs:205-213). In: the rule. Out: its `Admission`.
-    pub fn admission(&self, rule: RuleOrdinal) -> &Admission;
-    /// Coverage of the ordinary or selected file slice for partial inputs.
-    pub fn coverage(&self, rule: RuleOrdinal, slice: BindingSlice) -> &RuleCoverage;
-}
+// src/load/service.rs
+/// Owns the seed, its reserved absent word, lowered catalogs and ordered rule outcomes.
+pub fn programs(symbols: FrozenDictionary, absent: TextId, catalogs: Vec<Plan>, rules: Vec<LoadEntry>) -> Programs;
+/// Answers a rule's cut, read by project and lint. In: the rule. Out: file-local, project-only, or what crosses.
+pub fn cut(programs: &Programs, rule: RuleOrdinal) -> &RuleCut;
+/// Answers a rule's findings step in its own plan. In: the rule. Out: its `PlanEmit`.
+pub fn emit(programs: &Programs, rule: RuleOrdinal) -> &PlanEmit;
+/// The frozen load seed supplies ordinary empty, links, declared terms and words interned by the rule plans.
+/// It retains the load's sole reservation so both execution paths can use absent_word().
+pub fn symbols(programs: &Programs) -> &FrozenDictionary;
+/// The reserved empty-spelling NULL identity preserved in every worker seed.
+pub fn absent_word(programs: &Programs) -> TextId;
+/// The split rule's plan uses only TextIds retained by the seed, as in build 139's Program.plan
+/// (lower.rs:244), which the cross-file run runs (batch.rs:782-783). In: the rule. Out: its prepared plan.
+pub fn plan(programs: &Programs, rule: RuleOrdinal) -> &PreparedProgram;
+/// Lends every base occurrence in lowered order so project can address each matching node in this rule's plan.
+pub fn bases(programs: &Programs, rule: RuleOrdinal) -> &[ProgramBase];
+/// Answers the host relations a rule's plan names (batch.rs:252-259); lint dedups requests by it. In: the rule.
+/// Out: their numbers.
+pub fn hosted(programs: &Programs, rule: RuleOrdinal) -> &[HostedNumber];
+/// Answers a rule's admission flags, computed at load (batch.rs:205-213). In: the rule. Out: its `Admission`.
+pub fn admission(programs: &Programs, rule: RuleOrdinal) -> &Admission;
+/// Coverage of the ordinary or selected file slice for partial inputs.
+pub fn coverage(programs: &Programs, rule: RuleOrdinal, slice: BindingSlice) -> &RuleCoverage;
 /// One lowered base occurrence retained for project to select relations and seed incomplete inputs.
 pub struct ProgramBase {
     /// The relation name project matches against its selected inputs.
@@ -475,26 +477,25 @@ pub struct BindEntry {
 }
 /// The owner's immutable plan and records for one load and language.
 pub struct BoundPrograms { /* private */ }
-impl BoundPrograms {
-    /// Owns the merged graph, binding step map, input classifications and ordered binding outcomes.
-    pub fn new(plan: PreparedProgram, nodes: StepNodes, inputs: Vec<InputSource>, bindings: Vec<BindEntry>) -> Self;
-    /// Lends the prepared merged graph shared by workers.
-    pub fn plan(&self) -> &PreparedProgram;
-    /// Effective cut for this binding, used by screen to choose roots.
-    pub fn cut(&self, binding: BindingNumber) -> &ryo_plan::RuleCut;
-    /// Maps a step of the original rule through its actual binding.
-    pub fn node(&self, binding: BindingNumber, step: StepNumber) -> PlanNodeId;
-    /// Lends a successful binding's output.
-    pub fn emit(&self, binding: BindingNumber) -> &BoundEmit;
-    /// Lends the binding's selected file reads or its retained refusal.
-    pub fn reads(&self, binding: BindingNumber) -> Result<&RuleReads, &RuleRefusal>;
-    /// Resolves an ordinary unaliased input.
-    pub fn input(&self, input: RelationInput) -> InputSource;
-    /// Lends the key filters for the binding's crossings.
-    pub fn crossings(&self, binding: BindingNumber) -> &[BoundCrossing];
-    /// Lists successful bindings of this load ordinal in call order.
-    pub fn bindings(&self, rule: RuleOrdinal) -> &[BindingNumber];
-}
+// src/bind/service.rs
+/// Owns the merged graph, binding step map, input classifications and ordered binding outcomes.
+pub fn bound_programs(plan: PreparedProgram, nodes: StepNodes, inputs: Vec<InputSource>, bindings: Vec<BindEntry>) -> BoundPrograms;
+/// Lends the prepared merged graph shared by workers.
+pub fn plan(bound_programs: &BoundPrograms) -> &PreparedProgram;
+/// Effective cut for this binding, used by screen to choose roots.
+pub fn cut(bound_programs: &BoundPrograms, binding: BindingNumber) -> &ryo_plan::RuleCut;
+/// Maps a step of the original rule through its actual binding.
+pub fn node(bound_programs: &BoundPrograms, binding: BindingNumber, step: StepNumber) -> PlanNodeId;
+/// Lends a successful binding's output.
+pub fn emit(bound_programs: &BoundPrograms, binding: BindingNumber) -> &BoundEmit;
+/// Lends the binding's selected file reads or its retained refusal.
+pub fn reads(bound_programs: &BoundPrograms, binding: BindingNumber) -> Result<&RuleReads, &RuleRefusal>;
+/// Resolves an ordinary unaliased input.
+pub fn input(bound_programs: &BoundPrograms, input: RelationInput) -> InputSource;
+/// Lends the key filters for the binding's crossings.
+pub fn crossings(bound_programs: &BoundPrograms, binding: BindingNumber) -> &[BoundCrossing];
+/// Lists successful bindings of this load ordinal in call order.
+pub fn bindings(bound_programs: &BoundPrograms, rule: RuleOrdinal) -> &[BindingNumber];
 /// Selected file inputs for one successful binding.
 pub struct RuleReads {
     /// The relations the language fills, with what is demanded of each.
@@ -584,14 +585,14 @@ Both shared values satisfy Send + Sync; Programs::clone shares its backing.
 Load interns ordinary empty, link words and the declared terms supplied by Terms::declared_terms. Its only reservation
 is the empty-spelling absent sentinel. Load retains its TextId and freezes the dictionary after single-rule preparation.
 Execute reserves each selected language reason with the spelling `unknown: {reason}` and interns ordinary kind names.
-Both runners use Programs::absent_word() in their seeded dictionaries.
+Both runners use load::service::absent_word() in their seeded dictionaries.
 
 ## 6. Requirements
 
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-PROGRAMS-1 | Load MUST admit each missing compatible group once. Parse each source once, lower the packs together, derive admission and coverage from plan shapes, prepare each rule's own plan and retain its ordered base occurrences and node addresses. | each_rule_keeps_its_load_time_plan, observing_rule_reuses_producers, one_lowering_per_catalog_group, admission_flags_as_build_139; upgrades 2 and 3 gate cells |
-| REQ-PROGRAMS-2 | `load` and `bind` MUST NOT fail as a whole: each failure MUST be one rule's, in `refused` or from `BoundPrograms::reads`, with today's refusal sentences byte for byte. | tests `one_bad_rule_refuses_only_itself`, `binding_refusals_keep_their_sentences`, `blank_rule_is_refused_before_any_compile`, `a_failed_prepare_refuses_the_binding` |
+| REQ-PROGRAMS-2 | `load` and `bind` MUST NOT fail as a whole: each failure MUST be one rule's, in `refused` or from `bind::service::reads`, with today's refusal sentences byte for byte. | tests `one_bad_rule_refuses_only_itself`, `binding_refusals_keep_their_sentences`, `blank_rule_is_refused_before_any_compile`, `a_failed_prepare_refuses_the_binding` |
 | REQ-PROGRAMS-3 | The owner MUST share immutable Programs and BoundPrograms. Bind all actual jobs once per compatible load/language on the owner, preserving selected aliases and slices. | two_binds_give_equal_reads, bound_plan_shares_equal_steps, both sealed-value doctests; upgrade 4 gate cells |
 | REQ-PROGRAMS-4 | The crate MUST own only the prepared rules: parsing is ryoql's, lowering and the cut are plan's, kernels are operators', which rules run on a file is screen's, running them is execute's. | the listing check: programs owns only the prepared set |
 
@@ -614,8 +615,8 @@ and BindingNumber(Count::from(0usize)). Both Err and Ok with a refused node refu
 project-only rule. Keep the remaining plans, their PlanEmit, cuts, hosted declaration indices and refusals.
 During single-rule preparation, scan PlannedRule.steps in order. For each OperatorCall::Base look up its name in
 Plan.relations and map its step through StepNodes::node for the own-plan binding. Retain every occurrence, including
-repeated names. Programs::bases(rule) lends these ProgramBase records so project can select relations by name and
-seed every matching node in Programs::plan(rule). A rule with no base steps lends an empty slice.
+repeated names. load::service::bases(rule) lends these ProgramBase records so project can select relations by name and
+seed every matching node in load::service::plan(rule). A rule with no base steps lends an empty slice.
 
 Use planned.scopes[step] for ordinary host locality and reverse coverage, including ProjectOnly with no slice.
 For an eligible layout use FileSlice.steps. Put the original ordinal in PackRule.ordinal.
@@ -627,14 +628,14 @@ at least one such host is numbered and no occurrence of a File-bearing host base
 nonlocal occurrences is Unsliced. Record filesystem.file inventory need and layout eligibility separately from the
 actual layout choice. From the emit walk reachable inputs in reverse, propagating negative dependence from each
 absence-sensitive operand by file/project scope. Keep the emit scope, frontier steps, reached relations and both
-negative relation sets for the ordinary cut and eligible file slice. Programs::coverage lends these to both runners.
+negative relation sets for the ordinary cut and eligible file slice. load::service::coverage lends these to both runners.
 
 Execute's share calls Bind once per compatible load and language before spreading jobs. BindRequest.bindings contains
 one WorkerRule per actual binding in call order, including its load ordinal, binding number, given aliases and active
 BindingSlice. Execute assigns one alias to each actual host table or layout part and keeps the address-to-table array.
 Supplier index and provider-local table number distinguish actual host tables with equal declarations. A supplied base
 uses PlanInput::Supplied(address).
-BoundPrograms::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
+bind::service::input describes ordinary unaliased inputs. Bind scans only the selected file steps and skips hosted
 overrides before testing named declarations or project availability. An unlaid project base in the closed half succeeds.
 Consult the injected Catalog::scope_of, fact_form and tree_reading for ordinary bases, including Unclaimed.
 Refuse a reached unlaid project base. Apply the selected language supply to ordinary file inputs.
@@ -643,7 +644,7 @@ Call prepare_screens(programs, requirements, bound, admitted, target, symbols). 
 ordinal it visits bound.bindings(ordinal) in call order, excluding refused bindings. Execute unions clause-derived
 Fields/Words with the binding's base and render needs before projection. Crossing origin and input position are static;
 screen evaluates demand for the file.
-Screen reads BoundPrograms::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
+Screen reads bind::service::cut(binding): ordinary uses its load cut; layout uses FileLocal and starts at emit.
 Intern each crossing directly with words.intern(key.text.bytes()). Merge accepted bindings by alias substitution
 and ordinal remap,
 without a fresh semantic check. In Lower::logical's callback, prepare the merged graph and move its StepNodes into
@@ -680,7 +681,7 @@ Feature: Share a load with distinct request bindings
 
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
-| row 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | `load/service.rs` | `Load::load` takes every pack; `Programs::cut(rule)`, never per source or file |
+| row 1: each catalog group lowered in one call; the cut once (start-up 341.3 -> 317.9 ms) | `load/service.rs` | `Load::load` takes every pack; `load::service::cut(rule)`, never per source or file |
 | row 8: one lowering per catalog group of two or more rules, as `prepare_many` (888 -> 586 M instructions) | `load/service.rs` | `LoadRequest.packs`, one `Lower::lower` |
 | row 25: in process, no encoded plan (django 166.1 -> 77.6 ms) | `load/service.rs`, `bind/service.rs` | `Load::load` and `Bind::bind` call `Lower::logical` and `Prepare::prepare` in process |
 | row 32: filters compiled once and kept, not per file (cold-list django 2.144 -> 0.961 s, then 0.419 -> 0.137 s on another base: not one chain) | operators (the node's bound record) | The owner prepares static file tests and literal patterns. Each worker binds regex selects on first ask and reuses them across files (upgrades.md §4). |

@@ -10,44 +10,35 @@ idiomatic-sh-ryo-tree/
 ├── src/
 │   ├── cases.rs
 │   ├── lib.rs
+│   ├── locate.rs
 │   ├── locate/
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── locate.rs
-│   ├── numbering/
-│   │   ├── interface.rs
-│   │   └── service.rs
 │   ├── numbering.rs
-│   ├── tree_read/
-│   │   ├── constants.rs
-│   │   ├── file_tree/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── file_tree.rs
-│   │   ├── interface.rs
-│   │   ├── kinds_present/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── kinds_present.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── tree_read.rs
-│   ├── tree_text/
-│   │   ├── interface.rs
-│   │   └── service.rs
-│   ├── tree_text.rs
-│   ├── tree_write/
-│   │   ├── file_tree_writer/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── file_tree_writer.rs
+│   ├── numbering/
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   └── service_test.rs
-│   └── tree_write.rs
+│   ├── tree_read.rs
+│   ├── tree_read/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── tree_text.rs
+│   ├── tree_text/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── tree_write.rs
+│   └── tree_write/
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
 ├── benches/
 │   ├── performance.rs
 │   └── suites/
@@ -83,8 +74,18 @@ idiomatic-sh-ryo-tree/
             └── recorder.rs
 ```
 
-The source roles follow this work order’s listing, including the crate-private numbering service
-and legacy value modules. Keep the role-local unit tests and public documentation examples. The
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `tree_read` | FileTree columns, lazy indexes and KindsPresent bitset. | Read and cache index probes, traverse nodes, and query presence in tree_read. Put writer factories, cache invalidation and column reuse in tree_write. |
+| `tree_write` | FileTreeWriter and its mutable writer state. | Open a writer, classify fields, append nodes and tokens, finish the tree, and implement TreeWrite. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+Numbering is a crate-private service. Keep the role-local unit tests and public documentation examples. The
 contract target includes the public read, text, write and locate conformance cases. Its locate
 suite also runs `tree_enters_every_point` against the private instrument recorder.
 
@@ -266,31 +267,29 @@ pub trait Locate {
 #[derive(Default)]
 pub struct FileTree(FileTreeColumns);
 
-impl FileTree {
-    /// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
-    /// for `kinds` kinds.
-    pub fn writer(&mut self, kinds: Count) -> FileTreeWriter<'_>;
-    /// As `writer`, numbering a structured column per enclosing kind set.
-    pub fn structured_writer(&mut self, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'_>;
-    /// The kind column as typed words; the one raw column, for a language's walk.
-    pub fn kind_codes(&self) -> &[KindBits];
-}
+// src/tree_write/service.rs
+/// Clears the tree and its probes (their buffers kept for the next file's) and opens its writer for one file, sized
+/// for `kinds` kinds.
+pub fn writer(file_tree: &mut FileTree, kinds: Count) -> FileTreeWriter<'_>;
+/// As `writer`, numbering a structured column per enclosing kind set.
+pub fn structured_writer<'t>(file_tree: &'t mut FileTree, kinds: Count, sets: &[KindSet]) -> FileTreeWriter<'t>;
+// src/tree_read/service.rs
+/// The kind column as typed words; the one raw column, for a language's walk.
+pub fn kind_codes(file_tree: &FileTree) -> &[KindBits];
 
-impl FileTreeWriter<'_> {
-    /// Ends the pass and lends the finished tree.
-    pub fn finished(&mut self) -> &FileTree;
-    /// Classifies provisional elements. Discard callback caches before restoring fields or appending.
-    pub fn classify_written_fields(&mut self, field: impl Fn(&FileTree, Position) -> FieldCode);
-}
+// src/tree_write/service.rs
+/// Ends the pass and lends the finished tree.
+pub fn finished<'w>(file_tree_writer: &'w mut FileTreeWriter<'_>) -> &'w FileTree;
+/// Classifies provisional elements. Discard callback caches before restoring fields or appending.
+pub fn classify_written_fields(file_tree_writer: &mut FileTreeWriter<'_>, field: impl Fn(&FileTree, Position) -> FieldCode);
 
-impl KindsPresent {
-    /// Each kind the tree holds, in code order (the screen's kind walk).
-    pub fn kinds(&self) -> impl Iterator<Item = KindBits> + '_;
-    /// Whether the tree holds one kind (a language's table laws).
-    pub fn presence_of(&self, kind: KindBits) -> Presence;
-    /// Checks prepared clause words in place and stops on the first common bit.
-    pub fn intersects(&self, clause: &Self) -> Presence;
-}
+// src/tree_read/service.rs
+/// Each kind the tree holds, in code order (the screen's kind walk).
+pub fn kinds(kinds_present: &KindsPresent) -> impl Iterator<Item = KindBits> + '_;
+/// Whether the tree holds one kind (a language's table laws).
+pub fn presence_of(kinds_present: &KindsPresent, kind: KindBits) -> Presence;
+/// Checks prepared clause words in place and stops on the first common bit.
+pub fn intersects(kinds_present: &KindsPresent, clause: &KindsPresent) -> Presence;
 ```
 
 ### 5.2 Ports (what the crate needs or implements)
@@ -483,7 +482,7 @@ ElementSets derives Default using KindBits zero and the default Rootedness::Chil
 Scalar values support reciprocal From conversions.
 ChildOrdinal, KindBits, FieldCode, PropertyId, Line and LineColumn
 preserve little-endian bits in public const constructors.
-DiagnosticCode::literal validates UTF-8 in const evaluation. PlaceBytes borrows the input slice.
+tree_read::service::diagnostic_code_literal validates UTF-8 in const evaluation. PlaceBytes borrows the input slice.
 
 The full listing, with `ElementOrigin`, `EmbeddedMapping`, `EmbeddedSource`, `EmbeddedText`, `Expanded`, `ExpansionId`,
 `Extent`, `Flags`, `TOKEN`, `IMPLIED`, `DiagnosticCode`, `DiagnosticMetadata`, `DiagnosticPhase`, `TreeImpact`,
@@ -635,7 +634,7 @@ Feature: Locating an offset
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | row 33: the writer takes nodes in one pass, child ids by parent (first half django 1.826 -> 0.703, dagster 3.878 -> 1.560) | `tree_write/service.rs`, `numbering/service.rs` | `TreeWrite` (`enter_node`, `token`, `leave_node`) unchanged, implemented by `FileTreeWriter` |
-| row 22, tree half: start, end and parent probes set up once per file (the figure, set-ups 557,238 -> 24,973, -5.645 CPU-s, is row 22's whole change; the tree half has no figure of its own) | `tree_read/file_tree/value.rs`, `tree_read/service.rs` | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
+| row 22, tree half: start, end and parent probes set up once per file (the figure, set-ups 557,238 -> 24,973, -5.645 CPU-s, is row 22's whole change; the tree half has no figure of its own) | `tree_read/types.rs`, `tree_read/service.rs` | `starting_at`, `ending_at`, `child_rows`, `attached_roots` read the lazies kept inside `FileTree`; the index is table's `ColumnIndex` |
 
 | Mechanism it must not change | Why |
 |---|---|
@@ -657,8 +656,8 @@ Feature: Locating an offset
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
 | `LocateService::new` | `I: ryo_measure::Instruments` (generic, never `dyn`) | the edges, for execute (`ScanEnv::Locate`) and project's cross-file run |
-| `FileTree::default` (value) | nothing | a language's walk, execute, project, once per worker |
-| `FileTree::writer`, `structured_writer` (value) | language kind count (e.g. 4 for 10,000 elements of four kinds); enclosing kind sets only for structured_writer | a language's walk, once per file |
+| `FileTree::default` (derived Default) | nothing | a language's walk, execute, project, once per worker |
+| `tree_write::service::writer`, `tree_write::service::structured_writer` (writer service) | language kind count (e.g. 4 for 10,000 elements of four kinds); enclosing kind sets only for structured_writer | a language's walk, once per file |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|

@@ -70,6 +70,19 @@ idiomatic-sh-ryo-table/
                 └── django-index.bin
 ```
 
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `table` | Row and column contracts and their schemas. | Validate and use table structure and translate words. |
+| `row_key` | Inline keys and their representations. | Choose storage, borrow and hash keys. |
+| `row_lookup` | ColumnIndex and its reusable workspace. | Build postings and probe rows. |
+| `store_factory` | Worker-share data and the store factory interface. | The factory implementation belongs to the concrete storage adapter. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
 Target layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. Keep existing `src/**/*_test.rs`
 unit tests beside their role files. `tests/contracts.rs` loads the three public contract suites.
 Each case is an ordinary, directly selectable Rust `#[test]` function. Test suites require no common

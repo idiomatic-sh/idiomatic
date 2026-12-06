@@ -123,70 +123,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
      (tests/contracts.rs); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; every `<dir>.rs` module file holds `mod` lines only):
 
-   ```text
-   crates/ryo/crates/domain/idiomatic-sh-ryo-operators/
-   ├── Cargo.toml                    # the manifest of step 1: exact dependencies, no Cargo features
-   ├── README.md                     # what operators owns; the six concepts
-   ├── LICENSE                       # the crate's licence, as main's
-   ├── benches/                      # benchmarks only; never built into the product
-   │   ├── performance.rs            # divan: `prepare/*`, `run/*`, one per kernel, at N and 4N (harness = false)
-   │   └── performance/{kernels,graphs}/bench.rs   # both benches use the private store in tests/support/store.rs
-   ├── tests/                        # the crate's integration tests
-   │   ├── allocation.rs             # `allocations_independent_of_cell_count`
-   │   ├── bdd.rs                    # runs the prepare and run features (harness = false)
-   │   ├── support/                  # private run cases, literal graph, Tables counters and local Instruments
-   │   ├── points.rs                 # `operators_enters_every_point` over `LocalInstruments`
-   │   └── features/{prepare,run}.feature                      # the 2 prepare and 2 run scenarios
-   └── src/                          # the crate's code, laid out by concept
-       ├── lib.rs                    # mod lines of the six concepts; flat pub use of every listed item
-       ├── cases.rs                  # the CaseName case-table runner, #[cfg(test)] mod cases
-       ├── prepare.rs                # mod lines of the prepare concept
-       ├── prepare/                  # logical graph and recipes shared on the owner
-       │   ├── interface.rs          # `Prepare`
-       │   ├── service.rs            # PrepareService<K, I> shares the configured kernel set with run
-       │   ├── service_test.rs, service_test/{catalog,flows,growth}/test.rs   # prepare tests; each group declared by
-       │   │                         # service_test/<group>.rs
-       │   ├── types.rs              # PlanInput, StepScope, TreeForm, ... Gate, StepSummary, SubjectScope, InputSet, NodeTotal
-       │   ├── logical_program.rs, logical_program/{value.rs, value_test.rs}     # `LogicalProgram` and its tests
-       │   └── prepared_program.rs, prepared_program/{value.rs, value_test.rs}   # `PreparedProgram` and its tests;
-       │                             # the first-ask records are the buffers' (decision 12)
-       ├── run.rs                    # mod lines of the run concept
-       ├── run/                      # the second call: one node for one file
-       │   ├── interface.rs          # `Run`; its handles `PlanInputs`, `Resources`
-       │   ├── service.rs            # `RunService<K, T, I>`, impl Run (build 139's driver, M7: stop asked of `Stops<S>`,
-       │   │                         # kernel of `Kernels<S>`, a kernel's pulls through `KernelRun`)
-       │   ├── service_test.rs, service_test/<group>/test.rs   # the 27 case-table groups of moves.tsv
-       │   ├── types.rs              # NodeRows, RunPhase, AdmittedSubjects, RunCounts, StepCount, FactRows, HeldRows, ...
-       │   │                         # OperatorsPoint
-       │   ├── groups.rs, groups/{value.rs, value_test.rs}             # the grouping index, no cell copies (sheet 5x)
-       │   └── file_buffers.rs, file_buffers/{value.rs, value_test.rs} # `FileBuffers<S>` and its tests
-       ├── operator_catalog.rs       # mod lines of the catalog concept
-       ├── operator_catalog/         # reads about the operators that execute nothing
-       │   ├── interface.rs, service.rs, service_test.rs, types.rs     # `OperatorCatalog`, `OperatorCatalogService<I>`,
-       │   │                         # `OperatorCall` and the arguments
-       │   ├── shared_rows.rs, shared_rows/{value.rs, value_test.rs}   # `SharedRows` and its tests
-       │   ├── shared_items.rs, shared_items/{value.rs, value_test.rs} # `SharedItems` and its tests
-       │   └── collections.rs, collections/operators/   # `OperatorsItem` and the 34 item directories; constants.rs
-       │                             # only in base and capture: collections/operators.rs, {interface.rs, <op>.rs,
-       │                             # <op>/{item.rs, item_test.rs}}
-       ├── kernels.rs                # mod lines of the kernels concept
-       ├── kernels/                  # the 34 kernels, injected so one can be swapped
-       │   ├── interface.rs          # `Kernels<S> { kernel }`, its handle `KernelPrepare { prepare }`
-       │   ├── service.rs            # `KernelsService<I>`, new, with: the generated match over OperatorCall (build 139's
-       │   │                         # Exec::step)
-       │   ├── service_test.rs       # `swapped_kernel_answers_its_operator`
-       │   └── {prepared_step, kernel_run, swapped}.rs and {..}/{value.rs, value_test.rs}   # `PreparedStep`,
-       │                             # `KernelRun`, `Swapped<K, X>` and their tests
-       ├── stops.rs, stops/{interface.rs, service.rs, service_test.rs, types.rs}   # `Stops<S>`, `StopsService<I>`, `StopAnswer`
-       ├── compare.rs                # mod lines of the compare concept
-       └── compare/                  # grouped globs, literal patterns and worker search state
-           ├── interface.rs, service.rs, types.rs   # `Compare`, `CompareService<I>`, Comparator, PlanExpression, ...
-           ├── service_test.rs, service_test/{comparators,matching,numbers}/test.rs   # comparison tests by topic
-           ├── shared_expression.rs, shared_expression/{value.rs, value_test.rs}   # `SharedExpression` and its tests
-           ├── bound_comparison.rs, bound_comparison/{value.rs, value_test.rs}     # `BoundComparison` and its tests
-           └── collections.rs, collections/functions/   # `FunctionsItem` and the 14 function items:
-                                     # collections/functions.rs, {interface.rs, <fn>.rs, <fn>/{item.rs, item_test.rs}}
-   ```
+See the complete [package directory tree](spec.md#operators-crate-directory-structure) and its source role ownership table.
 
    The 34 operators (`<op>`): antijoin as_of axis base capture closure cycles difference extend fits_rendered follow
    group_count group_digest group_max group_min group_ordinal intersection order ordered_dfs ordered_match prefixes
@@ -243,7 +180,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | metadata use_case_test.rs; metadata fixtures/contract.rs | service_test.rs | path-only, rewritten | the metadata count and contract cases |
    | execution_domain operator/types.rs; values finish_plans/types.rs, query_operators/types.rs; main derived fault/types.rs, ops/domain/contract/{errors, types}.rs | types.rs | rewritten (6) | `OperatorCall` (the closed list), `OperatorName` (35 variants: one per `OperatorCall` variant plus `Join`), `OperatorLookup`, `OperatorWord`, `ParameterName`, `OperatorFault` (its `InvalidPattern { pattern, reason: RegexReason }`), `RenderRefusal` |
    | values finish_plans/arguments/{groups, joins, literals, texts, walks}/types.rs, arguments/types.rs; plan_parts/types.rs:15-18 | types.rs | signature (7) | the 30 `*Arguments` with the tip's fields and the types they name |
-   | (new) | shared_rows/value.rs, value_test.rs; shared_items/value.rs | rewritten (3) | `SharedRows` (the tip's `Arc<RowsArguments>` behind a private field), `SharedItems` |
+   | (new) | types.rs, service_test.rs; types.rs | rewritten (3) | `SharedRows` (the tip's `Arc<RowsArguments>` behind a private field), `SharedItems` |
 
    `src/prepare/` (36 rows); main's four plan-time rewrites (14 rows) are left behind (decision 17)
 
@@ -256,10 +193,10 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | main physical_plan/types.rs | prepare/types.rs, run/types.rs, run/interface.rs | rewritten | split by concept |
    | X/finish.rs; main bound_observation_place, frontier_place, rule_ordinal values | types.rs | rewritten (4) | ids and places as prepare types |
    | values plan_parts/types.rs :36-39, :148-151, :298-301, :313-335 | types.rs | signature (4) | the plan parts |
-   | main logical_program/value.rs, value_test.rs | logical_program/ | restored-main (2) | `LogicalProgram: new, node, input, emit, subject; private hold and nodes` |
-   | main physical_plan/value.rs; F/frame.rs:24-70; F/subject_scope.rs | prepared_program/value.rs | rewritten (3) | `PreparedProgram`: `gate`, `shape`, `summary`, `subject_scope`; the frame and `empty_when` are made at first ask and kept in `FileBuffers` (decision 12) |
-   | X/finish.rs | run/service.rs and prepared_program/value.rs | rewritten | the per-node data read by both |
-   | main physical_plan/value_test.rs | prepared_program/value_test.rs | rewritten | |
+   | main logical_program/value.rs and its unit tests | prepare/types.rs, prepare/service.rs and prepare/service_test.rs | restored-main (2) | `LogicalProgram: new, node, input, emit, subject; private hold and nodes` |
+   | main physical_plan/value.rs; F/frame.rs:24-70; F/subject_scope.rs | types.rs | rewritten (3) | `PreparedProgram`: `gate`, `shape`, `summary`, `subject_scope`; the frame and `empty_when` are made at first ask and kept in `FileBuffers` (decision 12) |
+   | X/finish.rs | run/service.rs and types.rs | rewritten | the per-node data read by both |
+   | main physical_plan/value_test.rs | service_test.rs | rewritten | |
    | main derived's tests (12 files: payload, prepared, dispatch, prepare_derived acceptance and use_case_test, ...) | service_test.rs | restored-main (12) | derived's three promises as prepare tests |
    | X/finish.rs (extent tests) | service_test.rs | rewritten | |
    | main physical_plan/service_test/{catalog, flows, growth}_test.rs | service_test/{catalog, flows, growth}/test.rs | restored-main (3) | test groups by the one rule |
@@ -272,9 +209,9 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | main run/interface.rs; X/finish.rs | interface.rs | signature, rewritten | `Run<S>::run(plan, node, buffers, inputs, resources)`; `PlanInputs<S>` (`facts`, `fill(.., &mut FileBuffers<S>, &mut Dictionary)`, `frontier`, `hosted`, `observation`, `tree`, `phase`), `Resources` (`path`, `capture_path`, `absent_word`, `renderer`, `source`, `symbols`), `RenderRows::render` |
    | X/finish.rs:1685-2046 (build 139's driver) and three more ranges; main run use_case.rs, kernels/service.rs, run/{minted, pipeline, pipeline/sources}/service.rs | service.rs | rewritten (12) | `RunService<K, T, I>`: `run` evaluates as `Exec::eval` (M7: `make_`'s order; a kernel pulls a producer when it reads it through `KernelRun`; the keyed antijoin probes by its keys; F/keyed.rs is the driver's keyed read); F/known.rs and F/emptyprop.rs reach it through `Stops` |
    | X/finish.rs (two ranges); main fact_rows, held_rows values; (new) | types.rs | rewritten (5) | `NodeRows`, `FactRows`, `HeldRows`, `RunCounts`, `StepCount`, the render types, `OperatorsPoint` (the `KernelRun` that was here is public in kernels/) |
-   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | file_buffers/value.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `table`, `protect`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, crate-private `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `ryo_table::table::service::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
-   | main file_buffers, keyed_rows, node_counters, row_set, shared_index, stream_scratch, ... value_test.rs (9); table_scratch service_test (4) | file_buffers/value_test.rs | rewritten (9), restored-main (4) | the counters' rows keep counts only; stream scratch becomes build 139's row-number pool |
-   | F/inline_key.rs | groups/value.rs | rewritten | the grouping index with no cell copies (sheet 5x); plus `groups.rs` and `value_test.rs` new |
+   | X/finish.rs File, Index (2 ranges); F/keyed.rs; main indexes, counting, file_buffers, keyed_rows, node_counters and 9 more | types.rs | rewritten (17) | `FileBuffers<S>`: `open`, `rows`, `table`, `protect`, `seed` (M17), `counts`, `ended`, and `prepare`, `write`, crate-private `write_retained`, `write_filled` (a `Filler`), `filled`, `read`, `write_answers`, `pack`, `population`, `release` doing the store's work for their callers (`filled`, `pack`, `population` answer `Result<_, TableError>`, never unwrapped); prep resolves column names through `ryo_table::table::service::column_number` (`OperatorFault::NoColumnNamed`); `store` is `pub(crate)` |
+   | main file_buffers, keyed_rows, node_counters, row_set, shared_index, stream_scratch, ... value_test.rs (9); table_scratch service_test (4) | service_test.rs | rewritten (9), restored-main (4) | the counters' rows keep counts only; stream scratch becomes build 139's row-number pool |
+   | F/inline_key.rs | types.rs | rewritten | the grouping index with no cell copies (sheet 5x); plus `groups.rs` and `service_test.rs` |
    | main run fixtures.rs and fixtures/{allocating, cases, counting, demands, edges, graph_workloads, held, kernel_programs, relational, stream_programs, streams, texts, trees, unshared}.rs; physical_plan fixtures.rs (as plans.rs), fixtures/ordered.rs | tests/support/run.rs, tests/support/run/ | restored-main (17) | private test and bench inputs |
    | main derived build and view acceptance and use_case_test, ops run use_case_test.rs (9) | service_test.rs | restored-main (9) | |
    | main ops run use_case_test/<group>.rs and <group>/test.rs (axis, axis_layout, closure, cross_kind, fed, fed/counters, graphs, graphs/worklist, graphs/worklist/cycles, held_rows, held_rows/engine_uses, held_rows/retained, kinds, ordered_match, relational, render, shared_index, shared_index/rows_index, streaming and its five, text_map, tree_rows) | service_test/<group>.rs, service_test/<group>/test.rs | restored-main (52) | the case tables, restated generic over `S: Tables`; the streaming, feeds and retained groups restated over the whole run (no stream, no `kept_room`) |
@@ -283,12 +220,12 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
 
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
-   | (new) | interface.rs, shared_expression/value.rs | rewritten (2) | `Compare::bind(Function, TextBytes)`: binding a text maker (pascal, camel, snake, kebab, lower, concat) answers `OperatorFault::WrongTest`; only the eight tests bind; `SharedExpression` |
+   | (new) | interface.rs, types.rs | rewritten (2) | `Compare::bind(Function, TextBytes)`: binding a text maker (pascal, camel, snake, kebab, lower, concat) answers `OperatorFault::WrongTest`; only the eight tests bind; `SharedExpression` |
    | X/finish.rs (3 ranges: `E`, `eval`, `call`); main comparing service, equality and membership items, numeric_values service and constants, operands service | service.rs | rewritten (9) | `CompareService<I>`; build 139's `compare` and `member_eq` govern, main's `evaluate_comparison` gives the shape (decision 14); build 139's `E` is the crate-private `compare::types::Expression`, evaluated to a crate-private `Value` |
    | values functions/types.rs, plan_parts/types.rs (2), X/finish.rs (2); main comparing errors, types, numeric_values types, operands errors | types.rs | rewritten (9) | `Comparator`, `PlanExpression`, `Function`, `FunctionCall`, `LiteralText`, ..., `PredicateOutcome` |
    | values finish_plans/expressions/types.rs; plan_parts/types.rs:72-75 | types.rs | signature (2) | |
-   | F/symbol_predicate.rs, X/glob_pattern.rs, X/finish.rs; matching globbing {constants, service, types}, matching {service, types}; main patterns {errors, service, ...} | bound_comparison/value.rs | rewritten (13) | `BoundComparison::holds`; the bound glob holds build 139's `glob_pattern::translate` byte regex; matching's text-glob interpreter (`matches`, `matches_plain`) is private here; its `compile` through `globset` does not move |
-   | matching globbing and matching service_test.rs; main patterns service_test, prepared value_test; (new) | bound_comparison/value_test.rs | path-only (2), restored-main (2), rewritten (1) | |
+   | F/symbol_predicate.rs, X/glob_pattern.rs, X/finish.rs; matching globbing {constants, service, types}, matching {service, types}; main patterns {errors, service, ...} | types.rs | rewritten (13) | `compare::service::holds`; the bound glob holds build 139's `glob_pattern::translate` byte regex; matching's text-glob interpreter (`matches`, `matches_plain`) is private here; its `compile` through `globset` does not move |
+   | matching globbing and matching service_test.rs; main patterns service_test, prepared value_test; (new) | service_test.rs | path-only (2), restored-main (2), rewritten (1) | |
    | main comparing equality/membership item_test, service_test, names_test, numeric_values and operands service_test (6) | service_test.rs, service_test/{comparators, numbers}/test.rs | restored-main (6) | test groups by topic |
    | matching inbound use_cases matching acceptance.feature, acceptance.rs, use_case_test.rs | service_test/matching/test.rs | rewritten (3) | the matching cases against `Compare` |
    | main comparing collections.rs, comparisons.rs, interface.rs | collections.rs, collections/functions.rs, functions/interface.rs | rewritten (3) | `FunctionsItem { const NAME: Function; const KIND: FunctionKind (MakesText or Tests); apply }` |
@@ -301,7 +238,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | Source | Destination | Kind | What changes |
    |---|---|---|---|
    | X/finish.rs:2041-2046 (`Exec::step` head) | kernels/service.rs | rewritten | `KernelsService<I>`: the text switch replaced by the generated match over `OperatorCall`; `with(OperatorName, X)` swaps one operator |
-   | (new) | kernels/interface.rs, service_test.rs, {prepared_step, kernel_run, swapped}.rs and their value.rs, value_test.rs | rewritten (11) | `Kernels<S>` and `KernelPrepare`; `PreparedStep` (holds item columns once as `ColumnNumber`, no column name); `KernelRun` (public); `Swapped<K, X>` |
+   | (new) | kernels/interface.rs, service_test.rs, types.rs, service.rs and their role tests | rewritten (11) | `Kernels<S>` and `KernelPrepare`; `PreparedStep` (holds item columns once as `ColumnNumber`, no column name); `KernelRun` (public); `Swapped<K, X>` |
    | F/known.rs; F/emptyprop.rs | stops/service.rs | rewritten (2) | `StopsService<I>`: build 139's file-decided stop over `PreparedProgram::empty_when` (rows 38, 41) |
    | (new) | stops/interface.rs, types.rs, service_test.rs | rewritten (3) | `Stops<S> { stopped }`, `StopAnswer { Proceed, Empty }` |
 
@@ -364,10 +301,10 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    - Derives are written once per type as `[derives: ..]` tags; derive them, do not write the impls by hand
       (listing-diff
      skips derive-generated impls; the service declarations carry their Clone derives).
-   - Define opaque scalar values in their concept’s value directories and re-export from the listed types path.
+   - Define opaque scalars in the owning concept’s types.rs and re-export the listed names.
      Implement reciprocal From conversions, integer byte-array constructors and the checked UTF-8 literal constructor.
    - `OperatorName` has 35 variants (one per `OperatorCall` variant, `Base` included, plus `Join`).
-   - `KernelRun` is public in kernels/kernel_run/value.rs; run/types.rs holds private `OperatorsPoint`.
+   - `KernelRun` is public in kernels/types.rs; run/types.rs holds private `OperatorsPoint`.
    - `FunctionsItem { const NAME: Function; const KIND: FunctionKind (MakesText | Tests); fn apply }` (sheet 5c);
      `OperatorsItem`'s shape is sheet 5c's: `prepare(arguments, inputs: &[&Shape], compare: &C, symbols)`, called by
      the owner for a shareable recipe or the driver at first ask, `compare` the comparisons `KernelsService` was built
@@ -386,7 +323,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    - Before closed evaluation protect all carried node IDs, invalidate dependent keyed/union forms and seed the request
      populations. On rule fault call ended() then request_ended(); discard file memo, known and indexes; retain visit
      counters, records and answer pages.
-     For local coverage, execute calls `FileBuffers::with_restricted_frame`. Preserve the shared node results,
+     For local coverage, execute calls `run::service::with_restricted_frame`. Preserve the shared node results,
      evaluate in fresh file results in the same store, release them and restore the shared frame before returning.
      On a returned fault, execute clears the restored frame and request memo. Unrestricted bindings share file results.
    - Use relation, form and physical ordinals; per-file overrides select Filled, Own or Whole. Text depends on
@@ -396,7 +333,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
      buffers; clone only the handle.
    - Plan supplies emit(rule,node,column) and subject(frontier,crossing.subject); merge backwards, using AllRows for
      conflicting or non-File subjects.
-   - Screen borrows SharedItems::items, SharedExpression::expression and SharedRows::arguments for projection, tested
+   - Screen borrows operator_catalog::service::items, compare::service::expression and operator_catalog::service::arguments for projection, tested
      choices and empty literal rows.
    - Borrow the sole run dictionary from resources.symbols() for first fill. Propagate the original FillMessage on
      demand; retain stop-leaf absence fallback.
@@ -449,7 +386,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | `OperatorCatalogService::new(I)` | `I: Instruments` | the edges; ryoql and plan hold `OperatorCatalog` |
    | `CompareService::new(I)` | `I: Instruments` | the edges; screen caches grouped globs per linter; plan holds `Compare`; handed to `KernelsService::new` |
    | `KernelsService::new(C, I)` | `C: Compare + Clone + Send + Sync` (the comparisons each item binds with), `I: Instruments` (the standard 34 kernels) | the edges; handed to `RunService` |
-   | `KernelsService::with(OperatorName, X)`, `Swapped::with(OperatorName, Y)` | the operator and the kernel set that answers it | a test or an edge that swaps one kernel |
+   | `KernelsService::with(OperatorName, X)`, `kernels::service::with(OperatorName, Y)` | the operator and the kernel set that answers it | a test or an edge that swaps one kernel |
    | `StopsService::new(I)` | `I: Instruments` | the edges; handed to `RunService::new` |
 
    Every collaborator is a generic parameter, never `dyn` (only `&mut dyn TableFill`, the fill sink, is allowed). The
@@ -484,11 +421,11 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | The tip-only operators and difference | one case table each for group_min, group_max, follow, as_of, group_ordinal, subtree_class, prefixes, order; `difference case table` | new (2 rows) |
    | Sealing and derived's promises | compile_fail doctests of plan, run, build, prepare_derived, view interfaces (prepare/interface.rs, run/interface.rs, operators/interface.rs); build, prepare_derived, view doctests; derived payload and prepared values | carried, restated |
    | Functions | float_text_gte, glob_any, natural_lt, numeric_gte (and integer_successor), starts_with/ends_with, the six text makers (`domain::functions::service_test::*`): main's family rows; `integer_successor case table`, `matches case table` | 7 carried, 2 new |
-   | Comparison semantics | compare/service_test/comparators (equality, membership, comparing service, names, operands), numbers (numeric_values), matching (`inbound::use_cases::matching::use_case_test::*`, matching contract cases); bound_comparison/value_test.rs (globbing, matching, patterns, prepared value) | 9 carried, 4 restated |
+   | Comparison semantics | compare/service_test/comparators (equality, membership, comparing service, names, operands), numbers (numeric_values), matching (`inbound::use_cases::matching::use_case_test::*`, matching contract cases); service_test.rs (globbing, matching, patterns, prepared value) | 9 carried, 4 restated |
    | The operator catalog | `inbound::use_cases::metadata::use_case_test::*`, metadata contract cases, `schema::succeeds`, `schema::refuses`, `every_name_round_trips`, `shape_from_inputs_only` (operator_catalog/service_test.rs); `domain::descriptions::service_test::*` | 1 carried, 3 restated, 2 new, 1 dropped |
    | Prepare | prepare/service_test.rs (17 restated: admission order, the physical plan, preparation, dispatch, the places, the extent test, plan use case, two request rows) and service_test/{catalog, flows, growth}; logical_program and prepared_program value tests; `prepared_program_is_send_sync` (the four rewrites' item tests are restated against build 139's semijoin, keyed read, marked axis and view read, in the select and axis items and run/service_test.rs, decision 17) | restated (21), new (1) |
    | Run | run/service_test.rs (19 restated: binding schema, conformance, contract timing, kinds, provider, fact and held rows, build/run/view use cases, payload rows) and the `service_test/<group>/test.rs` case tables (main's streaming, feeds and `kept_room` rows restated over the whole run); run/file_buffers value tests (the counters' rows counts only) | carried, restated |
-   | The run's promises | `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `keyed_read_matches_whole`, `view_lent_unmade_then_made_once`, `closure_read_through_its_adjacency`, `fill_once_per_relation_per_file`, `file_buffers_keep_their_tables_on_the_worker`, `crossings_per_kernel_run`, `one_path`, `run_enters_its_points` (run/service_test.rs); `groups_answer_as_the_tip`, `groups_hold_no_cell`, `groups_read_each_key_cell_once_per_insert_and_compare` (run/groups/value_test.rs); the stops leaves (`stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `stops_leaf_order`, stops/service_test.rs); `kernel_refuses_a_step_it_did_not_prepare` (kernels/service_test.rs); `inputs_in_written_order` (operator_catalog/service_test.rs), `text_maker_refused_as_a_test` (compare/service_test.rs), `first_ask_records_as_build_139`, `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `cross_file_phase_makes_no_view_and_marks_constants`, `kind_and_field_words_come_from_plan_inputs` (run/service_test.rs), `request_ended_clears_the_constant_memo` (run/file_buffers/value_test.rs), `empty_prepared_program_reads_empty` (prepare/prepared_program/value_test.rs), `unsupported_render_keeps_its_reason` (render_syntax/item_test.rs) | new (30) |
+   | The run's promises | `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `keyed_read_matches_whole`, `view_lent_unmade_then_made_once`, `closure_read_through_its_adjacency`, `fill_once_per_relation_per_file`, `file_buffers_keep_their_tables_on_the_worker`, `crossings_per_kernel_run`, `one_path`, `run_enters_its_points` (run/service_test.rs); `groups_answer_as_the_tip`, `groups_hold_no_cell`, `groups_read_each_key_cell_once_per_insert_and_compare` (run/service_test.rs); the stops leaves (`stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `stops_leaf_order`, stops/service_test.rs); `kernel_refuses_a_step_it_did_not_prepare` (kernels/service_test.rs); `inputs_in_written_order` (operator_catalog/service_test.rs), `text_maker_refused_as_a_test` (compare/service_test.rs), `first_ask_records_as_build_139`, `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `cross_file_phase_makes_no_view_and_marks_constants`, `kind_and_field_words_come_from_plan_inputs` (run/service_test.rs), `request_ended_clears_the_constant_memo` (run/service_test.rs), `empty_prepared_program_reads_empty` (prepare/service_test.rs), `unsupported_render_keeps_its_reason` (render_syntax/item_test.rs) | new (30) |
    | Run with local inputs and resources | `run_reads_input_rows`, `run_renders_in_order` (run/service_test.rs) | new (2) |
    | Swapped parts | `swapped_kernel_answers_its_operator` (kernels/service_test.rs), `proceeding_stops_keep_findings` (stops/service_test.rs) | new (2) |
    | Points | `operators_enters_every_point` (tests/suites/run/contract.rs, the services over `LocalInstruments`) | new |
@@ -544,7 +481,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
       and local bench inputs: main's `kernels`, `graphs` restored, plus `prepare/*`, `run/*`, one per kernel of
       `KernelsService`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
       Price Prepare::prepare, Run::{run, as_of_excluding}, Stops::stopped, KernelPrepare::prepare, Kernels::kernel,
-      Compare::{bind, bind_globs}, BoundComparison::holds, OperatorCatalog::{operators, name, word, find, inputs,
+      Compare::{bind, bind_globs}, compare::service::holds, OperatorCatalog::{operators, name, word, find, inputs,
       shape},
       six service constructors and both with methods. The restored graphs drive prepare/run and use FileBuffers
       to read the produced rows. Run as_of_excluding on the two-partition projection fixture and read its stored result.
@@ -592,13 +529,13 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | 30 (live): equijoin bound once per shared matcher-free recipe, otherwise at worker first ask; joins read base views | select item | owner completion for matcher-free recipes; worker first ask for local misses; `PlanInputs` readers in place |
    | 32 (live): static filters compiled once per shared recipe; file-local filters at worker first ask; row-id lists borrow the provider's index | select item (cold_* code) | owner completion for matcher-free recipes; worker first ask for local misses; the table's `TableRead::rows_of` |
    | 36: conditional keyed pull | `run/service.rs`, `FileBuffers` until `ended()` | `Run::run`; `fill` once per relation per file |
-   | 41 (live): known-empty before the step bracket; flat per-node data | private frame gate and StopsService | frame.rs:56–66; screen reads PreparedProgram::gate |
+   | 41 (live): known-empty before the step bracket; flat per-node data | private frame gate and StopsService | frame.rs:56–66; screen reads prepare::service::gate |
    | 42 (live): union and antijoin kernels; no system call per step | union, antijoin items; scratch in `FileBuffers`; the kit at `operators.kernel.<word>`, `InstrumentsOff` in product | `KernelPrepare::prepare`, `Kernels::kernel` |
    | 43 (live): two select kernels | select item | owner recipe where shareable; complete the live record at first ask |
-   | 23 (live): subject scope | `PreparedProgram::subject_scope` | `subject_scope`, `AdmittedSubjects` |
-   | 12, 20, 25, 37, 38 (live, shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `FileBuffers::seed`, `LogicalProgram`, `NodeRows::Empty` |
+   | 23 (live): subject scope | `prepare::service::subject_scope` | `subject_scope`, `AdmittedSubjects` |
+   | 12, 20, 25, 37, 38 (live, shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `run::service::seed`, `LogicalProgram`, `NodeRows::Empty` |
    | 13 (shared preparation): frozen prepared set | `PreparedProgram: Send + Sync` (`prepared_program_is_send_sync`) | `PreparedProgram` |
-   | 47 (lost, room only): release after last reader | released at `ended()` as the tip | `FileBuffers::ended` |
+   | 47 (lost, room only): release after last reader | released at `ended()` as the tip | `run::service::ended` |
    | 34 (lost) | nothing to carry | - |
 
    Mechanisms it must not change (mechanisms.md): M6 is REMOVED (no `column_into`: the keyed antijoin reads its probe
@@ -606,7 +543,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    through one store-owned Tables::each_key traversal passed whole to a single recursive probe); M7 (`run` evaluates as
    `Exec::eval`: producers
       pulled
-   inside a kernel, keyed probes); M8 (per-call shared preparation); M17 (`FileBuffers::seed`). M46's step ledger
+   inside a kernel, keyed probes); M8 (per-call shared preparation); M17 (`run::service::seed`). M46's step ledger
       is
    dropped (profiling.md O2): the kit's points replace it.
    How each perf criterion is measured:
@@ -644,7 +581,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | Entry | What it holds |
    |---|---|
    | `crate-operators` | `idiomatic.arch/crate`, package idiomatic-sh-ryo-operators, library ryo_operators; tm-entries.md:116 |
-   | `domain-operators` | `idiomatic.arch/domain@0.1.0`; tm-entries.md:117 |
+   | `domain-operators` | `idiomatic.arch/domain@0.2.0`; tm-entries.md:117 |
    | `internal-package-allowlist` | for operators' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-measure"]` (tm-entries.md:60) |
    | `operator-meaning-once` | re-point of line 69: calls `OperatorCall::*`; tm-entries.md:61 |
    | `item-fixtures` | re-point of line 62 |

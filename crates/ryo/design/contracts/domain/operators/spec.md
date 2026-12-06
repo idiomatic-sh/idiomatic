@@ -10,6 +10,348 @@ idiomatic-sh-ryo-operators/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── src/
+│   ├── cases.rs
+│   ├── compare.rs
+│   ├── compare/
+│   │   ├── collections.rs
+│   │   ├── collections/
+│   │   │   ├── functions.rs
+│   │   │   └── functions/
+│   │   │       ├── camel.rs
+│   │   │       ├── camel/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── concat.rs
+│   │   │       ├── concat/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── ends_with.rs
+│   │   │       ├── ends_with/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── float_text_gte.rs
+│   │   │       ├── float_text_gte/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── glob_any.rs
+│   │   │       ├── glob_any/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── integer_successor.rs
+│   │   │       ├── integer_successor/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── interface.rs
+│   │   │       ├── kebab.rs
+│   │   │       ├── kebab/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── lower.rs
+│   │   │       ├── lower/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── matches.rs
+│   │   │       ├── matches/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── natural_lt.rs
+│   │   │       ├── natural_lt/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── numeric_gte.rs
+│   │   │       ├── numeric_gte/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── pascal.rs
+│   │   │       ├── pascal/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── snake.rs
+│   │   │       ├── snake/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── starts_with.rs
+│   │   │       └── starts_with/
+│   │   │           ├── item.rs
+│   │   │           └── item_test.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── comparators.rs
+│   │   │   ├── comparators/
+│   │   │   │   └── test.rs
+│   │   │   ├── matching.rs
+│   │   │   ├── matching/
+│   │   │   │   └── test.rs
+│   │   │   ├── numbers.rs
+│   │   │   └── numbers/
+│   │   │       └── test.rs
+│   │   └── types.rs
+│   ├── kernels.rs
+│   ├── kernels/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── lib.rs
+│   ├── operator_catalog.rs
+│   ├── operator_catalog/
+│   │   ├── collections.rs
+│   │   ├── collections/
+│   │   │   ├── operators.rs
+│   │   │   └── operators/
+│   │   │       ├── antijoin.rs
+│   │   │       ├── antijoin/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── as_of.rs
+│   │   │       ├── as_of/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── axis.rs
+│   │   │       ├── axis/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── base.rs
+│   │   │       ├── base/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── capture.rs
+│   │   │       ├── capture/
+│   │   │       │   ├── constants.rs
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── closure.rs
+│   │   │       ├── closure/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── cycles.rs
+│   │   │       ├── cycles/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── difference.rs
+│   │   │       ├── difference/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── extend.rs
+│   │   │       ├── extend/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── fits_rendered.rs
+│   │   │       ├── fits_rendered/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── follow.rs
+│   │   │       ├── follow/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── group_count.rs
+│   │   │       ├── group_count/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── group_digest.rs
+│   │   │       ├── group_digest/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── group_max.rs
+│   │   │       ├── group_max/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── group_min.rs
+│   │   │       ├── group_min/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── group_ordinal.rs
+│   │   │       ├── group_ordinal/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── interface.rs
+│   │   │       ├── intersection.rs
+│   │   │       ├── intersection/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── order.rs
+│   │   │       ├── order/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── ordered_dfs.rs
+│   │   │       ├── ordered_dfs/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── ordered_match.rs
+│   │   │       ├── ordered_match/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── prefixes.rs
+│   │   │       ├── prefixes/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── project.rs
+│   │   │       ├── project/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── rank.rs
+│   │   │       ├── rank/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── render_syntax.rs
+│   │   │       ├── render_syntax/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── replace.rs
+│   │   │       ├── replace/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── rows.rs
+│   │   │       ├── rows/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── select.rs
+│   │   │       ├── select/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── source_matches.rs
+│   │   │       ├── source_matches/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── span_between.rs
+│   │   │       ├── span_between/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── span_bounds.rs
+│   │   │       ├── span_bounds/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── subtree_class.rs
+│   │   │       ├── subtree_class/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── union.rs
+│   │   │       ├── union/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── words.rs
+│   │   │       ├── words/
+│   │   │       │   ├── item.rs
+│   │   │       │   └── item_test.rs
+│   │   │       ├── worklist.rs
+│   │   │       └── worklist/
+│   │   │           ├── item.rs
+│   │   │           └── item_test.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── prepare.rs
+│   ├── prepare/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── catalog.rs
+│   │   │   ├── catalog/
+│   │   │   │   └── test.rs
+│   │   │   ├── flows.rs
+│   │   │   ├── flows/
+│   │   │   │   └── test.rs
+│   │   │   ├── growth.rs
+│   │   │   └── growth/
+│   │   │       └── test.rs
+│   │   └── types.rs
+│   ├── run.rs
+│   ├── run/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── axis.rs
+│   │   │   ├── axis/
+│   │   │   │   └── test.rs
+│   │   │   ├── axis_layout.rs
+│   │   │   ├── axis_layout/
+│   │   │   │   └── test.rs
+│   │   │   ├── closure.rs
+│   │   │   ├── closure/
+│   │   │   │   └── test.rs
+│   │   │   ├── cross_kind.rs
+│   │   │   ├── cross_kind/
+│   │   │   │   └── test.rs
+│   │   │   ├── fed.rs
+│   │   │   ├── fed/
+│   │   │   │   ├── counters.rs
+│   │   │   │   ├── counters/
+│   │   │   │   │   └── test.rs
+│   │   │   │   └── test.rs
+│   │   │   ├── graphs.rs
+│   │   │   ├── graphs/
+│   │   │   │   ├── test.rs
+│   │   │   │   ├── worklist.rs
+│   │   │   │   └── worklist/
+│   │   │   │       ├── cycles.rs
+│   │   │   │       ├── cycles/
+│   │   │   │       │   └── test.rs
+│   │   │   │       └── test.rs
+│   │   │   ├── held_rows.rs
+│   │   │   ├── held_rows/
+│   │   │   │   ├── engine_uses.rs
+│   │   │   │   ├── engine_uses/
+│   │   │   │   │   └── test.rs
+│   │   │   │   ├── retained.rs
+│   │   │   │   ├── retained/
+│   │   │   │   │   └── test.rs
+│   │   │   │   └── test.rs
+│   │   │   ├── kinds.rs
+│   │   │   ├── kinds/
+│   │   │   │   └── test.rs
+│   │   │   ├── ordered_match.rs
+│   │   │   ├── ordered_match/
+│   │   │   │   └── test.rs
+│   │   │   ├── relational.rs
+│   │   │   ├── relational/
+│   │   │   │   └── test.rs
+│   │   │   ├── render.rs
+│   │   │   ├── render/
+│   │   │   │   └── test.rs
+│   │   │   ├── shared_index.rs
+│   │   │   ├── shared_index/
+│   │   │   │   ├── rows_index.rs
+│   │   │   │   ├── rows_index/
+│   │   │   │   │   └── test.rs
+│   │   │   │   └── test.rs
+│   │   │   ├── streaming.rs
+│   │   │   ├── streaming/
+│   │   │   │   ├── combined.rs
+│   │   │   │   ├── combined/
+│   │   │   │   │   └── test.rs
+│   │   │   │   ├── faults.rs
+│   │   │   │   ├── faults/
+│   │   │   │   │   └── test.rs
+│   │   │   │   ├── held.rs
+│   │   │   │   ├── held/
+│   │   │   │   │   └── test.rs
+│   │   │   │   ├── probes.rs
+│   │   │   │   ├── probes/
+│   │   │   │   │   └── test.rs
+│   │   │   │   ├── stages.rs
+│   │   │   │   ├── stages/
+│   │   │   │   │   └── test.rs
+│   │   │   │   └── test.rs
+│   │   │   ├── text_map.rs
+│   │   │   ├── text_map/
+│   │   │   │   └── test.rs
+│   │   │   ├── tree_rows.rs
+│   │   │   └── tree_rows/
+│   │   │       └── test.rs
+│   │   └── types.rs
+│   ├── stops.rs
+│   └── stops/
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
 ├── benches/
 │   ├── performance.rs
 │   └── suites/
@@ -19,389 +361,6 @@ idiomatic-sh-ryo-operators/
 │       ├── prepare.rs
 │       ├── run.rs
 │       └── stops.rs
-├── src/
-│   ├── cases.rs
-│   ├── compare.rs
-│   ├── kernels.rs
-│   ├── lib.rs
-│   ├── operator_catalog.rs
-│   ├── prepare.rs
-│   ├── run.rs
-│   ├── stops.rs
-│   ├── compare/
-│   │   ├── bound_comparison.rs
-│   │   ├── collections.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── shared_expression.rs
-│   │   ├── types.rs
-│   │   ├── bound_comparison/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── collections/
-│   │   │   ├── functions.rs
-│   │   │   └── functions/
-│   │   │       ├── camel.rs
-│   │   │       ├── concat.rs
-│   │   │       ├── ends_with.rs
-│   │   │       ├── float_text_gte.rs
-│   │   │       ├── glob_any.rs
-│   │   │       ├── integer_successor.rs
-│   │   │       ├── interface.rs
-│   │   │       ├── kebab.rs
-│   │   │       ├── lower.rs
-│   │   │       ├── matches.rs
-│   │   │       ├── natural_lt.rs
-│   │   │       ├── numeric_gte.rs
-│   │   │       ├── pascal.rs
-│   │   │       ├── snake.rs
-│   │   │       ├── starts_with.rs
-│   │   │       ├── camel/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── concat/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── ends_with/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── float_text_gte/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── glob_any/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── integer_successor/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── kebab/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── lower/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── matches/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── natural_lt/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── numeric_gte/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── pascal/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── snake/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       └── starts_with/
-│   │   │           ├── item.rs
-│   │   │           └── item_test.rs
-│   │   ├── service_test/
-│   │   │   ├── comparators.rs
-│   │   │   ├── matching.rs
-│   │   │   ├── numbers.rs
-│   │   │   ├── comparators/
-│   │   │   │   └── test.rs
-│   │   │   ├── matching/
-│   │   │   │   └── test.rs
-│   │   │   └── numbers/
-│   │   │       └── test.rs
-│   │   └── shared_expression/
-│   │       └── value.rs
-│   ├── kernels/
-│   │   ├── interface.rs
-│   │   ├── kernel_run.rs
-│   │   ├── prepared_step.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── swapped.rs
-│   │   ├── kernel_run/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── prepared_step/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   └── swapped/
-│   │       ├── value.rs
-│   │       └── value_test.rs
-│   ├── operator_catalog/
-│   │   ├── collections.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── shared_items.rs
-│   │   ├── shared_rows.rs
-│   │   ├── types.rs
-│   │   ├── collections/
-│   │   │   ├── operators.rs
-│   │   │   └── operators/
-│   │   │       ├── antijoin.rs
-│   │   │       ├── as_of.rs
-│   │   │       ├── axis.rs
-│   │   │       ├── base.rs
-│   │   │       ├── capture.rs
-│   │   │       ├── closure.rs
-│   │   │       ├── cycles.rs
-│   │   │       ├── difference.rs
-│   │   │       ├── extend.rs
-│   │   │       ├── fits_rendered.rs
-│   │   │       ├── follow.rs
-│   │   │       ├── group_count.rs
-│   │   │       ├── group_digest.rs
-│   │   │       ├── group_max.rs
-│   │   │       ├── group_min.rs
-│   │   │       ├── group_ordinal.rs
-│   │   │       ├── interface.rs
-│   │   │       ├── intersection.rs
-│   │   │       ├── order.rs
-│   │   │       ├── ordered_dfs.rs
-│   │   │       ├── ordered_match.rs
-│   │   │       ├── prefixes.rs
-│   │   │       ├── project.rs
-│   │   │       ├── rank.rs
-│   │   │       ├── render_syntax.rs
-│   │   │       ├── replace.rs
-│   │   │       ├── rows.rs
-│   │   │       ├── select.rs
-│   │   │       ├── source_matches.rs
-│   │   │       ├── span_between.rs
-│   │   │       ├── span_bounds.rs
-│   │   │       ├── subtree_class.rs
-│   │   │       ├── union.rs
-│   │   │       ├── words.rs
-│   │   │       ├── worklist.rs
-│   │   │       ├── antijoin/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── as_of/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── axis/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── base/
-│   │   │       │   ├── constants.rs
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── capture/
-│   │   │       │   ├── constants.rs
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── closure/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── cycles/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── difference/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── extend/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── fits_rendered/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── follow/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── group_count/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── group_digest/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── group_max/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── group_min/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── group_ordinal/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── intersection/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── order/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── ordered_dfs/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── ordered_match/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── prefixes/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── project/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── rank/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── render_syntax/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── replace/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── rows/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── select/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── source_matches/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── span_between/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── span_bounds/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── subtree_class/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── union/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       ├── words/
-│   │   │       │   ├── item.rs
-│   │   │       │   └── item_test.rs
-│   │   │       └── worklist/
-│   │   │           ├── item.rs
-│   │   │           └── item_test.rs
-│   │   ├── shared_items/
-│   │   │   └── value.rs
-│   │   └── shared_rows/
-│   │       ├── value.rs
-│   │       └── value_test.rs
-│   ├── prepare/
-│   │   ├── interface.rs
-│   │   ├── logical_program.rs
-│   │   ├── prepared_program.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── types.rs
-│   │   ├── logical_program/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── prepared_program/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   └── service_test/
-│   │       ├── catalog.rs
-│   │       ├── flows.rs
-│   │       ├── growth.rs
-│   │       ├── catalog/
-│   │       │   └── test.rs
-│   │       ├── flows/
-│   │       │   └── test.rs
-│   │       └── growth/
-│   │           └── test.rs
-│   ├── run/
-│   │   ├── file_buffers.rs
-│   │   ├── groups.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── types.rs
-│   │   ├── file_buffers/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── groups/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   └── service_test/
-│   │       ├── axis.rs
-│   │       ├── axis_layout.rs
-│   │       ├── closure.rs
-│   │       ├── cross_kind.rs
-│   │       ├── fed.rs
-│   │       ├── graphs.rs
-│   │       ├── held_rows.rs
-│   │       ├── kinds.rs
-│   │       ├── ordered_match.rs
-│   │       ├── relational.rs
-│   │       ├── render.rs
-│   │       ├── shared_index.rs
-│   │       ├── streaming.rs
-│   │       ├── text_map.rs
-│   │       ├── tree_rows.rs
-│   │       ├── axis/
-│   │       │   └── test.rs
-│   │       ├── axis_layout/
-│   │       │   └── test.rs
-│   │       ├── closure/
-│   │       │   └── test.rs
-│   │       ├── cross_kind/
-│   │       │   └── test.rs
-│   │       ├── fed/
-│   │       │   ├── counters.rs
-│   │       │   ├── test.rs
-│   │       │   └── counters/
-│   │       │       └── test.rs
-│   │       ├── graphs/
-│   │       │   ├── test.rs
-│   │       │   ├── worklist.rs
-│   │       │   └── worklist/
-│   │       │       ├── cycles.rs
-│   │       │       ├── test.rs
-│   │       │       └── cycles/
-│   │       │           └── test.rs
-│   │       ├── held_rows/
-│   │       │   ├── engine_uses.rs
-│   │       │   ├── retained.rs
-│   │       │   ├── test.rs
-│   │       │   ├── engine_uses/
-│   │       │   │   └── test.rs
-│   │       │   └── retained/
-│   │       │       └── test.rs
-│   │       ├── kinds/
-│   │       │   └── test.rs
-│   │       ├── ordered_match/
-│   │       │   └── test.rs
-│   │       ├── relational/
-│   │       │   └── test.rs
-│   │       ├── render/
-│   │       │   └── test.rs
-│   │       ├── shared_index/
-│   │       │   ├── rows_index.rs
-│   │       │   ├── test.rs
-│   │       │   └── rows_index/
-│   │       │       └── test.rs
-│   │       ├── streaming/
-│   │       │   ├── combined.rs
-│   │       │   ├── faults.rs
-│   │       │   ├── held.rs
-│   │       │   ├── probes.rs
-│   │       │   ├── stages.rs
-│   │       │   ├── test.rs
-│   │       │   ├── combined/
-│   │       │   │   └── test.rs
-│   │       │   ├── faults/
-│   │       │   │   └── test.rs
-│   │       │   ├── held/
-│   │       │   │   └── test.rs
-│   │       │   ├── probes/
-│   │       │   │   └── test.rs
-│   │       │   └── stages/
-│   │       │       └── test.rs
-│   │       ├── text_map/
-│   │       │   └── test.rs
-│   │       └── tree_rows/
-│   │           └── test.rs
-│   └── stops/
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       └── types.rs
 └── tests/
     ├── allocations.rs
     ├── bdd.rs
@@ -433,6 +392,20 @@ idiomatic-sh-ryo-operators/
         └── tree_read/
             └── fake.rs
 ```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `compare` | BoundComparison and SharedExpression retain bound patterns and shared operands. | Bind patterns, evaluate matches and borrow expressions. |
+| `kernels` | KernelRun, PreparedStep and Swapped carry execution inputs, prepared state and a replacement kernel. | Dispatch prepared work and implement the catalog traits on these records. |
+| `operator_catalog` | SharedItems and SharedRows hold the catalog backing. | Resolve items and row arguments from the backing. |
+| `prepare` | LogicalProgram and PreparedProgram own the graph and its prepared metadata. | Build logical nodes, prepare the graph and read its shape, demand, gate and source metadata. |
+| `run` | FileBuffers and Groups hold workspace storage and group state. | Open, reset, pack, read and reuse buffers. Maintain indexes and group rows. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
 
 ### Package suites and migration
 
@@ -535,7 +508,7 @@ pub trait Prepare: Sync {
 pub trait Run<S: Tables>: Sync {
     /// Makes `node` into `buffers` in build 139's order (below, "How `run` evaluates"): its kernel pulls each producer
     /// it reads when it reads it, filling a relation through `inputs` the first time it is read and reading the file
-    /// through `resources`. Returns nothing but a fault: the rows are read with `FileBuffers::rows`. Fails with
+    /// through `resources`. Returns nothing but a fault: the rows are read with `run::service::rows`. Fails with
     /// `OperatorFault` when a kernel cannot run. Called by execute once per emitted node per file and by project in
     /// the cross-file run; a kernel's own pulls go through its `KernelRun`, not through `run`.
     fn run(&self, plan: &PreparedProgram, node: PlanNodeId, buffers: &mut FileBuffers<S>, inputs: &mut impl PlanInputs<S>, resources: &mut impl Resources) -> Result<(), OperatorFault>;
@@ -610,7 +583,7 @@ moved as it is. For one node it works in this order (`res_body`, `make_`, finish
 | 1 | already in the buffers: its table or lent view (a view whose relation is not filled yet is filled first) | `res_body` :1696-1711 | nothing |
 | 2 | the cross-file run's population share, read whole by `full()`, made once | `make_` :1724-1727, population.rs:490-567 | nothing |
 | 3 | a view: its relation filled, the view lent unmade | :1728-1731 | nothing |
-| 4 | a seeded or constant node (`FileBuffers::seed`, the tip's `run_memo`) | :1732-1734 | nothing |
+| 4 | a seeded or constant node (`run::service::seed`, the tip's `run_memo`) | :1732-1734 | nothing |
 | 5 | `Stops::stopped` answers `Empty`: `NodeRows::Empty`, no producer made | :1735-1738 | nothing |
 | 6 | the gate input, made whole (or its population share read), has no row: `NodeRows::Empty`, no kernel | :1739-1751 | one step run, node made |
 | 7 | the node's kernel, through the injected `Kernels<S>` | :1752-1760, `body` :1978 | one step run, node made |
@@ -625,12 +598,12 @@ populations.
 Project calls request_ended() after each request. On rule fault call ended() then request_ended(); discard file
 memo, known and indexes; retain visit counters, records and answer pages.
 Unrestricted bindings reuse the shared file results. For a binding with local coverage, execute calls
-`FileBuffers::with_restricted_frame`. Set aside the shared node results, evaluate with fresh file results in the
+`run::service::with_restricted_frame`. Set aside the shared node results, evaluate with fresh file results in the
 same store, release the temporary results and restore the shared frame before returning the closure's result.
 On a returned fault, execute clears the restored shared frame and request memo.
 
 The gate input is one input of the node (frame.rs:56-66), in the frame made at the first ask (decision 12); the
-screen's `Gate` (`PreparedProgram::gate`) is a different thing and `run` does not read it:
+screen's `Gate` (`prepare::service::gate`) is a different thing and `run` does not read it:
 
 | Operator | Gate input |
 |---|---|
@@ -689,7 +662,7 @@ pub trait PlanInputs<S: Tables> {
     /// The file's tree, read through `TreeRead`.
     type Tree: TreeRead;
     /// Fills `relation` for this file with what `demand` says is needed (the relation's entry of
-    /// `PreparedProgram::demands`), writing through `buffers` (never the store itself). Called once per relation per
+    /// `prepare::service::demands`), writing through `buffers` (never the store itself). Called once per relation per
     /// file, the first time a kernel, a view or a stop leaf reads it (the tip's `load_fact`).
     fn fill(&mut self, relation: RelationInput, demand: &Demand, buffers: &mut FileBuffers<S>, words: &mut Dictionary) -> Result<(), OperatorFault>;
     /// The handle of a relation `fill` already filled in this file. Called once per input per kernel run.
@@ -751,7 +724,7 @@ Borrow the sole run dictionary from resources.symbols() for first fill. Propagat
 demand; a failed stop leaf continues without proving emptiness (emptyprop.rs:237–247).
 Plan supplies emit(rule,node,column) and subject(frontier,crossing.subject); merge backwards, using AllRows for
 conflicting or non-File subjects.
-Screen borrows SharedItems::items, SharedExpression::expression and SharedRows::arguments for projection, tested
+Screen borrows operator_catalog::service::items, compare::service::expression and operator_catalog::service::arguments for projection, tested
 choices and empty literal rows.
 Acquire Resources::renderer once before the loop. Call RenderRows::render once with ordered requests and a fallible
 sink.
@@ -831,27 +804,26 @@ impl<'p> LogicalProgram<'p> {
 
 /// The immutable graph, metadata and shareable recipes read by screen, execute and programs.
 pub struct PreparedProgram;
-impl PreparedProgram {
-    /// A node's typed call, so the screen derives its tests from the plan's steps.
-    pub fn call(&self, node: PlanNodeId) -> &OperatorCall;
-    /// A node's producer nodes, in input order; with `call` the whole step graph.
-    pub fn inputs(&self, node: PlanNodeId) -> &[PlanNodeId];
-    /// The screen's logical gate: which inputs must have a row for the node to answer; `run` reads the frame's one
-    /// gate input instead (section 5.1).
-    pub fn gate(&self, node: PlanNodeId) -> &Gate;
-    /// A node's output shape, computed once in `prepare`.
-    pub fn shape(&self, node: PlanNodeId) -> &Shape;
-    /// A node's screening summary (lineage, row failures, its typed test), read by the screen.
-    pub fn summary(&self, node: PlanNodeId) -> &StepSummary;
-    /// Whether a node keeps every row or only rows whose subject column is admitted (the cross-file run).
-    pub fn subject_scope(&self, node: PlanNodeId) -> SubjectScope;
-    /// What every rule's inputs demand of the file, together.
-    pub fn demands(&self) -> &[InputDemand];
-    /// What one rule's inputs demand, so execute fills only what the enabled rules read.
-    pub fn rule_demands(&self, rule: RuleOrdinal) -> &[InputDemand];
-    /// The rules a fault refused; the rest of the pack runs.
-    pub fn refused(&self) -> &[RuleFault];
-}
+// src/prepare/service.rs
+/// A node's typed call, so the screen derives its tests from the plan's steps.
+pub fn call(prepared_program: &PreparedProgram, node: PlanNodeId) -> &OperatorCall;
+/// A node's producer nodes, in input order; with `call` the whole step graph.
+pub fn inputs(prepared_program: &PreparedProgram, node: PlanNodeId) -> &[PlanNodeId];
+/// The screen's logical gate: which inputs must have a row for the node to answer; `run` reads the frame's one
+/// gate input instead (section 5.1).
+pub fn gate(prepared_program: &PreparedProgram, node: PlanNodeId) -> &Gate;
+/// A node's output shape, computed once in `prepare`.
+pub fn shape(prepared_program: &PreparedProgram, node: PlanNodeId) -> &Shape;
+/// A node's screening summary (lineage, row failures, its typed test), read by the screen.
+pub fn summary(prepared_program: &PreparedProgram, node: PlanNodeId) -> &StepSummary;
+/// Whether a node keeps every row or only rows whose subject column is admitted (the cross-file run).
+pub fn subject_scope(prepared_program: &PreparedProgram, node: PlanNodeId) -> SubjectScope;
+/// What every rule's inputs demand of the file, together.
+pub fn demands(prepared_program: &PreparedProgram) -> &[InputDemand];
+/// What one rule's inputs demand, so execute fills only what the enabled rules read.
+pub fn rule_demands(prepared_program: &PreparedProgram, rule: RuleOrdinal) -> &[InputDemand];
+/// The rules a fault refused; the rest of the pack runs.
+pub fn refused(prepared_program: &PreparedProgram) -> &[RuleFault];
 impl Default for PreparedProgram {
     /// The empty program: no node, no demand, no refused rule. Programs' bind holds it when `Prepare::prepare`
     /// faulted (ledger L63, L72), so every read answers empty and no node is asked.
@@ -922,10 +894,9 @@ impl<S: Tables> FileBuffers<S> {
 
 /// A bound comparison: a pattern or literal compiled once in `bind`.
 pub struct BoundComparison;
-impl BoundComparison {
-    /// Tests one word and keeps no answer (the kernels' answers per `TextId` are the answer pages in `FileBuffers`).
-    pub fn holds(&self, text: TextBytes<'_>) -> PredicateOutcome;
-}
+// src/compare/service.rs
+/// Tests one word and keeps no answer (the kernels' answers per `TextId` are the answer pages in `FileBuffers`).
+pub fn holds(bound_comparison: &BoundComparison, text: TextBytes<'_>) -> PredicateOutcome;
 
 /// The steps a call reads, in written order, as `OperatorCatalog::inputs` answers them (build 139's `Vec<StepNumber>`).
 pub struct StepInputs(pub Vec<StepNumber>);
@@ -1018,7 +989,7 @@ Rows checks width before interning cells in each row. LiteralRowWidth displays `
 A stop leaf borrows resources.symbols() for its first fill. On refusal continue checking leaves; a kernel retries.
 Successful fills remain available for the rest of that file. FileBuffers retains prepared records per compatible group.
 PlanInput::Catalog and TreeInput carry the canonical relation and Catalog::number_of slot beside the mapped address.
-PreparedProgram::sources preserves written operand order. Refusals and rule demands preserve the dense emit ordinal.
+prepare::service::sources preserves written operand order. Refusals and rule demands preserve the dense emit ordinal.
 File-to-run translation reuses the cached prefix by identity, including ordinary base words.
 The SDK spelling caller uses OperatorCatalog::word. Stop outcome constants live in run/types.rs.
 The local literal helper uses LogicalProgram and Prepare to build one node and one emit directly from the supplied
@@ -1029,10 +1000,10 @@ RowsArguments and rule.
 | ID | Requirement | Verified by |
 |---|---|---|
 | REQ-OPERATORS-1 | Preparation MUST share the section 4 records once per compatible load and target. Remaining records MUST bind once per worker at first ask and persist across files. | tests `graph_specific_shared_recipes`, `first_ask_records_as_build_139`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `prepared_program_is_send_sync` |
-| REQ-OPERATORS-2 | `run` MUST make only what is read, as build 139's `Exec::eval`: a kernel pulls each producer it reads when it reads it, a producer no kernel reads stays `Absent`, an eligible keyed antijoin probes its right side by the left's distinct keys without making it whole, and a node `Stops` empties MUST answer before any producer is made and make no table; in the cross-file phase it MUST make no node a view and mark every node constant (build 139's `closed_inputs`), `FileBuffers::request_ended` MUST clear the constant memo, and the tree's kind and field codes MUST be read as words through `PlanInputs::kind_words`/`field_words`. | tests `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `one_path`, `proceeding_stops_keep_findings`, `cross_file_phase_makes_no_view_and_marks_constants`, `request_ended_clears_the_constant_memo`, `kind_and_field_words_come_from_plan_inputs` |
+| REQ-OPERATORS-2 | `run` MUST make only what is read, as build 139's `Exec::eval`: a kernel pulls each producer it reads when it reads it, a producer no kernel reads stays `Absent`, an eligible keyed antijoin probes its right side by the left's distinct keys without making it whole, and a node `Stops` empties MUST answer before any producer is made and make no table; in the cross-file phase it MUST make no node a view and mark every node constant (build 139's `closed_inputs`), `run::service::request_ended` MUST clear the constant memo, and the tree's kind and field codes MUST be read as words through `PlanInputs::kind_words`/`field_words`. | tests `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `one_path`, `proceeding_stops_keep_findings`, `cross_file_phase_makes_no_view_and_marks_constants`, `request_ended_clears_the_constant_memo`, `kind_and_field_words_come_from_plan_inputs` |
 | REQ-OPERATORS-3 | Each relation MUST be filled at most once per file, the first time a kernel, a view or a stop leaf reads it, with the plan's demand for it, written into the worker's store through the buffers. | tests `fill_once_per_relation_per_file`, `stops_no_rows_leaf`, `stops_leaf_order` |
 | REQ-OPERATORS-4 | Each operator MUST have one definition (name, arguments, columns, screening summary, code) in one item directory (`operator_catalog/collections/operators/<name>/`); no operator MUST ever be chosen by matching text. | tests `every_name_round_trips`, `shape_from_inputs_only`, `text_maker_refused_as_a_test`; Tastemaker `operator-meaning-once` |
-| REQ-OPERATORS-5 | Tables MUST be made in the store `FileBuffers::open` makes, on the worker's thread, from the injected factory; the store ends with the buffers; nothing MUST be read or kept outside the call. | tests `file_buffers_keep_their_tables_on_the_worker`, `allocations_independent_of_cell_count` |
+| REQ-OPERATORS-5 | Tables MUST be made in the store `run::service::open` makes, on the worker's thread, from the injected factory; the store ends with the buffers; nothing MUST be read or kept outside the call. | tests `file_buffers_keep_their_tables_on_the_worker`, `allocations_independent_of_cell_count` |
 
 ## 7. Behaviour
 
@@ -1161,21 +1132,21 @@ Feature: measuring points
 | row 41: known-empty before the step bracket; flat per-node data | the frame and need records, made at first ask and kept in `FileBuffers`; `StopsService` | the frame's gate input, `empty_when`, `Stops<S>` |
 | row 42: union and antijoin kernels; no system call per step | union, antijoin items; scratch in `FileBuffers` | `KernelPrepare::prepare`, `Kernels::kernel` |
 | row 43: two select kernels | select item | owner recipe where shareable; complete the live record at first ask |
-| row 23: subject scope | `PreparedProgram::subject_scope` | `subject_scope`, `AdmittedSubjects` |
+| row 23: subject scope | `prepare::service::subject_scope` | `subject_scope`, `AdmittedSubjects` |
 | row 3 (shared with languages and language): general relation forms in place of language-only ones | the fill's demand | `Demand`, `PlanInputs::fill` |
-| row 35 (shared with screen and plan): step summaries decide pairs | `PreparedProgram::call`, `summary`; `OperatorCatalog::inputs` | `call`, `inputs`, `StepSummary` |
-| rows 12, 20, 25, 37, 38 (shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `FileBuffers::seed`, `LogicalProgram`, `NodeRows::Empty` |
+| row 35 (shared with screen and plan): step summaries decide pairs | `prepare::service::call`, `summary`; `OperatorCatalog::inputs` | `call`, `inputs`, `StepSummary` |
+| rows 12, 20, 25, 37, 38 (shared with execute, plan, programs, store, screen): fill on first use, one shared plan, typed plan, pools, empty-run propagation | `PlanInputs::fill` is a pull; constant nodes kept in `FileBuffers`; typed `LogicalProgram`; store opened in `FileBuffers`, released at `ended()`; `Gate` per node | `PlanInputs::fill`, `run::service::seed`, `LogicalProgram`, `NodeRows::Empty` |
 | row 13: frozen prepared set shared by every worker | `PreparedProgram: Send + Sync` | `PreparedProgram` |
 | Upgrade 2: one lowering and merged graph | prepare once per rule at load and per call/language | Python startup and one-worker CPU; fastapi 544,088,380 Ir, zero-file expansion 272,001 calls |
 | Upgrade 4: share prepared records | matcher-free recipes, static tests and literal patterns | fastapi six shards 412 bindings, six vs one within G1; ten-worker prep 0.351 CPU-s; eight benches wall, CPU and heap |
 | Upgrade 6: retain ryo_table::row_lookup::service::from_keys | reuse worker postings; direct reads build nothing | fastapi one-worker CPU; count calls and price against 548,984,111 Ir / 109,162 calls, target about 391 M Ir |
-| row 47 (room only): release after last reader | released at `ended()` as build 139 does | `FileBuffers::ended` |
+| row 47 (room only): release after last reader | released at `ended()` as build 139 does | `run::service::ended` |
 
 | Mechanism it must not change | Why |
 |---|---|
 | M7: `run` evaluates as `Exec::eval`: producers pulled inside a kernel when read, keyed probes, `make_`'s order of stop and gate | build 139's evaluation order and its measured cost (sheet 7a) |
 | M8: shared graph and recipes on the owner; remaining records at worker first ask | upgrades.md sections 2 and 4, decision 18 |
-| M17: `FileBuffers::seed` | constant nodes kept for the file |
+| M17: `run::service::seed` | constant nodes kept for the file |
 | M6 is removed: no `column_into` | Tables::each_key traverses sorted distinct left key values; one store-owned handle enters one recursive probe after the borrow ends. |
 | M25 (KEEP): variant C readers, cursors, prepared shapes and `distinct` on the hot path | S1 is pending. Pair equivalent G1 arms before claiming a measured result. |
 | M39 (RELOCATE): each operator's screening meaning | operators' `Gate` and `StepSummary` carry the operator's part; the screen keeps its witness algebra |
@@ -1206,7 +1177,7 @@ The shared prepared set contributes to the ten-worker targets in upgrades.md sec
 | `OperatorCatalogService::new` | `I: Instruments` | the edges; ryoql and plan hold `OperatorCatalog` |
 | `CompareService::new` | `I: Instruments` | edges hand comparisons to plan, kernels and screen; screen caches bind_globs by list per linter |
 | `KernelsService::new` | `C: Compare + Clone + Send + Sync` (the comparisons), `I: Instruments` | the edges; handed to `RunService::new` |
-| `KernelsService::with`, `Swapped::with` | the operator and the kernel set that answers it, a set this crate makes | the crate's tests (decision 13) |
+| `KernelsService::with`, `kernels::service::with` | the operator and the kernel set that answers it, a set this crate makes | the crate's tests (decision 13) |
 | `StopsService::new` | `I: Instruments` | the edges; handed to `RunService::new` |
 
 Every collaborator is a generic parameter, never `dyn` (only `&mut dyn TableFill`, the fill sink, is allowed).

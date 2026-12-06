@@ -10,6 +10,128 @@ idiomatic-sh-ryo-ryoql/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── src/
+│   ├── binding.rs
+│   ├── binding/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── cases.rs
+│   ├── check.rs
+│   ├── check/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── checking.rs
+│   ├── checking/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── conditions.rs
+│   ├── conditions/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── describe/
+│   │   └── service_test.rs
+│   ├── expanding.rs
+│   ├── expanding/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── lib.rs
+│   ├── linking.rs
+│   ├── linking/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── observation_inputs.rs
+│   ├── observation_inputs/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── operation_shapes.rs
+│   ├── operation_shapes/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── parse.rs
+│   ├── parse/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── fixtures.rs
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── program.rs
+│   ├── program/
+│   │   └── types.rs
+│   ├── program_line.rs
+│   ├── program_line/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── program_text.rs
+│   ├── program_text/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── query_syntax.rs
+│   ├── query_syntax/
+│   │   └── types.rs
+│   ├── query_tokens.rs
+│   ├── query_tokens/
+│   │   ├── constants.rs
+│   │   └── types.rs
+│   ├── remapping.rs
+│   ├── remapping/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── rooting.rs
+│   ├── rooting/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── syntax.rs
+│   ├── syntax/
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── service_test/
+│   │   │   ├── grammar.rs
+│   │   │   ├── grammar/
+│   │   │   │   └── test.rs
+│   │   │   ├── scenarios.rs
+│   │   │   ├── scenarios/
+│   │   │   │   ├── fixtures.rs
+│   │   │   │   └── test.rs
+│   │   │   └── test.rs
+│   │   └── types.rs
+│   ├── validation.rs
+│   └── validation/
+│       ├── errors.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
 ├── benches/
 │   ├── performance.rs
 │   └── suites/
@@ -28,171 +150,13 @@ idiomatic-sh-ryo-ryoql/
 │       ├── rooting.rs
 │       ├── syntax.rs
 │       └── validation.rs
-├── src/
-│   ├── binding.rs
-│   ├── cases.rs
-│   ├── check.rs
-│   ├── checking.rs
-│   ├── conditions.rs
-│   ├── expanding.rs
-│   ├── lib.rs
-│   ├── linking.rs
-│   ├── observation_inputs.rs
-│   ├── operation_shapes.rs
-│   ├── parse.rs
-│   ├── program.rs
-│   ├── program_line.rs
-│   ├── program_text.rs
-│   ├── query_syntax.rs
-│   ├── query_tokens.rs
-│   ├── remapping.rs
-│   ├── rooting.rs
-│   ├── syntax.rs
-│   ├── validation.rs
-│   ├── binding/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── check/
-│   │   ├── errors.rs
-│   │   ├── interface.rs
-│   │   ├── refusal_message.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── types.rs
-│   │   ├── refusal_message/
-│   │   │   └── value.rs
-│   │   └── service_test/
-│   │       └── test.rs
-│   ├── checking/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── conditions/
-│   │   ├── interface.rs
-│   │   └── service.rs
-│   ├── expanding/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── linking/
-│   │   ├── errors.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── observation_inputs/
-│   │   ├── errors.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── operation_shapes/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── parse/
-│   │   ├── interface.rs
-│   │   ├── parsed_modules.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── shared_program.rs
-│   │   ├── types.rs
-│   │   ├── parsed_modules/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── service_test/
-│   │   │   ├── fixtures.rs
-│   │   │   └── test.rs
-│   │   └── shared_program/
-│   │       ├── value.rs
-│   │       └── value_test.rs
-│   ├── program/
-│   │   └── types.rs
-│   ├── program_line/
-│   │   ├── interface.rs
-│   │   └── service.rs
-│   ├── program_text/
-│   │   ├── interface.rs
-│   │   └── service.rs
-│   ├── query_syntax/
-│   │   └── types.rs
-│   ├── query_tokens/
-│   │   ├── constants.rs
-│   │   └── types.rs
-│   ├── remapping/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   └── types.rs
-│   ├── rooting/
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   └── service_test.rs
-│   ├── syntax/
-│   │   ├── byte_offset.rs
-│   │   ├── constants.rs
-│   │   ├── errors.rs
-│   │   ├── interface.rs
-│   │   ├── query_module_catalog.rs
-│   │   ├── query_module_source.rs
-│   │   ├── query_source_id.rs
-│   │   ├── query_trace.rs
-│   │   ├── query_view.rs
-│   │   ├── ryo_ql_query.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── step_identity.rs
-│   │   ├── types.rs
-│   │   ├── byte_offset/
-│   │   │   └── value.rs
-│   │   ├── query_module_catalog/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── query_module_source/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── query_source_id/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── query_trace/
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── query_view/
-│   │   │   └── value.rs
-│   │   ├── ryo_ql_query/
-│   │   │   ├── errors.rs
-│   │   │   ├── value.rs
-│   │   │   └── value_test.rs
-│   │   ├── service_test/
-│   │   │   ├── grammar.rs
-│   │   │   ├── scenarios.rs
-│   │   │   ├── test.rs
-│   │   │   ├── grammar/
-│   │   │   │   └── test.rs
-│   │   │   └── scenarios/
-│   │   │       ├── fixtures.rs
-│   │   │       └── test.rs
-│   │   └── step_identity/
-│   │       └── value.rs
-│   └── validation/
-│       ├── errors.rs
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       └── types.rs
 └── tests/
     ├── allocations.rs
     ├── bdd.rs
-    ├── contracts.rs
     ├── check/
     │   ├── acceptance.feature
     │   └── acceptance.rs
+    ├── contracts.rs
     ├── fixtures/
     │   └── check/
     │       └── django/
@@ -208,6 +172,18 @@ idiomatic-sh-ryo-ryoql/
         └── instruments/
             └── recorder.rs
 ```
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `check` | RefusalMessage holds diagnostic text. | Compose and report refusals during checking. |
+| `parse` | ParsedModules and SharedProgram retain parsed fragments and a shared program. | Resolve fragments and lend or construct the parsed program. |
+| `syntax` | ByteOffset, QueryModuleCatalog, QueryModuleSource, QuerySourceId, QueryTrace, QueryView, RyoQlQuery and StepIdentity carry syntax data. QueryBundleError belongs in errors.rs. | Validate query inputs and identifiers, build catalogs and module queries, compare catalog identities and read trace sites. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
 
 ### Package suites and migration
 
@@ -604,7 +580,7 @@ pub struct QueryTrace;
 ```
 
 External syntax adapters borrow root_id(), root(), and modules().sources() in catalog key order. CatalogSource lends
-the lookup name, document id and text separately. QuerySourceId::text lends the id spelling. Eq compares contents.
+the lookup name, document id and text separately. syntax::service::query_source_id_text lends the id spelling. Eq compares contents.
 CatalogIdentity retains the catalog's Arc and compares and hashes its address. During one scope encoding, lint
 indexes a HashMap by catalog.identity(), digesting ordered (name, document id, text) triples once per backing.
 Frame that content digest after every rule's root id and text, including cache hits. Separate equal backings encode
@@ -736,7 +712,7 @@ Feature: measuring points
 | Gain it carries | Where it lives | What in the contract it depends on |
 |---|---|---|
 | perf-gains row 40: the in-process lowering replaces the earlier out-of-process chain (pack preparation 8.0-8.8 to 0.093-0.095 CPU-s); the parse is in process into typed programs, no text plan | `syntax/service.rs` and the parser concepts | `Syntax::read`, `WrittenProgram` |
-| row 8: pack lowered once per request (fastapi lowering and parsing 888 to 586 M instructions): modules once per catalog per round, rules once per load, each module read once | `parse/service.rs` | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind a private field; rules grouped by catalog through `RyoQlQuery::modules` and the catalog's `Eq` |
+| row 8: pack lowered once per request (fastapi lowering and parsing 888 to 586 M instructions): modules once per catalog per round, rules once per load, each module read once | `parse/service.rs` | `Parse::modules`, `Parse::rules`, `Syntax::read_fragment` per source, `ParsedModules` shared behind a private field; rules grouped by catalog through `syntax::service::modules` and the catalog's `Eq` |
 | row 1: one front end (start-up 341.3 to 317.9 ms) | Ordinary admission only parses and lowers; a refused lowering obtains its message through validation. | direct dependency rule |
 | row 45: 21 rules and one fragment rewritten as per-candidate checks (19.93 to 15.00 CPU-s) | the grammar and the front checks, unchanged | `Syntax`, `Check`; the 22 texts pass `check` with the same answer |
 | row 13 (upgrades section 4): parse outputs shared by workers | `parse/shared_program`, `parse/parsed_modules`, `syntax/query_source_id` | `SharedProgram`, `ParsedModules`, `QuerySourceId` are `Send + Sync` |

@@ -36,6 +36,16 @@ idiomatic-sh-ryo-measure/
             └── recorder.rs
 ```
 
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `instruments` | Timing and counter records describe observations. | Implement the measurement contract and scoped recording operations. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
 The source inventory is the shipped measure package on the table branch. The target keeps its eight
 listed tests, `src/cases.rs`, adjacent unit tests and existing public surface. `tests/contracts.rs`
 loads the public Instruments suite. Move `listing_matches` and its native rustdoc-path checker together.
