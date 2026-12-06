@@ -6,7 +6,7 @@ reference_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 source = "django/db/models/query.py"
 workload = "One cold file, Python Ruff gate with 413 selected rules, one worker, first index. Build 139 supplied the keys and expected rows."
 producer = "On the engine revision above, run cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --case table.row_lookup.build --samples 1. Retain the POINT name, calls, rows_in and rows_out. The new adapter recorded the span during this candidate replay."
-table_capture_sha256 = "a7d49dedf067c254c507b04d1aff6f9fbde4a9327047849fafce2c7ed40cf473"
+table_capture_sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 selection = "One completed point with no outcome in the selected operation. Timing values vary and are excluded."
 [[files]]
 path = "spans.tsv"
@@ -14,8 +14,9 @@ roles = ["input", "expected"]
 sha256 = "5d51a661180fc3125e933a3e88cdb9d0d486f33c3f64b0e39ac3019252dfa622"
 [operations]
 "measure.instruments.span" = 1
+# Reproduce the captured call on an independent recorder during preparation. The timed Off adapter emits no points.
 [[points]]
-operation = "measure.instruments.span"
+operation = "capture.table.index_build"
 point = "table.row_lookup.build"
 calls = 1
 rows_in = 1043

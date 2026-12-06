@@ -267,6 +267,14 @@ the product).
 The benchmark measures the Off span and outcome calls against the bare loop at N and 4N.
 Upgrades sections 1–7 assign their implementations to other crates. Measure supplies the injected contract.
 
+The isolated `measure.instruments.span` replay times the shipped `InstrumentsOff` adapter's
+`enter` and `leave` on the captured Django arguments. The fixture records one completed
+`table.row_lookup.build` span, with 1,043 rows in and 1,043 out. Preparation drives the
+same calls through an independent recorder and compares the point name, call count and
+both row counts with the manifest. The timed adapter returns `Unmeasured` and emits
+no points. This case measures the adapter overhead. Table's own replay measures index
+construction and checks the resulting postings.
+
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |

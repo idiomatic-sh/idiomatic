@@ -123,6 +123,18 @@ impl Capture {
         Ok(())
     }
 
+    /// Read the operation count declared by the capture.
+    ///
+    /// # Errors
+    ///
+    /// Reports a capture that omits this operation.
+    pub fn operation_count(&self, operation: super::OperationId) -> Result<u64, ReplayError> {
+        self.operations
+            .get(operation.0)
+            .copied()
+            .ok_or_else(|| ReplayError::new(format!("missing capture count for {}", operation.0)))
+    }
+
     /// Borrow a verified, named artifact in this capture.
     ///
     /// # Errors

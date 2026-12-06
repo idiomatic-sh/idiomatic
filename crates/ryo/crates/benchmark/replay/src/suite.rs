@@ -56,6 +56,32 @@ impl Instruments for RecordingKit {
     }
 }
 
+impl RecordingKit {
+    /// Compare recorded point names, calls and row totals with an independent capture expectation.
+    ///
+    /// # Errors
+    ///
+    /// Reports any omitted, additional or mismatched point.
+    pub fn verify_points(
+        &self,
+        capture: &Capture,
+        operation: super::OperationId,
+    ) -> Result<(), ReplayError> {
+        let observed = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        capture.check_points(
+            operation.0,
+            observed
+                .points
+                .iter()
+                .map(|(&point, t)| (point, (t.calls, t.inputs, t.outputs)))
+                .collect(),
+        )
+    }
+}
+
 /// Case selection and collection for one package bench target.
 #[derive(Debug)]
 pub struct Suite {
@@ -133,18 +159,11 @@ impl Suite {
             let wall = wall.elapsed();
             let cpu = cpu.elapsed();
             C::verify(&expected, actual)?;
+            kit.verify_points(&capture, C::OPERATION)?;
             let observed = kit
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            capture.check_points(
-                operation,
-                observed
-                    .points
-                    .iter()
-                    .map(|(&point, t)| (point, (t.calls, t.inputs, t.outputs)))
-                    .collect(),
-            )?;
             if let Some(count) = capture.operations.get(operation) {
                 println!("OPERATIONS\t{operation}\tcount={count}");
             }
@@ -180,6 +199,87 @@ impl Suite {
             Err(ReplayError::new("no replay cases matched"))
         } else {
             Ok(())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::OperationId;
+
+    struct VerifyCapture;
+
+    impl ReplayCase<RecordingKit> for VerifyCapture {
+        const OPERATION: OperationId = OperationId::new("reader.decode");
+        type Prepared = ();
+        type Expected = u64;
+        type Output<'a> = u64;
+
+        fn prepare(capture: &Capture, kit: RecordingKit) -> Result<((), u64), ReplayError> {
+            let point = PointName::from("reader.item");
+            let start = kit.enter(point);
+            kit.leave(start, 2.into(), 1.into());
+            kit.verify_points(capture, OperationId::new("reference.read"))?;
+            assert!(capture.operation_count(OperationId::new("absent")).is_err());
+            assert_eq!(capture.file("input.txt")?, b"abc");
+            Ok(((), capture.operation_count(Self::OPERATION)?))
+        }
+
+        fn run((): &mut ()) -> u64 {
+            1
+        }
+
+        fn verify<'a>(expected: &u64, actual: u64) -> Result<(), ReplayError>
+        where
+            Self::Prepared: 'a,
+        {
+            if *expected == actual {
+                Ok(())
+            } else {
+                Err(ReplayError::new("capture count differs"))
+            }
+        }
+    }
+
+    #[test]
+    fn collection_resets_preparation_and_checks_the_declared_count() {
+        let directory =
+            std::env::temp_dir().join(format!("ryo-replay-suite-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).expect("create test capture");
+        let manifest = directory.join("case.toml");
+        let source = r#"
+corpus_revision = "1111111111111111111111111111111111111111"
+engine_revision = "2222222222222222222222222222222222222222"
+[[files]]
+path = "input.txt"
+roles = ["input", "expected"]
+sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+[operations]
+"reader.decode" = 1
+[[points]]
+operation = "reference.read"
+point = "reader.item"
+calls = 1
+rows_in = 2
+rows_out = 1
+"#;
+        std::fs::write(directory.join("input.txt"), b"abc").expect("write test input");
+        std::fs::write(&manifest, source).expect("write test manifest");
+        let mut suite = Suite {
+            selected: None,
+            samples: 1,
+            matched: 0,
+            list: false,
+        };
+        suite
+            .run::<VerifyCapture>(manifest)
+            .expect("collect one capture");
+        suite.finish().expect("one matching case");
+        std::fs::remove_dir_all(directory).expect("remove test capture");
+        // The public parser must also return an actionable error for libtest's own switches.
+        if let Err(error) = Suite::from_env() {
+            assert!(error.to_string().contains("unknown replay option"));
         }
     }
 }
