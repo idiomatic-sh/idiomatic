@@ -1,5 +1,81 @@
 # table: Technical Requirements
 
+## Table crate directory structure
+
+```text
+idiomatic-sh-ryo-table/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── lib.rs
+│   ├── row_key.rs
+│   ├── row_key/
+│   │   ├── constants.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── row_lookup.rs
+│   ├── row_lookup/
+│   │   ├── constants.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── store_factory.rs
+│   ├── store_factory/
+│   │   ├── interface.rs
+│   │   └── types.rs
+│   ├── table.rs
+│   └── table/
+│       ├── constants.rs
+│       ├── errors.rs
+│       ├── errors_test.rs
+│       ├── interface.rs
+│       ├── interface_test.rs
+│       ├── schema.rs
+│       ├── schema_test.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── types_test.rs
+├── benches/                 # proposed replay layout
+│   ├── performance.rs       # Cargo entry point for the shared runner
+│   ├── row_key.rs           # grouping keys from row_key/service.rs
+│   ├── row_lookup.rs        # FromKeysReplay and GetReplay for row_lookup/service.rs
+│   └── table.rs             # word translations from table/service.rs
+└── tests/
+    ├── allocations.rs
+    ├── bench_report.rs    # benchmark report integration target
+    ├── fixtures.rs
+    ├── fixtures/
+    │   └── row_lookup/
+    │       ├── django-index.bin    # captured keys, spare state and expected answers
+    │       └── django-index.toml    # corpus, revisions, settings and capture digest
+    ├── row_key_heap.rs    # DHAT integration target
+    ├── support.rs
+    └── support/
+        ├── crossings.rs
+        ├── reads.rs
+        ├── store.rs
+        └── store/
+            ├── model.rs
+            └── model/
+                ├── packed.rs
+                ├── reader.rs
+                └── writer.rs
+```
+
+Target layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. The source and existing test
+paths come from PR #75. The replay refactor flattens the component benches, moves the existing report
+and DHAT test targets to `tests/bench_report.rs` and `tests/row_key_heap.rs`, and supplies the pinned
+Django fixture under `tests/fixtures/row_lookup/`. Update the two explicit Cargo test paths in the
+same change. Today those targets still use `benches/report.rs` and `benches/row_key/heap.rs`.
+
+Each concept with a `service.rs` has a matching bench file. `table/schema.rs` declares the shared
+shape and has its own unit tests. A schema alone creates no replay obligation. Likewise,
+`store_factory/` declares a port and types. The concrete store owns the replay for opening a worker.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -748,13 +824,7 @@ Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. The bench file 
 one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
 `Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.
 
-```text
-benches/
-├── performance.rs    # Cargo entry point for the shared runner
-├── row_lookup.rs     # FromKeysReplay and GetReplay
-├── row_key.rs        # grouping keys from row_key::service::from_cells
-└── table.rs          # word translations from table::service::{word_map,own,run_word}
-```
+See the [table crate directory structure](#table-crate-directory-structure) for the source and bench paths.
 
 1. Capture an index build and its lookup sequence from a pinned Django run. Keep the corpus and
    Ryo revisions, workload settings, stable point, row count, ordered keys with duplicates, spare
