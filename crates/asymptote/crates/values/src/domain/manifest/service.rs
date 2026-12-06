@@ -8,7 +8,6 @@ use super::types::{
     VersionPart,
 };
 use crate::domain::violations::constants::SEPARATOR;
-use crate::domain::violations::types::ToolId;
 
 /// The groups `words` name: every tool's when none is named, otherwise those, each once.
 #[must_use]
@@ -68,16 +67,6 @@ pub fn hooked(table: &[Hook], word: &HookWord) -> Option<Groups> {
         .iter()
         .find(|hook| *hook.name.0 == *word.0)
         .map(|hook| Groups::Only(hook.groups.clone()))
-}
-
-/// The first id two of `tools` share, when two do: a tool a capture expands into can take an id another tool has.
-#[must_use]
-pub fn repeated(tools: &[Tool]) -> Option<&ToolId> {
-    let mut seen = std::collections::BTreeSet::new();
-    tools
-        .iter()
-        .map(|tool| &tool.id)
-        .find(|id| !seen.insert(*id))
 }
 
 /// Whether the installed version meets a pin: a full `MAJOR.MINOR.PATCH` is that version exactly, its pre-release

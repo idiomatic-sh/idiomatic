@@ -1,6 +1,6 @@
 //! What the git schemas read of git's `-z` output.
 
-use super::{history, ignored, introductions, renames};
+use super::{history, introductions, renames};
 use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// Which output is read.
@@ -9,7 +9,6 @@ enum Question {
     Renames(&'static str),
     History(&'static str),
     Introductions(&'static str),
-    Ignored(&'static str),
 }
 
 type Input = Question;
@@ -48,16 +47,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         )),
     },
     Case {
-        name: CaseName("only_a_path_a_pattern_ignores_is_ignored"),
-        word: Word::Succeeds,
-        input: || {
-            Question::Ignored(
-                "::\t.\n.gitignore:1:target/\ttarget\n.gitignore:2:!keep.sarif\tkeep.sarif\n",
-            )
-        },
-        expect: Expect::Value(std::borrow::Cow::Borrowed("target")),
-    },
-    Case {
         name: CaseName("a_commit_that_is_no_object_id_is_refused"),
         word: Word::Refuses,
         input: || Question::History("\u{1e}HEAD\0"),
@@ -90,7 +79,6 @@ fn told(question: Input) -> Result<String, Failure> {
             .map(|introduction| format!("{}:{:?}", introduction.path.0, introduction.parent))
             .collect::<Vec<_>>()
             .join(" "),
-        Question::Ignored(raw) => ignored(raw).join(" "),
     })
 }
 

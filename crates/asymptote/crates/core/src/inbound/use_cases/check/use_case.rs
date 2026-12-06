@@ -1,20 +1,17 @@
-// ignore: idiomatic.arch/file-length - the check pipeline is one use case: it runs the selected tools, judges findings and perf against the lock, and keeps the runs of the groups it did not select, in the order the report holds them. Its judging rules already live in the domain; what is left is orchestration over the ports and the cache stored every step threads, which the architecture rules keep in the use case, and its two free helpers read outbound types the domain may not import.
-//! The `check` use case: run the tools, reusing each run whose inputs did not move, read the accepted state, carry it
+//! The `check` use case: run each selected tool, read the accepted state, carry it
 //! through git's renames, and judge the one against the other.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use super::errors::CheckError;
 use super::interface::CheckUseCase;
-use super::types::{
-    Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile, Reuse,
-};
+use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile};
 use crate::outbound::bmf::types::BmfText;
-use crate::outbound::check_store::types::{KeptReport, Stored};
-use crate::outbound::digest::types::DigestParts;
+use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::sarif::types::{Reported, SarifText};
 use crate::outbound::tools::types::{Completion, Ending, Invocation};
-use asymptote_values::domain::inputs::service::named;
+use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::judgement::service::{compare, tail, verdict, with_perf};
 use asymptote_values::domain::judgement::types::{
     Code, Failure, Inventory, Problem, Run, Status, Tail,
@@ -25,16 +22,13 @@ use asymptote_values::domain::manifest::types::{
     Fix, Output, Pathspec, ProductRoot, Running, Tool,
 };
 use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
-use asymptote_values::domain::operations::types::{Operation, Record, Revision};
+use asymptote_values::domain::operations::types::{Operation, Record};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
 use asymptote_values::domain::renames::types::Head;
-use asymptote_values::domain::reports::service::{
-    completed, failed, measured, range_ends, recorded, stamp_parts, unlisted, unread,
-};
+use asymptote_values::domain::reports::service::{completed, failed, measured, recorded, unread};
 use asymptote_values::domain::reports::types::{
-    DiagnosticText, Digest, FailureOutput, HashParts, Keeping, Listed, NamedInput, Report, Scanned,
-    Stamped,
+    DiagnosticText, FailureOutput, Report, Scanned, Stamped,
 };
 use asymptote_values::domain::violations::service::{anchor, normalize, relative, within};
 use asymptote_values::domain::violations::types::{
@@ -53,76 +47,6 @@ impl CheckUseCaseImpl {
     #[must_use]
     pub const fn new(ports: CheckPorts) -> Self {
         Self { ports }
-    }
-
-    /// Every input of `tools`, listed once for each pathspec and stamped once for each file, the lock left out.
-    fn listed(&self, tools: &[Tool], stored: &mut Stored) -> Listed {
-        let specs: BTreeSet<&Pathspec> = tools.iter().flat_map(|tool| &tool.inputs).collect();
-        let asked: Vec<Pathspec> = specs.iter().map(|spec| (*spec).clone()).collect();
-        let ignored = self.ports.repository.ignored(&asked).ok(); // ignore: idiomatic.arch/no-ok-on-result - inputs that cannot be listed leave the tool unstamped, so it runs again and is never served from the cache
-        let files: BTreeMap<Pathspec, Option<Vec<RepoPath>>> = specs
-            .into_iter()
-            .map(|spec| {
-                let found = self
-                    .ports
-                    .repository
-                    .files(std::slice::from_ref(spec))
-                    .ok() // ignore: idiomatic.arch/no-ok-on-result - inputs that cannot be listed leave the tool unstamped, so it runs again and is never served from the cache
-                    .zip(ignored.as_ref());
-                let found = found.map(|(found, ignoring)| {
-                    let beneath = ignoring.0.get(spec).into_iter().flatten().cloned();
-                    let found = found.0.into_iter().chain(beneath);
-                    found
-                        .filter(|file| !file.0.split('/').any(|part| part == LOCK_SEGMENT))
-                        .collect()
-                });
-                (spec.clone(), found)
-            })
-            .collect();
-        let all: BTreeSet<&RepoPath> = files.values().flatten().flatten().collect();
-        let all: Vec<RepoPath> = all.into_iter().cloned().collect();
-        // A file is read only when its record cannot vouch for it.
-        let stats = self.ports.sources.stats(&all);
-        let read = self
-            .ports
-            .sources
-            .digests(&unread(&stored.recorded, &stats));
-        stored.recorded = recorded(&stored.recorded, &stats, &read.0);
-        let stamps = stored
-            .recorded
-            .files
-            .iter()
-            .map(|(path, record)| (path.clone(), record.digest.clone()))
-            .collect();
-        Listed { files, stamps }
-    }
-
-    /// What each pathspec of `listed` comes to: one digest over its files' paths and stamps, none where it could not
-    /// be listed. It is digested from the files' stamps, so it reads no file.
-    fn named(&self, listed: &Listed) -> BTreeMap<Pathspec, Option<Digest>> {
-        let hash = |parts: HashParts<'_>| self.ports.digest.digest(DigestParts(&parts.0));
-        listed
-            .files
-            .iter()
-            .map(|(spec, files)| {
-                let digest = files
-                    .as_ref()
-                    .map(|files| named(files, &listed.stamps, &hash));
-                (spec.clone(), digest)
-            })
-            .collect()
-    }
-
-    /// What `tool`'s inputs come to now: its command line, the digest of what each of its pathspecs names, and the
-    /// commits of the git range its command line reads; none when its inputs could not be listed.
-    fn stamp(&self, tool: &Tool, named: &BTreeMap<Pathspec, Option<Digest>>) -> Stamped {
-        let commits: Vec<Revision> = range_ends(tool)
-            .iter()
-            .filter_map(|end| self.ports.repository.commit(end).ok()) // ignore: idiomatic.arch/no-ok-on-result - a range end that resolves to no commit adds no commit to the stamp; a changed answer later changes the stamp
-            .collect();
-        stamp_parts(tool, named, &commits).map_or(Stamped::Unstamped, |parts| {
-            Stamped::Digested(Digest(self.ports.digest.digest(DigestParts(&parts.0)).0))
-        })
     }
 
     /// `reported` as a violation of `tool`: its path relative to the root, its fingerprint its tool's own or that of
@@ -176,8 +100,6 @@ impl CheckUseCaseImpl {
         &self,
         root: &ProductRoot,
         tool: &Tool,
-        stamp: Stamped,
-        inputs: Vec<NamedInput>,
         read: &mut BTreeMap<RepoPath, Option<ReadFile>>,
     ) -> Scanned {
         let completion = self.ports.tools.run(&Invocation {
@@ -194,7 +116,7 @@ impl CheckUseCaseImpl {
             failure_output: FailureOutput::Captured {
                 stdout: DiagnosticText(stdout.0.clone()),
                 stderr: DiagnosticText(stderr.0.clone()),
-                inputs: stamp.clone(),
+                inputs: Stamped::Unstamped,
             },
             ..failed(&tool.id, failure)
         };
@@ -253,7 +175,7 @@ impl CheckUseCaseImpl {
             }
             Output::ExitStatus | Output::Sarif | Output::Bmf => return failed(exited),
         };
-        completed(&tool.id, violations, inventory, measurements, stamp, inputs)
+        completed(&tool.id, violations, inventory, measurements)
     }
 
     /// Select the requested comparison and ask the accepted-state operation to prepare it.
@@ -369,73 +291,48 @@ impl CheckUseCase for CheckUseCaseImpl {
         let mut stored = self.ports.store.load();
         let head = self.ports.repository.head()?;
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
-        let listed = self.listed(&tools, &mut stored);
-        let named = self.named(&listed);
-        let mut scanned = Vec::with_capacity(tools.len());
-        let mut reuses = Vec::with_capacity(tools.len());
-        for tool in &tools {
-            let stamp = self.stamp(tool, &named);
-            let kept = match (&stamp, &stored.report) {
-                (Stamped::Digested(stamp), KeptReport::Kept(report)) => {
-                    asymptote_values::domain::reports::service::reusable(report, &tool.id, stamp)
-                }
-                (Stamped::Unstamped, _) | (_, KeptReport::Nothing) => None,
-            };
-            let scan = if let Some(scan) = kept {
-                reuses.push(Reuse::Reused);
-                Scanned {
-                    keeping: Keeping::Current,
-                    ..scan.clone()
-                }
-            } else {
-                reuses.push(Reuse::Ran);
-                let inputs = tool
-                    .inputs
-                    .iter()
-                    .filter_map(|spec| {
-                        let digest = named.get(spec)?.clone()?;
-                        Some(NamedInput {
-                            spec: spec.clone(),
-                            digest,
-                        })
-                    })
-                    .collect();
-                self.scan(&root, tool, stamp, inputs, &mut read)
-            };
-            scanned.push(scan);
-        }
+        let scanned: Vec<Scanned> = tools
+            .iter()
+            .map(|tool| self.scan(&root, tool, &mut read))
+            .collect();
         let violations: Vec<Violation> = scanned
             .iter()
             .flat_map(|scanned| scanned.violations.iter().cloned())
             .collect();
         let runs: Vec<Run> = scanned.iter().map(|scanned| scanned.run.clone()).collect();
-        let answered = super::service::answered(&scanned, reuses);
+        let answered = super::service::answered(&scanned);
         let mut accepted = self.accepted(&head, &request.against)?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
-        // The files the judgement rests on beyond the inputs, and the manifest, are recorded beside them, so `up` and
-        // `down` refuse when any moved.
-        let mut touched = unlisted(&listed, &violations, &accepted);
+        // Capture the files supporting the current judgement, including a perf result with no source locations.
+        // A future up or down verifies this snapshot before it writes the lock.
+        let mut touched = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
+            Ok(files) => files.0,
+            Err(RepositoryError::NotARepository { .. }) => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        touched.retain(|path| !path.0.split('/').any(|part| part == LOCK_SEGMENT));
+        touched.extend(violations.iter().map(|finding| finding.path.clone()));
+        touched.extend(accepted.iter().map(|record| record.key.path.clone()));
         touched.push(RepoPath(MANIFEST.into()));
+        touched.sort_unstable();
+        touched.dedup();
         let stats = self.ports.sources.stats(&touched);
         let digested = self
             .ports
             .sources
             .digests(&unread(&stored.recorded, &stats));
         let judged = recorded(&stored.recorded, &stats, &digested.0);
-        stored.recorded.files.extend(judged.files);
-        stored.recorded.taken = stored.recorded.taken.min(judged.taken);
+        stored.recorded = judged;
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;
         let verdict = with_perf(verdict(&runs, &outcome), &perf);
-        // A failed tool's run is kept, so `up` and `down` see the failure; the run it replaces is kept beside it, so the
-        // answer of the last completed run is still reusable.
+        // Current failures and completions determine which records a later up or down may change.
         let kept = super::service::keeping(&stored.report, &manifest.tools, &tools, scanned);
         stored.report = KeptReport::Kept(std::sync::Arc::new(Report {
             head,
             scanned: kept,
         }));
-        // A store that cannot be written, a read-only cache among them, costs the next check its reuse, never this one its
-        // answer.
+        // Reporting this verdict is possible even when persisting it fails.
         let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
         Ok(CheckReport {
             root,

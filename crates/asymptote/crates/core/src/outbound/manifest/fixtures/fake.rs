@@ -4,8 +4,7 @@ use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{HookTable, Products};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookName, Manifest, Output, Pathspec, ProductRoot, Seconds,
-    Tool,
+    Argument, Argv, Fix, Group, Hook, HookName, Manifest, Output, ProductRoot, Seconds, Tool,
 };
 use asymptote_values::domain::violations::types::ToolId;
 
@@ -38,7 +37,6 @@ impl ManifestFake {
                         groups: vec![Group("lint".into())],
                         timeout: Seconds(60),
                         tolerance: std::collections::BTreeMap::new(),
-                        inputs: vec![Pathspec(".".into())],
                     })
                     .collect(),
                 members: Vec::new(),

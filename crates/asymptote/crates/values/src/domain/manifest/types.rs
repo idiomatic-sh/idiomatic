@@ -88,8 +88,6 @@ pub struct Tool {
     pub groups: Vec<Group>,
     /// How long it may run.
     pub timeout: Seconds,
-    /// The files it reads, which say whether its last run still holds: the product's own when the file names none.
-    pub inputs: Vec<Pathspec>,
     /// How far over its best each measure of its Bencher Metric Format, named by its slug, may rise before the run fails: a
     /// measure the file does not name is held to its best.
     pub tolerance: BTreeMap<MeasureName, Percent>,

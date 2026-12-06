@@ -5,7 +5,7 @@ use crate::cases::{Case, CaseName, Expect, Word, run};
 
 /// The file's text.
 type Input = &'static str;
-/// The tools read, `id:output:inputs`, joined.
+/// The tools read, `id:output:argument count`, joined.
 type Value = std::borrow::Cow<'static, str>;
 type Failure = String;
 
@@ -14,7 +14,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_written_tool_preserves_each_group_membership"),
         word: Word::Succeeds,
         input: || "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']",
-        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:2")),
     },
     Case {
         name: CaseName("a_tool_with_an_empty_group_array_is_refused"),
@@ -55,8 +55,8 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_sarif_tool_and_an_exit_status_tool_are_read"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\ninputs = [\".\", \"../shared\"]\n\n[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroups = [\"lint\"]\nfix = [\"fmt\", \"--write\"]\n",
-        expect: Expect::Value(std::borrow::Cow::Borrowed("lint:Sarif:2 fmt:ExitStatus:1")),
+        input: || "[[tools]]\nid = \"lint\"\nrun = [\"lint\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n\n[[tools]]\nid = \"fmt\"\nrun = [\"fmt\"]\ngroups = [\"lint\"]\nfix = [\"fmt\", \"--write\"]\n",
+        expect: Expect::Value(std::borrow::Cow::Borrowed("lint:Sarif:1 fmt:ExitStatus:1")),
     },
     Case {
         name: CaseName("a_perf_tool_reading_bencher_metric_format_is_read"),
@@ -245,7 +245,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\nparser = \"sarif\"\n",
         expect: Expect::Refusal(|actual| {
             if actual
-                == "unknown field `parser`, expected one of `id`, `run`, `fix`, `groups`, `output`, `timeout-seconds`, `inputs`, `tolerance-percent`"
+                == "unknown field `parser`, expected one of `id`, `run`, `fix`, `groups`, `output`, `timeout-seconds`, `tolerance-percent`"
             {
                 crate::cases::Selection::Matches
             } else {
@@ -266,19 +266,17 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("a_capture_in_inputs_is_read_as_written_and_expanded_on_disk"),
+        name: CaseName("braces_are_accepted_in_a_literal_command_argument"),
         word: Word::Succeeds,
-        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"{lang}\"]\ngroups = [\"check\"]\ninputs = [\"languages/{lang}\", \"crates\"]\n",
+        input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"{lang}\"]\ngroups = [\"check\"]\n",
         expect: Expect::Value(std::borrow::Cow::Borrowed("t:ExitStatus:check:2")),
     },
     Case {
-        name: CaseName("a_capture_in_run_that_no_input_writes_is_refused"),
+        name: CaseName("the_removed_inputs_key_is_refused"),
         word: Word::Refuses,
         input: || "[[tools]]\nid = \"t\"\nrun = [\"t\", \"-p\", \"x-{lang}\"]\ngroups = [\"check\"]\ninputs = [\"languages\"]\n",
         expect: Expect::Refusal(|actual| {
-            if actual
-                == "tool `t`: `run` uses `{lang}`, which no input captures: write it in one of its `inputs`, as in `<directory>/{lang}`"
-            {
+            if actual.contains("unknown field `inputs`") {
                 crate::cases::Selection::Matches
             } else {
                 crate::cases::Selection::Differs
@@ -286,22 +284,16 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("a_capture_in_fix_that_no_input_writes_is_refused"),
-        word: Word::Refuses,
+        name: CaseName("braces_are_accepted_in_a_fix_argument"),
+        word: Word::Succeeds,
         input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\nfix = [\"t\", \"{dir}\"]\ngroups = [\"lint\"]\n",
-        expect: Expect::Refusal(|actual| {
-            if actual.starts_with("tool `t`: `fix` uses `{dir}`, which no input captures") {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("t:ExitStatus:1")),
     },
     Case {
         name: CaseName("braces_around_no_name_are_text_in_run"),
         word: Word::Succeeds,
         input: || "[[tools]]\nid = \"g\"\nrun = [\"grep\", \"-E\", \"^={7}$\"]\ngroups = [\"lint\"]\n",
-        expect: Expect::Value(std::borrow::Cow::Borrowed("g:ExitStatus:1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("g:ExitStatus:3")),
     },
     Case {
         name: CaseName("an_empty_id_is_refused"),
@@ -352,7 +344,7 @@ fn told(text: Input) -> Result<String, Failure> {
                 "{}:{:?}{group}:{}{tolerance}",
                 tool.id.0,
                 tool.output,
-                tool.inputs.len()
+                tool.run.0.len()
             )
         })
         .collect();

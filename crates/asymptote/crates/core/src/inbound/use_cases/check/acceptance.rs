@@ -5,8 +5,8 @@ use cucumber::{given, then, when};
 use crate::Behavior;
 
 use asymptote_core::inbound::use_cases::check::fixtures::{
-    captured_product, captured_runs, change_captured, fixing, lock_state, measured_product,
-    request, scenario, scene, seed_lock, use_case,
+    expected_report, fixing, literal_product, lock_state, measured_product, request, scenario,
+    scene, seed_lock, use_case,
 };
 use asymptote_core::inbound::use_cases::check::interface::CheckUseCase as _;
 use asymptote_core::inbound::use_cases::check::types::{Against, CheckRequest, Fixing, Reuse};
@@ -165,7 +165,14 @@ fn measured(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::erro
             .filter(|run| run.reuse == Reuse::Reused)
             .map(|run| &*run.run.tool.0)
             .collect();
-        format!("; reused {}", reused.join("+"))
+        format!(
+            "; reused {}",
+            if reused.is_empty() {
+                "none".to_owned()
+            } else {
+                reused.join("+")
+            }
+        )
     } else {
         String::new()
     };
@@ -184,21 +191,41 @@ fn measured(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::erro
     Ok(())
 }
 
-/// Checks the captured product twice, the change applied between: the tools the second knew and reused, or the refusal.
-#[when(expr = "the captured product is checked after {string}")]
-fn captured(world: &mut Behavior, change: String) -> Result<(), Box<dyn std::error::Error>> {
-    let product = captured_product(&change)?;
+/// Exercise the real tool twice against the same persisted store.
+#[when("the literal product is checked twice")]
+fn literal(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
+    let product = literal_product()?;
     let root = product.path();
     let asked = CheckRequest {
         start: ProductRoot(root.display().to_string().into()),
+        fixing: Fixing::Fix,
         ..request()
     };
-    if let Err(error) = real_check(root).check(asked.clone()) {
-        world.answer = error.to_string().replace(&*root.display().to_string(), ".");
-        return Ok(());
+    for _ in 0..2_u8 {
+        let report = real_check(root).check(asked.clone())?;
+        assert!(
+            matches!(report.runs.as_slice(), [run] if &*run.run.tool.0 == "unit"),
+            "one literal id is reported after each invocation"
+        );
     }
-    change_captured(root, &change.into_boxed_str())?;
-    world.answer = captured_runs(&real_check(root).check(asked)?);
+    let calls = std::process::Command::new("git")
+        .current_dir(root)
+        .args([
+            "config",
+            "--file",
+            ".git/calls",
+            "--get-all",
+            "probe.argument",
+        ])
+        .output()?;
+    assert!(
+        calls.status.success(),
+        "the native Git observer has recorded the command arguments"
+    );
+    world.answer = std::str::from_utf8(&calls.stdout)?
+        .lines()
+        .collect::<Vec<_>>()
+        .join("+");
     Ok(())
 }
 
@@ -225,7 +252,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
     )?;
     std::fs::write(
         root.join("asymptote.toml"),
-        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\ninputs=[\"src/a.rs\",\"lint.sarif\"]\n",
+        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\n",
     )?;
     for args in [
         vec!["init", "--quiet"],
@@ -249,7 +276,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start.clone(), Reuse::Ran, true));
+        .push(expected_report(asked.start.clone(), true));
     match change.as_ref() {
         "no change" => {}
         "source and tool output edit" => {
@@ -269,24 +296,19 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         other => return Err(format!("unknown lifecycle change: {other}").into()),
     }
     let has_finding = change.as_ref() != "source and tool output edit";
-    let reuse = if change.as_ref() == "no change" {
-        Reuse::Reused
-    } else {
-        Reuse::Ran
-    };
     world
         .check_reports
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start.clone(), reuse, has_finding));
+        .push(expected_report(asked.start.clone(), has_finding));
     // A rebuilt batch must itself survive another independent reopen.
     world
         .check_reports
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start, Reuse::Reused, has_finding));
+        .push(expected_report(asked.start, has_finding));
     Ok(())
 }
 
@@ -301,64 +323,6 @@ fn complete_reports(world: &mut Behavior) {
         world.check_reports, world.expected_check_reports,
         "a reopened check answered other than its lifecycle expects"
     );
-}
-
-/// The complete observable result of the declared SARIF fixture, independent of any cached answer.
-fn expected_report(
-    root: ProductRoot,
-    reuse: Reuse,
-    has_finding: bool,
-) -> asymptote_core::inbound::use_cases::check::types::CheckReport {
-    use asymptote_core::inbound::use_cases::check::types::{CheckReport, ToolRun};
-    use asymptote_values::domain::judgement::types::{Inventory, Judgement, Run, Status, Verdict};
-    use asymptote_values::domain::violations::types::{
-        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId,
-        Suppression, ToolId, Violation,
-    };
-    let new = if has_finding {
-        vec![Violation {
-            path: RepoPath("src/a.rs".into()),
-            place: Place::Line(LineNumber(1)),
-            tool: ToolId("lint".into()),
-            rule: RuleId("r".into()),
-            level: Level::Warning,
-            suppression: Suppression::Unsuppressed,
-            message: MessageText("finding".into()),
-            // The production digest fingerprints the source line, replacing the tool-supplied hash.
-            fingerprint: Fingerprinted::Known(Fingerprint(2_039_020_613_143_530_717)),
-        }]
-    } else {
-        Vec::new()
-    };
-    CheckReport {
-        root,
-        runs: vec![ToolRun {
-            failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
-            run: Run {
-                tool: ToolId("lint".into()),
-                status: Status::Completed,
-                inventory: Inventory::Declared([RuleId("r".into())].into()),
-                reported: if has_finding {
-                    [RuleId("r".into())].into()
-                } else {
-                    std::collections::BTreeSet::default()
-                },
-            },
-            reuse,
-        }],
-        outcome: Judgement {
-            new,
-            ..Judgement::default()
-        },
-        verdict: if has_finding {
-            Verdict::Changed
-        } else {
-            Verdict::Pass
-        },
-        against: Against::Lock,
-        perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
-        failed_fixes: Vec::new(),
-    }
 }
 
 /// Opens an independent production connection and injects the real adapters.

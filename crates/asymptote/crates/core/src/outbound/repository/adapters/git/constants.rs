@@ -63,27 +63,6 @@ pub(super) const LS_FILES: [&str; 5] = [
 ];
 /// What separates a path's segments as the repository writes them.
 pub(super) const SEPARATOR: &str = "/";
-/// Which of the paths that follow are ignored, each answered on its own line, ignored or not.
-pub(super) const CHECK_IGNORE: [&str; 4] = ["check-ignore", "--verbose", "--non-matching", "--"];
-/// The status `CHECK_IGNORE` exits with when it answers that no path is ignored.
-pub(super) const NONE_IGNORED: i32 = 1;
-/// What begins the answer of `CHECK_IGNORE` for a path no pattern matches.
-pub(super) const UNMATCHED: &str = "::";
-/// What separates the pattern `CHECK_IGNORE` answers from the path.
-pub(super) const BEFORE_PATH: char = '\t';
-/// What separates the source, line and pattern `CHECK_IGNORE` answers.
-pub(super) const FIELD: char = ':';
-/// What begins a pattern that un-ignores what it matches.
-pub(super) const NEGATED: char = '!';
-/// The ignored files beneath the paths that follow.
-pub(super) const IGNORED: [&str; 6] = [
-    "ls-files",
-    "-z",
-    "--others",
-    "--ignored",
-    "--exclude-standard",
-    "--",
-];
 /// The untracked files that are not ignored.
 pub(super) const UNTRACKED: [&str; 4] = ["ls-files", "-z", "--others", "--exclude-standard"];
 /// Where the repository's index file is.

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::types::{Against, CheckPorts, CheckRequest, Fixing};
+use super::types::{Against, CheckPorts, CheckReport, CheckRequest, Fixing, Reuse};
 use super::use_case::CheckUseCaseImpl;
 use crate::application::accepted_state::service::AcceptedState;
 use crate::application::cached_report::service::CachedReport;
@@ -463,18 +463,7 @@ pub fn reading_a_range() -> Scenario {
 /// printing the log of [`scenario`].
 #[must_use]
 pub fn two_tools() -> Scenario {
-    use asymptote_values::domain::manifest::types::Pathspec;
-    let mut fake = ManifestFake::of(ROOT, &["lint", "docs"]);
-    for tool in &mut fake.manifest.tools {
-        tool.inputs = vec![Pathspec(
-            if *tool.id.0 == *"lint" {
-                "src/"
-            } else {
-                "docs/"
-            }
-            .into(),
-        )];
-    }
+    let fake = ManifestFake::of(ROOT, &["lint", "docs"]);
     Scenario {
         manifest: Arc::new(fake),
         tools: Arc::new(
@@ -500,7 +489,7 @@ pub fn two_tools() -> Scenario {
 /// The product with a perf tool `bench` beside `lint`: its median of `wall-ms` is 70.
 #[must_use]
 pub fn improving() -> Scenario {
-    use asymptote_values::domain::manifest::types::{Output, Pathspec, Seconds, Tool};
+    use asymptote_values::domain::manifest::types::{Output, Seconds, Tool};
     let mut fake = ManifestFake::of(ROOT, &["lint"]);
     fake.manifest.tools.push(Tool {
         id: ToolId("bench".into()),
@@ -510,7 +499,6 @@ pub fn improving() -> Scenario {
         groups: vec![Group("perf".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
-        inputs: vec![Pathspec(".".into())],
     });
     Scenario {
         manifest: Arc::new(fake),
@@ -564,34 +552,22 @@ pub fn improved(
     ))
 }
 
-/// The captured product's change that makes its manifest refused: its `run` writes a capture no input does.
-const UNCAPTURED: &str = "a capture no input names";
-
-/// A product on disk, in a git repository, whose one tool `unit` captures each directory of `areas` as `{area}` and
-/// runs once for each, over `areas/a` and `areas/b`; for `UNCAPTURED`, its `run` writes the capture and its inputs
-/// do not.
+/// A real command records the literal braces it received on each execution.
 ///
 /// # Errors
 ///
-/// When the directory cannot be written or git refuses to make it a repository.
-pub fn captured_product(change: &str) -> std::io::Result<tempfile::TempDir> {
+/// Returns the filesystem or Git error when the temporary checkout cannot be created.
+pub fn literal_product() -> std::io::Result<tempfile::TempDir> {
     let product = tempfile::tempdir()?;
     let root = product.path();
-    for area in ["a", "b"] {
-        let directory = root.join("areas").join(area);
-        std::fs::create_dir_all(&directory)?;
-        std::fs::write(directory.join("source.txt"), area)?;
-    }
-    let inputs = if change == UNCAPTURED {
-        "areas"
-    } else {
-        "areas/{area}"
-    };
     std::fs::write(
         root.join("asymptote.toml"),
-        format!(
-            "[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"test -f areas/{{area}}/source.txt\"]\ngroups=[\"check\"]\ninputs=[\"{inputs}\"]\n"
-        ),
+        r#"[[tools]]
+id = "unit"
+groups = ["check"]
+run = ["git", "config", "--file", ".git/calls", "--add", "probe.argument", "{area}"]
+fix = ["git", "config", "--file", ".git/calls", "--add", "probe.argument", "{fix}"]
+"#,
     )?;
     let git = std::process::Command::new("git")
         .args(["init", "-q"])
@@ -609,41 +585,57 @@ pub fn captured_product(change: &str) -> std::io::Result<tempfile::TempDir> {
     Ok(product)
 }
 
-/// Applies `change` to the captured product at `root` between its two checks: `nothing`, `an edit in a` (to
-/// `areas/a`), or `a new directory c` (`areas/c`, which no manifest names).
-///
-/// # Errors
-///
-/// When a file cannot be written, or the change is not one of these.
-pub fn change_captured(root: &std::path::Path, change: &str) -> std::io::Result<()> {
-    match change {
-        "nothing" => Ok(()),
-        "an edit in a" => std::fs::write(root.join("areas/a/source.txt"), "edited\n"),
-        "a new directory c" => {
-            std::fs::create_dir_all(root.join("areas/c"))?;
-            std::fs::write(root.join("areas/c/source.txt"), "c")
-        }
-        other => Err(std::io::Error::other(format!(
-            "unknown captured change: {other}"
-        ))),
-    }
-}
-
-/// The tools a check of the captured product knew and those of them it reused: `tools a+b; reused a`, or `none`.
+/// The complete observable result of the declared SARIF fixture, independent of any cached answer.
 #[must_use]
-pub fn captured_runs(report: &super::types::CheckReport) -> String {
-    let named = |reused: bool| {
-        let ids: Vec<&str> = report
-            .runs
-            .iter()
-            .filter(|run| !reused || run.reuse == super::types::Reuse::Reused)
-            .map(|run| &*run.run.tool.0)
-            .collect();
-        if ids.is_empty() {
-            "none".to_owned()
-        } else {
-            ids.join("+")
-        }
+pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
+    use super::types::ToolRun;
+    use asymptote_values::domain::judgement::types::{Inventory, Judgement, Run, Status, Verdict};
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RuleId, Suppression,
+        Violation,
     };
-    format!("tools {}; reused {}", named(false), named(true))
+    let new = if has_finding {
+        vec![Violation {
+            path: RepoPath("src/a.rs".into()),
+            place: Place::Line(LineNumber(1)),
+            tool: ToolId("lint".into()),
+            rule: RuleId("r".into()),
+            level: Level::Warning,
+            suppression: Suppression::Unsuppressed,
+            message: MessageText("finding".into()),
+            // The production digest fingerprints the source line, replacing the tool-supplied hash.
+            fingerprint: Fingerprinted::Known(Fingerprint(2_039_020_613_143_530_717)),
+        }]
+    } else {
+        Vec::new()
+    };
+    CheckReport {
+        root,
+        runs: vec![ToolRun {
+            failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+            run: Run {
+                tool: ToolId("lint".into()),
+                status: Status::Completed,
+                inventory: Inventory::Declared([RuleId("r".into())].into()),
+                reported: if has_finding {
+                    [RuleId("r".into())].into()
+                } else {
+                    std::collections::BTreeSet::default()
+                },
+            },
+            reuse: Reuse::Ran,
+        }],
+        outcome: Judgement {
+            new,
+            ..Judgement::default()
+        },
+        verdict: if has_finding {
+            Verdict::Changed
+        } else {
+            Verdict::Pass
+        },
+        against: Against::Lock,
+        perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
+        failed_fixes: Vec::new(),
+    }
 }

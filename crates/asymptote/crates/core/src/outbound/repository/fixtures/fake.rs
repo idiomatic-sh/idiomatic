@@ -3,8 +3,7 @@
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Files, IgnoredInputs, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles,
-    Worktree,
+    Files, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::types::Revision;
@@ -147,10 +146,6 @@ impl RepositoryPort for RepositoryFake {
                 .cloned()
                 .collect(),
         ))
-    }
-
-    fn ignored(&self, _inputs: &[Pathspec]) -> Result<IgnoredInputs, RepositoryError> {
-        Ok(IgnoredInputs::default())
     }
 }
 

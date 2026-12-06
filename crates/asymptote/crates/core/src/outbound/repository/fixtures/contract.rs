@@ -22,8 +22,6 @@ pub enum Question {
     ReadAt,
     /// The files the product holds.
     Files,
-    /// The ignored inputs among the product's pathspecs.
-    Ignored,
     /// The merge base of the head with itself.
     MergeBase,
     /// A revision no commit has.
@@ -72,12 +70,6 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Files,
         expect: Expect::Value(std::borrow::Cow::Borrowed("c.rs")),
-    },
-    Case {
-        name: CaseName("an_input_git_does_not_ignore_has_no_ignored_files"),
-        word: Word::Succeeds,
-        input: || Question::Ignored,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("0")),
     },
     Case {
         name: CaseName("a_commit_is_its_own_merge_base"),
@@ -182,11 +174,6 @@ pub fn check(adapter: &impl RepositoryPort) {
                 .map(|path| path.0.to_string())
                 .collect::<Vec<_>>()
                 .join(" "),
-            Question::Ignored => adapter
-                .ignored(&[Pathspec("c.rs".into())])?
-                .0
-                .len()
-                .to_string(),
             Question::MergeBase => if adapter.merge_base(&head, &head)? == head {
                 "head"
             } else {

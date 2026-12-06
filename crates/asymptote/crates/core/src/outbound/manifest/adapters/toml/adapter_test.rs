@@ -44,16 +44,12 @@ enum Question {
     Topmost,
     WriteNew,
     WriteExists,
-    /// A tool whose captured input matches no directory on disk.
-    CapturedUnbound,
     /// A workspace root that pins the asymptote that runs, found from a member.
     PinnedHere,
     /// A workspace root that pins another asymptote, found from a member.
     PinnedElsewhere,
     /// A workspace root that pins a caret requirement the asymptote that runs satisfies, found from a member.
     PinnedCaret,
-    /// A captured input that reaches an entry it cannot read.
-    CapturedNotText,
 }
 
 type Input = Question;
@@ -221,31 +217,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Refusal(|error| refused_member(error, "crates/a", "declares `hooks`")),
     },
     Case {
-        name: CaseName("a_captured_tool_whose_inputs_match_nothing_is_refused_naming_them"),
-        word: Word::Refuses,
-        input: || Question::CapturedUnbound,
-        expect: Expect::Refusal(|error| {
-            if matches!(error, ManifestError::Shape { reason, .. } if reason.contains("`test-{lang}`") && reason.contains("langauges/{lang}"))
-            {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
-    },
-    Case {
-        name: CaseName("a_captured_input_that_reaches_an_entry_it_cannot_read_is_refused"),
-        word: Word::Refuses,
-        input: || Question::CapturedNotText,
-        expect: Expect::Refusal(|error| {
-            if matches!(error, ManifestError::Unreadable { .. }) {
-                crate::cases::Selection::Matches
-            } else {
-                crate::cases::Selection::Differs
-            }
-        }),
-    },
-    Case {
         name: CaseName("a_manifest_is_never_written_over_another"),
         word: Word::Refuses,
         input: || Question::WriteExists,
@@ -400,23 +371,6 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
                 .create(&self::root(base), &minimal())
                 .map(|()| true)
         }
-        Question::CapturedUnbound => {
-            std::fs::create_dir_all(base.join("languages/go")).expect("a directory");
-            root(
-                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroups = [\"check\"]\ninputs = [\"langauges/{lang}\"]\n",
-            );
-            ManifestTomlAdapter.read(&self::root(base)).map(|_| true)
-        }
-        Question::CapturedNotText => {
-            std::fs::create_dir_all(base.join("languages/go/src")).expect("a directory");
-            root(
-                "[[tools]]\nid = \"test-{lang}\"\nrun = [\"t\"]\ngroups = [\"check\"]\ninputs = [\"languages/{lang}/src\"]\n",
-            );
-            let undo = unreadable_entry(base);
-            let answer = ManifestTomlAdapter.read(&self::root(base)).map(|_| true);
-            undo();
-            answer
-        }
         Question::Contract
         | Question::Nowhere
         | Question::Shape
@@ -425,33 +379,6 @@ fn workspace(question: Question, base: &std::path::Path) -> Result<Value, Failur
         | Question::PinnedElsewhere
         | Question::PinnedCaret => Ok(false),
     }
-}
-
-/// Makes `languages/go` of `base` an entry a captured input reaches but cannot read: on Unix a directory that cannot be
-/// searched, so the metadata of `languages/go/src` is refused, its own permissions restored after; on Windows a sibling whose name is no UTF-8 text (an unpaired
-/// surrogate). Answers what undoes it, so the temporary directory can be removed.
-#[cfg(unix)]
-fn unreadable_entry(base: &std::path::Path) -> impl FnOnce() {
-    use std::os::unix::fs::PermissionsExt as _;
-    let go = base.join("languages/go");
-    let captured = std::fs::metadata(&go).expect("the directory").permissions();
-    std::fs::set_permissions(&go, std::fs::Permissions::from_mode(0o000)).expect("the mode");
-    move || {
-        drop(std::fs::set_permissions(&go, captured));
-    }
-}
-
-/// Makes `languages/go` of `base` an entry a captured input reaches but cannot read: on Windows a sibling whose name is no
-/// UTF-8 text (an unpaired surrogate). Answers what undoes it.
-#[cfg(windows)]
-fn unreadable_entry(base: &std::path::Path) -> impl FnOnce() {
-    use std::os::windows::ffi::OsStringExt as _;
-    std::fs::create_dir_all(
-        base.join("languages")
-            .join(std::ffi::OsString::from_wide(&[0xD800])),
-    )
-    .expect("a directory");
-    || ()
 }
 
 fn root(directory: &std::path::Path) -> ProductRoot {
@@ -474,9 +401,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
         | Question::MemberDeclaresHooks
         | Question::Topmost
         | Question::WriteNew
-        | Question::WriteExists
-        | Question::CapturedUnbound
-        | Question::CapturedNotText => workspace(question, path),
+        | Question::WriteExists => workspace(question, path),
         Question::Contract => {
             std::fs::write(
                 path.join(FILE),

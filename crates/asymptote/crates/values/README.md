@@ -4,10 +4,6 @@ The values asymptote's core and its adapters share: what a tool reported, the ma
 
 ## Domains
 
-### captures
-
-The `{name}`s a tool's inputs write, what each takes on disk, and the tool each match makes.
-
 ### git
 
 The words of git's command line the adapters that run git share.
@@ -18,7 +14,7 @@ The git hook scripts `init` writes, and how it knows a script is its own.
 
 ### inputs
 
-The Merkle tree over a check's input files, and the digest each tool's pathspecs come to.
+Resolve product-relative pathspecs against a Git file listing.
 
 ### judgement
 

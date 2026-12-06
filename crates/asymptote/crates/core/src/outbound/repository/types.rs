@@ -1,9 +1,6 @@
 //! The types of the `repository` port: plain data, public fields and derives, with no constructor and no inherent
 //! impl.
 
-use std::collections::BTreeMap;
-
-use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::types::OperationText;
 use asymptote_values::domain::renames::types::{Introduction, Rename, RenameEvent};
 use asymptote_values::domain::violations::types::RepoPath;
@@ -47,22 +44,9 @@ pub struct Worktree {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Files(pub Vec<RepoPath>);
 
-/// For each input git ignores itself, the files beneath it, which git ignores too.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct IgnoredInputs(pub BTreeMap<Pathspec, Vec<RepoPath>>);
-
 /// What one git command printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Printed(pub Box<str>);
-
-/// Which of git's exit statuses answer a question.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answers {
-    /// Success alone.
-    OnSuccess,
-    /// Success, or the status `git check-ignore` exits with when no path is ignored.
-    OnSuccessOrNoneIgnored,
-}
 
 /// A git command line, after `git`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
