@@ -3,7 +3,6 @@ use super::super::super::crossings::add;
 use super::packed::CountingPacked;
 use super::{Contents, Crossings, LocalTable, NULL, ordinal, slot};
 use ryo_table::row_lookup::service as row_lookup;
-use ryo_table::table::schema as table_schema;
 use ryo_table::table::service as table;
 use ryo_table::{
     CellKind, CellWord, ColumnNumber, ColumnRead, Count, IndexSpare, KeyReach, MatchedRows,
@@ -35,7 +34,7 @@ impl<'a> CountingReader<'a> {
     }
     /// Translate a language cell without allocating.
     fn translate(table: &LocalTable, column: usize, value: CellWord) -> CellWord {
-        match table_schema::columns(&table.shape)[column].kind {
+        match table::columns(&table.shape)[column].kind {
             CellKind::Node if u64::from(value) != NULL => {
                 (u64::from(value) & u64::from(u32::MAX)).into()
             }
@@ -83,7 +82,7 @@ impl<'a> CountingReader<'a> {
             return;
         };
         if !matches!(
-            table_schema::columns(&table.shape)[column].kind,
+            table::columns(&table.shape)[column].kind,
             CellKind::Node | CellKind::Symbol
         ) {
             return;
@@ -134,15 +133,13 @@ impl<'a> CountingReader<'a> {
 impl StoredRead for CountingReader<'_> {
     fn width(&self) -> Count {
         match self.source {
-            Source::Local(table, _) => table_schema::columns(&table.shape).len().into(),
+            Source::Local(table, _) => table::columns(&table.shape).len().into(),
             Source::Piece(schema) => schema.width(),
         }
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
         match self.source {
-            Source::Local(table, _) => {
-                table_schema::columns(&table.shape)[slot(u32::from(column))].kind
-            }
+            Source::Local(table, _) => table::columns(&table.shape)[slot(u32::from(column))].kind,
             Source::Piece(schema) => schema.kind(column),
         }
     }

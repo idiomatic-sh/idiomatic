@@ -1,6 +1,5 @@
 //! Behavioral and allocation checks over the public traits and a private store.
 use super::store::model::{CountingStore, Factory, LocalTable, charge, sum_rows};
-use ryo_table::table::schema as table_schema;
 use ryo_table::table::service as table;
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CarryNumbers, CellKind, CellWord, ColumnNumber,
@@ -35,7 +34,7 @@ pub(crate) fn numbers(raw: &[u64]) -> Vec<CellWord> {
 /// Write a numbered first column for allocation checks.
 pub(crate) fn written(store: &mut CountingStore, schema: &Shape, count: usize) -> Rc<LocalTable> {
     let mut writer = store.write(schema, count.into());
-    let mut row = vec![CellWord::default(); table_schema::columns(schema).len()];
+    let mut row = vec![CellWord::default(); table::columns(schema).len()];
     for index in 0..count {
         row.fill(u64::from(ord(index)).into());
         writer.row(&row);
@@ -412,10 +411,7 @@ fn prepare_allocates_the_same_for_two_and_two_hundred_columns(blocks: fn() -> u6
         let prepared = store.prepare(&schema);
         assert_eq!(blocks(), before, "reference-only prepare");
         assert!(
-            std::ptr::eq(
-                table_schema::columns(&schema),
-                table_schema::columns(&prepared)
-            ),
+            std::ptr::eq(table::columns(&schema), table::columns(&prepared)),
             "shared metadata"
         );
     }
@@ -812,7 +808,7 @@ fn piece(
     sample: &[&[u64]],
 ) -> <CountingStore as Tables>::Packed {
     let table = rows(store, schema, sample);
-    let kept: Vec<_> = (0..ord(table_schema::columns(schema).len()))
+    let kept: Vec<_> = (0..ord(table::columns(schema).len()))
         .map(ColumnNumber::from)
         .collect();
     store

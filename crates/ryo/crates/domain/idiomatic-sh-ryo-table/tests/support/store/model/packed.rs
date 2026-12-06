@@ -1,6 +1,6 @@
 //! Sendable blocks and located answer rows for the local table fixture.
 use super::{CountingReader, NULL, ordinal, slot};
-use ryo_table::table::schema as table_schema;
+use ryo_table::table::service as table;
 use ryo_table::{
     AnswerLocation, CarryNumbers, CellKind, CellWord, ColumnIndex, ColumnNumber, Count,
     FileRenumbering, RowCount, RowNumber, Shape, StoredRead, TableError, WordRenumbering,
@@ -44,8 +44,8 @@ impl CountingPacked {
     ) -> Result<Self, TableError> {
         let origin = numbers.file(home)?;
         let rows = usize::from(reader.rows());
-        let mut payload = Vec::with_capacity(table_schema::columns(shape).len());
-        for (column, descriptor) in table_schema::columns(shape).iter().enumerate() {
+        let mut payload = Vec::with_capacity(table::columns(shape).len());
+        for (column, descriptor) in table::columns(shape).iter().enumerate() {
             if !retained.contains(&ordinal(column).into()) {
                 payload.push(None);
                 continue;
@@ -75,7 +75,7 @@ impl CountingPacked {
             home: origin,
             rows,
             payload,
-            indexes: table_schema::columns(shape)
+            indexes: table::columns(shape)
                 .iter()
                 .map(|_| OnceLock::new())
                 .collect(),
@@ -89,10 +89,7 @@ impl CountingPacked {
             ))
         };
         let mut block = Arc::try_unwrap(self.0).expect("exclusive packed block on receipt");
-        for (col, data) in table_schema::columns(&block.shape)
-            .iter()
-            .zip(&mut block.payload)
-        {
+        for (col, data) in table::columns(&block.shape).iter().zip(&mut block.payload) {
             for word in data.iter_mut().flatten() {
                 let bits = u64::from(*word);
                 if bits == NULL {
@@ -120,10 +117,10 @@ impl CountingPacked {
 }
 impl StoredRead for CountingPacked {
     fn width(&self) -> Count {
-        table_schema::columns(&self.0.shape).len().into()
+        table::columns(&self.0.shape).len().into()
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        table_schema::columns(&self.0.shape)[slot(u32::from(column))].kind
+        table::columns(&self.0.shape)[slot(u32::from(column))].kind
     }
     fn rows(&self) -> RowCount {
         self.0.rows.into()
@@ -143,10 +140,10 @@ pub(crate) struct CountingAnswers {
 }
 impl StoredRead for CountingAnswers {
     fn width(&self) -> Count {
-        (table_schema::columns(&self.shape).len() + 2).into()
+        (table::columns(&self.shape).len() + 2).into()
     }
     fn kind(&self, column: ColumnNumber) -> CellKind {
-        table_schema::columns(&self.shape)
+        table::columns(&self.shape)
             .get(slot(u32::from(column)))
             .map_or(CellKind::Number, |left_value| left_value.kind)
     }

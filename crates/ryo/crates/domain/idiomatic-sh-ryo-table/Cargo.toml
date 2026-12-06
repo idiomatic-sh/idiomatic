@@ -34,5 +34,9 @@ path = "benches/report.rs"
 name = "allocations"
 path = "tests/allocations.rs"
 
+[[test]]
+name = "row_key_heap"
+path = "benches/row_key/heap.rs"
+
 [lints]
 workspace = true

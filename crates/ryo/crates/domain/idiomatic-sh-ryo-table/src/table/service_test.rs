@@ -1,5 +1,5 @@
 use crate::table::service as table;
-use crate::{CellWord, Half, WordRenumbering};
+use crate::{CellKind, CellWord, Half, Shape, ShapeColumn, TableError, WordRenumbering};
 
 #[test]
 fn a_word_map_answers_base_own_reserved_and_absent_words() {
@@ -34,5 +34,21 @@ fn a_word_map_answers_base_own_reserved_and_absent_words() {
         table::run_word(&earlier, 4.into()),
         absent,
         "previous slot retained its own prefix"
+    );
+}
+
+#[test]
+fn a_column_past_the_row_is_refused() {
+    let shape = Shape::from(vec![ShapeColumn {
+        name: "b".to_owned().into(),
+        kind: CellKind::Flag,
+    }]);
+    assert_eq!(
+        table::column_number(&shape, table::name_literal(b"a")),
+        Err(TableError::NoSuchColumn {
+            name: "a".to_owned().into(),
+            shape
+        }),
+        "missing column and original shape"
     );
 }
