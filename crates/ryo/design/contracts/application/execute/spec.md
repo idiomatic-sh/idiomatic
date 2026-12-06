@@ -975,6 +975,58 @@ count (per element), and the five unit services (`ScanningService`, `CarryingSer
 `CompletenessService`, `FileRelationsService`), which take no kit and are measured at the points around them. The point
 type `ExecutePoint` and its `From<ExecutePoint> for PointName` are private.
 
+### 9.1 Component replays
+
+Execute uses the nu-hex source roles in [its sheet](sheet.md). Each bench file exercises its own production
+component directly. These are all seven covered implementation files in [the move inventory](moves.tsv).
+
+| Production source | Replay file |
+|---|---|
+| `src/inbound/use_cases/scan/use_case.rs` | `benches/inbound/use_cases/scan.rs` |
+| `src/domain/scanning/service.rs` | `benches/domain/scanning.rs` |
+| `src/domain/screening_pass/service.rs` | `benches/domain/screening_pass.rs` |
+| `src/domain/carrying/service.rs` | `benches/domain/carrying.rs` |
+| `src/domain/crossing_origins/service.rs` | `benches/domain/crossing_origins.rs` |
+| `src/domain/completeness/service.rs` | `benches/domain/completeness.rs` |
+| `src/domain/file_relations/service.rs` | `benches/domain/file_relations.rs` |
+
+Tastemaker enforces three rules on this layout.
+
+1. Each covered source file has its matching bench file.
+2. Each matching bench file contains at least one implementation of the shared dev-tooling trait `ReplayCase`.
+3. Every type implementing that trait in the file has a name ending in `Replay`. The crate chooses the prefix.
+
+`benches/performance.rs` is the Cargo entry point for the shared runner. Compile the case modules in the
+package's optimized library test harness under `#[cfg(test)]` at their owning modules. The runner selects
+cases there so even a private service and its result can be exercised directly. Prepare the harness before
+sampling. This keeps test access private and allows each case to run from a clean checkout with only the
+execute package and its dependencies. Keep the existing N/4N growth checks.
+
+Use a crate-owned capture from a pinned Django run. Record its project and engine revisions, settings,
+file identity, worker state and fixture digest alongside the expected outputs. Restore inputs and recorded
+collaborator replies in the original order. The shared runner supplies the kit, calls `prepare` before each
+sample, measures `run`, and calls `verify` after measurement. Two independently selectable examples follow.
+
+| Case | Prepare | Run | Verify |
+|---|---|---|---|
+| `ScanReplay` | Construct the production `ScanUseCaseImpl` with fixture-backed ports, the recorded scan input and worker scratch. | Call `ScanUseCase::scan` for that file. | Compare the scan counters, ordered findings, frontier writes and observed collaborator calls against the capture. |
+| `ScreeningPassReplay` | Construct the production `ScreeningPassService` with the recorded screen responses and runner's kit. Restore the file's lent facts, symbols and scratch. | Call `ScreeningPass::pass` directly. | Compare the ordered binding identities and verdicts in `ScreenedFile::rules()` against the capture. |
+
+For a local comparison, run the selected case on reference and candidate with the same capture and tool settings.
+Both must reproduce the expected result. Keep fixture decoding and verification outside the measured interval.
+The per-file case can report its CPU and the allocation or heap evidence from their separate profiler runs.
+For a hot helper, measure the captured batch and retain the enclosing production point specified above.
+
+### 9.2 Whole-program proof
+
+Run the metered executable on the same pinned project and settings. The root supplies the kit to the real
+scan and screening implementations and their dependencies. Verify the full findings against the reference.
+For a captured file that exercises both screening passes, check its `execute.scan` span and the nested
+`execute.scan.contents`, `execute.scan.fill` and `execute.scan.checks` spans. Compare local evidence using
+the same point names and capture identity. Separate inclusive scan time from child time. Report process-wide
+heap at process scope. Require the applicable tool evidence and documented host refusals specified in
+[the profiling contract](../../profiling.md#92-where-the-numbers-come-out).
+
 ## 10. Decisions
 
 | # | Decision | Outcome | State | Why |

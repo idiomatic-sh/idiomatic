@@ -28,7 +28,7 @@ layer never import the store, and a second store can swap in at the edge with no
 | the refusals of a fill, a carry and a population (`TableError`) | the hand-over's file and word numbers: the mapper lent by FileHandover::numbers |
 | the cell words both table and tree name: `Position`, `Offset`, `ByteSpan` with `NO_SPAN`, `Count`, `NameText`, `Half` | a file's syntax tree: domain/tree |
 | one column's index (`ColumnIndex` with `key_of`, `IndexSpare`, `IndexKey`) and a row's inline key (`InlineKey`) | when an index is built and kept, grouping lists: the store, operators |
-| private table tests and local probe implementations | measuring the contract’s calls: the store’s points |
+| private table tests, replay cases and the index-build point | measurement of concrete store operations: outbound/store |
 
 ## 3. Definitions
 
@@ -56,7 +56,7 @@ layer never import the store, and a second store can swap in at the edge with no
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| none | rustc-hash =2.1.3 (`ReservedWords`' map and `ColumnIndex`'s, build 139's `FxHashMap`); dev: dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
+| measure (the injected Instruments trait) | rustc-hash =2.1.3 (`ReservedWords`' map and `ColumnIndex`'s, build 139's `FxHashMap`); dev: dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
 
 ## 5. Contract
 
@@ -384,18 +384,19 @@ impl WordMap {
 /// One or several columns' rows by key, built once per table and column set, borrowed by key (build 139's `Index`,
 /// finish.rs:3787-3912): dense offsets when the keys are small, else a flat hash of each key's run of rows.
 pub struct ColumnIndex { /* private: as build 139's `Index`, its rows as `RowNumber` */ }
-impl ColumnIndex {
-    /// Builds the index over `rows` rows, reading each row's key, with buffers from the spare.
-    pub fn build(rows: RowCount, key: impl Fn(RowNumber) -> IndexKey, spare: &mut IndexSpare) -> Self;
-    /// Builds the index over keys the caller filled (one per row); the key list goes to the spare after.
-    pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) -> Self;
-    /// The key's rows in row order; an absent key answers the empty slice.
-    pub fn get(&self, key: IndexKey) -> MatchedRows<'_>;
-    /// Gives the index's buffers back to the spare, within build 139's caps (its `Drop`, finish.rs:3816-3837).
-    pub fn give_back(self, spare: &mut IndexSpare);
-    /// The multi-column key of a row's cells (finish.rs:3914-3927); one cell is its own key.
-    pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
-}
+// Public free functions in row_lookup/service.rs.
+/// Fills the key list and passes the caller's kit to from_keys.
+pub fn build<I: Instruments>(rows: RowCount, key: impl Fn(RowNumber) -> IndexKey,
+    spare: &mut IndexSpare, kit: &I) -> ColumnIndex;
+/// Builds postings once for the filled keys and returns key storage to the spare.
+pub fn from_keys<I: Instruments>(rows: RowCount, keys: Vec<IndexKey>,
+    spare: &mut IndexSpare, kit: &I) -> ColumnIndex;
+/// Borrows the key's matching rows in source order.
+pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_>;
+/// Returns retained buffers within the existing caps.
+pub fn give_back(index: ColumnIndex, spare: &mut IndexSpare);
+/// Computes the key of a row's cells.
+pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
 /// The buffers of given-back indexes and the build scratch, held per worker by the index's holder (build 139's
 /// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); defined in `row_lookup/types.rs`.
 pub struct IndexSpare { /* private */ }
@@ -718,7 +719,7 @@ Feature: One store per worker
 | `Shape::from(Vec<ShapeColumn>)` (value) | the step's columns | plan, at prep |
 | `ryo_table::table::service::reserved_words` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run |
 | `ryo_table::table::service::word_map` (value) | the base words' run numbers and the run's `ReservedWords` | execute, first nonempty Symbol bind per slot: refresh base on identity change, intern only unseen own suffix; clear own prefix per file |
-| `ryo_table::row_lookup::service::build`, `ryo_table::row_lookup::service::from_keys` (value) | the rows, each row's key (or the filled keys), the holder's `IndexSpare` | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
+| `ryo_table::row_lookup::service::build`, `ryo_table::row_lookup::service::from_keys` | the rows, each row's key (or the filled keys), the holder's `IndexSpare` and its injected kit | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
 | `ryo_table::row_key::service::from_cells` (value) | a row's cells | operators' grouping kernels on insertion, once per new key |
 
 | Never builds or reaches for itself | Handed in instead |
@@ -733,29 +734,48 @@ Feature: One store per worker
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| none | value methods run inside measured caller boundaries; every point of the contract is placed by its implementer in `ryo_store` (`StorePoint`: `store.tables.*`, `store.writer.*`, `store.fill.*`) | no |
+| `TablePoint::BuildIndex` (`table.row_lookup.build`) | `row_lookup::service::from_keys`, around construction of the index from the filled keys. `build` forwards the kit when it delegates. | input keys / indexed rows |
 
-AnswerWrite::answer runs per kept row under answer publication. CarryNumbers::file runs per home and retained File
-cell; CarryNumbers::word runs per mapped Symbol cell under pack.
+The store and operators pass their injected kit. A metered Django run records the table point under
+the calling operation. For each completed build, require one balanced enter/leave pair and equal
+input and indexed-row counts. The default product passes the Off implementation from its root.
+Keep per-key probes, per-row key construction, cell reads and per-token translations inside their
+enclosing points. Replays measure sequences of these calls in batches.
 
-Places with deliberately no point: `cell`, `ColumnRead::at` (per cell), `matching`, `rows_of`, `find`,
-`ryo_table::row_lookup::service::get` (per key), `ryo_table::row_key::service::from_cells` and `TableWrite::row` (per row), `ryo_table::table::service::own`, `ryo_table::table::service::run_word` and
-`ryo_table::table::service::reserve` (per token). `ryo_table::row_lookup::service::build` and `from_keys` run once per table and column set and are
-timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's Divan
-target reports elapsed time from concept-local workloads (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
-`word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`, `inline_key/of`) at N and 4N; the
-contract's calls are benched by the store's bench through `Stores`. Each source service
-(`src/<concept>/service.rs`) must have its workload (`benches/<concept>/workload.rs`),
-and benchmark subjects must correspond to source services in the same crate. Registration and reporting
-are files at the benchmark root. Each concept chooses the metrics its implementation supports. For a
-retained key of four or five cells, `row_key_heap` measures both allocation count and allocated bytes.
+### 9.1 Domain replay example
 
-Run the elapsed and allocation measurements from the Ryo workspace:
+Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. The bench file contains at least
+one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
+`Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.
 
-```sh
-cargo bench -p idiomatic-sh-ryo-table --bench performance
-cargo test -p idiomatic-sh-ryo-table --test row_key_heap -- --nocapture
+```text
+benches/
+├── performance.rs    # Cargo entry point for the shared runner
+├── row_lookup.rs     # FromKeysReplay and GetReplay
+├── row_key.rs        # grouping keys from row_key::service::from_cells
+└── table.rs          # word translations from table::service::{word_map,own,run_word}
 ```
+
+1. Capture an index build and its lookup sequence from a pinned Django run. Keep the corpus and
+   Ryo revisions, workload settings, stable point, row count, ordered keys with duplicates, spare
+   buffer capacities, expected rows per lookup and fixture digest with the crate-owned fixture.
+2. In `row_lookup.rs`, `FromKeysReplay::prepare` restores the keys and spare. Its `run` calls
+   production `from_keys` with the runner's kit. Its `verify` compares lookup results against the
+   captured row IDs in order. `GetReplay` prepares the index first and measures just the captured
+   probe sequence. Both preserve empty answers for missing keys.
+3. From a clean checkout, run `cargo bench -p idiomatic-sh-ryo-table --bench performance` from
+   the Ryo workspace. The runner performs setup and verification outside measurement. Compare the
+   reference and candidate for the same selected case, fixture digest and collector settings.
+   Retain the N/4N growth checks and the four/five-cell DHAT allocation check as separate proofs.
+4. At integration, verify findings on the metered Django workload and check the expected table
+   point and row counts against the capture. Match the isolated build to that point. The collector
+   checks applicable tool outputs under the profiling contract, including separate allocator runs.
+
+The existing synthetic Divan suite runs `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
+`word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get` and `inline_key/of`
+at N and 4N for growth. Run `cargo test -p idiomatic-sh-ryo-table --test row_key_heap -- --nocapture`
+for the isolated four/five-cell allocation proof. The store continues to measure its concrete table,
+writer, fill and factory operations through `Stores` in its own crate.
 
 ## 10. Decisions
 
