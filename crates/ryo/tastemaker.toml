@@ -1892,3 +1892,11 @@ description = "The replay payload declared by the sibling case manifest."
 alias = "symbols-benchmarks"
 spec = "idiomatic.ryo/domain-benchmarks"
 include = ["crates/domain/idiomatic-sh-ryo-symbols"]
+
+[[rules]]
+rule = "idiomatic.ryo/must-use-reason"
+include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
+
+[[rules]]
+rule = "idiomatic.ryo/nonblank-ignore-reason"
+include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]

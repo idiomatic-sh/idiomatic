@@ -13,7 +13,7 @@ pub struct OperationId(&'static str);
 
 impl OperationId {
     /// Names one production operation.
-    #[must_use]
+    #[must_use = "use this ID to name the operation in its replay case"]
     pub const fn new(name: &'static str) -> Self {
         Self(name)
     }

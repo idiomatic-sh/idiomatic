@@ -142,8 +142,23 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
     }
 }
 
-/// Borrows the ordered posting for a key, empty for an absent key.
-#[must_use]
+/// Borrows the zero-based row numbers that match a key, in their original input order.
+/// A key absent from the index returns an empty slice.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_measure::instruments::service::off;
+/// use ryo_table::{IndexKey, IndexSpare, RowNumber};
+/// use ryo_table::row_lookup::service::{from_keys, get};
+///
+/// let keys = [7, 3, 7, 5, 7].map(IndexKey::from).to_vec();
+/// let index = from_keys(keys.len().into(), keys, &mut IndexSpare::default(), &off());
+///
+/// assert_eq!(get(&index, 7.into()).0, [0, 2, 4].map(RowNumber::from));
+/// assert!(get(&index, 9.into()).0.is_empty());
+/// ```
+#[must_use = "read the returned posting list to find the rows matching this key"]
 pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
     let range = if index.offsets.is_empty() {
         index.spans.get(&key).map(|posting| {

@@ -11,7 +11,7 @@ pub struct InstrumentsService;
 pub use InstrumentsService as InstrumentsOff;
 
 /// Constructs an adapter that discards every observation.
-#[must_use]
+#[must_use = "pass the returned adapter to the operation to disable its measurements"]
 pub const fn off() -> InstrumentsOff {
     InstrumentsOff
 }
@@ -36,7 +36,7 @@ impl Instruments for InstrumentsService {
 /// # Panics
 ///
 /// Panics if the bytes are invalid UTF-8.
-#[must_use]
+#[must_use = "pass the point name to the instrumentation call that records it"]
 pub const fn point_literal<const N: usize>(bytes: &'static [u8; N]) -> PointName {
     PointName(name_literal(bytes))
 }
@@ -46,7 +46,7 @@ pub const fn point_literal<const N: usize>(bytes: &'static [u8; N]) -> PointName
 /// # Panics
 ///
 /// Panics if the bytes are invalid UTF-8.
-#[must_use]
+#[must_use = "pass the outcome name to the instrumentation call that records it"]
 pub const fn outcome_literal<const N: usize>(bytes: &'static [u8; N]) -> OutcomeName {
     OutcomeName(name_literal(bytes))
 }

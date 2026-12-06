@@ -57,7 +57,7 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
 | S2 | Public interface equals api.txt | prints nothing (204 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
-| S3 | Every tests.tsv test passes | all 47 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
+| S3 | Every tests.tsv test passes | all 48 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no non-std crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:87) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
@@ -190,11 +190,12 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
       `build` forwards it to `from_keys`, which records one aggregate build. The store retains the
       points for its concrete table operations. Item 6 lists per-row and per-cell exclusions.
 
-5. WRITE THE TESTS (tests.tsv, 47 rows)
-   All 47 rows belong to table: 4 restated tests and 43 local cases. See [domain test suites](../../PATTERN.md#domain-test-suites).
+5. WRITE THE TESTS (tests.tsv, 48 rows)
+   Table owns all 48 rows, including 4 restated tests and 44 local cases. See [domain test suites](../../PATTERN.md#domain-test-suites).
 
    | Proves | Tests | File |
    |---|---|---|
+   | public row lookup example | `row_lookup::service::get` (rustdoc) | src/row_lookup/service.rs |
    | public Django row lookups | `django_index_returns_captured_rows` | tests/suites/row_lookup/contract.rs |
    | inline/heap boundary | `allocation_at_the_inline_boundary` | tests/suites/row_key/allocations.rs |
    | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | tests/suites/table/contract.rs |
