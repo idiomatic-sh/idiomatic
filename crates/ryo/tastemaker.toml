@@ -1836,7 +1836,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-measure/src/lib.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
@@ -1844,7 +1844,7 @@ inventory = [
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml"
 description = "The production span records declared by the sibling capture manifest."
 
 [[rules]]

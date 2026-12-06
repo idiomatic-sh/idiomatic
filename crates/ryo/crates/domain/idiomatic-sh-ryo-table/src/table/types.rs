@@ -200,7 +200,7 @@ pub struct MatchedRows<'a>(pub &'a [RowNumber]);
 pub enum RowHit {
     /// The row is the one sought: stop.
     Hit,
-    /// Go on to the next row.
+    /// Continue searching subsequent rows.
     Miss,
 }
 

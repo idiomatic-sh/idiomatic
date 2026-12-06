@@ -7,6 +7,8 @@ license.workspace = true
 repository.workspace = true
 publish = true
 description = "Ryo executable-program ownership, admission and invocation lifecycle"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
 autobenches = false
 
 [lib]
@@ -16,8 +18,6 @@ name = "ryo_execution"
 ryo_execution_domain = { package = "idiomatic-sh-ryo-execution-domain", path = "../execution_domain", version = "0.2.0" }
 ryo_matching = { package = "idiomatic-sh-ryo-matching", path = "../matching", version = "0.2.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.2.0" }
-thiserror.workspace = true
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../language", version = "0.2.0" }
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../values", version = "0.2.0" }
 
 [dev-dependencies]
@@ -25,11 +25,10 @@ idiomatic-sh-ryo-execution = { path = ".", features = ["fixtures"] }
 ryo_query_language = { package = "idiomatic-sh-ryo-query_language", path = "../query_language", version = "0.2.0", features = ["fixtures"] }
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../values", version = "0.2.0", features = ["fixtures"] }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.2.0", features = ["fixtures"] }
-ryo_language = { package = "idiomatic-sh-ryo-language", path = "../language", version = "0.2.0", features = ["fixtures"] }
 
 [features]
 # Test support, not a public API: it may change without notice. Only a dev-dependency or this crate's own `fixtures` switches it on (`fixtures-feature`).
-fixtures = ["ryo_execution_domain/fixtures", "ryo_values/fixtures", "ryo_relations/fixtures", "ryo_language/fixtures"]
+fixtures = ["ryo_execution_domain/fixtures", "ryo_values/fixtures", "ryo_relations/fixtures"]
 
 [lints]
 workspace = true

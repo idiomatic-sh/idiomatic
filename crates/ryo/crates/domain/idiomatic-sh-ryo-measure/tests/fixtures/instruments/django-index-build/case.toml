@@ -9,9 +9,9 @@ producer = "On the engine revision above, run cargo bench --locked -p idiomatic-
 table_capture_sha256 = "100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f"
 selection = "One completed point with no outcome in the selected operation. Timing values vary and are excluded."
 [[files]]
-path = "spans.tsv"
+path = "span.toml"
 roles = ["input", "expected"]
-sha256 = "5d51a661180fc3125e933a3e88cdb9d0d486f33c3f64b0e39ac3019252dfa622"
+sha256 = "61561006f7a55c4cb9b9f901f5724e610a036012f5c1b59eb4dbf415aa6764ea"
 [operations]
 "measure.instruments.span" = 1
 # Reproduce the captured call on an independent recorder during preparation. The timed Off adapter emits no points.

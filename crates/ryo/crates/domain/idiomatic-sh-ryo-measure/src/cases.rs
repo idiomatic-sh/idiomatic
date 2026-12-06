@@ -4,18 +4,18 @@ use std::fmt::Debug;
 
 /// Selects the operation's successful cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Word {
+pub enum Word {
     /// The subject produces the expected answer.
     Succeeds,
 }
 
 /// Identifies a row in failure reports.
 #[derive(Clone, Copy, Debug)]
-pub(crate) struct CaseName(pub &'static str);
+pub struct CaseName(pub &'static str);
 
 /// The value or failure expected from the subject.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum Expect<Value, Failure> {
+pub enum Expect<Value, Failure> {
     /// The subject completed.
     Value(Value),
     /// The subject returned the indicated failure.
@@ -33,7 +33,7 @@ impl<Value, Failure> From<Result<Value, Failure>> for Expect<Value, Failure> {
 
 /// One named input and its expected answer.
 #[derive(Debug)]
-pub(crate) struct Case<Input, Value, Failure> {
+pub struct Case<Input, Value, Failure> {
     /// Identifies the failed row.
     pub name: CaseName,
     /// Selects the runner.
@@ -49,7 +49,8 @@ pub(crate) struct Case<Input, Value, Failure> {
 /// # Panics
 ///
 /// Panics when the word selects no rows or a subject produces an unexpected answer.
-pub(crate) fn run<Input, Value, Failure>(
+#[cfg(test)]
+pub fn run<Input, Value, Failure>(
     cases: &[Case<Input, Value, Failure>],
     word: Word,
     subject: fn(Input) -> Result<Value, Failure>,

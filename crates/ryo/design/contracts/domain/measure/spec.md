@@ -27,7 +27,7 @@ idiomatic-sh-ryo-measure/
     │   └── instruments/
     │       └── django-index-build/
     │           ├── case.toml
-    │           └── spans.tsv
+    │           └── span.toml
     ├── suites/
     │   └── instruments/
     │       ├── check_paths.py
@@ -160,10 +160,8 @@ outbound/profile/spec.md section 10 for the package and tools.
 /// every composition passes (the product, every plain gate image, `Linter::new`, the `ryo` binary). Derives Clone, Copy,
 /// Debug, Default.
 pub struct InstrumentsService;
-/// Product name for the zero-work service, also re-exported at the root.
-pub use InstrumentsService as InstrumentsOff;
 /// Constructs the default adapter for product compositions.
-pub const fn off() -> InstrumentsOff { InstrumentsService }
+pub const fn off() -> InstrumentsService { InstrumentsService }
 /// Makes point calls compile away in product compositions.
 impl Instruments for InstrumentsService {
     /// Carries no runtime state across a span.

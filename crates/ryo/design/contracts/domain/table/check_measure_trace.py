@@ -1,7 +1,6 @@
 """Check the adapter-call trace against the original reference index after both crates join."""
 
 import argparse
-import csv
 import hashlib
 import json
 from pathlib import Path
@@ -32,12 +31,12 @@ def verify(index_dir, span_dir):
     index = json.loads(encoded[8:])["index"]
     expected = dict(
         point=index_case["point"],
-        calls="1",
-        rows_in=str(len(index["keys"])),
-        rows_out=str(len(index["rows"])),
+        calls=1,
+        rows_in=len(index["keys"]),
+        rows_out=len(index["rows"]),
     )
-    trace = artifact(span_dir, span_case, "spans.tsv").decode().splitlines()
-    if list(csv.DictReader(trace, delimiter="\t")) != [expected]:
+    trace = tomllib.loads(artifact(span_dir, span_case, "span.toml").decode())
+    if any(type(trace.get(key)) is not type(value) for key, value in expected.items()) or trace != expected:
         raise ValueError(
             f"adapter trace disagrees with the reference point and posting counts: expected {expected}"
         )
