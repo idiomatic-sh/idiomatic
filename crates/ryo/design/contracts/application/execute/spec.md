@@ -166,6 +166,22 @@ idiomatic-sh-ryo-execute/
         └── mocks.rs
 ```
 
+### Execute test placement audit for review
+
+The [test inventory](tests.tsv) names 185 cases. Of 181 source-owned cases, 151 are Rust scan use-case cases, 11 are scenarios in the scan acceptance feature, 17 belong to scanning, one to completeness and one to screening pass. Four cases use package test targets. The following proposal applies to execute and preserves those case IDs.
+
+| Owner and access | Proposed placement |
+| --- | --- |
+| Public scan use case, crossing counts and worker substitution | `tests/suites/inbound/use_cases/scan/contract.rs` holds `scan_crossings_equal_the_cells_read` and `replacement_owns_its_worker`. Register both as ordinary libtest cases. |
+| Public scan use case, point accounting | `tests/suites/inbound/use_cases/scan/points.rs` holds `execute_enters_every_point`. It checks every expected enter, leave and outcome, independently of elapsed time. |
+| Public scan use case, heap | `tests/suites/inbound/use_cases/scan/allocations.rs` holds `scan_allocates_nothing_per_cell`. The dedicated allocator target owns the DHAT process. |
+| Scan orchestration and native BDD | Keep private Rust cases under the owning `use_case_test` module. Keep the 11 named scenarios, steps and `tests/bdd.rs` in their native acceptance harness. |
+| Private domain services | Keep module tests beside `carrying`, `completeness`, `crossing_origins`, `file_relations`, `scanning` and `screening_pass`. An independently justified public service contract would use `tests/suites/domain/<service>/contract.rs`. |
+
+A domain crate can use a subject such as `tests/suites/row_lookup/` because its source assigns one service owner to that subject. A nu-hex crate can have both an inbound use case and a domain service for the same subject. Keeping the source role in the path identifies which implementation the test drives. Execute has seven independently replayable implementations, one use case and the six services above. Section 9.1 maps all seven. Replays that reach private constructors, methods or outputs compile into the optimized library harness under `#[cfg(test)]`.
+
+The [move inventory](moves.tsv) and [sheet](sheet.md) specify the local doubles. A recording `CrossFileSink` and `HostTables` collect calls, and fixed `ProjectTables` supplies answers. `CrossingRun` counts the real trait calls made by the production scan, `LocalOff` removes observation for the allocation proof, `PointRecorder` checks point events and `ScriptedWorker` tests worker ownership. Keep each double local to its consumers. The checked real-project input and expected outputs belong under `tests/fixtures/`.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
