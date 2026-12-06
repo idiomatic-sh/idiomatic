@@ -2,6 +2,7 @@
 import argparse
 import difflib
 import os
+import re
 import shutil
 import subprocess
 import tarfile
@@ -62,6 +63,26 @@ def check_archive():
     if scanned != "2":
         raise ValueError(f"file scanner reported {scanned!r}, expected two files and zero skips")
     print("standalone Cargo file-scanner: 2 files")
+    (client / "src/main.rs").write_text("""
+use instrumentation::{Instruments as _, MeasurementCount, recording::Recorder};
+fn main() {
+    let kit = Recorder::default();
+    kit.leave(kit.enter("independent.scanner".into()), &[MeasurementCount {
+        name: "files_scanned".into(), value: 0.into(),
+    }]);
+    let report = kit.snapshot().unwrap();
+    let count = report.threads[&std::thread::current().id()].points["independent.scanner"].counts["files_scanned"];
+    assert_eq!(count, 0);
+}
+""")
+    missing = subprocess.run(["cargo", "check", "--locked", "--offline"], cwd=client, capture_output=True, text=True)
+    if missing.returncode == 0 or not re.search(r"unresolved import .*instrumentation::recording", missing.stderr):
+        raise ValueError(f"default unexpectedly exposed the recorder or failed for another reason: {missing.stderr}")
+    manifest = client / "Cargo.toml"
+    manifest.write_text(manifest.read_text().replace('path="/subject"', 'path="/subject",features=["recording"]'))
+    run("cargo", "run", "--locked", "--offline", "--quiet", cwd=client)
+    print("independent Cargo client: recorder unavailable by default and working when selected")
+
 
 
 def archive(output_parent, api_tool):

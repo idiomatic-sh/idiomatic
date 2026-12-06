@@ -8,6 +8,8 @@
 //! Off.leave(start, &[count]);
 //! ```
 mod interface;
+#[cfg(feature = "recording")]
+pub mod recording;
 mod service;
 mod types;
 

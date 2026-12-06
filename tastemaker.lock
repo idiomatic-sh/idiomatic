@@ -11,7 +11,7 @@ global-tool-dependencies = "0.1.0"
 
 [packages."idiomatic.arch".specs]
 ci = "0.2.0"
-global-instrumentation = "0.1.0"
+global-instrumentation = "0.1.1"
 workflows = "0.2.0"
 
 [packages."idiomatic.arch".templates]

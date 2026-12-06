@@ -14,10 +14,10 @@ def output(*args):
     return subprocess.check_output(args, cwd=PACKAGE, text=True)
 
 
-def run_proof():
+def run_proof(*features):
     if output("valgrind", "--version").strip() != PIN:
         raise ValueError(f"expected {PIN} (repository tool pin)")
-    result = output("cargo", "bench", "--offline", "--locked", "--bench", "off", "--no-run", "--message-format=json")
+    result = output("cargo", "bench", "--offline", "--locked", "--bench", "off", "--no-run", "--message-format=json", *features)
     binary, = [row["executable"] for row in map(json.loads, result.splitlines()) if row.get("executable")]
     with tempfile.TemporaryDirectory(prefix="instrumentation-ir-") as tmp:
         counts = {}
@@ -63,3 +63,4 @@ def run_proof():
 
 if __name__ == "__main__":
     run_proof()
+    run_proof("--features", "recording")

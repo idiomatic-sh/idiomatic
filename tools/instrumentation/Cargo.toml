@@ -16,6 +16,7 @@ name = "instrumentation"
 
 [features]
 default = []
+recording = []
 
 [dev-dependencies]
 dhat = "=0.3.3"
