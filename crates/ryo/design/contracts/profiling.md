@@ -279,6 +279,8 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    answer after collection. Include destruction in `run` when release is part of the production operation.
    Otherwise retain the result through verification and dispose of it outside the sample.
    The shared runner's TOML adapter checks artifact bytes against the manifest before exposing a capture.
+   Its public capture view returns verified bytes and counts to case decoders. Its argument parser and Divan
+   report reader own their text formats. Internal collection compares typed row counts and operation identities.
    TM places its Cargo manifest, source modules and tests with `idiomatic.ryo/replay-runner`.
    The dev runner's `src/collector.rs` reads the monotonic wall clock and current-thread CPU clock for each
    interval. Package cases and shipped engine operations receive instruments through their existing contracts.

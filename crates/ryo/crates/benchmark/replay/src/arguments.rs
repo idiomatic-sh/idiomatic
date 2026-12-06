@@ -1,6 +1,6 @@
 //! Translate package bench arguments to typed replay options.
 use crate::error::ReplayError;
-use std::num::NonZeroUsize;
+use std::{ffi::OsString, num::NonZeroUsize};
 
 #[derive(Debug)]
 /// Whether to list cases or measure their execution.
@@ -20,6 +20,24 @@ pub(crate) struct ReplayOptions {
     pub samples: NonZeroUsize,
     /// List or execute the selected operations.
     pub mode: OutputMode,
+}
+
+/// Convert native OS arguments at the command boundary.
+pub(crate) fn parse_os(
+    args: impl IntoIterator<Item = impl Into<OsString>>,
+) -> Result<ReplayOptions, ReplayError> {
+    let text = args
+        .into_iter()
+        .map(|argument| {
+            argument.into().into_string().map_err(|argument| {
+                ReplayError::new(format!(
+                    "replay arguments must be valid UTF-8: {}",
+                    argument.display()
+                ))
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    parse(text)
 }
 
 /// Decode the arguments passed to the Cargo bench binary.
