@@ -1,0 +1,136 @@
+//! Exercise the actual Ryo instrumentation and registration boundaries.
+use crate::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError, Suite};
+use instrumentation::{Instruments as _, PointName};
+use std::path::Path;
+
+struct Read;
+
+impl ReplayCase<RecordingKit> for Read {
+    const OPERATION: OperationId = OperationId::new("sample");
+    type Prepared = ();
+    type Expected = ();
+    type Output<'a> = ();
+    fn prepare(_: &Capture, _kit: RecordingKit) -> Result<Preparation<(), ()>, ReplayError> {
+        Ok(Preparation {
+            prepared: (),
+            expected: (),
+        })
+    }
+    fn run((): &mut ()) {}
+    fn verify<'a>((): &(), (): ()) -> Result<(), ReplayError>
+    where
+        Self::Prepared: 'a,
+    {
+        Ok(())
+    }
+}
+
+#[test]
+fn binds_the_real_instruments_contract() {
+    let mut output = Vec::new();
+    let mut suite =
+        Suite::from_args(["--list"], &mut output).expect("parse the actual runner arguments");
+    suite
+        .run::<Read>(Path::new("unused"))
+        .expect("register the typed case");
+    suite.finish().expect("the registration matched");
+    assert_eq!(output, b"sample\n");
+    let kit = RecordingKit::default();
+    let point = PointName::from("sample.point");
+    let start = kit.enter(point);
+    kit.leave(
+        start,
+        &[
+            instrumentation::MeasurementCount {
+                name: "files_scanned".into(),
+                value: 17.into(),
+            },
+            instrumentation::MeasurementCount {
+                name: "files_skipped".into(),
+                value: 3.into(),
+            },
+        ],
+    );
+    kit.outcome(point, "complete".into());
+    let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture =
+        Capture::load(&Capture::manifest(&fixture_dir)).expect("read independent point data");
+    kit.verify_points(&capture, Read::OPERATION)
+        .expect("the facade preserved point identity and both caller-defined counts");
+    let _arguments = Suite::from_env(std::io::sink());
+}
+
+#[test]
+fn verifies_the_complete_set_of_tool_defined_counts() {
+    use instrumentation::MeasurementCount;
+    let point = PointName::from("sample.point");
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
+    let capture = Capture::load(&Capture::manifest(&directory)).expect("load independent counts");
+    let scanned = MeasurementCount {
+        name: "files_scanned".into(),
+        value: 17.into(),
+    };
+    let skipped = MeasurementCount {
+        name: "files_skipped".into(),
+        value: 3.into(),
+    };
+    let extra = MeasurementCount {
+        name: "bytes_read".into(),
+        value: 0.into(),
+    };
+    for wrong in [
+        vec![scanned],
+        vec![scanned, skipped, extra],
+        vec![
+            MeasurementCount {
+                value: 3.into(),
+                ..scanned
+            },
+            MeasurementCount {
+                value: 17.into(),
+                ..skipped
+            },
+        ],
+        vec![
+            scanned,
+            skipped,
+            MeasurementCount {
+                value: 0.into(),
+                ..scanned
+            },
+        ],
+    ] {
+        let kit = RecordingKit::default();
+        kit.leave(kit.enter(point), &wrong);
+        assert!(kit.verify_points(&capture, Read::OPERATION).is_err());
+    }
+    let kit = RecordingKit::default();
+    kit.leave(kit.enter(point), &[skipped, scanned]);
+    kit.verify_points(&capture, Read::OPERATION)
+        .expect("order is immaterial; names carry units");
+}
+
+#[test]
+fn django_adapter_records_one_build_and_rejects_an_empty_observation() {
+    use crate::{index_span, verify_snapshot};
+    use instrumentation::{Off, recording::Recorder};
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/instruments/django-index-build");
+    let capture =
+        Capture::load(&Capture::manifest(&directory)).expect("verify the original Django capture");
+    let input = index_span::restore(&capture).expect("decode one observed Ryo build");
+    assert_eq!(
+        capture
+            .operation_count(index_span::OFF_REPLAY)
+            .expect("one timed call"),
+        1
+    );
+    index_span::dispatch(&input, &Off);
+    let recorder = Recorder::default();
+    let empty = recorder.snapshot().expect("empty recorder");
+    assert!(verify_snapshot(&capture, index_span::REFERENCE, &empty).is_err());
+    index_span::dispatch(&input, &recorder);
+    let completed = recorder.snapshot().expect("complete recording");
+    verify_snapshot(&capture, index_span::REFERENCE, &completed)
+        .expect("one build with 1,043 rows in each direction");
+}

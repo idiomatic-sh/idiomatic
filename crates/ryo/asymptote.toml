@@ -69,6 +69,30 @@ timeout-seconds = 3600
 inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker", ".", "../tastemaker"]
 
 [[tools]]
+id = "joined-lints"
+group = "lint"
+run = ["bash", "-c", '''set -euo pipefail
+cd joined
+cargo fmt --all -- --check
+cargo metadata --no-deps --locked --offline --format-version 1 | jq -j '.packages[].manifest_path + "\u0000"' | xargs -0 -r cargo-machete
+cargo-deny --config ../deny.toml check bans licenses sources
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+''']
+timeout-seconds = 1800
+inputs = [".", "../../tools/instrumentation", "../../rustfmt.toml", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "joined-build"
+group = "check"
+run = ["bash", "-c", '''set -euo pipefail
+RUSTFLAGS=-Dwarnings cargo check --manifest-path joined/Cargo.toml --workspace --all-targets --all-features --locked --offline
+cargo test --manifest-path joined/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline
+cargo bench --manifest-path joined/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3
+''']
+timeout-seconds = 3600
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
 id = "test-cli"
 group = "check"
 # The command line's tests: it links every crate of the product, so the product is its input.

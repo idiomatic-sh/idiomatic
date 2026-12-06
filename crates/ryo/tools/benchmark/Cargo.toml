@@ -1,0 +1,28 @@
+[package]
+workspace = "../../joined"
+name = "idiomatic-sh-ryo-replay"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+description = "Ryo development tool for sampling and verifying captured production workloads"
+
+[lib]
+name = "ryo_replay"
+
+[dependencies]
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../tools/instrumentation", features = ["recording"] }
+sha2.workspace = true
+serde.workspace = true
+toml = "=1.1.4"
+cpu-time.workspace = true
+
+[[bench]]
+name = "instrumentation"
+path = "benches/instrumentation.rs"
+harness = false
+
+[lints]
+workspace = true

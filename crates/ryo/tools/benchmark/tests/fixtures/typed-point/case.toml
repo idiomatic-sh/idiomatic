@@ -1,0 +1,11 @@
+corpus_revision = "unit-contract"
+engine_revision = "unit-contract"
+[[files]]
+path = "point.txt"
+roles = ["input", "expected"]
+sha256 = "eaabe9ae8f239d8a69728f74d9a3b36a1c5f3de52ba9f7aa0f3e8f0cfe82bcfb"
+[[points]]
+operation = "sample"
+point = "sample.point"
+calls = 1
+counts = { files_scanned = 17, files_skipped = 3 }
