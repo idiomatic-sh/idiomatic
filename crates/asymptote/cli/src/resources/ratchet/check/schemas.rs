@@ -323,7 +323,7 @@ pub(super) struct ToolSchema {
     pub diagnostics: Option<FailureOutputSchema>,
     /// The tool.
     pub id: String,
-    /// Whether its last run was reused, its inputs unmoved.
+    /// Always false for a check run by 0.2.0: each selected tool executes.
     pub reused: bool,
     /// How it failed; absent when it completed.
     #[serde(skip_serializing_if = "Option::is_none")]
