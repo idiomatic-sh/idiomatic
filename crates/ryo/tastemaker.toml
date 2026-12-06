@@ -706,6 +706,7 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
+native-suite-modules = []
 internal-crates = []
 test-contracts = [
   { path = "ryo::linter::CaseSource" },
