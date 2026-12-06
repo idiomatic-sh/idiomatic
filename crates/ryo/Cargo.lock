@@ -1524,16 +1524,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-measure"
-version = "0.2.0"
-dependencies = [
- "divan",
- "idiomatic-sh-ryo-replay",
- "serde",
- "toml 1.1.4+spec-1.1.0",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
 dependencies = [
@@ -1599,17 +1589,6 @@ version = "0.2.0"
 dependencies = [
  "idiomatic-sh-ryo-relations",
  "strum",
-]
-
-[[package]]
-name = "idiomatic-sh-ryo-replay"
-version = "0.2.0"
-dependencies = [
- "cpu-time",
- "idiomatic-sh-ryo-measure",
- "serde",
- "sha2",
- "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]
