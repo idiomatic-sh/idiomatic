@@ -81,7 +81,8 @@ the owning PR and the integrated proof with .26.
    builds/1-prep-branch.txt.
 2. .2 updates the same PR with its four named test fixes. Require exactly one passing test per invocation and the
    scaffold isolation and pinning checks in builds/2-prep-tests.txt. Empty the failure allowance when all four pass.
-3. Use BUILD.md's waves and PR stack. One builder owns each crate, with one work order covering the nine languages.
+3. Apply the [crate PR landing gate](BUILD.md#22-landing-a-crate-pr) on the actual head before stacking a dependent implementation.
+   Use BUILD.md's waves and PR stack. One builder owns each crate, with one work order covering the nine languages.
    At most five builders work at once. Start a wave only after the preceding wave passes. Only the coordinator
    changes shared contracts through the ledger. Resolve the S1 table proof before releasing affected builders.
 4. One integrator joins PRs 1-24 on claude/ryo-tree-integration in /workspaces/ryo-build/integration. Review changed

@@ -161,7 +161,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
 |---|---|---|---|---|---|
 | S1 | Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
 | S2 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (90 public lines) | Builder (item 9) | in the worktree |
-| S3 | Every tests.tsv test passes | `cargo test`; the MISSING loop over tests.tsv | every test that reaches no stub passes, none ignored, the 8 compile_fail doctests included; stub failures listed as STUB-GAP; no MISSING line | Builder; Integrator for the full run | worktree; bead .26 |
+| S3 | Every tests.tsv test passes | `cargo test`; the MISSING loop over tests.tsv | every applicable test passes on the PR head, none ignored, the 8 compile_fail doctests included; no MISSING line | Builder; Integrator for the full run | worktree; bead .26 |
 | S4 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | S5 | Findings identical to build 139 | the twelve workloads, `short-check.sh` | identical findings on all twelve | Integrator, gate | after the layer joins |
 | S6 | Instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_cross_file::`, `price-root-split.py` with `PRICE_BY_CRATE=1` | at >=1% reference share, no more than +0.2% against build 139 on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 traced HEAD |
@@ -874,13 +874,16 @@ python3 "$C/checks/checklist-workspace.py" --sources crates/ryo
 # Exit 0; the project package has zero findings in the assembled workspace.
 ```
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | the crate's tests pass | see B3 below | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | the crate's tests pass | see B3 below | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | every tests.tsv test exists in the crate | see B4 below | prints nothing |
 | B5 | clippy passes with warnings as errors | see B5 below | exits 0 |
 | B6 | no withdrawn name, disk read or second spreading is left | see B6 below | prints nothing |

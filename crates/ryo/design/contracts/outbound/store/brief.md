@@ -64,7 +64,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 |---|---|---|---|---|
 | Compiles clean | `cargo check --all-targets --all-features`, clippy | 0 errors, 0 warnings | Builder (section 5) | in the worktree, against the stubs |
 | Public interface equals api.txt | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing (147 public lines) | Builder (section 5) | in the worktree |
-| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (39 rows) passes, none ignored; the three NOCOPY binaries alone in their process; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| Every tests.tsv test passes | `cargo test` | every test row of tests.tsv (39 rows) passes, none ignored; the three NOCOPY binaries alone in their process | Builder; Integrator for the full run | worktree; bead .26 |
 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's | Integrator, gate | after the layer joins |
 | Instructions in this crate and total (G1) | `price-root-split.py` with `PRICE_BY_CRATE=1`, pack, renumber, population and answers in the same image (decision 7) | TOTAL within +0.2%; ryo_store within +0.2% at >=1% of baseline Ir on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:13) | Integrator | after G1 step 1 |
@@ -634,13 +634,16 @@ Run in Bash from the candidate root. Bind the contracts directory before the bui
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | listing-diff compares supported item shapes; the pool integration test imports the public paths | see B2 below | prints nothing |
-| B3 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy is clean | `cargo clippy --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-store --all-targets --all-features -- -D warnings` | exits 0 |
 | B5 | no copying read, no `lend`, no feature, no `dyn`, no real tool, no clock in the crate | see B5 below | prints nothing |
 | B6 | the PROFILE item, work order and listing agree | `python3 $C/checks/profiling.py static outbound/store && python3 "$C/checks/check-workorders.py" "$C"` | prints nothing |

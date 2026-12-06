@@ -516,13 +516,16 @@ root. Use Bash with the built collector, ryo, ryo-profile and ryo-profile-alloc 
 priced image directories and tag prepared
 by gate-nocopy.md §8.1 and §8.4 in the same shell. Define install_g6 from §8.6 for I9.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-scheduler --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | normalized listing plus real-crate caller probes and full listing match api.txt (39 lines) | see B2 below | normalized diff is empty; real probes compile; the full listing matches |
-| B3 | workspace lints and every test that reaches no stub body passes | `cargo clippy -p idiomatic-sh-ryo-scheduler --all-targets --all-features -- -D warnings` and `cargo test -p idiomatic-sh-ryo-scheduler --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B3 | workspace lints and all applicable package tests pass | `cargo clippy -p idiomatic-sh-ryo-scheduler --all-targets --all-features -- -D warnings` and `cargo test -p idiomatic-sh-ryo-scheduler --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | complete PROFILE and work order | `python3 "$C/checks/profiling.py" static outbound/scheduler && python3 "$C/checks/check-workorders.py" "$C"` | both exit 0 |
 
 ```bash

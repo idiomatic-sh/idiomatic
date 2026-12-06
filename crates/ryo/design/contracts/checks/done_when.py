@@ -10,7 +10,7 @@ The old form (indented `BUILDER (..):` and `INTEGRATOR (..):` lists) is read by 
 - is_command(text): its first word runs something (a program in COMMANDS, a script by path, `(cd`, `$VAR/x`, after
   `NAME=value` settings);
 - parse(text): None when the brief has neither `### ... checks` heading (the old form); else a Table;
-- problems(table, stubless): (line, message) for every row or block that breaks the table form;
+- problems(table): (line, message) for every row or block that breaks the table form;
 - command_text(table, row): the row's command, its fenced block's lines when it says `see <ID> below`;
 - sample_brief(): independent table-form fixture for the work-order and profiling controls."""
 from pathlib import Path
@@ -133,7 +133,7 @@ def first_command(t, row):
     return span.group(1) if span else ""
 
 
-def problems(t, stubless):
+def problems(t):
     out, seen, cited = [], set(), set()
     for h in HALVES:
         if h not in t.halves:
@@ -169,8 +169,6 @@ def problems(t, stubless):
             first = first_command(t, r)
             if not is_command(first):
                 out.append((n, f"check {rid}'s command is not a command: {first[:100]}"))
-            if h == "Builder" and stubless.search(command_text(t, r)):
-                out.append((n, f"builder check {rid} needs what a stub worktree lacks: {command_text(t, r)[:100]}"))
     for bid, (n, _) in t.blocks.items():
         if bid not in cited:
             out.append((n, f"fenced block `# {bid}:` is named by no row's `see {bid} below`"))

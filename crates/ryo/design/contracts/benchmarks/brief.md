@@ -901,13 +901,16 @@ The replay process test compares the benchmark’s receipt order, refusal record
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the benchmark tool packages compile with warnings denied (its SDK dependency is the SDK's stub) | see B1 below | exits 0 with no warning |
 | B2 | build 139's reference images are the pinned ones | `(cd /workspaces/ryo-reference-images/2a207464c && sha256sum -c SHA256SUMS)` | prints OK for tm, vec, vec_ts and vec_rust |
-| B3 | every test that reaches no stub body passes | `cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-benchmark -p idiomatic-sh-benchmark-contracts -p idiomatic-sh-profile-tools --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test --manifest-path tools/Cargo.toml -p idiomatic-sh-benchmark -p idiomatic-sh-benchmark-contracts -p idiomatic-sh-profile-tools --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | no benchmark names a Ryo crate but the SDK (`ryo::`), the languages, measure and profile | see B4 below | prints nothing |
 | B5 | no benchmark manifest lists an engine crate | see B5 below | prints nothing |
 | B6 | no feature or environment switch picks a tool | see B6 below | prints nothing |

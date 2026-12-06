@@ -165,7 +165,10 @@ each benchmark to the listing item reached and the comparison. For G2 name the k
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the crate PR head
+
+Apply BUILD.md §2.2 in the contracts root to the real package and affected migrated
+consumers. Generated stubs exercise pending interface composition in the separate fit probe.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

@@ -92,7 +92,7 @@ CAP=$(mktemp -d)
 |---|---|---|---|---|
 | S1 | compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` (section 5) | Builder (against stubs) |
 | S2 | public interface equals api.txt | prints nothing | rustdoc JSON through `domain/relations/catalog_diff.py` (section 5) | Builder (against stubs) |
-| S3 | every tests.tsv test passes | the 124 rows, nextest and doc tests, all pass, none ignored; against stubs a stub `todo!()` failure is listed STUB-GAP | section 5 | Builder; Integrator for the full run at join |
+| S3 | every tests.tsv test passes | the 124 rows, nextest and doc tests, all pass, none ignored | section 5 | Builder; Integrator for the full run at join |
 | S4 | checklist A to N | every applicable line PASS | section 4 | Builder and Integrator per row |
 | S5 | findings identical to build 139 | identical on the 12 workloads and the identity step of `short-check.sh` (BUILD.md section 2, "Same answers") | `bash "$P/short-check.sh" "$PWD" --images "$images"` | Integrator after the domain layer joins, gate |
 | S6 | instructions in ryo_relations (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; below that floor it is judged inside the total (gate-nocopy.md:13, :68); Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | `PRICE_BY_CRATE=1` (section 5) | Integrator, gate |
@@ -656,14 +656,17 @@ No local point emits P35. Judge and load capture their respective outcomes in th
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-relations --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing |
-| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-relations --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
-| B4 | every doctest that reaches no stub body passes | `cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast` | none ignored; each failing doctest panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo nextest run -p idiomatic-sh-ryo-relations --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B4 | all applicable doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-relations --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test exists by name | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-relations --all-targets -- -D warnings` | exits 0 with no warning |
 | B7 | all 78 items are present | `ls crates/domain/idiomatic-sh-ryo-relations/src/catalog/collections/relations \| grep -c '\.rs$'` | prints 79 (78 item module files + interface.rs) |

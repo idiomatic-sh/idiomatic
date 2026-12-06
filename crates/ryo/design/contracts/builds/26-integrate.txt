@@ -1,6 +1,7 @@
 BEAD: ryo-fmx3.1.13.23.5.26
 WORKTREE: /workspaces/ryo-build/integration
-SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+SCOPE=crates/ryo/design/contracts/scope-build.md
+At every wave join rerun BUILD.md §2.2 for the affected real packages and their migrated consumers. Record the joined SHA. Gate the full linked program and its profiling path as soon as the required producers are present; retain the final integrated grade.
 One integrator creates claude/ryo-tree-integration at .2's tested prep SHA. Use BUILD.md PR rows 1-24 in order.
 At each completed wave gate in BUILD.md, record joined SHA, checks, results and deferred row IDs with their producers.
 Before rebasing, compare each branch diff with its moves.tsv plus BUILD.md's workspace rows and its upgrades.md rows.

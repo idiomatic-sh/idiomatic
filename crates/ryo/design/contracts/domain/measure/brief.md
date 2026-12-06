@@ -333,13 +333,16 @@ one-trait design.
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | listing diff empty; listing test exits 0 |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.

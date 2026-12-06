@@ -455,7 +455,10 @@ Put a compile_fail,E0603 doctest on ValidateRequest that imports the private Val
 Put one compile_fail,E0603 doctest on each public factory. Each imports its private adapter by the full module
 path in api.txt. These verify the visibility of all three paths against the real crate.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|

@@ -533,13 +533,16 @@ TAG=$(git rev-parse --short=9 HEAD)
 CAP=$(mktemp -d)
 ```
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-programs --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | normalized declarations match api.txt and downstream paths compile | see B2 below | empty diff and successful downstream check |
-| B3 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml --all-features -p idiomatic-sh-ryo-programs --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` (a path under the stub workspace) and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/Cargo.toml --all-features -p idiomatic-sh-ryo-programs --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | no shared mutable state in the crate | see B4 below | prints nothing |
 | B5 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static domain/programs` | prints nothing |
 

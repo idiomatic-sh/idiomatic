@@ -448,13 +448,16 @@ Run B2 from the builder workspace root against the crate with its stub dependenc
 revision and its validated three-pass one-shard price traces from builds/26-integrate.txt. For I9 use the candidate
 tag and fresh reference self-window tag from builds/27-gate.txt as GATE_TAG and NF139_TAG.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-ryoql --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | exits 0 and prints nothing (rustdoc JSON of the crate may stand in for the text; listing-diff.py normalises paths, whitespace and notations) |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-ryoql --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-ryoql --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | the PROFILE item and the listing agree | `(cd "$C" && python3 checks/profiling.py static domain/ryoql)` | prints nothing |
 
 ```bash

@@ -15,18 +15,15 @@ belong to the line above). It is a command when its first word runs something: a
 after the heading that names a path (`DONE WHEN (C = <dir>):`) is not a line. Only the first word is judged: prose in a
 command's arguments is the reviewer's (checklist I1, Read part).
 
-SCOPE-R1 29 Nov (scope review S9): the DONE WHEN item is two labelled halves, `BUILDER (..):` (run in the builder's
-worktree against the generated stubs) and then `INTEGRATOR (..):` (run by bead .26 per layer); each label opens its own
-list of command lines. Printed: a DONE WHEN without both labels, a BUILDER half with no command, and a BUILDER line that
-needs what a stub worktree lacks (`tm check`, `cargo tree`, `cargo bench`, `nm`, `benchmark-collector`, a price, image,
-window or landing-gate script).
+Check the BUILDER commands on the crate PR head and the INTEGRATOR commands on the joined wave.
+Both labels must be present. Each builder owns the real package gates, including local replays and scoped Tastemaker.
 
 TABLE FORM 30 Nov (templates/brief.md section 5; owner found the indented lists unreadable): under `9. DONE WHEN:` the
 `### Builder checks` and `### Integrator checks` tables, `| ID | Proves | Command | Passes when |`, read by done_when.py.
 Printed: a missing table, a Builder table with no row, a row without 4 cells, an ID (B1.. in Builder, I1.. in Integrator,
 each once), a Proves or a Passes when; a Command that is neither a backticked command nor `see <ID> below`; a `see <ID>
 below` with no fenced `# <ID>:` block; a command (the cell's, or its block's first line) whose first word runs nothing; a
-Builder command a stub worktree cannot run; a block no row names. A brief with neither `### ... checks` heading is read in
+a block no row names. A brief with neither `### ... checks` heading is read in
 the old form above, so briefs not yet converted stay green. `--plant` checks a known-good brief of each form (the template
 filled by done_when.sample_brief, domain/table/brief.md) prints nothing, then plants one fault of each class in memory and
 prints the classes it did not catch (exit 1 on a miss)."""
@@ -48,7 +45,6 @@ OPEN = [
 EITHER = re.compile(r"\beither\b(?!\s+way)[^.;]*?\bor\b", re.I)
 ITEM = re.compile(r"^\s*(\d+)\.\s+([A-Z]{2,}(?:[ /][A-Z]{2,})*)\b")
 HALF = re.compile(r"^(BUILDER|INTEGRATOR) \(")
-STUBLESS = re.compile(r"\btm check\b|cargo (tree|bench)\b|\bnm --|benchmark-collector|price-|images\.sh|window-|landing-gate")
 
 
 def close_done(rel, start, halves, out):
@@ -65,7 +61,7 @@ def close_done(rel, start, halves, out):
 def check(text, rel, out):
     table = done_when.parse(text)
     if table is not None:  # the table form (templates/brief.md section 5)
-        for n, what in done_when.problems(table, STUBLESS):
+        for n, what in done_when.problems(table):
             out.append(f"{rel}:{n}: {what}")
     section, done_indent, half, halves, start = "", None, None, {}, None
     lines = text.split("\n")
@@ -97,8 +93,6 @@ def check(text, rel, out):
                 out.append(f"{rel}:{n}: DONE WHEN line is not a command: {line.strip()[:120]}")
             elif indent == done_indent and half:
                 halves[half].append(line.strip())
-                if half == "BUILDER" and STUBLESS.search(line.strip()):
-                    out.append(f"{rel}:{n}: a BUILDER line needs what a stub worktree lacks: {line.strip()[:100]}")
             elif indent < done_indent:
                 close_done(rel, start, halves, out)
                 start = None
@@ -116,7 +110,7 @@ def plant():
     """A known-good brief of each form prints nothing; one fault of each class, planted in memory, prints a line."""
     new = done_when.sample_brief()
     old = """9. DONE WHEN:
-    BUILDER (stub):
+    BUILDER (crate PR):
       RUSTFLAGS=-Dwarnings cargo check
     INTEGRATOR (integration):
       cargo test
@@ -143,7 +137,6 @@ def plant():
         "table form: a block whose first line is prose": new.replace(first, "at the gate: " + first),
         "table form: a Command cell that is prose": change_cell(2, "run the tests"),
         "table form: a backticked command that is not a command": change_cell(2, "`the tests -p pkg`"),
-        "table form: a builder check a stub worktree cannot run": new.replace(table.blocks["B3"][1][0], "cargo bench"),
         "table form: an Integrator ID in the Builder table": change_cell(0, "I99"),
         "table form: an ID twice": change_cell(0, "B1"),
         "table form: an open choice in a row": change_cell(3, "choose a pass"),
@@ -152,7 +145,13 @@ def plant():
             "      RUSTFLAGS=-Dwarnings", "      at the gate: RUSTFLAGS=-Dwarnings", 1),
     }
     missed = []
-    for what, text in (("table form (independent fixture)", new), ("old form (legacy fixture)", old)):
+    good = (
+        ("table form (independent fixture)", new),
+        ("old form (legacy fixture)", old),
+        ("package replay at PR head", new.replace(first, "cargo bench -p demo")),
+        ("package Tastemaker at PR head", new.replace(first, "tm check --root crates/ryo crates/domain/demo")),
+    )
+    for what, text in good:
         out = []
         check(text, "plant/good", out)
         print(f"plant: known-good {what}: {'clean' if not out else 'PRINTED'}")

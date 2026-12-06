@@ -64,7 +64,7 @@ A miss on any performance row is a perf bead on this crate; an expected improvem
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (section 5); against stubs |
 | S2 | Public interface equals api.txt | prints nothing (493 public lines) | `cargo public-api -sss` through `checks/listing-diff.py ryo_operators` | Builder (section 5); against stubs |
-| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile; against stubs a stub `todo!()` failure is listed STUB-GAP | the 270 rows of tests.tsv, `cargo test` | Builder; Integrator for the full run; stubs; at join |
+| S3 | Every tests.tsv test passes | every row whose destination is in the crate passes by name, none ignored; the 11 compile_fail doctests fail to compile | the 270 rows of tests.tsv, `cargo test` | Builder; Integrator for the repeat run at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row; before done; at join |
 | S5 | Findings identical to build 139 | equal: Ruff 412/413 on three benches and 411/413 on dagster, Oxlint 2,644/2,687, Clippy 1,015/1,015 unchanged; cases 12,770/13,167 | I8 matched price-line workloads; BUILD.md section 2 full parity gate | Integrator (section 5), gate; at join, gate |
 | S6 | Instructions in ryo_operators (G1) | no more than +0.2% at ≥1% non-std reference share against build 139 (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, section 5); gate |
@@ -434,7 +434,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | Case harness | `cases::*` (src/cases.rs) | restated |
 
    Tests and probes inject local instruments, tree and store mocks. Tests cover operator behavior directly.
-   A test reaching an unfinished operator stub records STUB-GAP; the item tests verify the bind in the built crate.
+   Run the item tests against the built crate to verify the bind. Resolve unfinished dependencies before passing the package gate.
 
 6. PROFILE
    TAKES INSTRUMENTS: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`,
@@ -741,13 +741,16 @@ images (gate-nocopy.md). `IMG` is `/workspaces/idiomatic-target/operators-landin
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | normalized item inventory agrees; B1, fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --no-fail-fast` | none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy is clean | `cargo clippy --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets -- -D warnings` | passes |
 | B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |
 | B6 | one item directory per function | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/compare/collections/functions -name item.rs \| wc -l` | prints 14 |
