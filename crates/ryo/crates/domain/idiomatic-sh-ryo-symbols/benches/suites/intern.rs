@@ -13,7 +13,7 @@ pub(crate) mod builder {
 }
 
 use builder::{Call, restore};
-use ryo_replay::{Capture, OperationId, RecordingKit, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, TextId};
 
 /// Full reference sequence, including repeated spellings.
@@ -35,18 +35,21 @@ impl ReplayCase<RecordingKit> for InternReplay {
     type Expected = Vec<TextId>;
     type Output<'a> = &'a [TextId];
 
-    fn prepare(capture: &Capture, _kit: RecordingKit) -> Result<(Input, Vec<TextId>), ReplayError> {
+    fn prepare(
+        capture: &Capture,
+        _kit: RecordingKit,
+    ) -> Result<Preparation<Input, Vec<TextId>>, ReplayError> {
         let captured = restore(capture)?;
         let ids = Vec::with_capacity(captured.calls.len());
         let expected = captured.calls.iter().map(|call| call.expected).collect();
-        Ok((
-            Input {
+        Ok(Preparation {
+            prepared: Input {
                 words: captured.words,
                 calls: captured.calls,
                 ids,
             },
             expected,
-        ))
+        })
     }
 
     fn run(state: &mut Input) -> &[TextId] {
