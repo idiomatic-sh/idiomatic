@@ -5,45 +5,17 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import tomllib
+
+from contract_folders import ACTIVE, domain_tree
 
 
 RYO = Path(__file__).resolve().parents[3]
 CONTRACTS = RYO / "design/contracts/domain"
 PACKAGES = RYO / "crates/domain"
 PREFIX = "idiomatic-sh-ryo-"
-BRANCH = re.compile(r"^((?:│   |    )*)[├└]── ([^#]+?)(?:\s+#.*)?$")
-
-
-def target(subject: str) -> tuple[set[str], set[str]]:
-    spec = CONTRACTS / subject / "spec.md"
-    source = spec.read_text().split("```text\n", 1)[1].split("\n```", 1)[0].splitlines()
-    if source[0] != PREFIX + subject + "/":
-        raise ValueError(f"{spec}: first tree has a different package root")
-    files, directories = set(), set()
-    parents: list[str] = []
-    for line in source[1:]:
-        match = BRANCH.fullmatch(line)
-        if match is None:
-            raise ValueError(f"{spec}: malformed tree line {line!r}")
-        depth, name = len(match[1]) // 4, match[2].strip()
-        if depth > len(parents) or "/" in name.rstrip("/") or name.rstrip("/") in ("", ".", ".."):
-            raise ValueError(f"{spec}: invalid name or indentation on {line!r}")
-        parents = parents[:depth]
-        path = "/".join([*parents, name.rstrip("/")])
-        if path in files or path in directories:
-            raise ValueError(f"{spec}: repeated path {path}")
-        if name.endswith("/"):
-            directories.add(path)
-            parents.append(name[:-1])
-        else:
-            files.add(path)
-    return files, directories
-
-
 def actual(package: Path) -> tuple[set[str], set[str]]:
     """Git omits empty directories. Walk them as well, applying Git's ignore rules."""
     files, directories = set(), set()
@@ -76,7 +48,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", metavar="DOMAIN", help="print the TM inventory for a domain build")
     args = parser.parse_args()
-    specs = {spec.parent.name: target(spec.parent.name) for spec in sorted(CONTRACTS.glob("*/spec.md"))}
+    specs = {spec.parent.name: domain_tree(spec) for spec in sorted(CONTRACTS.glob("*/spec.md"))}
+    missing_specs = {folder.split("/")[1] for folder in ACTIVE if folder.startswith("domain/")} - specs.keys()
+    if missing_specs:
+        parser.error(f"missing specifications for {', '.join(sorted(missing_specs))}")
     if args.inventory:
         if args.inventory not in specs:
             parser.error(f"unknown domain {args.inventory!r}")

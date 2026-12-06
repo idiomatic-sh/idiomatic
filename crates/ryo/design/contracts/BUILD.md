@@ -143,6 +143,26 @@ cargo test --locked -p idiomatic-sh-ryo-table --test allocations -- --test-threa
 cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
 ```
 
+### 2.2 Landing a crate PR
+
+Verify the exact PR head before landing each crate. From the Ryo Cargo workspace, run
+`cargo check --locked --all-targets -p <package>` and the package's Clippy command across
+the same targets. Run its unit, integration and applicable doc tests, including its native
+UI or BDD target and isolated allocation tests where specified. Run the package's real-data
+replays and compare their checked answers and costs using the same capture. Run its
+selected Tastemaker placements. Record the revision, commands, findings and outcomes.
+
+When a public contract changes, compile the already migrated consumers that use it against
+that revision. Run their affected contract tests. Apply any fixes and repeat the checks on
+the resulting stack head. A package passes this gate when all applicable checks pass and
+findings are resolved. A passing replay or an unchanged finding count supplies evidence for
+that check only.
+
+At the first stack head that links the whole engine, run the integrated program on the pinned
+real corpus. Verify its outputs and that the profiling kit reaches the declared component
+points. The package gates provide feedback as each crate lands; the integrated run verifies
+the linked path across crate boundaries.
+
 ## 3. Steps
 
 ### Step 1. Prepare the branch

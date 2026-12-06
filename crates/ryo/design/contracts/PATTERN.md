@@ -474,7 +474,7 @@ Domain uses idiomatic.arch/concept@0.2.1 for collections and items. Nu-hex place
 use cases under src/inbound/use_cases/, adapters under each outbound port and operations under src/application/.
 Manifests, crate roots, tests and registered benches use their listed paths (REVIEW-CHECKLIST.md D2).
 For example execute implements its scan in use_case.rs. Source review checks module contents. From the contracts folder,
-`python3 checks/check-files.py` checks sheet paths and moves, `python3 checks/check-di.py` checks listing signatures,
+`python3 checks/check-files.py` checks domain move destinations against each package’s first tree and checks other sheet paths and moves, `python3 checks/check-di.py` checks listing signatures,
 and `python3 checks/profiling.py static` checks profiling declarations across five contract files per crate.
 Each prints nothing and exits 0 on clean inputs.
 
