@@ -1,12 +1,34 @@
 //! The types of the `repository` port: plain data, public fields and derives, with no constructor and no inherent
 //! impl.
 
-use std::collections::BTreeMap;
-
-use asymptote_values::domain::manifest::types::Pathspec;
-use asymptote_values::domain::operations::types::OperationText;
+use asymptote_values::domain::operations::types::{OperationText, Revision};
 use asymptote_values::domain::renames::types::{Introduction, Rename, RenameEvent};
 use asymptote_values::domain::violations::types::RepoPath;
+
+/// The Git endpoints whose changed names select a tool.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChangedPaths {
+    /// The index compared with HEAD, or the empty tree on an unborn branch.
+    Staged,
+    /// A committed branch diff from its merge base to its tip.
+    Commits {
+        /// Their common ancestor. Both selection and the accepted baseline use this commit.
+        merge_base: Revision,
+        /// The checked branch's HEAD.
+        head: Revision,
+        /// The resolved revision whose accepted findings check compares against.
+        against: Revision,
+    },
+}
+
+/// Whether Git found a changed path matching a glob.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Difference {
+    /// The changed paths include a match.
+    Changed,
+    /// The changed paths contain no match.
+    Unchanged,
+}
 
 /// A file as a revision holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,21 +69,19 @@ pub struct Worktree {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Files(pub Vec<RepoPath>);
 
-/// For each input git ignores itself, the files beneath it, which git ignores too.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct IgnoredInputs(pub BTreeMap<Pathspec, Vec<RepoPath>>);
-
 /// What one git command printed.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Printed(pub Box<str>);
 
-/// Which of git's exit statuses answer a question.
+/// Which Git operation interprets the pathspec and exit status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answers {
-    /// Success alone.
-    OnSuccess,
-    /// Success, or the status `git check-ignore` exits with when no path is ignored.
-    OnSuccessOrNoneIgnored,
+pub(crate) enum GitQuery {
+    /// A repository command succeeds on zero and reads temporary-index paths literally.
+    Command,
+    /// Match a Git glob; zero is unchanged, one is changed.
+    TargetDiff,
+    /// Ask Git for its absolute index path in the caller's working directory.
+    HookIndex,
 }
 
 /// A git command line, after `git`.

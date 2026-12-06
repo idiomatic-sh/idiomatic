@@ -24,6 +24,8 @@ use asymptote_values::domain::violations::types::ToolId;
 pub enum Against {
     /// The lock in the working tree.
     Lock,
+    /// The working-tree lock, selecting targeted tools against the staged Git index.
+    Staged,
     /// What `<rev>`'s branch accepted: the union of its lock at the merge base with the working tree and at its tip,
     /// so only what this branch introduced is new.
     Since(Revision),

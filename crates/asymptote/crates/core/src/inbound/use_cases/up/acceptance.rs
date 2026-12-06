@@ -108,7 +108,7 @@ fn real_up(
             root.display().to_string().into(),
         )))),
         store: Arc::new(check_store::factory::postcard(
-            check_store::fixtures::fake::kept_beneath(&root),
+            check_store::fixtures::fake::kept_beneath(root),
         )),
         repository: Arc::new(repository::factory::git(
             ProductRoot(root.display().to_string().into()),
@@ -125,8 +125,12 @@ fn real_up(
 fn seeds(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::error::Error>> {
     // The step's text, kept as the answer's type: what a cucumber argument arrives as is an owned `String`.
     let input: Box<str> = input.into();
-    let scene = scene(&input)?;
+    let source_edited = input.as_ref() == "source-edited";
+    let scene = scene(if source_edited { "seed" } else { &input })?;
     let product = measured_product(&scene.bench, scene.unit)?;
+    if source_edited {
+        std::fs::write(product.path().join("library.rs"), "fn sample() {}\n")?;
+    }
     if !scene.records.is_empty() {
         seed_lock(product.path(), scene.records)?;
     }
@@ -142,6 +146,12 @@ fn seeds(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::error::
         .is_empty()
     {
         return Err("the check before up ran no tool".into());
+    }
+    if source_edited {
+        std::fs::write(
+            product.path().join("library.rs"),
+            "fn sample() { work(); }\n",
+        )?;
     }
     let made = real_up(product.path()).up(UpRequest {
         start: start.clone(),
@@ -161,6 +171,7 @@ fn seeds(world: &mut Behavior, input: String) -> Result<(), Box<dyn std::error::
                 lock_state(product.path())?
             )
         }
+        Err(error) if source_edited => format!("{error}; {}", lock_state(product.path())?),
         Err(error) => error.to_string(),
     };
     Ok(())

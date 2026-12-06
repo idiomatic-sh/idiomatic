@@ -2,7 +2,7 @@
 //! that is no UTF-8 is never unescaped wrongly. Each wire shape is a `<Name>Schema` and its conversion an `impl From`
 //! or `impl TryFrom`.
 
-use super::constants::{BEFORE_PATH, FIELD, NEGATED, RECORD, UNMATCHED};
+use super::constants::RECORD;
 use crate::outbound::repository::errors::RepositoryError;
 use asymptote_values::domain::operations::types::Revision;
 use asymptote_values::domain::renames::types::{Introduction, Parent, Rename, RenameEvent};
@@ -18,6 +18,9 @@ pub(super) enum GitSchemaError {
     /// A commit is no full object id.
     #[error("git log printed {0:?}, which is no object id")]
     ObjectId(String),
+    /// Git could not supply the absolute path to the selected index.
+    #[error("git rev-parse did not return an absolute index path")]
+    IndexPath,
 }
 
 /// What `git diff --name-status -z` printed.
@@ -162,19 +165,23 @@ pub(super) fn paths(raw: &str) -> Vec<RepoPath> {
         .collect()
 }
 
-/// The paths `git check-ignore --verbose --non-matching` says are ignored: a pattern matched each, and it is no
-/// negation.
-pub(super) fn ignored(raw: &str) -> Vec<&str> {
-    raw.lines()
-        .filter_map(|line| line.split_once(BEFORE_PATH))
-        .filter(|(pattern, _)| {
-            !pattern.starts_with(UNMATCHED)
-                && pattern
-                    .rsplit_once(FIELD)
-                    .is_none_or(|(_, pattern)| !pattern.starts_with(NEGATED))
-        })
-        .map(|(_, path)| path)
-        .collect()
+/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
+pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
+    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    #[cfg(unix)]
+    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
+    #[cfg(not(unix))]
+    let path = std::ffi::OsStr::new(std::str::from_utf8(path).map_err(|error| {
+        RepositoryError::Failed {
+            reason: error.to_string(),
+        }
+    })?);
+    let path = std::path::Path::new(path);
+    if path.is_absolute() {
+        Ok(path.to_owned())
+    } else {
+        Err(failed(&GitSchemaError::IndexPath))
+    }
 }
 
 #[cfg(test)]

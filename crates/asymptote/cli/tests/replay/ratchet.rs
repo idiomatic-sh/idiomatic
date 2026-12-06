@@ -18,10 +18,10 @@ const CLEAN: &str =
     r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[]}]}"#;
 
 /// Two tools, each in its own group, each printing the log in its own file.
-const MANIFEST: &str = "[[tools]]\nid = \"one\"\ngroup = \"a\"\nrun = [\"cat\", \"one.sarif\"]\noutput = \"sarif\"\n\n[[tools]]\nid = \"two\"\ngroup = \"b\"\nrun = [\"cat\", \"two.sarif\"]\noutput = \"sarif\"\n";
+const MANIFEST: &str = "[[tools]]\nid = \"one\"\ngroups = [\"a\"]\nrun = [\"cat\", \"one.sarif\"]\noutput = \"sarif\"\n\n[[tools]]\nid = \"two\"\ngroups = [\"b\"]\nrun = [\"cat\", \"two.sarif\"]\noutput = \"sarif\"\n";
 
 /// Runs git in `path`.
-fn git(path: &Path, arguments: &[&str]) {
+pub(super) fn git(path: &Path, arguments: &[&str]) {
     let status = Command::new("git")
         .args(arguments)
         .current_dir(path)
@@ -33,7 +33,7 @@ fn git(path: &Path, arguments: &[&str]) {
 }
 
 /// Runs asymptote in `path`.
-fn asymptote(path: &Path, arguments: &[&str]) -> Output {
+pub(super) fn asymptote(path: &Path, arguments: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_asymptote"))
         .args(arguments)
         .current_dir(path)
@@ -44,7 +44,7 @@ fn asymptote(path: &Path, arguments: &[&str]) -> Output {
 }
 
 /// What `output` printed to stdout and stderr.
-fn said(output: &Output) -> String {
+pub(super) fn said(output: &Output) -> String {
     format!(
         "{}{}",
         String::from_utf8_lossy(&output.stdout),
@@ -119,5 +119,123 @@ fn a_check_that_did_not_run_a_tool_resolves_nothing_of_its_records() {
         later.status.success(),
         "group b's record stands: {}",
         said(&later)
+    );
+}
+
+#[test]
+fn overlapping_groups_select_each_tool_once_for_cli_and_hook() {
+    let manifest = r#"
+[hooks]
+pre-commit = ["local", "test"]
+
+[[tools]]
+id = "unit"
+groups = ["local", "test"]
+run = ["sh", "-c", "echo unit >> launched"]
+
+[[tools]]
+id = "slow"
+groups = ["slow"]
+run = ["sh", "-c", "echo slow >> launched"]
+"#;
+    for args in [
+        ["--groups", "test"],
+        ["--groups", "local,test"],
+        ["--hook", "pre-commit"],
+    ] {
+        let product = tempfile::tempdir().expect("create product");
+        let path = product.path();
+        git(path, &["init", "-q"]);
+        std::fs::write(path.join("asymptote.toml"), manifest).expect("write tool memberships");
+        git(path, &["add", "asymptote.toml"]);
+        let result = asymptote(path, &["check", args[0], args[1]]);
+        assert!(result.status.success(), "{args:?}: {}", said(&result));
+        assert_eq!(
+            std::fs::read_to_string(path.join("launched")).expect("read launches"),
+            "unit\n"
+        );
+    }
+}
+
+#[test]
+fn a_staged_check_cannot_drain_an_excluded_tools_earlier_result() {
+    let product = accepted();
+    let path = product.path();
+    let config = MANIFEST
+        .replace("id = \"one\"", "id = \"one\"\ntarget = \"one.sarif\"")
+        .replace("id = \"two\"", "id = \"two\"\ntarget = \"two.sarif\"");
+    std::fs::write(
+        path.join("asymptote.toml"),
+        format!("[hooks]\npre-commit = ['a','b']\n{config}"),
+    )
+    .expect("targeted tools");
+    for log in ["one.sarif", "two.sarif"] {
+        std::fs::write(path.join(log), CLEAN).expect("the log");
+    }
+    let all = asymptote(path, &["check"]);
+    assert!(said(&all).contains("2 resolved"), "{}", said(&all));
+    git(path, &["add", "one.sarif"]);
+    let scoped = asymptote(path, &["check", "--hook", "pre-commit"]);
+    assert!(said(&scoped).contains("1 resolved"), "{}", said(&scoped));
+    let down = asymptote(path, &["down"]);
+    assert!(said(&down).contains("1 drained"), "{}", said(&down));
+    std::fs::write(path.join("two.sarif"), FOUND).expect("restore other finding");
+    let other = asymptote(path, &["check", "--groups", "b"]);
+    assert!(other.status.success(), "{}", said(&other));
+}
+
+#[test]
+fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performance_record() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "test"]);
+    git(repo, &["config", "user.email", "test@example.com"]);
+    let mut config = String::from("[hooks]\npre-commit = ['local']\n");
+    for id in ["table", "symbols"] {
+        use std::fmt::Write as _;
+        writeln!(config,"[[tools]]\nid = '{id}'\ngroups = ['local']\ntarget = '{id}.bmf'\noutput = 'bmf'\nrun = ['cat','{id}.bmf']\nfix = ['sh','-c','echo {id} >> fixed']").expect("tool");
+        std::fs::write(
+            repo.join(format!("{id}.bmf")),
+            r#"{"bench":{"time":{"value":10},"space":{"value":10}}}"#,
+        )
+        .expect("initial measures");
+    }
+    std::fs::write(repo.join("asymptote.toml"), config).expect("manifest");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    let first = asymptote(repo, &["check"]);
+    assert!(said(&first).contains("4 unseeded"), "{}", said(&first));
+    for id in ["table", "symbols"] {
+        let seed = asymptote(repo, &["up", "--reason", "initial", "--tool", id]);
+        assert!(seed.status.success(), "{}", said(&seed));
+    }
+    for id in ["table", "symbols"] {
+        std::fs::write(
+            repo.join(format!("{id}.bmf")),
+            r#"{"bench":{"time":{"value":10}}}"#,
+        )
+        .expect("remove one measure");
+    }
+    git(repo, &["add", "table.bmf"]);
+    let fixed = asymptote(repo, &["check", "--fix", "--hook", "pre-commit"]);
+    assert!(said(&fixed).contains("1 resolved"), "{}", said(&fixed));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("fixed")).expect("fixes"),
+        "table\n",
+        "only table was fixed"
+    );
+    let down = asymptote(repo, &["down"]);
+    assert!(down.status.success(), "{}", said(&down));
+    let remaining = asymptote(repo, &["check"]);
+    assert!(
+        said(&remaining).contains("1 resolved"),
+        "{}",
+        said(&remaining)
+    );
+    assert!(
+        said(&remaining).contains("no longer reported by symbols"),
+        "{}",
+        said(&remaining)
     );
 }

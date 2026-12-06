@@ -1,36 +1,9 @@
-//! The `inputs` service: the digest of what each pathspec names, and the files a pathspec names in a repository's
-//! listing, with no IO and no ports. The digest function is the caller's.
+//! Resolve a pathspec against a repository file listing.
 
-use std::collections::BTreeMap;
-
-use super::constants::{ANY, CURRENT, ONE, PARENT, ROOT, SEPARATOR, TOP};
+use super::constants::{ANY, CURRENT, ONE, PARENT, ROOT, SEPARATOR};
 use super::types::{Named, Segment};
 use crate::domain::manifest::types::Pathspec;
-use crate::domain::reports::types::{Digest, HashParts};
 use crate::domain::violations::types::RepoPath;
-
-/// The digest of what a pathspec names, `listed` its files: `hash` over each file's path and stamp, in path order, so
-/// an edit of one file moves the digest of every pathspec that names it, and of no other.
-#[must_use]
-pub fn named(
-    listed: &[RepoPath],
-    files: &BTreeMap<RepoPath, Digest>,
-    hash: &dyn Fn(HashParts<'_>) -> Digest,
-) -> Digest {
-    let mut sorted: Vec<&RepoPath> = listed.iter().collect();
-    sorted.sort();
-    sorted.dedup();
-    let mut parts: Vec<&[u8]> = Vec::with_capacity(sorted.len().saturating_mul(2));
-    for file in sorted {
-        parts.push(file.0.as_bytes());
-        parts.push(
-            files
-                .get(file)
-                .map_or(TOP.as_bytes(), |stamp| stamp.0.as_bytes()),
-        );
-    }
-    hash(HashParts(parts))
-}
 
 /// `path`'s segments, `.` and empty ones left out and `..` resolved where it can be.
 fn segments(path: Segment<'_>) -> Vec<Segment<'_>> {

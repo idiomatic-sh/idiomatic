@@ -3,13 +3,11 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::constants::{BMF, FIX_KEY, HEADER, PRODUCT, RUN_KEY, SARIF, TIMEOUT};
-use asymptote_values::domain::captures::service::uncaptured;
-use asymptote_values::domain::captures::types::CommandKey;
+use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
     Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
-    Seconds, Tool, Version,
+    Seconds, Target, Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;
 use asymptote_values::domain::violations::types::ToolId;
@@ -38,23 +36,22 @@ pub(super) struct ManifestSchema {
 struct ToolSchema {
     /// The name the tool's findings and runs are kept under.
     id: String,
+    /// The glob used by changed-path checks.
+    target: Option<String>,
     /// The command line that runs the tool.
     run: Vec<String>,
     /// The command line that fixes what the tool finds, when it has one.
     #[serde(default)]
     fix: Option<Vec<String>>,
-    /// The label `check` selects the tool by; required, refused when absent or empty.
+    /// The memberships of the tool. Each label must be nonempty.
     #[serde(default)]
-    group: Option<String>,
+    groups: Vec<String>,
     /// What the tool writes for asymptote to read: `sarif`, `bmf`, or nothing beyond its exit code.
     #[serde(default)]
     output: Option<String>,
     /// How long the tool may run before it is stopped.
     #[serde(default, rename = "timeout-seconds")]
     timeout_seconds: Option<u64>,
-    /// The paths whose contents decide whether an earlier run can be reused.
-    #[serde(default)]
-    inputs: Option<Vec<String>>,
     /// How many whole percent over its best each named measure of a `bmf` tool may be before the run fails.
     #[serde(default, rename = "tolerance-percent")]
     tolerance_percent: Option<BTreeMap<String, u32>>,
@@ -78,6 +75,9 @@ pub(super) enum ManifestSchemaError {
     /// A tool's command is empty.
     #[error("tool `{0}` runs an empty command")]
     EmptyRun(String),
+    /// A target is a single nonempty manifest-relative Git glob.
+    #[error("tool `{0}`: `target` must be a nonempty relative Git glob")]
+    InvalidTarget(String),
     /// A tool's output is not one asymptote reads.
     #[error("tool `{0}`: `output` is `sarif`, `bmf` or absent, not `{1}`")]
     Output(String, String),
@@ -101,20 +101,8 @@ pub(super) enum ManifestSchemaError {
     #[error("tool `{0}`: `tolerance-percent` applies to a tool whose `output` is `bmf`")]
     ToleranceWithoutMeasures(String),
     /// A tool names no group, or an empty one.
-    #[error("tool `{0}`: `group` is required: a label of your choosing, such as `lint`")]
+    #[error("tool `{0}`: `groups` requires one or more nonempty labels, such as [\"lint\"]")]
     NoGroup(String),
-    /// A tool's command line writes a capture none of its inputs does, so no match gives it a value.
-    #[error(
-        "tool `{tool}`: `{key}` uses `{{{name}}}`, which no input captures: write it in one of its `inputs`, as in `<directory>/{{{name}}}`"
-    )]
-    Uncaptured {
-        /// The tool.
-        tool: String,
-        /// The command line, `run` or `fix`.
-        key: &'static str,
-        /// The capture.
-        name: String,
-    },
 }
 
 /// A written command line as the core's argument vector.
@@ -156,11 +144,20 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
     {
         return Err(ManifestSchemaError::ToleranceEmpty(tool.id));
     }
-    let group = match tool.group {
-        Some(word) if !word.is_empty() => Group(word.into()),
-        Some(_) | None => return Err(ManifestSchemaError::NoGroup(tool.id)),
-    };
+    if tool.groups.is_empty() || tool.groups.iter().any(String::is_empty) {
+        return Err(ManifestSchemaError::NoGroup(tool.id));
+    }
+    if tool.target.as_ref().is_some_and(|glob| {
+        glob.trim().is_empty()
+            || glob.starts_with(['/', ':'])
+            || std::path::Path::new(glob).is_absolute()
+    }) {
+        return Err(ManifestSchemaError::InvalidTarget(tool.id));
+    }
     let read = Tool {
+        target: tool
+            .target
+            .map_or(Target::Always, |glob| Target::Glob(Pathspec(glob.into()))),
         id: ToolId(tool.id.into()),
         run: argv(tool.run),
         fix: tool
@@ -168,14 +165,12 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
             .filter(|fix| !fix.is_empty())
             .map_or(Fix::Absent, |fix| Fix::Command(argv(fix))),
         output,
-        group,
-        timeout: Seconds(tool.timeout_seconds.unwrap_or(TIMEOUT)),
-        inputs: tool
-            .inputs
-            .unwrap_or_else(|| vec![PRODUCT.to_owned()])
+        groups: tool
+            .groups
             .into_iter()
-            .map(|input| Pathspec(input.into()))
+            .map(|word| Group(word.into()))
             .collect(),
+        timeout: Seconds(tool.timeout_seconds.unwrap_or(TIMEOUT)),
         tolerance: tool
             .tolerance_percent
             .unwrap_or_default()
@@ -183,16 +178,6 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
             .map(|(measure, percent)| (MeasureName(measure.into()), Percent(percent)))
             .collect(),
     };
-    if let Some(found) = uncaptured(&read) {
-        return Err(ManifestSchemaError::Uncaptured {
-            tool: read.id.0.into(),
-            key: match found.key {
-                CommandKey::Run => RUN_KEY,
-                CommandKey::Fix => FIX_KEY,
-            },
-            name: found.name.0.into(),
-        });
-    }
     Ok(read)
 }
 
@@ -257,8 +242,11 @@ impl TryFrom<ManifestSchema> for Manifest {
 pub(super) struct WrittenToolSchema {
     /// Its id.
     id: String,
-    /// Its group.
-    group: String,
+    /// Its memberships.
+    groups: Vec<String>,
+    /// Its optional changed-path glob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
     /// What runs it.
     run: Vec<String>,
     /// What fixes what it reports, when anything does.
@@ -270,8 +258,6 @@ pub(super) struct WrittenToolSchema {
     /// How long it may run.
     #[serde(rename = "timeout-seconds")]
     timeout: u64,
-    /// What it reads.
-    inputs: Vec<String>,
     /// How far over its best a measure may rise, when it may rise.
     #[serde(rename = "tolerance-percent", skip_serializing_if = "Option::is_none")]
     tolerance_percent: Option<BTreeMap<String, u32>>,
@@ -324,8 +310,16 @@ impl From<&Manifest> for WrittenSchema {
                 .tools
                 .iter()
                 .map(|tool| WrittenToolSchema {
+                    target: match &tool.target {
+                        Target::Always => None,
+                        Target::Glob(glob) => Some(glob.0.to_string()),
+                    },
                     id: tool.id.0.to_string(),
-                    group: tool.group.0.to_string(),
+                    groups: tool
+                        .groups
+                        .iter()
+                        .map(|group| group.0.to_string())
+                        .collect(),
                     run: words(&tool.run),
                     fix: match &tool.fix {
                         Fix::Command(argv) => Some(words(argv)),
@@ -337,11 +331,6 @@ impl From<&Manifest> for WrittenSchema {
                         Output::ExitStatus => None,
                     },
                     timeout: tool.timeout.0,
-                    inputs: tool
-                        .inputs
-                        .iter()
-                        .map(|input| input.0.to_string())
-                        .collect(),
                     tolerance_percent: Some(
                         tool.tolerance
                             .iter()

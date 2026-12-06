@@ -1,0 +1,11 @@
+version = 1
+parents = ["367e5e8c2ae0ff8daa97479d480e958eea690ac0c7bd57cbeca7013aaaa203ae"]
+
+suppressed-removed = [
+  { tool = "tastemaker", rule = "idiomatic.arch/pub-item-unreferenced-elsewhere", path = "cli/src/resources/ratchet/check/schemas.rs", level = "error", fingerprint = "7aaab352826f6995" },
+  { tool = "tastemaker", rule = "idiomatic.arch/file-length", path = "crates/values/src/domain/reports/service_test.rs", level = "error", fingerprint = "b38a6c348fd3539f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/file-length", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "b38a6c348fd3539f" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "89d5a429cca994bb" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "df93ac806ef93f71" },
+  { tool = "tastemaker", rule = "idiomatic.arch/no-ok-on-result", path = "crates/core/src/inbound/use_cases/check/use_case.rs", level = "error", fingerprint = "83d28196d4154ef5" },
+]

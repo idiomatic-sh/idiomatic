@@ -22,8 +22,8 @@ pub enum Question {
     ReadAt,
     /// The files the product holds.
     Files,
-    /// The ignored inputs among the product's pathspecs.
-    Ignored,
+    /// Whether the committed rename changed its former path.
+    Changed,
     /// The merge base of the head with itself.
     MergeBase,
     /// A revision no commit has.
@@ -74,10 +74,10 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("c.rs")),
     },
     Case {
-        name: CaseName("an_input_git_does_not_ignore_has_no_ignored_files"),
+        name: CaseName("a_deletion_selects_the_former_path"),
         word: Word::Succeeds,
-        input: || Question::Ignored,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("0")),
+        input: || Question::Changed,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Changed")),
     },
     Case {
         name: CaseName("a_commit_is_its_own_merge_base"),
@@ -154,6 +154,17 @@ pub fn check(adapter: &impl RepositoryPort) {
         // The lock's directory.
         let lock = Pathspec(".asymptote/operations".into());
         Ok(match question {
+            Question::Changed => {
+                let range = crate::outbound::repository::types::ChangedPaths::Commits {
+                    merge_base: Revision("HEAD^".into()),
+                    head: head.clone(),
+                    against: Revision("HEAD^".into()),
+                };
+                format!(
+                    "{:?}",
+                    adapter.target_changed(&range, &Pathspec("a.rs".into()))?
+                )
+            }
             Question::History => adapter
                 .rename_history(&HistoryStart::Beginning, &head)?
                 .0
@@ -182,11 +193,6 @@ pub fn check(adapter: &impl RepositoryPort) {
                 .map(|path| path.0.to_string())
                 .collect::<Vec<_>>()
                 .join(" "),
-            Question::Ignored => adapter
-                .ignored(&[Pathspec("c.rs".into())])?
-                .0
-                .len()
-                .to_string(),
             Question::MergeBase => if adapter.merge_base(&head, &head)? == head {
                 "head"
             } else {

@@ -26,7 +26,7 @@ $ asymptote init
 ```toml
 [[tools]]
 id = "ruff"
-group = "lint"
+groups = ["lint"]
 run = ["ruff", "check", "--output-format", "sarif"]
 output = "sarif"
 ```
@@ -48,7 +48,7 @@ The fingerprint does not depend on the line, so moving code does not make a find
 ```toml
 [[tools]]
 id = "bench"
-group = "perf"
+groups = ["perf"]
 run = ["cargo", "bench", "--bench", "lint"]
 output = "bmf"
 ```
@@ -70,7 +70,7 @@ A measure that moves a little from run to run, such as a process's peak memory, 
 ```toml
 [[tools]]
 id = "bench"
-group = "perf"
+groups = ["perf"]
 run = ["cargo", "bench", "--bench", "lint"]
 output = "bmf"
 tolerance-percent = { peak-megabytes = 5 }
@@ -80,7 +80,7 @@ The tool prints plain values and the tolerance is the tool's definition, written
 
 ### Groups
 
-`group` is any label you choose. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
+`groups` is an array of one or more nonempty labels you choose. A tool in several selected groups runs once. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
 
 ```toml
 [hooks]
@@ -108,6 +108,10 @@ asymptote up --reason "<why>"         # accept unresolved violations
 asymptote down                        # clear resolved violations
 ```
 
+A tool may declare one manifest-relative Git glob, such as `target = "crates/values/**"`.
+`check --since origin/main` selects it for committed changes since the merge base.
+The pre-commit hook selects it for staged changes. Tools without a target run whenever their groups match.
+
 The lock is committed with the code. `up` and `down` each write a new file in `.asymptote/operations/`.
 
 ### Tool keys
@@ -116,9 +120,11 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | --- | --- |
 | `id` | The tool's name in the lock and the output. Required. |
 | `run` | The command, as a list. Asymptote runs CLIs on your `PATH`; it installs nothing. Required. |
-| `group` | Any label; `--groups` and `[hooks]` select by it. |
+| `groups` | One or more labels selected by `--groups` or `[hooks]`. |
+| `target` | Optional manifest-relative Git glob used by `--since` and the pre-commit hook. |
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
-| `inputs` | Paths the tool reads, each named; a path dependency it reads must be named too, or a change in it reuses the last result. When none changed, the last result is reused. |
 | `timeout-seconds` | How long the tool may run. Default 600. |
 | `tolerance-percent` | For a `bmf` tool: a table of measure name to how many whole percent over its best that measure may be before the run fails. Default 0 for every measure. |
+
+Each selected tool executes its literal argument vector on every check. Braces in an argument reach the command unchanged.

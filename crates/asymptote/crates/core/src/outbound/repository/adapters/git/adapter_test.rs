@@ -25,8 +25,6 @@ enum Question {
     Failed,
     /// A file moved with `mv`, not added.
     Untracked,
-    /// An input git ignores, declared by its own path, beside an ignored directory no input names.
-    IgnoredInput,
 }
 
 type Input = Question;
@@ -42,17 +40,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("a_file_moved_and_not_added_is_a_rename"),
+        name: CaseName("a_file_moved_to_a_literal_bracket_name_and_not_added_is_a_rename"),
         word: Word::Succeeds,
         input: || Question::Untracked,
-        expect: Expect::Value(true),
-    },
-    Case {
-        name: CaseName(
-            "an_ignored_input_declared_by_its_path_is_listed_and_nothing_else_ignored_is",
-        ),
-        word: Word::Succeeds,
-        input: || Question::IgnoredInput,
         expect: Expect::Value(true),
     },
     Case {
@@ -184,45 +174,23 @@ fn subject(question: Input) -> Result<Value, Failure> {
             git().files(&[Pathspec(".".into())]).map(|_| true)
         }
         Question::Untracked => {
-            std::fs::rename(directory.path().join("c.rs"), directory.path().join("d.rs"))
-                .expect("a move");
+            std::fs::rename(
+                directory.path().join("c.rs"),
+                directory.path().join("[d].rs"),
+            )
+            .expect("a move");
             git()
                 .renames_to_worktree(&Revision("HEAD".into()))
                 .map(|renames| {
                     renames
                         .0
                         .iter()
-                        .any(|rename| &*rename.from.0 == "b.rs" && &*rename.to.0 == "d.rs")
+                        .any(|rename| &*rename.from.0 == "b.rs" && &*rename.to.0 == "[d].rs")
                 })
         }
         Question::Failed => git()
             .renames_to_worktree(&Revision("--not-a-revision".into()))
             .map(|_| true),
-        Question::IgnoredInput => {
-            let path = directory.path();
-            std::fs::write(path.join(".gitignore"), "generated.sarif\ntarget/\n").expect("ignores");
-            std::fs::write(path.join("generated.sarif"), "{}\n").expect("an ignored report");
-            std::fs::create_dir_all(path.join("target")).expect("target");
-            std::fs::write(path.join("target/x"), "built\n").expect("a build output");
-            let listed = |specs: &[&str]| {
-                let specs: Vec<Pathspec> =
-                    specs.iter().map(|spec| Pathspec((*spec).into())).collect();
-                let ignored = git().ignored(&specs)?;
-                git().files(&specs).map(|files| {
-                    files
-                        .0
-                        .iter()
-                        .chain(ignored.0.values().flatten())
-                        .map(|file| file.0.to_string())
-                        .collect::<Vec<_>>()
-                })
-            };
-            let declared = listed(&[".", "generated.sarif"])?;
-            let plain = listed(&["."])?;
-            Ok(declared.iter().any(|file| file == "generated.sarif")
-                && !declared.iter().any(|file| file == "target/x")
-                && !plain.iter().any(|file| file == "generated.sarif"))
-        }
     };
     if let Err(error) = &answer {
         assert!(matches!(

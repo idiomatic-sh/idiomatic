@@ -1,22 +1,13 @@
-//! What the inputs digest: each file's path and stamp in path order, an edit moving only the pathspecs that name it;
-//! and which files of a repository's listing a pathspec written from a product names.
+//! Paths selected from a repository listing relative to a product.
 
-use std::collections::BTreeMap;
-
-use super::service::{beneath, named};
+use super::service::beneath;
 use crate::cases::{Case, CaseName, Expect, Word, run};
 use crate::domain::manifest::types::Pathspec;
-use crate::domain::reports::types::Digest;
-use crate::domain::reports::types::HashParts;
 use crate::domain::violations::types::RepoPath;
 
 /// Which question is asked.
 #[derive(Clone, Copy, Debug)]
 enum Question {
-    /// The digest of `src`'s two files, given out of order, as a readable hash writes it.
-    Digest,
-    /// After an edit of `src/a.rs`: whether the digest of `docs` kept and that of `src` moved.
-    Edited,
     /// What `.` names from `crates/p`.
     Root,
     /// What `src/` names from `crates/p`: its files, not those of `src-old` beside it.
@@ -34,18 +25,6 @@ type Value = std::borrow::Cow<'static, str>;
 type Failure = ();
 
 const CASES: &[Case<Input, Value, Failure>] = &[
-    Case {
-        name: CaseName("a_digest_is_each_files_path_and_stamp_in_path_order"),
-        word: Word::Succeeds,
-        input: || Question::Digest,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("[src/a.rs|a1|src/b.rs|b1]")),
-    },
-    Case {
-        name: CaseName("an_edit_moves_only_the_pathspecs_that_name_it"),
-        word: Word::Succeeds,
-        input: || Question::Edited,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("docs kept, src moved")),
-    },
     Case {
         name: CaseName("the_root_pathspec_names_every_file_of_the_product"),
         word: Word::Succeeds,
@@ -79,28 +58,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("Cargo.toml ../q/Cargo.toml")),
     },
 ];
-
-/// A readable digest: the parts joined by `|`, in brackets.
-fn readable(parts: HashParts<'_>) -> Digest {
-    let joined: Vec<String> = parts
-        .0
-        .into_iter()
-        .map(|part| String::from_utf8_lossy(part).into_owned())
-        .collect();
-    Digest(format!("[{}]", joined.join("|")).into())
-}
-
-/// Three files in two directories, `src/a.rs` stamped `edited`.
-fn stamps(edited: &str) -> BTreeMap<RepoPath, Digest> {
-    [
-        ("src/a.rs", edited),
-        ("src/b.rs", "b1"),
-        ("docs/notes.md", "n1"),
-    ]
-    .into_iter()
-    .map(|(path, stamp)| (RepoPath(path.into()), Digest(stamp.into())))
-    .collect()
-}
 
 fn paths(paths: &[&str]) -> Vec<RepoPath> {
     paths.iter().map(|path| RepoPath((*path).into())).collect()
@@ -139,28 +96,7 @@ fn names(spec: &str) -> String {
     reason = "every part's runner takes a subject that answers a Result, as `run` states it; these rows only succeed"
 )]
 fn subject(question: Input) -> Result<Value, Failure> {
-    let before = stamps("a1");
     let text = match question {
-        Question::Digest => named(&paths(&["src/b.rs", "src/a.rs"]), &before, &readable)
-            .0
-            .to_string(),
-        Question::Edited => {
-            let after = stamps("a2");
-            let word = |listed: &[&str]| {
-                if named(&paths(listed), &before, &readable)
-                    == named(&paths(listed), &after, &readable)
-                {
-                    "kept"
-                } else {
-                    "moved"
-                }
-            };
-            format!(
-                "docs {}, src {}",
-                word(&["docs/notes.md"]),
-                word(&["src/a.rs", "src/b.rs"])
-            )
-        }
         Question::Root => names("."),
         Question::Directory => names("src/"),
         Question::File => names("Cargo.toml"),

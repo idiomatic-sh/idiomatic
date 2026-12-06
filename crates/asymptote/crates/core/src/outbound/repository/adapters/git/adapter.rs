@@ -1,21 +1,20 @@
 //! The repository port, implemented with the git command line: one engine for every question, so the renames it
 //! carries records through are the ones git itself reports, and nothing else of git is linked.
 
-use std::collections::BTreeMap;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::constants::{
-    AT_PATH, CHECK_IGNORE, DIFF, END, HEAD, IGNORED, INDEX, INDEX_FILE, INTENT_TO_ADD, LITERAL,
-    LOG_ADDED, LOG_RENAMES, LS_FILES, LS_TREE, MERGE_BASE, NONE_IGNORED, PATHS, PEEL, RANGE,
-    REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
+    AT_PATH, CACHED, DIFF, DIFF_TARGET, END, HEAD, INDEX, INDEX_FILE, INTENT_TO_ADD, LOG_ADDED,
+    LOG_RENAMES, LS_FILES, LS_TREE, MERGE_BASE, NEGATIVE_ANSWER, PATHS, PEEL, RANGE, REV_PARSE,
+    SEPARATOR, SHOW, UNTRACKED,
 };
-use super::schemas::{history, ignored, introductions, is_object_id, paths, renames};
+use super::schemas::{history, introductions, is_object_id, paths, renames};
 use super::settings::RepositoryGitSettings;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Answers, Files, GitArguments, IgnoredInputs, Introductions, Printed, RenameHistory, Renames,
+    Difference, Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames,
     TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::git::constants::{GIT, HOOK_VARIABLES, NOT_A_REPOSITORY, TOP_LEVEL};
@@ -39,9 +38,38 @@ impl RepositoryGitAdapter {
         worktree: Result<Worktree, RepositoryError>,
     ) -> Self {
         Self {
-            settings: RepositoryGitSettings { root, worktree },
+            settings: RepositoryGitSettings {
+                root,
+                worktree,
+                hook_index: std::sync::OnceLock::new(),
+            },
         }
     }
+}
+
+/// Ask Git for the active index in the invoking process's directory. A hook may supply an index relative to
+/// that directory, even when this product or its requested `--root` lives elsewhere.
+fn hook_index(settings: &RepositoryGitSettings) -> Result<&Path, RepositoryError> {
+    settings
+        .hook_index
+        .get_or_init(|| {
+            let worktree = settings.worktree.as_ref().map_err(Clone::clone)?;
+            let directory = worktree.top.join(super::constants::GIT_METADATA);
+            let directory = directory.to_string_lossy();
+            let args = [super::constants::GIT_DIRECTORY, &directory]
+                .into_iter()
+                .chain(INDEX)
+                .collect();
+            let output = completed(
+                &settings.root,
+                &GitArguments(args),
+                None,
+                GitQuery::HookIndex,
+            )?;
+            super::schemas::index_path(&output.stdout)
+        })
+        .as_deref()
+        .map_err(Clone::clone)
 }
 
 /// Every file of the working tree of the repository `start` is in, listed once from its top: two git commands for
@@ -91,14 +119,14 @@ fn git(root: &ProductRoot, arguments: &GitArguments<'_>) -> Result<Printed, Repo
     git_over(root, arguments, None)
 }
 
-/// What `git <arguments>` printed over the index file `index`, the repository's own when none, every pathspec read
-/// literally over another.
+/// What `git <arguments>` printed over the index file `index`, the repository's own when none.
 fn git_over(
     root: &ProductRoot,
     arguments: &GitArguments<'_>,
     index: Option<&Path>,
 ) -> Result<Printed, RepositoryError> {
-    answered(root, arguments, index, Answers::OnSuccess)
+    let output = completed(root, arguments, index, GitQuery::Command)?;
+    Ok(Printed(String::from_utf8_lossy(&output.stdout).into()))
 }
 
 /// Runs `git <arguments>` over the index file `index` for its effect alone: nothing it prints is wanted.
@@ -108,37 +136,31 @@ fn applied(
     index: &Path,
 ) -> Result<(), RepositoryError> {
     // The run's output is std's record of it; only that it succeeded counts.
-    drop(completed(root, arguments, Some(index), Answers::OnSuccess)?);
+    drop(completed(root, arguments, Some(index), GitQuery::Command)?);
     Ok(())
 }
 
-/// What `git <arguments>` printed over the index file `index`, when its status is one that `answers`.
-fn answered(
-    root: &ProductRoot,
-    arguments: &GitArguments<'_>,
-    index: Option<&Path>,
-    answers: Answers,
-) -> Result<Printed, RepositoryError> {
-    let output = completed(root, arguments, index, answers)?;
-    Ok(Printed(String::from_utf8_lossy(&output.stdout).into()))
-}
-
-/// The finished run of `git <arguments>` over the index file `index`, when its status is one that `answers`.
+/// The finished run of `git <arguments>` over the index file `index`, when it succeeds.
 fn completed(
     root: &ProductRoot,
     arguments: &GitArguments<'_>,
     index: Option<&Path>,
-    answers: Answers,
+    query: GitQuery,
 ) -> Result<std::process::Output, RepositoryError> {
     // A hook's variables are removed before the index file is set, which is one of them.
+    let literal =
+        (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
+    let mut git = Command::new(GIT);
+    if query != GitQuery::HookIndex {
+        let _: &mut Command = git.current_dir(Path::new(&*root.0));
+    }
     let output = HOOK_VARIABLES
         .iter()
+        .copied()
+        .filter(|variable| query != GitQuery::HookIndex || *variable != INDEX_FILE)
+        .chain(super::constants::PATHSPEC_VARIABLES)
         .fold(
-            Command::new(GIT)
-                .args(index.map(|_| LITERAL))
-                .args(&arguments.0)
-                .current_dir(Path::new(&*root.0))
-                .stdin(Stdio::null()),
+            git.args(literal).args(&arguments.0).stdin(Stdio::null()),
             |command, variable| command.env_remove(variable),
         )
         .envs(index.map(|index| (INDEX_FILE, index)))
@@ -147,8 +169,7 @@ fn completed(
             reason: error.to_string(),
         })?;
     if output.status.success()
-        || (answers == Answers::OnSuccessOrNoneIgnored
-            && output.status.code() == Some(NONE_IGNORED))
+        || (query == GitQuery::TargetDiff && output.status.code() == Some(NEGATIVE_ANSWER))
     {
         return Ok(output);
     }
@@ -213,6 +234,43 @@ impl RepositoryPort for RepositoryGitAdapter {
             }),
             Err(error) => Err(error),
         }
+    }
+
+    fn target_changed(
+        &self,
+        changes: &crate::outbound::repository::types::ChangedPaths,
+        target: &Pathspec,
+    ) -> Result<Difference, RepositoryError> {
+        use crate::outbound::repository::types::ChangedPaths;
+        // Disable rename detection so both the removed and added names can independently select a tool.
+        let glob = format!(":(glob){}", target.0);
+        let mut args = DIFF_TARGET.to_vec();
+        let index = match changes {
+            ChangedPaths::Staged => {
+                args.push(CACHED);
+                Some(hook_index(&self.settings)?)
+            }
+            ChangedPaths::Commits {
+                merge_base: base,
+                head,
+                ..
+            } => {
+                args.extend([&*base.0, &*head.0]);
+                None
+            }
+        };
+        args.extend([PATHS, &glob]);
+        let output = completed(
+            &self.settings.root,
+            &GitArguments(args),
+            index,
+            GitQuery::TargetDiff,
+        )?;
+        Ok(if output.status.success() {
+            Difference::Unchanged
+        } else {
+            Difference::Changed
+        })
     }
 
     fn renames_to_worktree(&self, from: &Revision) -> Result<Renames, RepositoryError> {
@@ -321,38 +379,5 @@ impl RepositoryPort for RepositoryGitAdapter {
         files.sort();
         files.dedup();
         Ok(Files(files))
-    }
-
-    fn ignored(&self, inputs: &[Pathspec]) -> Result<IgnoredInputs, RepositoryError> {
-        let root = &self.settings.root;
-        if inputs.is_empty() {
-            return Ok(IgnoredInputs::default());
-        }
-        let asked = CHECK_IGNORE
-            .iter()
-            .copied()
-            .chain(inputs.iter().map(|input| &*input.0));
-        let answered = answered(
-            root,
-            &GitArguments(asked.collect()),
-            None,
-            Answers::OnSuccessOrNoneIgnored,
-        )?;
-        let found = ignored(&answered.0)
-            .into_iter()
-            .filter_map(|path| {
-                inputs
-                    .iter()
-                    .find(|input| &*input.0 == path)
-                    .map(|input| (input, path))
-            })
-            .map(|(input, path)| {
-                let arguments = IGNORED.iter().copied().chain([path]);
-                let mut files = paths(&git(root, &GitArguments(arguments.collect()))?.0);
-                files.sort();
-                Ok((input.clone(), files))
-            })
-            .collect::<Result<BTreeMap<_, _>, RepositoryError>>()?;
-        Ok(IgnoredInputs(found))
     }
 }

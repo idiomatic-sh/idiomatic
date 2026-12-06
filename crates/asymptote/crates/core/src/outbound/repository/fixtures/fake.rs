@@ -3,8 +3,7 @@
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Files, IgnoredInputs, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles,
-    Worktree,
+    Difference, Files, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::types::Revision;
@@ -29,6 +28,8 @@ pub struct RepositoryFake {
     pub at_base: Vec<TrackedFile>,
     /// The lock's files at any other revision.
     pub at_other: Vec<TrackedFile>,
+    /// The targets whose changed paths match.
+    pub changed_targets: Vec<Pathspec>,
     /// The files of the product.
     pub files: Vec<RepoPath>,
     /// How many times git's rename detection was asked: the renames to the working tree, or the rename history.
@@ -45,6 +46,7 @@ impl Default for RepositoryFake {
             introduced: Vec::new(),
             at_base: Vec::new(),
             at_other: Vec::new(),
+            changed_targets: Vec::new(),
             files: Vec::new(),
             renamed: std::sync::atomic::AtomicUsize::new(0),
         }
@@ -89,6 +91,18 @@ impl RepositoryPort for RepositoryFake {
             one.clone()
         } else {
             self.base.clone()
+        })
+    }
+
+    fn target_changed(
+        &self,
+        _changes: &super::super::types::ChangedPaths,
+        target: &Pathspec,
+    ) -> Result<Difference, RepositoryError> {
+        Ok(if self.changed_targets.contains(target) {
+            Difference::Changed
+        } else {
+            Difference::Unchanged
         })
     }
 
@@ -147,10 +161,6 @@ impl RepositoryPort for RepositoryFake {
                 .cloned()
                 .collect(),
         ))
-    }
-
-    fn ignored(&self, _inputs: &[Pathspec]) -> Result<IgnoredInputs, RepositoryError> {
-        Ok(IgnoredInputs::default())
     }
 }
 

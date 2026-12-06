@@ -46,9 +46,9 @@ pub struct Group(pub Box<str>);
 /// Whether a check runs a tool.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Running {
-    /// Its group is selected.
+    /// At least one of its groups is selected.
     Runs,
-    /// Its group is not.
+    /// None of its groups are selected.
     Skips,
 }
 
@@ -73,11 +73,23 @@ pub struct Percent(pub u32);
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pathspec(pub Box<str>);
 
+/// When a changed-path check selects a tool from its requested groups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// Every changed-path check.
+    Always,
+    /// Only a change to a path matching this manifest-relative Git glob.
+    Glob(Pathspec),
+}
+
 /// One tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tool {
     /// Its id, which keys its violations.
     pub id: ToolId,
+    /// The manifest-relative Git glob that selects this tool in a changed-path check.
+    /// A tool without a target participates in every check of its groups.
+    pub target: Target,
     /// What runs it.
     pub run: Argv,
     /// What fixes what it reports.
@@ -85,11 +97,9 @@ pub struct Tool {
     /// What its run is read as.
     pub output: Output,
     /// What it is for.
-    pub group: Group,
+    pub groups: Vec<Group>,
     /// How long it may run.
     pub timeout: Seconds,
-    /// The files it reads, which say whether its last run still holds: the product's own when the file names none.
-    pub inputs: Vec<Pathspec>,
     /// How far over its best each measure of its Bencher Metric Format, named by its slug, may rise before the run fails: a
     /// measure the file does not name is held to its best.
     pub tolerance: BTreeMap<MeasureName, Percent>,

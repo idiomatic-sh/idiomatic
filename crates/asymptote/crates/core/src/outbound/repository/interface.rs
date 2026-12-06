@@ -2,9 +2,7 @@
 //! product's root.
 
 use super::errors::RepositoryError;
-use super::types::{
-    Files, IgnoredInputs, Introductions, RenameHistory, Renames, TrackedFiles, Worktree,
-};
+use super::types::{Files, Introductions, RenameHistory, Renames, TrackedFiles, Worktree};
 use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::types::Revision;
 use asymptote_values::domain::renames::types::{Head, HistoryStart};
@@ -12,7 +10,7 @@ use asymptote_values::domain::renames::types::{Head, HistoryStart};
 /// What every `repository` adapter implements. Each question fails with `NotARepository` where there is none, and
 /// with `Failed` where git cannot answer.
 pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
-    /// Every file of the working tree of the repository the product is in, tracked and untracked but not ignored, listed
+    /// Every file of the working tree of the repository the product is in, tracked and untracked but not listed
     /// once from its top: the edge lists it once and gives it to each product's adapter, whose `files` read it.
     ///
     /// # Errors
@@ -40,6 +38,17 @@ pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
     ///
     /// `UnknownRevision` when either names no commit or they share no ancestor.
     fn merge_base(&self, one: &Revision, other: &Revision) -> Result<Revision, RepositoryError>;
+
+    /// Whether a changed filename matches the manifest-relative Git glob, including either side of a rename.
+    ///
+    /// # Errors
+    ///
+    /// Returns the repository error if Git cannot determine the difference.
+    fn target_changed(
+        &self,
+        changes: &super::types::ChangedPaths,
+        target: &Pathspec,
+    ) -> Result<super::types::Difference, RepositoryError>;
 
     /// The renames between `from` and the index and working tree.
     ///
@@ -81,18 +90,10 @@ pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
         prefix: &Pathspec,
     ) -> Result<TrackedFiles, RepositoryError>;
 
-    /// The files `inputs` name, tracked or untracked but not ignored, sorted.
+    /// The files `inputs` name, tracked or untracked but not sorted.
     ///
     /// # Errors
     ///
     /// The errors every question has.
     fn files(&self, inputs: &[Pathspec]) -> Result<Files, RepositoryError>;
-
-    /// The inputs git ignores, each with the files beneath it: an input named by its own path is read though git
-    /// ignores it. One question for every input.
-    ///
-    /// # Errors
-    ///
-    /// The errors every question has.
-    fn ignored(&self, inputs: &[Pathspec]) -> Result<IgnoredInputs, RepositoryError>;
 }

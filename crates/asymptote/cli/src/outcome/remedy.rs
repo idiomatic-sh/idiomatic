@@ -70,7 +70,7 @@ fn manifest(error: &ManifestError) -> Next {
         ),
         ManifestError::Unreadable { .. } => Next::Fix("make `asymptote.toml` readable".to_owned()),
         ManifestError::Shape { .. } => Next::Fix(
-            "correct `asymptote.toml` where the message says: `[[tools]]` with `id`, `run`, `group` (such as lint, check, release or perf), and `fix`, `output = \"sarif\"` or `\"bmf\"`, `timeout-seconds` and `inputs` when needed; `members` in the workspace root"
+            "give each `[[tools]]` entry an `id`, a literal `run` command and one or more labels in `groups`, for example `groups = [\"lint\"]`. An optional `target` Git glob selects the tool for changed paths"
                 .to_owned(),
         ),
         ManifestError::Member { .. } => Next::Fix(
@@ -78,7 +78,7 @@ fn manifest(error: &ManifestError) -> Next {
                 .to_owned(),
         ),
         ManifestError::Hook { .. } => Next::Fix(
-            "map each `[hooks]` entry to groups some tool declares (`group = \"lint\"` ...), or declare the tool"
+            "map each `[hooks]` entry to groups some tool declares (`groups = [\"lint\"]` ...), or declare the tool"
                 .to_owned(),
         ),
         ManifestError::Unwritable { .. } => {
