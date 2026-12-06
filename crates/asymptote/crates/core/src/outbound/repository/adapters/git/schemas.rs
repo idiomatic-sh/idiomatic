@@ -165,9 +165,8 @@ pub(super) fn paths(raw: &str) -> Vec<RepoPath> {
         .collect()
 }
 
-/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
-pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
-    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+/// Decode one raw Git pathname without replacing bytes on Unix.
+pub(super) fn wire_path(path: &[u8]) -> Result<&std::ffi::OsStr, RepositoryError> {
     #[cfg(unix)]
     let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
     #[cfg(not(unix))]
@@ -176,6 +175,13 @@ pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryE
             reason: error.to_string(),
         }
     })?);
+    Ok(path)
+}
+
+/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
+pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
+    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let path = wire_path(path)?;
     let path = std::path::Path::new(path);
     if path.is_absolute() {
         Ok(path.to_owned())

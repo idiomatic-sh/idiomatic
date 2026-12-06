@@ -251,6 +251,7 @@ impl RepositoryPort for RepositoryGitAdapter {
                 }
                 let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
                 let at = ProductRoot(top.to_string_lossy().into_owned().into());
+                super::writer::include_restored(&at, &index)?;
                 applied(&at, &GitArguments(INTENT_TO_ADD.to_vec()), &index)?;
                 if let Some(revision) = commit(root, &Revision(HEAD.into()))? {
                     empty = revision.0;

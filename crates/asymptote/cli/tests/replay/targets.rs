@@ -232,9 +232,11 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
     std::fs::write(repo.join("asymptote.toml"), "members=['member']").expect("root manifest");
     std::fs::write(repo.join(".gitignore"), ".asymptote/\n*.ignored\n").expect("ignores");
     std::fs::write(member.join("src/data"), "base").expect("write source");
+    std::fs::write(member.join("src/kept.ignored"), "base").expect("ignored but tracked at HEAD");
     git(repo, &["init", "-q"]);
     git(repo, &["config", "user.name", "test"]);
     git(repo, &["config", "user.email", "test@example.com"]);
+    git(repo, &["add", "--force", "member/src/kept.ignored"]);
     git(repo, &["add", "."]);
     git(repo, &["commit", "-qm", "initial"]);
     std::fs::write(member.join("tests/test"), "branch edit").expect("earlier developed test");
@@ -253,6 +255,8 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
     git(repo, &["add", "member/src/data"]);
     std::fs::write(member.join("src/data"), "base").expect("restore HEAD on disk");
     std::fs::write(member.join("tests/x.ignored"), "ignore").expect("ignored untracked file");
+    assert_eq!(reported(&asymptote(&member, &dirty)), Vec::<String>::new());
+    git(repo, &["rm", "--cached", "member/src/kept.ignored"]);
     assert_eq!(reported(&asymptote(&member, &dirty)), Vec::<String>::new());
     let path = "src/new [1].rs";
     std::fs::write(member.join(path), "new").expect("untracked");

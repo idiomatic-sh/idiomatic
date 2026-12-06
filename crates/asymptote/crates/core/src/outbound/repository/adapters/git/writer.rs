@@ -102,3 +102,49 @@ pub(super) fn filenames(
     records.rewind().map_err(io_error)?;
     Ok(records)
 }
+
+/// Restore the identity of a HEAD file removed only from the index. Ordinary discovery would
+/// overlook it when its name is ignored, even though its bytes on disk still match HEAD.
+pub(super) fn include_restored(at: &ProductRoot, index: &Path) -> Result<(), RepositoryError> {
+    let io_error = |error: std::io::Error| RepositoryError::Failed {
+        reason: error.to_string(),
+    };
+    let removed = completed(
+        at,
+        &GitArguments(super::constants::REMOVED_PATHS.to_vec()),
+        Some(index),
+        GitQuery::Command,
+    )?;
+    let mut list = tempfile::tempfile().map_err(io_error)?;
+    for name in removed
+        .stdout
+        .split(|byte| *byte == 0)
+        .filter(|name| !name.is_empty())
+    {
+        let path = Path::new(&*at.0).join(super::schemas::wire_path(name)?);
+        match path.symlink_metadata() {
+            Ok(metadata) if !metadata.is_dir() => {
+                list.write_all(name).map_err(io_error)?;
+                list.write_all(&[0]).map_err(io_error)?;
+            }
+            Err(error)
+                if error.kind() != std::io::ErrorKind::NotFound
+                    && error.kind() != std::io::ErrorKind::NotADirectory =>
+            {
+                return Err(io_error(error));
+            }
+            _ => {}
+        }
+    }
+    if list.stream_position().map_err(io_error)? > 0 {
+        list.rewind().map_err(io_error)?;
+        drop(super::connection::completed_with_input(
+            at,
+            &GitArguments(super::constants::RESTORED_PATHS.to_vec()),
+            Some(index),
+            GitQuery::Command,
+            list.into(),
+        )?);
+    }
+    Ok(())
+}

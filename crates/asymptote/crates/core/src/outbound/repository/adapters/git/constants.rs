@@ -153,3 +153,22 @@ pub(super) const WRITE_TREE: &str = "write-tree";
 pub(super) const OBJECT_DIRECTORY: &str = "GIT_OBJECT_DIRECTORY";
 /// The private clone's object database with read-only access to the source's objects.
 pub(super) const CLONE_OBJECTS: &str = ".git/objects";
+
+/// Removed names are still owned by HEAD even if an ignore rule now protects them on disk.
+pub(super) const REMOVED_PATHS: [&str; 7] = [
+    "diff",
+    "--cached",
+    "--diff-filter=D",
+    "--no-renames",
+    "--name-only",
+    "-z",
+    "--",
+];
+/// Mark still-present removed names for comparison, including deliberately Git-ignored files.
+pub(super) const RESTORED_PATHS: [&str; 5] = [
+    "add",
+    "--intent-to-add",
+    "--force",
+    "--pathspec-from-file=-",
+    "--pathspec-file-nul",
+];
