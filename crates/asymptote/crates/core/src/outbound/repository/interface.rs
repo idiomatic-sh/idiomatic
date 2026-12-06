@@ -39,6 +39,17 @@ pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
     /// `UnknownRevision` when either names no commit or they share no ancestor.
     fn merge_base(&self, one: &Revision, other: &Revision) -> Result<Revision, RepositoryError>;
 
+    /// Whether a changed filename matches the manifest-relative Git glob, including either side of a rename.
+    ///
+    /// # Errors
+    ///
+    /// Returns the repository error if Git cannot determine the difference.
+    fn target_changed(
+        &self,
+        changes: &super::types::ChangedPaths,
+        target: &Pathspec,
+    ) -> Result<super::types::Difference, RepositoryError>;
+
     /// The renames between `from` and the index and working tree.
     ///
     /// # Errors

@@ -168,6 +168,13 @@ pub(super) fn hooked_request(
             mapped: mapped(&table.0).0.to_string(),
         })?;
     Ok(CheckRequest {
+        against: if request.against == Against::Lock
+            && word == asymptote_values::domain::manifest::constants::DEFAULT_HOOK
+        {
+            Against::Staged
+        } else {
+            request.against
+        },
         groups: selected,
         ..request
     })
@@ -591,7 +598,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
         suppressed,
         unjudged: unjudged(judged),
         since: match &report.against {
-            Against::Lock => None,
+            Against::Lock | Against::Staged => None,
             Against::Since(revision) => Some(revision.0.to_string()),
         },
         summary: SummarySchema {

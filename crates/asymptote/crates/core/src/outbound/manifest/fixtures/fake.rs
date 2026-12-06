@@ -30,6 +30,7 @@ impl ManifestFake {
                 tools: ids
                     .iter()
                     .map(|id| Tool {
+                        target: asymptote_values::domain::manifest::types::Target::Always,
                         id: ToolId((*id).into()),
                         run: Argv(vec![Argument((*id).into())]),
                         fix: Fix::Absent,

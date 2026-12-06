@@ -13,6 +13,12 @@ pub(super) const REV_PARSE: [&str; 4] =
     [REV_PARSE_COMMAND, "--verify", "--quiet", "--end-of-options"];
 /// The merge base of two commits.
 pub(super) const MERGE_BASE: &str = "merge-base";
+/// Whether a manifest-relative pathspec changed, treating each side of a rename separately.
+pub(super) const DIFF_TARGET: [&str; 4] = ["diff", "--quiet", "--no-ext-diff", "--no-renames"];
+/// Ask Git for staged changes.
+pub(super) const CACHED: &str = "--cached";
+/// The status git diff --quiet returns for a difference.
+pub(super) const NEGATIVE_ANSWER: i32 = 1;
 /// The renames to the index and working tree: git's rename detection at 50 % similarity.
 pub(super) const DIFF: [&str; 6] = [
     "diff",
@@ -74,8 +80,6 @@ pub(super) const INDEX: [&str; 4] = [
 ];
 /// Every untracked file added to an index as intent-to-add, so a diff reads it.
 pub(super) const INTENT_TO_ADD: [&str; 4] = ["add", "--intent-to-add", "--", "."];
-/// Every pathspec read literally.
-pub(super) const LITERAL: &str = "--literal-pathspecs";
 /// The variable that names the index git reads.
 pub(super) const INDEX_FILE: &str = "GIT_INDEX_FILE";
 /// What joins a range's two ends.

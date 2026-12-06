@@ -9,6 +9,7 @@ use super::interface::CheckUseCase;
 use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile};
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::repository::types::{ChangedPaths, Difference};
 use crate::outbound::sarif::types::{Reported, SarifText};
 use crate::outbound::tools::types::{Completion, Ending, Invocation};
 use asymptote_values::domain::judgement::service::{compare, tail, verdict, with_perf};
@@ -17,7 +18,7 @@ use asymptote_values::domain::judgement::types::{
 };
 use asymptote_values::domain::manifest::constants::MANIFEST;
 use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{Fix, Output, ProductRoot, Running, Tool};
+use asymptote_values::domain::manifest::types::{Fix, Output, ProductRoot, Running, Target, Tool};
 use asymptote_values::domain::operations::types::{Operation, Record};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
@@ -175,15 +176,18 @@ impl CheckUseCaseImpl {
     }
 
     /// Select the requested comparison and ask the accepted-state operation to prepare it.
-    fn accepted(&self, head: &Head, against: &Against) -> Result<Vec<Record>, CheckError> {
-        match against {
-            Against::Lock => Ok(self.ports.accepted.current(head)?),
-            Against::Since(revision) => {
-                let Head::Commit(head) = head else {
-                    return Err(CheckError::NoHead);
-                };
-                Ok(self.ports.accepted.since(head, revision)?)
-            }
+    fn accepted(
+        &self,
+        head: &Head,
+        changes: Option<&ChangedPaths>,
+    ) -> Result<Vec<Record>, CheckError> {
+        match changes {
+            Some(ChangedPaths::Commits {
+                merge_base,
+                head: tip,
+                against,
+            }) => Ok(self.ports.accepted.since(tip, against, merge_base)?),
+            Some(ChangedPaths::Staged) | None => Ok(self.ports.accepted.current(head)?),
         }
     }
 
@@ -271,21 +275,47 @@ impl CheckUseCase for CheckUseCaseImpl {
     fn check(&self, request: CheckRequest) -> Result<CheckReport, CheckError> {
         let root = self.ports.manifest.find(&request.start)?;
         let manifest = self.ports.manifest.read(&root)?;
-        let tools: Vec<Tool> = manifest
-            .tools
-            .iter()
-            .filter(|tool| selects(&request.groups, &tool.groups) == Running::Runs)
-            .cloned()
-            .collect();
-        let excluded: Vec<ToolId> = manifest
-            .tools
-            .iter()
-            .filter(|tool| selects(&request.groups, &tool.groups) == Running::Skips)
-            .map(|tool| tool.id.clone())
-            .collect();
+        let head = self.ports.repository.head()?;
+        let changes = match (&request.against, &head) {
+            (Against::Lock, _) => None,
+            (Against::Staged, _) => Some(ChangedPaths::Staged),
+            (Against::Since(revision), Head::Commit(tip)) => {
+                let against = self.ports.repository.commit(revision)?;
+                let merge_base = self.ports.repository.merge_base(tip, &against)?;
+                Some(ChangedPaths::Commits {
+                    merge_base,
+                    head: tip.clone(),
+                    against,
+                })
+            }
+            (Against::Since(_), Head::Detached) => return Err(CheckError::NoHead),
+        };
+        let mut tools = Vec::new();
+        let mut excluded = Vec::new();
+        let mut matched = BTreeMap::new();
+        for tool in &manifest.tools {
+            let selected = match (
+                selects(&request.groups, &tool.groups),
+                &changes,
+                &tool.target,
+            ) {
+                (Running::Skips, _, _) => false,
+                (Running::Runs, Some(diff), Target::Glob(target)) => match matched.entry(target) {
+                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+                    std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
+                        self.ports.repository.target_changed(diff, target)? == Difference::Changed,
+                    ),
+                },
+                (Running::Runs, _, _) => true,
+            };
+            if selected {
+                tools.push(tool.clone());
+            } else {
+                excluded.push(tool.id.clone());
+            }
+        }
         let failed_fixes = self.fix(&root, &tools, request.fixing);
         let mut stored = self.ports.store.load();
-        let head = self.ports.repository.head()?;
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
         let scanned: Vec<Scanned> = tools
             .iter()
@@ -297,7 +327,7 @@ impl CheckUseCase for CheckUseCaseImpl {
             .collect();
         let runs: Vec<Run> = scanned.iter().map(|scanned| scanned.run.clone()).collect();
         let answered = super::service::answered(&scanned);
-        let mut accepted = self.accepted(&head, &request.against)?;
+        let mut accepted = self.accepted(&head, changes.as_ref())?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
         // The files the judgement rests on beyond the inputs, and the manifest, are recorded beside them, so `up` and
         // `down` refuse when any moved.

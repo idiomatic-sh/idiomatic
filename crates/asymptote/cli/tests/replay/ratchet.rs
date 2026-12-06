@@ -156,3 +156,227 @@ run = ["sh", "-c", "echo slow >> launched"]
         );
     }
 }
+
+/// Run the binary and return the literal ids its commands appended, including repeats.
+fn invoked(product: &Path, arguments: &[&str]) -> Vec<String> {
+    let trace = product.join("calls.log");
+    std::fs::write(&trace, "").expect("reset calls");
+    let output = asymptote(product, arguments);
+    assert!(output.status.success(), "{}", said(&output));
+    let calls = std::fs::read_to_string(&trace).expect("read calls");
+    std::fs::write(trace, "").expect("reset calls");
+    calls.lines().map(str::to_owned).collect()
+}
+
+#[test]
+fn committed_and_staged_targets_select_once_at_the_product_root() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    let product = repo.join("member");
+    for directory in [
+        "member/table",
+        "member/symbols",
+        "member/other",
+        "member/shared",
+        "member/table-neighbor",
+    ] {
+        std::fs::create_dir_all(repo.join(directory)).expect("test directories");
+    }
+    let mut config = String::new();
+    for (id, groups, target) in [
+        ("table", "[\"local\",\"test\"]", Some("table/**")),
+        ("symbols", "[\"test\"]", Some("symbols/**")),
+        ("shared", "[\"local\"]", Some("shared/**")),
+        ("shared-test", "[\"test\"]", Some("shared/**")),
+        ("always", "[\"local\"]", None),
+        ("other-group", "[\"extra\"]", Some("table/**")),
+    ] {
+        use std::fmt::Write as _;
+        writeln!(config, "[[tools]]\nid = \"{id}\"\ngroups = {groups}\nrun = ['sh', '-c', 'echo {id} >> calls.log']").expect("format tool");
+        if let Some(target) = target {
+            writeln!(config, "target = \"{target}\"").expect("format target");
+        }
+    }
+    std::fs::write(product.join("asymptote.toml"), config).expect("member manifest");
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        "members = [\"member\"]\n[hooks]\npre-commit = [\"local\", \"test\"]\n",
+    )
+    .expect("workspace manifest");
+    std::fs::write(repo.join(".gitignore"), ".asymptote/\ncalls.log\n")
+        .expect("ignore check artifacts");
+    std::fs::write(product.join("table/old"), "original").expect("tracked");
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "test"]);
+    git(repo, &["config", "user.email", "test@example.com"]);
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    git(repo, &["switch", "-qc", "base"]);
+    std::fs::write(product.join("shared/base-only"), "upstream").expect("upstream change");
+    git(repo, &["add", "member/shared/base-only"]);
+    git(repo, &["commit", "-qm", "upstream only"]);
+    git(repo, &["switch", "-q", "-"]);
+    std::fs::rename(product.join("table/old"), product.join("symbols/new"))
+        .expect("cross-target rename");
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "move"]);
+    let changed = ["check", "--groups", "local,test", "--since", "base"];
+    // This checkout has never run Asymptote. The removed and added names match different tools.
+    for _ in 0_u8..2 {
+        assert_eq!(
+            invoked(&product, &changed),
+            ["table", "symbols", "always"],
+            "each affected group runs once on cold and warm checks"
+        );
+    }
+    std::fs::create_dir_all(product.join("shared")).expect("shared directory");
+    std::fs::write(product.join("shared/a"), "shared").expect("shared path");
+    std::fs::write(product.join("table-neighbor/new"), "neighbor").expect("sibling");
+    git(repo, &["add", "member/shared", "member/table-neighbor"]);
+    std::fs::write(product.join("table/unstaged"), "local").expect("untracked");
+    std::fs::write(product.join("symbols/new"), "local").expect("unstaged");
+    assert_eq!(
+        invoked(&product, &["check", "--hook", "pre-commit"]),
+        ["shared", "shared-test", "always"],
+        "the staged shared file selects both owners"
+    );
+    // The same Git paths are interpreted relative to the member even when the check starts at the workspace.
+    let from_root = asymptote(repo, &changed);
+    assert!(from_root.status.success(), "{}", said(&from_root));
+    assert_eq!(
+        std::fs::read_to_string(product.join("calls.log")).expect("trace"),
+        "table\nsymbols\nalways\n",
+        "a workspace check scopes the member identically"
+    );
+    std::fs::write(product.join("calls.log"), "").expect("reset trace");
+    assert_eq!(
+        invoked(&product, &["check", "--since", "HEAD", "--groups", "test"]),
+        Vec::<String>::new(),
+        "an empty commit diff launches no targeted tools"
+    );
+    assert_eq!(
+        invoked(&product, &["check", "--groups", "test"]),
+        ["table", "symbols", "shared-test"],
+        "plain checks run the whole group"
+    );
+    assert!(
+        !asymptote(&product, &["check", "--since", "missing-revision"])
+            .status
+            .success(),
+        "an unknown revision must fail"
+    );
+}
+
+#[test]
+fn a_staged_check_cannot_drain_an_excluded_tools_earlier_result() {
+    let product = accepted();
+    let path = product.path();
+    let config = MANIFEST
+        .replace("id = \"one\"", "id = \"one\"\ntarget = \"one.sarif\"")
+        .replace("id = \"two\"", "id = \"two\"\ntarget = \"two.sarif\"");
+    std::fs::write(
+        path.join("asymptote.toml"),
+        format!("[hooks]\npre-commit = ['a','b']\n{config}"),
+    )
+    .expect("targeted tools");
+    for log in ["one.sarif", "two.sarif"] {
+        std::fs::write(path.join(log), CLEAN).expect("the log");
+    }
+    let all = asymptote(path, &["check"]);
+    assert!(said(&all).contains("2 resolved"), "{}", said(&all));
+    git(path, &["add", "one.sarif"]);
+    let scoped = asymptote(path, &["check", "--hook", "pre-commit"]);
+    assert!(said(&scoped).contains("1 resolved"), "{}", said(&scoped));
+    let down = asymptote(path, &["down"]);
+    assert!(said(&down).contains("1 drained"), "{}", said(&down));
+    std::fs::write(path.join("two.sarif"), FOUND).expect("restore other finding");
+    let other = asymptote(path, &["check", "--groups", "b"]);
+    assert!(other.status.success(), "{}", said(&other));
+}
+
+#[test]
+fn pre_commit_uses_the_hooks_actual_index_even_before_the_first_commit() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    git(repo, &["init", "-q"]);
+    let config = "[hooks]\npre-commit = ['local']\n[[tools]]\nid = 'test'\ngroups = ['local']\ntarget = 'src/**'\nrun = ['sh','-c','echo test >> calls.log']\n";
+    std::fs::write(repo.join("asymptote.toml"), config).expect("manifest");
+    std::fs::create_dir(repo.join("src")).expect("source dir");
+    std::fs::write(repo.join("src/input"), "input").expect("source");
+    let index = repo.join(".git/alternate-index");
+    let staged = Command::new("git")
+        .args(["add", "src/input"])
+        .current_dir(repo)
+        .env("GIT_INDEX_FILE", &index)
+        .status()
+        .expect("stage only in alternate index");
+    assert!(staged.success(), "Git populated the hook index");
+    let plain = invoked(repo, &["check", "--hook", "pre-commit"]);
+    assert!(plain.is_empty(), "{plain:?}");
+    let alternate = Command::new(env!("CARGO_BIN_EXE_asymptote"))
+        .args(["check", "--hook", "pre-commit"])
+        .current_dir(repo)
+        .env("GIT_INDEX_FILE", &index)
+        .output()
+        .expect("run pre-commit hook");
+    assert!(alternate.status.success(), "{}", said(&alternate));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("calls.log")).expect("read trace"),
+        "test\n",
+        "the staged alternate index selected the target"
+    );
+}
+
+#[test]
+fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performance_record() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "test"]);
+    git(repo, &["config", "user.email", "test@example.com"]);
+    let mut config = String::from("[hooks]\npre-commit = ['local']\n");
+    for id in ["table", "symbols"] {
+        use std::fmt::Write as _;
+        writeln!(config,"[[tools]]\nid = '{id}'\ngroups = ['local']\ntarget = '{id}.bmf'\noutput = 'bmf'\nrun = ['cat','{id}.bmf']\nfix = ['sh','-c','echo {id} >> fixed']").expect("tool");
+        std::fs::write(
+            repo.join(format!("{id}.bmf")),
+            r#"{"bench":{"time":{"value":10},"space":{"value":10}}}"#,
+        )
+        .expect("initial measures");
+    }
+    std::fs::write(repo.join("asymptote.toml"), config).expect("manifest");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "base"]);
+    let first = asymptote(repo, &["check"]);
+    assert!(said(&first).contains("4 unseeded"), "{}", said(&first));
+    for id in ["table", "symbols"] {
+        let seed = asymptote(repo, &["up", "--reason", "initial", "--tool", id]);
+        assert!(seed.status.success(), "{}", said(&seed));
+        std::fs::write(
+            repo.join(format!("{id}.bmf")),
+            r#"{"bench":{"time":{"value":10}}}"#,
+        )
+        .expect("remove one measure");
+    }
+    git(repo, &["add", "table.bmf"]);
+    let fixed = asymptote(repo, &["check", "--fix", "--hook", "pre-commit"]);
+    assert!(said(&fixed).contains("1 resolved"), "{}", said(&fixed));
+    assert_eq!(
+        std::fs::read_to_string(repo.join("fixed")).expect("fixes"),
+        "table\n",
+        "only table was fixed"
+    );
+    let down = asymptote(repo, &["down"]);
+    assert!(down.status.success(), "{}", said(&down));
+    let remaining = asymptote(repo, &["check"]);
+    assert!(
+        said(&remaining).contains("1 resolved"),
+        "{}",
+        said(&remaining)
+    );
+    assert!(
+        said(&remaining).contains("(symbols)"),
+        "{}",
+        said(&remaining)
+    );
+}

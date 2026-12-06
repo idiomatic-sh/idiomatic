@@ -108,6 +108,10 @@ asymptote up --reason "<why>"         # accept unresolved violations
 asymptote down                        # clear resolved violations
 ```
 
+A tool may declare one manifest-relative Git glob, such as `target = "crates/values/**"`.
+`check --since origin/main` selects it for committed changes since the merge base.
+The pre-commit hook selects it for staged changes. Tools without a target run whenever their groups match.
+
 The lock is committed with the code. `up` and `down` each write a new file in `.asymptote/operations/`.
 
 ### Tool keys
@@ -117,6 +121,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | `id` | The tool's name in the lock and the output. Required. |
 | `run` | The command, as a list. Asymptote runs CLIs on your `PATH`; it installs nothing. Required. |
 | `groups` | One or more labels selected by `--groups` or `[hooks]`. |
+| `target` | Optional manifest-relative Git glob used by `--since` and the pre-commit hook. |
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
 | `timeout-seconds` | How long the tool may run. Default 600. |

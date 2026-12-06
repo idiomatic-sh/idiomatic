@@ -577,7 +577,7 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let request = requested(line, asymptote_core::domain::ratchet::types::Writing::Write)?;
             let against = match request.against {
                 Against::Since(_) => "since",
-                Against::Lock => "lock",
+                Against::Lock | Against::Staged => "lock",
             };
             format!("{against} {:?}", request.groups)
         }
