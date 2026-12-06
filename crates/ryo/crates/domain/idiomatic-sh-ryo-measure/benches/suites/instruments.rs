@@ -7,27 +7,40 @@ use std::hint::black_box;
 /// The public port accepts a static point name. The runner verifies the captured bytes before parsing.
 const CAPTURED_SPAN: &str =
     include_str!("../../tests/fixtures/instruments/django-index-build/span.toml");
+/// Case whose captured point totals independently verify the test recorder.
 const REFERENCE: OperationId = OperationId::new("capture.table.index_build");
 
+/// Real captured arguments replayed through the shipped Off adapter.
 pub(crate) struct SpanReplay;
 
+/// Typed production call restored before each sample.
 pub(crate) struct Span {
+    /// Name of the dispatched instrumentation point.
     point: PointName,
+    /// Rows consumed in the captured dispatch.
     input: RowsIn,
+    /// Rows produced in the captured dispatch.
     output: RowsOut,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+/// Observed record read from the pinned Django capture.
 struct CapturedSpan<'a> {
+    /// Reference point identifier.
     point: &'a str,
+    /// Number of completed reference calls.
     calls: u64,
+    /// Rows consumed by those calls.
     rows_in: u64,
+    /// Rows produced by those calls.
     rows_out: u64,
 }
 
-fn dispatch<I: Instruments>(adapter: &I, span: &Span) -> I::Start
+/// Issue the captured entry and exit through the selected instruments implementation.
+fn dispatch<I>(adapter: &I, span: &Span) -> I::Start
 where
+    I: Instruments,
     I::Start: Clone,
 {
     let start = adapter.enter(black_box(span.point));
@@ -69,8 +82,8 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
         })
     }
 
-    fn run(span: &mut Span) -> Unmeasured {
-        dispatch(&off(), span)
+    fn run(state: &mut Span) -> Unmeasured {
+        dispatch(&off(), state)
     }
 
     fn verify<'a>((): &(), _actual: Unmeasured) -> Result<(), ReplayError>

@@ -14,11 +14,17 @@ pub(crate) struct Recorder(Arc<Mutex<Vec<Event>>>);
 
 impl Recorder {
     pub(crate) fn events(&self) -> Vec<Event> {
-        self.0.lock().expect("recorded events").clone()
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     fn append(&self, event: Event) {
-        self.0.lock().expect("recorded events").push(event);
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push(event);
     }
 }
 

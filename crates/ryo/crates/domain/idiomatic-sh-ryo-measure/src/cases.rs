@@ -1,6 +1,6 @@
 //! Private case tables for the measurement contract.
 
-use std::fmt::Debug;
+use std::{fmt::Debug, io::Write};
 
 /// Selects the operation's successful cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -46,6 +46,10 @@ pub struct Case<Input, Value, Failure> {
 
 /// Runs the selected rows and compares their answers.
 ///
+/// # Errors
+///
+/// Reports a failure writing a completed row to the test evidence stream.
+///
 /// # Panics
 ///
 /// Panics when the word selects no rows or a subject produces an unexpected answer.
@@ -54,7 +58,9 @@ pub fn run<Input, Value, Failure>(
     cases: &[Case<Input, Value, Failure>],
     word: Word,
     subject: fn(Input) -> Result<Value, Failure>,
-) where
+    evidence: &mut impl Write,
+) -> std::io::Result<()>
+where
     Value: PartialEq + Debug,
     Failure: PartialEq + Debug,
 {
@@ -70,6 +76,7 @@ pub fn run<Input, Value, Failure>(
             "{}",
             case.name.0
         );
-        println!("case passed: {}", case.name.0);
+        writeln!(evidence, "case passed: {}", case.name.0)?;
     }
+    Ok(())
 }
