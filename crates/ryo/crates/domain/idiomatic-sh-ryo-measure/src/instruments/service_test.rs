@@ -187,6 +187,11 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 #[test]
-fn succeeds() {
-    run(CASES, Word::Succeeds, subject);
+fn succeeds() -> std::io::Result<()> {
+    run(
+        CASES,
+        Word::Succeeds,
+        subject,
+        &mut std::io::stdout().lock(),
+    )
 }

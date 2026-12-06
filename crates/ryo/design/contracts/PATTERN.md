@@ -255,6 +255,9 @@ For example, the `contracts` target can declare
 `mod suites { mod instruments { mod contract; } }`. Identify a passing case by its Cargo target
 and exact libtest name, including nested modules. Here that pair can be `contracts` and
 `suites::instruments::contract::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
+For a table of named cases, CI runs its exact owning test in a separate process. The harness writes
+a row receipt after its assertion succeeds. CI requires one passing test and every prescribed row
+in that process's output.
 Use only the support roles in the table, and add a role file when a suite needs it. The port may be
 owned by another crate. Operators can provide a fake for table's `Tables` port under `tests/support/tables/`.
 A row key can have
