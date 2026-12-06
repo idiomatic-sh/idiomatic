@@ -13,10 +13,7 @@ name = "ryo_replay"
 
 [dependencies]
 ryo_measure = { package = "idiomatic-sh-ryo-measure", path = "../../domain/idiomatic-sh-ryo-measure" }
-sha2.workspace = true
-serde.workspace = true
-toml = "=1.1.4"
-cpu-time.workspace = true
+ryo_replay_core = { package = "idiomatic-sh-ryo-replay-core", path = "../replay-core" }
 
 [lints]
 workspace = true

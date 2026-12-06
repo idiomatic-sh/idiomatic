@@ -1,0 +1,48 @@
+description = "Only the typed replay facade and the measure bootstrap bench depend directly on the raw replay core."
+why = "The facade binds package replay cases to the production Instruments contract. Measure's dev-only bootstrap comparison exercises that same contract without a cycle."
+query = '''
+let edges = select source as file, kind from "package-dependency" where package = "idiomatic-sh-ryo-replay-core";
+let adapter = select file, kind from edges where glob_any(file, "{crates/benchmark/replay/Cargo.toml,**/crates/benchmark/replay/Cargo.toml}") and kind = "normal";
+let bootstrap = select file, kind from edges where glob_any(file, "{crates/domain/idiomatic-sh-ryo-measure/Cargo.toml,**/crates/domain/idiomatic-sh-ryo-measure/Cargo.toml}") and kind = "dev";
+let allowed = union(left=adapter,right=bootstrap);
+let denied = antijoin(left=edges,right=allowed,left-on=["file","kind"],right-on=["file","kind"]);
+emit denied subject "file" key("file");
+'''
+[diagnostic]
+primary = "file"
+message = "this dependency bypasses the Ryo replay instrumentation facade"
+help = "Register the package's replay via the typed ryo_replay dev dependency."
+
+[given]
+include = ["**/Cargo.toml"]
+[[scenarios]]
+id = "facade"
+scenario = "The facade binds the shared core to the actual instruments."
+given.files.'crates/benchmark/replay/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-replay"
+version = "0.1.0"
+[dependencies]
+core = { package = "idiomatic-sh-ryo-replay-core", version = "0.1" }
+'''
+[[scenarios]]
+id = "measure-bootstrap"
+scenario = "Measure's own bench uses the unbound core only in development."
+given.files.'crates/domain/idiomatic-sh-ryo-measure/Cargo.toml' = '''
+[package]
+name = "idiomatic-sh-ryo-measure"
+version = "0.1.0"
+[dev-dependencies]
+core = { package = "idiomatic-sh-ryo-replay-core", version = "0.1" }
+'''
+[[scenarios]]
+id = "renamed-bypass"
+scenario = "A domain bench cannot select the raw core under an alias."
+given.files.'crates/domain/example/Cargo.toml' = '''
+[package]
+name = "example"
+version = "0.1.0"
+[dev-dependencies]
+other = { package = "idiomatic-sh-ryo-replay-core", version = "0.1" }
+'''
+then.findings = [{path="crates/domain/example/Cargo.toml"}]

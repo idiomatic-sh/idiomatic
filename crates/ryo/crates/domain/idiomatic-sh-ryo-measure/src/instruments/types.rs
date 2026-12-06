@@ -2,7 +2,7 @@
 
 /// The static name a service assigns to a measurement point.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct PointName(pub(super) &'static str);
+pub struct PointName(&'static str);
 
 impl From<&'static str> for PointName {
     fn from(value: &'static str) -> Self {
@@ -18,7 +18,7 @@ impl From<PointName> for &'static str {
 
 /// The static name a service assigns to an outcome.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OutcomeName(pub(super) &'static str);
+pub struct OutcomeName(&'static str);
 
 impl From<&'static str> for OutcomeName {
     fn from(value: &'static str) -> Self {
@@ -73,3 +73,13 @@ pub(super) type MeasurementNameBytes<const N: usize> = [u8; N];
 
 /// Validated, borrowed UTF-8 spelling shared by point and outcome names.
 pub(super) type StaticNameText = &'static str;
+
+/// Wrap validated storage in the opaque measurement point.
+pub(super) const fn wrap_point(text: StaticNameText) -> PointName {
+    PointName(text)
+}
+
+/// Wrap validated storage in the opaque outcome name.
+pub(super) const fn wrap_outcome(text: StaticNameText) -> OutcomeName {
+    OutcomeName(text)
+}

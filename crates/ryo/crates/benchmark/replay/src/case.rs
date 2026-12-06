@@ -1,16 +1,6 @@
-//! Contract for a repeatable production operation.
-use super::{capture::Capture, error::ReplayError, operation::OperationId};
+//! Typed replay protocol for production Ryo operations.
 use ryo_measure::Instruments;
-
-/// Restored input state and the answer independently recorded by the reference.
-#[derive(Clone, Copy, Debug)]
-pub struct Preparation<State, Oracle> {
-    /// Fresh state supplied to the measured production operation.
-    pub prepared: State,
-    /// Independent oracle consumed after the measured interval.
-    pub expected: Oracle,
-}
-
+use ryo_replay_core::{Capture, OperationId, Preparation, ReplayError};
 /// One repeatable production workload with a separately checked answer.
 pub trait ReplayCase<I: Instruments> {
     /// Name used for selection and comparison.
@@ -43,4 +33,37 @@ pub trait ReplayCase<I: Instruments> {
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>) -> Result<(), ReplayError>
     where
         Self::Prepared: 'a;
+}
+
+/// Forwards the checked production contract to the instrument-independent collector.
+pub(crate) struct BoundCase<C>(std::marker::PhantomData<C>);
+
+impl<C, I> ryo_replay_core::ReplayCase<I> for BoundCase<C>
+where
+    C: ReplayCase<I>,
+    I: Instruments,
+{
+    const OPERATION: OperationId = C::OPERATION;
+    type Prepared = C::Prepared;
+    type Expected = C::Expected;
+    type Output<'a>
+        = C::Output<'a>
+    where
+        C::Prepared: 'a;
+
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        C::prepare(capture, kit)
+    }
+    fn run(state: &mut Self::Prepared) -> Self::Output<'_> {
+        C::run(state)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>) -> Result<(), ReplayError>
+    where
+        Self::Prepared: 'a,
+    {
+        C::verify(expected, actual)
+    }
 }

@@ -1,6 +1,5 @@
 //! Verified artifacts and point counts read from one capture.
 use crate::{error::ReplayError, operation::OperationId};
-use ryo_measure::{RowsIn, RowsOut};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, path::PathBuf};
 
 #[derive(Debug)]
@@ -35,9 +34,9 @@ pub(crate) struct PointCounts {
     /// Number of completed calls.
     pub calls: Calls,
     /// Total input rows.
-    pub inputs: RowsIn,
+    pub inputs: CapturedInputRows,
     /// Total output rows.
-    pub outputs: RowsOut,
+    pub outputs: CapturedOutputRows,
 }
 
 /// Stable case identity read from a capture manifest.
@@ -126,5 +125,35 @@ impl Artifacts {
             )));
         }
         Ok(())
+    }
+}
+
+/// Number of input rows submitted to a recorded call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapturedInputRows(u64);
+
+impl From<u64> for CapturedInputRows {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+impl From<CapturedInputRows> for u64 {
+    fn from(value: CapturedInputRows) -> Self {
+        value.0
+    }
+}
+
+/// Number of output rows emitted by a recorded call.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CapturedOutputRows(u64);
+
+impl From<u64> for CapturedOutputRows {
+    fn from(value: u64) -> Self {
+        Self(value)
+    }
+}
+impl From<CapturedOutputRows> for u64 {
+    fn from(value: CapturedOutputRows) -> Self {
+        value.0
     }
 }

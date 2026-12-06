@@ -4,6 +4,7 @@ use super::constants::EMPTY_NAME;
 use super::interface::Instruments;
 use super::types::{
     MeasurementNameBytes, OutcomeName, PointName, RowsIn, RowsOut, StaticNameText, Unmeasured,
+    wrap_outcome, wrap_point,
 };
 
 /// The zero-sized measurement adapter.
@@ -52,7 +53,7 @@ impl Instruments for InstrumentsService {
 /// Panics if the bytes are invalid UTF-8.
 #[must_use = "pass the point name to the instrumentation call that records it"]
 pub const fn point_literal<const N: usize>(bytes: &'static MeasurementNameBytes<N>) -> PointName {
-    PointName(name_literal(bytes))
+    wrap_point(name_literal(bytes))
 }
 
 /// Constructs a name from a static UTF-8 byte literal.
@@ -64,7 +65,7 @@ pub const fn point_literal<const N: usize>(bytes: &'static MeasurementNameBytes<
 pub const fn outcome_literal<const N: usize>(
     bytes: &'static MeasurementNameBytes<N>,
 ) -> OutcomeName {
-    OutcomeName(name_literal(bytes))
+    wrap_outcome(name_literal(bytes))
 }
 
 /// Decodes a static measurement name in const contexts.

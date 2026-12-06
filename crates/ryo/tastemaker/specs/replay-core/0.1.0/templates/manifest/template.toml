@@ -1,0 +1,20 @@
+description = "Private Cargo library for package-owned replay workloads."
+why = "Product crates consume this runner through dev dependencies."
+content = '''
+[package]
+name = "idiomatic-sh-ryo-replay-core"
+publish = false
+
+[lib]
+name = "ryo_replay_core"
+'''
+[given]
+file = "Cargo.toml"
+[[scenarios]]
+id = "private-library"
+scenario = "Cargo declares the private replay library."
+given.files.'Cargo.toml' = "[package]\nname = \"idiomatic-sh-ryo-replay-core\"\npublish = false\n\n[lib]\nname = \"ryo_replay_core\""
+[[scenarios]]
+id = "missing"
+scenario = "The replay runner must have a manifest."
+then.findings = [{ rule = "#count", path = "." }]

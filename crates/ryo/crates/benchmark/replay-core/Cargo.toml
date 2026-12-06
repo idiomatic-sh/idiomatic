@@ -1,0 +1,21 @@
+[package]
+workspace = "../../../joined"
+name = "idiomatic-sh-ryo-replay-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+description = "Capture validation and sampling shared by Ryo development workloads"
+
+[lib]
+name = "ryo_replay_core"
+
+[dependencies]
+sha2.workspace = true
+serde.workspace = true
+toml = "=1.1.4"
+cpu-time.workspace = true
+
+[lints]
+workspace = true

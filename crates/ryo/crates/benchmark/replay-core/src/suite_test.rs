@@ -1,18 +1,21 @@
 //! Public replay-runner contract checks.
-use crate::{Capture, RecordingKit, ReplayCase, ReplayError, suite::ReplaySuite};
+use crate::ObservationLabel;
+use crate::{Capture, ReplayCase, ReplayError, ReplayObservations, suite::ReplaySuite};
 use crate::{OperationId, Preparation};
-use ryo_measure::{Instruments as _, PointName};
 
 struct VerifyCapture;
 
-impl ReplayCase<RecordingKit> for VerifyCapture {
+impl ReplayCase<ReplayObservations> for VerifyCapture {
     const OPERATION: OperationId = OperationId::new("reader.decode");
     type Prepared = ();
     type Expected = u64;
     type Output<'a> = u64;
 
-    fn prepare(capture: &Capture, kit: RecordingKit) -> Result<Preparation<(), u64>, ReplayError> {
-        let point = PointName::from("reader.item");
+    fn prepare(
+        capture: &Capture,
+        kit: ReplayObservations,
+    ) -> Result<Preparation<(), u64>, ReplayError> {
+        let point = ObservationLabel::from("reader.item");
         let start = kit.enter(point);
         kit.leave(start, 2.into(), 1.into());
         kit.verify_points(capture, OperationId::new("reference.read"))?;
@@ -70,7 +73,7 @@ rows_out = 1
     let mut output = Vec::new();
     let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut output).expect("one sample");
     suite
-        .run::<VerifyCapture>(&manifest)
+        .run::<VerifyCapture, _>(&manifest, std::convert::identity)
         .expect("collect one capture");
     suite.finish().expect("one matching case");
     let report = str::from_utf8(&output).expect("text report");
