@@ -1,0 +1,19 @@
+# Ryo profiler
+
+Pass the recorder supplied by `ryo_profiler::profile` through the production composition. The returned profile keeps
+the application's original result and the recorder's per-thread inventory of completed spans, named counts and outcomes.
+The monotonic wall interval includes joined workers. Thread CPU covers the caller of `profile`.
+
+The first executable input is the captured instrumentation call from Django's table index build. Its application return
+value is Rust unit. The profiler invokes the Off adapter and the recording adapter with the same decoded input, checks
+the recorded point against the independent manifest, and prints one completed call with 1,043 rows in and 1,043 out.
+Run from the repository root:
+
+```sh
+cargo run --locked --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-profiler -- \
+    crates/ryo/tools/benchmark/tests/fixtures/instruments/django-index-build
+```
+
+This fixture measures the instrumentation call. Table's own PR exercises the actual index construction. The linked
+engine provides the full-program profiling gate. Heap, hardware events, syscalls and process-resource measurements
+are unavailable in this fixture. Its wall and CPU readings are observations, with no latency budget attached.

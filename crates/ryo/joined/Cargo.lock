@@ -83,6 +83,14 @@ name = "idiomatic-instrumentation"
 version = "0.1.0"
 
 [[package]]
+name = "idiomatic-sh-ryo-profiler"
+version = "0.2.0"
+dependencies = [
+ "idiomatic-instrumentation",
+ "idiomatic-sh-ryo-replay",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-replay"
 version = "0.2.0"
 dependencies = [

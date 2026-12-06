@@ -747,6 +747,8 @@ test-contracts = [
 apart = "crates/languages"
 allowed-paths = [
   "tools/benchmark/src/arguments.rs",
+  # Command-line diagnostics and the externally consumed profiler report.
+  "tools/profiler/src/main.rs",
   "tools/benchmark/src/capture.rs",
   "tools/benchmark/src/operation.rs",
   # Ryo owns the immutable spelling of its captured operation, point and counter names.
@@ -1775,3 +1777,8 @@ description = "The offline dependency resolution for the joined refactor crates.
 spec = "idiomatic.ryo/replay-runner"
 include = ["tools/benchmark"]
 description = "Ryo's development runner, validated capture source, Ryo observations and executable proofs."
+
+[[specs]]
+spec = "idiomatic.ryo/profiler-tool"
+include = ["tools/profiler"]
+description = "Ryo profiler composition, its command, and evidence for the real captured integration call."

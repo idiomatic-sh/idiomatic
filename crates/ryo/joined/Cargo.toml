@@ -1,6 +1,6 @@
 # Packages enter this Cargo workspace as their refactor work orders ship in the stack.
 [workspace]
-members = ["../tools/benchmark"]
+members = ["../tools/benchmark", "../tools/profiler"]
 resolver = "3"
 
 [workspace.package]

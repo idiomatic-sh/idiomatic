@@ -1,0 +1,27 @@
+description = "Ryo-specific profiler composition and executable evidence."
+why = "The profiler injects a checked recorder and attributes native observations to their actual scopes."
+templates = [
+  { alias = "Cargo", template = "manifest", file = "Cargo.toml", description = "The Ryo-specific profiler package." },
+  { alias = "README", template = "fixture", file = "README.md", description = "Usage and observation scopes." },
+  { alias = "lib", template = "role", file = "src/lib.rs", description = "The program result and the observation scopes.", params = { declaration = "pub struct Profile<T> { pub output: T, pub observations: Snapshot, pub elapsed: Elapsed }" } },
+  { alias = "main", template = "role", file = "src/main.rs", description = "Invoke the Ryo profiler command.", params = { declaration = "fn main() -> Result<(), Box<dyn std::error::Error>> {}" } },
+  { alias = "profile_test", template = "role", file = "src/profile_test.rs", description = "Verify output and separate worker observations.", params = { declaration = "#[test] fn preserves_application_output_and_each_workers_count() {}" } },
+  { alias = "cli", template = "role", file = "tests/cli.rs", description = "Run the binary against a real captured Django call.", params = { declaration = "#[test] fn profiles_the_observed_django_instrumentation_call() {}" } },
+]
+[given]
+at = "profiler"
+[[scenarios]]
+id = "profiler-roles"
+scenario = "Every implementation, command and executable proof has a declared role."
+given.files."profiler/Cargo.toml" = "[package]\nname = \"idiomatic-sh-ryo-profiler\"\npublish = false\n[lib]\nname = \"ryo_profiler\""
+given.files."profiler/README.md" = "usage"
+given.files."profiler/src/lib.rs" = "pub struct Profile<T> { pub output: T, pub observations: Snapshot, pub elapsed: Elapsed }"
+given.files."profiler/src/main.rs" = "fn main() -> Result<(), Box<dyn std::error::Error>> {}"
+given.files."profiler/src/profile_test.rs" = "#[test] fn preserves_application_output_and_each_workers_count() {}"
+given.files."profiler/tests/cli.rs" = "#[test] fn profiles_the_observed_django_instrumentation_call() {}"
+[[scenarios]]
+id = "unowned-module"
+scenario = "A new module requires a positive placement."
+given.files.'profiler/src/other.rs' = 'pub fn extra() {}'
+then.only = ["idiomatic.ryo/profiler-tool#closed"]
+then.findings = [{ rule = "profiler-tool#closed", path = "profiler/src/other.rs" }]
