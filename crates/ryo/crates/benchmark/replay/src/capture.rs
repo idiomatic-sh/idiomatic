@@ -4,7 +4,7 @@ use sha2::{Digest as _, Sha256};
 use std::{
     collections::BTreeMap,
     fs,
-    path::{Component, Path},
+    path::{Component, Path, PathBuf},
 };
 
 #[derive(Deserialize)]
@@ -44,6 +44,12 @@ pub struct Capture {
 }
 
 impl Capture {
+    /// Locate the replay manifest within its package-owned capture directory.
+    #[must_use = "pass the manifest path to the replay or load it to verify the capture"]
+    pub fn manifest(case_dir: &Path) -> PathBuf {
+        case_dir.join("case.toml")
+    }
+
     /// Verify the manifest and all artifact digests before exposing their bytes.
     ///
     /// # Errors

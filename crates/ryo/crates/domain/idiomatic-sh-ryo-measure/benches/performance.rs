@@ -8,10 +8,10 @@ const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];
 
 fn replay(options: Result<ryo_replay::Suite, ryo_replay::ReplayError>) -> io::Result<()> {
     let mut suite = options.map_err(io::Error::other)?;
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/instruments/django-index-build/case.toml");
+    let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/instruments/django-index-build");
     suite
-        .run::<suites::instruments::SpanReplay>(manifest)
+        .run::<suites::instruments::SpanReplay>(ryo_replay::Capture::manifest(&case_dir))
         .map_err(io::Error::other)?;
     suite.finish().map_err(io::Error::other)
 }
