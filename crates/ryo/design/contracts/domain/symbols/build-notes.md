@@ -43,6 +43,10 @@ Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
 `--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
+The CI build runs `design/contracts/domain/symbols/check_fit.py` against the locked symbols library.
+The external tests exercise the public service calls and reserved IDs. The compact capacity case models
+the two integer-conversion boundaries locally without allocating over four billion entries.
+
 On AArch64, each optimized binary ran on CPU 4 with the same fixture. Ten rotating,
 interleaved samples per binary produced these median thread CPU times per complete batch.
 The previous PR version was `015f035ce6`. The candidate was `90f673a0e`, built with
@@ -56,7 +60,6 @@ Rust 1.100.0 in a separate target directory.
 The reference used the build-139 `facts::service::intern` and `FileWords`. For the read-only comparison its
 intern-hit path returns the existing ID without changing the dictionary. This is a package comparison.
 The integrated CPU, heap and instruction gates require the joined engine.
-
 
 ## Shared worker spellings
 

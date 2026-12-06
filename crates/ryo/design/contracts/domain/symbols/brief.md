@@ -471,7 +471,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | N33 | rows in and out per point | n/a: makes no rows at a point | - |
    | N34 | outcomes per point | n/a: no point | - |
    | N35 | growth: N and 4N, three measures, Asymptote lock | BENCH line; `cargo bench ... --sample-count 3` prints the three per bench | Builder writes, Integrator runs |
-   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (13 including intern_all) | Builder |
+   | N36 | micro-bench covers every public method | benches/performance.rs has one bench per method of `Intern`, `Lookup` and per value call (13 including intern_all), plus three retained-snapshot subjects | Builder |
    | N37 | per-rule compile and case times | n/a: compiles no rules | - |
    | N38 | binary size by crate (P39) | build profile: P39-binary-bytes for each linked image matched to nm sizes | Integrator |
    | N39 | compile time by crate (P40) | build profile: P40-compile-s and Cargo unit timing for ryo_symbols | Integrator |
@@ -488,7 +488,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | N50 | typed points enum | n/a: POINTS none, so no `SymbolsPoint`; no `PointName(` in src | - |
    | N51 | no point in a per-cell, per-row, per-element or per-token loop | The shipped Cargo graph has only hashbrown and rustc-hash as direct dependencies. Run `cargo tree --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols -e normal --depth 1` from `crates/ryo`. | Builder |
    | N52 | every part worth swapping injected | SWAPPABLE PARTS equals spec.md section 9 | Builder (read) |
-   | N53 | only edges pick the tools | The same normal dependency graph excludes profiling and replay tools. The manifest declares `ryo_replay` only for development. |profile_tools' .` in the crate prints nothing | Builder |
+   | N53 | only edges pick the tools | The same normal dependency graph excludes profiling and replay tools. The manifest declares `ryo_replay` only for development. | Builder |
    | N54 | zero cost off | the crate composes nothing; G1, G4, G5 on the images | Integrator, gate |
    | N55 | per-step point landing-gate line | n/a: no per-step point | - |
    | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/symbols` prints nothing | Builder |
@@ -521,8 +521,8 @@ RUSTFLAGS=-Dwarnings cargo check --manifest-path tmp/Cargo.toml -p idiomatic-sh-
 # B2: the public interface equals api.txt.
 cargo public-api --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --all-features -sss > /tmp/ryo_symbols.api \
   && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
-cargo test --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --test contracts root_contract
-# Exactly one passing test, zero failures, plus empty listing diff.
+python3 "$C/domain/symbols/check_fit.py"
+# Three external consumer tests pass against the compiled workspace library. The signed listing diff is empty.
 # B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
 bash -eu -s -- "$C" <<'SYMBOL_CASES'
 C=$1
@@ -556,7 +556,7 @@ SYMBOL_CASES
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | exits 0 and prints nothing |
 | I6 | instructions within +0.2% of build 139 (gate G1) | see I6 below | prints a CRATE ryo_symbols line within +0.2% when baseline share is at least 1%, otherwise below floor; TOTAL within +0.2% on every project |
 | I7 | allocator calls within +0.5% of build 139 (gate G3) | see I7 below | prints MALLOC delta no more than +0.5% on each and exit 0 on all five workloads |
-| I8 | the crate bench runs at N and 4N | `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0; all thirteen named operations produce N and 4N times and growth, and both sizes pass their keyed locks |
+| I8 | the crate bench runs at N and 4N | `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3` | exits 0; all sixteen registered subjects produce N and 4N times and growth, and both sizes pass their keyed locks |
 | I9 | the crate appears in every per-crate measure | see I9 below | all collectors exit 0 with nonempty by-crate.json and original raw receipts in each directory |
 | I10 | no per-crate measure is missing | see I10 below | every workload join exits 0 silently and raw receipts meet the checks below |
 
@@ -615,7 +615,7 @@ zero attributed CPU samples, duplicate rows and all diagnostics. Reconcile P21-a
 against allocation receipts; I7 separately prices five matched three-pass G3 traces. Require P29 and P30 zero.
 Match each linked image's P39 size to its nm symbols and each P40 unit to its Cargo timing. Inspect the original
 meter.txt and trace for caller points. Symbols owns zero points. Require the keyed performance/symbols locks
-for both fixture sizes and all three growth measures for each of the thirteen operations.
+for both fixture sizes and all three growth measures for each of the sixteen registered subjects.
 
 ## 6. If the work order is wrong
 
