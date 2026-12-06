@@ -119,42 +119,46 @@ impl Observations {
     /// Combine checked per-thread quantities while retaining independently reported outcomes.
     fn from_snapshot(snapshot: &Snapshot) -> Result<Self, ReplayError> {
         let mut result = Observations::default();
-        let mut points: Vec<_> = snapshot.threads.values().flat_map(|thread| &thread.points).collect();
+        let mut points: Vec<_> = snapshot
+            .threads
+            .values()
+            .flat_map(|thread| &thread.points)
+            .collect();
         points.sort_unstable_by_key(|(point, _)| **point);
         for (&point, captured) in points {
-                let name = RecordedName(point.into());
-                let total = result.points.entry(name.clone()).or_default();
-                total.counts.calls.0 = total
+            let name = RecordedName(point.into());
+            let total = result.points.entry(name.clone()).or_default();
+            total.counts.calls.0 = total
+                .counts
+                .calls
+                .0
+                .checked_add(captured.calls)
+                .ok_or(ReplayProblem::InvalidCountSet)?;
+            for (&counter, &amount) in &captured.counts {
+                let quantity = total
                     .counts
-                    .calls
-                    .0
-                    .checked_add(captured.calls)
-                    .ok_or(ReplayProblem::InvalidCountSet)?;
-                for (&counter, &amount) in &captured.counts {
-                    let quantity = total
-                        .counts
-                        .named
-                        .entry(RecordedName(counter.into()))
-                        .or_default();
-                    *quantity = ObservationAmount::from(
-                        u64::from(*quantity)
-                            .checked_add(amount)
-                            .ok_or(ReplayProblem::InvalidCountSet)?,
-                    );
-                }
-                for (&outcome, &amount) in &captured.outcomes {
-                    let calls = result
-                        .outcomes
-                        .entry(RecordedOutcome {
-                            point: name.clone(),
-                            label: RecordedName(outcome.into()),
-                        })
-                        .or_default();
-                    calls.0 = calls
-                        .0
+                    .named
+                    .entry(RecordedName(counter.into()))
+                    .or_default();
+                *quantity = ObservationAmount::from(
+                    u64::from(*quantity)
                         .checked_add(amount)
-                        .ok_or(ReplayProblem::InvalidCountSet)?;
-                }
+                        .ok_or(ReplayProblem::InvalidCountSet)?,
+                );
+            }
+            for (&outcome, &amount) in &captured.outcomes {
+                let calls = result
+                    .outcomes
+                    .entry(RecordedOutcome {
+                        point: name.clone(),
+                        label: RecordedName(outcome.into()),
+                    })
+                    .or_default();
+                calls.0 = calls
+                    .0
+                    .checked_add(amount)
+                    .ok_or(ReplayProblem::InvalidCountSet)?;
+            }
         }
         Ok(result)
     }
