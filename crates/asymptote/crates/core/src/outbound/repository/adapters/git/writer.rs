@@ -30,7 +30,7 @@ fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
             reason: error.to_string(),
         })?;
         let mut local_path = None;
-        for ancestor in absolute.ancestors().skip(1) {
+        for ancestor in absolute.ancestors().skip(usize::from(!absolute.is_dir())) {
             let resolved = match dunce::canonicalize(ancestor) {
                 Ok(resolved) => resolved,
                 Err(error)
@@ -66,11 +66,6 @@ fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
             ),
         })?
     };
-    if relative.as_os_str().is_empty() {
-        return Err(RepositoryError::Failed {
-            reason: format!("expected a file below '{}'", top.display()),
-        });
-    }
     Ok(relative)
 }
 
@@ -126,7 +121,7 @@ pub(super) fn filenames(
             Err(error) => return Err(io_error(error)),
         };
         let directory = metadata.as_ref().is_some_and(std::fs::Metadata::is_dir);
-        if directory || (metadata.is_none() && bytes.iter().any(|byte| GLOB_BYTES.contains(byte))) {
+        if directory || metadata.is_none() {
             let text = std::str::from_utf8(bytes).map_err(|error| RepositoryError::Failed {
                 reason: format!("invalid path pattern '{}': {error}", path.display()),
             })?;
@@ -135,13 +130,19 @@ pub(super) fn filenames(
                 globs.push(literal);
                 continue;
             }
-            // A tracked file named e.g. [slug] is still literal after deletion.
+            // Removed directories and files can still be supplied literally; Git retains their names at HEAD.
             let exact = expand(at, head, &GitArguments(vec![&literal]))?;
-            if !exact
-                .stdout
-                .split(|byte| *byte == 0)
-                .any(|entry| entry == bytes)
-            {
+            if !exact.stdout.is_empty() {
+                names.extend(
+                    exact
+                        .stdout
+                        .split(|byte| *byte == 0)
+                        .filter(|entry| !entry.is_empty())
+                        .map(<[u8]>::to_vec),
+                );
+                continue;
+            }
+            if bytes.iter().any(|byte| GLOB_BYTES.contains(byte)) {
                 globs.push(format!(":(top,glob){text}"));
                 continue;
             }

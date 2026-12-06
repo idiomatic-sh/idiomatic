@@ -353,3 +353,33 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
             .is_some_and(|code| code != 0_i32)
     );
 }
+
+#[test]
+fn directory_selection_survives_deletion_and_includes_the_root() {
+    let scene = editor_project();
+    let repo = scene.path();
+    let member = repo.join("member");
+    let route = member.join("src/[route]");
+    std::fs::create_dir_all(&route).expect("route");
+    std::fs::write(route.join("page.rs"), "page").expect("route source");
+    git(
+        repo,
+        &["--literal-pathspecs", "add", "member/src/[route]/page.rs"],
+    );
+    git(repo, &["commit", "-qm", "route"]);
+    std::fs::remove_dir_all(route).expect("deleted route");
+    for input in ["src/[route]", "tests"] {
+        let expected = if input == "tests" { "tests" } else { "source" };
+        assert_eq!(
+            reported(&asymptote(&member, &["check", input, "--json"])),
+            [expected]
+        );
+    }
+    assert_eq!(
+        reported(&asymptote(
+            repo,
+            &["--root", "member", "check", ".", "--json"]
+        )),
+        ["source", "tests"]
+    );
+}
