@@ -208,6 +208,11 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "execute-replays"
+spec = "idiomatic.ryo/hex-replays"
+include = ["crates/application/idiomatic-sh-ryo-execute"]
+
+[[specs]]
 alias = "nu-hex-execute"
 spec = "idiomatic.arch/nu-hex"
 include = ["crates/application/idiomatic-sh-ryo-execute"]
