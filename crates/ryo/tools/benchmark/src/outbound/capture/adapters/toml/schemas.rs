@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, path::PathBuf};
 #[derive(Deserialize)]
 /// Serialized capture identity, file inventory and reference observations.
 pub(super) struct Manifest {
+    /// Omitted in the earliest captures. Explicit formats must be supported.
+    pub format: Option<u32>,
     /// Source revision of the real project.
     pub corpus_revision: String,
     /// Engine revision that recorded the observations.
@@ -42,6 +44,9 @@ pub(super) struct Expectation {
     pub calls: u64,
     /// Caller-defined count names and their reference totals.
     pub counts: Option<BTreeMap<String, u64>>,
+    /// Independent outcome totals. The empty default means the case produced none.
+    #[serde(default)]
+    pub outcomes: BTreeMap<String, u64>,
     /// Historic Ryo capture field, kept at the wire adapter.
     pub rows_in: Option<u64>,
     /// Historic Ryo capture field, kept at the wire adapter.

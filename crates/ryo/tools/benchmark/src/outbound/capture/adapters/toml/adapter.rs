@@ -18,6 +18,9 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         |error: &dyn std::fmt::Display| ReplayError::new(format!("{}: {error}", path.display()));
     let text = fs::read_to_string(path).map_err(|error| fail(&error))?;
     let manifest: schemas::Manifest = toml::from_str(&text).map_err(|error| fail(&error))?;
+    if manifest.format.is_some_and(|version| version != 1) {
+        return Err(fail(&ReplayProblem::UnsupportedFormat));
+    }
     let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
     if manifest.corpus_revision.trim().is_empty() || manifest.engine_revision.trim().is_empty() {
         return Err(fail(&ReplayProblem::MissingRevision));
@@ -95,6 +98,11 @@ fn decode_point(point: schemas::Expectation) -> Result<RecordedPoint, ReplayErro
         counts: PointCounts {
             calls: Calls(point.calls),
             named,
+            outcomes: point
+                .outcomes
+                .into_iter()
+                .map(|(name, amount)| (RecordedName(name.into()), Calls(amount)))
+                .collect(),
         },
     })
 }

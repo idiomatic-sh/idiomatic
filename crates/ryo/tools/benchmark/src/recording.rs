@@ -1,6 +1,6 @@
 //! Add Ryo's two timing observations to the shared instrumentation recorder.
 use crate::{
-    artifacts::{Calls, ObservationAmount, PointCounts, RecordedName},
+    artifacts::{ObservationAmount, PointCounts, RecordedName},
     capture::Capture,
     collector,
     error::{ReplayError, ReplayProblem},
@@ -40,6 +40,12 @@ struct PointDuration {
 
 /// Token returned at the start of a timed production operation.
 #[derive(Debug)]
+/// Its calling-thread CPU mark prevents transferring an open interval to any other thread.
+///
+/// ```compile_fail,E0277
+/// fn assert_send<T: Send>() {}
+/// assert_send::<ryo_replay::RecordingStart>();
+/// ```
 pub struct RecordingStart {
     /// Opaque token validated by its originating recorder.
     start: <Recorder as Instruments>::Start,
@@ -102,17 +108,6 @@ pub(crate) struct ObservedPoint {
 pub(crate) struct Observations {
     /// Counts and timings by point.
     pub points: BTreeMap<RecordedName, ObservedPoint>,
-    /// Named outcomes by point and name.
-    pub outcomes: BTreeMap<RecordedOutcome, Calls>,
-}
-
-/// A tool-defined outcome attributed to one point.
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) struct RecordedOutcome {
-    /// Point which produced this outcome.
-    pub point: RecordedName,
-    /// Outcome name supplied by the application.
-    pub label: RecordedName,
 }
 
 impl Observations {
@@ -147,12 +142,10 @@ impl Observations {
                 );
             }
             for (&outcome, &amount) in &captured.outcomes {
-                let calls = result
+                let calls = total
+                    .counts
                     .outcomes
-                    .entry(RecordedOutcome {
-                        point: name.clone(),
-                        label: RecordedName(outcome.into()),
-                    })
+                    .entry(RecordedName(outcome.into()))
                     .or_default();
                 calls.0 = calls
                     .0
@@ -174,7 +167,6 @@ impl Observations {
             &self
                 .points
                 .iter()
-                .filter(|(_, point)| point.counts.calls.0 != 0)
                 .map(|(name, point)| (name, &point.counts))
                 .collect(),
         )

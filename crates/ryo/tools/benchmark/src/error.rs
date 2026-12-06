@@ -26,6 +26,8 @@ impl std::error::Error for ReplayError {}
 /// A failed structural requirement on a capture or replay selection.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ReplayProblem {
+    /// Explicit manifest version exceeds the supported input contract.
+    UnsupportedFormat,
     /// A corpus or engine revision was absent.
     MissingRevision,
     /// The manifest has no parent to resolve relative artifacts.
@@ -51,6 +53,7 @@ pub(crate) enum ReplayProblem {
 impl std::fmt::Display for ReplayProblem {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
+            Self::UnsupportedFormat => "unsupported capture format",
             Self::MissingRevision => "missing pinned revision",
             Self::MissingDirectory => "missing capture directory",
             Self::NonRelativeArtifact => "artifact path must be relative to its case",

@@ -9,3 +9,10 @@ operation = "sample"
 point = "sample.point"
 calls = 1
 counts = { files_scanned = 17, files_skipped = 3 }
+
+[[points]]
+operation = "sample.outcomes"
+point = "sample.point"
+calls = 0
+counts = {}
+outcomes = { complete = 1 }
