@@ -678,6 +678,15 @@ def callgrind_methods(path, components):
             raise ValueError(f"Callgrind incoming calls/Ir differ for {method}")
 
 
+def perf_stacks(path):
+    """Read perf-script frames or decode an original perf.data capture."""
+    with path.open("rb") as stream:
+        binary = stream.read(8) in (b"PERFILE2", b"2ELIFREP")
+    if not binary:
+        return path.read_text()
+    return subprocess.check_output(["perf", "script", "-i", str(path)], text=True)
+
+
 def check_artifact(directory, measure, lib, row):
     """Read the collector's original observer file, relative to its capture directory."""
     artifact = row.get("artifact")
@@ -733,16 +742,7 @@ def check_artifact(directory, measure, lib, row):
         callgrind_methods(path, row["components"])
     if measure == "P6" and lib == "instrumentation":
         # The emitter-free crate must still have a sampled frame on the exercising workload.
-        with path.open("rb") as stream:
-            binary = stream.read(8) in (b"PERFILE2", b"2ELIFREP")
-        if binary:
-            perf = subprocess.run(["perf", "script", "-i", str(path)], capture_output=True, text=True)
-            if perf.returncode:
-                raise ValueError("perf could not decode the sampling artifact")
-            attributed = re.search(r"(?m)^\s*[0-9a-fA-F]+\s+.*\binstrumentation::recording::", perf.stdout)
-        else:
-            with path.open(errors="replace") as stream:
-                attributed = any(re.search(r"^\s*[0-9a-fA-F]+\s+.*\binstrumentation::recording::", line) for line in stream)
+        attributed = re.search(r"(?m)^\s*[0-9a-fA-F]+\s+.*\binstrumentation::recording::", perf_stacks(path))
         if not attributed:
             raise ValueError("no attributable instrumentation::recording frame in the original perf samples")
     if measure == "P17":
