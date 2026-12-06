@@ -30,9 +30,11 @@ The observed comparison alternated the order of the two binaries across ten pair
 
 | Case | Operations per sample | Reference wall | Candidate wall | Reference thread CPU | Candidate thread CPU |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Index build | 1 | 4,750 | 4,667 | 4,917 | 4,875 |
-| All recorded index probes | 7 | 42 | 42 | 250 | 250 |
+| Index build | 1 | 4,458 | 4,459 | 4,625 | 4,666.5 |
+| All recorded index probes | 7 | 42 | 41 | 208 | 208 |
 | Row-key construction | 32 | 125 | 125 | 292 | 292 |
-| Schema column lookup | 32 | 292 | 291 | 500 | 459 |
+| Schema column lookup | 32 | 229.5 | 250 | 417 | 458 |
+
+A separate DHAT check prepared a 224-probe workload by repeating the seven captured probes 32 times. It executed the actual `GetReplay::run`, verified every full borrowed posting list, and observed zero newly allocated blocks and zero bytes inside the measured interval. The Divan lookup case borrows its prepared index so teardown occurs after the sample.
 
 The full release performance targets apply to the integrated executable on the pinned projects. At integration the actual store and execution callers must forward the root kit into this build, preserve findings, and provide the applicable collector outputs from the shared profiling contract. [Profiling contract](../../profiling.md)
