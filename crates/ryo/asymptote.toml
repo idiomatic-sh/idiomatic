@@ -88,8 +88,30 @@ run = ["bash", "-c", '''set -euo pipefail
 RUSTFLAGS=-Dwarnings cargo check --manifest-path joined/Cargo.toml --workspace --all-targets --all-features --locked --offline
 cargo test --manifest-path joined/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline
 cargo bench --manifest-path joined/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3
+cargo bench --manifest-path joined/Cargo.toml --locked --offline -p idiomatic-sh-ryo-table --bench performance
 ''']
 timeout-seconds = 3600
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "domain-suites"
+group = "check"
+run = ["python3", "scripts/verify-domain-suites.py"]
+timeout-seconds = 3600
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "table-measure-capture"
+group = "check"
+run = ["python3", "design/contracts/domain/table/check_measure_trace.py"]
+timeout-seconds = 60
+inputs = ["design/contracts/domain/table/check_measure_trace.py", "crates/domain/idiomatic-sh-ryo-table/tests/fixtures", "tools/benchmark/tests/fixtures"]
+
+[[tools]]
+id = "tree-table-instrumentation-fit"
+group = "check"
+run = ["python3", "design/contracts/domain/table/check_tree_fit.py"]
+timeout-seconds = 900
 inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]

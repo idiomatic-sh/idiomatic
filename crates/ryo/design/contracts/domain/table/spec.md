@@ -102,7 +102,44 @@ idiomatic-sh-ryo-table/
             └── recorder.rs
 ```
 
-The reviewed surface in [api.txt](api.txt) and this target inventory are inputs to the shared fit and placement checks. PR #75 supplies the Rust implementation, package tests, immutable Django capture and paired performance evidence.
+The native contract and allocation entry points retain every work-order test name. The five modules under their
+matching suite own assertions about crossings, population, fills, handoff and projection. The allocations entry point
+isolates each DHAT test in its own one-thread process. The support wiring is shared with source-local port tests.
+Builders construct fixture rows and decode the recorded Django index. The reader, writer and stored-reader fakes
+implement their named port; the tables recorder counts observed calls.
+
+### Source role ownership
+
+| Concept | Data or contract | Operations and their owner |
+|---|---|---|
+| `table` | Row and column contracts and their schemas. | Validate and use table structure and translate words. |
+| `row_key` | Inline keys and their representations. | Choose storage, borrow and hash keys. |
+| `row_lookup` | ColumnIndex and its reusable workspace. | Build postings and probe rows. |
+| `store_factory` | Worker-share data and the store factory interface. | The factory implementation belongs to the concrete storage adapter. |
+
+The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
+for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
+
+
+Implemented layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. Keep existing `src/**/*_test.rs`
+unit tests beside their role files. `tests/contracts.rs` loads the three public contract suites.
+Each case is an ordinary, directly selectable Rust `#[test]` function. Test suites require no common
+`TestCase` trait. `ReplayCase` belongs to the production-operation performance replays under `benches/suites/`.
+
+`tests/allocations.rs` is the single DHAT binary. It loads the table and row-key allocation suites,
+installs the allocator once and launches each selected proof in its own single-threaded libtest child process. The row-key suite checks both
+allocated blocks and bytes on either side of inline capacity.
+
+The private tables fake owns reader, writer, packed state and crossing counters. The factory fake
+implements the worker-opening port. The fixture directory holds data and provenance. The contract
+suite and replay both read the recorded Django keys and expected rows from the same files.
+The shared dev runner owns report parsing and its paired/invalid-median regression test.
+
+See the [domain test suite conventions](../../PATTERN.md#domain-test-suites).
+
+Each concept with a `service.rs` has a matching bench file. `table/schema.rs` declares the shared
+shape and has its own unit tests. A schema alone creates no replay obligation. Likewise,
+`store_factory/` declares a port and types. The concrete store owns the replay for opening a worker.
 
 ## 0. Beads
 
@@ -132,7 +169,7 @@ layer never import the store, and a second store can swap in at the edge with no
 | the refusals of a fill, a carry and a population (`TableError`) | the hand-over's file and word numbers: the mapper lent by FileHandover::numbers |
 | the cell words both table and tree name: `Position`, `Offset`, `ByteSpan` with `NO_SPAN`, `Count`, `NameText`, `Half` | a file's syntax tree: domain/tree |
 | one column's index (`ColumnIndex` with `key_of`, `IndexSpare`, `IndexKey`) and a row's inline key (`InlineKey`) | when an index is built and kept, grouping lists: the store, operators |
-| private table tests and local probe implementations | measuring the contract’s calls: the store’s points |
+| private table tests, replay cases and the index-build point | measurement of concrete store operations: outbound/store |
 
 ## 3. Definitions
 
@@ -160,7 +197,7 @@ layer never import the store, and a second store can swap in at the edge with no
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| none | rustc-hash =2.1.3 (`ReservedWords`' map and `ColumnIndex`'s, build 139's `FxHashMap`); dev: dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
+| instrumentation (the shared Instruments trait) | rustc-hash =2.1.3 (build 139's `FxHashMap`), zerocopy =0.8.63 (allocation-free bulk slice hashing), strum =0.27.2 (the stable emitted point name), thiserror =2.0.20 (messages attached to refusal variants); dev: the shared replay runner, serde, serde_json, dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
 
 ## 5. Contract
 
@@ -253,8 +290,8 @@ pub trait Tables {
     fn release(&mut self, table: Self::Table);
     /// Packs a file's table to leave its worker, once per file per crossing (build 139's `World::carry`): `home` is
     /// the file's number in the table's run, `read` the columns the cut reads (every other column packs as the absent
-    /// word in its original position). Only an explicit false masks a column; missing mask entries retain it. A
-    /// table of no rows still asks `numbers.file(home)` and answers an empty packed table (frontier.rs:320-323).
+    /// word in its original position). A table of no rows still asks `numbers.file(home)` and answers an empty
+    /// packed table (frontier.rs:320-323).
     fn pack<N: CarryNumbers>(&mut self, table: &Self::Table, home: CellWord, read: &[ColumnNumber], numbers: &mut N)
         -> Result<Self::Packed, TableError>;
     /// Re-numbers a carried block once (build 139's `CarriedBlock::receive`): File cells and the file half of Node
@@ -384,12 +421,12 @@ pub trait StoreFactory: Sync {
 
 ### 5.3 Factories (how an edge builds it)
 
-None. `tables/` and `store_factory/` are contract concepts with no service; an edge builds the store (outbound/store),
+None. `table/interface.rs` and `store_factory/interface.rs` declare the store and factory contracts; an edge builds the store (outbound/store),
 which implements `Tables` and `StoreFactory`, and hands it in. Callers are generic over `S: Tables`, never `dyn`, except
 `TableFill`.
 
-The allocation binary owns the private store and counter modules under tests/support.
-The table allocation binary runs its private checks on the local store. The library exports production code only.
+The contract and allocation targets share private fakes from `tests/support/`. The public library exports
+production code only.
 
 ### 5.4 Key types
 
@@ -397,12 +434,11 @@ The table allocation binary runs its private checks on the local store. The libr
 /// A step's column list, a value. `Send + Sync`; a clone is a reference count and copies no column.
 pub struct Shape { /* private: the columns behind one `Arc<[ShapeColumn]>` */ }
 impl From<Vec<ShapeColumn>> for Shape {}
-impl Shape {
-    /// The columns, in order.
-    pub fn columns(&self) -> &[ShapeColumn];
-    /// The one name lookup: the column with that name, or `NoSuchColumn`; called at prep, never per row.
-    pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
-}
+// Implemented by table::service.
+/// The columns in source order.
+pub fn columns(shape: &Shape) -> &[ShapeColumn];
+/// Resolve a name at preparation time. An unknown name returns `NoSuchColumn`.
+pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
 
 /// One column of a shape.
 pub struct ShapeColumn {
@@ -466,63 +502,60 @@ pub struct WorkerShare(pub Count);
 /// The run's reserved words: the run word of each reserved or declared word and the absent word (build 139's
 /// `public_word_ids` and `absent_word`). Built once per worker run by execute; a clone is a reference count.
 pub struct ReservedWords { /* private: an `Rc` of the map, as build 139's, and the absent word */ }
-impl ReservedWords {
-    /// No reserved word yet, and the run's absent word.
-    pub fn new(absent: CellWord) -> Self;
-    /// Records one reserved word's run word.
-    pub fn reserve(&mut self, file_word: CellWord, run_word: CellWord);
-}
+// Implemented by table::service.
+/// No reserved word yet, and the run's absent word.
+pub fn reserved_words(absent: CellWord) -> ReservedWords;
+/// Records one reserved word's run word.
+pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: CellWord);
 
 /// How a filled Symbol column's file words become the run's (build 139's word cache inputs, `fact_view.rs:38-41`).
 /// At the first nonempty symbolic bind per slot, snapshot compact base and own run ids after provider return.
 pub struct WordMap { /* private: base plus own as Vec<u32>, the shared reserved map and absent u32 */ }
-impl WordMap {
-    /// The base words' run numbers (indexed by base word, copied into the slot snapshot) and the run's reserved words.
-    pub fn new(base: WordRenumbering<'_>, reserved: ReservedWords) -> Self;
-    /// Records one own word's run number; own words follow the base words in number.
-    pub fn own(&mut self, file_word: CellWord, run_word: CellWord);
-    /// A file word's run word: base or own by number, else its reserved run word, else the absent word.
-    pub fn run_word(&self, file_word: CellWord) -> CellWord;
-}
+// Implemented by table::service.
+/// The base words' run numbers (indexed by base word, copied into the slot snapshot) and the run's reserved words.
+pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap;
+/// Records one own word's run number; own words follow the base words in number.
+pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord);
+/// A file word's run word: base or own by number, else its reserved run word, else the absent word.
+pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord;
 
 /// One or several columns' rows by key, built once per table and column set, borrowed by key (build 139's `Index`,
 /// finish.rs:3787-3912): dense offsets when the keys are small, else a flat hash of each key's run of rows.
 pub struct ColumnIndex { /* private: as build 139's `Index`, its rows as `RowNumber` */ }
-impl ColumnIndex {
-    /// Builds the index over `rows` rows, reading each row's key, with buffers from the spare.
-    pub fn build(rows: RowCount, key: impl Fn(RowNumber) -> IndexKey, spare: &mut IndexSpare) -> Self;
-    /// Builds the index over keys the caller filled (one per row); the key list goes to the spare after.
-    pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) -> Self;
-    /// The key's rows in row order; an absent key answers the empty slice.
-    pub fn get(&self, key: IndexKey) -> MatchedRows<'_>;
-    /// Gives the index's buffers back to the spare, within build 139's caps (its `Drop`, finish.rs:3816-3837).
-    pub fn give_back(self, spare: &mut IndexSpare);
-    /// The multi-column key of a row's cells (finish.rs:3914-3927); one cell is its own key.
-    pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
-}
+// Public free functions in row_lookup/service.rs.
+/// Fills the key list and passes the caller's kit to from_keys.
+pub fn build<I: Instruments>(rows: RowCount, key: impl Fn(RowNumber) -> IndexKey,
+    spare: &mut IndexSpare, kit: &I) -> ColumnIndex;
+/// Builds postings once for the filled keys and returns key storage to the spare.
+pub fn from_keys<I: Instruments>(rows: RowCount, keys: Vec<IndexKey>,
+    spare: &mut IndexSpare, kit: &I) -> ColumnIndex;
+/// Borrows the key's matching rows in source order.
+pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_>;
+/// Returns retained buffers within the existing caps.
+pub fn give_back(index: ColumnIndex, spare: &mut IndexSpare);
+/// Computes the key of a row's cells.
+pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
 /// The buffers of given-back indexes and the build scratch, held per worker by the index's holder (build 139's
-/// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); its own value (`column_index/index_spare/`).
+/// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); defined in `row_lookup/types.rs`.
 pub struct IndexSpare { /* private */ }
-impl IndexSpare {
-    /// The scratch key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
-    /// 139's `IX_SCRATCH.with(take)`, finish.rs:3848), reused if retained capacity fits (keys/order <= 1 << 16).
-    pub fn keys(&mut self) -> Vec<IndexKey>;
-}
-/// The key an index hashes: one column's cell word, or `ColumnIndex::key_of` several.
+// Implemented by row_lookup::service.
+/// The scratch key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
+/// 139's `IX_SCRATCH.with(take)`, finish.rs:3848), reused if retained capacity fits (keys/order <= 1 << 16).
+pub fn take_keys(spare: &mut IndexSpare) -> Vec<IndexKey>;
+/// The key an index hashes: one column's cell word, or `ryo_table::row_lookup::service::key_of` several.
 pub struct IndexKey(u64);
 
 /// A row's cells as a set or map key, inline up to four cells (build 139's `inline_key::Key`); it compares and hashes
 /// as its cells, so a set keyed by it holds and iterates its entries as build 139's.
 pub struct InlineKey { /* private: inline cells or a `Vec` */ }
-impl InlineKey {
-    /// The key of a row's cells.
-    pub fn of(cells: &[CellWord]) -> Self;
-}
+// Implemented by row_key::service.
+/// The key of a row's cells.
+pub fn from_cells(cells: &[CellWord]) -> InlineKey;
 
 /// Why a table call refuses; every other call never fails. `Display` prints build 139's text, named per variant; the
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).
 pub enum TableError {
-    /// The shape has no column of that name (`Shape::column_number`): `no column {name} in {names:?}`.
+    /// The shape has no column of that name (`ryo_table::table::service::column_number`): `no column {name} in {names:?}`.
     NoSuchColumn {
         /// The name asked.
         name: ColumnName,
@@ -572,7 +605,7 @@ pub enum TableError {
 
 Each scalar has its own value directory. Its public types path re-exports it. The scalar fields are private. Use
 reciprocal From conversions, the listed const byte constructors for scalar constants and checked UTF-8
-NameText::literal for constants. ByteSpan uses Offset for both file-byte endpoints. Its NO_SPAN sentinel
+ryo_table::table::service::name_literal for constants. ByteSpan uses Offset for both file-byte endpoints. Its NO_SPAN sentinel
 uses a crate-private Offset constructor; callers read NO_SPAN.
 
 InlineKey implements Borrow<[CellWord]> and hashes its used slice including length. Probe a grouping map
@@ -613,7 +646,7 @@ The full listing is `api.txt`.
 | REQ-TABLE-01 | No signature MUST say how cells are stored (no `cols`, `cells`, `Vec<Vec<..>>`, `Vec<Value>`); the store's layout MUST NOT be reachable. | doctest `the_layout_cannot_be_reached`; the listing check |
 | REQ-TABLE-02 | Open/dedup MUST cross per table, cursor opens per column, take and submit each per filled column, probes per key, predicate per candidate, writes per row and cell/at per accessed cell. | tests `set_calls_allocate_per_set_not_per_cell`, `crossings_count_each_call_once`, `a_population_reads_its_pieces_in_file_order` |
 | REQ-TABLE-03 | Readers and cursors MUST be `Copy`, excluding owning Vecs and drop glue; test allocation and sharing separately. | test `a_reader_and_a_cursor_are_copy` |
-| REQ-TABLE-04 | A column name MUST be checked once, at prep, by the public `Shape::column_number`; reads MUST NOT fail. | tests `the_cell_at_a_column_is_the_value_there`, `a_column_past_the_row_is_refused` |
+| REQ-TABLE-04 | A column name MUST be checked once, at prep, by the public `ryo_table::table::service::column_number`; reads MUST NOT fail. | tests `the_cell_at_a_column_is_the_value_there`, `a_column_past_the_row_is_refused` |
 | REQ-TABLE-05 | Only a `Packed` table, a rule's `Answers` or a `Shape` MUST cross threads; a worker's tables MUST go back to its own pool. | tests `a_packed_table_reads_as_its_table`, `answers_read_as_the_located_table`, `a_shape_is_send_and_sync`, `a_fill_reuses_its_spare`, `set_calls_allocate_per_set_not_per_cell` |
 | REQ-TABLE-06 | The store MUST be injected, never passed: a service is handed a `StoreFactory` at `new` and opens each worker's store in that worker's scratch; no call of another crate takes a store or is generic over one. | test `worker_handles_keep_separate_tables`; `checks/check-di.py` |
 | REQ-TABLE-07 | `Shape::clone` MUST allocate nothing; `Tables::prepare` MUST keep a clone of the `Shape` and copy no column name or kind. | tests `a_cloned_shape_shares_its_columns`, `prepare_allocates_the_same_for_two_and_two_hundred_columns` |
@@ -791,7 +824,7 @@ Feature: One store per worker
 
 | Mechanism it must not change | Why |
 |---|---|
-| Upgrade 6: move ColumnIndex::from_keys unchanged (finish.rs:3854) | fastapi one worker: 109,162 calls, 548,984,111 Ir against about 391 M Ir; price after sections 1 and 2, Python CPU improves beyond NF |
+| Upgrade 6: move ryo_table::row_lookup::service::from_keys unchanged (finish.rs:3854) | fastapi one worker: 109,162 calls, 548,984,111 Ir against about 391 M Ir; price after sections 1 and 2, Python CPU improves beyond NF |
 | M1: answers packed per rule per file | row 18 |
 | M3: `pack` as build 139's `World::carry`, once per file per crossing, handed the file, the read columns and the hand-over's numbers | the sendable form; row 7's columns with no payload |
 | M4: `renumber` as `CarriedBlock::receive`; a packed table is never re-owned as a worker's table | the coordinator's one re-numbering per block |
@@ -820,10 +853,10 @@ Feature: One store per worker
 |---|---|---|
 | none in this crate | the store is built by outbound/store (`Stores`, implementing `StoreFactory` as `Stores::worker(WorkerShare)`; `impl ryo_table::Tables for Store`) | the edge constructs Stores::new(pool, kit) for ScanEnv::Stores and CrossFileEnv::Stores; each service passes its injected factory and share to FileBuffers::open on the worker |
 | `Shape::from(Vec<ShapeColumn>)` (value) | the step's columns | plan, at prep |
-| `ReservedWords::new` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run |
-| `WordMap::new` (value) | the base words' run numbers and the run's `ReservedWords` | execute, first nonempty Symbol bind per slot: refresh base on identity change, intern only unseen own suffix; clear own prefix per file |
-| `ColumnIndex::build`, `ColumnIndex::from_keys` (value) | the rows, each row's key (or the filled keys), the holder's `IndexSpare` | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
-| `InlineKey::of` (value) | a row's cells | operators' grouping kernels on insertion, once per new key |
+| `ryo_table::table::service::reserved_words` (value) | the run's absent word, then `reserve` per reserved word | execute, once per run |
+| `ryo_table::table::service::word_map` (value) | the base words' run numbers and the run's `ReservedWords` | execute, first nonempty Symbol bind per slot: refresh base on identity change, intern only unseen own suffix; clear own prefix per file |
+| `ryo_table::row_lookup::service::build`, `ryo_table::row_lookup::service::from_keys` | the rows, each row's key (or the filled keys), the holder's `IndexSpare` and its injected kit | the store (a table's index, on the first `rows_of`) and operators (a file's index), once per table and column set |
+| `ryo_table::row_key::service::from_cells` (value) | a row's cells | operators' grouping kernels on insertion, once per new key |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -837,18 +870,51 @@ Feature: One store per worker
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| none | value methods run inside measured caller boundaries; every point of the contract is placed by its implementer in `ryo_store` (`StorePoint`: `store.tables.*`, `store.writer.*`, `store.fill.*`) | no |
+| `TablePoint::BuildIndex` (`table.row_lookup.build`) | `row_lookup::service::from_keys`, around construction of the index from the filled keys. `build` forwards the kit when it delegates. | input keys / indexed rows |
 
-AnswerWrite::answer runs per kept row under answer publication. CarryNumbers::file runs per home and retained File
-cell; CarryNumbers::word runs per mapped Symbol cell under pack.
+The store and operators pass their injected kit. A metered Django run records the table point under
+the calling operation. For each completed build, require one balanced enter/leave pair and equal
+the two named counters owned by row lookup. `rows_in` counts supplied keys and `rows_out` counts
+postings in the constructed index. Pass both as a borrowed `&[MeasurementCount]` to `leave`,
+including when both values are zero. The Django replay requires exactly one call and both
+labels at 1,043, with the count names and values checked against the frozen capture.
+The default product passes the Off implementation from its root.
+Keep per-key probes, per-row key construction, cell reads and per-token translations inside their
+enclosing points. Replays measure sequences of these calls in batches.
 
-Places with deliberately no point: `cell`, `ColumnRead::at` (per cell), `matching`, `rows_of`, `find`,
-`ColumnIndex::get` (per key), `InlineKey::of` and `TableWrite::row` (per row), `WordMap::own`, `WordMap::run_word` and
-`ReservedWords::reserve` (per token). `ColumnIndex::build` and `from_keys` run once per table and column set and are
-timed at their caller's point (the store's `store.tables.*`, operators' kernel points). The crate's own bench,
-`benches/performance.rs`, times its values (`shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
-`word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get`, `inline_key/of`) at N and 4N; the
-contract's calls are benched by the store's bench through `Stores`.
+The downstream tree fit executes against the built table crate. From the Ryo workspace run
+`python3 design/contracts/domain/table/check_tree_fit.py`. Two queries of the same lazy offset index return source ordinals 0 and 2. The inherited instrument observes one index-build call and both named counts equal three.
+
+### 9.1 Domain replay example
+
+The shared trait and execution order are defined in [ReplayCase and the shared runner](../../profiling.md#replaycase-and-the-shared-runner).
+
+Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. The bench file contains at least
+one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
+`Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.
+
+See the [table crate directory structure](#table-crate-directory-structure) for the source and bench paths. The package has verified all four Django cases, the nine N/4N pairs and the allocation contracts. The pinned image reproduced the fixture digest in two independent runs. The full-engine proof belongs to the joined executable. [Capture and paired measurements](replay.md)
+
+1. Capture an index build and its lookup sequence from a pinned Django run. Keep the corpus and
+   Ryo revisions, workload settings, stable point, row count, ordered keys with duplicates, spare
+   buffer capacities, expected rows per lookup and fixture digest with the crate-owned fixture.
+2. In `row_lookup.rs`, `FromKeysReplay::prepare` restores the keys and spare. Its `run` calls
+   production `from_keys` with the runner's kit. Its `verify` compares lookup results against the
+   captured row IDs in order. `GetReplay` prepares the index first and measures just the captured
+   probe sequence. Both preserve empty answers for missing keys.
+3. From a clean checkout, run `cargo bench --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --bench performance` from
+   `crates/ryo`. The runner performs setup and verification outside measurement. Compare the
+   reference and candidate for the same selected case, fixture digest and collector settings.
+   Retain the N/4N growth checks and the four/five-cell DHAT allocation check as separate proofs.
+4. At integration, verify findings on the metered Django workload and check the expected table
+   point and row counts against the capture. Match the isolated build to that point. The collector
+   checks applicable tool outputs under the profiling contract, including separate allocator runs.
+
+The existing synthetic Divan suite runs `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
+`word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get` and `inline_key/of`
+at N and 4N for growth. Run `cargo test --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
+for the isolated table and four/five-cell row-key allocation proofs. The store continues to measure its concrete table,
+writer, fill and factory operations through `Stores` in its own crate.
 
 ## 10. Decisions
 
@@ -864,13 +930,13 @@ contract's calls are benched by the store's bench through `Stores`.
 | 8 | How is a Shape shared? | Prepared clones share one Arc; transfer interns carried schemas by content and receipt interns local schemas. | Made | finish.rs:142-144 and population.rs:181-193,579-587; S1 measures the contract |
 | 9 | What is `pack` handed? | what build 139's `World::carry` reads: the source file, retained ordinals and CarryNumbers resolving source paths/spellings into the destination transfer world (FileHandover::numbers lends the mapper for the duration of pack); `pack` refuses an unbound cell | Made | the moved loop (frontier.rs:304-405) reads them per cell in one pass; no second pass, no copy |
 | 10 | When does the store get the word map? | `filled` validates dimensions; `raw` lends full words; `bind_words` moves the owned snapshot into the slot; only the first nonempty symbolic bind snapshots the compact base plus own ids; the map holds these words, the reserved words and the absent word, read by `run_word` | Made | build 139 snapshots the map at bind, after the fill added the file's words (packet.rs:93, :104-120) and reads three things (fact_view.rs:38-41) |
-| 11 | Is the name lookup public? | yes: `Shape::column_number` and `TableError`; operators' prep resolves every column name through it | Made | one lookup (finish.rs:276-278), not a second in operators; a private one is dead code |
+| 11 | Is the name lookup public? | yes: `ryo_table::table::service::column_number` and `TableError`; operators' prep resolves every column name through it | Made | one lookup (finish.rs:276-278), not a second in operators; a private one is dead code |
 | 12 | Does `matching` clear the caller's list? | yes: it replaces what the list holds; it is a population's whole-key read, and every other keyed read borrows (`rows_of`) or stops at the first hit (`find`), decision 15 | Made | build 139's `matching_rows` clears first (population.rs:458), and the select kernel reuses one list across keys on that (select_kernel.rs:966-968) |
 | 13 | Who types a kept row's cells? | execute types each row once; AnswerWrite::answer adopts its boxed words and location | Made | `typed` reads the run's paths and texts (answer.rs:293-340), which the store may not import; one write per kept row, as `typed` builds `Row.words` |
 | 14 | How does a kernel read a population? | by its pieces in hand: `pieces(table, column, key)` and `reach`, each piece probed by `find`; a key that is the absent word reads every piece; a whole read reads the population's `full()` | Made | build 139's `find`, `contains_keys`, `neighbors`, `probe` loop over pieces (population.rs:490-567; keyed.rs:80-87; antijoin_kernel.rs:93-104; finish.rs:3430-3432) and `make_` reads `full()` (finish.rs:1724-1727) |
 | 15 | How does a kernel read the rows of a key? | `rows_of` borrows the table's own index (built on the first ask, kept with the table); `find` calls back per row and stops at the first hit; `matching` fills the caller's list for a population's whole key | Made | the code's way (ledger L5): build 139 borrows `Index::get`'s slice per driver row (select_kernel.rs:965-973, finish.rs:1091, view_entry.rs:72, view_probe.rs:191, cold_pred.rs:324-327) and probes pieces with `ColumnBlock::find` (population.rs:288-338, :536-549); a copy per key was an unrecorded change |
 | 16 | How is a writer given computed columns? | `gather`/`append` fill its first columns from a source, then `TableWrite::column(Vec<CellWord>)` moves in each further whole column | Made | append copies source.width() columns, using write_prefix at source width; build 139's extend, span-between, span-bounds and replace copy the source's columns once, then `out.cols.push(col)` (finish.rs:2072-2089, :2253-2303) |
-| 17 | Where do the column index and the row key live? | one `ColumnIndex` (with `ColumnIndex::key_of`, `IndexKey`) and one `InlineKey`, in this crate, moved whole; the kept buffers in an `IndexSpare` (its own value) the index's holder keeps per worker, lent to `build`, `from_keys` and `give_back`, its key list handed out by `keys` | Made | structure (ledger L34, L35, L71): one definition per concept, called by the store and operators; build 139's thread-locals cannot move (no static), so the holder keeps them; the same caps |
+| 17 | Where do the column index and the row key live? | one `ColumnIndex` (with `ryo_table::row_lookup::service::key_of`, `IndexKey`) and one `InlineKey`, in this crate, moved whole; the kept buffers in an `IndexSpare` (its own value) the index's holder keeps per worker, lent to `build`, `from_keys` and `give_back`, its key list handed out by `keys` | Made | structure (ledger L34, L35, L71): one definition per concept, called by the store and operators; build 139's thread-locals cannot move (no static), so the holder keeps them; the same caps |
 | 18 | What does the slot snapshot share? | Only ReservedWords shares its Rc<FxHashMap<u32, u32>>; each slot owns compact base-plus-own ids | Made | the code's way: built per worker at bind (check_session.rs:888-889, reader.rs:44-48); nothing crosses threads |
 | 19 | What does population check? | Compare providers including empty pieces to the first, adding nonempty counts with checked usize addition. Then compare accumulated shape to prepared. With no providers return the step’s empty table. | Made | population.rs:398-405; session.rs:77-80 |
 | 20 | Which index builder lands? | Move from_keys and its reuse caps with upgrades 1 and 2 in the first build. | Accepted | Owner D7: “i thought we were aligning on moving the speed upgrades in right off the bat”; upgrades.md §6. |
