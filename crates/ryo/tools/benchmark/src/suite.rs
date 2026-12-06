@@ -129,12 +129,10 @@ impl<W: Write> ReplaySuite<W> {
                     totals.cpu.as_nanos()
                 )?;
             }
-            for (outcome, count) in &observed.outcomes {
-                writeln!(
-                    self.output,
-                    "OUTCOME\t{}\t{}\tcount={count}",
-                    outcome.point, outcome.label
-                )?;
+            for (point, observation) in &observed.points {
+                for (outcome, count) in &observation.counts.outcomes {
+                    writeln!(self.output, "OUTCOME\t{point}\t{outcome}\tcount={count}")?;
+                }
             }
         }
         Ok(())

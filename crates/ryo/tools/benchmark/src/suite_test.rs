@@ -98,11 +98,19 @@ counts = { files_scanned = 2, files_skipped = 1 }
     std::fs::write(&manifest, source.replace("expected", "metadata")).expect("remove oracle role");
     let missing = Capture::load(&manifest).expect_err("metadata cannot act as an oracle");
     assert!(missing.to_string().contains("requires input and expected"));
+    std::fs::write(&manifest, format!("format = 2\n{source}")).expect("plant a future schema");
+    let unsupported =
+        Capture::load(&manifest).expect_err("the runner only decodes the known version");
+    assert!(
+        unsupported
+            .to_string()
+            .contains("unsupported capture format")
+    );
     std::fs::remove_dir_all(directory).expect("remove test capture");
     // The public parser must also return an actionable error for libtest's own switches.
-    if let Err(error) = ReplaySuite::from_env(std::io::sink()) {
-        assert!(error.to_string().contains("unknown replay option"));
-    }
+    let option_error =
+        ReplaySuite::from_args(["--exact"], std::io::sink()).expect_err("libtest-only switch");
+    assert!(option_error.to_string().contains("unknown replay option"));
 }
 
 #[cfg(unix)]

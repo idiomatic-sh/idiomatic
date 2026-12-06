@@ -62,5 +62,6 @@ def run_proof(*features):
 
 
 if __name__ == "__main__":
+    output("cargo", "fetch", "--locked")
     run_proof()
     run_proof("--features", "recording")

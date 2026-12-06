@@ -51,13 +51,25 @@ fn binds_the_real_instruments_contract() {
             },
         ],
     );
-    kit.outcome(point, "complete".into());
     let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/typed-point");
     let capture =
         Capture::load(&Capture::manifest(&fixture_dir)).expect("read independent point data");
     kit.verify_points(&capture, Read::OPERATION)
         .expect("the facade preserved point identity and both caller-defined counts");
-    let _arguments = Suite::from_env(std::io::sink());
+    kit.outcome(point, "unexpected".into());
+    assert!(kit.verify_points(&capture, Read::OPERATION).is_err());
+    let only_outcome = RecordingKit::default();
+    only_outcome.outcome(point, "complete".into());
+    let operation = OperationId::new("sample.outcomes");
+    only_outcome
+        .verify_points(&capture, operation)
+        .expect("one outcome on a point without a span");
+    only_outcome.outcome(point, "complete".into());
+    assert!(only_outcome.verify_points(&capture, operation).is_err());
+    assert_eq!(
+        Suite::from_env(std::io::sink()).is_ok(),
+        Suite::from_args(std::env::args_os().skip(1), std::io::sink()).is_ok()
+    );
 }
 
 #[test]

@@ -35,6 +35,8 @@ pub(crate) struct PointCounts {
     pub calls: Calls,
     /// Inclusive totals for the names supplied by the producer.
     pub named: BTreeMap<RecordedName, ObservationAmount>,
+    /// Occurrences of each named outcome at this point.
+    pub outcomes: BTreeMap<RecordedName, Calls>,
 }
 
 /// Quantity assigned to a caller-defined logical counter.
