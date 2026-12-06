@@ -2,16 +2,18 @@
 
 1. **No variables.** One `[[tools]]` entry declares one tool ID and one command. Asymptote passes `run` and `fix` arguments verbatim. Braces in a regex, a shell argument or a filename have no substitution meaning to Asymptote.
 2. **Use `target` to identify changes.** A tool can declare one manifest-relative Git glob. It matches changed paths to the tool. Even when several paths match, that ID is selected only once.
+3. **Declare group memberships with `groups`.** Every tool declares one or more names in an array, such as `groups = ["local", "test"]` or `groups = ["lint"]`. The former singular `group` key and an empty array are invalid. A check passes the group filter when any of its memberships is requested. In a changed-path run, its target must also match if it has one. Each selected tool runs once, even if several groups match. The same rule applies to groups configured for a hook.
 
-| Invocation | Selection inside the requested group |
+| Invocation | Selection |
 | --- | --- |
-| `asymptote check --groups local --since origin/main` | Match paths changed from the merge base to HEAD. Keep the existing accepted-findings comparison for that revision. |
-| `asymptote check --hook pre-commit` | Match staged paths against the tools in the hook’s configured groups. |
-| `asymptote check --groups local` | Select every tool in the group. |
+| `asymptote check --groups local --since origin/main` | Select local checks whose target matches a path changed from the merge base to HEAD, plus local checks without a target. Keep the existing accepted-findings comparison for that revision. |
+| `asymptote check --hook pre-commit` | Select checks in any of the hook’s configured groups whose target matches a staged path, plus checks in those groups without a target. |
+| `asymptote check --groups local` | Select every local check. |
+| `asymptote check --groups local,test` | Select every check in either group once. |
 
 Commit as you go and run `asymptote check --groups local --since HEAD~1` from the product directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
 
-**Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. Without one, the tool runs every time its group is selected; keep shared and cross-product CI checks in this form.
+**Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. A tool without a target runs whenever any of its groups is selected. Shared and cross-product CI checks use this form.
 
 ### Example on the refactor branch
 
@@ -20,22 +22,22 @@ Run from `crates/ryo` at the [symbols PR revision](https://github.com/idiomatic-
 ```toml
 [[tools]]
 id = "test/table"
-group = "local"
+groups = ["local", "test"]
 target = "crates/domain/idiomatic-sh-ryo-table/**"
 run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-table/Cargo.toml", "--locked", "--offline"]
 
 [[tools]]
 id = "test/symbols"
-group = "local"
+groups = ["local", "test"]
 target = "crates/domain/idiomatic-sh-ryo-symbols/**"
 run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml", "--locked", "--offline"]
 ```
 
-**Cold cache, table-only PR.** If only `crates/domain/idiomatic-sh-ryo-table/src/lib.rs` changes, the table glob selects `test/table`. With `--groups local --since <base>`, Asymptote selects only table. Its full package test command executes once, on both a cold and a warm checkout. The symbols command never launches for that diff. Under 0.1.3, `--since` selects the findings baseline only. The refactor example is separate from the four manifests below.
+**Cold cache, table-only PR.** If only `crates/domain/idiomatic-sh-ryo-table/src/lib.rs` changes, the table glob selects `test/table`. Requesting `--groups local,test --since <base>` matches both memberships for table. Its full package test command executes once, on both a cold and a warm checkout. The symbols command never launches for that diff. Under 0.1.3, `--since` selects the findings baseline only. The refactor example is separate from the four manifests below.
 
 ## Public repository manifests before and after
 
-The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. The patches use zero context and can be applied with `git apply --unidiff-zero` to that revision. Every proposed manifest omits `inputs`. The current manifests declare 96 effective tool IDs after expansion. The examples retain those 96 and add two local values tests.
+The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. To reconstruct the four proposed manifests at that revision, apply the shared membership conversion and then the zero-context patch below. Every proposed manifest omits `inputs` and places each existing membership in a singleton `groups` array. The current manifests declare 96 effective tool IDs after expansion. The examples retain those 96 and add two local values tests.
 
 | Manifest | Tool entries on main | Proposed entries | Change |
 | --- | ---: | ---: | --- |
@@ -46,7 +48,7 @@ The proposed diffs below apply to all four tracked Asymptote manifests at [publi
 
 Run the local group from the owning product directory. A values-only target is appropriate for quick feedback on those source files. Broad workspace tests and lints omit `target` and run even for edits to a shared toolchain or cross-product dependency.
 
-**Version bootstrap.** The repository installer reads the CLI version from the [root pin](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/tools/install.py). Make the 0.2.0 binary available before activating 0.2.0 manifests. The root pin and the Asymptote Cargo workspace version are both 0.1.3 at this revision. The 0.1.3 reader rejects the new `target` field. The 0.2.0 reader rejects the former `inputs` field and runs literal commands.
+**Version bootstrap.** The repository installer reads the CLI version from the [root pin](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/tools/install.py). Make the 0.2.0 binary available before activating 0.2.0 manifests. The root pin and the Asymptote Cargo workspace version are both 0.1.3 at this revision. The 0.1.3 reader rejects the proposed tool fields `groups` and `target`. The proposed 0.2.0 reader rejects the former `group` and `inputs` fields and runs literal commands.
 
 ### Ryo’s existing tool IDs
 
@@ -54,7 +56,15 @@ Public main contains nine provider directories with Cargo packages: css, go, htm
 
 The Ryo entries below retain their original groups, timeouts, nextest filters, affinity, collector arguments, BMF output and tolerances. They intentionally stay eligible on shared-code edits: for instance, each language job builds the whole workspace and its conformance tests read the CLI defaults.
 
-<details><summary>View the four proposed TOML diffs</summary>
+**Step 1 · Convert existing memberships.** From the root of a checkout at the pinned revision, convert the old scalar fields to singleton arrays. For example, `group = "check"` becomes `groups = ["check"]`.
+
+```sh
+sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
+  asymptote.toml crates/asymptote/asymptote.toml \
+  crates/tastemaker/asymptote.toml crates/ryo/asymptote.toml
+```
+
+<details><summary>Step 2 · Apply the four TOML diffs with git apply --unidiff-zero</summary>
 
 ```diff
 --- a/asymptote.toml
@@ -116,7 +126,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "test/values"
-+group = "local"
++groups = ["local", "test"]
 +target = "crates/values/**"
 +run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
 --- a/crates/tastemaker/asymptote.toml
@@ -167,7 +177,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "test/values"
-+group = "local"
++groups = ["local", "test"]
 +target = "crates/values/**"
 +run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
 --- a/crates/ryo/asymptote.toml
@@ -204,7 +214,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 -
 -[[tools]]
 -id = "test-bench"
--group = "check"
+-groups = ["check"]
 -# Each linter bench package's own tests (tests.rs), one tool per bench.
 -run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-{lang}-{linter}-benchmark)"]
 -timeout-seconds = 3600
@@ -212,19 +222,19 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "test-bench/python/ruff"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-python-ruff-benchmark)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-bench/rust/clippy"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-rust-clippy-benchmark)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-bench/typescript/oxlint"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-typescript-oxlint-benchmark)"]
 +timeout-seconds = 3600
 @@ -140 +135,0 @@
@@ -249,7 +259,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 -
 -[[tools]]
 -id = "test-language"
--group = "check"
+-groups = ["check"]
 -# Each language's tests, one tool per directory of `languages` (the capture), each reported on its own. `--workspace` builds
 -# every member, and the conformance reads the command line's default features (cli/Cargo.toml), so its inputs are the
 -# whole workspace: an edit anywhere in ryo reruns every language.
@@ -260,55 +270,55 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "test-language/css"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-css)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/go"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-go)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/html"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-html)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/json"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-json)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/markdown"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-markdown)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/python"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-python)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/rust"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-rust)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/toml"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-toml)"]
 +timeout-seconds = 3600
 +
 +[[tools]]
 +id = "test-language/typescript"
-+group = "check"
++groups = ["check"]
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-typescript)"]
 +timeout-seconds = 3600
 @@ -228 +258,0 @@
@@ -340,7 +350,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "bench/rust/clippy"
-+group = "bench"
++groups = ["bench"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench", "languages/rust/benchmarks/linters/clippy"]
 +output = "bmf"
 +tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
@@ -348,7 +358,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "bench/typescript/oxlint"
-+group = "bench"
++groups = ["bench"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench", "languages/typescript/benchmarks/linters/oxlint"]
 +output = "bmf"
 +tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
@@ -369,7 +379,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "bench-timing/rust/clippy"
-+group = "bench-timing"
++groups = ["bench-timing"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench-timing", "languages/rust/benchmarks/linters/clippy"]
 +output = "bmf"
 +tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
@@ -377,7 +387,7 @@ The Ryo entries below retain their original groups, timeouts, nextest filters, a
 +
 +[[tools]]
 +id = "bench-timing/typescript/oxlint"
-+group = "bench-timing"
++groups = ["bench-timing"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench-timing", "languages/typescript/benchmarks/linters/oxlint"]
 +output = "bmf"
 +tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
