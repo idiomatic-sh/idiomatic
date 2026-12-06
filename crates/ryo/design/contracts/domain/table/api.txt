@@ -181,7 +181,7 @@ pub struct ryo_table::table::schema::Shape  [derives: Clone, Debug, PartialEq, E
 impl From<Vec<ryo_table::ShapeColumn>> for ryo_table::table::schema::Shape
 pub fn ryo_table::table::service::columns(&ryo_table::Shape) -> &[ryo_table::ShapeColumn]
 pub fn ryo_table::table::service::column_number(&ryo_table::Shape, ryo_table::NameText<'_>) -> Result<ryo_table::ColumnNumber, ryo_table::TableError>
-pub enum ryo_table::table::errors::TableError  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_table::table::errors::TableError  [derives: Clone, Debug, PartialEq, Eq, thiserror::Error]
 pub enum ryo_table::table::errors::TableError::NoSuchColumn { name: ryo_table::ColumnName, shape: ryo_table::Shape }
 pub enum ryo_table::table::errors::TableError::WrongColumnCount { filled: ryo_table::Count, shape: ryo_table::Count }
 pub enum ryo_table::table::errors::TableError::UnequalColumnLengths
@@ -209,6 +209,9 @@ pub enum ryo_table::table::types::CellKind::Span
 pub enum ryo_table::table::types::CellKind::Number
 pub enum ryo_table::table::types::CellKind::Flag
 pub struct ryo_table::table::types::CellWord  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, zerocopy::Immutable, zerocopy::IntoBytes]
+impl core::hash::Hash for ryo_table::table::types::CellWord  [hand-written]
+impl zerocopy::Immutable for ryo_table::table::types::CellWord where u64: zerocopy::Immutable
+impl zerocopy::IntoBytes for ryo_table::table::types::CellWord where u64: zerocopy::IntoBytes
 impl core::hash::Hash for ryo_table::table::types::CellWord
 impl core::convert::From<u64> for ryo_table::table::types::CellWord
 impl core::convert::From<ryo_table::table::types::CellWord> for u64

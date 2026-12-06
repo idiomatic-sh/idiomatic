@@ -20,9 +20,9 @@ dropped (`  -- `) and every tag (`  [..]`) are ignored.
 
 Both sides compare qualified definitions, their members and exported paths. Type spellings retain qualification,
 generic arguments and lifetimes.
-- derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): api.txt omits them (a type's derives
-  are written once, `[derives: ..]` on its own line), the text form (`-sss`) drops them, and in rustdoc JSON an impl whose
-  `attrs` hold `#[automatically_derived]` is skipped; on the listing side an `impl` line of a derivable std trait (`Clone`,
+- unlisted derive-generated impls are not compared (RECHECK-SHARED 29 Nov, REVIEW-CHECKLIST A7): a type's derives
+  are written once, `[derives: ..]` on its own line. The text form (`-sss`) drops them, and in rustdoc JSON an impl whose
+  `attrs` hold `#[automatically_derived]` is included only when the listing explicitly requires its exact signature; on the listing side an `impl` line of a derivable std trait (`Clone`,
   `Copy`, `Debug`, `Default`, `PartialEq`, `Eq`, `PartialOrd`, `Ord`, `Hash`) is compared only when tagged `hand-written`;
 - a struct's or a variant's fields are one key each (`field ryo_table::ByteSpan::start: Offset`), so an opaque struct
   lists none.
@@ -309,10 +309,10 @@ def render_poly(p):
     path = tr.get("path", tr.get("name", ""))
     canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
     # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
-    if canonical and (canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
+    if canonical and (re.fullmatch(r"ryo(?:_\w+)?", canonical[0]) or canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
         identity = "::".join(canonical)
         path = ITERATOR_PATHS.get(identity, identity)
-    return binder + path + render_args(tr.get("args"))
+    return binder + path.removeprefix("::") + render_args(tr.get("args"))
 
 
 def render_bound(b):
@@ -503,9 +503,10 @@ def built_keys_json(path):
         b = it["inner"]["impl"]
         if b.get("is_synthetic") or b.get("synthetic") or b.get("blanket_impl") is not None or b.get("is_negative"):
             return
-        if any("automatically_derived" in json.dumps(a) for a in it.get("attrs", [])):
-            return   # RECHECK-SHARED 29 Nov: A7: a derive-generated impl is not compared (api.txt omits it)
+        derived = any("automatically_derived" in json.dumps(a) for a in it.get("attrs", []))
         if b.get("trait") is None:
+            if derived:
+                return
             for x in b.get("items", []):
                 mi = item(x)
                 if mi and mi.get("visibility") == "public":
@@ -523,7 +524,10 @@ def built_keys_json(path):
         head = trait.partition("<")[0]
         trait = ITERATOR_PATHS.get(head, head) + trait[len(head):]
         gen, where = generic_parts(b)
-        keys.add(f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else ""))
+        signature = f"impl{nty(gen)} {nty(trait)} for {nty(render(b['for']))}" + (f" where {nty(where)}" if where else "")
+        # A named public obligation must exist even when a macro generates its implementation.
+        if not derived or signature in want:
+            keys.add(signature)
 
     visit(doc["root"])
     return keys

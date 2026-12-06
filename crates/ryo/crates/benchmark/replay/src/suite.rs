@@ -101,7 +101,7 @@ impl RecordingKit {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        capture.check_points(
+        capture.reference().check_points(
             operation,
             &observed
                 .points
@@ -139,7 +139,7 @@ impl<W: Write> ReplaySuite<W> {
     ///
     /// Reports invalid command-line options.
     pub fn from_env(output: W) -> Result<Self, ReplayError> {
-        Self::from_args(std::env::args().skip(1), output)
+        Self::from_args(std::env::args_os().skip(1), output)
     }
 
     /// Parse the given replay options and collect the report into the chosen output.
@@ -148,12 +148,12 @@ impl<W: Write> ReplaySuite<W> {
     ///
     /// Reports invalid command-line options.
     pub fn from_args(
-        args: impl IntoIterator<Item = String>,
+        args: impl IntoIterator<Item = impl Into<std::ffi::OsString>>,
         output: W,
     ) -> Result<Self, ReplayError> {
         Ok(Self {
             output,
-            options: arguments::parse(args)?,
+            options: arguments::parse_os(args)?,
             selection: Selection::Unmatched,
         })
     }
@@ -201,13 +201,13 @@ impl<W: Write> ReplaySuite<W> {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(count) = capture.declared_count(C::OPERATION) {
+            if let Some(count) = capture.reference().declared_count(C::OPERATION) {
                 writeln!(self.output, "OPERATIONS\t{operation}\tcount={count}")?;
             }
             writeln!(
                 self.output,
                 "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
-                capture.digest(),
+                capture.reference().digest,
                 elapsed.wall.as_nanos(),
                 elapsed.cpu.as_nanos()
             )?;

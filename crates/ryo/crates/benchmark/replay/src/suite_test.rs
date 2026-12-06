@@ -68,8 +68,7 @@ rows_out = 1
     std::fs::write(directory.join("input.txt"), b"abc").expect("write test input");
     std::fs::write(&manifest, source).expect("write test manifest");
     let mut output = Vec::new();
-    let mut suite =
-        ReplaySuite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
+    let mut suite = ReplaySuite::from_args(["--samples", "1"], &mut output).expect("one sample");
     suite
         .run::<VerifyCapture>(&manifest)
         .expect("collect one capture");
@@ -93,4 +92,13 @@ rows_out = 1
     if let Err(error) = ReplaySuite::from_env(std::io::sink()) {
         assert!(error.to_string().contains("unknown replay option"));
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_native_arguments_return_a_diagnostic() {
+    use std::{ffi::OsString, os::unix::ffi::OsStringExt as _};
+    let error = ReplaySuite::from_args([OsString::from_vec(vec![0xff])], std::io::sink())
+        .expect_err("invalid native argument text");
+    assert!(error.to_string().contains("valid UTF-8"));
 }

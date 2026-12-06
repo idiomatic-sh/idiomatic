@@ -3,6 +3,15 @@
 use rustc_hash::FxHashMap;
 use std::rc::Rc;
 
+/// UTF-8 bytes of a statically sized column name.
+pub(super) type EncodedColumnName<const N: usize> = [u8; N];
+/// Little-endian wire representation of a table cell.
+pub(super) type EncodedCellWord = [u8; 8];
+/// Machine-width encoding of a table count.
+pub(super) type EncodedCount = [u8; size_of::<usize>()];
+/// Fixed-width little-endian table position.
+pub(super) type EncodedPosition = [u8; 4];
+
 /// One cell word interpreted according to its column kind.
 ///
 /// ```

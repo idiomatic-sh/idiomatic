@@ -204,3 +204,23 @@ All four Django replays and all nine two-size growth cases ran through the defau
 The five assertion and measurement helper modules retain their original outer test names. A planted sixth
 file at `tests/suites/table/contract/unlisted_sixth.rs` failed both the package inventory and the closed native
 benchmark placement. The native check reported 52 separate production findings on this revision.
+
+## Public listing and refusal formatting
+
+On nightly-2026-08-01, the public listing and its matching rustdoc artifact pass B2. The accepted
+primitive-slice hash contract includes the hand-written `Hash` implementation and both zerocopy
+traits on `CellWord`. The comparator resolves `Instruments` by its defining Rust item. The error
+derive now generates precisely the same `Display` and `Error` obligations. Four negative controls
+removed or reassigned each obligation in the rustdoc input; each produced the missing trait and type.
+
+The compiler sees the same public byte-array signatures for the named little-endian encodings.
+The schema borrow stays private. The old and new compiled packages produced byte-identical
+escaped column names, kind names and multiline alternate formatting. All ten refusal variants
+have an exact text assertion, including a separate alternate-format regression. The recorded
+point name on the typed label is `table.row_lookup.build`. The default Django replay confirmed
+one call with 1,043 input and output rows.
+
+The strict all-target, all-feature compiler check, all 55 nextest cases, doctests and the default
+replay pass. Full scoped Tastemaker reports 23 findings on this revision (15 duplicate type names,
+seven primitive integer representations and one empty text literal). Strict Clippy remains open
+on scoped fields and the Cargo target wiring rule.
