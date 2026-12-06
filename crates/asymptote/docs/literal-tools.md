@@ -11,46 +11,60 @@
 | `asymptote check --groups local` | Select every local check. |
 | `asymptote check --groups local,test` | Select every check in either group once. |
 
-Commit as you go and run `asymptote check --groups local --since HEAD~1` from the product directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
+Commit as you go and run `asymptote check --groups local --since HEAD~1` from the crate directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
 
 **Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. A tool without a target runs whenever any of its groups is selected. Shared and cross-product CI checks use this form.
 
-### Example on the refactor branch
+### Where published crates declare their checks
 
-Run from `crates/ryo` at the [symbols PR revision](https://github.com/idiomatic-sh/idiomatic/blob/d85849bebefead541e25bf880080911bc62bdcb4/crates/ryo/tmp/Cargo.toml). These optional local checks use the temporary workspace that actually owns the two packages on that branch.
+Each published crate keeps its own `asymptote.toml` beside `Cargo.toml`. Install the CLI once per repository environment or CI job at the version pinned in the topmost repository manifest. CI invokes that binary from each crate directory. The repository root declares repository-wide checks. The project’s Tastemaker spec requires the crate manifest and the runner entries appropriate to that crate.
+
+For example, these two files live beside their respective Cargo manifests on the [Ryo refactor branch](https://github.com/idiomatic-sh/idiomatic/tree/d85849bebefead541e25bf880080911bc62bdcb4/crates/ryo/crates/domain). In each file, `**` matches paths under that crate and Cargo selects its package from the current directory.
 
 ```toml
+# crates/ryo/crates/domain/idiomatic-sh-ryo-table/asymptote.toml
 [[tools]]
 id = "test/table"
 groups = ["local", "test"]
-target = "crates/domain/idiomatic-sh-ryo-table/**"
-run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-table/Cargo.toml", "--locked", "--offline"]
+target = "**"
+run = ["cargo", "test", "--locked", "--offline"]
+```
 
+```toml
+# crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/asymptote.toml
 [[tools]]
 id = "test/symbols"
 groups = ["local", "test"]
-target = "crates/domain/idiomatic-sh-ryo-symbols/**"
-run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml", "--locked", "--offline"]
+target = "**"
+run = ["cargo", "test", "--locked", "--offline"]
 ```
 
-**Cold cache, table-only PR.** If only `crates/domain/idiomatic-sh-ryo-table/src/lib.rs` changes, the table glob selects `test/table`. Requesting `--groups local,test --since <base>` matches both memberships for table. Its full package test command executes once, on both a cold and a warm checkout. The symbols command never launches for that diff. Under 0.1.3, `--since` selects the findings baseline only. The refactor example is separate from the four manifests below.
+**Cold cache, table-only PR.** CI runs `asymptote check --groups local,test --since <base>` from each crate. When the only change is `idiomatic-sh-ryo-table/src/lib.rs`, table’s check runs once and symbols’ check skips. A warm checkout selects and launches the same command. In 0.1.3, `--since` selects the findings baseline only.
+
+On the pinned public main revision, the following proposed file works in both `crates/asymptote/crates/values/` and `crates/tastemaker/crates/values/`. Each crate owns a copy, and its package tests run from that directory.
+
+```toml
+[[tools]]
+id = "test/values"
+groups = ["local", "test"]
+target = "**"
+run = ["cargo", "test", "--lib", "--locked", "--offline"]
+```
 
 ## Public repository manifests before and after
 
-The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. To reconstruct the four proposed manifests at that revision, apply the shared membership conversion and then the zero-context patch below. Every proposed manifest omits `inputs` and places each existing membership in a singleton `groups` array. The current manifests declare 96 effective tool IDs after expansion. The examples retain those 96 and add two local values tests.
+The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. To reconstruct the four proposed manifests at that revision, apply the shared membership conversion and then the zero-context patch below. Every proposed manifest omits `inputs` and places each existing membership in a singleton `groups` array. The current manifests declare 96 effective tool IDs after expansion. The proposed versions retain all 96. The four crate-local examples above are separate additions.
 
 | Manifest | Tool entries on main | Proposed entries | Change |
 | --- | ---: | ---: | --- |
 | [Repository root](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/asymptote.toml) | 12 | 12 | Pin 0.2.0 and target the existing workflow linter to workflow and configuration edits under `.github/`. |
-| [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/asymptote/asymptote.toml) | 20 | 21 | Keep all full gates. Add an optional local Rust unit-test command for the values crate. |
-| [Tastemaker](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/tastemaker/asymptote.toml) | 20 | 21 | Keep all full gates. Add the equivalent optional local check in its own workspace. |
+| [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/asymptote/asymptote.toml) | 20 | 20 | Keep the existing product gates. |
+| [Tastemaker](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/tastemaker/asymptote.toml) | 20 | 20 | Keep the existing product gates. |
 | [Ryo](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/ryo/asymptote.toml) | 30 | 44 | Spell out 18 previously expanded tool IDs in place of four input patterns. Preserve the commands and IDs of the other 26. |
 
-Run the local group from the owning product directory. A values-only target is appropriate for quick feedback on those source files. Broad workspace tests and lints omit `target` and run even for edits to a shared toolchain or cross-product dependency.
+The product manifests below illustrate the existing broad workspace gates. Their tests and lints omit `target` and run even for edits to a shared toolchain or cross-product dependency.
 
 **Version bootstrap.** The repository installer reads the CLI version from the [root pin](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/tools/install.py). Make the 0.2.0 binary available before activating 0.2.0 manifests. The root pin and the Asymptote Cargo workspace version are both 0.1.3 at this revision. The 0.1.3 reader rejects the proposed tool fields `groups` and `target`. The proposed 0.2.0 reader rejects the former `group` and `inputs` fields and runs literal commands.
-
-### Ryo’s existing tool IDs
 
 Public main contains nine provider directories with Cargo packages: css, go, html, json, markdown, python, rust, toml, typescript. The three linter benchmark packages are python/ruff, rust/clippy, typescript/oxlint. The prior runner discovers directories, so the inventory was checked against both the tracked directory tree and its Cargo manifests. The four entries being replaced are `test-language` (nine IDs), `test-bench`, `bench` and `bench-timing` (three IDs each). The published main manifest has no `profile` capture.
 
@@ -121,14 +135,8 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 -inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
 @@ -155 +138,0 @@
 -inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
-@@ -165 +148,6 @@
+@@ -165 +147,0 @@
 -inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
-+
-+[[tools]]
-+id = "test/values"
-+groups = ["local", "test"]
-+target = "crates/values/**"
-+run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
 --- a/crates/tastemaker/asymptote.toml
 +++ b/crates/tastemaker/asymptote.toml
 @@ -8 +7,0 @@
@@ -172,14 +180,8 @@ sed -E -i 's/^group = "([^"]+)"$/groups = ["\1"]/' \
 -inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 @@ -169 +150,0 @@
 -inputs = [".", "../ryo/crates", "../ryo/languages", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker/benchmarks"]
-@@ -179 +160,6 @@
+@@ -179 +159,0 @@
 -inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../.."]
-+
-+[[tools]]
-+id = "test/values"
-+groups = ["local", "test"]
-+target = "crates/values/**"
-+run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
 --- a/crates/ryo/asymptote.toml
 +++ b/crates/ryo/asymptote.toml
 @@ -7 +6,0 @@

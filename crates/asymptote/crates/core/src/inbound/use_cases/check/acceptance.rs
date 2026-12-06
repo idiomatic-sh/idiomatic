@@ -398,7 +398,7 @@ pub(crate) fn real_check(
         sources: Arc::new(sources::factory::disk(product)),
         digest: Arc::new(digest::factory::blake3()),
         store: Arc::new(check_store::factory::postcard(
-            check_store::fixtures::fake::kept_beneath(&root),
+            check_store::fixtures::fake::kept_beneath(root),
         )),
         repository,
     })
