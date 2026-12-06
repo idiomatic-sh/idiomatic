@@ -1,7 +1,7 @@
 //! Reconstruct the actual read-only portion of the reference call stream.
 
 use super::intern::builder::{Call, restore};
-use ryo_replay::{Capture, OperationId, RecordingKit, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextLookup};
 
 /// Consecutive ordinary hits on the reference dictionary.
@@ -26,7 +26,7 @@ impl ReplayCase<RecordingKit> for LookupReplay {
     fn prepare(
         capture: &Capture,
         _kit: RecordingKit,
-    ) -> Result<(Input, Vec<TextLookup>), ReplayError> {
+    ) -> Result<Preparation<Input, Vec<TextLookup>>, ReplayError> {
         let mut captured = restore(capture)?;
         let mut all = captured.calls.into_iter();
         for call in all.by_ref().take(captured.hits.start) {
@@ -42,14 +42,14 @@ impl ReplayCase<RecordingKit> for LookupReplay {
             .map(|call| TextLookup::Found(call.expected))
             .collect();
         let answers = Vec::with_capacity(calls.len());
-        Ok((
-            Input {
+        Ok(Preparation {
+            prepared: Input {
                 words: captured.words,
                 calls,
                 answers,
             },
             expected,
-        ))
+        })
     }
 
     fn run(state: &mut Input) -> &[TextLookup] {
