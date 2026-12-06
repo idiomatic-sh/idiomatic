@@ -90,3 +90,14 @@ pub(crate) enum GitQuery {
 /// A git command line, after `git`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct GitArguments<'a>(pub Vec<&'a str>);
+
+/// Owns a temporary checkout until the last selected tool exits.
+#[derive(Debug)]
+pub struct StagedSnapshot {
+    /// Temporary checkout; dropping the connection removes its files and writable Git metadata.
+    pub(crate) checkout: tempfile::TempDir,
+    /// Real repository root used only to map product names for display.
+    pub(crate) source: std::path::PathBuf,
+    /// The requested starting directory in the staged checkout.
+    pub(crate) start: asymptote_values::domain::manifest::types::ProductRoot,
+}

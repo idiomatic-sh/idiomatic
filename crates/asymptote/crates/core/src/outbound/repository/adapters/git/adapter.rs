@@ -38,38 +38,23 @@ impl RepositoryGitAdapter {
         worktree: Result<Worktree, RepositoryError>,
     ) -> Self {
         Self {
-            settings: RepositoryGitSettings {
-                root,
-                worktree,
-                hook_index: std::sync::OnceLock::new(),
-            },
+            settings: RepositoryGitSettings { root, worktree },
         }
     }
 }
 
 /// Ask Git for the active index in the invoking process's directory. A hook may supply an index relative to
 /// that directory, even when this product or its requested `--root` lives elsewhere.
-fn hook_index(settings: &RepositoryGitSettings) -> Result<&Path, RepositoryError> {
-    settings
-        .hook_index
-        .get_or_init(|| {
-            let worktree = settings.worktree.as_ref().map_err(Clone::clone)?;
-            let directory = worktree.top.join(super::constants::GIT_METADATA);
-            let directory = directory.to_string_lossy();
-            let args = [super::constants::GIT_DIRECTORY, &directory]
-                .into_iter()
-                .chain(INDEX)
-                .collect();
-            let output = completed(
-                &settings.root,
-                &GitArguments(args),
-                None,
-                GitQuery::HookIndex,
-            )?;
-            super::schemas::index_path(&output.stdout)
-        })
-        .as_deref()
-        .map_err(Clone::clone)
+pub(super) fn effective_index(top: &Path) -> Result<std::path::PathBuf, RepositoryError> {
+    let directory = top.join(super::constants::GIT_METADATA);
+    let directory = directory.to_string_lossy();
+    let args = [super::constants::GIT_DIRECTORY, &directory]
+        .into_iter()
+        .chain(INDEX)
+        .collect();
+    let root = ProductRoot(top.to_string_lossy().into());
+    let output = completed(&root, &GitArguments(args), None, GitQuery::HookIndex)?;
+    super::schemas::index_path(&output.stdout)
 }
 
 /// Every file of the working tree of the repository `start` is in, listed once from its top: two git commands for
@@ -345,7 +330,7 @@ impl RepositoryPort for RepositoryGitAdapter {
             }
             ChangedPaths::Staged => {
                 arguments.push(CACHED);
-                Some(hook_index(&self.settings)?.to_owned())
+                None
             }
             ChangedPaths::Commits {
                 merge_base, head, ..

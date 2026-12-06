@@ -38,7 +38,7 @@ pub(super) fn answer(
     on_signal: fn(Box<dyn Fn() + Send>),
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
     let hook = arguments.hook.clone();
-    let request = super::schemas::request(
+    let mut request = super::schemas::request(
         arguments.paths,
         hook.as_deref(),
         arguments.fix,
@@ -52,6 +52,13 @@ pub(super) fn answer(
             Outcome::Error,
         )
     };
+    let staged = request.against == asymptote_core::inbound::use_cases::check::types::Against::Staged
+        || hook.as_deref() == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK);
+    let snapshot = staged.then(|| asymptote_core::outbound::repository::factory::staged_snapshot(&request.start))
+        .transpose().map_err(|error| crate::output::fail(&asymptote_core::inbound::use_cases::check::errors::CheckError::from(error), Outcome::Error))?;
+    if let Some(snapshot) = &snapshot {
+        request.start = snapshot.start().clone();
+    }
     // The root's `[hooks]` is read on every check, so a hook mapping a group no tool declares is refused before a
     // commit's hook meets it.
     let table = super::composition::build_hooks(&request.start).map_err(refused)?;
@@ -77,6 +84,11 @@ pub(super) fn answer(
                 product.service.check(CheckRequest {
                     start: product.root.clone(),
                     ..request.clone()
+                }).and_then(|mut report| {
+                    if let Some(snapshot) = &snapshot {
+                        report.root = snapshot.original(&report.root)?;
+                    }
+                    Ok(report)
                 }),
             )
         })

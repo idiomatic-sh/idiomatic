@@ -102,6 +102,7 @@ fn here() -> ProductRoot {
 
 fn shell(script: &str, timeout: u64) -> Invocation {
     Invocation {
+        tree: crate::outbound::tools::types::ExecutionTree::Working,
         argv: Argv(
             ["sh", "-c", script]
                 .into_iter()
@@ -131,6 +132,7 @@ fn subject(question: Input) -> Value {
         Question::Empty => matches!(
             adapter()
                 .run(&Invocation {
+                    tree: crate::outbound::tools::types::ExecutionTree::Working,
                     argv: Argv(Vec::new()),
                     directory: here(),
                     timeout: Seconds(1),
