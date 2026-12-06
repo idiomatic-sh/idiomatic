@@ -2,6 +2,24 @@
 
 Proposed Asymptote behavior. “My last commit” means the current branch’s `HEAD`. In this mode, run a check once if its target matches at least one path that differs on disk from that commit.
 
+## Choose the workload and the paths
+
+The project defines its groups. For example, `edit` can run a fast lint after a save, `commit` can run Clippy and the crate’s unit tests, and `ci` can run slower integration tests and performance checks. A check can belong to several groups. Choose the group for the work you want, then choose which paths select its checks.
+
+| When | Example invocation | Paths used to select checks |
+| --- | --- | --- |
+| After saving a file | `asymptote check --groups edit --files crates/table/src/lookup.rs` | **Proposed.** Only the paths the editor supplies. Other dirty files wait for their own save or a working-tree check. |
+| Before staging or committing | `asymptote check --groups commit --working-tree` | **Proposed.** Files on disk that differ from the current branch’s `HEAD`, including staged edits still present on disk. |
+| After staging | `asymptote check --groups commit --staged` | **Proposed.** Paths changed in the index relative to `HEAD`. Run the selected checks on the contents about to be committed. |
+| On a pull request | `asymptote check --groups ci --since origin/main` | **0.2 behavior.** Committed changes from the merge base with the PR’s base branch to `HEAD`. |
+| Run the full workload | `asymptote check --groups ci` | **0.2 behavior.** Every check in the chosen group, even on a clean tree. |
+
+The three proposed selectors run a check once when its declared target matches any selected path. A check without a target stays idle in these modes. The 0.2 `--since` mode runs untargeted checks in the chosen group.
+
+In the 0.2 implementation, `asymptote check --hook pre-commit` gets its groups from `[hooks]` and selects targets from staged paths. Its commands still read the working tree. The proposed staged behavior below would give commands the full index snapshot, including when the hook invokes them. [0.2 target selection](https://github.com/idiomatic-sh/idiomatic/pull/90)
+
+## Working-tree acceptance scenarios
+
 ```gherkin
 Feature: Before committing, I check my current code with Asymptote against my last commit
 
@@ -45,4 +63,19 @@ Feature: Before committing, I check my current code with Asymptote against my la
     And all other files on disk match HEAD
     When I check my current code against my last commit
     Then no check runs
+```
+
+## Partially staged files
+
+```gherkin
+Feature: Check the contents I am about to commit
+
+  Scenario: A later save changes a file whose earlier contents are staged
+    Given the pre-commit hook selects the "commit" group
+    And "test-table" belongs to "commit" and targets "crates/table/**"
+    And I staged a version of "crates/table/src/lookup.rs" that passes "test-table"
+    And I then saved a version on disk that fails "test-table" without staging it
+    When I check the staged snapshot through the pre-commit hook
+    Then "test-table" runs once against the staged contents and passes
+    And my later edit remains on disk
 ```
