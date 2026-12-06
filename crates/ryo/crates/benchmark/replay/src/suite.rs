@@ -1,5 +1,6 @@
 use super::{
-    capture::Capture, case::ReplayCase, collector, error::ReplayError, operation::OperationId,
+    artifacts::PointCounts, capture::Capture, case::ReplayCase, collector, error::ReplayError,
+    operation::OperationId,
 };
 use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
 use std::io::{self, Write};
@@ -75,11 +76,20 @@ impl RecordingKit {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         capture.check_points(
-            operation.into(),
+            operation,
             observed
                 .points
                 .iter()
-                .map(|(&point, t)| (point, (t.calls, t.inputs, t.outputs)))
+                .map(|(&point, t)| {
+                    (
+                        point,
+                        PointCounts {
+                            calls: t.calls,
+                            inputs: t.inputs,
+                            outputs: t.outputs,
+                        },
+                    )
+                })
                 .collect(),
         )
     }
@@ -192,13 +202,13 @@ impl<W: Write> ReplaySuite<W> {
                 .0
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(count) = capture.operations.get(operation) {
+            if let Some(count) = capture.declared_count(C::OPERATION) {
                 writeln!(self.output, "OPERATIONS\t{operation}\tcount={count}")?;
             }
             writeln!(
                 self.output,
                 "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
-                capture.digest,
+                capture.digest(),
                 elapsed.wall.as_nanos(),
                 elapsed.cpu.as_nanos()
             )?;

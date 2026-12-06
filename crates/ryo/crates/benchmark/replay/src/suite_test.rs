@@ -65,12 +65,23 @@ rows_out = 1
     let mut suite =
         Suite::from_args(["--samples".into(), "1".into()], &mut output).expect("one sample");
     suite
-        .run::<VerifyCapture>(manifest)
+        .run::<VerifyCapture>(&manifest)
         .expect("collect one capture");
     suite.finish().expect("one matching case");
     let report = str::from_utf8(&output).expect("text report");
     assert!(report.contains("OPERATIONS\treader.decode\tcount=1"));
     assert!(report.contains("REPLAY\treader.decode\tsample=1"));
+    std::fs::write(directory.join("input.txt"), b"abd").expect("alter the artifact");
+    let mismatch = Capture::load(&manifest).expect_err("changed bytes must fail before replay");
+    assert!(
+        mismatch
+            .to_string()
+            .contains("digest mismatch for input.txt")
+    );
+    std::fs::write(directory.join("input.txt"), b"abc").expect("restore the artifact");
+    std::fs::write(&manifest, source.replace("expected", "metadata")).expect("remove oracle role");
+    let missing = Capture::load(&manifest).expect_err("metadata cannot act as an oracle");
+    assert!(missing.to_string().contains("requires input and expected"));
     std::fs::remove_dir_all(directory).expect("remove test capture");
     // The public parser must also return an actionable error for libtest's own switches.
     if let Err(error) = Suite::from_env(std::io::sink()) {
