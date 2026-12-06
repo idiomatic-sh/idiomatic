@@ -107,7 +107,7 @@ def test_published_map_tracks_nested_joined_and_product_tool_workspaces(tmp_path
     (tmp_path / "asymptote.toml").write_text('members=["crates/*"]')
     product = tmp_path / "crates/first"
     package(product, "shipped")
-    package(product / "joined", "joined-package")
+    package(product / "tmp", "joined-package")
     package(product / "tools/checker", "project-checker")
     for manifest in sorted(product.rglob("Cargo.toml")):
         graph(tmp_path, manifest)

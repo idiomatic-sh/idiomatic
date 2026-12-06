@@ -7,6 +7,8 @@ Before rebasing, compare each branch diff with its moves.tsv plus BUILD.md's wor
 Reconcile each source range and its test coverage. Rebase onto the preceding PR (programs onto languages).
 Restack all dependents after a lower fix. Open/update one draft per work order. No builder changes another contract.
 
+Through the staged build use crates/ryo/tmp/Cargo.toml for those members; the released workspace keeps its normal CLI and package gates.
+At final cutover transfer the joined member and dependency lists and lock to crates/ryo/Cargo.toml and Cargo.lock, remove the temporary package.workspace pointers and joined workspace, and verify the final release list before rebinding CI and release jobs.
 For each join build an explicit workspace of joined product members and their real dependencies. Drop old consumers
 from membership before changing their dependencies. Keep source paths until their last consumer and all staged moves
 are accounted for. Rewrite joined manifests to workspace inheritance, real Ryo path dependencies and inherited lints.

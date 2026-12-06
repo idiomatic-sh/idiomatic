@@ -10,7 +10,7 @@ the recorded point against the independent manifest, and prints one completed ca
 Run from the repository root:
 
 ```sh
-cargo run --locked --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-profiler -- \
+cargo run --locked --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-profiler -- \
     crates/ryo/tools/benchmark/tests/fixtures/instruments/django-index-build
 ```
 

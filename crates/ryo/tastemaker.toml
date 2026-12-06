@@ -1763,14 +1763,20 @@ description = "Contributor instructions that route domain work to the shared own
 
 [[templates]]
 template = "idiomatic.ryo/joined-workspace"
-file = "joined/Cargo.toml"
+file = "tmp/Cargo.toml"
 description = "The refactored crates integrated so far, including their development tooling."
 [templates.params]
 version = "0.2.0"
 
 [[templates]]
+template = "idiomatic.arch/doc-page"
+file = "tmp/README.md"
+params = { page = "README" }
+description = "How to use and retire the tracked refactor workspace."
+
+[[templates]]
 template = "idiomatic.arch/cargo-lock"
-file = "joined/Cargo.lock"
+file = "tmp/Cargo.lock"
 description = "The offline dependency resolution for the joined refactor crates."
 
 [[specs]]

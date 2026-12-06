@@ -9,7 +9,7 @@ The tool owns the Django span used to verify the Ryo adapter. Table and symbols 
 fixtures. Run the span verification from the repository root:
 
 ```sh
-cargo bench --locked --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-replay \
+cargo bench --locked --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-replay \
     --bench instrumentation -- --samples 3
 ```
 
