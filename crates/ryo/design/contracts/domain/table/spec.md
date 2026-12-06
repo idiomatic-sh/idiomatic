@@ -750,6 +750,13 @@ and benchmark subjects must correspond to source services in the same crate. Reg
 are files at the benchmark root. Each concept chooses the metrics its implementation supports. For a
 retained key of four or five cells, `row_key_heap` measures both allocation count and allocated bytes.
 
+Run the elapsed and allocation measurements from the Ryo workspace:
+
+```sh
+cargo bench -p idiomatic-sh-ryo-table --bench performance
+cargo test -p idiomatic-sh-ryo-table --test row_key_heap -- --nocapture
+```
+
 ## 10. Decisions
 
 | # | Decision | Outcome | State | Why |
