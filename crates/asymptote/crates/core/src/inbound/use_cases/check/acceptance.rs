@@ -208,7 +208,21 @@ fn literal(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
             "one literal id is reported after each invocation"
         );
     }
-    world.answer = std::fs::read_to_string(root.join(".git/calls"))?
+    let calls = std::process::Command::new("git")
+        .current_dir(root)
+        .args([
+            "config",
+            "--file",
+            ".git/calls",
+            "--get-all",
+            "probe.argument",
+        ])
+        .output()?;
+    assert!(
+        calls.status.success(),
+        "the native Git observer has recorded the command arguments"
+    );
+    world.answer = std::str::from_utf8(&calls.stdout)?
         .lines()
         .collect::<Vec<_>>()
         .join("+");
