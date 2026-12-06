@@ -8,7 +8,7 @@ use super::{
     operation::OperationId,
 };
 use crate::arguments::{self, OutputMode, ReplayOptions};
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use crate::artifacts::{CapturedInputRows, CapturedOutputRows};
 use std::io::{self, Write};
 use std::{
     collections::BTreeMap,
@@ -47,24 +47,51 @@ struct NamedOutcome {
 
 /// Point observer injected into the production component by the runner.
 #[derive(Clone, Debug, Default)]
-pub struct RecordingKit(Arc<Mutex<Observed>>);
+pub struct ReplayObservations(Arc<Mutex<Observed>>);
 
-impl Instruments for RecordingKit {
-    type Start = collector::PointStart;
-    fn enter(&self, point: PointName) -> Self::Start {
-        let clock = collector::start();
-        (point, clock.wall, clock.cpu)
+/// Static label read by point or outcome instrumentation.
+#[derive(Clone, Copy, Debug)]
+pub struct ObservationLabel(&'static str);
+
+impl From<&'static str> for ObservationLabel {
+    fn from(value: &'static str) -> Self {
+        Self(value)
     }
-    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut) {
-        let (point, wall, cpu) = start;
-        let elapsed = collector::elapsed(&collector::SampleClock { wall, cpu });
+}
+
+/// Start recorded by the observer for one measured point.
+#[derive(Clone, Copy, Debug)]
+pub struct ObservationStart {
+    /// Label kept until the point exits.
+    point: ObservationLabel,
+    /// The actual monotonic wall and thread clocks.
+    clock: collector::SampleClock,
+}
+
+impl ReplayObservations {
+    /// Start an observed point on the current thread.
+    #[must_use = "pass this start to leave when the operation completes"]
+    pub fn enter(&self, point: ObservationLabel) -> ObservationStart {
+        ObservationStart {
+            point,
+            clock: collector::start(),
+        }
+    }
+    /// Accumulate one finished call, its measured durations, and its logical row counts.
+    pub fn leave(
+        &self,
+        start: ObservationStart,
+        rows_in: CapturedInputRows,
+        rows_out: CapturedOutputRows,
+    ) {
+        let elapsed = collector::elapsed(&start.clock);
         let mut observed = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let total = observed
             .points
-            .entry(RecordedName(<&str>::from(point).into()))
+            .entry(RecordedName(start.point.0.into()))
             .or_default();
         total.counts.calls.0 += 1;
         total.counts.inputs = (u64::from(total.counts.inputs) + u64::from(rows_in)).into();
@@ -72,21 +99,20 @@ impl Instruments for RecordingKit {
         total.cpu += elapsed.cpu;
         total.wall += elapsed.wall;
     }
-    fn outcome(&self, point: PointName, outcome: OutcomeName) {
+    /// Accumulate one named result at this point.
+    pub fn outcome(&self, point: ObservationLabel, outcome: ObservationLabel) {
         self.0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .outcomes
             .entry(NamedOutcome {
-                point: RecordedName(<&str>::from(point).into()),
-                outcome: RecordedName(<&str>::from(outcome).into()),
+                point: RecordedName(point.0.into()),
+                outcome: RecordedName(outcome.0.into()),
             })
             .or_default()
             .0 += 1;
     }
-}
 
-impl RecordingKit {
     /// Compare recorded point names, calls and row totals with an independent capture expectation.
     ///
     /// # Errors
@@ -162,9 +188,13 @@ impl<W: Write> ReplaySuite<W> {
     /// # Errors
     ///
     /// Reports invalid captures, unexpected point observations and case verification errors.
-    pub fn run<C>(&mut self, manifest: impl AsRef<Path>) -> Result<(), ReplayError>
+    pub fn run<C, I>(
+        &mut self,
+        manifest: impl AsRef<Path>,
+        bind: impl Fn(ReplayObservations) -> I,
+    ) -> Result<(), ReplayError>
     where
-        C: ReplayCase<RecordingKit>,
+        C: ReplayCase<I>,
     {
         let operation: &str = C::OPERATION.into();
         if self
@@ -182,11 +212,11 @@ impl<W: Write> ReplaySuite<W> {
         }
         let capture = Capture::load(manifest.as_ref())?;
         for sample in 1..=self.options.samples.get() {
-            let kit = RecordingKit::default();
+            let kit = ReplayObservations::default();
             let Preparation {
                 mut prepared,
                 expected,
-            } = C::prepare(&capture, kit.clone())?;
+            } = C::prepare(&capture, bind(kit.clone()))?;
             {
                 *kit.0
                     .lock()

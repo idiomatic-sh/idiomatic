@@ -197,7 +197,8 @@ counts each with `outcome(point, OUTCOME)`; no call site writes the literal.
 The instruments concept defines its four opaque scalars in `types.rs` and exercises their conversions in `types_test.rs`. Both From conversions preserve the value.
 Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
 Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
-Point and outcome names support constant construction. Row counts use their u64 conversions.
+Point and outcome names support constant construction. The public factories validate UTF-8 in the
+service and pass validated text to private, direct representation constructors in the owning types module. Row counts use their u64 conversions.
 The private service tests exercise Off directly on both workers.
 The two Off cases run through the succeeds runner and shared CASES support.
 

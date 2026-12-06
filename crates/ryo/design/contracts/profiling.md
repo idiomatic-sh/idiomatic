@@ -262,6 +262,12 @@ pub trait ReplayCase<I: Instruments> {
 `prepare` returns a fresh `Preparation` for each sample. The runner passes its `prepared` field to
 `run` and its `expected` field to `verify` after stopping the clocks.
 
+Product package benches import the typed `ryo_replay` facade. Its `RecordingKit` implements
+`ryo_measure::Instruments`, and registration requires the case to accept that concrete kit.
+The facade delegates to `ryo_replay_core`, which owns capture validation, timing and row verification.
+Measure's own bench supplies a local `Instruments` implementation to the same core to avoid depending
+on its own consumer. The `replay-core-owner` rule checks both dependency kind and package identity.
+
 `Capture` contains the immutable input, starting state and independently recorded answers. `OperationId`
 identifies the selected case's production operation. Its capture records the typed production point that
 accounts for that work. `Output<'a>` lets the result borrow prepared storage through verification.
@@ -281,7 +287,7 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    The shared runner's TOML adapter checks artifact bytes against the manifest before exposing a capture.
    Its public capture view returns verified bytes and counts to case decoders. Its argument parser and Divan
    report reader own their text formats. Internal collection compares typed row counts and operation identities.
-   TM places its Cargo manifest, source modules and tests with `idiomatic.ryo/replay-runner`.
+   TM places the two dev packages with `idiomatic.ryo/replay-core` and `idiomatic.ryo/replay-runner`.
    The dev runner's `src/collector.rs` reads the monotonic wall clock and current-thread CPU clock for each
    interval. Package cases and shipped engine operations receive instruments through their existing contracts.
    Each use case, service and concrete adapter can be exercised in isolation.

@@ -1,0 +1,22 @@
+description = "One required Rust module with the declaration that identifies its role in the shared replay runner."
+why = "A file must supply the source declaration for its assigned responsibility."
+content = "{{ declaration }}"
+
+[params.declaration]
+type = "string"
+description = "The required Rust declaration in this module."
+
+[given]
+file = "src/collector.rs"
+params = { declaration = "pub(crate) fn start() {}" }
+
+[[scenarios]]
+id = "clock-start"
+scenario = "The collector supplies its sample entry point."
+given.files.'src/collector.rs' = "pub(crate) fn start() { actual_work(); }"
+
+[[scenarios]]
+id = "wrong-role"
+scenario = "An unrelated function cannot fulfill the placement."
+given.files.'src/collector.rs' = "pub(crate) fn format_report() {}"
+then.findings = [{ rule = "#template", path = "src/collector.rs" }]

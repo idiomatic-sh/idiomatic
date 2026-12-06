@@ -24,7 +24,7 @@ The coordinator approved the package-local `tests/suites/instruments/check_paths
 the executable listing test. The Rust test invokes it on a newly built rustdoc index.
 The coordinator also approved two package-local files beyond the inventory in
 `moves.tsv`. The private `src/instruments/constants.rs` shares fallback storage for
-the two const constructors. The shared `ryo_replay::report` helper parses paired medians. Its regression cases run with the replay package tests. The production measure library has
+the two const constructors. The shared `ryo_replay_core::report` helper parses paired medians. Its regression cases run with the replay-core package tests. The production measure library has
 no normal dependency.
 
 ## Tastemaker adjudication
