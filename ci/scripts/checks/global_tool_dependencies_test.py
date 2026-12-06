@@ -1,0 +1,102 @@
+"""Cargo ownership checks exercise authentic metadata as well as unavailable source identities."""
+
+from pathlib import Path
+import subprocess
+
+import pytest
+
+from ci.scripts.checks import global_tool_dependencies as audit
+
+
+def package(path, name, dependencies=""):
+    path.mkdir(parents=True)
+    manifest = path / "Cargo.toml"
+    manifest.write_text(f'[package]\nname="{name}"\nversion="0.1.0"\nedition="2024"\n[workspace]\n{dependencies}')
+    (path / "src").mkdir()
+    (path / "src/lib.rs").write_text("")
+    return manifest
+
+
+def graph(root, manifest):
+    subprocess.run(["cargo", "generate-lockfile", "--offline", "--manifest-path", manifest],
+                   cwd=root, check=True, capture_output=True)
+    return audit.metadata(root, manifest)
+
+
+def test_global_and_product_directions(tmp_path):
+    helper = package(tmp_path / "tools/helper", "helper")
+    tool = package(tmp_path / "tools/tool", "tool", '[dev-dependencies]\nhelper={path="../helper"}')
+    product = package(tmp_path / "crates/product", "product", '[dependencies]\nhelper={path="../../tools/helper"}')
+    checked = audit.validate_graph(tmp_path, graph(tmp_path, tool), {})
+    assert ["helper 0.1.0 tools/helper/Cargo.toml", "tool 0.1.0 tools/tool/Cargo.toml"] == checked
+    # A product can use the global package independently.
+    assert any(pkg["name"] == "helper" for pkg in graph(tmp_path, product)["packages"])
+    assert helper.exists()
+
+
+@pytest.mark.parametrize(("header", "params"), [
+    ("dependencies", ',optional=true'),
+    ("dev-dependencies", ""),
+    ('target.\'cfg(target_os = "none")\'.build-dependencies', ""),
+])
+def test_declared_product_dependency(tmp_path, header, params):
+    package(tmp_path / "crates/product/tools/fixture", "actual-product")
+    tool = package(tmp_path / "tools/tool", "tool",
+                   f'[{header}]\nalias={{package="actual-product",path="../../crates/product/tools/fixture"{params}}}')
+    with pytest.raises(ValueError, match=r"alias .*actual-product.*outside tools"):
+        audit.validate_graph(tmp_path, graph(tmp_path, tool), {})
+
+
+def test_resolved_transitive_product(tmp_path):
+    package(tmp_path / "crates/product", "product")
+    package(tmp_path / "tools/helper", "helper", '[dependencies]\np={package="product",path="../../crates/product"}')
+    tool = package(tmp_path / "tools/tool", "tool", '[build-dependencies]\nhelper={path="../helper"}')
+    with pytest.raises(ValueError, match=r"tool -> helper .* -> p .*product.*outside tools"):
+        audit.validate_graph(tmp_path, graph(tmp_path, tool), {})
+
+
+def test_canonical_path_through_symlink(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    package(tmp_path / "crates/product", "product")
+    tool = package(tmp_path / "tools/tool", "tool", '[dependencies]\np={package="product",path="../bridge"}')
+    (tmp_path / "tools/bridge").symlink_to("../crates/product", target_is_directory=True)
+    with pytest.raises(ValueError, match="resolves outside tools"):
+        audit.tool_manifests(tmp_path)
+    with pytest.raises(ValueError, match="outside tools"):
+        audit.validate_graph(tmp_path, graph(tmp_path, tool), {})
+
+
+def test_fetched_ownership_uses_registry_and_exact_identity(tmp_path):
+    manifest = package(tmp_path / "cache/product", "product")
+    pkg = dict(name="product", version="0.1.0", source=audit.CRATES_IO, manifest_path=str(manifest))
+    locked = {("product", "0.1.0", audit.CRATES_IO): "1" * 64}
+    with pytest.raises(ValueError, match="crates.io product"):
+        audit.check_source(tmp_path, pkg, locked, {"product": "crates/x"}, {})
+    # An unrelated package merely sharing a prefix is valid with its own locked checksum.
+    assert "sha256=" in audit.check_source(tmp_path, pkg, locked, {"product-other": "crates/x"}, {})
+    with pytest.raises(ValueError, match="unregistered package source"):
+        audit.check_source(tmp_path, dict(pkg, source="registry+https://unknown.registry"), locked, {}, {})
+    with pytest.raises(ValueError, match="no locked checksum"):
+        audit.check_source(tmp_path, pkg, {}, {}, {})
+    with pytest.raises(ValueError, match="provenance hint"):
+        audit.check_source(tmp_path, dict(pkg, repository="https://github.com/idiomatic-sh/idiomatic"), locked, {}, {})
+
+
+def test_git_repo_and_checkout_path_determine_product_identity(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    manifest = package(tmp_path / "crates/project/fixture", "unfamiliar-name")
+    source = "git+ssh://git@github.com/idiomatic-sh/idiomatic.git?rev=tag#" + "a" * 40
+    pkg = dict(name="unfamiliar-name", version="0.1.0", source=source, manifest_path=str(manifest))
+    with pytest.raises(ValueError, match="unregistered global package unfamiliar-name"):
+        audit.check_source(tmp_path, pkg, {}, {}, {})
+    with pytest.raises(ValueError, match="unregistered Git source"):
+        audit.check_source(tmp_path, dict(pkg, source=source.replace("idiomatic-sh", "mirror")), {}, {}, {})
+
+
+def test_source_replacement_requires_registered_identity(tmp_path):
+    tool = package(tmp_path / "tools/tool", "tool")
+    config = tool.parent / ".cargo/config.toml"
+    config.parent.mkdir()
+    config.write_text('[source.crates-io]\nreplace-with="vendor"\n[source.vendor]\ndirectory="vendor"\n')
+    with pytest.raises(ValueError, match="unregistered Cargo source replacement"):
+        audit.check_configuration(tmp_path, tool)

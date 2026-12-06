@@ -112,3 +112,10 @@ group = "repository-check"
 run = ["pytest", "--quiet", "-p", "no:cacheprovider", "--import-mode=importlib", "-o", "pythonpath=.", "-o", "python_files=*_test.py", "-o", "python_classes=", "-o", "norecursedirs=.* __pycache__", "ci"]
 timeout-seconds = 1800
 inputs = ["."]
+
+[[tools]]
+id = "global-tool-dependencies"
+group = "repository-check"
+run = ["python3", "ci/scripts/checks/global_tool_dependencies.py", "--fetch"]
+timeout-seconds = 1800
+inputs = ["."]
