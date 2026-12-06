@@ -81,7 +81,7 @@ use ryo_symbols::{TextId, intern::service::freeze, lookup::service::same as same
 use std::hint::black_box;
 
 /// Measure count at the supplied workload size.
-pub(super) fn count(bench: Bencher<'_, '_>, size: u32) {
+pub(crate) fn count(bench: Bencher<'_, '_>, size: u32) {
     let dict = populated(&growth_words(size));
     bench.bench_local(|| {
         for _ in 0..size {
@@ -91,7 +91,7 @@ pub(super) fn count(bench: Bencher<'_, '_>, size: u32) {
 }
 
 /// Measure find at the supplied workload size.
-pub(super) fn find(bench: Bencher<'_, '_>, size: u32) {
+pub(crate) fn find(bench: Bencher<'_, '_>, size: u32) {
     let words = growth_words(size);
     let dict = populated(&words);
     bench.bench_local(|| {
@@ -102,7 +102,7 @@ pub(super) fn find(bench: Bencher<'_, '_>, size: u32) {
 }
 
 /// Measure text at the supplied workload size.
-pub(super) fn text(bench: Bencher<'_, '_>, size: u32) {
+pub(crate) fn text(bench: Bencher<'_, '_>, size: u32) {
     let words = growth_words(size);
     let mut dict = populated(&words);
     let ids: Vec<TextId> = words
@@ -117,7 +117,7 @@ pub(super) fn text(bench: Bencher<'_, '_>, size: u32) {
 }
 
 /// Measure same at the supplied workload size.
-pub(super) fn same(bench: Bencher<'_, '_>, size: u32) {
+pub(crate) fn same(bench: Bencher<'_, '_>, size: u32) {
     let frozen = freeze(populated(&growth_words(size)));
     let cloned = frozen.clone();
     bench.bench_local(|| {

@@ -3,5 +3,8 @@
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 
-#[path = "suites/intern/allocations.rs"]
-mod intern;
+mod suites {
+    mod intern {
+        mod allocations;
+    }
+}

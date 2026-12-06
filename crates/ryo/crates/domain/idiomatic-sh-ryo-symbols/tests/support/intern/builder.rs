@@ -1,4 +1,4 @@
-//! Decode a pinned reference dictionary and restore its state outside the measured calls.
+// Decode a pinned reference dictionary and restore its state outside the measured calls.
 
 use ryo_replay::{Capture, ReplayError};
 use ryo_symbols::{

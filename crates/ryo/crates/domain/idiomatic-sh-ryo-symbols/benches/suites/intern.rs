@@ -66,7 +66,7 @@ use ryo_symbols::{FrozenDictionary, intern::service};
 use std::hint::black_box;
 
 /// Measure intern at the supplied workload size.
-pub(super) fn intern(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn intern(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
@@ -78,7 +78,7 @@ pub(super) fn intern(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure reserve at the supplied workload size.
-pub(super) fn reserve(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn reserve(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
@@ -90,7 +90,7 @@ pub(super) fn reserve(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure `intern_all` at the supplied workload size.
-pub(super) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
     let words = growth_words(count);
     bench
         .with_inputs(|| service::layer(&FrozenDictionary::default()))
@@ -103,7 +103,7 @@ pub(super) fn intern_all(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure base at the supplied workload size.
-pub(super) fn base(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn base(bench: Bencher<'_, '_>, count: u32) {
     let words = populated(&growth_words(count));
     bench.bench_local(|| {
         for _ in 0..count {
@@ -113,7 +113,7 @@ pub(super) fn base(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure layer at the supplied workload size.
-pub(super) fn layer(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
     bench
         .with_inputs(|| {
@@ -127,7 +127,7 @@ pub(super) fn layer(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure clear at the supplied workload size.
-pub(super) fn clear(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn clear(bench: Bencher<'_, '_>, count: u32) {
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
@@ -135,7 +135,7 @@ pub(super) fn clear(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure freeze at the supplied workload size.
-pub(super) fn freeze(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn freeze(bench: Bencher<'_, '_>, count: u32) {
     let input = growth_words(count);
     bench
         .with_inputs(|| populated(&input))
@@ -143,13 +143,13 @@ pub(super) fn freeze(bench: Bencher<'_, '_>, count: u32) {
 }
 
 /// Measure share at the supplied workload size.
-pub(super) fn share(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
     let input = populated(&growth_words(count));
     bench.bench_local(|| black_box(service::share(&input)));
 }
 
 /// Measure seeded at the supplied workload size.
-pub(super) fn seeded(bench: Bencher<'_, '_>, count: u32) {
+pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
     bench.bench_local(|| black_box(service::seeded(&frozen)));
 }

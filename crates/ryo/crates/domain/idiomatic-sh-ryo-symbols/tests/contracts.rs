@@ -1,8 +1,16 @@
 //! Public dictionary contracts.
 
-#[path = "support/intern/fake.rs"]
-mod fake;
-#[path = "suites/intern/contract.rs"]
-mod intern;
-#[path = "suites/lookup/contract.rs"]
-mod lookup;
+mod support {
+    pub(crate) mod intern {
+        pub(crate) mod builder;
+        pub(crate) mod fake;
+    }
+}
+mod suites {
+    mod intern {
+        mod contract;
+    }
+    mod lookup {
+        mod contract;
+    }
+}

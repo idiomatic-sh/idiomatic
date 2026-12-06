@@ -4,7 +4,7 @@ use ryo_symbols::{Intern, Lookup, TextBytes, TextCount, TextId, TextLookup};
 
 /// Each slot retains its spelling and whether it is ordinarily interned.
 #[derive(Default)]
-pub(super) struct LocalWords(Vec<(Vec<u8>, bool)>);
+pub(crate) struct LocalWords(Vec<(Vec<u8>, bool)>);
 
 impl Lookup for LocalWords {
     fn count(&self) -> TextCount {

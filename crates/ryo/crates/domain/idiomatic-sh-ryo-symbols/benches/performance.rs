@@ -1,10 +1,17 @@
 //! Run the selected production dictionary workload.
-#[path = "../tests/support/intern/builder.rs"]
-mod builder;
-#[path = "suites/intern.rs"]
-mod intern;
-#[path = "suites/lookup.rs"]
-mod lookup;
+mod suites {
+    pub(crate) mod intern;
+    pub(crate) mod lookup;
+}
+use suites::{intern, lookup};
+
+// The benchmark and contract targets share the decoder for the crate-owned capture.
+mod builder {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/support/intern/builder.rs"
+    ));
+}
 
 use ryo_replay::{Capture, Suite};
 use std::{

@@ -1,6 +1,6 @@
 //! A caller can supply either the production implementation or a private fake.
 
-use crate::fake::LocalWords;
+use crate::support::intern::fake::LocalWords;
 use ryo_symbols::{FrozenDictionary, Intern, TextLookup, intern::service::layer};
 
 /// Compare reserved slots and first occurrence guarantees through the public port.
@@ -51,4 +51,23 @@ fn exercise(words: &mut impl Intern) {
 fn generic_dictionary_contract() {
     exercise(&mut layer(&FrozenDictionary::default()));
     exercise(&mut LocalWords::default());
+}
+
+/// Check every captured ID and the read-only hits against the real public ports.
+#[test]
+fn django_spellings_retain_recorded_ids() {
+    use crate::support::intern::builder::restore;
+    use ryo_symbols::Lookup as _;
+
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/intern/django-words/case.toml");
+    let capture = ryo_replay::Capture::load(&manifest).expect("valid captured Django spellings");
+    let mut input = restore(&capture).expect("recorded starting dictionary");
+    for (index, call) in input.calls.iter().enumerate() {
+        let spelling = call.spelling.as_ref().into();
+        if input.hits.contains(&index) {
+            assert_eq!(input.words.find(spelling), TextLookup::Found(call.expected));
+        }
+        assert_eq!(input.words.intern(spelling), call.expected);
+    }
 }
