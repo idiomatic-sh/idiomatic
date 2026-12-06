@@ -234,7 +234,7 @@ pub fn measured_product(bench: &str, unit_exit: i32) -> std::io::Result<tempfile
     std::fs::write(
         root.join("asymptote.toml"),
         format!(
-            "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroup=\"lint\"\noutput=\"sarif\"\n\n[[tools]]\nid=\"bench\"\nrun=[\"sh\",\"-c\",\"cat bench.json\"]\ngroup=\"perf\"\noutput=\"bmf\"\ntolerance-percent={{wall-ms=5}}\n\n[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"exit {unit_exit}\"]\ngroup=\"test\"\n"
+            "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\n\n[[tools]]\nid=\"bench\"\nrun=[\"sh\",\"-c\",\"cat bench.json\"]\ngroups=[\"perf\"]\noutput=\"bmf\"\ntolerance-percent={{wall-ms=5}}\n\n[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"exit {unit_exit}\"]\ngroups=[\"test\"]\n"
         ),
     )?;
     for arguments in [["init", "-q"], ["add", "-A"]] {
@@ -496,7 +496,7 @@ pub fn improving() -> Scenario {
         run: Argv(vec![Argument("bench".into())]),
         fix: Fix::Absent,
         output: Output::Bmf,
-        group: Group("perf".into()),
+        groups: vec![Group("perf".into())],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
 
@@ -579,7 +579,7 @@ pub fn captured_product(change: &str) -> std::io::Result<tempfile::TempDir> {
     std::fs::write(
         root.join("asymptote.toml"),
         format!(
-            "[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"test -f areas/{{area}}/source.txt\"]\ngroup=\"check\"\ninputs=[\"{inputs}\"]\n"
+            "[[tools]]\nid=\"unit\"\nrun=[\"sh\",\"-c\",\"test -f areas/{{area}}/source.txt\"]\ngroups=[\"check\"]\ninputs=[\"{inputs}\"]\n"
         ),
     )?;
     let git = std::process::Command::new("git")

@@ -26,7 +26,7 @@ $ asymptote init
 ```toml
 [[tools]]
 id = "ruff"
-group = "lint"
+groups = ["lint"]
 run = ["ruff", "check", "--output-format", "sarif"]
 output = "sarif"
 ```
@@ -48,7 +48,7 @@ The fingerprint does not depend on the line, so moving code does not make a find
 ```toml
 [[tools]]
 id = "bench"
-group = "perf"
+groups = ["perf"]
 run = ["cargo", "bench", "--bench", "lint"]
 output = "bmf"
 ```
@@ -70,7 +70,7 @@ A measure that moves a little from run to run, such as a process's peak memory, 
 ```toml
 [[tools]]
 id = "bench"
-group = "perf"
+groups = ["perf"]
 run = ["cargo", "bench", "--bench", "lint"]
 output = "bmf"
 tolerance-percent = { peak-megabytes = 5 }
@@ -80,7 +80,7 @@ The tool prints plain values and the tolerance is the tool's definition, written
 
 ### Groups
 
-`group` is any label you choose. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
+`groups` is an array of one or more nonempty labels you choose. A tool in several selected groups runs once. `asymptote check` runs every tool, and `--groups` runs only the tools of the groups named. `[hooks]` maps a git hook to groups:
 
 ```toml
 [hooks]
@@ -116,7 +116,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | --- | --- |
 | `id` | The tool's name in the lock and the output. Required. |
 | `run` | The command, as a list. Asymptote runs CLIs on your `PATH`; it installs nothing. Required. |
-| `group` | Any label; `--groups` and `[hooks]` select by it. |
+| `groups` | One or more labels selected by `--groups` or `[hooks]`. |
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
 | `inputs` | Paths the tool reads, each named; a path dependency it reads must be named too, or a change in it reuses the last result. When none changed, the last result is reused. |

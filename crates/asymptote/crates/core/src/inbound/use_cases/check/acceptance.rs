@@ -114,7 +114,7 @@ fn real_sarif(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::write(product.path().join("lint.sarif"), log)?;
     std::fs::write(
         product.path().join("asymptote.toml"),
-        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroup=\"lint\"\noutput=\"sarif\"\n",
+        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\n",
     )?;
     let check = real_check(product.path());
     let report = check.check(CheckRequest {
@@ -225,7 +225,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
     )?;
     std::fs::write(
         root.join("asymptote.toml"),
-        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroup=\"lint\"\noutput=\"sarif\"\ninputs=[\"src/a.rs\",\"lint.sarif\"]\n",
+        "[[tools]]\nid=\"lint\"\nrun=[\"sh\",\"-c\",\"cat lint.sarif\"]\ngroups=[\"lint\"]\noutput=\"sarif\"\ninputs=[\"src/a.rs\",\"lint.sarif\"]\n",
     )?;
     for args in [
         vec!["init", "--quiet"],

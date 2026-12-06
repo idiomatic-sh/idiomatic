@@ -181,7 +181,7 @@ fn tool(id: &str) -> Tool {
         run: Argv(Vec::new()),
         fix: Fix::Absent,
         output: Output::ExitStatus,
-        group: group("check"),
+        groups: vec![group("check")],
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
 
@@ -236,11 +236,14 @@ fn subject(question: Input) -> Result<Value, Failure> {
         Question::Repeated => said(named(&["perf", "perf"])),
         Question::Runs => format!(
             "{:?}",
-            selects(&Groups::Only(vec![group("perf")]), &group("perf")) == Running::Runs
+            selects(
+                &Groups::Only(vec![group("perf")]),
+                &[group("test"), group("perf")]
+            ) == Running::Runs
         ),
         Question::Leaves => format!(
             "{:?}",
-            selects(&Groups::Only(vec![group("perf")]), &group("lint")) == Running::Runs
+            selects(&Groups::Only(vec![group("perf")]), &[group("lint")]) == Running::Runs
         ),
         Question::KnownHook => hook(&HookWord("pre-commit".into())).is_some().to_string(),
         Question::UnknownHook => hook(&HookWord("pre-lunch".into())).is_some().to_string(),

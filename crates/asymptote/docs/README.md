@@ -14,9 +14,9 @@ asymptote down [-n]                         # drain every record the last check 
 
 ### Groups
 
-Every `[[tools]]` entry of `asymptote.toml` names one `group`, required: a non-empty label of your choosing. Asymptote gives
+Every `[[tools]]` entry of `asymptote.toml` requires a `groups` array containing one or more nonempty labels of your choosing. Asymptote gives
 no group a meaning, and a tool's `output` (`sarif`, `bmf`, or its exit status when absent) is read the same in any group. A
-plain `check` runs every tool; `check --groups lint,check` runs only the tools labelled `lint` or `check`. A tool outside the
+plain `check` runs every tool; `check --groups lint,check` runs each tool labelled `lint` or `check` once, even when it belongs to both. A tool outside the
 groups is not run and not reported, and the lock's records of it are neither new nor resolved nor unjudged: they are not
 looked at. `--groups` is the one flag `check` takes for it; a group no tool of the products checked declares is an
 error naming it.
@@ -25,13 +25,13 @@ error naming it.
 [[tools]]
 id = "ryo-bench"
 run = ["cargo", "run", "--release", "-p", "ryo-bench", "--", "--bmf"]
-group = "perf"
+groups = ["perf"]
 output = "bmf"
 ```
 
 ### Tool keys
 
-A `[[tools]]` entry takes `id`, `run` and `group` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
+A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
 `tolerance-percent` (a `bmf` tool only) and `inputs` when needed. A tool whose inputs did not move keeps its last run. A tool whose result depends on what the
 files do not hold, as a tool that reads git's history does, names the range in its `run`
 (`origin/main..HEAD`, or `a...b`): the stamp of a tool whose command line names a range holds the commits its two ends

@@ -10,9 +10,9 @@ const LOG: &str = r#"{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": 
 const IGNORED: &str = r#"{"version": "2.1.0", "runs": [{"tool": {"driver": {"name": "lint", "rules": [{"id": "r"}]}}, "results": [{"ruleId": "r", "level": "warning", "message": {"text": "a marker"}, "suppressions": [{"kind": "inSource"}], "locations": [{"physicalLocation": {"artifactLocation": {"uri": "src/a.rs"}, "region": {"startLine": 1, "startColumn": 5}}}]}]}]}"#;
 
 /// The product's `asymptote.toml`: its one SARIF tool, `lint`.
-const MANIFEST: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroup = \"lint\"\noutput = \"sarif\"\n";
+const MANIFEST: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n";
 /// The same manifest, with the `pre-commit` hook mapped to the `lint` group, as the commit gate is.
-const HOOKED: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroup = \"lint\"\noutput = \"sarif\"\n\n[hooks]\npre-commit = [\"lint\"]\n";
+const HOOKED: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n\n[hooks]\npre-commit = [\"lint\"]\n";
 
 /// A product in a temporary directory: its manifest, the tool's log and the file it reports on.
 ///
@@ -176,7 +176,7 @@ pub(crate) fn workspace(members: Members) -> std::io::Result<tempfile::TempDir> 
 
 /// The perf product's `asymptote.toml`: `bench`, in the `perf` group, reading Bencher Metric Format, and `noop`, an
 /// exit-status tool of the `lint` group that always passes.
-const PERF: &str = "[[tools]]\nid = \"bench\"\nrun = [\"sh\", \"-c\", \"cat bench.json\"]\ngroup = \"perf\"\noutput = \"bmf\"\n\n[[tools]]\nid = \"noop\"\nrun = [\"true\"]\ngroup = \"lint\"\n";
+const PERF: &str = "[[tools]]\nid = \"bench\"\nrun = [\"sh\", \"-c\", \"cat bench.json\"]\ngroups = [\"perf\"]\noutput = \"bmf\"\n\n[[tools]]\nid = \"noop\"\nrun = [\"true\"]\ngroups = [\"lint\"]\n";
 
 /// A product in a temporary directory whose one tool, `bench`, measures `wall-ms` of benchmark `check` at 100.
 ///
