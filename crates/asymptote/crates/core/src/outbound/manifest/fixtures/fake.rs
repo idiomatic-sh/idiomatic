@@ -35,7 +35,7 @@ impl ManifestFake {
                         run: Argv(vec![Argument((*id).into())]),
                         fix: Fix::Absent,
                         output: Output::Sarif,
-                        group: Group("lint".into()),
+                        groups: vec![Group("lint".into())],
                         timeout: Seconds(60),
                         tolerance: std::collections::BTreeMap::new(),
                         inputs: vec![Pathspec(".".into())],

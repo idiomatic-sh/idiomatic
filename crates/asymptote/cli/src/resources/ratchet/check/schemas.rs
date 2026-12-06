@@ -98,7 +98,7 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
                 "run inside a member for its SARIF log, or print the workspace with `--format json`".to_owned(),
             ),
             Self::UnknownGroup { declared, .. } => crate::outcome::remedy::Next::Fix(format!(
-                "name a group a tool's `group` declares ({}), or none to run every tool",
+                "name a group a tool's `groups` declares ({}), or none to run every tool",
                 declares(declared)
             )),
         }

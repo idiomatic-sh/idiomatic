@@ -356,13 +356,13 @@ impl CheckUseCase for CheckUseCaseImpl {
         let tools: Vec<Tool> = manifest
             .tools
             .iter()
-            .filter(|tool| selects(&request.groups, &tool.group) == Running::Runs)
+            .filter(|tool| selects(&request.groups, &tool.groups) == Running::Runs)
             .cloned()
             .collect();
         let excluded: Vec<ToolId> = manifest
             .tools
             .iter()
-            .filter(|tool| selects(&request.groups, &tool.group) == Running::Skips)
+            .filter(|tool| selects(&request.groups, &tool.groups) == Running::Skips)
             .map(|tool| tool.id.clone())
             .collect();
         let failed_fixes = self.fix(&root, &tools, request.fixing);

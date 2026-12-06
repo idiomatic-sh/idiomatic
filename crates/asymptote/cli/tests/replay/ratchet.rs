@@ -18,7 +18,7 @@ const CLEAN: &str =
     r#"{"version":"2.1.0","runs":[{"tool":{"driver":{"name":"lint"}},"results":[]}]}"#;
 
 /// Two tools, each in its own group, each printing the log in its own file.
-const MANIFEST: &str = "[[tools]]\nid = \"one\"\ngroup = \"a\"\nrun = [\"cat\", \"one.sarif\"]\noutput = \"sarif\"\n\n[[tools]]\nid = \"two\"\ngroup = \"b\"\nrun = [\"cat\", \"two.sarif\"]\noutput = \"sarif\"\n";
+const MANIFEST: &str = "[[tools]]\nid = \"one\"\ngroups = [\"a\"]\nrun = [\"cat\", \"one.sarif\"]\noutput = \"sarif\"\n\n[[tools]]\nid = \"two\"\ngroups = [\"b\"]\nrun = [\"cat\", \"two.sarif\"]\noutput = \"sarif\"\n";
 
 /// Runs git in `path`.
 fn git(path: &Path, arguments: &[&str]) {
@@ -120,4 +120,39 @@ fn a_check_that_did_not_run_a_tool_resolves_nothing_of_its_records() {
         "group b's record stands: {}",
         said(&later)
     );
+}
+
+#[test]
+fn overlapping_groups_select_each_tool_once_for_cli_and_hook() {
+    let manifest = r#"
+[hooks]
+pre-commit = ["local", "test"]
+
+[[tools]]
+id = "unit"
+groups = ["local", "test"]
+run = ["sh", "-c", "echo unit >> launched"]
+
+[[tools]]
+id = "slow"
+groups = ["slow"]
+run = ["sh", "-c", "echo slow >> launched"]
+"#;
+    for args in [
+        ["--groups", "test"],
+        ["--groups", "local,test"],
+        ["--hook", "pre-commit"],
+    ] {
+        let product = tempfile::tempdir().expect("create product");
+        let path = product.path();
+        git(path, &["init", "-q"]);
+        std::fs::write(path.join("asymptote.toml"), manifest).expect("write tool memberships");
+        git(path, &["add", "asymptote.toml"]);
+        let result = asymptote(path, &["check", args[0], args[1]]);
+        assert!(result.status.success(), "{args:?}: {}", said(&result));
+        assert_eq!(
+            std::fs::read_to_string(path.join("launched")).expect("read launches"),
+            "unit\n"
+        );
+    }
 }

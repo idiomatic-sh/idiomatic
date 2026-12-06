@@ -25,11 +25,13 @@ pub fn groups(words: &[Group]) -> Groups {
     Groups::Only(named)
 }
 
-/// Whether a check of `selected` runs the tools of `group`.
+/// Whether a tool belongs to any selected group.
 #[must_use]
-pub fn selects(selected: &Groups, group: &Group) -> Running {
+pub fn selects(selected: &Groups, memberships: &[Group]) -> Running {
     match selected {
-        Groups::Only(only) if !only.contains(group) => Running::Skips,
+        Groups::Only(only) if !memberships.iter().any(|group| only.contains(group)) => {
+            Running::Skips
+        }
         Groups::All | Groups::Only(_) => Running::Runs,
     }
 }
