@@ -9,7 +9,7 @@ mod workload {
         words.map(|word| CellWord::from(u64::from(word)))
     }
 }
-pub(super) mod elapsed {
+pub(crate) mod elapsed {
     //! Time the complete grouping-key operation with Divan.
 
     use super::workload;
@@ -50,7 +50,7 @@ struct Fixture {
 }
 
 /// Rebuild the grouping keys observed by the engine.
-pub(super) struct FromCellsReplay;
+pub(crate) struct FromCellsReplay;
 impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
     const OPERATION: OperationId = OperationId::new("table.row_key.from_cells");
     type Prepared = (Vec<Vec<CellWord>>, Vec<InlineKey>);
@@ -60,7 +60,7 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
         capture: &Capture,
         _kit: I,
     ) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
-        let data = super::fixture::<Fixture>(capture)?.row_keys;
+        let data = crate::fixture::<Fixture>(capture)?.row_keys;
         let output = Vec::with_capacity(data.len());
         let words = |raw: Vec<u64>| raw.into_iter().map(CellWord::from).collect::<Vec<_>>();
         let (inputs, expected) = data.into_iter().map(|(i, e)| (words(i), words(e))).unzip();

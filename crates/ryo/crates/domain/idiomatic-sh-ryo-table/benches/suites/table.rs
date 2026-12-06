@@ -25,7 +25,7 @@ mod workload {
         table::word_map(WordRenumbering(&[]), table::reserved_words(word(u32::MAX)))
     }
 }
-pub(super) mod elapsed {
+pub(crate) mod elapsed {
     //! Time schema sharing and word translation with Divan.
 
     use super::workload::{self, word};
@@ -112,7 +112,7 @@ struct Fixture {
 }
 
 /// Resolve the schema names observed by the reference engine.
-pub(super) struct ColumnNumberReplay;
+pub(crate) struct ColumnNumberReplay;
 impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
     const OPERATION: OperationId = OperationId::new("table.schema.column_number");
     type Prepared = (Vec<(Shape, String)>, Vec<Result<ColumnNumber, TableError>>);
@@ -132,7 +132,7 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         ];
         let mut inputs = Vec::new();
         let mut expected = Vec::new();
-        for (names, types, asked, result) in super::fixture::<Fixture>(capture)?.columns {
+        for (names, types, asked, result) in crate::fixture::<Fixture>(capture)?.columns {
             if names.len() != types.len() {
                 return Err(ReplayError::new("reference schema length mismatch"));
             }

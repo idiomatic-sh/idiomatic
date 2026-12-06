@@ -1,7 +1,7 @@
 //! table allocations checks.
 use crate::blocks;
-use crate::tables_fake::input::*;
-use crate::tables_fake::{CountingStore, LocalTable, sum_rows};
+use crate::support::tables::fake::input::*;
+use crate::support::tables::fake::{CountingStore, LocalTable, sum_rows};
 use ryo_table::table::service as table;
 use ryo_table::{
     CarryNumbers, CellKind, CellWord, ColumnNumber, ColumnRead as _, RowNumber, StoredRead as _,

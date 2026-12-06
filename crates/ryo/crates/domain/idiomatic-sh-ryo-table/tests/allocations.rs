@@ -1,11 +1,18 @@
 //! Run each DHAT observation in a fresh process with a single libtest worker.
 #![cfg(test)]
-#[path = "suites/row_key/allocations.rs"]
-mod row_key;
-#[path = "suites/table/allocations.rs"]
-mod table;
-#[path = "support/tables/fake.rs"]
-mod tables_fake;
+mod suites {
+    mod row_key {
+        mod allocations;
+    }
+    mod table {
+        mod allocations;
+    }
+}
+mod support {
+    pub(crate) mod tables {
+        pub(crate) mod fake;
+    }
+}
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 fn blocks() -> u64 {

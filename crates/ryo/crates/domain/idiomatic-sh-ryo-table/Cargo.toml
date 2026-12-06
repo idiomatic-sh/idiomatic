@@ -23,7 +23,6 @@ zerocopy = { version = "=0.8.63", features = ["derive"] }
 ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
 serde.workspace = true
 serde_json.workspace = true
-smallvec.workspace = true
 dhat.workspace = true
 divan.workspace = true
 

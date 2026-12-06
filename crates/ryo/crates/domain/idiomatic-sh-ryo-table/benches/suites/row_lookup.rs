@@ -19,7 +19,7 @@ mod workload {
         )
     }
 }
-pub(super) mod elapsed {
+pub(crate) mod elapsed {
     //! Time index construction, borrowed lookups, and buffer return with Divan.
 
     use super::workload;
@@ -52,7 +52,7 @@ pub(super) mod elapsed {
         });
     }
 
-    /// Borrow the matching rows for every key and return the index buffers.
+    /// Borrow each matching posting; Divan releases the input index after the timed closure.
     pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
         bencher
             .with_inputs(|| {
@@ -63,14 +63,13 @@ pub(super) mod elapsed {
                     &mut spare,
                     &ryo_measure::instruments::service::off(),
                 );
-                (index, spare)
+                index
             })
-            .bench_local_values(|(index, mut spare)| {
+            .bench_local_refs(|index| {
                 for ordinal in 0..count {
                     let _observed =
-                        black_box(row_lookup::get(&index, IndexKey::from(u64::from(ordinal))));
+                        black_box(row_lookup::get(index, IndexKey::from(u64::from(ordinal))));
                 }
-                row_lookup::give_back(index, &mut spare);
             });
     }
 }
@@ -109,7 +108,7 @@ impl CapturedIndex {
 }
 
 /// Rebuild the captured column index.
-pub(super) struct FromKeysReplay;
+pub(crate) struct FromKeysReplay;
 
 impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
     const OPERATION: OperationId = OperationId::new("table.row_lookup.build");
@@ -117,7 +116,7 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
     type Expected = BTreeMap<IndexKey, Vec<RowNumber>>;
     type Output<'a> = ColumnIndex;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
-        let data = super::fixture::<Fixture>(capture)?.index;
+        let data = crate::fixture::<Fixture>(capture)?.index;
         let (keys, spare) = data.inputs()?;
         let mut expected = BTreeMap::<IndexKey, Vec<RowNumber>>::new();
         if data.rows.len() != keys.len() {
@@ -156,17 +155,17 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
 }
 
 /// Borrow the posting lists queried in the reference run.
-pub(super) struct GetReplay;
+pub(crate) struct GetReplay;
 impl<I: Instruments> ReplayCase<I> for GetReplay {
     const OPERATION: OperationId = OperationId::new("table.row_lookup.get");
-    type Prepared = (ColumnIndex, Vec<IndexKey>);
+    type Prepared = (ColumnIndex, Vec<IndexKey>, Vec<&'static [RowNumber]>);
     type Expected = Vec<Vec<RowNumber>>;
-    type Output<'a> = smallvec::SmallVec<[&'a [RowNumber]; 16]>;
+    type Output<'a> = Vec<&'a [RowNumber]>;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
-        let data = super::fixture::<Fixture>(capture)?.index;
+        let data = crate::fixture::<Fixture>(capture)?.index;
         let (keys, mut spare) = data.inputs()?;
         let index = index::from_keys(keys.len().into(), keys, &mut spare, &kit);
-        let (probes, expected) = data
+        let (probes, expected): (Vec<_>, Vec<_>) = data
             .probes
             .into_iter()
             .map(|(k, rows)| {
@@ -176,10 +175,13 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
                 )
             })
             .unzip();
-        Ok(((index, probes), expected))
+        let replies = Vec::with_capacity(probes.len());
+        Ok(((index, probes, replies), expected))
     }
-    fn run((index, keys): &mut Self::Prepared) -> Self::Output<'_> {
-        keys.iter().map(|&key| index::get(index, key).0).collect()
+    fn run<'a>((index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
+        let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);
+        replies.extend(keys.iter().map(|&key| index::get(index, key).0));
+        replies
     }
     fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>) -> Result<(), ReplayError>
     where

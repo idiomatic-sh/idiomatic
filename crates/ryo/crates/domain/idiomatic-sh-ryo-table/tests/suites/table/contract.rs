@@ -1,6 +1,6 @@
 //! table contract checks.
-use crate::tables_fake::input::*;
-use crate::tables_fake::{CountingStore, charge};
+use crate::support::tables::fake::input::*;
+use crate::support::tables::fake::{CountingStore, charge};
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CellKind, CellWord, ColumnNumber, ColumnRead as _,
     FileRenumbering, Half, KeyReach, PopulationEquality, RowHit, RowNumber, StoredRead as _,

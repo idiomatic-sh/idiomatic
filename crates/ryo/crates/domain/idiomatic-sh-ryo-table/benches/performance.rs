@@ -1,11 +1,11 @@
 //! Register the table benchmarks at their public Divan paths and run paired reports.
 
-#[path = "suites/row_key.rs"]
-mod row_key;
-#[path = "suites/row_lookup.rs"]
-mod row_lookup;
-#[path = "suites/table.rs"]
-mod table;
+mod suites {
+    pub(crate) mod row_key;
+    pub(crate) mod row_lookup;
+    pub(crate) mod table;
+}
+use suites::{row_key, row_lookup, table};
 
 /// The measurement operations present in a complete run.
 const OPERATIONS: [&str; 9] = [
@@ -93,7 +93,7 @@ fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
     row_lookup::elapsed::column_index_build(bencher, count);
 }
 
-/// Borrow the matching rows for every key and return the index buffers.
+/// Borrow the matching rows for every key.
 #[divan::bench(name = "column_index/get", args = [SIZE, 4 * SIZE])]
 fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
     row_lookup::elapsed::column_index_get(bencher, count);
