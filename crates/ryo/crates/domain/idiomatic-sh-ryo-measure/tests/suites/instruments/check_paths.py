@@ -62,13 +62,12 @@ def walk(item_id, path):
 
 walk(doc["root"], "ryo_measure")
 prefix = "ryo_measure::instruments::"
-expected = {"ryo_measure", "ryo_measure::instruments"}
+expected = {"ryo_measure", "ryo_measure::instruments", "ryo_measure::InstrumentsOff"}
 expected.update(prefix + module for module in ("interface", "service", "types"))
 expected.update(prefix + "service::" + function for function in ("off", "point_literal", "outcome_literal"))
 for module, symbol, methods in [
     ("interface", "Instruments", ("Start", "enter", "leave", "outcome")),
     ("service", "InstrumentsService", ()),
-    ("service", "InstrumentsOff", ()),
     ("types", "PointName", ()),
     ("types", "OutcomeName", ()),
     ("types", "RowsIn", ()),

@@ -45,11 +45,10 @@ pub use ryo_measure::instruments::types::Unmeasured
 
 # FACTORIES (not a contract)
 pub struct ryo_measure::instruments::service::InstrumentsService  [derives: Clone, Copy, Debug, Default]
-pub const fn ryo_measure::instruments::service::off() -> ryo_measure::instruments::service::InstrumentsOff
+pub const fn ryo_measure::instruments::service::off() -> ryo_measure::instruments::service::InstrumentsService
 impl ryo_measure::instruments::interface::Instruments for ryo_measure::instruments::service::InstrumentsService
 pub type ryo_measure::instruments::service::InstrumentsService::Start = ryo_measure::instruments::types::Unmeasured
 pub use ryo_measure::instruments::service::InstrumentsService as InstrumentsOff
-pub use ryo_measure::instruments::service::InstrumentsOff = ryo_measure::instruments::service::InstrumentsService
 # NO LONGER PUBLIC
 # Root InstrumentsService: only the qualified implementation name has a consumer; the public product name is InstrumentsOff.
 pub const fn ryo_measure::instruments::types::RowsIn::from_le_bytes([u8; 8]) -> Self  -- no caller uses this constructor; row counts use From<u64>

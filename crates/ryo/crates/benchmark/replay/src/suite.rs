@@ -231,6 +231,7 @@ mod tests {
             kit.leave(start, 2.into(), 1.into());
             kit.verify_points(capture, OperationId::new("reference.read"))?;
             assert!(capture.operation_count(OperationId::new("absent")).is_err());
+            assert_eq!(capture.only_input()?, b"abc");
             assert_eq!(capture.file("input.txt")?, b"abc");
             Ok(((), capture.operation_count(Self::OPERATION)?))
         }
@@ -256,7 +257,7 @@ mod tests {
         let directory =
             std::env::temp_dir().join(format!("ryo-replay-suite-{}", std::process::id()));
         std::fs::create_dir_all(&directory).expect("create test capture");
-        let manifest = directory.join("case.toml");
+        let manifest = Capture::manifest(&directory);
         let source = r#"
 corpus_revision = "1111111111111111111111111111111111111111"
 engine_revision = "2222222222222222222222222222222222222222"
