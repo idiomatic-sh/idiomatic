@@ -177,7 +177,7 @@ def module_constructor(owner, name, generics, params, result, conversions, expor
     """Check a service constructor against its sibling wrapper's reversible conversion."""
     if not owner.endswith("::service") or not result.startswith("-> "):
         return False
-    returned = re.fullmatch(rf"({PATH})(<'_>)?", result[3:])
+    returned = re.fullmatch(rf"({PATH})(<'\w+>)?", result[3:])
     if not returned:
         return False
     declared = exports.get(returned[1], returned[1])
@@ -189,10 +189,14 @@ def module_constructor(owner, name, generics, params, result, conversions, expor
         if name.endswith("_from_le_bytes") and not generics and re.fullmatch(INTEGER, raw):
             if not lifetime and not returned[2] and re.fullmatch(rf"\[u8;\s*{numeric_width(raw)}\]", params):
                 return True
+        if name.endswith("_literal") and lifetime and raw == "&" + lifetime[:-1] + " str":
+            explicit = re.fullmatch(r"<('(?!static\b|_\b)\w+), const N: usize>", generics)
+            if explicit and returned[2] == f"<{explicit[1]}>":
+                return bool(re.fullmatch(rf"&{explicit[1]} \[u8;\s*N\]", params))
         if name.endswith("_literal") and generics == "<const N: usize>":
             if raw == "&'static str" and not lifetime and not returned[2]:
                 return bool(re.fullmatch(r"&'static \[u8;\s*N\]", params))
-            if lifetime and raw == "&" + lifetime[:-1] + " str" and returned[2]:
+            if lifetime and raw == "&" + lifetime[:-1] + " str" and returned[2] == "<'_>":
                 return bool(re.fullmatch(r"&\[u8;\s*N\]", params))
     return False
 
@@ -251,9 +255,13 @@ def checked_text(body, conversions, exports):
 
 def check(path, rel):
     out, items = [], []
+    derived = set()
     with open(path, errors="replace") as listing:
         for n, raw in enumerate(listing, 1):
             if raw.startswith("# NO LONGER PUBLIC"): break
+            declaration = re.match(rf"^pub struct ({PATH})  \[derives: ([^\]]+)\]", raw)
+            if declaration:
+                derived.update((declaration[1], trait) for trait in declaration[2].split(", "))
             body = strip(raw)
             if ITEM.match(body) and not re.match(r"^pub mod ", body):
                 items.append((n, body))
@@ -270,6 +278,9 @@ def check(path, rel):
     if rel == "benchmarks/api.txt":
         views.update(borrowed_counter_impls(items))
     for n, body in items:
+        marker = re.fullmatch(rf"impl (zerocopy::(?:Immutable|IntoBytes)) for ({PATH}) where ({INTEGER}): \1", body)
+        if marker and (marker[2], marker[1]) in derived and (marker[2], marker[3]) in conversions:
+            continue
         if body in views: continue
         plain = checked_text(body, conversions, exports)
         plain = re.sub(r"(?<![\w:])(?:::)?(?:alloc|std|core)::(?:string|boxed|vec|primitive)::", "", plain)

@@ -4,6 +4,7 @@ one api.txt. Prints each type defined by two sheets. A definition counts when it
 at a hex-layer path of lowercase modules (`ryo_x::inbound::use_cases::scan::interface::ScanUseCase`,
 `ryo_x::outbound::corpus::interface::CorpusPort`: TM 28 Nov, use-case traits are never re-exported at the root)."""
 import os, re, sys, collections
+from pathlib import Path
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEF = re.compile(r"^\s*pub (?:struct|enum|trait|type|union) ((?:[A-Za-z0-9_]+::)*)([A-Z][A-Za-z0-9_]*)")
 owners = collections.defaultdict(set)
@@ -34,6 +35,11 @@ fails = 0
 REF = re.compile(r"\b(ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Z][A-Za-z0-9_]*)\b")
 defined = {(m.group(1).rstrip(":"), m.group(2)) for m in []}
 tops = set()
+# Validate re-exports of the shared tool against its independently signed root API.
+neutral_listing = Path(__file__).resolve().parents[5] / "tools/instrumentation/checks/api.txt"
+neutral_types = {m[2] for line in neutral_listing.read_text().splitlines()
+                 if (m := DEF.match(line)) and m[1] == "instrumentation::"}
+nowhere = collections.defaultdict(set)
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     if open(os.path.join(dirpath, "api.txt"), errors="replace").readline().startswith("DROPPED"): continue  # a dropped crate (owner 29 Nov: "crate? delete both.")
@@ -45,11 +51,16 @@ for dirpath, _, files in os.walk(ROOT):
         # a root re-export `pub use ryo_y::Name` makes `lib::Name` nameable (the language crate's section 4b)
         u = re.match(r"^pub use ryo_[a-z_]+::(?:[a-z_]+::)*([A-Z][A-Za-z0-9_]*)(?: as ([A-Z][A-Za-z0-9_]*))?\s*(?:  \[|$)", line)
         if u and lib: tops.add((lib, u.group(2) or u.group(1)))
+        external = re.fullmatch(r"pub use instrumentation::([A-Z]\w*)(?: as ([A-Z]\w*))?", line.strip())
+        if external and lib:
+            if external[1] in neutral_types:
+                tops.add((lib, external[2] or external[1]))
+            else:
+                nowhere[f"instrumentation::{external[1]}"].add(os.path.relpath(dirpath, ROOT))
         m = re.match(r"^\s*pub (?:struct|enum|trait|type|union|const|static|fn|macro) (ryo_[a-z_]+(?:::(?:inbound|outbound)(?:::[a-z_][a-z0-9_]*)+)?)::([A-Za-z_][A-Za-z0-9_]*)\b", line)
         if m: tops.add((m.group(1), m.group(2)))
         c = CONCEPT_ITEM.match(line)
         if c: tops.add((c.group(1), c.group(2)))
-nowhere = collections.defaultdict(set)
 for dirpath, _, files in os.walk(ROOT):
     if "api.txt" not in files or "/inputs" in dirpath: continue
     if open(os.path.join(dirpath, "api.txt"), errors="replace").readline().startswith("DROPPED"): continue  # a dropped crate (owner 29 Nov: "crate? delete both.")
