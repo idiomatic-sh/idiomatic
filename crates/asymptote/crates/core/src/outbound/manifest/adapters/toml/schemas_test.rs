@@ -240,12 +240,24 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
+        name: CaseName("targets_cannot_override_the_manifest_anchor_with_git_magic"),
+        word: Word::Refuses,
+        input: || "[[tools]]\nid = 't'\nrun = ['t']\ngroups = ['lint']\ntarget = ':(top)shared/**'\n",
+        expect: Expect::Refusal(|actual| {
+            if actual == "tool `t`: `target` must be a nonempty relative Git glob" {
+                crate::cases::Selection::Matches
+            } else {
+                crate::cases::Selection::Differs
+            }
+        }),
+    },
+    Case {
         name: CaseName("v1_keys_are_refused"),
         word: Word::Refuses,
         input: || "[[tools]]\nid = \"a\"\nrun = [\"a\"]\ngroups = [\"lint\"]\nparser = \"sarif\"\n",
         expect: Expect::Refusal(|actual| {
             if actual
-                == "unknown field `parser`, expected one of `id`, `run`, `fix`, `groups`, `output`, `timeout-seconds`, `tolerance-percent`"
+                == "unknown field `parser`, expected one of `id`, `target`, `run`, `fix`, `groups`, `output`, `timeout-seconds`, `tolerance-percent`"
             {
                 crate::cases::Selection::Matches
             } else {

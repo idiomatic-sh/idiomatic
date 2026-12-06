@@ -32,7 +32,7 @@ output = "bmf"
 ### Tool keys
 
 A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
-and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
+an optional `target` Git glob for changed-path checks, and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
 `["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
 
 `run` and `fix` name a bare command on the PATH: asymptote assumes nothing about how a tool is installed, and a
@@ -190,6 +190,19 @@ measured. A tool that failed is said on stderr, `<tool>: failed: <why>`, in ever
 justification its ignore's reason.
 
 ## What did my branch introduce
+
+A tool can declare **one optional `target`**, for example `target = "crates/values/**"`. Write a Git glob
+relative to the tool's own `asymptote.toml`. Git's glob rules apply: `*` stays within one path component
+and `**` can cross directory boundaries. A relative path such as `../shared/**` can reach another directory in
+the same repository. An ordinary check runs every tool in the requested groups, including targeted tools.
+
+With `--since <rev>`, a targeted tool runs when its glob matches a committed change between the merge base
+and HEAD. With `--hook pre-commit`, it runs when the glob matches a staged change. Adding, deleting, or renaming
+a path can select a tool; a rename can select tools for both names. Working-tree-only edits do not select a tool.
+The command runs in the product's working directory and reads the files present there, even when the index chose it.
+A tool without a target always runs when its group is selected. Each matching tool runs once per check.
+If no tool matches, no tool runs. Tools skipped by their groups or target do not resolve findings or update their
+performance records. An explicit `--since` alongside `--hook` uses the hook groups and the committed comparison.
 
 `check --since <rev>` judges the run against what `<rev>`'s branch accepted: the union of the lock at the merge base of
 `HEAD` and `<rev>` and at `<rev>` itself, carried through the renames committed since the merge base. A finding this

@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::constants::{BMF, HEADER, SARIF, TIMEOUT};
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
-    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Percent, Pin, Seconds,
-    Tool, Version,
+    Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
+    Seconds, Target, Tool, Version,
 };
 use asymptote_values::domain::operations::types::MeasureName;
 use asymptote_values::domain::violations::types::ToolId;
@@ -36,6 +36,8 @@ pub(super) struct ManifestSchema {
 struct ToolSchema {
     /// The name the tool's findings and runs are kept under.
     id: String,
+    /// The glob used by changed-path checks.
+    target: Option<String>,
     /// The command line that runs the tool.
     run: Vec<String>,
     /// The command line that fixes what the tool finds, when it has one.
@@ -73,6 +75,9 @@ pub(super) enum ManifestSchemaError {
     /// A tool's command is empty.
     #[error("tool `{0}` runs an empty command")]
     EmptyRun(String),
+    /// A target is a single nonempty manifest-relative Git glob.
+    #[error("tool `{0}`: `target` must be a nonempty relative Git glob")]
+    InvalidTarget(String),
     /// A tool's output is not one asymptote reads.
     #[error("tool `{0}`: `output` is `sarif`, `bmf` or absent, not `{1}`")]
     Output(String, String),
@@ -142,7 +147,17 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
     if tool.groups.is_empty() || tool.groups.iter().any(String::is_empty) {
         return Err(ManifestSchemaError::NoGroup(tool.id));
     }
+    if tool.target.as_ref().is_some_and(|glob| {
+        glob.trim().is_empty()
+            || glob.starts_with(['/', ':'])
+            || std::path::Path::new(glob).is_absolute()
+    }) {
+        return Err(ManifestSchemaError::InvalidTarget(tool.id));
+    }
     let read = Tool {
+        target: tool
+            .target
+            .map_or(Target::Always, |glob| Target::Glob(Pathspec(glob.into()))),
         id: ToolId(tool.id.into()),
         run: argv(tool.run),
         fix: tool
@@ -229,6 +244,9 @@ pub(super) struct WrittenToolSchema {
     id: String,
     /// Its memberships.
     groups: Vec<String>,
+    /// Its optional changed-path glob.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    target: Option<String>,
     /// What runs it.
     run: Vec<String>,
     /// What fixes what it reports, when anything does.
@@ -292,6 +310,10 @@ impl From<&Manifest> for WrittenSchema {
                 .tools
                 .iter()
                 .map(|tool| WrittenToolSchema {
+                    target: match &tool.target {
+                        Target::Always => None,
+                        Target::Glob(glob) => Some(glob.0.to_string()),
+                    },
                     id: tool.id.0.to_string(),
                     groups: tool
                         .groups

@@ -128,13 +128,13 @@ impl AcceptedState {
         &self,
         head: &Revision,
         revision: &Revision,
+        base: &Revision,
     ) -> Result<Vec<Record>, AcceptedStateError> {
         let worktree = self.repository.renames_to_worktree(head)?.0;
-        let base = self.repository.merge_base(head, revision)?;
-        let records = on_branch(self.held_at(&base)?, self.held_at(revision)?);
+        let records = on_branch(self.held_at(base)?, self.held_at(revision)?);
         let history = absent_is_empty(
             self.repository
-                .rename_history(&HistoryStart::After(base), head),
+                .rename_history(&HistoryStart::After(base.clone()), head),
         )?
         .0;
         Ok(

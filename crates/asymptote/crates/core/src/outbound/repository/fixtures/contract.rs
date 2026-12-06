@@ -22,6 +22,8 @@ pub enum Question {
     ReadAt,
     /// The files the product holds.
     Files,
+    /// Whether the committed rename changed its former path.
+    Changed,
     /// The merge base of the head with itself.
     MergeBase,
     /// A revision no commit has.
@@ -70,6 +72,12 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
         word: Word::Succeeds,
         input: || Question::Files,
         expect: Expect::Value(std::borrow::Cow::Borrowed("c.rs")),
+    },
+    Case {
+        name: CaseName("a_deletion_selects_the_former_path"),
+        word: Word::Succeeds,
+        input: || Question::Changed,
+        expect: Expect::Value(std::borrow::Cow::Borrowed("Changed")),
     },
     Case {
         name: CaseName("a_commit_is_its_own_merge_base"),
@@ -146,6 +154,17 @@ pub fn check(adapter: &impl RepositoryPort) {
         // The lock's directory.
         let lock = Pathspec(".asymptote/operations".into());
         Ok(match question {
+            Question::Changed => {
+                let range = crate::outbound::repository::types::ChangedPaths::Commits {
+                    merge_base: Revision("HEAD^".into()),
+                    head: head.clone(),
+                    against: Revision("HEAD^".into()),
+                };
+                format!(
+                    "{:?}",
+                    adapter.target_changed(&range, &Pathspec("a.rs".into()))?
+                )
+            }
             Question::History => adapter
                 .rename_history(&HistoryStart::Beginning, &head)?
                 .0

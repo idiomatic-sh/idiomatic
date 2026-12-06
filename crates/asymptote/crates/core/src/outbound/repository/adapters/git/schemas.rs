@@ -18,6 +18,9 @@ pub(super) enum GitSchemaError {
     /// A commit is no full object id.
     #[error("git log printed {0:?}, which is no object id")]
     ObjectId(String),
+    /// Git could not supply the absolute path to the selected index.
+    #[error("git rev-parse did not return an absolute index path")]
+    IndexPath,
 }
 
 /// What `git diff --name-status -z` printed.
@@ -160,6 +163,25 @@ pub(super) fn paths(raw: &str) -> Vec<RepoPath> {
         .filter(|listed| !listed.is_empty())
         .map(path)
         .collect()
+}
+
+/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
+pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
+    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    #[cfg(unix)]
+    let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
+    #[cfg(not(unix))]
+    let path = std::ffi::OsStr::new(std::str::from_utf8(path).map_err(|error| {
+        RepositoryError::Failed {
+            reason: error.to_string(),
+        }
+    })?);
+    let path = std::path::Path::new(path);
+    if path.is_absolute() {
+        Ok(path.to_owned())
+    } else {
+        Err(failed(&GitSchemaError::IndexPath))
+    }
 }
 
 #[cfg(test)]

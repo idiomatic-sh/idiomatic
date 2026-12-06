@@ -169,6 +169,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 /// A tool of id `id`, in the `check` group.
 fn tool(id: &str) -> Tool {
     Tool {
+        target: crate::domain::manifest::types::Target::Always,
         id: ToolId(id.into()),
         run: Argv(Vec::new()),
         fix: Fix::Absent,

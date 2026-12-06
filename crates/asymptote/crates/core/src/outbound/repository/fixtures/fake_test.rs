@@ -39,6 +39,9 @@ fn succeeds() {
             text: OperationText(Box::default()),
         }],
         files: vec![RepoPath("c.rs".into())],
+        changed_targets: vec![asymptote_values::domain::manifest::types::Pathspec(
+            "a.rs".into(),
+        )],
         ..RepositoryFake::default()
     };
     check(&fake);

@@ -73,11 +73,23 @@ pub struct Percent(pub u32);
 #[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Pathspec(pub Box<str>);
 
+/// When a changed-path check selects a tool from its requested groups.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    /// Every changed-path check.
+    Always,
+    /// Only a change to a path matching this manifest-relative Git glob.
+    Glob(Pathspec),
+}
+
 /// One tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Tool {
     /// Its id, which keys its violations.
     pub id: ToolId,
+    /// The manifest-relative Git glob that selects this tool in a changed-path check.
+    /// A tool without a target participates in every check of its groups.
+    pub target: Target,
     /// What runs it.
     pub run: Argv,
     /// What fixes what it reports.

@@ -30,6 +30,19 @@ fn a_stale_report_refuses_with_check_again() {
     );
 }
 
+/// A malformed manifest points to the current literal tool shape.
+#[test]
+fn a_malformed_manifest_explains_group_memberships_and_changed_paths() {
+    let error = ManifestError::Shape {
+        path: "asymptote.toml".to_owned(),
+        reason: "unknown field".to_owned(),
+    };
+    let advice = CheckError::Manifest(error).next().to_string();
+    assert!(advice.contains("groups = [\"lint\"]"), "{advice}");
+    assert!(advice.contains("`target` Git glob"), "{advice}");
+    assert!(!advice.contains("inputs"), "{advice}");
+}
+
 /// No product says where one is looked for.
 #[test]
 fn no_product_refuses_with_where_to_run() {

@@ -492,6 +492,7 @@ pub fn improving() -> Scenario {
     use asymptote_values::domain::manifest::types::{Output, Seconds, Tool};
     let mut fake = ManifestFake::of(ROOT, &["lint"]);
     fake.manifest.tools.push(Tool {
+        target: asymptote_values::domain::manifest::types::Target::Always,
         id: ToolId("bench".into()),
         run: Argv(vec![Argument("bench".into())]),
         fix: Fix::Absent,

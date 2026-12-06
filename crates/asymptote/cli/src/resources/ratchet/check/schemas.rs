@@ -168,6 +168,13 @@ pub(super) fn hooked_request(
             mapped: mapped(&table.0).0.to_string(),
         })?;
     Ok(CheckRequest {
+        against: if request.against == Against::Lock
+            && word == asymptote_values::domain::manifest::constants::DEFAULT_HOOK
+        {
+            Against::Staged
+        } else {
+            request.against
+        },
         groups: selected,
         ..request
     })
@@ -316,7 +323,7 @@ pub(super) struct ToolSchema {
     pub diagnostics: Option<FailureOutputSchema>,
     /// The tool.
     pub id: String,
-    /// Whether its last run was reused, its inputs unmoved.
+    /// Always false for a check run by 0.2.0: each selected tool executes.
     pub reused: bool,
     /// How it failed; absent when it completed.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -590,7 +597,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
         suppressed,
         unjudged: unjudged(judged),
         since: match &report.against {
-            Against::Lock => None,
+            Against::Lock | Against::Staged => None,
             Against::Since(revision) => Some(revision.0.to_string()),
         },
         summary: SummarySchema {
