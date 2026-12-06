@@ -27,8 +27,13 @@ intern hits in the reference capture. Each replay verifies all returned IDs outs
 
 ## Local proof
 
-From `crates/ryo`, run `cargo test --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
-cases with `cargo bench --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
+The joined symbols package passes the strict compiler and Clippy checks for all targets and features,
+the pinned public API comparison, 24 unit cases, four contract cases, the allocation case and both
+doctests. Full scoped Tastemaker reports zero findings and zero suppressions. Its external Rust
+module registries keep contract and allocator cases in distinct native executables.
+
+From `crates/ryo`, run `cargo test --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
+cases with `cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
 Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
 `--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
