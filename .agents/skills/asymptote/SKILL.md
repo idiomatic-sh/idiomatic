@@ -3,13 +3,15 @@ name: asymptote
 description: Use Asymptote to select crate checks and interpret their results against the project's baseline.
 ---
 
-Start with `asymptote --help` and `asymptote check --help`. With Asymptote 0.2.0, run fast checks from the crate that declares the `local` group.
+Start with `asymptote --help` and `asymptote check --help`. These commands target Asymptote 0.2.0. Use the repository’s pinned executable from the crate you are checking. The example group names are project-defined.
 
 | When | What to run |
 | --- | --- |
-| While editing since your last commit | `asymptote check --groups local` runs every local check against the current working tree. `git diff HEAD --name-only` lists staged and unstaged tracked changes. Use `git status --short` to see new untracked files. |
-| Before committing | If the project maps the pre-commit hook, `asymptote check --hook pre-commit` selects targeted checks by staged paths. The commands read the working tree. |
-| After every commit | `asymptote check --groups local --since HEAD~1` selects checks for the completed commit. With another ref, `--since <ref>` uses committed changes from the merge base to HEAD. |
+| After saving | `asymptote check src/lib.rs --groups edit` runs matching checks for that file. Supply several paths or a quoted Git glob such as `'src/**/*.rs'`. |
+| While editing, since your last commit | `asymptote check --diff working-tree --groups commit` checks on-disk differences from HEAD, including nonignored untracked files. |
+| After staging | `asymptote check --diff staged --groups commit` runs matching checks against the staged contents. A mapped `--hook pre-commit` does the same using the hook’s groups. |
+| On a pull request | `asymptote check --diff origin/main --groups ci` selects committed changes since the merge base. For fast checks after each commit, use `asymptote check --diff HEAD~1 --groups local` where the crate declares `local`. |
+| Full suite | `asymptote check` runs every declared check in the current context, even on a clean tree. Add `--groups ci` for the full CI group. |
 
 Run Rust checks directly with Cargo. CI runs the full lint and test suites plus slower API, integration, replay and performance checks.
 
