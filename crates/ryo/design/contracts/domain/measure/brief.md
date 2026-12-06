@@ -192,7 +192,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/measure`) | `off_probe`, `off_outcome` cost what `bare_probe` costs; all three operations at both sizes | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` (exits 0, prints the three growth measures) | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/measure`) | `off_probe`, `off_outcome` cost what `bare_probe` costs; all three operations at both sizes | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` (exits 0, verifies the captured span, prints each replay and the three growth measures) | Integrator |
    | price-line instructions by crate | `InstrumentsOff` meets G1 on these workloads | item 9's `price-line-run.py` and `price-root-split.py` lines (TOTAL and eligible non-std crates within +0.2%, no BREACH; gate-nocopy.md:13, :32-60) | Integrator |
    | allocator calls | the Off allocates nothing | `price-malloc-calls.py <tag> <project>` on the five workloads, item 9's line (no BREACH; gate-nocopy.md:15, :94) | Integrator |
    | Callgrind pair | `off_probe`'s instructions equal `bare_probe`'s | I11 (section 5) | Integrator |
@@ -222,7 +222,7 @@ one-trait design.
 | A3 | each port declared by its user | n/a: no port | n/a |
 | A4 | an implementer has everything public | `ryo_profile`'s adapters need only `Instruments`, `PointName`, `RowsIn`, `RowsOut`, `OutcomeName` (all listed) | Builder |
 | A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC | Builder |
-| A6 | one factory per adapter, only edges call factories | `Instrumentsservice::off` the one factory; edges and tests call it | Builder |
+| A6 | one factory per adapter, only edges call factories | `service::off` the one factory; edges and tests call it | Builder |
 | A7 | built API equals api.txt | item 9 BUILDER B2 exact paths and normalized diff pass; listing_matches compiles the bounds and derives | Builder |
 | B1 | no public `Option` | `leave` takes rows, no `Option`; `python3 checks/check-plain.py` prints nothing for measure | Builder |
 | B2 | no bare primitives | every number and text a newtype (`RowsIn(u64)`, `PointName(&'static str)`); check-plain.py | Builder |
@@ -263,7 +263,7 @@ one-trait design.
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
 | J2 | ledger has no trait without a fate | `python3 checks/check-ledger.py` | Builder |
 | J3 | spec matches the listing | spec.md section 5 against api.txt; compare profiler and image entry points in sheet section 5 | Builder |
-| K1 | dataflow.dot nodes match the listing | `Instrumentsservice::off` has `builds` edges from the edges (dataflow.dot) | Integrator |
+| K1 | dataflow.dot nodes match the listing | `service::off` has `builds` edges from the edges (dataflow.dot) | Integrator |
 | K2 | dataflow.py passes | `python3 checks/dataflow.py` 0 failures | Integrator |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
 | K4 | concrete fit probes | compile fit.rs with warnings denied; I1 runs the actual adapter cases | Builder |
@@ -391,7 +391,7 @@ and all P29 syscall counts attributed to measure to equal zero.
 | I5 | the price-line traces exist for the gate workloads | see I5 below | exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32) |
 | I6 | instructions within +0.2% of build 139 with `InstrumentsOff` composed (G1) | see I6 below | TOTAL and each non-std crate at or above 1% within +0.2% of build 139 and no BREACH line |
 | I7 | allocator calls within +0.5% of build 139 (G3) | see I7 below | no BREACH line |
-| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0 and prints positive ns-per-element at N and 4N and their growth-percent for each operation |
+| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0, verifies the captured span, prints three replay samples and positive ns-per-element at N and 4N and their growth-percent for each operation |
 | I9 | collect four source profiles | see I9 below | exit 0 and four nonempty by-crate.json files |
 | I10 | the PROFILE item holds and no per-crate measure is missing | see I10 below | exits 0 without diagnostics; original raw files match every applicable row |
 | I11 | the Off costs what nothing costs (S10, REQ-MEASURE-2) | see I11 below | both isolated Ir totals exist, are positive and equal |

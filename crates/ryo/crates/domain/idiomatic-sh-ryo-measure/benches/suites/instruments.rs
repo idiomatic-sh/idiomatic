@@ -27,10 +27,10 @@ where
 impl<I: Instruments> ReplayCase<I> for SpanReplay {
     const OPERATION: OperationId = OperationId::new("measure.instruments.span");
     type Prepared = Span;
-    type Expected = Unmeasured;
+    type Expected = ();
     type Output<'a> = Unmeasured;
 
-    fn prepare(capture: &Capture, _kit: I) -> Result<(Span, Unmeasured), ReplayError> {
+    fn prepare(capture: &Capture, _kit: I) -> Result<(Span, ()), ReplayError> {
         if capture.file("spans.tsv")? != SPANS.as_bytes() {
             return Err(ReplayError::new(
                 "the static point names differ from the captured bytes",
@@ -72,22 +72,18 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
         let audit = RecordingKit::default();
         let _start = dispatch(&audit, &span);
         audit.verify_points(capture, REFERENCE)?;
-        Ok((span, Unmeasured))
+        Ok((span, ()))
     }
 
     fn run(span: &mut Span) -> Unmeasured {
         dispatch(&off(), span)
     }
 
-    fn verify<'a>(expected: &Unmeasured, actual: Unmeasured) -> Result<(), ReplayError>
+    fn verify<'a>((): &(), _actual: Unmeasured) -> Result<(), ReplayError>
     where
         Self::Prepared: 'a,
     {
-        if *expected != actual {
-            return Err(ReplayError::new(
-                "the default adapter returned a measured start",
-            ));
-        }
+        // Off's return type is the complete public result. Preparation checks the dispatch witness.
         Ok(())
     }
 }

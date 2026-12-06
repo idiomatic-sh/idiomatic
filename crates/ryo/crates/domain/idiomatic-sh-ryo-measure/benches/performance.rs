@@ -6,8 +6,8 @@ mod suites {
 
 const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];
 
-fn replay() -> io::Result<()> {
-    let mut suite = ryo_replay::Suite::from_env().map_err(io::Error::other)?;
+fn replay(options: Result<ryo_replay::Suite, ryo_replay::ReplayError>) -> io::Result<()> {
+    let mut suite = options.map_err(io::Error::other)?;
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/instruments/django-index-build/case.toml");
     suite
@@ -117,13 +117,19 @@ fn main() -> io::Result<()> {
             divan::Divan::default().sample_count(samples).run_benches();
         }
         [flag, count] if flag == "--sample-count" => {
+            replay(ryo_replay::Suite::from_args([
+                "--samples".into(),
+                count.clone(),
+            ]))?;
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => {
-            replay()?;
+            replay(ryo_replay::Suite::from_env())?;
             measure(3)?;
         }
-        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => replay()?,
+        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
+            replay(ryo_replay::Suite::from_env())?
+        }
         _ => divan::main(),
     }
     Ok(())

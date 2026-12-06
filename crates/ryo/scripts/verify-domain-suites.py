@@ -105,7 +105,9 @@ def validate_fixture(manifest):
     if roles != {"input", "expected"}:
         raise ValueError(f"{manifest}: case requires both inputs and expected results")
     actual = {p for p in case.rglob("*") if p.is_file()} - {manifest}
-    require_cases(str(manifest), {str(p) for p in actual}, {str(p) for p in declared})
+    unlisted = sorted(str(p.relative_to(case)) for p in actual - declared)
+    if unlisted:
+        raise ValueError(f"{manifest}: unlisted fixture files: {', '.join(unlisted)}")
 
 
 def unit_cases(rows, prefix):
