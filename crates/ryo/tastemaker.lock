@@ -259,4 +259,5 @@ replay-core = "0.1.0"
 replay-runner = "0.2.0"
 
 [packages."idiomatic.ryo".templates]
+joined-workspace = "0.1.0"
 rustdoc-listing-probe = "0.1.0"
