@@ -108,8 +108,8 @@ fn sigterm_removes_the_staged_checkout() -> Result<(), Box<dyn std::error::Error
     let repo = scene.path().join("repo");
     let snapshots = scene.path().join("snapshots");
     let receipt = scene.path().join("started");
-    std::fs::create_dir(&repo)?;
-    std::fs::create_dir(&snapshots)?;
+    std::fs::create_dir_all(&repo)?;
+    std::fs::create_dir_all(&snapshots)?;
     super::ratchet::git(&repo, &["init", "-q"]);
     std::fs::write(
         repo.join("asymptote.toml"),
