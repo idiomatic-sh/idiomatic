@@ -68,7 +68,7 @@ What you build: The run's text dictionary: every distinct text (a name, a string
 |---|---|---|---|---|
 | S1 | Compiles clean | exit 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`, clippy `-D warnings` | Builder (item 9) (against stubs) |
 | S2 | Public interface equals api.txt | 47 listing lines match and the downstream contract test passes | `cargo public-api -sss` through `checks/listing-diff.py ryo_symbols`, then B2’s Cargo `fit` target | Builder (item 9) (against stubs) |
-| S3 | Every tests.tsv test passes | all pass, none ignored | the 25 rows of tests.tsv, nextest and doc tests | Builder; Integrator for the repeat run at join |
+| S3 | Every tests.tsv test passes | all pass, none ignored | the independently prescribed cases in tests.tsv, native Cargo and doc tests | Builder; Integrator for the repeat run at join |
 | S4 | Checklist A to N all PASS | every applicable line PASS | section 4 | Builder and Integrator per row (before done; at join) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 2, "Same answers") | the 12 workloads and the identity step of `short-check.sh` | Integrator after the domain layer joins, gate (per layer) |
 | S6 | Instructions in ryo_symbols (G1) | no more than +0.2% against build 139 when the crate is at least 1% of build 139's total on that bench; a smaller crate is judged inside the total (gate-nocopy.md:13, :68) | Callgrind exclusive Ir by crate on fastapi, dagster, hono, ripgrep, root, median of 3 passes | Integrator (`PRICE_BY_CRATE=1`, item 9) (at join, gate) |
@@ -524,24 +524,7 @@ cargo public-api --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-symbols --al
 cargo test --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --test fit
 # Three external consumer tests pass against the compiled workspace library. The signed listing diff is empty.
 # B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
-bash -eu -s -- "$C" <<'SYMBOL_CASES'
-C=$1
-pkg=idiomatic-sh-ryo-symbols
-manifest=$(cargo metadata --manifest-path tmp/Cargo.toml --no-deps --offline --format-version 1 | jq -er --arg p "$pkg" \
-  '.packages[] | select(.name==$p) | .manifest_path')
-pkgdir=$(dirname "$manifest")
-cargo test --manifest-path tmp/Cargo.toml -p "$pkg" --tests -- --list > /tmp/ryo_symbols.tests
-cargo test --manifest-path tmp/Cargo.toml -p "$pkg" --doc -- --list > /tmp/ryo_symbols.docs
-while IFS=$'\t' read -r rev source name dest fate proof; do
-  if [ "$name" = the_layout_cannot_be_reached ]; then
-    line=$(awk '/the_layout_cannot_be_reached/{seen=1;next} seen && /```compile_fail/{print NR;exit}' "$pkgdir/${dest#*/idiomatic-sh-ryo-symbols/}")
-    test -n "$line"
-    grep -F "lookup/types.rs -" /tmp/ryo_symbols.docs | grep -F "(line $line)" >/dev/null
-  else
-    grep -Eq "(^|::)${name}: test$" /tmp/ryo_symbols.tests
-  fi
-done < <(tail -n +3 "$C/domain/symbols/tests.tsv")
-SYMBOL_CASES
+python3 scripts/verify-domain-suites.py --package idiomatic-sh-ryo-symbols
 
 ```
 

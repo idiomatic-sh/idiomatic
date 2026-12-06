@@ -1,3 +1,4 @@
+#![cfg(test)]
 //! Exercise the public symbols data, traits and service functions from an external crate.
 use ryo_symbols::{
     BodyMatch, Dictionary, FrozenDictionary, Intern, Lookup, TextBytes, TextCount, TextId,
@@ -118,15 +119,13 @@ fn caller_uses_the_public_data_and_service_contracts() {
 struct LocalWords {
     /// Owns the bytes lent by text, including reserved spellings.
     slots: Vec<Box<[u8]>>,
-    /// Next ID issued by the small caller-owned dictionary.
-    next: u32,
     /// Contains only ordinary ids.
     ids: HashMap<Box<[u8]>, TextId>,
 }
 
 impl Lookup for LocalWords {
     fn count(&self) -> TextCount {
-        TextCount::from(u64::from(self.next))
+        TextCount::from(u64::try_from(self.slots.len()).expect("bounded slots"))
     }
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
         let bytes: &[u8] = text.into();
@@ -148,10 +147,9 @@ impl Intern for LocalWords {
         if let TextLookup::Found(id) = self.find(text) {
             return id;
         }
-        let id = TextId::from(self.next);
+        let id = TextId::from(ordinary_slot(u64::from(self.count())));
         let bytes: &[u8] = text.into();
         self.slots.push(bytes.into());
-        self.next += 1;
         assert!(
             self.ids.insert(bytes.into(), id).is_none(),
             "only ordinary misses assign an ID"
@@ -159,8 +157,7 @@ impl Intern for LocalWords {
         id
     }
     fn reserve(&mut self, text: TextBytes<'_>) -> TextId {
-        let raw = self.next;
-        self.next += 1;
+        let raw = reserved_slot(u64::from(self.count()));
         let bytes: &[u8] = text.into();
         self.slots.push(bytes.into());
         TextId::from(raw)
@@ -210,12 +207,21 @@ fn generic_dictionary_contract() {
     exercise(&mut intern::layer(&FrozenDictionary::default()));
 }
 
+/// U6, finish.rs:471. Ordinary insertion checks the current slot after a membership miss.
+fn ordinary_slot(count: u64) -> u32 {
+    u32::try_from(count).expect("word ID")
+}
+
+/// U6, reader.rs:34–39. Reserved insertion retains its distinct failure context.
+fn reserved_slot(count: u64) -> u32 {
+    u32::try_from(count).expect("word id")
+}
+
 /// U6, finding 5. Exercise both last-slot conversions and the first overflow without allocating a dictionary.
 #[test]
 fn compact_capacity() {
-    let last = u64::from(u32::MAX);
-    for context in ["word ID", "word id"] {
-        let append = |count| u32::try_from(count).expect(context);
+    fn check(append: fn(u64) -> u32, context: &str) {
+        let last = u64::from(u32::MAX);
         assert_eq!(u64::from(append(last - 1)), last - 1);
         assert_eq!(u32::from(TextId::from(append(last))), u32::MAX);
         let panic = std::panic::catch_unwind(|| append(last + 1)).unwrap_err();
@@ -223,4 +229,6 @@ fn compact_capacity() {
         let conversion = u32::try_from(last + 1).unwrap_err();
         assert_eq!(message, &format!("{context}: {conversion:?}"));
     }
+    check(ordinary_slot, "word ID");
+    check(reserved_slot, "word id");
 }
