@@ -209,6 +209,8 @@ fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performan
     for id in ["table", "symbols"] {
         let seed = asymptote(repo, &["up", "--reason", "initial", "--tool", id]);
         assert!(seed.status.success(), "{}", said(&seed));
+    }
+    for id in ["table", "symbols"] {
         std::fs::write(
             repo.join(format!("{id}.bmf")),
             r#"{"bench":{"time":{"value":10}}}"#,

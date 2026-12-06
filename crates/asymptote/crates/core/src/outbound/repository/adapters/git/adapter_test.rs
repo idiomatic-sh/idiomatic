@@ -40,7 +40,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(true),
     },
     Case {
-        name: CaseName("a_file_moved_and_not_added_is_a_rename"),
+        name: CaseName("a_file_moved_to_a_literal_bracket_name_and_not_added_is_a_rename"),
         word: Word::Succeeds,
         input: || Question::Untracked,
         expect: Expect::Value(true),
@@ -174,15 +174,18 @@ fn subject(question: Input) -> Result<Value, Failure> {
             git().files(&[Pathspec(".".into())]).map(|_| true)
         }
         Question::Untracked => {
-            std::fs::rename(directory.path().join("c.rs"), directory.path().join("d.rs"))
-                .expect("a move");
+            std::fs::rename(
+                directory.path().join("c.rs"),
+                directory.path().join("[d].rs"),
+            )
+            .expect("a move");
             git()
                 .renames_to_worktree(&Revision("HEAD".into()))
                 .map(|renames| {
                     renames
                         .0
                         .iter()
-                        .any(|rename| &*rename.from.0 == "b.rs" && &*rename.to.0 == "d.rs")
+                        .any(|rename| &*rename.from.0 == "b.rs" && &*rename.to.0 == "[d].rs")
                 })
         }
         Question::Failed => git()
