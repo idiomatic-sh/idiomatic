@@ -1,6 +1,6 @@
 //! Replay and synthetic growth cases for `row_key`.
 
-use crate::{check_count, fixture};
+use super::row_lookup::{check_count, fixture};
 use divan::Bencher;
 use rustc_hash::FxHasher;
 use ryo_measure::Instruments;
