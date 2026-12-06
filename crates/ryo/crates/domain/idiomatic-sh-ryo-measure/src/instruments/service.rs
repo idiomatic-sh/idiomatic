@@ -8,8 +8,6 @@ use super::types::{OutcomeName, PointName, RowsIn, RowsOut, Unmeasured};
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InstrumentsService;
 
-pub use InstrumentsService as InstrumentsOff;
-
 /// Constructs an adapter that discards every observation.
 ///
 /// # Examples
@@ -26,8 +24,8 @@ pub use InstrumentsService as InstrumentsOff;
 /// instruments.leave(start, RowsIn::from(3), RowsOut::from(u64::try_from(selected).unwrap()));
 /// ```
 #[must_use = "pass the returned adapter to the operation to disable its measurements"]
-pub const fn off() -> InstrumentsOff {
-    InstrumentsOff
+pub const fn off() -> InstrumentsService {
+    InstrumentsService
 }
 
 impl Instruments for InstrumentsService {

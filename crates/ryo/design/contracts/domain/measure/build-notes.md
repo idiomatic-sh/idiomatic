@@ -96,3 +96,11 @@ then prints the paired growth measurements. I11 compares the bare and Off instru
 probes to check the default adapter's overhead. Changing only the manifest's expected output rows to 1,042
 causes the bench to fail before it prints a timing. After both packages join the stack,
 the table package independently verifies the capture link against its binary inputs.
+
+
+The production name `ryo_measure::InstrumentsOff` re-exports the sole nominal type
+`instruments::service::InstrumentsService` from the crate root. Before the correction an
+extra nested alias appeared in its defining crate and one work-order fit assertion.
+The shipped Rust packages used `service::off()` or the crate-root type. The listing
+test checks the complete public paths and the fit assigns the result of the const
+factory to both the root name and the nominal service type.

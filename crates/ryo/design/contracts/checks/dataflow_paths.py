@@ -338,7 +338,7 @@ use ryo_corpus::outbound::corpus::interface::CorpusPort;
 pub fn got<T, E>(r: Result<T, E>) -> T { match r { Ok(t) => t, Err(_) => todo!() } }
 
 // ---------------------------------------------------------------- the edges' marker types (sheets 5j)
-pub type Kit = ryo_measure::instruments::service::InstrumentsOff;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
+pub type Kit = ryo_measure::InstrumentsOff;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
 /// PROFILING 29 Nov: the kit every service takes through `new`; PRODUCT-ALLOFF 29 Nov (owner, on O8: "wrong"): `AllOff` (SIMPLER 29 Nov: `InstrumentsOff`) in the
 /// product and every gate image, every slot Off, RunCounters included
 pub fn kit() -> Kit {

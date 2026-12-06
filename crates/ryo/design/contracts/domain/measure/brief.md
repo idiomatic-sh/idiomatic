@@ -93,7 +93,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | new | src/lib.rs | new | `pub mod instruments;` and the explicit crate-root exports in api.txt (`ryo_measure::Instruments`, ..) |
    | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and test-only service_test and types_test modules |
    | new | src/instruments/interface.rs | new | `pub trait Instruments: Clone + Send + Sync + 'static { type Start; fn enter(&self, PointName) -> Self::Start; fn leave(&self, Self::Start, RowsIn, RowsOut); fn outcome(&self, PointName, OutcomeName); }` |
-   | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn off` |
+   | new | src/instruments/service.rs | new | `InstrumentsService` exported at the crate root as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn off` |
    | new | src/instruments/types.rs | new | `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` |
    | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and its nested calls run directly on two workers |
    | new | benches/performance.rs | new | divan: `bare_probe`, `off_probe`, `off_outcome` at N and 4N |
@@ -117,7 +117,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | PORTS | 0 lines | none: `Instruments` is the one contract; `ryo_profile`'s adapters implement it |
    | FACTORIES | 6 lines | public Off service, alias and constructor, its Instruments implementation and Start |
 
-   InstrumentsService is exported as InstrumentsOff here and at root; inline enter returns Unmeasured and inline
+   InstrumentsService is exported as InstrumentsOff at the crate root; inline enter returns Unmeasured and inline
    leave/outcome return unit; `InstrumentsOff` has no field. Must not be
    public (api.txt `# NO LONGER PUBLIC`): the nine tool traits and their Offs, `Kit`, `KitStart`, `AllOff`, the
    `with_<tool>` builders, the per-tool getters on `Instruments`, `lines`/`MeterLines`/`MeterLine` (`ryo_profile`'s),

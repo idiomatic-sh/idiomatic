@@ -6,5 +6,5 @@ pub mod cases;
 pub mod instruments;
 
 pub use instruments::interface::Instruments;
-pub use instruments::service::InstrumentsOff;
+pub use instruments::service::InstrumentsService as InstrumentsOff;
 pub use instruments::types::{OutcomeName, PointName, RowsIn, RowsOut, Unmeasured};

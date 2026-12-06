@@ -357,8 +357,7 @@ def check_static(folder, files, out):
             say("one-off", "measure lists no `Instruments` trait")
         service = "ryo_measure::instruments::service::InstrumentsService"
         declarations = {line for _, line in items}
-        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff",
-                         f"pub use ryo_measure::instruments::service::InstrumentsOff = {service}"):
+        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff"):
             if required not in declarations:
                 say("one-off", f"measure lacks `{required}`")
         for _, l in items:

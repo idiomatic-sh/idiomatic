@@ -118,8 +118,7 @@ fn listed_adapters() -> usize {
     }
     let off: InstrumentsOff = adapter(service::off());
     let qualified: ryo_measure::instruments::service::InstrumentsService = off;
-    let alias: ryo_measure::instruments::service::InstrumentsOff = qualified;
-    let start: Unmeasured = alias.enter(service::point_literal(b"measure.probe"));
+    let start: Unmeasured = qualified.enter(service::point_literal(b"measure.probe"));
     off.leave(start, RowsIn::from(0), RowsOut::from(0));
     let ledger = StepLedger { steps: Arc::default() };
     witness(&off);
