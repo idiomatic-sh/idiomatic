@@ -1902,3 +1902,8 @@ description = "Measured packed transfer and worker population."
 template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/projection.rs"
 description = "Measured column projection and repeat construction."
+
+[[specs]]
+spec = "idiomatic.ryo/replay-runner"
+include = ["crates/benchmark/replay"]
+description = "Shared development-only replay runner, capture source, sample collector and their executable proofs."

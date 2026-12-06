@@ -1,0 +1,55 @@
+description = "The shared development-only runner for real Ryo capture replay."
+why = "Cargo integration, replay orchestration, sample clocks, read-only captures, the TOML reader, reports and their executable proofs each have a named file. Adding a role changes this inventory."
+templates = [
+  { template = "manifest", file = "Cargo.toml", description = "The non-published replay library." },
+  { alias = "library", template = "role", file = "src/lib.rs", params = { declaration = "mod capture;" }, description = "Public package exports and module wiring." },
+  { alias = "artifacts", template = "role", file = "src/artifacts.rs", params = { declaration = "pub(crate) struct PointCounts { pub calls: u64, pub inputs: u64, pub outputs: u64 }" }, description = "Verified inputs and recorded point observations." },
+  { alias = "capture", template = "role", file = "src/capture.rs", params = { declaration = "pub struct Capture(Artifacts);" }, description = "Read-only handle to the verified capture." },
+  { alias = "case", template = "role", file = "src/case.rs", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" }, description = "Typed prepare, run and verify contract." },
+  { alias = "clock", template = "role", file = "src/collector.rs", params = { declaration = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }" }, description = "Monotonic wall and current-thread CPU intervals." },
+  { alias = "clock-proof", template = "role", file = "src/collector_test.rs", params = { declaration = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}" }, description = "Executes real work and samples both clocks." },
+  { alias = "composition", template = "role", file = "src/composition.rs", params = { declaration = "pub(crate) fn load(path: &Path) -> Result<Capture, ReplayError> {}" }, description = "Chooses the TOML input adapter at the public capture loading boundary." },
+  { alias = "error", template = "role", file = "src/error.rs", params = { declaration = "pub struct ReplayError(String);" }, description = "Replay configuration, capture and verification failures." },
+  { alias = "operation", template = "role", file = "src/operation.rs", params = { declaration = "pub struct OperationId(&'static str);" }, description = "Stable workload identity." },
+  { alias = "report", template = "role", file = "src/report.rs", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" }, description = "Validate and format paired Divan observations." },
+  { alias = "report-proof", template = "role", file = "src/report_test.rs", params = { declaration = "#[test] fn paired_measure_probes_and_invalid_measurements() {}" }, description = "Paired workload output and its invalid-observation controls." },
+  { alias = "suite", template = "role", file = "src/suite.rs", params = { declaration = "pub struct RecordingKit(Arc<Mutex<Observed>>);" }, description = "Run selected cases and verify observations after each timed call." },
+  { alias = "suite-proof", template = "role", file = "src/suite_test.rs", params = { declaration = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}" }, description = "Exercise preparation, sampling and independent capture verification." },
+  { alias = "outbound", template = "role", file = "src/outbound.rs", params = { declaration = "pub(crate) mod capture;" }, description = "Declare the capture reader." },
+  { alias = "source", template = "role", file = "src/outbound/capture.rs", params = { declaration = "pub(crate) mod adapters;" }, description = "Declare implementations of the capture reader." },
+  { alias = "adapters", template = "role", file = "src/outbound/capture/adapters.rs", params = { declaration = "pub(crate) mod toml;" }, description = "Register the TOML capture implementation." },
+  { alias = "toml", template = "role", file = "src/outbound/capture/adapters/toml.rs", params = { declaration = "pub(crate) mod adapter; mod schemas;" }, description = "The capture reader and its wire format." },
+  { alias = "reader", template = "role", file = "src/outbound/capture/adapters/toml/adapter.rs", params = { declaration = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}" }, description = "Read and verify local artifacts against their pinned digests." },
+  { alias = "schemas", template = "role", file = "src/outbound/capture/adapters/toml/schemas.rs", params = { declaration = "pub(super) enum Role { Input, Expected, Other }" }, description = "TOML manifest and role definitions at the encoding boundary." },
+]
+[given]
+at = "runner"
+[[scenarios]]
+id = "roles-present"
+scenario = "The complete registered package has one file per declared role."
+given.files.'runner/Cargo.toml' = "[package]\nname = \"idiomatic-sh-ryo-replay\"\npublish = false\n\n[lib]\nname = \"ryo_replay\""
+given.files.'runner/src/lib.rs' = "mod capture;"
+given.files.'runner/src/artifacts.rs' = "pub(crate) struct PointCounts { pub calls: u64, pub inputs: u64, pub outputs: u64 }"
+given.files.'runner/src/capture.rs' = "pub struct Capture(Artifacts);"
+given.files.'runner/src/case.rs' = "pub trait ReplayCase<I: Instruments> {}"
+given.files.'runner/src/collector.rs' = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }"
+given.files.'runner/src/collector_test.rs' = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}"
+given.files.'runner/src/composition.rs' = "pub(crate) fn load(path: &Path) -> Result<Capture, ReplayError> {}"
+given.files.'runner/src/error.rs' = "pub struct ReplayError(String);"
+given.files.'runner/src/operation.rs' = "pub struct OperationId(&'static str);"
+given.files.'runner/src/report.rs' = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
+given.files.'runner/src/report_test.rs' = "#[test] fn paired_measure_probes_and_invalid_measurements() {}"
+given.files.'runner/src/suite.rs' = "pub struct RecordingKit(Arc<Mutex<Observed>>);"
+given.files.'runner/src/suite_test.rs' = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}"
+given.files.'runner/src/outbound.rs' = "pub(crate) mod capture;"
+given.files.'runner/src/outbound/capture.rs' = "pub(crate) mod adapters;"
+given.files.'runner/src/outbound/capture/adapters.rs' = "pub(crate) mod toml;"
+given.files.'runner/src/outbound/capture/adapters/toml.rs' = "pub(crate) mod adapter; mod schemas;"
+given.files.'runner/src/outbound/capture/adapters/toml/adapter.rs' = "pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {}"
+given.files.'runner/src/outbound/capture/adapters/toml/schemas.rs' = "pub(super) enum Role { Input, Expected, Other }"
+[[scenarios]]
+id = "unowned-module"
+scenario = "Additional modules require a declared role."
+given.files.'runner/src/other.rs' = "pub fn extra() {}"
+then.only = ["idiomatic.ryo/replay-runner#closed"]
+then.findings = [{ rule = "replay-runner#closed", path = "runner/src/other.rs" }]
