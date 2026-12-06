@@ -292,21 +292,28 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
             let view = share(&worker);
             assert_eq!(view.find(text.as_slice().into()), TextLookup::Found(id));
             assert_eq!(<&[u8]>::from(view.text(1022.into())).as_ptr(), original);
-            let SymbolSnapshot::Runs {
-                seed: Some(common),
-                runs,
-                ..
-            } = view.0.as_ref()
-            else {
-                panic!("the immutable seed must remain separate from local changes");
-            };
-            let (RunIndex::Merged(actual), RunIndex::Merged(expected)) =
-                (&common.index, &seed_index.get().unwrap().index)
-            else {
-                panic!("all workers must share the normalized seed index");
-            };
-            assert!(Arc::ptr_eq(actual, expected));
-            assert!(runs.iter().all(|run| run.first.0 >= 1023));
+            if branch == 0 {
+                assert!(
+                    seed_index.get().is_none(),
+                    "a single descendant continues its parent's runs"
+                );
+            } else {
+                let SymbolSnapshot::Runs {
+                    seed: Some(common),
+                    runs,
+                    ..
+                } = view.0.as_ref()
+                else {
+                    panic!("a sibling retains the immutable seed outside its local changes");
+                };
+                let (RunIndex::Merged(actual), RunIndex::Merged(expected)) =
+                    (&common.index, &seed_index.get().unwrap().index)
+                else {
+                    panic!("siblings must share the same normalized seed index");
+                };
+                assert!(Arc::ptr_eq(actual, expected));
+                assert!(runs.iter().all(|run| run.first.0 >= 1023));
+            }
             retained.push(view);
         }
         clear(&mut worker);
@@ -320,4 +327,49 @@ fn workers_share_one_index_at_the_common_seed_boundary() {
         let other = (1023 + ((branch + 1) % 16) * 8).to_le_bytes();
         assert_eq!(view.find(other.as_slice().into()), TextLookup::Missing);
     }
+}
+
+/// Repeatedly forking a single child advances the existing size classes instead of indexing its ancestors.
+#[test]
+fn successive_single_child_layers_keep_the_parent_indexes() {
+    use crate::lookup::types::SymbolSnapshot;
+
+    let mut owner = layer(&FrozenDictionary::default());
+    for id in 0_u32..1024 {
+        let _id = owner.intern(id.to_le_bytes().as_slice().into());
+    }
+    let mut parent = freeze(owner);
+    let original = <&[u8]>::from(parent.text(0.into())).as_ptr();
+    let mut held = Vec::new();
+    for id in 1024_u32..2048 {
+        let mut worker = if id.is_multiple_of(2) {
+            layer(&parent)
+        } else {
+            seeded(&parent)
+        };
+        let bytes = id.to_le_bytes();
+        assert_eq!(worker.intern(bytes.as_slice().into()), id.into());
+        let child = freeze(worker);
+        if let SymbolSnapshot::Runs {
+            first_child,
+            seed_index,
+            ..
+        } = parent.0.as_ref()
+        {
+            assert!(first_child.get().is_some());
+            assert!(
+                seed_index.get().is_none(),
+                "a linear descent never normalizes its parent"
+            );
+        }
+        assert_eq!(<&[u8]>::from(child.text(0.into())).as_ptr(), original);
+        assert_eq!(
+            child.find(bytes.as_slice().into()),
+            TextLookup::Found(id.into())
+        );
+        held.push(parent);
+        parent = child;
+    }
+    assert_eq!(held.first().unwrap().count(), 1024.into());
+    assert_eq!(parent.count(), 2048.into());
 }

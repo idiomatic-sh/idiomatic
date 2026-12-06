@@ -96,6 +96,8 @@ pub(crate) enum SymbolSnapshot {
     Runs {
         /// Shared worker seed in one separately protected index.
         seed: Option<SymbolRun>,
+        /// The first child continues the parent's size classes. Additional siblings share the seed index.
+        first_child: std::sync::OnceLock<()>,
         /// Future workers sharing this exact snapshot initialize its seed index once.
         seed_index: std::sync::OnceLock<SymbolRun>,
         /// Ordered by first global ID. Two runs never have the same leading size bit.

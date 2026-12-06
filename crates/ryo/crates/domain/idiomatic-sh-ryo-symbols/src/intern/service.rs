@@ -108,11 +108,12 @@ fn snapshot(
         SymbolSnapshot::Runs {
             seed,
             seed_index,
+            first_child,
             runs,
             tail,
             count,
         } => {
-            if matches!(origin, PrefixOrigin::WorkerSeed) {
+            if matches!(origin, PrefixOrigin::WorkerSeed) && first_child.set(()).is_err() {
                 let common =
                     seed_index.get_or_init(|| seal_seed(seed.as_ref(), runs, tail, *count));
                 (Some(common.clone()), Vec::new())
@@ -131,6 +132,7 @@ fn snapshot(
     };
     FrozenDictionary(Arc::new(SymbolSnapshot::Runs {
         seed,
+        first_child: std::sync::OnceLock::new(),
         seed_index: std::sync::OnceLock::new(),
         runs,
         tail,
@@ -138,8 +140,8 @@ fn snapshot(
     }))
 }
 
-/// Normalize one shared, fragmented seed once, when a child first publishes its own additions.
-/// All children of that immutable seed retain this same index across subsequent writes and clears.
+/// Normalize one shared, fragmented seed once, when a second child publishes its own additions.
+/// Further children of that immutable seed retain this index across subsequent writes and clears.
 fn seal_seed(
     seed: Option<&SymbolRun>,
     runs: &[SymbolRun],
