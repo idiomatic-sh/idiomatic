@@ -3,7 +3,7 @@
 use super::constants::{
     DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
 };
-use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, Posting, TablePoint};
+use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, PostingRange, TablePoint};
 use crate::table::types::{CellWord, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 use ryo_measure::{Instruments, RowsIn, RowsOut};
@@ -126,7 +126,7 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
             let length = u32::try_from(group.len()).unwrap_or_default();
             let _previous = spans.insert(
                 first.key,
-                Posting {
+                PostingRange {
                     start: start.into(),
                     length: length.into(),
                 },
@@ -237,7 +237,7 @@ fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
 }
 
 /// Takes a cleared sparse map, reserving up to the build limit for its input.
-pub(super) fn take_map(spare: &mut IndexSpare, count: usize) -> FxHashMap<IndexKey, Posting> {
+pub(super) fn take_map(spare: &mut IndexSpare, count: usize) -> FxHashMap<IndexKey, PostingRange> {
     let mut map = spare.maps.pop().unwrap_or_default();
     map.reserve(count.min(SCRATCH_CAPACITY));
     map
@@ -261,7 +261,7 @@ pub(super) fn retain_buffer(spare: &mut IndexSpare, mut buffer: Vec<RowNumber>) 
 }
 
 /// Keeps a fitting sparse map for a subsequent index.
-pub(super) fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, Posting>) {
+pub(super) fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>) {
     if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && spare.maps.len() < MAP_COUNT {
         map.clear();
         spare.maps.push(map);

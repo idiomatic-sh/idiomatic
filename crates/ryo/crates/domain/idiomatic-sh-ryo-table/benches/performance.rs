@@ -50,8 +50,9 @@ fn check_count(
 }
 
 fn replay() -> Result<(), ReplayError> {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/row_lookup/django-index/case.toml");
+    let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/row_lookup/django-index");
+    let manifest = Capture::manifest(&case_dir);
     let mut suite = Suite::from_env()?;
     suite.run::<row_lookup::FromKeysReplay>(&manifest)?;
     suite.run::<row_lookup::GetReplay>(&manifest)?;

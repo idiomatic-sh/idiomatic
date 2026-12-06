@@ -36,7 +36,7 @@ pub(super) struct KeyedRow {
 
 /// One run in the index's row array, in two compact posting words.
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Posting {
+pub(super) struct PostingRange {
     /// Offset of the first matching row in the index.
     pub start: Half,
     /// Number of rows for this key.
@@ -49,7 +49,7 @@ pub struct ColumnIndex {
     /// Dense indexes delimit each posting with two adjacent offsets.
     pub(super) offsets: Vec<RowNumber>,
     /// Sparse indexes store each posting's starting ordinal and length.
-    pub(super) spans: FxHashMap<IndexKey, Posting>,
+    pub(super) spans: FxHashMap<IndexKey, PostingRange>,
     /// Row ordinals in key order, stable within each posting.
     pub(super) rows: Vec<RowNumber>,
 }
@@ -66,7 +66,7 @@ pub struct IndexSpare {
     /// Free row and offset buffers sharing one capacity budget.
     pub(super) buffers: Vec<Vec<RowNumber>>,
     /// Empty maps from earlier sparse indexes.
-    pub(super) maps: Vec<FxHashMap<IndexKey, Posting>>,
+    pub(super) maps: Vec<FxHashMap<IndexKey, PostingRange>>,
     /// Total capacity in free row and offset buffers.
     pub(super) cells: usize,
 }

@@ -12,10 +12,9 @@ struct Index {
 }
 #[test]
 fn django_index_returns_captured_rows() {
-    let capture = ryo_replay::Capture::load(
-        &Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/row_lookup/django-index/case.toml"),
-    )
+    let capture = ryo_replay::Capture::load(&ryo_replay::Capture::manifest(
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/row_lookup/django-index"),
+    ))
     .expect("digest checked capture");
     let bytes = capture
         .file("django-index.bin")
