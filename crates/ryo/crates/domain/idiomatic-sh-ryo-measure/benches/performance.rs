@@ -1,6 +1,20 @@
 //! Benchmarks for a bare operation and the default adapter.
 
-mod report;
+mod suites {
+    pub(crate) mod instruments;
+}
+
+const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];
+
+fn replay() -> io::Result<()> {
+    let mut suite = ryo_replay::Suite::from_env().map_err(io::Error::other)?;
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/instruments/django-index-build/case.toml");
+    suite
+        .run::<suites::instruments::SpanReplay>(manifest)
+        .map_err(io::Error::other)?;
+    suite.finish().map_err(io::Error::other)
+}
 
 use ryo_measure::{Instruments as _, OutcomeName, PointName};
 use std::hint::black_box;
@@ -80,7 +94,7 @@ fn measure(samples: u32) -> io::Result<()> {
         return Err(io::Error::other(child.status.to_string()));
     }
     let table = str::from_utf8(&child.stdout).map_err(io::Error::other)?;
-    report::write(table, SIZE, &mut output)
+    ryo_replay::report::write(&OPERATIONS, table, SIZE, &mut output)
 }
 
 /// Runs only the fixed-work entry for Callgrind, otherwise runs the timing suite.
@@ -105,7 +119,11 @@ fn main() -> io::Result<()> {
         [flag, count] if flag == "--sample-count" => {
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
-        [] => measure(3)?,
+        [] => {
+            replay()?;
+            measure(3)?;
+        }
+        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => replay()?,
         _ => divan::main(),
     }
     Ok(())

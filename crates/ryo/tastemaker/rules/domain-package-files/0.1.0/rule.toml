@@ -1,0 +1,50 @@
+description = "The package contains exactly its approved files in their declared directories."
+why = "An unlisted path has no owner. Each domain placement enumerates its package files, including source roles, entry modules, tests and fixture payloads."
+params.inventory = { type = "list<table>", description = "Approved workspace-relative file paths in this package, one { path } for each file in the contract's first tree." }
+params.links = { type = "list<table>", description = "Approved Git symlinks excluded by the filesystem provider; CI verifies their path and exact target." }
+query = '''
+param inventory: list<table>;
+param links: list<table>;
+let expected = rows(from=$inventory, columns=["path"]);
+let declared-links = rows(from=$links, columns=["path"]);
+let regular = antijoin(left=expected, right=declared-links, left-on=["path"], right-on=["path"]);
+let actual = capture(from="filesystem.file", path="path", pattern="{*relative}", captures=["relative"]);
+let extra = antijoin(left=actual, right=expected, left-on=["relative"], right-on=["path"]);
+let unknown = select path, relative as detail from extra;
+let omissions = antijoin(left=regular, right=actual, left-on=["path"], right-on=["relative"]);
+let missing = select path as detail from omissions;
+let missing-key = extend(from=missing, values={"anchor": "manifest"});
+let manifests = select path from actual where glob_any(relative, "{Cargo.toml,**/Cargo.toml}");
+let roots = extend(from=manifests, values={"anchor": "manifest"});
+let absent = select r.path as path, m.detail as detail from roots as r join missing-key as m on r.anchor = m.anchor;
+let findings = union(left=unknown, right=absent);
+emit findings subject "path" key("detail");
+'''
+[diagnostic]
+primary = "path"
+message = "the approved inventory and the package differ at {detail}"
+help = "Use the owning role in the package's first target tree. Record approved changes to the tree and its placement together."
+
+[given]
+include = ["engine/**"]
+params.links = []
+params.inventory = [{ path = "engine/Cargo.toml" }, { path = "engine/src/subject/schema.rs" }]
+files.'engine/Cargo.toml' = '[package]'
+
+[[scenarios]]
+id = "declared-role"
+scenario = "Source and directory match the declared schema role."
+given.files.'engine/src/subject/schema.rs' = 'pub struct Record;'
+
+[[scenarios]]
+id = "undeclared-directory"
+scenario = "Putting a declared role in a different directory identifies both the extra path and the missing role."
+given.files.'engine/src/elsewhere/schema.rs' = ''
+then.findings = [{ path = "engine/Cargo.toml" }, { path = "engine/src/elsewhere/schema.rs" }]
+
+[[scenarios]]
+id = "unlisted-payload"
+scenario = "Fixture files also require an explicit owner."
+given.files.'engine/src/subject/schema.rs' = ''
+given.files.'engine/tests/fixtures/subject/case/extra.bin' = 'abc'
+then.findings = [{ path = "engine/tests/fixtures/subject/case/extra.bin" }]

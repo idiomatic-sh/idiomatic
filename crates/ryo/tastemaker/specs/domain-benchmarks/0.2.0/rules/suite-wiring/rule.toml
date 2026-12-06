@@ -1,0 +1,67 @@
+description = "Each domain integration suite is registered by its own Cargo target."
+why = "A suite can compile as a support module yet never run in the intended test target. Check the native module chain suites, subject and role in the correct runner."
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let suites = capture(from=files, path="path", pattern="{*lead}tests/suites/{subject}/{role}.rs", captures=["lead", "subject", "role"]);
+let runners = capture(from=files, path="path", pattern="{*lead}tests/{target}.rs", captures=["lead", "target"]);
+let contracts = select * from runners where target = "contracts";
+let allocations = select * from runners where target = "allocations";
+let contract-roots = extend(from=contracts, values={"role": "contract"});
+let allocation-roots = extend(from=allocations, values={"role": "allocations"});
+let roots = union(left=contract-roots, right=allocation-roots);
+let nodes = select id, file, kind from "syntax-tree" where text = "";
+let modules = select * from nodes where kind = "module";
+let module-children = select m.id as module, m.file as file, e.child as child from modules as m join "syntax-child" as e on m.id = e.parent;
+let names = select id from nodes where kind = "name";
+let module-names = select m.module as module, m.file as file, n.id as name from module-children as m join names as n on m.child = n.id;
+let name-children = select m.module as module, m.file as file, e.child as child from module-names as m join "syntax-child" as e on m.name = e.parent;
+let identifiers = select id, text from "syntax-tree" where kind = "ident";
+let named = select m.module as id, m.file as file, i.text as name from name-children as m join identifiers as i on m.child = i.id;
+let lists = select id from nodes where kind = "item-list";
+let bodies = select m.module as parent, l.id as body from module-children as m join lists as l on m.child = l.id;
+let items = select b.parent as parent, e.child as child from bodies as b join "syntax-child" as e on b.body = e.parent;
+let external = antijoin(left=named, right=bodies, left-on=["id"], right-on=["parent"]);
+let top = select id from nodes where kind = "source-file";
+let top-items = select e.child as child from top as t join "syntax-child" as e on t.id = e.parent;
+let suite-modules = select * from named where name = "suites";
+let top-suites = select m.id as id from suite-modules as m join top-items as t on m.id = t.child;
+let subject-ids = select i.child as child from top-suites as t join items as i on t.id = i.parent;
+let subjects = select m.id as id, m.name as subject from subject-ids as t join named as m on t.child = m.id;
+let leaves = select i.child as child, s.subject as subject from subjects as s join items as i on s.id = i.parent;
+let declared = select e.file as file, e.name as declared, l.subject as subject from leaves as l join external as e on l.child = e.id;
+let targeted = select r.lead as lead, r.role as role, d.subject as subject, d.declared as declared from roots as r join declared as d on r.path = d.file;
+let proper = select t.lead as lead, t.role as role, t.subject as subject from targeted as t where t.role = t.declared;
+let missing = antijoin(left=suites, right=proper, left-on=["lead", "role", "subject"], right-on=["lead", "role", "subject"]);
+emit missing subject "path" key("role", "subject");
+'''
+[diagnostic]
+primary = "path"
+message = "the {role} suite for {subject} is absent from its Cargo target"
+help = "Wire the native suites, subject and role module in the matching contract or allocation target."
+
+[given]
+include = ["engine/tests/**"]
+files.'engine/tests/suites/alpha/contract.rs' = '#[test] fn alpha() {}'
+
+[[scenarios]]
+id = "registered"
+scenario = "The native module chain reaches the file from the contract target."
+given.files.'engine/tests/contracts.rs' = 'mod suites { mod alpha { mod contract; } }'
+
+[[scenarios]]
+id = "unwired"
+scenario = "A string in ordinary code cannot register a module."
+given.files.'engine/tests/contracts.rs' = 'const FILE: &str = "suites/alpha/contract.rs";'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "wrong-target"
+scenario = "The allocation target cannot substitute for the contract target."
+given.files.'engine/tests/allocations.rs' = 'mod suites { mod alpha { mod contract; } }'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]
+
+[[scenarios]]
+id = "inline-lookalike"
+scenario = "A same-named inline placeholder cannot replace the actual suite module."
+given.files.'engine/tests/contracts.rs' = 'mod suites { mod alpha { mod contract {} } }'
+then.findings = [{ path = "engine/tests/suites/alpha/contract.rs" }]

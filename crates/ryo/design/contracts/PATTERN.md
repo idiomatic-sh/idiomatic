@@ -174,9 +174,10 @@ has a module file and a directory. Put named data and derived comparisons in
 there when their bodies directly wrap, unwrap or borrow the representation.
 Keep manual comparisons, hashing and conversions that call other operations in
 the role that owns that behavior. Put a data
-contract and operations on its structure in `schema.rs`, domain failures
+contract describing structure in `schema.rs`, domain failures
 in `errors.rs`, named constants in `constants.rs`, and consumer-facing traits
-in `interface.rs`. Implement each operation as a module function in the use
+in `interface.rs`. Accessors, validation and lookup belong to the service that uses the schema.
+Implement each operation as a module function in the use
 case or domain responsibility that performs it. For example, row lookup
 builds its posting index and takes the caller's reusable buffers.
 
@@ -187,9 +188,111 @@ Define domain traits in `interface.rs` and implement their contracts or Rust
 traits in the owning role. Keep constants at module scope. Group operations by
 the responsibility they serve.
 
-Tests sit beside the role whose behavior they prove. Only declared
+Unit tests sit beside the role whose behavior they prove. Only declared
 collections have nested entry directories. See the
 [Ryo domain ownership skill](../../../../.agents/skills/ryo-domain-ownership/SKILL.md).
+
+### Closed domain package inventory
+
+The first tree in each domain spec enumerates the package's files and directories. Match
+the built package to that tree before accepting its PR. Adding a role, directory, fixture
+file or native harness changes the spec and its corresponding placement in the same PR.
+
+| Path family | What the placement admits |
+|---|---|
+| Package root and `src/lib.rs` | The package metadata and Cargo target roots in its tree. The library root declares concepts and re-exports the public interface. |
+| `src/<concept>.rs` and `src/<concept>/` | The named concept shell, its selected roles from §6.2 and their adjacent proofs. The service implements domain operations; transparent representation conversions stay with the data. |
+| Declared collections | The named collection shell and any declared interface, the named entry shells, their `item.rs`, its proof and any listed entry constants. Operators has 48 implementations; relations has 78. The package placement must model the full catalog path. |
+| Private unit-test groups | The specific test-only module files and case helpers in the tree. Operators and RyoQL have nested groups. Measure, tree, operators, relations and RyoQL declare a crate-local `cases.rs`. The owning test module must reach each helper. |
+| `tests/` and `benches/` | The suite roots, subjects, support roles, fixture case manifests and listed payloads in this package. Native UI and BDD files are admitted only through their named harnesses. The three replay checks still apply to each production service. |
+
+The closure check compares both directory and file paths. A broad `src/**` or
+`tests/**` exception cannot identify who owns a new file. Build discovery supplies
+actual paths; the approved package tree supplies expected paths. Verify the applicable
+Rust test targets and recorded case identities independently under the suite rules below.
+
+| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Placement at the documentation baseline | Target and build acceptance |
+|---|---:|---:|---|---|
+| [measure](domain/measure/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [symbols](domain/symbols/spec.md) | 5 | 5 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [tree](domain/tree/spec.md) | 3 | 3 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [relations](domain/relations/spec.md) | 20 | 0 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [operators](domain/operators/spec.md) | 11 | 9 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [ryoql](domain/ryoql/spec.md) | 11 | 7 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [plan](domain/plan/spec.md) | 4 | 4 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+| [programs](domain/programs/spec.md) | 2 | 2 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
+
+The placement column describes `crates/ryo/tastemaker.toml` at the starting revision
+`0578c8d`. Target trees and destination columns are build orders. Historical revision,
+path and line columns in the move inventories still locate the original implementation.
+A passing check on an unbuilt package or on the old placement provides no target proof.
+Verify the selected current placement against the built package at its own stack step.
+
+### Domain test suites
+
+A domain package keeps its `src/<concept>/<role>_test.rs` unit tests. Cross-module behavior through the
+package's public interface belongs in a contract suite. An allocation guarantee belongs in an allocation
+suite. The crate's requirements and test inventory determine which subjects need each kind. Write ordinary
+Rust `#[test]` functions. When an optional test needs an external prerequisite, name it in
+`#[ignore = "…"]`. Ryo enables Clippy’s `ignore_without_reason` lint. A prescribed case must execute
+and pass in its assigned suite. `ReplayCase` applies to benchmarks. Domain tests need no common trait.
+
+| Package path | Responsibility |
+|---|---|
+| `tests/contracts.rs` | Cargo integration target that wires all required contract suites. |
+| `tests/allocations.rs` | Cargo integration target that wires all required allocation suites and installs their allocator. |
+| `tests/suites/<subject>/contract.rs` | Check observable results, ordering, failures or port behavior for one subject. |
+| `tests/suites/<subject>/allocations.rs` | Check the specified block or byte budget for one subject. |
+| `tests/support/<port>/fake.rs` | Provide the package's deterministic implementation of a collaborator. |
+| `tests/support/<port>/recorder.rs` | Record calls and arguments that a test observes. |
+| `tests/support/<concept>/builder.rs` | Construct inputs or starting state for that concept. |
+| `tests/fixtures/<subject>/<case>/case.toml` | Identify the case and its crate-owned input and expected-output files. |
+| `benches/suites/<subject>.rs` | Implement `ReplayCase` for the covered domain service. `benches/performance.rs` drives it. |
+
+Keep the Cargo roots thin. Register each subject and its role through native Rust child modules.
+For example, the `contracts` target can declare
+`mod suites { mod instruments { mod contract; } }`. Identify a passing case by its Cargo target
+and exact libtest name, including nested modules. Here that pair can be `contracts` and
+`suites::instruments::contract::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
+Use only the support roles in the table, and add a role file when a suite needs it. The port may be
+owned by another crate. Operators can provide a fake for table's `Tables` port under `tests/support/tables/`.
+A row key can have
+an allocation proof for the inline-to-heap transition. A symbol lookup can have a contract proof for a
+repeated spelling. A relation seal can use its native trybuild driver, Rust input and expected `.stderr`.
+Existing BDD features and steps likewise use their native harness. A schema or a new concept creates no
+automatic obligation for a test binary, a fake, a recorder, or fixture data.
+
+For a file-backed case, `case.toml` names each actual input and expected-output file by relative path and
+pins its digest. Record provenance, including the corpus revision, producer revision and workload settings
+for a captured case. A project, several input files and several expected outputs can belong to one case.
+The owning package's tests and replays may read the same immutable capture. Its directory names the
+owning subject. When several subjects use it, the manifest names the consumers, for example
+`subjects = ["load", "bind"]`, and the runner selects the recorded boundary for the requested case.
+Restore independent starting
+state for every run and check results against the recorded expectation. For example, a case with separate
+files can describe its payloads as follows. Replace each placeholder with the SHA-256 of the named file.
+
+```toml
+[[files]]
+path = "keys.bin"
+roles = ["input"]
+sha256 = "<digest of keys.bin>"
+
+[[files]]
+path = "matches.bin"
+roles = ["expected"]
+sha256 = "<digest of matches.bin>"
+```
+
+A binary capture that holds both the keys and their expected matches has one file entry with
+`roles = ["input", "expected"]` and one digest. Keep expected matches fixed when running a candidate.
+
+For a process-global allocation counter, prepare inputs before the measured interval. Execute each profiled
+test in a fresh process, or serialize the entire allocator target on one thread with fresh profiler state
+for each case. Exclude concurrent background allocations from the measured process. CI verifies the results
+of the applicable suites, including their case identities. The [domain suite placement](tm-entries.md#domain-test-placement)
+specifies the wiring and negative controls.
 
 #### Legacy primitives for domain@0.1.4
 
@@ -344,12 +447,18 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
-#### Measure role files
+#### Table and measure role files
 
-The measure crate uses `idiomatic.arch/domain@0.2.0`. Its `instruments` concept owns
-the measurement contract, the default service, named measurement data and constants.
-Its service and data conversions have adjacent proofs. Other reserved domain package paths
-retain the legacy release until their implementation takes the layout in 6.2.
+The table and measure packages use `idiomatic.arch/domain@0.2.0`. Each concept directory groups
+its related types, including scalar constructors and conversions, in role files.
+Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
+and worker-share data. Row lookup owns index construction and buffer retention.
+Row key owns inline storage, heap fallback, borrowing and hashing.
+Table groups the reader/writer interfaces, schemas, word mappings, logical types,
+error and constants in the corresponding files. This package declares no collections.
+The measure concept `instruments` groups its measurement interfaces, service,
+constants and scalar types in role files. The seven domain packages awaiting
+migration have legacy placements at the baseline. Each of their build orders selects the current role spec and the closed inventory above.
 
 ### 6.4 Which namespace uses which crate spec
 
@@ -367,7 +476,7 @@ Domain uses idiomatic.arch/concept@0.2.1 for collections and items. Nu-hex place
 use cases under src/inbound/use_cases/, adapters under each outbound port and operations under src/application/.
 Manifests, crate roots, tests and registered benches use their listed paths (REVIEW-CHECKLIST.md D2).
 For example execute implements its scan in use_case.rs. Source review checks module contents. From the contracts folder,
-`python3 checks/check-files.py` checks sheet paths and moves, `python3 checks/check-di.py` checks listing signatures,
+`python3 checks/check-files.py` checks domain move destinations against each package’s first tree and checks other sheet paths and moves, `python3 checks/check-di.py` checks listing signatures,
 and `python3 checks/profiling.py static` checks profiling declarations across five contract files per crate.
 Each prints nothing and exits 0 on clean inputs.
 
@@ -528,7 +637,7 @@ instruments and report (profiling.md section 5.3).
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| REQ-PAT-19 | Measurable services MUST take a generic kit through new. | service-takes-instruments |
+| REQ-PAT-19 | Measurable services MUST take the generic kit through new. A measured domain free function borrows the caller's kit. | service-takes-instruments |
 | REQ-PAT-20 | Map each approved point enum variant to a stable PointName. | Source review and local test recorder |
 | REQ-PAT-21 | Place points only outside cell, row, element and token loops. | Review, profiling declarations and gate |
 | REQ-PAT-22 | Product and gate mains, including Linter::new, MUST compose InstrumentsOff, run clocks off. | G4–G6 |
@@ -538,7 +647,8 @@ instruments and report (profiling.md section 5.3).
 | REQ-PAT-26 | Product and gate images MUST meet the applicable G1–G6 lines in section 8. | gate-nocopy.md |
 
 Services and use cases crossed per file, step, worker or request keep I: Instruments or the environment's associated
-kit. Children receive theirs from the composition root. A unit service crossed per element takes none. For crates
+kit. Each caller forwards the root-selected kit to its measured children, including domain free functions.
+A unit service crossed per element takes none. For crates
 with approved points, define one `<Crate>Point` enum in types.rs. Use the typed conversion at each site, with no
 string literal. Pair enter and leave, including early returns. Record each inner-loop exclusion on the sheet.
 For each per-step point the brief gives its name and this landing line:
@@ -554,6 +664,12 @@ Engine crates never import ryo_profile or read clocks, allocator counters, traci
 Run clocks come from the adapter at the owning points. List each injected kernel collection, check set, phase, stage,
 pool, parse or fill strategy in spec section 9. Only per-cell, row, element or token parts stay private. The sheet
 names each such place.
+
+For a whole-program profile the metered root passes its kit through the real collaborators. For a package
+replay the shared dev runner supplies the kit and captured inputs to the same production operation. The
+runner verifies the recorded result after measurement. Apply the three file and type checks to the Ryo
+domain and nu-hex placements. The [replay contract](profiling.md#replaycase-and-the-shared-runner)
+defines the trait, case selection, collector passes and acceptance evidence.
 
 Pass row counts already held at leave. For symbols and measure, record POINTS: none. Use out-of-process crate
 profiling for their inner operations (their briefs, PROFILE). Source review verifies actual placement outside loops.

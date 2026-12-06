@@ -15,15 +15,12 @@ name = "ryo_measure"
 
 [dev-dependencies]
 divan.workspace = true
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
 
 [[bench]]
 name = "performance"
 path = "benches/performance.rs"
 harness = false
-
-[[test]]
-name = "bench_report"
-path = "benches/report.rs"
 
 [lints]
 workspace = true

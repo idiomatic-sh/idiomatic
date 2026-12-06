@@ -69,5 +69,6 @@ pub(crate) fn run<Input, Value, Failure>(
             "{}",
             case.name.0
         );
+        println!("case passed: {}", case.name.0);
     }
 }

@@ -193,7 +193,7 @@ the explicit crate-root exports); `src/instruments.rs` (mod lines); `src/instrum
 
 **Files.** The instruments concept groups files by role. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no
 dependencies),
-`benches/performance.rs` and `tests/listing.rs`.
+`benches/performance.rs` and `tests/suites/instruments/contract.rs`.
 
 ```text
 src/
@@ -237,7 +237,7 @@ Construct Off with service::off().
 IMPORTS: none
 CROSSED: per point
 
-Normal dependencies: none. Dev dependencies: divan only. Test code implements its mock locally.
+Normal dependencies: none. Dev dependencies: Divan and shared replay tooling. Test code implements its mock locally.
 
 H4 inventory. SDK and language use the qualified Off alias. The composition graph names ryo_measure::instruments::service::off.
 Instruments, its Start and its three calls are implemented by profile. Their signatures require PointName, OutcomeName,
@@ -255,8 +255,8 @@ on primitive integers only. D8 places event storage, its accessors and point-cov
 2. One injected thing holding every tool, not one port per tool. **One injected adapter** (decision 8 makes it one
    adapter of one trait). Decided by the owner: "we should have a data structure which holds all of our tools and we
    inject that".
-3. Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no
-   normal dependency on measure.
+3. Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure
+   for its index-build point. Symbols keeps its existing caller-owned measurement.
 4. Where allocation counts come from (profiling.md O3). **`dhat`, as build 139**: each allocation test's binary
    declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads
    `dhat::HeapStats::get().total_blocks`; this crate holds no allocator. The code's way:

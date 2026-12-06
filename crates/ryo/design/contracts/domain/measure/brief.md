@@ -30,7 +30,7 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (32 public lines) your built crate must equal |
-| moves.tsv | manifest, README, source and bench inventory (11 rows); tests.tsv adds tests/listing.rs |
+| moves.tsv | manifest, README, source and bench inventory (18 rows); tests.tsv adds tests/suites/instruments/contract.rs |
 | tests.tsv | every test that must pass (8 rows) |
 | sheet.md | the evidence: section 0 (the design), section 8 (benchmarks), section 9 (checks) |
 | fit.rs | the compile probes of the listing (the stub compile runs them) |
@@ -73,39 +73,18 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    Cargo.toml (package `idiomatic-sh-ryo-measure`, library `ryo_measure`):
    - no `[dependencies]` at all (Tastemaker `measure-is-pure`);
-   - `[dev-dependencies]`: divan =0.1.21;
+   - `[dev-dependencies]`: divan =0.1.21 and shared replay tooling;
    - no Cargo features;
    - `[[bench]] name = "performance", harness = false`.
 
    Use the crate-readme template (name, purpose, usage, runnable Off span, instruments concept).
    In lib.rs set `#![doc = include_str!("../README.md")]` and declare the test-only cases module.
 
-   Source tree:
+   The [measure package layout](spec.md#measure-crate-directory-structure) lists the target source and suite files.
 
-   ```text
-   idiomatic-sh-ryo-measure/
-   ├── README.md                               # crate docs and runnable example
-   ├── Cargo.toml                              # manifest: no dependencies (measure-is-pure); divan for benchmarks
-   ├── benches/                                # benchmarks only, never in the product
-   │   └── performance.rs                      # bare loop, Off span and Off outcome at N and 4N
-   ├── tests/                                  # tests that need the built crate
-   │   └── listing.rs                          # the built public API equals api.txt
-   └── src/                                    # the crate's code, one concept
-       ├── cases.rs                            # shared test-only CASES runner support
-       ├── lib.rs                              # mod line and the explicit crate-root exports in api.txt
-       ├── instruments.rs                      # mod lines of instruments/
-       └── instruments/                        # the measuring contract
-           ├── constants.rs                    # empty fallback for static UTF-8 names
-           ├── interface.rs                    # the trait Instruments
-           ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off
-           ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
-           ├── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
-           └── types_test.rs                   # static name and full-width row count round trips
-   ```
+2. MOVE THE CODE (moves.tsv, 18 rows)
 
-2. MOVE THE CODE (moves.tsv, 11 rows)
-
-   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 11; path-only 0, signature 0,
+   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 18; path-only 0, signature 0,
    rewritten 0, restored-main 0, from-branch 0.
 
    | Source (rev:path:lines) | Destination | Change | What changes |
@@ -121,7 +100,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    The four conversion tests live beside the type definitions in src/instruments/types_test.rs.
    The test module `src/cases.rs` supplies the template Case, Word and run for CASES tables.
-   Create `tests/listing.rs` from its tests.tsv row.
+   Create `tests/suites/instruments/contract.rs` from its tests.tsv row.
 
    Left behind:
 
@@ -184,7 +163,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | `succeeds [zero_sized]` (src/instruments/service_test.rs) | `size_of::<InstrumentsOff>() == 0` and `size_of::<Unmeasured>() == 0` | new |
    | `succeeds [off_nested_workers]` | call Off directly on two workers, emit outcomes and close nested spans with their row counts, including early return | new |
    | succeeds [local_nested_batch] | a private mock sees the nested worker counts, outcomes and one enter per batch at N and 4N | new |
-   | `listing_matches` (tests/listing.rs) | the built paths, signatures and bounds match (B2) | new |
+   | `listing_matches` (tests/suites/instruments/contract.rs) | the built paths, signatures and bounds match (B2) | new |
 
 6. PROFILE
    TAKES INSTRUMENTS: none: this crate defines the trait and its Off; it has no service that does measured work.
@@ -200,7 +179,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    probe_region once. It takes a black-boxed step pointer and identical input, runs 4096 iterations and consumes
    each result identically. The two steps perform identical work; the Off step also enters and leaves the point.
    LANDING GATE: none (no per-step point).
-   MAY IMPORT: none (no Ryo crate, no outside crate; dev: divan).
+   MAY IMPORT: none (normal dependencies). Use Divan and the shared runner for development.
    DONE WHEN: I8, I9, I10, I11, I12
 
 7. HOLD THE PERFORMANCE
@@ -274,7 +253,7 @@ one-trait design.
 | G2 | gate stderr keys still produced | n/a: produces no key; `InstrumentsRunCountersAdapter` supplies the clock record that the edge prints | n/a |
 | H1 | owns one thing | the contract of measuring at points | Builder |
 | H2 | each lever changeable here alone | n/a: no lever | n/a |
-| H3 | tests are self-contained | local mock; no Ryo dev-dependencies; no exported test API or Cargo features | Builder |
+| H3 | tests are self-contained | local mock and dev-only replay tooling; no exported test API or Cargo features | Builder |
 | H4 | each export has a caller or belongs to a used signature | sheet section 9 inventory; B2 exact paths | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 checks/check-workorders.py .` prints nothing for measure | Builder |
 | I2 | moves.tsv and tests.tsv cover every file | `python3 checks/coverage.py` 0 failures; all rows new | Builder |
@@ -354,19 +333,22 @@ one-trait design.
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | listing diff empty; listing test exits 0 |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
 cargo public-api -p idiomatic-sh-ryo-measure -sss > /tmp/ryo_measure.api && \
   python3 $C/checks/listing-diff.py ryo_measure /tmp/ryo_measure.api && \
-  cargo test -p idiomatic-sh-ryo-measure --test listing
+  cargo test -p idiomatic-sh-ryo-measure --test contracts
 ```
 
 In listing.rs, pass I from a generic witness bounded only by I: Instruments to a Clone + Send + Sync + 'static

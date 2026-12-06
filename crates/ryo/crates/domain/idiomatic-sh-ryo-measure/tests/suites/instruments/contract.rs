@@ -1,7 +1,7 @@
 //! Compile every exported spelling and check the reachable rustdoc paths.
 
 use ryo_measure as measure;
-use ryo_measure::instruments::{interface, service, types};
+use ryo_measure::instruments::{service, types};
 use std::fmt::Debug;
 use std::hash::Hash;
 use std::process::Command;
@@ -12,30 +12,6 @@ const OFF: measure::InstrumentsOff = service::off();
 const POINT: types::PointName = service::point_literal(b"example.point");
 /// Construct the outcome using the service.
 const OUTCOME: measure::OutcomeName = service::outcome_literal(b"refused");
-
-/// Example adapter with caller-owned start state.
-#[derive(Clone)]
-struct Local;
-
-impl interface::Instruments for Local {
-    type Start = measure::PointName;
-
-    fn enter(&self, point: measure::PointName) -> Self::Start {
-        point
-    }
-
-    fn leave(&self, start: Self::Start, rows_in: measure::RowsIn, rows_out: measure::RowsOut) {
-        assert_eq!(
-            (start, rows_in, rows_out),
-            (POINT, 17.into(), 11.into()),
-            "local span"
-        );
-    }
-
-    fn outcome(&self, point: measure::PointName, outcome: measure::OutcomeName) {
-        assert_eq!((point, outcome), (POINT, OUTCOME), "local outcome");
-    }
-}
 
 /// Requires the complete set of concurrency and ownership guarantees.
 fn require_worker<T>(_: &T)
@@ -86,7 +62,16 @@ where
 fn listing_matches() {
     span::<_, measure::Unmeasured>(&OFF);
     service_value(OFF);
-    span::<_, measure::PointName>(&Local);
+    let recording = crate::support::instruments::recorder::Recorder::default();
+    span::<_, measure::PointName>(&recording);
+    assert_eq!(
+        recording.events(),
+        [
+            crate::support::instruments::recorder::Event::Enter(POINT),
+            crate::support::instruments::recorder::Event::Outcome(POINT, OUTCOME),
+            crate::support::instruments::recorder::Event::Leave(POINT, 17.into(), 11.into()),
+        ]
+    );
     let point: types::PointName = service::point_literal(b"example.point");
     let outcome: types::OutcomeName = service::outcome_literal(b"refused");
     assert_eq!(POINT, point, "point constructors agree");
@@ -110,7 +95,7 @@ fn listing_matches() {
     value(types::Unmeasured);
     name(point);
     let status = Command::new("python3")
-        .arg("tests/listing/check_paths.py")
+        .arg("tests/suites/instruments/check_paths.py")
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .status()
         .expect("start rustdoc path check");

@@ -1584,13 +1584,8 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
-template = "idiomatic.ryo/paired-benchmark-report"
-file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
-description = "The benchmark's table writer and the executable test for incomplete timing data."
-
-[[templates]]
 template = "idiomatic.ryo/rustdoc-listing-probe"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/listing/check_paths.py"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py"
 description = "Walk the built rustdoc index from measure's public API test."
 
 [[templates]]
@@ -1751,3 +1746,49 @@ template = "idiomatic.arch/doc-page"
 file = "crates/domain/AGENTS.md"
 params = { page = "AGENTS" }
 description = "Contributor instructions that route domain work to the shared ownership skill."
+
+[[specs]]
+alias = "measure-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-measure"]
+
+[[rules]]
+alias = "domain-measure-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-measure/**"]
+[rules.params]
+links = []
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-measure/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites/instruments.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/cases.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv"
+description = "The production span records declared by the sibling capture manifest."
+
+[[rules]]
+rule = "idiomatic.ryo/must-use-reason"
+include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
+
+[[rules]]
+rule = "idiomatic.ryo/nonblank-ignore-reason"
+include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]

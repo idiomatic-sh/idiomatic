@@ -89,6 +89,46 @@ Build 139 reference figures for orientation. The gate remeasures both arms in on
 | pandas | 10.260 | 2.142 | 361.3 | 77.5 | 2,525 | 297.8 | 1.85% |
 | fastapi | 1.990 | 0.807 | 240.0 | 33.9 | 836 | 298.5 | 1.67% |
 
+### 2.2 Landing a crate PR
+
+Verify the exact crate PR head before stacking a dependent implementation. From the Ryo Cargo
+workspace, run the package checks below with each work order’s applicable toolchain and lockfile.
+
+```sh
+cargo fmt -p "$pkg" -- --check
+RUSTFLAGS=-Dwarnings cargo check --locked --offline --all-targets --all-features -p "$pkg"
+cargo clippy --locked --offline --all-targets --all-features -p "$pkg" -- -D warnings
+cargo test --locked --offline --all-features --no-fail-fast -p "$pkg"
+```
+
+Run the applicable unit, integration, doc, native UI/BDD and isolated allocation tests. Run the package's
+real-data replays and compare the checked answers and costs on the same capture. Run the full Tastemaker
+check scoped to the package and all other applicable lints from section 5. Record commands, revision,
+results and remaining findings.
+
+When a Rust declaration uses `#[must_use]`, put the reason at the declaration, for example
+`#[must_use = "Dropping the guard releases the lock."]`. The compiler shows this message to
+the caller. Tastemaker's `idiomatic.ryo/must-use-reason` checks the built-in attribute on
+all Ryo package source and test targets, including attributes inside `cfg_attr`. It requires a
+string literal containing a non-whitespace character after Rust decodes it. A raw string is
+valid. Macro expressions such as `concat!(…)` and `include_str!(…)` must be replaced by the
+literal reason. Tastemaker checks written attributes before macro expansion. Review checks that
+the reason explains the consequence of ignoring this particular result.
+
+Every ignored test states why it is skipped. Clippy's `ignore_without_reason` checks bare
+`#[ignore]`. Tastemaker's `idiomatic.ryo/nonblank-ignore-reason` rejects an explicit empty
+or whitespace-only string, including one inside `cfg_attr`.
+
+When a public contract changes, compile every already migrated consumer affected by that contract
+against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
+the new revision. A package passes when all applicable checks pass and findings are resolved.
+An unchanged baseline count or a passing replay accounts for only the check it measures.
+
+At the first stack head that links the whole engine, run the integrated program on the pinned
+real corpus. Verify its outputs and that the profiling kit reaches the declared component
+points. The package gates provide feedback as each crate lands; the integrated run verifies
+the linked path across crate boundaries.
+
 ## 3. Steps
 
 ### Step 1. Prepare the branch
