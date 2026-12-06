@@ -138,7 +138,28 @@ def doctests(cargo, root, rows, prefix):
         dest = row["destination_path"].removeprefix(prefix)
         if not dest.startswith("src/") or not dest.endswith(".rs") or "doctest" not in row["what_it_proves"].lower():
             continue
-        if "compile_fail" not in (row["test_name"] + row["what_it_proves"]):
+        name = row["test_name"]
+        if "compile_fail" not in (name + row["what_it_proves"]):
+            # A public item's fully qualified rustdoc owner identifies a required runnable example.
+            if re.fullmatch(r"\w+(?:::\w+)+", name):
+                lines = (root / dest).read_text().splitlines()
+                passed = re.findall(
+                    rf"^test .*{re.escape(dest)} - {re.escape(name)} \(line (\d+)\) \.\.\. ok$",
+                    output, re.M,
+                )
+                # Rustdoc may count a compile-only example as passed. Inspect the fence whose
+                # location it reported; ordinary executable fences may include an edition.
+                def runnable(number):
+                    fence = re.search(r"(?:`{3,}|~{3,})(.*)$", lines[int(number) - 1])
+                    if not fence:
+                        return False
+                    attributes = re.findall(r"[\w-]+", fence[1])
+                    return not any(
+                        a in {"no_run", "compile_fail", "should_panic", "ignore"} or a.startswith("ignore-")
+                        for a in attributes
+                    )
+                if not any(runnable(number) for number in passed):
+                    raise ValueError(f"{dest}: runnable doctest for {name} did not pass")
             continue
         source = (root / dest).read_text()
         examples = list(re.finditer(r"^.*?```compile_fail", source, re.M))

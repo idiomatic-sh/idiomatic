@@ -234,7 +234,9 @@ Verify the selected current placement against the built package at its own stack
 A domain package keeps its `src/<concept>/<role>_test.rs` unit tests. Cross-module behavior through the
 package's public interface belongs in a contract suite. An allocation guarantee belongs in an allocation
 suite. The crate's requirements and test inventory determine which subjects need each kind. Write ordinary
-Rust `#[test]` functions. `ReplayCase` applies to benchmarks. Domain tests need no common trait.
+Rust `#[test]` functions. When an optional test needs an external prerequisite, name it in
+`#[ignore = "…"]`. Ryo enables Clippy’s `ignore_without_reason` lint. A prescribed case must execute
+and pass in its assigned suite. `ReplayCase` applies to benchmarks. Domain tests need no common trait.
 
 | Package path | Responsibility |
 |---|---|
