@@ -230,10 +230,12 @@ with a borrowed byte slice of the same lifetime. The lookup types module declare
 
 A worker writes into a packed suffix. A snapshot retains its spelling bytes and the latest packed
 index. The first subsequent write opens a fresh suffix. Unchanged states reuse the same view.
-The worker's frozen seed stays separate from its local additions. A packed seed already has a
-membership index. Workers over the same fragmented seed share one lazily initialized index.
-Its first initialization visits the seed's slots once. Each distinct fragmented seed has its own
-initialization cost, including when workers repeatedly fork from different growing snapshots.
+A packed seed already has a membership index. The first child to publish additions on a
+fragmented seed continues its parent's runs. A chain of single-child workers keeps the same
+amortized bounds as one repeatedly shared worker. Further siblings share one lazily initialized
+seed index, kept separate from their local additions. Initialization visits that seed's slots once.
+In a tree with a new branching point at every depth, each distinct branching seed can incur this
+linear cost. Total cost consequently depends on the sum of the sizes of those branching seeds.
 
 Local segments consolidate by slot count. An ordinary lookup probes at most one seed index,
 32 worker-local run indexes, the latest packed segment and the current writable suffix.

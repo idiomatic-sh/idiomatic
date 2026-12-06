@@ -30,7 +30,7 @@ intern hits in the reference capture. Each replay verifies all returned IDs outs
 From `crates/ryo`, run `cargo test --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
 cases with `cargo bench --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
 Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
-`--sample-count 3` mode runs 15 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
+`--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
 In a diagnostic comparison, both builds used optimized code, one worker on CPU 4, the same fixture and
@@ -59,9 +59,13 @@ transitions. Unaffected indexes retain their original addresses. Comparing 256 a
 versions measures the full append/share sequence with distinct spellings in original Django order.
 
 `workers_share_one_index_at_the_common_seed_boundary` takes a 1,023-slot seed built from
-one-slot snapshots. Sixteen independent workers each publish eight private edits. Every publication
-retains the same shared seed index and spelling addresses. One worker's additions stay invisible
-in the other workers. The `shared_seed_workers` growth case measures the first seed normalization
-and all 128 publications together, with seed construction outside the timed interval. A different
-fragmented seed incurs its own first-use normalization. The `share` case prices one uncached
+one-slot snapshots. Sixteen independent workers each publish eight private edits. The first
+continues existing runs. The remaining fifteen retain the same seed index across every publication.
+All sixteen share original spelling addresses and keep private edits invisible to their siblings. The `shared_seed_workers` growth case measures the first seed normalization
+and all 128 publications together, with seed construction outside the timed interval.
+`successive_single_child_layers_keep_the_parent_indexes` checks 1,024 successive first children,
+alternating `layer` and `seeded`, retain byte identity and never trigger seed normalization. The
+`single_child_layers` growth case retains each generation after one distinct Django addition.
+A different seed with multiple children can incur a separate normalization. A repeatedly branching
+lineage can therefore pay once per distinct branching ancestor. The `share` case prices one uncached
 share over a packed seed and a writable suffix.
