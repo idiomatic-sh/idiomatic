@@ -20,20 +20,27 @@ fn blocks() -> u64 {
 }
 fn isolated(qualified: &str) -> bool {
     let (_, name) = qualified.split_once("::").expect("libtest module name");
-    if std::env::var("RYO_DHAT_TEST").as_deref() == Ok(name) {
+    let exact = ["--exact", name, "--test-threads=1", "--nocapture"];
+    if std::env::args().skip(1).eq(exact) {
         return true;
     }
     let output = std::process::Command::new(std::env::current_exe().expect("test executable"))
-        .args(["--exact", name, "--test-threads=1", "--nocapture"])
-        .env("RYO_DHAT_TEST", name)
+        .args(exact)
         .output()
         .expect("run isolated allocation test");
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success(),
+        output.status.success()
+            && stdout
+                .lines()
+                .any(|line| line.starts_with("test result: ok. 1 passed;")),
         "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
+        stdout,
         String::from_utf8_lossy(&output.stderr)
     );
-    print!("{}", String::from_utf8_lossy(&output.stdout));
+    if std::env::args().any(|arg| arg == "--nocapture") {
+        std::io::Write::write_all(&mut std::io::stdout().lock(), &output.stdout)
+            .expect("report isolated observation");
+    }
     false
 }

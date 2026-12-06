@@ -11,6 +11,8 @@ The current package passes 14 unit cases, 21 public contract cases, 16 independe
 
 The primitive slice hash failure recorded in the earlier receipts below is resolved. The transparent `CellWord` uses `zerocopy` for safe allocation-free access to the whole byte slice, preserving the primitive slice's single write to the hasher, including the empty input. The concrete full-engine callers and all required collector readings are integration proofs. The package results establish the component boundary.
 
+The later strict Clippy check with `--no-deps` reaches this table library directly. Its 27 diagnostics are 21 scoped-field visibility findings and six workspace package metadata findings. The library-test target repeats them and adds 14 public port items unused inside the library-test binary. The standard strict check first stops in measure on two scoped fields and the same six metadata findings. The pinned whole-table Tastemaker pass reports 65 broader findings and zero selected replay, suite or closed-placement findings. These include pre-existing scalar naming and module relationships, the error representation, and the prescribed suite and fixture files above the generic file-length limit.
+
 ## Moves and integration
 
 `column_index/value.rs` carries build 139's ordered dense and sparse postings

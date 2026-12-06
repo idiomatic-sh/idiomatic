@@ -213,45 +213,51 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     );
 }
 
+use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use std::sync::{Arc, Mutex};
+
+#[derive(Debug, PartialEq, Eq)]
+enum Event {
+    Enter(PointName),
+    Leave(PointName, RowsIn, RowsOut),
+}
+
+#[derive(Clone, Default)]
+struct Recorder(Arc<Mutex<Vec<Event>>>);
+
+impl Instruments for Recorder {
+    type Start = PointName;
+    fn enter(&self, point: PointName) -> PointName {
+        self.0.lock().expect("event list").push(Event::Enter(point));
+        point
+    }
+    fn leave(&self, start: PointName, rows_in: RowsIn, rows_out: RowsOut) {
+        self.0
+            .lock()
+            .expect("event list")
+            .push(Event::Leave(start, rows_in, rows_out));
+    }
+    fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
+        panic!("table emitted an unexpected outcome");
+    }
+}
+
 #[test]
 fn table_enters_every_point() {
-    use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
-    use std::sync::{Arc, Mutex};
-    #[derive(Clone, Default)]
-    struct Recorder(Arc<Mutex<Vec<(&'static str, Option<(u64, u64)>)>>>);
-    impl Instruments for Recorder {
-        type Start = PointName;
-        fn enter(&self, point: PointName) -> PointName {
-            self.0
-                .lock()
-                .expect("event list")
-                .push((point.into(), None));
-            point
-        }
-        fn leave(&self, point: PointName, inputs: RowsIn, outputs: RowsOut) {
-            self.0
-                .lock()
-                .expect("event list")
-                .push((point.into(), Some((inputs.into(), outputs.into()))));
-        }
-        fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
-            panic!("table emitted an unexpected outcome");
-        }
-    }
     let kit = Recorder::default();
     let mut spare = IndexSpare::default();
     let built = row_lookup::build(2.into(), |_| 11.into(), &mut spare, &kit);
     assert_eq!(row_lookup::get(&built, 11.into()).0.len(), 2);
     let empty = row_lookup::from_keys(0.into(), Vec::new(), &mut spare, &kit);
     assert_eq!(row_lookup::get(&empty, 11.into()).0, []);
-    let point = "table.row_lookup.build";
+    let point = PointName::from("table.row_lookup.build");
     assert_eq!(
         kit.0.lock().expect("events").as_slice(),
         &[
-            (point, None),
-            (point, Some((2, 2))),
-            (point, None),
-            (point, Some((0, 0)))
+            Event::Enter(point),
+            Event::Leave(point, 2.into(), 2.into()),
+            Event::Enter(point),
+            Event::Leave(point, 0.into(), 0.into()),
         ]
     );
 }

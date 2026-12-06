@@ -208,7 +208,8 @@ pub enum ryo_table::table::types::CellKind::File
 pub enum ryo_table::table::types::CellKind::Span
 pub enum ryo_table::table::types::CellKind::Number
 pub enum ryo_table::table::types::CellKind::Flag
-pub struct ryo_table::table::types::CellWord  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub struct ryo_table::table::types::CellWord  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, zerocopy::Immutable, zerocopy::IntoBytes]
+impl core::hash::Hash for ryo_table::table::types::CellWord
 impl core::convert::From<u64> for ryo_table::table::types::CellWord
 impl core::convert::From<ryo_table::table::types::CellWord> for u64
 pub const fn ryo_table::table::service::cell_word_from_le_bytes([u8; 8]) -> ryo_table::CellWord
