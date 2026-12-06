@@ -19,8 +19,8 @@ name = "ryo"
 path = "src/main.rs"
 
 [dependencies]
+ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../crates/sdk" }
 ryo_execution = { package = "idiomatic-sh-ryo-execution", path = "../crates/execution", version = "0.2.0" }
-ryo_execution_runtime = { package = "idiomatic-sh-ryo-execution-runtime", path = "../crates/execution_runtime", version = "0.2.0" }
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../crates/relations", version = "0.2.0" }
 anstream.workspace = true
 clap.workspace = true
@@ -32,7 +32,6 @@ tracing-chrome.workspace = true
 tracing-subscriber.workspace = true
 thiserror.workspace = true
 ryo_core = { package = "idiomatic-sh-ryo-core", path = "../crates/core", version = "0.2.0" }
-ryo_operators = { package = "idiomatic-sh-ryo-operators", path = "../crates/operators", version = "0.2.0" }
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../crates/language", version = "0.2.0" }
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../crates/values", version = "0.2.0" }
 ryo_query_language = { package = "idiomatic-sh-ryo-query_language", path = "../crates/query_language", version = "0.2.0" }
@@ -53,7 +52,9 @@ tikv-jemallocator.workspace = true
 mimalloc.workspace = true
 
 [dev-dependencies]
-ryo_sdk = { package = "idiomatic-sh-ryo-sdk", path = "../crates/sdk" }
+object.workspace = true
+ryo_python = { package = "idiomatic-sh-ryo-python", path = "../languages/python", features = ["fixtures"] }
+sha2.workspace = true
 # The crate itself with the language its tests and benches read, so the tests read that language whatever the defaults, and
 # with `fixtures`, so the replay links the languages the command links (`linked_connections`).
 idiomatic-sh-ryo = { path = ".", features = ["rust", "fixtures"] }

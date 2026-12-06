@@ -4,7 +4,7 @@
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::tokens::types::Token;
-use ryo::languages;
+
 
 /// What a node or a token of a json syntax tree is: a node or a token of the standard, or an extra the standard lacks. The element table
 /// holds its number: the nodes first, then the tokens, then the extras, each in the order of its enum.
@@ -16,34 +16,6 @@ pub(crate) enum Kind {
     Token(Token),
     /// A kind the standard lacks.
     Extra(Extra),
-}
-
-/// Whether an element is a token, a leaf, or a node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Leaf {
-    /// A token.
-    Token,
-    /// A node.
-    Node,
-}
-
-/// Whether an element is the root of its tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rootness {
-    /// The root.
-    Root,
-    /// Anything below it.
-    Inner,
-}
-
-/// The name being made, written to as text: a number is formatted straight into it, with nothing allocated for the file.
-pub(crate) struct NameWriter<'a>(pub &'a mut languages::Symbols);
-
-impl std::fmt::Write for NameWriter<'_> {
-    fn write_str(&mut self, s: &str) -> std::fmt::Result {
-        languages::push_text(self.0, languages::NameText(s));
-        Ok(())
-    }
 }
 
 /// Text of the file, as it is written: what an element spans.

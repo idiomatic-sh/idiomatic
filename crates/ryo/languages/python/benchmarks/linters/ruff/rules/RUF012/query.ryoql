@@ -1,5 +1,5 @@
 import observation_matches from "python/ruff/suppress-matches";
-import annotation_origins from "python/ruff/annotation-origins";
+import updated_annotation_origins from "python/ruff/origins-at-annotation";
 import immutable_annotation from "python/ruff/immutable-annotation";
 import dataclass_decorators from "python/ruff/dataclass-decorators";
 import call_syntax from "python/ruff/calls";
@@ -18,7 +18,7 @@ let annotated_values = select l.class as class, l.statement as statement, l.valu
 let annotation_roots = select annotation as id, file from annotated_values;
 let immutable = immutable_annotation(expressions=annotation_roots);
 let immutable_statements = select l.statement as statement, l.file as file from annotated_values as l join immutable as r on l.annotation = r.id and l.file = r.file;
-let origins = annotation_origins(expressions=annotation_roots);
+let origins = updated_annotation_origins(expressions=annotation_roots);
 let direct_annotation_origins = select l.statement as statement, r.path as path, l.file as file from annotated_values as l join origins as r on l.annotation = r.id and l.file = r.file;
 let subscripts = select id, file from nodes where kind = "subscript";
 let annotation_subscripts = select l.statement as statement, l.annotation as annotation, l.file as file from annotated_values as l join subscripts as r on l.annotation = r.id and l.file = r.file;
@@ -47,8 +47,12 @@ let active_targets = antijoin(left=assignment_targets, right=excluded_targets, l
 let active_statements = select statement, file from active_targets;
 
 let inherits = select declaration as class, occurrence as base, file from "inherits";
-let base_origins = select l.class as class, r.path as path, l.file as file from inherits as l join "qualified-name" as r on l.base = r.id and l.file = r.file;
-let copy_classes = select class, file from base_origins where path = "pydantic.BaseModel" or path = "pydantic.v1.BaseModel" or path = "pydantic.BaseSettings" or path = "pydantic_settings.BaseSettings" or path = "pydantic.BaseConfig" or path = "pydantic.v1.generics.GenericModel" or path = "msgspec.Struct" or path = "sqlmodel.SQLModel";
+let subscript_nodes = select id, file from "semantic-syntax" where kind = "subscript";
+let subscript_class_bases = select l.class as class, l.base as base, l.file as file from inherits as l join subscript_nodes as r on l.base = r.id and l.file = r.file;
+let subscript_class_base_values = select l.class as class, r.child as base, l.file as file from subscript_class_bases as l join "semantic-child" as r on l.base = r.parent and l.file = r.file where r.field = "value";
+let base_expressions = union(left=inherits, right=subscript_class_base_values);
+let base_origins = select l.class as class, r.path as path, l.file as file from base_expressions as l join "qualified-name" as r on l.base = r.id and l.file = r.file;
+let copy_classes = select class, file from base_origins where path in ["pydantic.BaseModel", "pydantic.RootModel", "pydantic.BaseSettings", "pydantic.BaseConfig", "pydantic.generics.GenericModel", "pydantic.v1.BaseModel", "pydantic.v1.BaseSettings", "pydantic.v1.BaseConfig", "pydantic.v1.generics.GenericModel", "pydantic_settings.BaseSettings", "msgspec.Struct", "sqlmodel.SQLModel"];
 let class_definitions = select id as class, name, owner, file from "defines" where kind = "class";
 let base_names = select l.class as child, r.name as name, l.file as file from inherits as l join "identifier" as r on l.base = r.id and l.file = r.file;
 let module_nodes = select id, file from "semantic-syntax" where kind = "module";
@@ -66,29 +70,27 @@ let local_ancestry = closure(edges=local_bases, source="child", destination="par
 let inherited_copy_classes = select l.child as class, l.file as file from local_ancestry as l join copy_classes as r on l.parent = r.class and l.file = r.file;
 let all_copy_classes = union(left=copy_classes, right=inherited_copy_classes);
 let copy_statements = select l.statement as statement, l.file as file from assignments as l join all_copy_classes as r on l.class = r.class and l.file = r.file;
-let ctypes_classes = select class, file from base_origins where path = "ctypes.Structure" or path = "ctypes.LittleEndianStructure" or path = "ctypes.BigEndianStructure" or path = "ctypes.Union" or path = "ctypes.LittleEndianUnion" or path = "ctypes.BigEndianUnion";
+let ctypes_classes = select class, file from base_origins where path in ["ctypes.Structure", "ctypes.LittleEndianStructure", "ctypes.BigEndianStructure", "ctypes.Union", "ctypes.LittleEndianUnion", "ctypes.BigEndianUnion"];
 let inherited_ctypes_classes = select l.child as class, l.file as file from local_ancestry as l join ctypes_classes as r on l.parent = r.class and l.file = r.file;
 let all_ctypes_classes = union(left=ctypes_classes, right=inherited_ctypes_classes);
 let ctypes_fields = select l.statement as statement, l.file as file from named_targets as l join all_ctypes_classes as r on l.class = r.class and l.file = r.file where l.name = "_fields_";
 let all_exclusions_1 = union(left=annotated_exclusions, right=copy_statements);
 let all_exclusions = union(left=all_exclusions_1, right=ctypes_fields);
 
-let mutable_literals = select id, file from nodes where kind = "list" or kind = "dict" or kind = "set" or kind = "list-comp" or kind = "dict-comp" or kind = "set-comp";
+let mutable_literals = select id, file from nodes where kind in ["list", "dict", "set", "list-comp", "dict-comp", "set-comp"];
 let call_syntax_rows = call_syntax();
 let calls = select id, file from call_syntax_rows;
 let functions = select parent, child, file from "semantic-child" where field = "func";
 let callees = select l.id as call, r.child as callee, l.file as file from calls as l join functions as r on l.id = r.parent and l.file = r.file;
 let function_origins = select l.call as id, l.file as file, r.path as path from callees as l join "qualified-name" as r on l.callee = r.id and l.file = r.file;
-let mutable_calls = select id, file from function_origins where path = "builtins.list" or path = "builtins.dict" or path = "builtins.set" or path = "collections.Counter" or path = "collections.OrderedDict" or path = "collections.defaultdict" or path = "collections.deque";
+let mutable_calls = select id, file from function_origins where path in ["builtins.list", "builtins.dict", "builtins.set", "collections.Counter", "collections.OrderedDict", "collections.defaultdict", "collections.deque"];
 let mutables = union(left=mutable_literals, right=mutable_calls);
 let mutable_assignments = select l.statement as statement, l.value as id, l.file as file from assignment_values as l join mutables as r on l.value = r.id and l.file = r.file;
 let eligible_0 = antijoin(left=mutable_assignments, right=all_exclusions, left-on=["statement", "file"], right-on=["statement", "file"]);
 let eligible = select l.statement as statement, l.id as id, l.file as file from eligible_0 as l join active_statements as r on l.statement = r.statement and l.file = r.file;
 let candidates = select l.id as id, l.file as file, r.span as span, r."start-line" as line from eligible as l join "source-location" as r on l.id = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidates, codes="^(?:RUF012)$");
-let violations_rows = select id, file, span from candidates;
-let violations = antijoin(left=violations_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "RUF012"});
+let violations_matches = observation_matches(candidates=candidates, code="RUF012");
+let violations = antijoin(left=candidates, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","RUF012") as code from violations_matches where scope<2;
 observe ruf100_used as noqa_matches;
 emit violations subject file key(id);

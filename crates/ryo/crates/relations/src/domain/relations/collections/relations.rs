@@ -90,6 +90,12 @@ pub mod binding_read;
 /// Optional static binding analysis.
 pub mod binding_use;
 
+/// Optional schedule-order name resolution.
+pub mod binding_resolution;
+
+/// Optional lookup path: the namespaces a name is looked up in.
+pub mod lookup_scope;
+
 /// Optional static binding analysis.
 pub mod binding_shadow;
 
@@ -102,6 +108,7 @@ pub mod module_identity;
 pub mod project_namespace_membership;
 
 /// File-wide compiler-language features with explicit known enabled/disabled values.
+pub mod annotation_evaluation;
 pub mod compiler_feature;
 
 /// Optional physical token successor and matching-delimiter metadata.

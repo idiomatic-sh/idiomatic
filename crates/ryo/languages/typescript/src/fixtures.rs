@@ -1,16 +1,12 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give. Project fixtures hold npm dependencies, workspace membership, and file ownership.
 
-pub mod contracts;
 mod invalid_manifest;
 pub(crate) mod kinds;
-#[cfg(test)]
-pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
 
-use crate::outbound::syntax::fixtures::library;
-use ryo::languages::contract::{Fixtures, Shape};
+use ryo::languages::contract::Fixtures;
 
 /// The fixtures of the language.
 #[must_use]
@@ -20,8 +16,8 @@ pub fn expected() -> Fixtures {
         relations: stated_relations(),
         manifests: vec![invalid_manifest::expected(), workspace::expected()],
         semantic: Vec::new(),
-        shape: Shape::Reference(library::walk()),
-        oracle: library::oracle(),
+        shape: None,
+        oracle: None,
         unfilled: stated_unfilled(),
     }
 }

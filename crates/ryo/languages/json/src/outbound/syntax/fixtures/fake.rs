@@ -12,17 +12,20 @@ use ryo::languages;
 pub(crate) struct SyntaxFake;
 
 impl SyntaxPort for SyntaxFake {
-    fn read(
+
+    fn walk(
         &self,
         text: SourceText<'_>,
         _dialect: Dialect,
-        builder: &mut languages::TableBuilder<'_>,
+        _decodings: &mut crate::domain::file_view::types::Decodings,
+        builder: &mut languages::NodeTableBuilder<'_>,
     ) {
+        use languages::{FieldCode, node_table};
         let end = languages::Offset(u32::try_from(text.0.len()).unwrap_or(u32::MAX));
         let start = languages::Offset(0);
-        languages::enter_node(builder, kind_bits(Kind::Node(Node::JsonText)), start);
-        languages::token(builder, kind_bits(Kind::Token(Token::Ws)), start, end);
-        languages::leave_node(builder, end);
+        node_table::enter_node(builder, kind_bits(Kind::Node(Node::JsonText)), FieldCode(0), start);
+        node_table::token(builder, kind_bits(Kind::Token(Token::Ws)), FieldCode(0), start, end);
+        node_table::leave_node(builder, end);
     }
 }
 

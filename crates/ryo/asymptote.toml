@@ -1,4 +1,11 @@
 [[tools]]
+id = "design-contracts"
+group = "lint"
+run = ["asymptote", "check", "--root", "design/contracts", "--groups", "docs,contracts"]
+timeout-seconds = 1800
+inputs = [".", "../tastemaker", "../../.vale", "../../.vale.ini", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
 id = "cargo-fmt"
 group = "lint"
 run = ["cargo", "fmt", "--all", "--", "--check"]
@@ -9,9 +16,9 @@ inputs = [".", "../../rustfmt.toml", "../../rust-toolchain.toml"]
 [[tools]]
 id = "tastemaker"
 group = "lint"
-# ryo's gate is Tastemaker, the release the root's tastemaker.toml pins.
+# The checkout CLI runs these rules with the Ryo revision pinned in Tastemaker's lock.
 # `tm check` reads every tastemaker.lock of the repository (a version no lock reads is refused), so the whole tree is its input.
-run = ["tm", "check", "--format", "sarif"]
+run = ["cargo", "run", "--quiet", "--locked", "--manifest-path", "../tastemaker/Cargo.toml", "--bin", "tm", "--", "check", "--format", "sarif"]
 output = "sarif"
 timeout-seconds = 1800
 inputs = [".", "../../tastemaker", "../.."]
@@ -57,9 +64,57 @@ group = "check"
 # the inputs are the whole workspace (`.`), with what ryo's tests read beyond it (../tastemaker, ../../tastemaker) and the
 # template's entries first. Every test tool of ryo names the same: inputs are coarse and safe. The BDD runners and the doctests,
 # which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-core) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-query_language) | package(=idiomatic-sh-ryo-sdk) | package(=idiomatic-sh-ryo-values) | package(=idiomatic-sh-ryo-benchmark) | package(=idiomatic-sh-ryo-benchmark-contracts) | package(=idiomatic-sh-ryo-derived) | package(=idiomatic-sh-ryo-execution) | package(=idiomatic-sh-ryo-execution-domain) | package(=idiomatic-sh-ryo-execution-runtime) | package(=idiomatic-sh-ryo-matching) | package(=idiomatic-sh-ryo-operators) | package(=idiomatic-sh-ryo-relations)"]
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-benchmark) | package(=idiomatic-sh-benchmark-contracts) | package(=idiomatic-sh-ryo-core) | package(=idiomatic-sh-ryo-execution) | package(=idiomatic-sh-ryo-execution-domain) | package(=idiomatic-sh-ryo-executor) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-matching) | package(=idiomatic-sh-ryo-query_language) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-sdk) | package(=idiomatic-sh-ryo-values)"]
 timeout-seconds = 3600
 inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker", ".", "../tastemaker"]
+
+[[tools]]
+id = "joined-lints"
+group = "lint"
+run = ["bash", "-c", '''set -euo pipefail
+cd tmp
+cargo fmt --all -- --check
+cargo metadata --no-deps --locked --offline --format-version 1 | jq -j '.packages[].manifest_path + "\u0000"' | xargs -0 -r cargo-machete
+cargo-deny --config ../deny.toml check bans licenses sources
+cargo clippy --workspace --all-targets --all-features --locked --offline -- -D warnings
+''']
+timeout-seconds = 1800
+inputs = [".", "../../tools/instrumentation", "../../rustfmt.toml", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "joined-build"
+group = "check"
+run = ["bash", "-c", '''set -euo pipefail
+RUSTFLAGS=-Dwarnings cargo check --manifest-path tmp/Cargo.toml --workspace --all-targets --all-features --locked --offline
+cargo test --manifest-path tmp/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline
+cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-replay --bench instrumentation -- --samples 3
+cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-table --bench performance
+cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance
+cargo bench --manifest-path tmp/Cargo.toml --locked --offline -p idiomatic-sh-ryo-symbols --bench performance -- --sample-count 3
+''']
+timeout-seconds = 3600
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "domain-suites"
+group = "check"
+run = ["python3", "scripts/verify-domain-suites.py"]
+timeout-seconds = 3600
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
+id = "table-measure-capture"
+group = "check"
+run = ["python3", "design/contracts/domain/table/check_measure_trace.py"]
+timeout-seconds = 60
+inputs = ["design/contracts/domain/table/check_measure_trace.py", "crates/domain/idiomatic-sh-ryo-table/tests/fixtures", "tools/benchmark/tests/fixtures"]
+
+[[tools]]
+id = "tree-table-instrumentation-fit"
+group = "check"
+run = ["python3", "design/contracts/domain/table/check_tree_fit.py"]
+timeout-seconds = 900
+inputs = [".", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "test-cli"
@@ -87,6 +142,14 @@ timeout-seconds = 3600
 inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
 
 [[tools]]
+id = "test-operator-catalog-doc"
+group = "check"
+# Keep the nightly rustdoc listing of the shipped query operator catalog nonempty.
+run = ["bash", "-c", "set -euo pipefail; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-values --doc -- --list domain::query_operators); grep -Eq ': test$' <<< \"$listing\""]
+timeout-seconds = 3600
+inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+
+[[tools]]
 id = "cargo-doc"
 group = "check"
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -97,25 +160,16 @@ inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 [[tools]]
 id = "test-boundary-contract"
 group = "check"
-# The execution crate's boundary contract suite, its ignored tests too: it fails when the suite lists no test.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(test) & binary(=boundary_contract)"]
+# The SDK integration suite for the caller-provided language boundary, its ignored tests too: it fails when the suite lists no test.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-sdk) & kind(test) & binary(=lint_provider)"]
 timeout-seconds = 3600
 inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "test-execution-use-case"
 group = "check"
-# The execution use case's tests in the execution crate's lib, its ignored tests too: it fails when none is listed.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)"]
-timeout-seconds = 3600
-inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
-
-[[tools]]
-id = "test-operators-doc"
-group = "check"
-# The operators crate's doctests exist: test-doc runs them on nightly; this fails when none is listed. The listing is read whole
-# before grep looks in it: `grep -q` quits at its first match, and the rustdoc still writing the list would fail on the closed pipe.
-run = ["bash", "-c", "set -euo pipefail; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""]
+# The executor's check-session tests, including live provider fault and publication cases, its ignored tests too: it fails when none is listed.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-executor) & kind(lib) & test(/^check_session::/)"]
 timeout-seconds = 3600
 inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 
@@ -208,6 +262,14 @@ inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 
 
 [[tools]]
+id = "profile"
+group = "profile"
+run = ["benchmark-collector", "profile", "languages/{lang}/benchmarks/linters/{linter}"]
+output = "bmf"
+timeout-seconds = 21600
+inputs = ["languages/{lang}", "languages/{lang}/benchmarks/linters/{linter}", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
 id = "test-language"
 group = "check"
 # Each language's tests, one tool per directory of `languages` (the capture), each reported on its own. `--workspace` builds
@@ -258,7 +320,7 @@ group = "bench"
 # `bench` job judges these alone: a shared runner moves the run's times from run to run, so they are `bench-timing`'s,
 # which no pull request is judged by. The whole process tree runs on processors 0-3 with RAYON_NUM_THREADS=4, and the collector refuses any
 # processor count but four. benchmarks.yml's hand-run bench-seed job seeds the lock on the runner that judges it.
-run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench", "languages/{lang}/benchmarks/linters/{linter}"]
+run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "benchmark-collector", "bench", "languages/{lang}/benchmarks/linters/{linter}"]
 output = "bmf"
 tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
 timeout-seconds = 21600
@@ -272,7 +334,7 @@ group = "bench-timing"
 # by them. It repeats the whole bench, so no workflow runs it (no job runs the bench twice): a developer runs it alone to
 # read a change's cost. The one pin of every timed measure: the whole process tree runs on processors 0-3 with
 # RAYON_NUM_THREADS=4.
-run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench-timing", "languages/{lang}/benchmarks/linters/{linter}"]
+run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "benchmark-collector", "bench-timing", "languages/{lang}/benchmarks/linters/{linter}"]
 output = "bmf"
 tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
 timeout-seconds = 21600

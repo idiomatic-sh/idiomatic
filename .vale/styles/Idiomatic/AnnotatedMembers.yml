@@ -1,0 +1,7 @@
+extends: existence
+message: "Unannotated field or variant: every struct field and enum variant in a snippet needs a `///` line above it saying what it holds and why (as rustc's missing_docs and clippy's missing_docs_in_private_items require of code)."
+level: error
+scope: raw
+nonword: true
+raw:
+  - '(?m)^[ \t]*(?:[^/#\s`|][^\n]*|/[^/\n][^\n]*|//[^/\n][^\n]*|#[^\[\n][^\n]*)?\n[ \t]+(?:pub(?:\([a-z]+\))? )?(?:[a-z_][a-z0-9_]*: [A-Za-z&(\[]|[A-Z][A-Za-z0-9]*(?:\(|,| \{))'

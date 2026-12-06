@@ -14,8 +14,36 @@ pub use crate::domain::language::types::LanguageName;
 #[doc(hidden)]
 pub use macros::link::link;
 
+#[doc(hidden)]
+pub use macros::link::walking;
+
 /// Open on purpose: a language implements it, and nothing else does.
 pub use ryo_language::inbound::use_cases::parse::interface::ParseUseCase as Parse;
+
+/// Open on purpose: the walk contract a language implements for the engine, beside `Parse` until the swap deletes `Parse`.
+pub use ryo_language::inbound::use_cases::walk::interface::WalkUseCase as Walk;
+pub use ryo_language::inbound::use_cases::walk::errors::WalkError;
+/// The one adapter from a language's walk to the numbered visit.
+pub use ryo_language::inbound::use_cases::walk::numbered::NumberedWalk;
+pub use ryo_language::inbound::use_cases::walk::types::{FileVisit, RelationNeeds, WalkRequest};
+/// Open on purpose: a language implements it, through `ryo::fills!` items, and nothing else does.
+pub use ryo_language::domain::fillers::types::Fillers;
+pub use ryo_language::domain::fillers::types::{FieldNames, Fill, FillItem, KeyedFillItem, WalkKinds, WalkVocabulary};
+pub use ryo_language::domain::facts::types::{CellWord, FactAnswer, FactSource, FileCompleteness, FileFacts, FileWords, NamedRequest, FillExtent, FilledColumn, FilledColumns, FillerSentence, PartialRows, Wanted};
+pub use ryo_language::domain::fixed_names::{errors::FixedNamesError, types::{CheckedNames, FixedNames, FixedWord}};
+pub use ryo_language::domain::node_table::types::{
+    ByteSpan, ElementSets, EmbeddedRoot, EmbeddedSpan, EmbeddedText, FieldCode, KindSet, KindsPresent, NodeTable, NodeTableBuilder,
+    PresenceWord,
+};
+pub use ryo_relations::domain::relations::types::{NodeExtent, RelationSize};
+/// The node table's builder calls and readers, under their own names beside today's builder calls until the swap.
+pub use ryo_language::domain::node_table::service as node_table;
+/// The words of a file and the `syntax-error` rows every language writes.
+pub use ryo_language::domain::facts::service as facts;
+/// The check a language's fixed names pass before they become base words of a run.
+pub use ryo_language::domain::fixed_names::service as fixed_names;
+/// The fact source a walk lends over the language's fillers, and the run of one `fills!` item.
+pub use ryo_language::domain::fillers::service as fillers;
 
 pub use ryo_language::domain::answers::types::SemanticAnswers;
 pub use ryo_language::domain::answers::types::Semantics;
@@ -26,6 +54,10 @@ pub use ryo_language::domain::semantics::types::{
 pub use ryo_language::domain::semantics::types::{SemanticSession, SemanticSlot};
 
 pub use ryo_language::inbound::use_cases::parse::types::ParseRequest;
+/// Provider declarations and answers for additional file-scoped relations.
+pub use ryo_language::inbound::use_cases::parse::named::{FileProject, FileRelation, FileRelations, FileRows, NumberedFacts, NumberedFile, NumberedReader, NumberedVisit, SourceWords, Spelling};
+/// A provider column in its native symbol and numbered-file dictionary.
+pub use ryo_relations::domain::relations::types::FactColumn;
 
 pub use ryo_language::inbound::use_cases::parse::types::ParseConfigurationIdentity;
 
@@ -38,7 +70,7 @@ pub use ryo_language::inbound::use_cases::parse::types::{
 pub use ryo_language::inbound::use_cases::project::interface::ProjectUseCase as Project;
 
 pub use ryo_language::domain::project_context::service::{search_roots, state as entry_state};
-pub use ryo_language::domain::project_context::types::ObservedEntryState;
+pub use ryo_language::domain::project_context::types::{EntryObservation, ObservedEntries, ObservedEntryState, ProjectSearchScope};
 pub use ryo_language::inbound::use_cases::project::types::ProjectRequest;
 
 pub use ryo_language::inbound::use_cases::project::types::ManifestFile;
@@ -61,7 +93,6 @@ pub use ryo_language::inbound::use_cases::parse::types::KindName;
 
 pub use ryo_relations::domain::relations::types::RowKind;
 
-pub use ryo_language::domain::answers::service::source_locations;
 
 /// What a language's tool or library said when a use case failed.
 pub use ryo_language::domain::reasons::types::ToolMessage;
@@ -94,7 +125,7 @@ pub use ryo_language::domain::builders::service::retain_for_semantics;
 pub use ryo_language::domain::builders::service::set_syntax_acceptance;
 pub use ryo_language::domain::elements::service::syntax_acceptance;
 /// Take what a read kept for a semantic session out of the table.
-pub use ryo_language::domain::elements::service::take_semantics;
+pub use ryo_language::domain::elements::service::{retained_parse, take_semantics};
 
 /// Say a kind of edge or step in the words of `flow-edge` and `flow-step`.
 pub use ryo_language::domain::flow::service::{flow_edge_word, flow_step_word};
@@ -180,9 +211,7 @@ pub use ryo_language::domain::elements::service::{
     has_incomplete_lexical_stream, has_incomplete_syntax,
 };
 
-pub use ryo_language::domain::expansions::service::adopt;
 
-pub use ryo_language::domain::expansions::service::release;
 
 pub use ryo_language::domain::diagnostics::types::Diagnostic;
 
@@ -262,8 +291,6 @@ pub use ryo_language::domain::builders::service::builder_position;
 pub use ryo_language::domain::completion::service::{name_field, write_fields};
 pub use ryo_language::domain::elements::service::embedded_source_at;
 pub use ryo_language::domain::elements::service::{field_at, field_name_at, origin_at};
-pub use ryo_language::domain::expansions::service::mark_expansion;
-pub use ryo_language::domain::expansions::service::{embedded_expressions, write_embedded};
 pub use ryo_language::domain::notes::types::Noted;
 pub use ryo_language::domain::symbols::types::ByteSlice;
 pub use ryo_relations::domain::elements::types::{ElementOrigin, ExpansionId};
@@ -327,7 +354,7 @@ pub use ryo_language::domain::files::types::ProjectEntries;
 
 pub use ryo_relations::domain::parameter_kind::types::ParameterKind;
 
-pub use ryo_relations::domain::relations::types::Rows;
+pub use ryo_relations::domain::relations::types::{RowWriter, Rows};
 
 pub use ryo_language::inbound::use_cases::project::types::Refused;
 
@@ -362,14 +389,14 @@ pub use ryo_language::domain::answers::service::{
 
 pub use ryo_relations::domain::catalog::types::OptionalCapability;
 
-/// What a completion was given: a prepared model only when the request reads what completion adds.
-pub use ryo_language::application::completion::service::completion_requirement;
-/// Lend the file model prepared by the common completion boundary; it cannot initialize or mark readiness.
-pub use ryo_language::application::completion::service::with_file_model;
 /// Append embedded syntax without resetting the native population.
-pub use ryo_language::domain::expansions::service::append_embedded;
 
 /// Semantic preparation requirement declared by syntax completion.
 pub use ryo_language::domain::elements::types::CompletionRequirement;
 
 pub use ryo_language::domain::files::service::primary_role_from_manifests;
+
+pub use ryo_language::domain::elements::{service::native_table, types::{NativeColumns, NativeReader, NodeAccess}};
+pub use ryo_relations::domain::elements::types::Expanded as ExpandedPosition;
+
+pub use ryo_language::domain::expansions::service::{adopt, append_embedded, embedded_expressions, mark_expansion, release, write_embedded};

@@ -1,0 +1,35 @@
+description = "Tests supply their own doubles for another package's traits."
+why = "Tests supply their own doubles for another package's traits."
+query = '''
+let providers = select owner, decoded as package from "entry" where key = "double-owner";
+let clients = select owner, decoded as package from "entry" where key = "test-owner";
+let foreign = select l.owner as owner from providers as l join clients as r on l.owner = r.owner where l.package != r.package;
+let doubles = select owner, file, span, decoded as provider from "entry" where key = "double";
+let denied = select l.file as file, l.span as span, l.provider as provider from doubles as l join foreign as r on l.owner = r.owner;
+let unread = select file, span, decoded as provider from "entry" where key = "untyped-test";
+let findings = union(left=denied, right=unread);
+emit findings subject "file" key("span","provider");
+'''
+[diagnostic]
+primary = "span"
+message = "Test double ownership requires local typed evidence: {provider}"
+help = "Tests supply their own doubles for another package's traits."
+[given]
+include = ["checklist-evidence.toml"]
+files."checklist-evidence.toml" = '''
+double-owner = "own"
+test-owner = "own"
+double = "own::Fake"
+'''
+[[scenarios]]
+id = "satisfied"
+scenario = "The evidence satisfies the checklist."
+[[scenarios]]
+id = "violation"
+scenario = "One declaration lacks its required evidence."
+given.files."checklist-evidence.toml" = '''
+double-owner = "other"
+test-owner = "own"
+double = "other::Fake"
+'''
+then.findings = [{ path = "checklist-evidence.toml", line = 3 }]

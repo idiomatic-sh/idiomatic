@@ -1,0 +1,99 @@
+description = "A language crate in the scaffold replay."
+why = "Exercise the CLI against private templates and a local language contract."
+closed = false
+templates = [
+  { description = "The language manifest file.", template = "manifest", file = "Cargo.toml", params = { lang = { param = "lang" } } },
+  { description = "The language library file.", template = "library", file = "src/lib.rs" },
+  { description = "The language parser file.", template = "parser", file = "src/inbound/contracts/parse/contract.rs" },
+  { description = "The language extension file.", template = "extension", file = "src/domain/language/constants.rs" },
+  { description = "The language sample file.", template = "sample", file = "src/domain/language/service_test.rs" },
+  { description = "The language bench file.", template = "bench", file = "benchmarks/provider/bench.rs" },
+  { description = "The language readme file.", template = "readme", file = "README.md", params = { lang = { param = "lang" } } },
+  { description = "The language expected file.", template = "expected", file = "tests/fixtures/relations/{relation}/expected.rs" },
+  { description = "The language input file.", template = "input", file = "tests/fixtures/relations/{relation}/input.{ext}" },
+]
+
+[params]
+lang = { type = "identifier", from = "directory-name", description = "The language directory." }
+
+[given]
+at = "demo"
+params = { lang = "demo" }
+files."demo/src/lib.rs" = '''
+#[path = "inbound/contracts/parse/contract.rs"]
+pub mod contract;
+#[path = "domain/language/constants.rs"]
+pub mod constants;
+#[cfg(test)]
+#[path = "domain/language/service_test.rs"]
+mod service_test;
+'''
+files."demo/src/inbound/contracts/parse/contract.rs" = '''
+use languages::{AbsenceCause, Reader, Support};
+
+pub struct Parser;
+impl languages::Parse for Parser {
+    type FileModel = ();
+    fn capabilities(&self) -> &'static [languages::OptionalCapability] {
+        &[]
+    }
+    fn readers(&self) {
+        languages::native_semantic_syntax();
+        languages::native_semantic_child();
+        languages::source_locations();
+    }
+    fn semantics(&self) -> languages::SemanticAnswers<'_> {
+        languages::SemanticAnswers::Absent
+    }
+    fn indent_region(&self) -> Support<Reader<languages::IndentRegion, Self::FileModel>> {
+        languages::absent(AbsenceCause::NotYetRead)
+    }
+}
+'''
+files."demo/src/domain/language/constants.rs" = '''
+pub const EXTENSION: &str = ".ts";
+'''
+files."demo/src/domain/language/service_test.rs" = '''
+#[test]
+fn recognizes_source() {
+    assert!("src/main.ts".ends_with(crate::constants::EXTENSION));
+}
+'''
+files."demo/benchmarks/provider/bench.rs" = '''
+fn main() {
+    assert!("generated.ts".ends_with(".ts"));
+}
+'''
+files."demo/README.md" = '''
+# demo
+The zz_parser parser reads `.ts` files.
+'''
+files."demo/tests/fixtures/relations/syntax_tree/expected.rs" = '''
+pub const RELATION: &str = "syntax_tree";
+'''
+files."demo/tests/fixtures/relations/syntax_tree/input.ts" = '''
+fixture
+'''
+
+[[scenarios]]
+id = "complete"
+scenario = "The language has every file."
+given.files."demo/Cargo.toml" = '''
+[package]
+name = "idiomatic-sh-ryo-demo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+languages = { package = "language-contract", path = "../../contract" }
+
+[[bench]]
+name = "provider"
+path = "benchmarks/provider/bench.rs"
+harness = false
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing manifest is reported."
+then.findings = [{ rule = "replay/language/manifest#count", path = "demo" }]

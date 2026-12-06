@@ -1,0 +1,8 @@
+version = 1
+dependencies = ["replay"]
+
+[packages.replay]
+path = "definitions"
+
+[packages.replay.specs]
+language = "0.1.0"

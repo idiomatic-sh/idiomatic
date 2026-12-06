@@ -1,0 +1,56 @@
+description = "A role with a handwritten function body has a sibling role_test.rs. Each role test has a corresponding role and a test function."
+why = "A scalar constructor, schema operation or service algorithm has behavior to exercise. A declaration or derive alone needs no artificial test. A contract may also have a test even when all its methods are signatures. The rule observes source function bodies. Macro expansion and the sufficiency of a test remain matters for the crate's tests and review."
+
+query = '''
+let files = project(from="filesystem.file", columns=["path"]);
+let source = capture(from=files, path="path", pattern="{*dir}/{role}.rs", captures=["dir", "role"]);
+let roles = select * from source where role in ["interface", "service", "types", "schema", "constants", "errors", "item"];
+let tests = capture(from=files, path="path", pattern="{*dir}/{role}_test.rs", captures=["dir", "role"]);
+let proofs = select * from tests where role in ["interface", "service", "types", "schema", "constants", "errors", "item"];
+let functions = select id, file from "syntax-tree" where kind = "fn" and text = "";
+let blocks = select id from "syntax-tree" where kind = "block-expr" and text = "";
+let body-edges = select l.parent as id from "syntax-child" as l join blocks as r on l.child = r.id;
+let bodies = select l.file as path from functions as l join body-edges as r on l.id = r.id;
+let behavior = select l.path as path, l.dir as dir, l.role as role from roles as l join bodies as r on l.path = r.path;
+let unproven = antijoin(left=behavior, right=proofs, left-on=["dir", "role"], right-on=["dir", "role"]);
+let missing = extend(from=unproven, values={"problem": "has a function body without a sibling proof"});
+let orphans = antijoin(left=proofs, right=roles, left-on=["dir", "role"], right-on=["dir", "role"]);
+let unpaired = extend(from=orphans, values={"problem": "is a proof with no corresponding role"});
+let paired = select l.path as path, l.role as role, l.dir as dir from proofs as l join roles as r on l.dir = r.dir and l.role = r.role;
+let test-attrs = select declaration from "decorates" where target = "test" or glob_any(target, "*::test");
+let runners = select l.file as path from functions as l join test-attrs as r on l.id = r.declaration;
+let empty = antijoin(left=paired, right=runners, left-on=["path"], right-on=["path"]);
+let empty-proof = extend(from=empty, values={"problem": "has no test function"});
+let missing-pairs = union(left=missing, right=unpaired);
+let findings = union(left=missing-pairs, right=empty-proof);
+emit findings subject "path" key("path", "problem");
+'''
+
+[diagnostic]
+primary = "path"
+message = "`{path}` {problem}"
+help = "Pair {role}.rs and {role}_test.rs in the same directory. Test the role's observable behavior."
+
+[given]
+include = ["src/**/*.rs"]
+
+[[scenarios]]
+id = "declarations-and-behavior"
+scenario = "A declaration stands alone. A schema operation has its own proof."
+given.files.'src/table/types.rs' = 'pub struct Count(pub usize);'
+given.files.'src/table/schema.rs' = 'pub struct Schema(pub usize); pub fn width(schema: &Schema) -> usize { schema.0 }'
+given.files.'src/table/schema_test.rs' = '#[test] fn width() { assert_eq!(super::schema::width(&super::schema::Schema(2)), 2); }'
+
+[[scenarios]]
+id = "unpaired"
+scenario = "Both a missing conversion proof and a proof copied away from its role are reported."
+given.files.'src/table/types.rs' = 'pub struct Count(pub usize); impl From<usize> for Count { fn from(n: usize) -> Self { Self(n) } }'
+given.files.'src/lookup/types_test.rs' = '#[test] fn count() {}'
+then.findings = [{ path = "src/table/types.rs" }, { path = "src/lookup/types_test.rs" }]
+
+[[scenarios]]
+id = "empty-companion"
+scenario = "A helper on its own in a correctly named proof file registers no test."
+given.files.'src/table/schema.rs' = 'pub struct Schema(pub usize);'
+given.files.'src/table/schema_test.rs' = 'fn exercise() { assert_eq!(1, 1); }'
+then.findings = [{ path = "src/table/schema_test.rs" }]

@@ -39,8 +39,6 @@ mod base;
 mod cargo;
 #[path = "../fixtures/replay/copy.rs"]
 mod copy;
-#[path = "../fixtures/replay/counting.rs"]
-mod counting;
 #[cfg(any(feature = "go", feature = "typescript", feature = "python"))]
 #[path = "../fixtures/replay/ecosystems.rs"]
 mod ecosystems;
@@ -78,6 +76,7 @@ mod rule_fixtures;
 mod scenarios;
 mod sdk;
 mod snapshot;
+mod walked;
 
 use std::sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 

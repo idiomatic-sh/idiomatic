@@ -1,0 +1,208 @@
+//! Replay and synthetic growth cases for `row_lookup`.
+
+use divan::Bencher;
+use instrumentation::Instruments;
+use ryo_replay::{Preparation, ReplayCase};
+use ryo_table::row_lookup::service as index;
+use ryo_table::{CellWord, ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber};
+use std::collections::BTreeMap;
+use std::hint::black_box;
+
+// All four replays and the contract tests share this Django index decoder.
+include!("../../tests/support/row_lookup/builder.rs");
+
+/// Dense, one-cell key equal to the source row ordinal.
+fn ordinal_key(row: RowNumber) -> IndexKey {
+    u64::from(u32::from(row)).into()
+}
+
+/// Two adjacent cell words form an ordered composite key.
+fn adjacent_key(ordinal: u32) -> IndexKey {
+    index::key_of(
+        [ordinal, ordinal + 1]
+            .map(|value| CellWord::from(u64::from(value)))
+            .into_iter(),
+    )
+}
+
+/// Build from a row callback and from a prepared batch of keys in the holder's spare.
+pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
+    let mut spare = IndexSpare::default();
+    let rows = RowCount::from((0..count).len());
+    bencher.bench_local(|| {
+        let index = index::build(rows, ordinal_key, &mut spare, &instrumentation::Off);
+        index::give_back(black_box(index), &mut spare);
+        let mut keys = index::take_keys(&mut spare);
+        keys.extend((0..count).map(adjacent_key));
+        let batched = index::from_keys(rows, keys, &mut spare, &instrumentation::Off);
+        index::give_back(black_box(batched), &mut spare);
+    });
+}
+
+/// Borrow each matching posting; Divan releases the input index after the timed closure.
+pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
+    bencher
+        .with_inputs(|| {
+            let mut spare = IndexSpare::default();
+            index::build(
+                RowCount::from((0..count).len()),
+                ordinal_key,
+                &mut spare,
+                &instrumentation::Off,
+            )
+        })
+        .bench_local_refs(|index| {
+            for ordinal in 0..count {
+                let _observed = black_box(index::get(index, IndexKey::from(u64::from(ordinal))));
+            }
+        });
+}
+
+/// Captured index construction and queries from the Django run.
+#[derive(serde::Deserialize)]
+struct Fixture {
+    /// The indexed call and the lookups made against it.
+    index: CapturedIndex,
+}
+
+/// Inputs, scratch capacities, and answers observed at the index boundary.
+#[derive(serde::Deserialize)]
+struct CapturedIndex {
+    /// Keys passed to the index builder in input order.
+    keys: Vec<u64>,
+    /// Capacity of the input key vector at the captured build.
+    keys_capacity: usize,
+    /// Capacity of the worker’s fill buffer before the build.
+    fill_capacity: usize,
+    /// Capacity of the worker’s order buffer before the build.
+    order_capacity: usize,
+    /// Row ordinals returned for the recorded key groups.
+    rows: Vec<usize>,
+    /// Query keys and the posting lists the reference returned.
+    probes: Vec<(u64, Vec<u32>)>,
+}
+
+impl CapturedIndex {
+    /// Restore the recorded key vector and check that the worker scratch was cold.
+    fn inputs(&self) -> Result<(Vec<IndexKey>, IndexSpare), ReplayError> {
+        if self.fill_capacity != 0
+            || self.order_capacity != 0
+            || self.keys_capacity < self.keys.len()
+        {
+            return Err(ReplayError::new("expected the captured cold worker state"));
+        }
+        let mut keys = Vec::with_capacity(self.keys_capacity);
+        keys.extend(self.keys.iter().copied().map(IndexKey::from));
+        Ok((keys, IndexSpare::default()))
+    }
+}
+
+/// Rebuild the captured column index.
+pub(crate) struct FromKeysReplay;
+
+impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
+    const OPERATION: OperationId = OperationId::new("table.row_lookup.build");
+    type Prepared = (Vec<IndexKey>, IndexSpare, I);
+    type Expected = BTreeMap<IndexKey, Vec<RowNumber>>;
+    type Output<'a> = ColumnIndex;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = fixture::<Fixture>(capture)?.index;
+        check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
+        let (keys, spare) = data.inputs()?;
+        let mut expected = BTreeMap::<IndexKey, Vec<RowNumber>>::new();
+        if data.rows.len() != keys.len() {
+            return Err(ReplayError::new("posting count does not match the capture"));
+        }
+        for &row in &data.rows {
+            let key = *keys
+                .get(row)
+                .ok_or_else(|| ReplayError::new("reference posting out of range"))?;
+            expected.entry(key).or_default().push(
+                u32::try_from(row)
+                    .map_err(|error| ReplayError::new(error.to_string()))?
+                    .into(),
+            );
+        }
+        Ok(Preparation {
+            prepared: (keys, spare, kit),
+            expected,
+        })
+    }
+    fn run((keys, spare, kit): &mut Self::Prepared) -> ColumnIndex {
+        index::from_keys(keys.len().into(), std::mem::take(keys), spare, kit)
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: ColumnIndex) -> Result<(), ReplayError>
+    where
+        Self::Prepared: 'a,
+    {
+        if expected
+            .iter()
+            .all(|(&key, rows)| index::get(&actual, key).0 == rows.as_slice())
+        {
+            Ok(())
+        } else {
+            Err(ReplayError::new(
+                "posting list differs from the reference index",
+            ))
+        }
+    }
+}
+
+/// Borrow the posting lists queried in the reference run.
+pub(crate) struct GetReplay;
+impl<I: Instruments> ReplayCase<I> for GetReplay {
+    const OPERATION: OperationId = OperationId::new("table.row_lookup.get");
+    type Prepared = (ColumnIndex, Vec<IndexKey>, Vec<&'static [RowNumber]>);
+    type Expected = Vec<Vec<RowNumber>>;
+    type Output<'a> = Vec<&'a [RowNumber]>;
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
+        let data = fixture::<Fixture>(capture)?.index;
+        check_count(
+            capture,
+            <Self as ReplayCase<I>>::OPERATION,
+            data.probes.len(),
+        )?;
+        let (keys, mut spare) = data.inputs()?;
+        let index = index::from_keys(keys.len().into(), keys, &mut spare, &kit);
+        let (probes, expected): (Vec<_>, Vec<_>) = data
+            .probes
+            .into_iter()
+            .map(|(key, rows)| {
+                (
+                    IndexKey::from(key),
+                    rows.into_iter().map(RowNumber::from).collect::<Vec<_>>(),
+                )
+            })
+            .unzip();
+        let replies = Vec::with_capacity(probes.len());
+        Ok(Preparation {
+            prepared: (index, probes, replies),
+            expected,
+        })
+    }
+    fn run<'a>((index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
+        let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);
+        replies.extend(keys.iter().map(|&key| index::get(index, key).0));
+        replies
+    }
+    fn verify<'a>(expected: &Self::Expected, actual: Self::Output<'a>) -> Result<(), ReplayError>
+    where
+        Self::Prepared: 'a,
+    {
+        if actual
+            .iter()
+            .copied()
+            .eq(expected.iter().map(Vec::as_slice))
+        {
+            Ok(())
+        } else {
+            Err(ReplayError::new("probed rows differ from recorded replies"))
+        }
+    }
+}

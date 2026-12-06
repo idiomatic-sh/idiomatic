@@ -1246,10 +1246,10 @@ def test_a_change_inside_ryo_alone_runs_ryo_and_every_product_that_reads_it() ->
     }
 
 
-def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_waits_for_an_unreleased_ryo() -> None:
+def test_a_change_inside_tastemaker_runs_its_readers_and_resolves_the_pinned_ryo() -> None:
     """A pull request that edits Tastemaker alone runs every product whose checks read Tastemaker's directory: asymptote's, and
-    ryo's, whose test tools name `../tastemaker` among their inputs (crates/ryo/asymptote.toml). Tastemaker builds against ryo's
-    tree, so while ryo's version has no tag its resolution row waits for the release (ryo-gnv5)."""
+    ryo's, whose test tools name `../tastemaker` among their inputs (crates/ryo/asymptote.toml). Tastemaker pins a Git revision,
+    so its resolution row also runs while the local Ryo workspace is unreleased."""
     workflow = yaml.safe_load(read(DIRECTORY / "check.yml"))
     released = started(workflow, changed("crates/tastemaker/cli/src/main.rs"))
     assert checked(released) == {
@@ -1259,7 +1259,8 @@ def test_a_change_inside_tastemaker_alone_runs_its_readers_and_its_resolution_wa
         "asymptote": ["check-linux", *RELEASE_ROW_NAMES],
     }
     waiting = started(workflow, changed("crates/tastemaker/cli/src/main.rs", unreleased=frozenset({"ryo", "tastemaker"})))
-    assert [each for each in released if each not in waiting] == ["check (tastemaker, release-resolution, ubuntu-26.04)"]
+    assert waiting == released
+    assert "check (tastemaker, release-resolution, ubuntu-26.04)" in waiting
     # ryo's own resolution row never waits: ryo builds on no other product's tree.
     assert "check (ryo, release-resolution, ubuntu-26.04)" in started(workflow, changed("crates/ryo/Cargo.toml", unreleased=frozenset({"ryo"})))
 
@@ -1526,20 +1527,19 @@ def test_release_plz_releases_every_published_crate_of_the_product(product: str)
 
 
 def test_a_published_crate_missing_from_release_plz_is_refused() -> None:
-    """ryo's release-plz.toml lacked six published crates (derived, execution, execution-domain, execution-runtime, matching,
-    operators): planted again, each is named."""
+    """Removing two current publishable members loses both their release entries and their changelog coverage."""
     workspace = ROOT / "crates" / "ryo"
     configuration = tomllib.loads(read(workspace / "release-plz.toml"))
-    dropped = {"idiomatic-sh-ryo-derived", "idiomatic-sh-ryo-operators"}
+    dropped = {"idiomatic-sh-ryo-execution", "idiomatic-sh-ryo-relations"}
     configuration["package"] = [package for package in configuration["package"] if package["name"] not in dropped]
     for package in configuration["package"]:
         if "changelog_include" in package:
             package["changelog_include"] = [name for name in package["changelog_include"] if name not in dropped]
     assert release_plz_problems("ryo", configuration, publishable(workspace)) == [
-        "ryo: idiomatic-sh-ryo-derived is published but has no [[package]]",
-        "ryo: idiomatic-sh-ryo-operators is published but has no [[package]]",
-        "ryo: idiomatic-sh-ryo-derived is not in idiomatic-sh-ryo's changelog_include",
-        "ryo: idiomatic-sh-ryo-operators is not in idiomatic-sh-ryo's changelog_include",
+        "ryo: idiomatic-sh-ryo-execution is published but has no [[package]]",
+        "ryo: idiomatic-sh-ryo-relations is published but has no [[package]]",
+        "ryo: idiomatic-sh-ryo-execution is not in idiomatic-sh-ryo's changelog_include",
+        "ryo: idiomatic-sh-ryo-relations is not in idiomatic-sh-ryo's changelog_include",
     ]
 
 
@@ -1995,11 +1995,11 @@ TEST_CORE = "test-core"
 OWNERSHIP = {
     "test-boundary-contract": [
         "cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E",
-        "package(=idiomatic-sh-ryo-execution) & kind(test) & binary(=boundary_contract)",
+        "package(=idiomatic-sh-ryo-sdk) & kind(test) & binary(=lint_provider)",
     ],
     "test-execution-use-case": [
         "cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E",
-        "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)",
+        "package(=idiomatic-sh-ryo-executor) & kind(lib) & test(/^check_session::/)",
     ],
     "test-benches": ["cargo", "test", "--workspace", "--locked", "--benches", "--exclude", "idiomatic-sh-ryo-*-*-benchmark"],
 }
@@ -2007,7 +2007,7 @@ OWNERSHIP = {
 
 def ownership_problems(tools: list[dict]) -> list[str]:
     """What keeps ryo's ownership contracts from running as check tools: a required suite that may list no test or skips its
-    ignored tests, an operators doctest listing that may come back empty, a package under crates/ no test-core filter names, a
+    ignored tests, an operator-catalog doctest listing that may come back empty, a package under crates/ no test-core filter names, a
     linter bench package with no test-bench, and the bench targets run otherwise than in test mode with the default features
     (the `distribution` bench left out by them), the linter workers excluded."""
     found = []
@@ -2016,10 +2016,10 @@ def ownership_problems(tools: list[dict]) -> list[str]:
         tool = by_id.get(identity, {})
         if tool.get("group") != "check" or tool.get("run") != run:
             found.append(f"{identity} must run {run} in group check")
-    operators = by_id.get("test-operators-doc", {})
+    operators = by_id.get("test-operator-catalog-doc", {})
     script = " ".join(operators.get("run", []))
-    if operators.get("group") != "check" or "set -euo pipefail" not in script or not script.endswith("listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-operators --doc -- --list); grep -Eq ': test$' <<< \"$listing\""):
-        found.append("test-operators-doc must fail when the operators crate lists no doctest")
+    if operators.get("group") != "check" or "set -euo pipefail" not in script or not script.endswith("listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-values --doc -- --list domain::query_operators); grep -Eq ': test$' <<< \"$listing\""):
+        found.append("test-operator-catalog-doc must fail when no operator-catalog doctest is listed")
     filtered = set(re.findall(r"package\(=([\w-]+)\)", " ".join(by_id.get(TEST_CORE, {}).get("run", []))))
     packages = {tomllib.loads(read(manifest))["package"]["name"] for manifest in listed(ROOT / "crates/ryo/crates", "*/Cargo.toml")}
     found += [f"test-core runs no test of {name}" for name in sorted(packages - filtered)]
@@ -2031,7 +2031,7 @@ def ownership_problems(tools: list[dict]) -> list[str]:
 
 def test_ryo_ownership_contracts_are_check_tools() -> None:
     """The ownership contracts the old hand-written job ran are ryo's check tools: the boundary contract and execution use case
-    suites with their ignored tests, failing when empty; the operators crate's doctests, listed; every package under crates/
+    suites with their ignored tests, failing when empty; the operator catalog's doctests, listed; every package under crates/
     in test-core; each linter bench's tests; every bench target in test mode."""
     tools = tomllib.loads(read(ROOT / "crates/ryo/asymptote.toml"))["tools"]
     assert ownership_problems(tools) == []
@@ -2041,9 +2041,9 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
         ("test-execution-use-case", lambda tool: tool["run"].remove("--run-ignored")),
         ("test-benches", lambda tool: tool["run"].append("--all-features")),
         ("test-benches", lambda tool: tool["run"].__delitem__(slice(-2, None))),
-        ("test-operators-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("; grep -Eq ': test$' <<< \"$listing\"", ""))),
+        ("test-operator-catalog-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("; grep -Eq ': test$' <<< \"$listing\"", ""))),
         # `grep -q` on the pipe quits at its first match, and the rustdoc writing the rest of the list fails on the closed pipe.
-        ("test-operators-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("listing=$(cargo", "cargo").replace("--list); grep -Eq ': test$' <<< \"$listing\"", "--list | grep -Eq ': test$'"))),
+        ("test-operator-catalog-doc", lambda tool: tool["run"].__setitem__(2, tool["run"][2].replace("listing=$(cargo", "cargo").replace("domain::query_operators); grep -Eq ': test$' <<< \"$listing\"", "domain::query_operators | grep -Eq ': test$'"))),
         (TEST_CORE, lambda tool: tool["run"].__setitem__(-1, tool["run"][-1].replace(" | package(=idiomatic-sh-ryo-relations)", ""))),
         ("test-bench", lambda tool: tool["run"].remove("--no-tests=fail")),
     ]
@@ -2051,7 +2051,7 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
         changed = deepcopy(tools)
         change(next(tool for tool in changed if tool["id"] == identity))
         assert ownership_problems(changed), identity
-    assert all(by_id[identity]["group"] == "check" for identity in [*OWNERSHIP, "test-operators-doc", "test-bench", TEST_CORE])
+    assert all(by_id[identity]["group"] == "check" for identity in [*OWNERSHIP, "test-operator-catalog-doc", "test-bench", TEST_CORE])
     # No workflow runs a check by hand beside asymptote: no tm and no cargo step.
     for path in WORKFLOWS:
         for name, defined in yaml.safe_load(read(path))["jobs"].items():
@@ -2060,7 +2060,7 @@ def test_ryo_ownership_contracts_are_check_tools() -> None:
 
 
 BENCH = "languages/{lang}/benchmarks/linters/{linter}"
-COLLECTOR = ["cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--"]
+COLLECTOR = ["benchmark-collector"]
 # The one pin of every timed measure: the whole process tree of the bench on processors 0-3 with four workers.
 PIN = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4"]
 # The deterministic measure held to its best exactly, with no tolerance: how many files the store holds.
@@ -2208,7 +2208,7 @@ def test_a_timing_measure_never_gates_the_pull_request_bench() -> None:
 
 
 # The command every bench tool runs: one full bench, whatever measures it publishes.
-BENCH_RUN = "ryo-benchmark-collector"
+BENCH_RUN = "benchmark-collector"
 
 
 def groups_of(job: dict) -> list[set[str]]:

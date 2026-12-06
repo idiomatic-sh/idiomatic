@@ -836,12 +836,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "escape8259"
-version = "0.5.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9f1f0d310082fd5de539d4f41601182241147498444a7695c520288a0cdbead6"
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1282,47 +1276,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 
 [[package]]
-name = "idiomatic-sh-ryo"
-version = "0.2.0"
-dependencies = [
- "anstream 1.0.0",
- "clap",
- "idiomatic-sh-ryo",
- "idiomatic-sh-ryo-core",
- "idiomatic-sh-ryo-css",
- "idiomatic-sh-ryo-execution",
- "idiomatic-sh-ryo-execution-runtime",
- "idiomatic-sh-ryo-go",
- "idiomatic-sh-ryo-html",
- "idiomatic-sh-ryo-json",
- "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-markdown",
- "idiomatic-sh-ryo-operators",
- "idiomatic-sh-ryo-python",
- "idiomatic-sh-ryo-query_language",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-rust",
- "idiomatic-sh-ryo-sdk",
- "idiomatic-sh-ryo-toml",
- "idiomatic-sh-ryo-typescript",
- "idiomatic-sh-ryo-values",
- "indicatif",
- "mimalloc",
- "serde",
- "serde_json",
- "snapbox",
- "tempfile",
- "thiserror 2.0.20",
- "tikv-jemallocator",
- "toml 1.1.4+spec-1.1.0",
- "tracing",
- "tracing-chrome",
- "tracing-subscriber",
- "trycmd",
-]
-
-[[package]]
-name = "idiomatic-sh-ryo-benchmark"
+name = "idiomatic-sh-benchmark"
 version = "0.2.0"
 dependencies = [
  "cargo_metadata",
@@ -1330,8 +1284,9 @@ dependencies = [
  "cucumber",
  "divan",
  "globset",
- "idiomatic-sh-ryo-benchmark",
- "idiomatic-sh-ryo-benchmark-contracts",
+ "idiomatic-sh-benchmark",
+ "idiomatic-sh-benchmark-contracts",
+ "idiomatic-sh-profile-tools",
  "idiomatic-sh-ryo-sdk",
  "idiomatic-sh-ryo-values",
  "mimalloc",
@@ -1351,9 +1306,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-benchmark-contracts"
+name = "idiomatic-sh-benchmark-contracts"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "idiomatic-sh-ryo-sdk",
  "serde_json",
  "sha2",
@@ -1362,36 +1318,72 @@ dependencies = [
 ]
 
 [[package]]
+name = "idiomatic-sh-profile-tools"
+version = "0.1.0"
+
+[[package]]
+name = "idiomatic-sh-ryo"
+version = "0.2.0"
+dependencies = [
+ "anstream 1.0.0",
+ "clap",
+ "idiomatic-sh-ryo",
+ "idiomatic-sh-ryo-core",
+ "idiomatic-sh-ryo-css",
+ "idiomatic-sh-ryo-execution",
+ "idiomatic-sh-ryo-go",
+ "idiomatic-sh-ryo-html",
+ "idiomatic-sh-ryo-json",
+ "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-markdown",
+ "idiomatic-sh-ryo-python",
+ "idiomatic-sh-ryo-query_language",
+ "idiomatic-sh-ryo-relations",
+ "idiomatic-sh-ryo-rust",
+ "idiomatic-sh-ryo-sdk",
+ "idiomatic-sh-ryo-toml",
+ "idiomatic-sh-ryo-typescript",
+ "idiomatic-sh-ryo-values",
+ "indicatif",
+ "mimalloc",
+ "object 0.37.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "snapbox",
+ "tempfile",
+ "thiserror 2.0.20",
+ "tikv-jemallocator",
+ "toml 1.1.4+spec-1.1.0",
+ "tracing",
+ "tracing-chrome",
+ "tracing-subscriber",
+ "trycmd",
+]
+
+[[package]]
 name = "idiomatic-sh-ryo-core"
 version = "0.2.0"
 dependencies = [
- "blake3",
  "cargo_metadata",
  "cucumber",
  "dhat",
  "divan",
  "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution",
- "idiomatic-sh-ryo-execution-runtime",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "ignore",
- "libtest-mimic",
  "memchr",
- "postcard",
  "rayon",
  "rustc-hash 2.1.3",
- "serde",
- "serde_json",
  "sysinfo",
  "tempfile",
  "thiserror 2.0.20",
  "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1399,47 +1391,23 @@ name = "idiomatic-sh-ryo-css"
 version = "0.2.0"
 dependencies = [
  "cssparser",
- "dhat",
- "divan",
  "idiomatic-sh-ryo-css",
  "idiomatic-sh-ryo-sdk",
  "strum",
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-derived"
-version = "0.2.0"
-dependencies = [
- "cargo_metadata",
- "cucumber",
- "hashbrown 0.17.1",
- "idiomatic-sh-ryo-derived",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-values",
- "rustc-hash 2.1.3",
- "tokio",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-execution"
 version = "0.2.0"
 dependencies = [
- "cargo_metadata",
- "cucumber",
- "dhat",
  "idiomatic-sh-ryo-execution",
  "idiomatic-sh-ryo-execution-domain",
- "idiomatic-sh-ryo-execution-runtime",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
- "libtest-mimic",
  "thiserror 2.0.20",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -1447,44 +1415,45 @@ name = "idiomatic-sh-ryo-execution-domain"
 version = "0.2.0"
 dependencies = [
  "hashbrown 0.17.1",
- "idiomatic-sh-ryo-derived",
  "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "rustc-hash 2.1.3",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-execution-runtime"
+name = "idiomatic-sh-ryo-executor"
 version = "0.2.0"
 dependencies = [
  "blake3",
- "dhat",
- "divan",
- "idiomatic-sh-ryo-derived",
+ "bumpalo",
+ "cpu-time",
+ "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution-domain",
- "idiomatic-sh-ryo-execution-runtime",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
- "libtest-mimic",
+ "memmap2",
+ "object 0.37.3",
+ "postcard",
+ "rayon",
+ "regex",
  "rustc-hash 2.1.3",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
  "tempfile",
- "thiserror 2.0.20",
- "tracing",
+ "unicode-width",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-go"
 version = "0.2.0"
 dependencies = [
- "dhat",
  "divan",
  "idiomatic-sh-ryo-go",
  "idiomatic-sh-ryo-sdk",
@@ -1500,8 +1469,6 @@ dependencies = [
 name = "idiomatic-sh-ryo-html"
 version = "0.2.0"
 dependencies = [
- "dhat",
- "divan",
  "idiomatic-sh-ryo-html",
  "idiomatic-sh-ryo-sdk",
  "serde_json",
@@ -1516,11 +1483,8 @@ dependencies = [
 name = "idiomatic-sh-ryo-json"
 version = "0.2.0"
 dependencies = [
- "dhat",
- "divan",
  "idiomatic-sh-ryo-json",
  "idiomatic-sh-ryo-sdk",
- "json5",
  "jsonc-parser",
  "serde_json",
  "strum",
@@ -1532,15 +1496,13 @@ version = "0.2.0"
 dependencies = [
  "cargo_metadata",
  "cucumber",
- "dhat",
  "hashbrown 0.17.1",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-relations",
- "libtest-mimic",
  "rustc-hash 2.1.3",
+ "sha2",
  "thiserror 2.0.20",
  "tokio",
- "toml 1.1.4+spec-1.1.0",
  "trybuild",
 ]
 
@@ -1548,8 +1510,6 @@ dependencies = [
 name = "idiomatic-sh-ryo-markdown"
 version = "0.2.0"
 dependencies = [
- "dhat",
- "divan",
  "idiomatic-sh-ryo-markdown",
  "idiomatic-sh-ryo-sdk",
  "pulldown-cmark",
@@ -1569,47 +1529,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-operators"
-version = "0.2.0"
-dependencies = [
- "cargo_metadata",
- "cucumber",
- "dhat",
- "divan",
- "hashbrown 0.17.1",
- "heck",
- "idiomatic-sh-ryo-derived",
- "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-values",
- "libtest-mimic",
- "num-bigint 0.4.8",
- "rustc-hash 2.1.3",
- "thiserror 2.0.20",
- "tokio",
- "unicode-width",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
 dependencies = [
- "dhat",
  "divan",
  "idiomatic-sh-ryo-python",
+ "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-sdk",
- "indexmap",
+ "num-bigint 0.4.8",
+ "object 0.37.3",
  "pep508_rs",
  "postcard",
  "pyproject-toml",
+ "regex",
  "ruff_python_ast",
  "ruff_python_parser",
  "ruff_text_size",
  "serde",
  "serde_json",
  "strum",
+ "tempfile",
  "thiserror 2.0.20",
  "toml 1.1.4+spec-1.1.0",
  "unicode-properties",
@@ -1619,10 +1558,10 @@ dependencies = [
 name = "idiomatic-sh-ryo-python-ruff-benchmark"
 version = "0.2.0"
 dependencies = [
- "cpu-time",
  "dunce",
- "idiomatic-sh-ryo-benchmark",
- "idiomatic-sh-ryo-benchmark-contracts",
+ "idiomatic-sh-benchmark",
+ "idiomatic-sh-benchmark-contracts",
+ "idiomatic-sh-ryo-executor",
  "idiomatic-sh-ryo-python",
  "idiomatic-sh-ryo-sdk",
  "serde",
@@ -1638,7 +1577,9 @@ dependencies = [
  "cargo_metadata",
  "cucumber",
  "divan",
+ "hashbrown 0.17.1",
  "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-matching",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "regex-automata",
@@ -1661,35 +1602,35 @@ name = "idiomatic-sh-ryo-rust"
 version = "0.2.0"
 dependencies = [
  "cargo-platform",
- "dhat",
- "divan",
  "globset",
  "idiomatic-sh-ryo-rust",
  "idiomatic-sh-ryo-sdk",
+ "object 0.37.3",
  "postcard",
  "ra_ap_parser",
  "ra_ap_syntax",
  "rayon",
+ "regex",
  "rustc-literal-escaper",
  "serde",
+ "serde_json",
  "strum",
  "tempfile",
  "thiserror 2.0.20",
  "toml 1.1.4+spec-1.1.0",
  "unicode-ident",
- "unicode-properties",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-rust-clippy-benchmark"
 version = "0.2.0"
 dependencies = [
- "idiomatic-sh-ryo-benchmark",
- "idiomatic-sh-ryo-benchmark-contracts",
+ "idiomatic-sh-benchmark",
+ "idiomatic-sh-benchmark-contracts",
+ "idiomatic-sh-ryo-executor",
  "idiomatic-sh-ryo-rust",
  "idiomatic-sh-ryo-sdk",
  "serde",
- "serde_json",
  "tempfile",
  "toml 1.1.4+spec-1.1.0",
 ]
@@ -1698,21 +1639,24 @@ dependencies = [
 name = "idiomatic-sh-ryo-sdk"
 version = "0.2.0"
 dependencies = [
+ "blake3",
  "divan",
+ "globset",
  "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution",
- "idiomatic-sh-ryo-execution-runtime",
+ "idiomatic-sh-ryo-executor",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-sdk",
+ "idiomatic-sh-ryo-toml",
  "idiomatic-sh-ryo-values",
- "libtest-mimic",
  "rayon",
+ "rustc-hash 2.1.3",
  "tempfile",
  "thiserror 2.0.20",
+ "tracing",
  "trybuild",
 ]
 
@@ -1720,8 +1664,6 @@ dependencies = [
 name = "idiomatic-sh-ryo-toml"
 version = "0.2.0"
 dependencies = [
- "dhat",
- "divan",
  "idiomatic-sh-ryo-sdk",
  "idiomatic-sh-ryo-toml",
  "strum",
@@ -1733,12 +1675,11 @@ dependencies = [
 name = "idiomatic-sh-ryo-typescript"
 version = "0.2.0"
 dependencies = [
- "dhat",
- "divan",
  "globset",
  "idiomatic-sh-ryo-sdk",
  "idiomatic-sh-ryo-typescript",
  "jsonc-parser",
+ "object 0.37.3",
  "oxc_allocator",
  "oxc_ast",
  "oxc_ast_visit",
@@ -1747,7 +1688,9 @@ dependencies = [
  "oxc_regular_expression",
  "oxc_semantic",
  "oxc_span",
+ "oxc_syntax",
  "postcard",
+ "regex",
  "serde",
  "serde_json",
  "strum",
@@ -1759,12 +1702,12 @@ dependencies = [
 name = "idiomatic-sh-ryo-typescript-oxlint-benchmark"
 version = "0.2.0"
 dependencies = [
- "idiomatic-sh-ryo-benchmark",
- "idiomatic-sh-ryo-benchmark-contracts",
+ "idiomatic-sh-benchmark",
+ "idiomatic-sh-benchmark-contracts",
+ "idiomatic-sh-ryo-executor",
  "idiomatic-sh-ryo-sdk",
  "idiomatic-sh-ryo-typescript",
  "serde",
- "serde_json",
  "tempfile",
 ]
 
@@ -1772,6 +1715,8 @@ dependencies = [
 name = "idiomatic-sh-ryo-values"
 version = "0.2.0"
 dependencies = [
+ "cpu-time",
+ "heck",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
@@ -1930,16 +1875,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json5"
-version = "1.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6efe947c4a8f66438994e559a1e1309ae2a315cabf67476f155e27281f11cbc1"
-dependencies = [
- "serde",
- "ucd-trie",
-]
-
-[[package]]
 name = "jsonc-parser"
 version = "0.34.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1967,18 +1902,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
 dependencies = [
  "cc",
-]
-
-[[package]]
-name = "libtest-mimic"
-version = "0.8.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "14e6ba06f0ade6e504aff834d7c34298e5155c6baca353cc6a4aaff2f9fd7f33"
-dependencies = [
- "anstream 1.0.0",
- "anstyle",
- "clap",
- "escape8259",
 ]
 
 [[package]]
@@ -2048,6 +1971,15 @@ name = "memchr"
 version = "2.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
+
+[[package]]
+name = "memmap2"
+version = "0.9.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
+dependencies = [
+ "libc",
+]
 
 [[package]]
 name = "memoffset"
@@ -4113,12 +4045,6 @@ name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
-
-[[package]]
-name = "ucd-trie"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2896d95c02a80c6d6a5d6e953d479f5ddf2dfdb6a244441010e373ac0fb88971"
 
 [[package]]
 name = "unicase"

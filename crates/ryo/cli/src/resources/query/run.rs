@@ -1,7 +1,7 @@
 //! `query run`.
 
 pub mod command;
-pub(crate) mod composition;
+pub(crate) mod rendering;
 pub(crate) mod schemas;
 
 #[cfg(test)]

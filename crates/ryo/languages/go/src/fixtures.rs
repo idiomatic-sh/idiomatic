@@ -2,13 +2,12 @@
 //! each fixture must give. It reads the manifests of a Go project: the rows they give are the fixture's.
 
 pub mod contracts;
+pub(crate) mod found;
 #[cfg(not(bless))]
 mod invalid_module;
 pub(crate) mod kinds;
 #[cfg(test)]
 pub(crate) mod projects;
-#[cfg(test)]
-pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
 #[cfg(not(bless))]
@@ -25,8 +24,8 @@ pub fn expected() -> Fixtures {
         relations: stated_relations(),
         manifests: stated_manifests(),
         semantic: Vec::new(),
-        shape: Shape::Standard(library::walk()),
-        oracle: library::oracle(),
+        shape: Some(Shape::Standard(library::walk())),
+        oracle: Some(library::oracle()),
         unfilled: stated_unfilled(),
     }
 }

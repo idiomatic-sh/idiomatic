@@ -1,22 +1,19 @@
 //! The manifests of a fixture project, read through a language and shown as cells.
 
-use super::super::service::build;
-use super::super::types::ParseEngine;
-use super::super::types::{ParseRequest, Recognition};
-use super::collect::Collect;
+use super::super::types::{ParseEngine, Recognition};
+use super::walked::walk_file;
+use crate::inbound::use_cases::walk::types::WalkEngine;
+use crate::inbound::use_cases::parse::collect::Collect;
 use super::expected::{Cell, ManifestExpected};
 use super::findings::{Findings, folders_in};
 use super::rendered::shown;
 use super::rows::{Read, compare, rows_of_relation};
-use crate::domain::elements::types::Elements;
 use crate::domain::files::types::SourcePath;
-use crate::domain::symbols::types::ByteSlice;
 use crate::domain::symbols::types::Symbols;
-use crate::inbound::use_cases::parse::types::{FieldRequest, NoteRequest};
 use crate::inbound::use_cases::project::types::ProjectEngine;
 use ryo_relations::domain::relations::service::{all, folder_of, provenance_of};
 use ryo_relations::domain::relations::types::Provenance;
-use ryo_relations::domain::relations::types::{Bytes, FileId};
+use ryo_relations::domain::relations::types::Bytes;
 
 use crate::domain::files::types::FilePath;
 use crate::inbound::use_cases::project::types::{
@@ -65,25 +62,15 @@ pub(super) fn with_folder(folder: &str, row: Vec<Cell>) -> Vec<Cell> {
 
 /// What the language leaves in the notes of each file of the repository at `root`, in the order of `files`; none for a file it does not
 /// read.
-fn notes_of(parse: &dyn ParseEngine, root: &Path, files: &[String]) -> Vec<Bytes> {
+fn notes_of(parse: &dyn ParseEngine, walk: &dyn WalkEngine, root: &Path, files: &[String]) -> Vec<Bytes> {
     files
         .iter()
         .map(|path| {
             let Ok(bytes) = std::fs::read(root.join(path)) else {
                 return Bytes::default();
             };
-            let request = ParseRequest {
-                path: SourcePath(path),
-                file: FileId(0),
-                bytes: ByteSlice(&bytes),
-                notes: NoteRequest::Wanted,
-                fields: FieldRequest::Unwanted,
-            };
-            let mut table = Elements::default();
-            if parse.recognition(&request) == Recognition::Reads
-                && build(parse, request, &mut table, &mut Symbols::default()).is_ok()
-            {
-                crate::domain::elements::service::take_notes(&mut table)
+            if walk.recognizes(SourcePath(path), false) == Recognition::Reads {
+                walk_file(parse, walk, path, bytes).map(|file| file.notes).unwrap_or_default()
             } else {
                 Bytes::default()
             }
@@ -94,6 +81,7 @@ fn notes_of(parse: &dyn ParseEngine, root: &Path, files: &[String]) -> Vec<Bytes
 /// The rows the manifests of each project fixture give, as one writer, and each case's rows held to the rows the language expects.
 pub(super) fn manifest_rows(
     parse: &dyn ParseEngine,
+    walk: &dyn WalkEngine,
     language: &dyn ProjectEngine,
     fixtures: &Path,
     expected: &[ManifestExpected],
@@ -112,7 +100,7 @@ pub(super) fn manifest_rows(
                 .map(|path| std::fs::read(root.join(path)).unwrap_or_default())
                 .collect(),
             files: files.clone(),
-            unknowns: parse.unknown_reasons(),
+            unknowns: walk.unknown_reasons(),
         };
         let manifests: Vec<ManifestFile> = files
             .iter()
@@ -130,7 +118,7 @@ pub(super) fn manifest_rows(
                 ),
             })
             .collect();
-        let notes = notes_of(parse, &root, &files);
+        let notes = notes_of(parse, walk, &root, &files);
         let request = ProjectRequest {
             search_scope: Default::default(),
             given_inventory: Default::default(),

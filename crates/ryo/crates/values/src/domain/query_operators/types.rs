@@ -26,6 +26,8 @@ pub enum QueryOperator {
     Replace,
     /// Ordered consumption of right rows.
     OrderedMatch,
+    /// `as-of(left, right, left-on, right-on, left-order, right-order, bound, output)`.
+    AsOf,
     /// `select ... from ... where ...`.
     Select,
     /// `project(from, columns)`.
@@ -46,6 +48,12 @@ pub enum QueryOperator {
     GroupCount,
     /// `group-digest(from, keys, distinct, digest, count)`.
     GroupDigest,
+    /// `group-min(from, keys, order)`.
+    GroupMin,
+    /// `group-max(from, keys, order)`.
+    GroupMax,
+    /// `group-ordinal(from, keys, order, output)`.
+    GroupOrdinal,
     /// `capture(from, path, pattern, captures)`.
     Capture,
     /// `words(from, text, word)`.
@@ -58,8 +66,16 @@ pub enum QueryOperator {
     Rows,
     /// `closure(edges, source, destination)`.
     Closure,
+    /// `follow(edges, source, destination, keys)`.
+    Follow,
     /// `cycles(edges, source, destination)`.
     Cycles,
+    /// `order(from, keys, by, position, rank, step)`: each row's rank among the rows with the same keys, and how it compares with the row before.
+    Order,
+    /// `prefixes(from, text, separator, output)`: each row once for each dotted prefix of its text.
+    Prefixes,
+    /// `subtree-class(from, relation, labels, leaves, label, leaf-label, step, id, parent, child, output)`: the class of each root's subtree.
+    SubtreeClass,
     /// `span-between(from, start, end, output)`.
     SpanBetween,
     /// `source-matches(from, span, pattern, output)`.
@@ -106,6 +122,8 @@ operation_kinds! {
     Replace,
     /// Ordered consumption of right rows.
     OrderedMatch,
+    /// `as-of`: the nearest right rows of a key group by a number order.
+    AsOf,
     /// `select`.
     Select,
     /// `project`.
@@ -124,6 +142,10 @@ operation_kinds! {
     Antijoin,
     /// `group-count`.
     GroupCount,
+    /// `group-min` and `group-max`: the rows at one end of a key group's order.
+    GroupBound,
+    /// `group-ordinal`: each distinct row's place in its key group's order.
+    GroupOrdinal,
     /// `group-digest`.
     GroupDigest,
     /// `capture`.
@@ -136,6 +158,8 @@ operation_kinds! {
     Axis,
     /// `closure`.
     Closure,
+    /// `follow`: the fixed points each source reaches.
+    Follow,
     /// `cycles`.
     Cycles,
     /// The rows a `list<table>` parameter holds.

@@ -14,6 +14,7 @@ use super::types::{
     NodeChildren, Open, RustText, Step, Walker,
 };
 use super::writer::emit;
+use crate::outbound::syntax::interface::{Output, SyntaxWalk};
 use crate::outbound::syntax::interface::SyntaxPort;
 use crate::outbound::syntax::types::{OpaqueMacros, SourceText};
 use ra_ap_parser::{LexedStr, PrefixEntryPoint, TopEntryPoint};
@@ -34,7 +35,10 @@ impl SyntaxRaApSyntaxAdapter {
 }
 
 impl SyntaxPort for SyntaxRaApSyntaxAdapter {
-    fn read(&self, text: SourceText<'_>, builder: &mut languages::TableBuilder<'_>) {
+}
+
+impl SyntaxRaApSyntaxAdapter {
+    pub(crate) fn walk(&self, text: SourceText<'_>, builder: &mut impl Output) {
         let repaired = repaired(text);
         let whole = RustText(&repaired.0);
         let lexed = LexedStr::new(Edition::CURRENT, whole.0);
@@ -42,9 +46,8 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
         let output = TopEntryPoint::SourceFile.parse(&input);
         for (error, message) in lexed.errors() {
             let range = lexed.text_range(error);
-            languages::diagnose(
-                builder,
-                languages::ReportText(message),
+            builder.diagnostic(
+                message,
                 offset(Count(range.start)),
                 offset(Count(range.end)),
             );
@@ -73,7 +76,7 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
         let mut pending = std::collections::VecDeque::from(std::mem::take(&mut walker.found));
         let mut number = 0_u32;
         while let Some(expansion) = pending.pop_front() {
-            languages::adopt(builder, expansion.host);
+            builder.adopt(expansion.host);
             let made = languages::ExpansionId(number);
             number = number.saturating_add(1);
             for argument in expansion.arguments {
@@ -83,12 +86,12 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
                 walker.held = None;
                 for step in argument.steps {
                     if matches!(step, Step::Enter(_) | Step::Token(..)) {
-                        languages::mark_expansion(builder, cursor.next, expansion.host, made);
+                        builder.origin(cursor.next, expansion.host, made);
                     }
                     feed(&mut walker, builder, whole, step, &mut cursor);
                 }
             }
-            languages::release(builder);
+            builder.release();
             pending.extend(walker.found.drain(..));
         }
     }
@@ -98,7 +101,7 @@ impl SyntaxPort for SyntaxRaApSyntaxAdapter {
 /// token tree is held until it is whole, and then its arguments are read, when the call is one whose arguments are code.
 pub(super) fn feed(
     walker: &mut Walker,
-    builder: &mut languages::TableBuilder<'_>,
+    builder: &mut impl Output,
     text: RustText<'_>,
     step: Step,
     cursor: &mut Cursor,
@@ -148,7 +151,8 @@ pub(super) fn feed(
                 .open
                 .last()
                 .is_some_and(|each| each.kind == SyntaxKind::MACRO_CALL);
-            walker.armed = if call { Flag::Raised } else { Flag::Lowered };
+            let expands = call;
+            walker.armed = if expands { Flag::Raised } else { Flag::Lowered };
         }
         Step::Token(SyntaxKind::WHITESPACE | SyntaxKind::COMMENT, _) | Step::Exit => {}
         Step::Enter(SyntaxKind::TOKEN_TREE) if walker.armed == Flag::Raised => {
@@ -372,6 +376,10 @@ fn matched(text: RustText<'_>, start: Offset) -> Option<Vec<MacroArgument>> {
 
 /// The steps of `text` read as `entry`, with no error; nothing when it is not all one of them.
 fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
+    read_fragment(text, entry, |step| matches!(step, Step::Error(..) | Step::Enter(SyntaxKind::ERROR)))
+}
+
+pub(super) fn read_fragment(text: RustText<'_>, entry: &TopEntryPoint, invalid: impl Fn(&Step) -> bool) -> Option<Vec<Step>> {
     let lexed = LexedStr::new(Edition::CURRENT, text.0);
     if lexed.errors().next().is_some() {
         return None;
@@ -382,7 +390,7 @@ fn read_as(text: RustText<'_>, entry: &TopEntryPoint) -> Option<Vec<Step>> {
     let whole = lexed.intersperse_trivia(&output, &mut |step| steps.push(step_of(step)));
     let clean = !steps
         .iter()
-        .any(|each| matches!(each, Step::Error(..) | Step::Enter(SyntaxKind::ERROR)));
+        .any(invalid);
     (clean && whole).then_some(steps)
 }
 
@@ -394,4 +402,31 @@ pub(super) fn index(offset: Offset) -> Count {
 /// The offset a text index stands for.
 pub(super) fn offset(index: Count) -> Offset {
     Offset(u32::try_from(index.0).unwrap_or(u32::MAX))
+}
+
+/// Hands each step to a caller's writer behind the port's trait object.
+struct Forward<'a>(&'a mut dyn Output);
+
+impl Output for Forward<'_> {
+    fn string_values(&self) -> bool { self.0.string_values() }
+    fn numeric_values(&self) -> bool { self.0.numeric_values() }
+    fn enter(&mut self, kind: languages::KindBits, start: Offset) { self.0.enter(kind, start); }
+    fn leave(&mut self, end: Offset) { self.0.leave(end); }
+    fn token(&mut self, kind: languages::KindBits, start: Offset, end: Offset, decoded: Option<languages::NameText<'_>>) {
+        self.0.token(kind, start, end, decoded);
+    }
+    fn property(&mut self, key: languages::PropertyId, value: languages::NameText<'_>) { self.0.property(key, value); }
+    fn formatted(&mut self, key: languages::PropertyId, value: std::fmt::Arguments<'_>) -> std::fmt::Result {
+        self.0.formatted(key, value)
+    }
+    fn diagnostic(&mut self, message: &str, start: Offset, end: Offset) { self.0.diagnostic(message, start, end); }
+    fn adopt(&mut self, host: Position) { self.0.adopt(host); }
+    fn origin(&mut self, at: Position, host: Position, expansion: languages::ExpansionId) { self.0.origin(at, host, expansion); }
+    fn release(&mut self) { self.0.release(); }
+}
+
+impl SyntaxWalk for SyntaxRaApSyntaxAdapter {
+    fn walk(&self, text: SourceText<'_>, out: &mut dyn Output) {
+        SyntaxRaApSyntaxAdapter::walk(self, text, &mut Forward(out));
+    }
 }

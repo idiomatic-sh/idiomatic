@@ -113,6 +113,11 @@ jobs:
       - uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
         with:
           version: "0.13.8"
+      - name: Install the Linux package-archive sandbox
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes bubblewrap
+          bwrap --unshare-net --ro-bind / / /bin/true
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -127,6 +132,7 @@ jobs:
             crates/asymptote -> ../../target
             crates/tastemaker -> ../../target
             crates/ryo -> ../../target
+            tools/lints -> ../../target
       # The installed tools, restored whole while the tool table is unchanged: install.py then leaves every tool at its declared
       # version as it is.
       - id: cargo_bin_cache
@@ -302,6 +308,9 @@ jobs:
           key: asymptote-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-check-linux-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             asymptote-${{ runner.os }}-${{ runner.arch }}-${{ matrix.product }}-check-linux-${{ hashFiles('tools/install.py', 'crates/*/Cargo.toml', 'tools/lints/Cargo.toml', 'tastemaker.toml', 'asymptote.toml', '.github/workflows/check.yml', 'ci/scripts/**', 'rust-toolchain.toml') }}-
+      - name: Restore the pinned source revisions cited by the Ryo contracts
+        if: matrix.product == 'ryo'
+        run: git bundle unbundle crates/ryo/design/source-revisions.bundle
       # The job's groups the product's tools declare: asymptote refuses a group none of them does (asymptote has no `memory`).
       - id: groups
         run: uv run ci/groups/command.py --product ${{ matrix.product }} --groups lint,clippy,check,release-tests,release-coverage,memory

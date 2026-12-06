@@ -2,7 +2,6 @@
 
 use crate::domain::bindings::service::{binding_of, parameters_of, spread};
 use crate::domain::bindings::types::Spread;
-use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::refinements::service::{positional_name, receiver_name, variadic_name};
 use crate::domain::relations::constants::SELF_VALUE;
@@ -10,12 +9,14 @@ use crate::domain::scopes::service::is_nameless_function;
 use crate::domain::scopes::types::Namelessness;
 use crate::domain::syntax::service::{child, interned, kind, kind_bits};
 use crate::domain::syntax::types::Kind;
+use crate::domain::file_view::macros::fills_rows;
 use ryo::languages;
 
-/// The reader the `ryo::reads!` below binds the `parameter` relation's rows to.
+/// The reader the `fills_rows!` below binds the `parameter` relation's rows to.
 pub(crate) struct ParameterItem;
 
-ryo::reads! {
+// The engine fills the relation from the walked file, by the same reader.
+fills_rows! {
     ParameterItem => languages::Parameter, model(ReadIndexes) |tree, _model, at, symbols| {
         kinds: [Kind::Node(Node::Fn), Kind::Node(Node::ClosureExpr)] as kind_bits,
         require is_nameless_function(tree, at) == Namelessness::Named;

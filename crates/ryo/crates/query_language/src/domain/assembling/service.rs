@@ -7,22 +7,12 @@ use ryo_relations::domain::relations::types::Relation;
 use ryo_relations::domain::terms::types::Vocabulary;
 
 use crate::domain::calling::service::lower_call;
-use crate::domain::capture_pushing::service::{push_below_captures, push_below_captures_roots};
-use crate::domain::cutting::service::{cut_handover, cut_handover_roots};
-use crate::domain::fusing::service::{fuse_keyed_reaches, fuse_selects};
-use crate::domain::inlining::service::inline_views;
 use crate::domain::lowering::errors::LoweringError;
 use crate::domain::lowering::types::{Builder, HostedStep, PlannedColumn, StepLabel, Uniqueness};
-use crate::domain::planning::service::{frontier_of, pushed};
-use crate::domain::pruning::service::{without_unused, without_unused_roots};
-use crate::domain::pushing::service::{push_lookups, push_lookups_roots};
+use crate::domain::planning::service::pushed;
 use crate::domain::resolving::service::{position, read_source, step_named, step_of};
-use crate::domain::rewriting::types::Planned;
 use crate::domain::selecting::service::lower_select;
-use crate::domain::selection_pushing::service::{push_selections, push_selections_roots};
 use crate::domain::syntax::constants::{parameter_kind_named, relation_cell_kind_named};
-use crate::domain::walking::service::fuse_descents;
-use crate::domain::walking::service::neighbours::service::fuse_neighbours;
 use ryo_values::domain::hosted::types as hosted;
 use ryo_values::domain::plan_parts::types as parts;
 use ryo_values::domain::plans::types as plans;
@@ -39,18 +29,18 @@ pub(crate) fn lower(
     program: &syntax::WrittenProgram,
     catalog: &[Relation],
     hosted: &[hosted::HostedRelation],
-) -> Result<plans::Plan, LoweringError> {
+) -> Result<(Vec<Box<str>>, usize), LoweringError> {
     lower_with_observations(program, catalog, hosted, &[])
 }
 
-/// Resolve every declared producer source through the same typed lowering pass.
+/// Resolve every declared producer source through the same typed lowering pass. What it answers is what the checks leave of a query that
+/// passed them: the headings of its answer, and how many steps the checks built.
 pub(crate) fn lower_with_observations(
     program: &syntax::WrittenProgram,
     catalog: &[Relation],
     hosted: &[hosted::HostedRelation],
     observations: &[ryo_values::domain::observations::types::BoundObservationInput],
-) -> Result<plans::Plan, LoweringError> {
-    let observation_inputs = observations.to_vec();
+) -> Result<(Vec<Box<str>>, usize), LoweringError> {
     let mut kinds = Vec::new();
     for parameter in &program.parameters {
         let kind = parameter_kind_named(&parameter.kind.0).ok_or_else(|| {
@@ -134,113 +124,16 @@ pub(crate) fn lower_with_observations(
     let named = step_named(&builder, &program.emit.step)
         .map_err(|error| locate_error(program.emit_origin.clone(), error))?;
     let fields = step_of(&builder.lowered, named).fields.clone();
-    let observed = program
-        .observations
-        .iter()
-        .map(|output| {
-            let step = step_named(&builder, &output.step)
-                .map_err(|error| locate_error(output.origin.clone(), error))?;
-            let columns = step_of(&builder.lowered, step)
-                .fields
-                .iter()
-                .map(
-                    |field| ryo_values::domain::observations::types::ObservationColumn {
-                        name: ryo_values::domain::observations::types::ObservationColumnName(
-                            field.name.0.clone(),
-                        ),
-                        kind: field.kind,
-                    },
-                )
-                .collect();
-            Ok((output.name.clone(), step, columns))
-        })
-        .collect::<Result<Vec<_>, LoweringError>>()?;
-    let (steps, emitted, observations) = if observed.is_empty() {
-        let Planned {
-            steps: pushed,
-            emitted: named,
-        } = push_lookups(
-            fuse_neighbours(fuse_descents(fuse_selects(inline_views(std::mem::take(
-                &mut builder.steps,
-            ))))),
-            named,
-        );
-        let Planned { steps, emitted } = without_unused(pushed, named);
-        let Planned { steps, emitted } = push_below_captures(steps, emitted);
-        let Planned { steps, emitted } = push_selections(steps, emitted);
-        let Planned { steps, emitted } = cut_handover(steps, emitted);
-        // Full-scan/exported consumers remain ordinary; pruning removes only fully replaced closure chains.
-        let Planned { steps, emitted } =
-            without_unused(fuse_keyed_reaches(steps, &[emitted]), emitted);
-        (steps, emitted, Vec::new())
-    } else {
-        let mut roots = std::iter::once(named)
-            .chain(observed.iter().map(|output| output.1))
-            .collect::<Vec<_>>();
-        let steps = fuse_neighbours(fuse_descents(fuse_selects(inline_views(std::mem::take(
-            &mut builder.steps,
-        )))));
-        let steps = push_lookups_roots(steps, &mut roots);
-        let steps = without_unused_roots(steps, &mut roots);
-        let steps = push_below_captures_roots(steps, &mut roots);
-        let steps = push_selections_roots(steps, &mut roots);
-        let steps = cut_handover_roots(steps, &mut roots);
-        let steps = fuse_keyed_reaches(steps, &roots);
-        let steps = without_unused_roots(steps, &mut roots);
-        let observations = observed
-            .into_iter()
-            .zip(roots.iter().skip(1))
-            .map(|((name, _, columns), step)| {
-                ryo_values::domain::observations::types::PlanObservation {
-                    name,
-                    source: parts::Input::Step(*step),
-                    columns,
-                    scope: step_of(&steps, *step).scope,
-                }
-            })
-            .collect();
-        (steps, roots[0], observations)
-    };
-    let subject = position(
-        &fields,
-        QuerySpelling(&program.emit.subject.0),
-        builder.span,
-    )
-    .map_err(|error| locate_error(program.emit_origin.clone(), error))?;
-    let mut key = Vec::new();
-    for name in &program.emit.key {
-        key.push(
-            position(&fields, QuerySpelling(&name.0), builder.span)
-                .map_err(|error| locate_error(program.emit_origin.clone(), error))?,
-        );
+    for output in &program.observations {
+        let _step = step_named(&builder, &output.step).map_err(|error| locate_error(output.origin.clone(), error))?;
     }
-    Ok(plans::Plan {
-        observation_inputs,
-        observations,
-        parameters: program
-            .parameters
-            .iter()
-            .zip(&builder.kinds)
-            .map(
-                |(parameter, kind)| ryo_values::domain::query_bindings::types::PlanParameter {
-                    name: parts::ParameterName(parameter.parameter.0.clone()),
-                    kind: *kind,
-                },
-            )
-            .collect(),
-        frontier: frontier_of(&steps),
-        steps,
-        comparison_origins: builder.comparison_origins,
-        emit: plans::Emit {
-            step: emitted,
-            subject,
-            key,
-            headings: fields
-                .into_iter()
-                .map(|field| parts::Heading(field.name.0))
-                .collect(),
-        },
-    })
+    let _subject = position(&fields, QuerySpelling(&program.emit.subject.0), builder.span)
+        .map_err(|error| locate_error(program.emit_origin.clone(), error))?;
+    for name in &program.emit.key {
+        let _key = position(&fields, QuerySpelling(&name.0), builder.span)
+            .map_err(|error| locate_error(program.emit_origin.clone(), error))?;
+    }
+    Ok((fields.into_iter().map(|field| field.name.0).collect(), builder.steps.len()))
 }
 
 /// Attaches the expanded fragment origin to a lowering error for one root step.
@@ -349,38 +242,36 @@ fn check_fragment_output(
     check_relation_shape(fields, &contract.output, contract.origin.clone())
 }
 
-/// Checks a lowered set of columns against a source relation signature.
+/// Checks a lowered set of columns against a source relation signature: every column the signature declares is there by its name, with
+/// its type. The plan that runs binds a fragment's relations by name and ignores the columns a signature does not name, so the
+/// order of the columns and the columns beyond the declared ones are free.
 fn check_relation_shape(
     actual: &[PlannedColumn],
     expected: &syntax::RelationSignature,
     origin: ryo_values::domain::query_tokens::types::QueryOrigin,
 ) -> Result<(), LoweringError> {
-    if actual.len() != expected.columns.len() {
-        return Err(LoweringError::FragmentContract {
-            message: format!(
-                "expected {} columns, found {}",
-                expected.columns.len(),
-                actual.len()
-            ),
-            origin,
-        });
-    }
-    for (actual_column, expected_column) in actual.iter().zip(&expected.columns) {
+    for (place, expected_column) in expected.columns.iter().enumerate() {
         let Some(expected_kind) = relation_cell_kind_named(&expected_column.kind.0) else {
             return Err(LoweringError::FragmentContract {
                 message: format!("unknown relation cell type `{}`", expected_column.kind.0),
                 origin,
             });
         };
-        if actual_column.name != expected_column.name || actual_column.kind != expected_kind {
+        let named = actual.iter().find(|column| column.name == expected_column.name);
+        if named.is_none_or(|column| column.kind != expected_kind) {
+            let found = named.or_else(|| actual.get(place));
             return Err(LoweringError::FragmentContract {
-                message: format!(
-                    "expected column `{}` of type `{}`, found `{}` of type `{:?}`",
-                    expected_column.name.0,
-                    expected_column.kind.0,
-                    actual_column.name.0,
-                    actual_column.kind
-                ),
+                message: match found {
+                    Some(column) => format!(
+                        "expected column `{}` of type `{}`, found `{}` of type `{:?}`",
+                        expected_column.name.0, expected_column.kind.0, column.name.0, column.kind
+                    ),
+                    None => format!(
+                        "expected {} columns, found {}",
+                        expected.columns.len(),
+                        actual.len()
+                    ),
+                },
                 origin,
             });
         }

@@ -1,0 +1,388 @@
+# idiomatic-sh-ryo-sdk  library ryo
+#
+# Purpose: the public interface of edges/sdk, one public item per line, grouped by resource and sorted within each group.
+# The crate owns the composed calls a user of Ryo makes ("the edge owned by the sdk composes"). It builds every port and
+# use case once in `Linter::new` (or per call for the two query calls) and hands them down. It does NOT lint, validate,
+# parse, keep, list files or schedule: each is the crate it composes. Quotes (@<rev>:<path>:<line>) are in sheet.md.
+# A re-export is written `pub use ryo::<resource>::<Name> = <defining crate>::<Name>`: the SDK defines nothing it
+# re-exports; the fields and variants of a re-exported type are on its owner's listing and are not repeated here.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; `  -- ` marks an item that is not public.
+# COUNT (lines starting `pub`, `impl` or `#[non_exhaustive]` between USE CASES and NO LONGER PUBLIC): 150 public lines =
+# 119 re-exports + 28 of the SDK's own under USE CASES (Linter, new, instrumented, lint, Debug; WorkerPool, From<Workers>,
+# over, try_default, current_thread; Workers; cache::off, cache::memory, cache::at, cache::memory_with, cache::at_with; report::off, report::check_session_line,
+# report::node_counters_event; query::run, query::validate, query::operator_word) + 3 under PORTS (the trait `cache::KeptRun` and its
+# `skipped` and `closed_workers`). 0 FACTORIES. `RunError` is inbound/lint's (ledger L54), re-exported at `ryo::query::RunError`.
+# Main had 675 named items (155 outside `languages`), build 139 739 (147 outside), counted by the method of sheet 5g.
+# The describe capability is dropped (owner: "crate? delete both."): `query::describe`, `operator::{list, describe}`,
+# `relation::{list, describe}`, the `ryo::operator` and `ryo::relation` resources and every type only they reached
+# (39 lines) are under NO LONGER PUBLIC.
+# No layout word in any signature. Lines marked UNPROVEN name a type of ryo_table and stand only once
+# the table spike (gate-outcome.md section 8.9, S1) records a pass.
+# No `From<Arc<rayon ThreadPool>>` (no-sync-in-public-api, client-at-adapter): Tastemaker builds
+# `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool, kit)` in its composition and hands it with
+# `WorkerPool::over`.
+# The SDK's direct dependencies on domain and application crates are named by its allowlist entry (tm-entries.md).
+# Files: sheet section 5t. public-consumers.tsv identifies each public path and its consumer or signature.
+# The SDK has no Cargo features or test exports. Its probes check SDK wiring and forwarding with local doubles.
+# What a caller writes in place of build 139's SDK types (each re-export below replaces the SDK's own copy):
+#   `ValidateRequest` is validate's `{ observations, text, hosted: Vec<HostedRelation>, named: Vec<NamedRelationSchema> }` (the SDK's
+#     `{ observations, query, hosted: Vec<HostDeclaration> }` goes); `ValidateError` is validate's
+#     `{ Refused, Uncompilable, UnknownKind { reason, origin, span } }`; `Attribution::{Located(QueryOrigin), Unlocated}` replaces `Option<QueryOrigin>`.
+#   `HostRelation` is lint's `{ declaration: HostedRelation, rows }` (build 139's `{ name, columns, rows }`); `HostedColumn`
+#     replaces `HostColumn { name, kind }` and is the item of `HostedRelation.columns`; `HostedRelation` replaces
+#     `HostDeclaration { name, columns }`.
+#   `CellKind` replaces `ObservationKind` (joined at build 139 by `From<ObservationKind> for CellKind`); `ColumnName`
+#     replaces `relation::types::ColumnName` and `relation::types::RelationName` is relations' `RelationName`.
+#   `RowLimit` is lint's opaque `RowLimit` with usize conversions (`RowLimit::DEFAULT` is 20), replacing `run::types::RowLimit(pub u64)`;
+#     `RowCount` is table's `RowCount(pub usize)`, replacing `run::types::RowCount(pub u64)`.
+#   `Glob`, `GlobSchema`, `GlobRefusal`, `PathGlobsError` are lint's (the path globs moved from corpus to lint; not
+#     `= ryo_corpus::Glob`, `= ryo_corpus::GlobSchema`, `= ryo_corpus::PathGlobsError`;
+#     `ryo::linter::GlobSchemaError = ryo_corpus::GlobSchemaError` is gone); a user makes a `Glob` through
+#     `TryFrom<GlobSchema>` and a `RuleId` through `TryFrom<WrittenText>`.
+#   `QueryModuleCatalog` keeps `try_new` and `content`; `RyoQlQuery::with_modules` and `QueryModuleSource::try_new` take
+#     `QueryView` (re-exported); `BoundObservationInput.scope` is operators' `StepScope` (re-exported; build 139's
+#     `ObservationScope`). `ExecutablePermission` is corpus' (no `ryo_lint::ExecutablePermission`);
+#     `FilePath` replaces `ryo_lint::RelativePath`; `Corpus::Disk(CorpusListing::{Listed, Walked})` replaces `Listed`/`Walked`.
+#   RowsUseCase::rows returns Result<RunReport, RunError>. The edge forwards it; lint owns heading ordinal wording.
+#   `RunError` is lint's (ledger L54) with build 139's 7 produced cases and texts: `MemoryBudgetExceeded` counts `MemoryBytes` (not
+#     `used: u64, budget: u64`) and keeps the rule ids; `TooLarge` counts `FileSize`; `Io` keeps the port (build 139's
+#     `Corpus`), its reason a `ReadFailure`.
+#   `LintReport` has no `rows_total`; `ryo::cases` (`#[cfg(test)]` support) is gone.
+#   `Linter` privately holds one `Box<dyn LintUseCase>`: a private `Measured<U, K>` (`src/domain/wiring/types.rs`) whose
+#     `lint` answers an empty list before any work (build 139's entry.rs:32-34), else enters `SdkPoint::LinterLint` on
+#     the kit, calls `inner.lint(requests)` once and leaves with rows in = requests, rows out = answers. The corpus
+#     factories are boxed callbacks returning concrete corpus adapters. RefusalPort is shared through Arc.
+#   Plain keeping factories delegate to memory_with/at_with with InstrumentsOff. Metered callers pass their session kit.
+#   at_with retains CacheLocation { directory: CacheDirectory(path.clone()), build: running_build() } in file.
+#   file validates the build namespace on open. An identification/open failure refuses only runnable requests after dispatch and linking
+#   before admission. Publication finishes synchronously; failure prints the diagnostic and preserves the answers.
+#   LanguageRegistrations<K> pairs checked metadata and typed openers at the provider's ordinal; registration returns LanguageNumber.
+#   Pass the openers to ScanUseCaseImpl::new once, after Terms. One typed reader serves the worker across files.
+#   ScopeConfiguration::from(identity.to_owned()) preserves bytes; frame configuration.as_ref().as_bytes().
+#   Before moving bundle.metadata into linked, collect (name, build, walk configuration_identity) in registration order into LintPorts.scope_languages.
+#   The file key inside each scope covers native path, native mode and content digest on read and publication.
+#   Lint frames each language field separately and the ordered catalog digest after EVERY rule root identity and text.
+#   KeptRun supplies skipped(root) and closed_workers(workers): file returns one closed worker, memory/off the input.
+#   Only the project spread receives that count. Every wrapper forwards lookup and forwards keep(call, changed) to its selected adapter.
+#   The caller of `instrumented` keeps its own clone of the kit and of a `check_session_line()` adapter (its `Clone`
+#     shares the tally) and writes their lines after the run.
+#   The five language names (`LanguageConnection`, `LanguageName`, `Recognition`, `SourcePath`, `PrimaryFileRole`) are
+#     re-exported from `ryo::linter`, not as `pub use ryo::languages::LanguageConnection = ryo_language::LanguageConnection`,
+#     `pub use ryo::languages::LanguageName = ryo_relations::LanguageName`, `pub use ryo::languages::PrimaryFileRole = ryo_language::PrimaryFileRole`,
+#     `pub use ryo::languages::Recognition = ryo_language::Recognition` or `pub use ryo::languages::SourcePath = ryo_language::SourcePath`.
+#   The domain services follow the domain pattern's `<Dir>Service` names (`LoadService`, `CheckService`, `LowerService`).
+#
+# Sections: USE CASES is the contract the crate offers; PORTS the contract it needs; FACTORIES the wiring an edge calls.
+# Everything else is private, listed under NO LONGER PUBLIC with `  -- SURFACE private:` and its reason.
+#
+# ---- linter: the two calls (owner: "i want to extrmeleyu limit the methodd we can call on it") ----
+
+# USE CASES
+pub struct ryo::linter::Linter
+pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>
+pub fn ryo::linter::Linter::new<C: ryo::linter::cache::KeptRun + 'static>(ryo::linter::LanguageRegistrations, ryo::linter::WorkerPool, C) -> Self
+pub fn ryo::linter::Linter::instrumented<C: ryo::linter::cache::KeptRun + 'static, K: instrumentation::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::LanguageRegistrations<K>, ryo::linter::WorkerPool, C, K, R) -> Self
+impl core::fmt::Debug for ryo::linter::Linter  [hand-written]
+pub struct ryo::linter::WorkerPool
+impl core::convert::From<ryo::linter::Workers> for ryo::linter::WorkerPool
+pub fn ryo::linter::WorkerPool::over(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self
+pub fn ryo::linter::WorkerPool::try_default<I: instrumentation::Instruments>(I) -> Result<Self, ryo_scheduler::SchedulerError>
+pub fn ryo::linter::WorkerPool::current_thread<I: instrumentation::Instruments>(I) -> Self
+pub fn ryo::linter::cache::off() -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::memory() -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::at(std::path::PathBuf) -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::memory_with<I: instrumentation::Instruments>(I) -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::at_with<I: instrumentation::Instruments>(std::path::PathBuf, I) -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::report::off() -> impl ryo_lint::SessionReportPort
+pub fn ryo::linter::report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<instrumentation::Off>
+pub fn ryo::linter::report::node_counters_event() -> impl ryo_lint::SessionReportPort
+pub fn ryo::linter::report::check_session_line_with<I: instrumentation::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
+pub fn ryo::linter::report::node_counters_event_with<I: instrumentation::Instruments>(I) -> impl ryo_lint::SessionReportPort
+pub use ryo::linter::report::RoundTally = ryo_lint::RoundTally
+pub use ryo::linter::report::SessionReportPort = ryo_lint::SessionReportPort
+pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)
+pub use ryo::linter::GivenProjectInventory = ryo_language::GivenProjectInventory
+pub use ryo::linter::EntryObservation = ryo_language::EntryObservation
+pub use ryo::linter::ObservedEntryState = ryo_language::ObservedEntryState
+pub use ryo::linter::ProjectInventoryCompleteness = ryo_language::ProjectInventoryCompleteness
+pub use ryo::linter::ProjectAuthorityInputs = ryo_lint::ProjectAuthorityInputs
+pub use ryo::linter::RepositorySource = ryo_lint::RepositorySource
+pub use ryo::linter::ClosedInventory = ryo_lint::ClosedInventory
+pub use ryo::linter::CaseSource = ryo_lint::CaseSource
+pub use ryo::linter::Cell = ryo_lint::Cell
+pub use ryo::linter::Corpus = ryo_lint::Corpus
+pub use ryo::linter::CorpusListing = ryo_corpus::CorpusListing
+pub use ryo::linter::Finding = ryo_lint::Finding
+pub use ryo::linter::FindingColumn = ryo_lint::FindingColumn
+pub use ryo::linter::FindingKey = ryo_lint::FindingKey
+pub use ryo::linter::FlagState = ryo_lint::FlagState
+pub use ryo::linter::HostNumber = ryo_lint::HostNumber
+pub use ryo::linter::HostRelation = ryo_lint::HostRelation
+pub use ryo::linter::HostRow = ryo_lint::HostRow
+pub use ryo::linter::HostRowNumber = ryo_lint::HostRowNumber
+pub use ryo::linter::HostText = ryo_lint::HostText
+pub use ryo::linter::Line = ryo_lint::Line
+pub use ryo::linter::LineColumn = ryo_lint::LineColumn
+pub use ryo::linter::LintError = ryo_lint::LintError
+pub use ryo::linter::LintReport = ryo_lint::LintReport
+pub use ryo::linter::LintRequest = ryo_lint::LintRequest
+pub use ryo::linter::MemoryBudget = ryo_lint::MemoryBudget
+pub use ryo::linter::Message = ryo_lint::Message
+pub use ryo::linter::ObservationBinding = ryo_lint::ObservationBinding
+pub use ryo::linter::ObservationBindingName = ryo_ryoql::ObservationBindingName
+pub use ryo::linter::ObservationColumn = ryo_ryoql::ObservationColumn
+pub use ryo::linter::ParameterCell = ryo_lint::ParameterCell
+pub use ryo::linter::ParameterNumber = ryo_lint::ParameterNumber
+pub use ryo::linter::ParameterNumbers = ryo_lint::ParameterNumbers
+pub use ryo::linter::ParameterTable = ryo_lint::ParameterTable
+pub use ryo::linter::ParameterText = ryo_lint::ParameterText
+pub use ryo::linter::ParameterValue = ryo_lint::ParameterValue
+pub use ryo::linter::Place = ryo_lint::Place
+pub use ryo::linter::ProducerSelection = ryo_lint::ProducerSelection
+pub use ryo::linter::Port = ryo_lint::Port
+pub use ryo::linter::ReadFailure = ryo_lint::ReadFailure
+pub use ryo::linter::Rule = ryo_lint::Rule
+pub use ryo::linter::RuleApplicability = ryo_lint::RuleApplicability
+pub use ryo::linter::SkipReason = ryo_lint::SkipReason
+pub use ryo::linter::Skipped = ryo_lint::Skipped
+pub use ryo::linter::Slot = ryo_lint::Slot
+pub use ryo::linter::SourceLanguage = ryo_lint::SourceLanguage
+pub use ryo::linter::SourceText = ryo_lint::SourceText
+pub use ryo::linter::Unknown = ryo_lint::Unknown
+pub use ryo::linter::Unread = ryo_lint::Unread
+pub use ryo::linter::Unreadable = ryo_lint::Unreadable
+pub use ryo::linter::ByteSpan = ryo_table::ByteSpan
+pub use ryo::linter::Offset = ryo_table::Offset
+pub use ryo::linter::CellKind = ryo_table::CellKind
+pub use ryo::linter::ColumnName = ryo_table::ColumnName
+pub use ryo::linter::Count = ryo_table::Count
+pub use ryo::linter::ExecutablePermission = ryo_corpus::ExecutablePermission
+pub use ryo::linter::FilePath = ryo_language::FilePath
+pub use ryo::linter::Glob = ryo_lint::Glob
+pub use ryo::linter::GlobRefusal = ryo_lint::GlobRefusal
+pub use ryo::linter::GlobSchema = ryo_lint::GlobSchema
+pub use ryo::linter::PathGlobsError = ryo_lint::PathGlobsError
+pub use ryo::linter::MemoryBytes = ryo_lint::MemoryBytes
+pub use ryo::linter::FileSize = ryo_corpus::FileSize
+pub use ryo::linter::CacheError = ryo_cache::CacheError
+pub use ryo::linter::FixedNamesError = ryo_language::FixedNamesError
+pub use ryo::linter::InstrumentsOff = instrumentation::Off
+pub use ryo::linter::HostColumnName = ryo_relations::HostColumnName
+pub use ryo::linter::HostKind = ryo_relations::HostKind
+pub use ryo::linter::HostRelationName = ryo_relations::HostRelationName
+pub use ryo::linter::HostedColumn = ryo_relations::HostedColumn
+pub use ryo::linter::HostedRelation = ryo_relations::HostedRelation
+pub struct ryo::linter::LanguageRegistrations<K: instrumentation::Instruments = instrumentation::Off>  [derives: Clone]
+impl<K: instrumentation::Instruments> core::default::Default for ryo::linter::LanguageRegistrations<K>
+impl<K: instrumentation::Instruments> ryo_language::LanguageRegistration for ryo::linter::LanguageRegistrations<K>
+pub type ryo::linter::LanguageRegistrations::Registered = ryo_language::LanguageNumber
+pub use ryo::linter::ObservationName = ryo_ryoql::ObservationName
+pub use ryo::linter::ParameterName = ryo_operators::ParameterName
+pub use ryo::linter::ProjectSearchScope = ryo_language::ProjectSearchScope
+pub use ryo::linter::ProviderFault = ryo_execute::ProviderFault
+pub use ryo::linter::RuleId = ryo_plan::RuleId
+pub use ryo::linter::RuleIdSchemaError = ryo_plan::RuleIdSchemaError
+pub use ryo::linter::WrittenText = ryo_plan::WrittenText
+pub use ryo::linter::LanguageConnection = ryo_language::LanguageConnection
+pub use ryo::linter::LanguageName = ryo_relations::LanguageName
+pub use ryo::linter::Recognition = ryo_language::Recognition
+pub use ryo::linter::PrimaryFileRole = ryo_language::PrimaryFileRole
+pub use ryo::linter::SourcePath = ryo_language::SourcePath
+pub fn ryo::query::run(ryo::linter::LanguageRegistrations, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::query::RunRequest) -> Result<ryo::query::RunReport, ryo::query::RunError>
+pub fn ryo::query::validate(&ryo::linter::LanguageRegistrations, ryo::query::ValidateRequest) -> Result<ryo::query::ValidateReport, ryo::query::ValidateError>
+pub use ryo::query::Heading = ryo_lint::Heading
+pub use ryo::query::Row = ryo_lint::Row
+pub use ryo::query::RunError = ryo_lint::RunError
+pub use ryo::query::RunReport = ryo_lint::RunReport
+pub use ryo::query::RunRequest = ryo_lint::RunRequest
+pub use ryo::query::BoundObservationInput = ryo_ryoql::BoundObservationInput
+pub use ryo::query::ObservationBindingName = ryo_ryoql::ObservationBindingName
+pub use ryo::query::ObservationColumn = ryo_ryoql::ObservationColumn
+pub use ryo::query::Attribution = ryo_ryoql::Attribution
+pub use ryo::query::CatalogContent = ryo_ryoql::CatalogContent
+pub fn ryo::query::operator_word(ryo::query::OperatorName) -> ryo::query::OperatorWord<'static>
+pub use ryo::query::OperatorName = ryo_operators::OperatorName
+pub use ryo::query::OperatorWord = ryo_operators::OperatorWord
+pub use ryo::query::ShapeColumn = ryo_table::ShapeColumn
+pub use ryo::query::NamedRelationSchema = ryo_ryoql::NamedRelationSchema
+pub use ryo::query::ByteOffset = ryo_ryoql::ByteOffset
+pub use ryo::query::QueryBundleError = ryo_ryoql::QueryBundleError
+pub use ryo::query::QueryModuleCatalog = ryo_ryoql::QueryModuleCatalog
+pub use ryo::query::QueryModuleSource = ryo_ryoql::QueryModuleSource
+pub use ryo::query::QueryOrigin = ryo_ryoql::QueryOrigin
+pub use ryo::query::QuerySpan = ryo_ryoql::QuerySpan
+pub use ryo::query::QueryView = ryo_ryoql::QueryView
+pub use ryo::query::RefusalMessage = ryo_ryoql::RefusalMessage
+pub use ryo::query::RefusedKind = ryo_ryoql::RefusedKind
+pub use ryo::query::RefusedQuery = ryo_ryoql::RefusedQuery
+pub use ryo::query::RelationName = ryo_relations::RelationName
+pub use ryo::query::RowCount = ryo_table::RowCount
+pub use ryo::query::RowLimit = ryo_lint::RowLimit
+pub use ryo::query::RyoQlQuery = ryo_ryoql::RyoQlQuery
+pub use ryo::query::QueryText = ryo_ryoql::QueryText
+pub use ryo::query::StepCount = ryo_operators::StepCount
+pub use ryo::query::StepScope = ryo_operators::StepScope
+pub use ryo::query::ValidateError = ryo_validate::ValidateError
+pub use ryo::query::ValidateReport = ryo_validate::ValidateReport
+pub use ryo::query::ValidateRequest = ryo_validate::ValidateRequest
+
+# PORTS
+# What `Linter::new` needs of the caller's cache choice: lint's kept-run port and the directories a walk leaves out for
+# that store (finding 1: build 139 read the directory from its `Cache::At`, sdk walk.rs:31-36). Implemented by the
+# three `cache::` adapters; a caller may implement it for a store of its own.
+pub trait ryo::linter::cache::KeptRun: ryo_lint::KeptRunPort
+pub fn ryo::linter::cache::KeptRun::closed_workers(&self, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount
+pub fn ryo::linter::cache::KeptRun::skipped(&self, &ryo_language::RootPath) -> ryo_corpus::SkippedDirectories
+
+# FACTORIES (not a contract)
+# none: the `cache::` and `report::` functions above are the caller's choices, listed with the calls they feed
+
+# What the compositions name (use-case structs by their full paths, factories at `<crate>::outbound::<port>::factory::<adapter>`):
+# Linter::new delegates to Linter::instrumented, which enters sdk.linter.new and calls private compose.
+# report selectors delegate to lint's same-named factory (strip _with); plain selectors pass InstrumentsOff.
+# SdkSyntax implements SyntaxEnv and SdkCheck implements CheckEnv.
+# BindService::new(lower, prepare, catalog, kit); SdkBind::Catalog = CatalogService.
+# Pass linked declarations as plan::DeclaredShape { name, shape }. Supply the selected kernels to run and prepare.
+# ScreeningPassService::<PassEnv>::new(screen, kit.clone()); PassEnv supplies Screen and Instruments.
+# ProjectPopulationUseCaseImpl::<PopEnv>::new(port, stores.clone(), catalog, description, kit.clone()).
+# Inject stores into private wiring; production constructs one pool, tests inject a forwarding recorder.
+# SdkLint::Compiled = ryo_lint::PathGlobs. UnboundedBudget::new(kit.clone()) guards reusable lint.
+# ryo_lint::{inbound::use_cases::lint::{interface::LintUseCase, use_case::{LintUseCaseImpl, LintPorts, LintEnv}}, LoadPort, RefusalPort, Refusal,
+#   outbound::{load::factory::programs, memory::factory::sysinfo, budget::factory::resident_memory,
+#   kept_run::factory::{off, cached}, session_report::factory::{off, check_session_line, node_counters_event}}, MemoryPort,
+#   RowLimit, RunRequest, RunReport, RunError, Heading, Row and the re-exports above}                           inbound/lint
+# ryo_lint::inbound::use_cases::rows::{interface::RowsUseCase, use_case::{RowsUseCaseImpl, RowsPorts}}: `query::run`
+#   builds `RowsUseCaseImpl::new(RowsPorts { headings, disk, instruments: kit.clone(), lint, memory })` and calls `rows(request)` once                   inbound/lint
+# ryo_lint::outbound::path_globs::factory::globset                                                            inbound/lint
+# ryo_validate::{inbound::use_cases::validate::{interface::ValidateUseCase, use_case::{ValidateUseCaseImpl, ValidatePorts}},
+#   outbound::{check::factory::ryoql, judge::factory::plan}, ValidateRequest, ValidateReport, ValidateError}   inbound/validate
+# Lint groups missing admissions in LoadGroups, borrowing programs::LoadRequest values for one LoadPort::load call.
+# Lint scope evidence includes the effective paths, source bytes and permissions after beside shadows given_sources.
+# ryo_programs::{LoadService, BindService} with LoadEnv, BindEnv                                              domain/programs
+# ryo_ryoql::{CheckService, ParseService, SyntaxService} with SyntaxEnv, CheckEnv; CheckError, QuerySpan, ByteOffset (the
+#   refusal of `UnknownKind`, sheet 5r) and the re-exports above                                              domain/ryoql
+# ryo_plan::{LowerService, PassesService, PartitionService} with LowerEnv; RuleId, RuleIdSchemaError, WrittenText    domain/plan
+# ryo_operators::{CompareService, PrepareService, RunService, OperatorCatalogService, KernelsService, StopsService}   domain/operators
+#   (`RunService::new(KernelsService::new(CompareService::new(kit), kit), StopsService::new(kit), kit)` and
+#   `PrepareService::new(kernels.clone(), kit.clone())`; `kit` is `InstrumentsOff` in the product; ledger L66)
+# ryo_relations::CatalogService and the re-exports above                                                      domain/relations
+# ryo_table::{CellKind, ColumnName, RowCount, ByteSpan, Count}                                                domain/table
+# ryo_tree::LocateService                                                                                     domain/tree
+# ryo_screen::{inbound::use_cases::{prepare_screens::use_case::PrepareScreensUseCaseImpl, screen::use_case::ScreenUseCaseImpl},
+#   domain::{price::service::PriceService, clauses::service::ClausesService, witness_run::service::WitnessRunService}}
+# ryo_execute::{inbound::use_cases::scan::use_case::{ScanUseCaseImpl, ScanEnv}, domain::screening_pass::service::ScreeningPassService, ProviderFault}
+# ryo_cross_file::{inbound::use_cases::{project_population::use_case::ProjectPopulationUseCaseImpl, receive::use_case::ReceiveUseCaseImpl,
+#   cross_file::use_case::{CrossFileUseCaseImpl, CrossFileEnv}}, domain::{spread::service::SpreadService,
+#   budget::service::UnboundedBudget}}                                                                        application/*
+# ryo_language::{Languages, LanguageConnection, Recognition, ProjectSearchScope, FilePath, RootPath, LanguagePort, FixedNamesError,
+#   GivenProjectInventory, outbound::language::factory::linked}; Languages::skipped                          outbound/language
+# ryo_corpus::{outbound::corpus::factory::{ignore, memory},
+#   ExecutablePermission, CorpusListing, CorpusFile, SkippedDirectories, FileSize}                            outbound/corpus
+# ryo_cache::{outbound::cache::factory::{file, memory, running_build}, CacheLocation, CacheDirectory}   outbound/cache
+#   composed into lint's kept_run::factory::cached(C): cache::at -> cached(file(..)), cache::memory() -> cached(memory(..)) (ledger L45, L57, L79)
+# ryo_store::{Stores, domain::column_pool::service::ColumnPoolService}: `Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())`,
+#   handed to the scan's, the population's and the cross-file's `new` (the `StoreFactory`; no `worker` call here)   outbound/store
+# ryo_scheduler::{SchedulerPort, WorkerCount, WorkersAsked, outbound::scheduler::factory::rayon,
+#   inbound::use_cases::{spread::use_case::SpreadUseCaseImpl, workers_to_start::use_case::WorkersToStartUseCaseImpl}}:
+#   `From<Workers>` is `rayon(WorkersToStartUseCaseImpl::new(machine, kit.clone()).workers_to_start(WorkersAsked::from(workers.0.get())), kit)`,
+#   `machine` read here as build 139's `build_pool` reads it; `rayon_over` is the caller's, handed to `WorkerPool::over`;
+#   `SpreadUseCaseImpl::new(Arc::clone(&scheduler), workers, kit)` into `LintPorts.spread`               outbound/scheduler
+# ryo_measure::{InstrumentsOff, instruments::interface::Instruments}                                          domain/measure
+# Disk and given factories return concrete corpus types, selected by lint for the request's authority.
+# The screen, syntax, check, lower, load, bind, scan, cross-file and lint environments share the supplied kit.
+# SdkCrossFile<K,B,F> names the closed budget. SdkLint<K,B,D,G,F> also names the disk and given adapters.
+# The paired SDK registrar implements the typed provider callback before metadata erasure.
+# This crate IMPLEMENTS `ryo_language::LanguageRegistration`, `ryo_lint::QueryHeadingsPort`, `ryo_lint::RefusalPort`,
+#   `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` and `ryo::linter::cache::KeptRun`.
+# Measuring: `Linter::new` composes `instrumentation::Off` for plain callers; `Linter::instrumented` takes the
+#   caller's kit (the metered images pass the real tools of `ryo_profile`); a clone goes to every service's `new`. The SDK CALLS
+#   `Instruments::enter` and `leave` at its two private points (`sdk.linter.new`, `sdk.linter.lint`) and never `lines`; the
+#   metered image that built the real kit writes its METER rows. Owner (D6): "we want maxium instrumentation so we can
+#   default make great decisions".
+
+# NO LONGER PUBLIC
+pub use ryo::linter::print_measurement = ryo_lint::print_measurement  -- removed (spec.md section 9: lint's session-report adapters, `ryo::linter::report`)
+#[non_exhaustive] pub enum ryo::linter::Cache  -- removed (spec.md section 9: the caller passes one of the `cache::` adapters, owner D4)
+pub ryo::linter::Cache::None  -- removed (owner D4: there is no "no cache"; a one-call process passes `cache::off()`, a linter called again `cache::memory()`)
+pub ryo::linter::Cache::At(std::path::PathBuf)  -- removed (spec.md section 9: `cache::at(path)`)
+pub fn ryo::linter::Linter::ledger(&self, &std::path::Path) -> Result<(), std::io::Error>  -- O2: the dormant step ledger is dropped (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the injected kit's points in each crate (domain/measure; the clock's and the counts' METER rows), the rest out of process by crate; no ledger file (the metered images print METER lines and the session report's lines)
+pub use ryo::languages::ElementSets  -- DECISIONS.md domain/tree 6 accepted (owner: sure.): carried private in domain/tree beside `KindSet`; no SDK user reads it (the tip's sdk api.txt:88)
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+# The describe capability is dropped, and these lines with it:
+pub fn ryo::query::describe() -> Result<ryo::query::DescribeReport, ryo::query::DescribeError>  -- dropped: "crate? delete both."
+pub use ryo::query::DescribeError = ryo_ryoql::DescribeError  -- dropped: "crate? delete both."
+pub use ryo::query::DescribeReport = ryo_ryoql::DescribeReport  -- dropped: "crate? delete both."
+pub fn ryo::operator::describe(ryo::operator::DescribeOperatorRequest) -> Result<ryo::operator::DescribeOperatorReport, ryo::operator::DescribeOperatorError>  -- dropped: "crate? delete both."
+pub fn ryo::operator::list() -> Result<ryo::operator::ListOperatorsReport, ryo::operator::ListOperatorsError>  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorError = ryo_describe::DescribeOperatorError  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorReport = ryo_describe::DescribeOperatorReport  -- dropped: "crate? delete both."
+pub use ryo::operator::DescribeOperatorRequest = ryo_describe::DescribeOperatorRequest  -- dropped: "crate? delete both."
+pub use ryo::operator::Example = ryo_operators::Example  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldDescription = ryo_operators::FieldDescription  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldName = ryo_operators::FieldName  -- dropped: "crate? delete both."
+pub use ryo::operator::FieldRequirement = ryo_operators::FieldRequirement  -- dropped: "crate? delete both."
+pub use ryo::operator::ListOperatorsError = ryo_describe::ListOperatorsError  -- dropped: "crate? delete both."
+pub use ryo::operator::ListOperatorsReport = ryo_describe::ListOperatorsReport  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorCatalog = ryo_operators::OperatorCatalog  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorCatalogService = ryo_operators::OperatorCatalogService  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorDescription = ryo_operators::OperatorDescription  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorName = ryo_operators::OperatorName  -- dropped: "crate? delete both."
+pub use ryo::operator::OperatorSummary = ryo_describe::OperatorSummary  -- dropped: "crate? delete both."
+pub use ryo::operator::OptionLine = ryo_operators::OptionLine  -- dropped: "crate? delete both."
+pub use ryo::operator::Purpose = ryo_operators::Purpose  -- dropped: "crate? delete both."
+pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRelationRequest) -> Result<ryo::relation::DescribeRelationReport, ryo::relation::DescribeRelationError>  -- dropped: "crate? delete both."
+pub fn ryo::relation::list() -> Result<ryo::relation::ListRelationsReport, ryo::relation::ListRelationsError>  -- dropped: "crate? delete both."
+pub use ryo::relation::AbsenceReason = ryo_describe::AbsenceReason  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnDescription = ryo_describe::ColumnDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnKind = ryo_describe::ColumnKind  -- dropped: "crate? delete both."
+pub use ryo::relation::ColumnWords = ryo_describe::ColumnWords  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationError = ryo_describe::DescribeRelationError  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationReport = ryo_describe::DescribeRelationReport  -- dropped: "crate? delete both."
+pub use ryo::relation::DescribeRelationRequest = ryo_describe::DescribeRelationRequest  -- dropped: "crate? delete both."
+pub use ryo::relation::Holds = ryo_relations::Holds  -- dropped: "crate? delete both."
+pub use ryo::relation::KindWord = ryo_relations::KindWord  -- dropped: "crate? delete both."
+pub use ryo::relation::LanguageDescription = ryo_describe::LanguageDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::ListRelationsError = ryo_describe::ListRelationsError  -- dropped: "crate? delete both."
+pub use ryo::relation::ListRelationsReport = ryo_describe::ListRelationsReport  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationDescription = ryo_describe::RelationDescription  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationReadability = ryo_describe::RelationReadability  -- dropped: "crate? delete both."
+pub use ryo::relation::RelationSummary = ryo_describe::RelationSummary  -- dropped: "crate? delete both."
+pub use ryo::relation::UnknownName = ryo_relations::UnknownName  -- dropped: "crate? delete both."
+# Items that left the public interface before the surface pass:
+# On main (f4ae3bd802): 675 named items (sheet 5g). Gone, besides what the tip had already dropped:
+# Moved out of the public listing (Tastemaker rules):
+impl core::convert::From<alloc::sync::Arc<rayon_core::thread_pool::ThreadPool>> for ryo::linter::WorkerPool  -- no-sync-in-public-api, client-at-adapter: dropped (SDK decision 2): Tastemaker builds `ryo_scheduler::outbound::scheduler::factory::rayon_over(pool, kit)` and hands it with `WorkerPool::over`
+pub fn ryo::linter::lint(Languages, &WorkerPool, MemoryBudget, Cache, LintRequest) -> Result<LintReport, LintError>  -- gone at the tip (owner)
+pub fn ryo::linter::lint_with(&Linter, LintRequest) -> Result<LintReport, LintError>  -- same
+pub fn ryo::linter::Linter::prepare(&self, &BTreeMap<RuleId, Rule>, &[HostRelation]) -> Result<(), LintError>  -- same ("removing it costs nothing": no released caller)
+pub fn ryo::linter::Linter::new(Languages, WorkerPool, MemoryBudget, Cache) -> Self  -- the budget left the constructor (owner: "why does it need a memory budget")
+pub struct ryo::linter::{DependencyBytes, DependencyFingerprint, ProjectDependency, ProjectEntryObservation} / pub enum ryo::linter::{ProjectDependencyState, ProjectEntryState}  -- gone at the tip (f5cf2a74d3)
+# On the perf tip (2a207464c): 739 named items. Stop being public or stop being the SDK's:
+impl core::ops::drop::Drop for ryo::linter::Linter  -- the session it released is lint's: `impl Drop for LintUseCaseImpl<E>` releases it through `SchedulerPort::on_owner` (inbound/lint api.txt); dropping `Linter` drops the use case (owner: no `retire`)
+pub mod ryo::linter::lint::{entry, errors, executor, session, types}  -- the module paths behind the flat re-exports; the items stay at `ryo::linter::*`
+pub fn ryo::linter::lint::session::print_measurement()  -- the second path of `print_measurement`
+pub struct ryo::linter::{RuleId, Glob, ParameterName, ColumnName, ObservationColumnName, ObservationName, ProviderName, HostColumnName, HostRelationName}  -- re-exported from their concepts (above) or folded: `ProviderName` into `LanguageName`, `ObservationColumnName` into `ColumnName`
+pub enum ryo::linter::{ProviderCode, ObservationKind, HostKind} / pub struct ryo::linter::{HostColumn, HostDeclaration, RowNumber, RuleIdSchemaError, GlobSchemaError}  -- same (`ProviderFault`, `CellKind`, `HostedRelation`, `HostRowNumber`; the two schema errors with their types)
+pub struct ryo::languages::Language (+ build, configuration_identity, name, parse_engine, primary_role, project, skips, walk_engine)  -- `ryo_language::LanguageConnection` (outbound/language listing)
+pub macro ryo::{fills!, link!, reads!, selects!}  -- to outbound/language: a language imports the language contract, not the SDK
+pub use ryo::languages::*  -- 569 re-exports of `ryo_language` and `ryo_relations` (the author surface, 757 lines of today's api.txt; the tip's free `provenance_of`, `diagnostic_id`, `term_symbol`, `unknown_symbol` re-exports become relations' `Catalog`, `Cells`, `Terms`, `Description` interfaces and their unit services, through the language's re-exports), the SDK drops all language conformance test exports
+pub struct ryo::query::QueryTraceSite  -- reachable through `QuerySpan` and `QueryOrigin` fields, ryoql's
+pub struct ryo::query::ObservationColumnName / pub enum ryo::query::{ObservationKind, ObservationScope}  -- `ObservationBindingName` and `ObservationColumn` stay public (ryoql's, re-exported above); these are folded into `ColumnName`, `CellKind` and operators' `StepScope` (`BoundObservationInput.scope`), which the benchmarks' images read (benchmarks A3b corrects "no reader outside") the SDK at the tip (not checked further)
+pub use ryo::query::{Cell, Slot}  -- second paths; `ryo::linter::{Cell, Slot}` is the one
+pub struct ryo::query::{Production, ProductionName, Form}  -- inside ryoql's `Grammar` (named `ProductionForm` there)
+pub struct ryo::query::RyoQlQuerySchemaError  -- `QueryBundleError` covers a blank text (ADV: `BlankRootText`, ryoql api.txt:100)
+pub const ryo::query::DEFAULT_LIMIT  -- `ryo::query::RowLimit::DEFAULT`, defined once by inbound/lint (review B8)
+pub struct ryo::query::{RunRequest, RunReport, Heading, Row}  -- defined by inbound/lint now, re-exported above under the same paths (review B8)
+pub struct ryo::linter::{Column, RelativePath} / pub enum ryo::linter::ObservationProducer  -- `LineColumn` (lint), `FilePath` (language), `ProducerSelection` (lint): the names are taken by relations and plan
+pub enum ryo::query::RunError::{Facts, Memory, Scheduler, Output, OutputClosed}  -- five unused of twelve declared; legacy Corpus becomes Io and prints `corpus: {reason}` for scheduler and corpus failures; `RunError` is lint's, re-exported above (ledger L54)
+#[non_exhaustive] pub enum ryo::query::RunError (+ Evaluate, Io, Language, MemoryBudgetExceeded, PathNotText, Query, TooLarge)  -- moved to inbound/lint with its wording (`ryo_lint::RunError`, `from_lint`, ledger L54); re-exported above
+pub struct ryo::operator::{DescribeRequest, DescribeReport, ListReport, Choice} / pub enum ryo::operator::{DescribeError, ListError, Requirement}  -- ADV: re-exported under their definers' names (`DescribeOperatorRequest`, `DescribeOperatorReport`, `ListOperatorsReport`, `OptionLine`, `DescribeOperatorError`, `ListOperatorsError`, `FieldRequirement`)
+pub struct ryo::relation::{DescribeRequest, DescribeReport, ListReport, Reason, ColumnName, LanguageName} / pub enum ryo::relation::{DescribeError, ListError, Reading}  -- ADV: `DescribeRelationRequest`, `DescribeRelationReport`, `ListRelationsReport`, `AbsenceReason`, `ryo::linter::ColumnName`, `ryo::languages::LanguageName`, `DescribeRelationError`, `ListRelationsError`, `RelationReadability`
+pub struct ryo::query::OperatorName  -- ADV: `ryo::operator::OperatorName`, the operators' enum
+pub mod ryo::cases  -- removed; SDK tests use private test modules
+# crate-private at the tip, listed because they are what this crate is built from: `lint/session/*` (911 + 338 + 94 + 75 + 23 lines:
+# `Live`, `admit`, `execute_round`, `execute_rows`, `release_session`, `CallCache`, `PathFilter`) to inbound/lint and outbound/corpus;
+# `lint/executor.rs` (`Execute`, `LINKED`, `NEXT_SESSION`, `in_use`, `link_executor`) gone; `lint/rows.rs` (`answer`) to
+# `LintUseCase::rows`; `lint/walk.rs` (`listed`, `listed_sized`, `store_skip`, `naming_unread`) to inbound/lint and outbound/corpus,
+# `store_skip`, `normalized` and `SKIP_SEPARATOR` (walk.rs:64-113) staying here as `cache::at`'s `KeptRun::skipped` (`resources/linter/cache/composition.rs`),
+# read by the `disk_corpus` closure; `lint/composition.rs`, `lint/connections.rs` rewritten here.

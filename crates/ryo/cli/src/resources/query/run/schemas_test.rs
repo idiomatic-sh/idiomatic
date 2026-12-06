@@ -3,7 +3,6 @@
 use super::super::command::RunArguments;
 use super::RunSchemaError;
 use crate::cases::{Case, CaseName, Expect, Word, run, selects};
-use ryo_core::inbound::use_cases::lint::errors::LintError;
 
 /// What a row gives the schemas: a command line, as clap reads it, or the error a stream refuses every write of the JSON answer
 /// with.
@@ -13,8 +12,6 @@ enum Given {
     Line(Vec<&'static str>),
     /// What the stream the JSON answer is written to refuses each write with: a reader that closed it, or a full disk.
     Stream(std::io::ErrorKind),
-    /// The project the edge starts from: where the store is kept beneath it, and for which build.
-    Store(&'static str),
 }
 
 /// What the schemas answer.
@@ -25,10 +22,6 @@ enum Answered {
     Request(u64, usize),
     /// Of a stream: the run ended with no error.
     Delivered,
-    /// Of an edge: the store is in the edge's cache directory beneath the project, for the edge's build.
-    StoreIsTheEdges,
-    /// Of an edge: the directory the store was kept in and the build, when they are not the edge's.
-    Stored(String, String),
 }
 
 /// What a row gives the schemas.
@@ -80,12 +73,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Error(RunSchemaError::BlankText),
     },
     Case {
-        name: CaseName("the_store_is_the_edges_directory_beneath_the_project_for_the_edges_build"),
-        word: Word::Succeeds,
-        input: || Given::Store("some/project"),
-        expect: Expect::Value(Answered::StoreIsTheEdges),
-    },
-    Case {
         name: CaseName("a_closed_stream_ends_the_json_answer_as_closed"),
         word: Word::Succeeds,
         input: || Given::Stream(std::io::ErrorKind::BrokenPipe),
@@ -97,7 +84,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         input: || Given::Stream(std::io::ErrorKind::StorageFull),
         expect: Expect::Refusal(|error| {
             selects(
-                matches!(error, RunSchemaError::FailedAmong(LintError::Output { reason }) if !reason.is_empty()),
+                matches!(error, RunSchemaError::Output(reason) if !reason.is_empty()),
             )
         }),
     },
@@ -107,24 +94,6 @@ fn subject(input: Input) -> Result<Value, Failure> {
     match input {
         Given::Line(line) => requested(line),
         Given::Stream(kind) => json_ended_by(kind).map(|()| Answered::Delivered),
-        Given::Store(root) => {
-            let here = ryo_language::inbound::use_cases::project::types::RootPath(root.into());
-            let edge = crate::resources::edge_at(
-                here.clone(),
-                here.clone(),
-                ryo_values::domain::runs::types::MachineWorkers(1),
-                crate::output::Format::Quiet,
-            );
-            let store = super::store(&edge, &here);
-            let directory = format!("{root}/{}", edge.store.0);
-            Ok(
-                if *store.directory.0 == *directory && store.build == edge.build {
-                    Answered::StoreIsTheEdges
-                } else {
-                    Answered::Stored(store.directory.0.into(), store.build.0.into())
-                },
-            )
-        }
     }
 }
 
@@ -134,20 +103,11 @@ fn requested(line: Vec<&'static str>) -> Result<Value, Failure> {
         .expect("the row's command line is well formed");
     super::request(
         parsed.root.unwrap_or_else(|| ".".to_owned()),
-        parsed.arguments.text,
+        &parsed.arguments.text,
         parsed.arguments.limit,
     )
     .map(|request| {
-        let limit = match request.answer {
-            ryo_values::domain::runs::types::AnswerShape::Rows(limit) => limit.0,
-            ryo_values::domain::runs::types::AnswerShape::Findings => u64::MAX,
-        };
-        let named = request
-            .rules
-            .iter()
-            .zip(1_usize..)
-            .filter(|(rule, place)| *rule.id.0 == *place.to_string())
-            .count();
+        let (limit, named) = (request.limit.0, request.queries.len());
         Answered::Request(limit, named)
     })
 }
@@ -191,6 +151,6 @@ fn json_ended_by(kind: std::io::ErrorKind) -> Result<(), RunSchemaError> {
         },
         super::unwritten,
     )
-    .map_err(|error| super::failure(error, &[]));
+    ;
     super::delivered(ended)
 }

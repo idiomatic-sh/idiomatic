@@ -1,0 +1,1 @@
+../../../../../crates/domain/idiomatic-sh-ryo-symbols/tests/fit.rs

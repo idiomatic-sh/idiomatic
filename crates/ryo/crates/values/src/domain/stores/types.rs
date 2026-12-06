@@ -46,6 +46,42 @@ pub struct Stored {
     /// What each file handed the steps that read across files and the project: read only by a run that makes those steps again or
     /// keeps a store of its own.
     pub handed: StoredHanded,
+    /// The compiled pack of each rule set the new engine ran, each under its key: a table of its own, read only by a run of
+    /// the new engine, and left out of the tables every run reads.
+    pub packs: Vec<StoredPack>,
+}
+
+/// What a rule set's compiled pack is kept under: thirty-two bytes that are the same for the same rules as the run was given
+/// them, kind vocabulary and engine, and differ when one of them does.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_values::domain::stores::types::PackKey;
+///
+/// assert_ne!(PackKey([0; 32]), PackKey([1; 32]));
+/// ```
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct PackKey(pub [u8; 32]);
+
+/// A rule set's compiled pack: its programs as the engine wrote them, and what the host reads the rules' rows by. A run given
+/// the same rules reads it back, and neither compiles nor lowers them.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_values::domain::stores::types::StoredPack;
+///
+/// assert!(StoredPack::default().bytes.0.is_empty());
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StoredPack {
+    /// What the pack is kept under.
+    pub key: PackKey,
+    /// The pack's bytes, the engine's own.
+    pub bytes: ryo_relations::domain::relations::types::Bytes,
+    /// What a row of each rule the rule set runs emits (its subject, its key, its headings), in the order of those rules.
+    pub emits: Vec<crate::domain::query_plans::types::Emit>,
 }
 
 /// What a file hands one rule that reads across files, as a digest.
@@ -154,6 +190,19 @@ pub struct HandedRows<W> {
     pub notes: Vec<StoredNotes>,
     /// The relations of each file read in part, with the rules that govern it, one row for each file read in part.
     pub covered: Vec<StoredCovered>,
+    /// Spike (ryo-fmx3, host3): the clean files of each bucket, by bucket: one clean frame and the files clean in it.
+    pub clean: Vec<StoredClean>,
+}
+
+/// Spike (ryo-fmx3, host3): the files of a bucket whose frame holds no row and is complete, kept as one frame and a file list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredClean {
+    /// The bucket.
+    pub bucket: Bucket,
+    /// Its clean frame.
+    pub frame: crate::domain::records::types::CleanFrame,
+    /// The files clean in it, ascending.
+    pub files: Vec<StoredFileNumber>,
 }
 
 impl<W> Default for HandedRows<W> {
@@ -165,6 +214,7 @@ impl<W> Default for HandedRows<W> {
             texts: Vec::new(),
             notes: Vec::new(),
             covered: Vec::new(),
+            clean: Vec::new(),
         }
     }
 }

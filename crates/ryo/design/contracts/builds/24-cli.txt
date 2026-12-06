@@ -1,0 +1,10 @@
+BEAD: ryo-fmx3.1.13.23.5.24
+WORKTREE: /workspaces/ryo-build/cli
+SCOPE=crates/ryo/design/contracts/scope-build.md
+Build one crate: edges/cli. Read crates/ryo/design/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
+Your work order: crates/ryo/design/contracts/edges/cli/brief.md; with it crates/ryo/design/contracts/edges/cli/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
+Branch claude/ryo-tree-cli from the tested PR BASE in this crate’s brief and BUILD.md stack table.
+Dependencies: link migrated packages from this PR base. Use generated stubs of pending interfaces only for the separate fit check.
+Before stacking a dependent implementation, run BUILD.md §2.2 and §5 on this PR head: format, warning-clean all-target/all-feature check and Clippy, package tests, applicable native suites, actual data replays and every applicable TM rule. Compile affected already migrated consumers and run their contract tests. Record the exact SHA and results. Open findings or unrun applicable checks keep the gate open.
+A wrong work order: stop on that item, write the exact fix in crates/ryo/design/contracts/edges/cli/build-notes.md, carry on.
+PR: record the candidate in the stack. Advance dependent work after the crate gate passes. The integrator reruns affected real checks at each joined wave and owns the final cross-engine grade in BUILD.md.

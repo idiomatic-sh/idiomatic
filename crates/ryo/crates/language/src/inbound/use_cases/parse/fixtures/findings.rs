@@ -54,9 +54,6 @@ pub(super) fn read_as(path: &str) -> String {
 /// What the name of a fixture's input starts with.
 const INPUT_PREFIX: &str = "input.";
 
-/// The name of the rows a fixture's input must give.
-pub(super) const EXPECTED_FILE: &str = "expected.rs";
-
 /// The names of the folders of `folder`, sorted; none when there is no such folder: a language need not hold every group.
 #[expect(
     clippy::expect_used,

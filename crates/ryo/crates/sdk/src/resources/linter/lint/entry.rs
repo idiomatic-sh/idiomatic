@@ -1,150 +1,97 @@
-//! `linter lint`: checks, connects, composes, calls the service once.
+//! `linter lint`: one linter over the languages a program linked, which lints lists of requests; dropping it closes its session.
 
-use ryo_core::inbound::use_cases::lint::interface::LintUseCase as _;
-use ryo_core::inbound::use_cases::lint::types::LintRequest as CoreRequest;
-use ryo_core::inbound::use_cases::open::interface::OpenUseCase as _;
-use ryo_core::inbound::use_cases::open::types::OpenRequest;
-use ryo_core::outbound::language::interface::LanguagePort as _;
-use ryo_execution::inbound::use_cases::compile_rules::interface::CompileRulesUseCase as _;
-use ryo_execution::inbound::use_cases::compile_rules::types::CompileRequest;
+use std::sync::Arc;
 
 use super::errors::LintError;
-use super::schemas;
-use super::types::{Cache, LintReport, LintRequest, Linter, Workers};
-use crate::domain::capacity::types::{MemoryBudget, WorkerPool};
+use super::types::{Cache, LintReport, LintRequest, Linter};
+use crate::domain::capacity::types::WorkerPool;
 use crate::domain::language::types::Languages;
-
-/// `linter lint`: checks rules over a repository, with the languages the program linked, on `pool`. The run reads the repository
-/// and writes nothing into it: what it leaves for the next run is kept in `cache`, or nowhere.
-///
-/// # Errors
-///
-/// `Rule` for a rule whose query is not correct, `MissingParameter` for a parameter nothing is bound to, `TooLarge` when the
-/// repository does not fit the memory budget, `Io` when a part of the system fails.
-pub fn lint(
-    languages: Languages,
-    pool: &WorkerPool,
-    memory: MemoryBudget,
-    cache: Cache,
-    request: LintRequest,
-) -> Result<LintReport, LintError> {
-    lint_with(
-        &Linter::new(languages, pool.clone(), memory, cache),
-        request,
-    )
-}
 
 #[expect(
     clippy::multiple_inherent_impl,
     reason = "the constructor is the entry, which the entry file holds; the type keeps only what its sibling entry reads"
 )]
 impl Linter {
-    /// The engine of the languages the program linked, built once over `pool`, the threads the caller built once: every
-    /// `lint_with` over it shares its compiler of queries, the plans it compiled, the globs it made and the pool. No pool is
-    /// made per run. Every run over it may use at most `memory` and keeps what it leaves for the next in `cache`.
+    /// The linter over the languages the program linked, built once over `pool`, the threads the caller built once: every `lint`
+    /// over it shares its session (the plans, the files read, the answers kept in `cache`). The engine bounds its own memory.
     #[must_use]
-    pub fn new(languages: Languages, pool: WorkerPool, memory: MemoryBudget, cache: Cache) -> Self {
-        let build = super::connections::build(&languages.0);
-        Self::over(super::composition::build_engine(
-            languages.0,
-            pool,
-            build,
-            memory,
-            cache,
-        ))
+    pub fn new(languages: Languages, pool: WorkerPool, cache: Cache) -> Self {
+        Self::over(super::composition::build_engine(languages.0, pool, cache))
     }
-}
 
-#[expect(
-    clippy::multiple_inherent_impl,
-    reason = "the entry file holds the entries over a linter; the constructor is its sibling in the same file"
-)]
-impl Linter {
-    /// Compiles `rules` ahead of any run, into the plans every `lint_with` over this linter shares, so a later run of the same
-    /// rules finds them compiled and spends its time on the files. A rule already compiled is not compiled again.
+    /// Answers a list of requests, in request order: a refusal belongs to its request. A list of one is a single call. Every request
+    /// of a list shares the session's plans, files and answers. When it returns, everything the cache is to keep is on disk: a host may
+    /// end its process without running destructors and lose nothing; dropping the linter frees memory and nothing else depends on it.
     ///
     /// # Errors
     ///
-    /// `Rule` for a rule whose query is not correct, `MissingParameter` for a parameter nothing is bound to, as `lint` answers
-    /// them before it reads a file.
-    ///
-    /// # Examples
-    ///
-    /// ```no_run
-    /// use std::collections::BTreeMap;
-    /// use std::num::NonZeroUsize;
-    /// use ryo::linter::{Cache, Languages, Linter, MemoryBudget, WorkerPool, Workers};
-    ///
-    /// let linter = Linter::new(
-    ///     Languages::default(),
-    ///     WorkerPool::from(Workers(NonZeroUsize::MIN)),
-    ///     MemoryBudget::Machine,
-    ///     Cache::None,
-    /// );
-    /// linter.prepare(&BTreeMap::new(), &[]).expect("no rule to compile is compiled");
-    /// ```
-    pub fn prepare(
-        &self,
-        rules: &std::collections::BTreeMap<super::types::RuleId, super::types::Rule>,
-        hosted: &[super::types::HostRelation],
-    ) -> Result<(), LintError> {
-        let rules = schemas::core_rules(rules.clone());
-        let hosted = schemas::host_relations(hosted.to_vec())?;
-        let specs: Vec<_> = rules
-            .iter()
-            .map(ryo_values::domain::rule_requests::types::RuleSpec::from)
-            .collect();
+    /// One result for each request: `Rule` for a rule whose query is not correct, `MissingParameter` for a parameter nothing is
+    /// bound to, `Io` when a part of the system fails.
+    #[must_use]
+    pub fn lint(&self, requests: Vec<LintRequest>) -> Vec<Result<LintReport, LintError>> {
+        if requests.is_empty() {
+            return Vec::new();
+        }
+        let (execute, _) = super::executor::in_use();
         let engine = self.engine();
-        super::composition::build_compilation(engine)
-            .compile_rules(CompileRequest {
-                rules: &specs,
-                hosted: &hosted,
-                vocabularies: &engine.language.kind_vocabularies(),
+        // A walked corpus is listed here, for the executor takes a closed inventory: a request whose walk fails is answered by its error.
+        let mut answers: Vec<Option<Result<LintReport, LintError>>> = Vec::with_capacity(requests.len());
+        let mut runnable = Vec::new();
+        let mut failed = Vec::new();
+        for request in requests {
+            match super::walk::listed(request, engine) {
+                Ok((listed, unreadable)) => {
+                    answers.push(None);
+                    runnable.push(listed);
+                    failed.push(unreadable);
+                }
+                Err(error) => answers.push(Some(Err(error))),
+            }
+        }
+        let count = runnable.len();
+        let fail = |reason: String| -> Vec<Result<LintReport, LintError>> {
+            (0..count).map(|_| Err(LintError::Io { what: super::types::Port::Scheduler, reason: reason.clone() })).collect()
+        };
+        let ran = if count == 0 {
+            Vec::new()
+        } else if let Some(workers) = std::num::NonZeroUsize::new(engine.workers.0 as usize) {
+            let (mut pending, mut done) = (Some(runnable), Vec::new());
+            let mut job = || {
+                done = execute(engine.session, pending.take().unwrap_or_default(), &engine.languages, &engine.cache, workers);
+            };
+            match Arc::clone(&engine.scheduler).on_owner(&mut job) {
+                Ok(()) => done,
+                Err(reason) => fail(reason.to_string()),
+            }
+        } else {
+            fail("the worker pool is empty".into())
+        };
+        let mut ran = ran.into_iter().zip(failed);
+        answers
+            .into_iter()
+            .map(|answer| {
+                answer.unwrap_or_else(|| match ran.next() {
+                    Some((answered, unreadable)) => answered.map(|report| super::walk::naming_unread(report, unreadable)),
+                    None => Err(LintError::Execution { reason: "the executor answered fewer requests than it was given".into() }),
+                })
             })
-            .map(drop)
-            .map_err(|error| LintError::from_core(error.into()))
+            .collect()
     }
 }
 
-/// `linter lint` over `linter`: checks rules over a repository, as `lint` does, with no setup of its own.
-///
-/// # Errors
-///
-/// As `lint`.
-pub fn lint_with(linter: &Linter, mut request: LintRequest) -> Result<LintReport, LintError> {
-    schemas::project_context(&mut request)?;
-    let engine = linter.engine();
-    let connections = super::connections::connect(&engine.cache, engine)?;
-    let inventory = request.given_project_inventory.clone().into_engine();
-    let reading = super::composition::build_reading(&request, inventory);
-    let budget = engine.memory.into_engine();
-    let mut core: CoreRequest = schemas::request(request)?;
-    let opened = super::composition::build_open(budget)
-        .open(OpenRequest {
-            root: core.session.root.clone(),
-            repository: core.session.repository,
-            search_scope: core.session.search_scope.clone(),
-            given_inventory: core.session.given_inventory.clone(),
-        })
-        .map_err(LintError::from_open)?
-        .session;
-    let rows = super::composition::build_rows();
-    let settings = super::composition::LinterLintSettings {
-        root: opened.root.clone(),
-        budget,
-    };
-    core.session = opened;
-    let report = super::composition::build(engine, rows.clone(), reading, &connections, settings)
-        .lint(core)
-        .map_err(LintError::from_core)?;
-    schemas::report(rows.take(), report)
+impl Drop for Linter {
+    fn drop(&mut self) {
+        let (_, close) = super::executor::in_use();
+        let session = self.engine().session;
+        drop(Arc::clone(&self.engine().scheduler).on_owner(&mut || close(session)));
+    }
 }
 
 /// The threads every run of the caller reads files on, built once: `workers` of them, at most as many as the machine has. A pool
 /// that cannot be started is answered by the first run over it, as `Io` of the scheduler.
-impl From<Workers> for WorkerPool {
-    fn from(workers: Workers) -> Self {
-        let started = super::composition::build_workers(schemas::workers(workers));
+impl From<super::types::Workers> for WorkerPool {
+    fn from(workers: super::types::Workers) -> Self {
+        let started = super::composition::build_workers(super::schemas::workers(workers));
         Self::scheduler(super::composition::build_pool(started), started)
     }
 }

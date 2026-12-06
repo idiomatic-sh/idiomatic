@@ -7,7 +7,7 @@ use super::{
     interface::MeasureCorpusUseCase as _,
 };
 use crate::cases::{Case, CaseName, Expect, Word, run};
-use ryo_benchmark_contracts::domain::requests::types::CohortSelection;
+use benchmark_contracts::domain::requests::types::CohortSelection;
 
 /// The rules a certificate covers and the cohort measured under it.
 #[derive(Clone, Copy)]
@@ -60,42 +60,60 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "project-0: exact matching findings per rule: \n",
             "findings: project=project-0 contestant=Reference condition=empty-tool-cache counts=\n",
             "sample: name=project-0/Reference/empty-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/empty-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=empty-tool-cache counts=\n",
             "sample: name=project-0/ryo/empty-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/empty-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=retained-tool-cache counts=\n",
             "sample: name=project-0/Reference/retained-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/retained-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=retained-tool-cache counts=\n",
             "sample: name=project-0/ryo/retained-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/retained-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=edited-tool-cache counts=\n",
             "sample: name=project-0/Reference/edited-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/edited-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=edited-tool-cache counts=\n",
             "sample: name=project-0/ryo/edited-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/edited-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "project-0: exact matching findings per rule: \n",
             "findings: project=project-0 contestant=Reference condition=empty-tool-cache counts=\n",
             "sample: name=project-0/Reference/empty-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/empty-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=empty-tool-cache counts=\n",
             "sample: name=project-0/ryo/empty-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/empty-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=retained-tool-cache counts=\n",
             "sample: name=project-0/Reference/retained-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/retained-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=retained-tool-cache counts=\n",
             "sample: name=project-0/ryo/retained-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/retained-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=edited-tool-cache counts=\n",
             "sample: name=project-0/Reference/edited-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/edited-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=edited-tool-cache counts=\n",
             "sample: name=project-0/ryo/edited-tool-cache order=CandidateFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/edited-tool-cache order=CandidateFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "project-0: exact matching findings per rule: \n",
             "findings: project=project-0 contestant=Reference condition=empty-tool-cache counts=\n",
             "sample: name=project-0/Reference/empty-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/empty-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=empty-tool-cache counts=\n",
             "sample: name=project-0/ryo/empty-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/empty-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=retained-tool-cache counts=\n",
             "sample: name=project-0/Reference/retained-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/retained-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=retained-tool-cache counts=\n",
             "sample: name=project-0/ryo/retained-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/retained-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=Reference condition=edited-tool-cache counts=\n",
             "sample: name=project-0/Reference/edited-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/Reference/edited-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
             "findings: project=project-0 contestant=ryo condition=edited-tool-cache counts=\n",
             "sample: name=project-0/ryo/edited-tool-cache order=ReferenceFirst wall_seconds=0 cpu_seconds=1 rss_bytes=1048576\n",
+            "pairs: name=project-0/ryo/edited-tool-cache order=ReferenceFirst selected=1 evaluated=1 skipped=0 unavailable=0\n",
         )),
     },
     Case {
@@ -201,7 +219,22 @@ fn subject((projects, cohort, host): Input) -> Result<Value, Failure> {
             .measure_corpus(corpus, &mut observations)
         }),
     };
-    let observations = without_digest(&String::from_utf8_lossy(&observations)).leak();
+    // Host load is an observation of the test runner, so normalize it alongside
+    // the path-dependent source digest. The stable evidence still compares exactly.
+    let raw = String::from_utf8_lossy(&observations);
+    let mut stable = String::new();
+    for line in raw.split_inclusive('\n') {
+        if let Some((sample, _)) = line
+            .strip_suffix('\n')
+            .and_then(|line| line.rsplit_once(" load_1m="))
+        {
+            stable.push_str(sample);
+            stable.push('\n');
+        } else {
+            stable.push_str(line);
+        }
+    }
+    let observations = without_digest(&stable).leak();
     match result {
         Ok(()) => Ok(observations),
         Err(error) => Err((
@@ -231,7 +264,7 @@ fn certified(
     covered: &[&str],
     cohort: &CohortSelection,
     observations: &mut Vec<u8>,
-) -> Result<(), ryo_benchmark_contracts::domain::reports::errors::ReportsError> {
+) -> Result<(), benchmark_contracts::domain::reports::errors::ReportsError> {
     let files = ["a.fixture"];
     let root = project_of(&files);
     let cache = project_of(&[]);
@@ -240,7 +273,7 @@ fn certified(
         (bench.path(), cache.path()),
         (
             &[super::types::SourceSuffix(".fixture")],
-            ryo_benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::Isolated,
+            benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::Isolated,
         ),
         |corpus| {
             assert_eq!(

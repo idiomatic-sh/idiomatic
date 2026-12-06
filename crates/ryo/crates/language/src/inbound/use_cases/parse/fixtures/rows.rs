@@ -1,26 +1,17 @@
 //! The rows a language answers for a fixture, read as cells to be held against what the fixture expects.
 
-use super::super::service::read;
-use super::super::types::ParseEngine;
-use super::super::types::{ParseRequest, Recognition};
-use super::collect::Collect;
-use super::configuration::Selection;
+use crate::inbound::use_cases::parse::collect::Collect;
 use super::expected::{Cell, Point};
 use super::findings::Findings;
-use crate::domain::elements::types::Elements;
-use crate::domain::files::types::SourcePath;
 use crate::domain::names::service::{derived_of, places_of};
 use crate::domain::symbols::service::{place_of, text_of};
-use crate::domain::symbols::types::ByteSlice;
-use crate::domain::symbols::types::Symbols;
-use crate::inbound::use_cases::parse::types::{FieldRequest, NoteRequest};
+use crate::domain::symbols::types::{ByteSlice, Symbols};
 use ryo_relations::domain::relations::constants::NO_FILE;
 use ryo_relations::domain::relations::service::from_bits;
-use ryo_relations::domain::relations::service::{all, kinds, node_position};
-use ryo_relations::domain::relations::types::{Bits, FileId, Flag, Name, Origin, Relation, Value};
+use ryo_relations::domain::relations::service::{kinds, node_position};
+use ryo_relations::domain::relations::types::{Bits, Flag, Name, Origin, Relation, Value};
 use ryo_relations::domain::terms::service::unknown_reason;
 use ryo_relations::domain::terms::types::UnknownName;
-use std::path::PathBuf;
 
 /// What reading one fixture gave: the rows, the names they hold and the bytes the names are in.
 pub(super) struct Read {
@@ -36,148 +27,6 @@ pub(super) struct Read {
     pub texts: Vec<Vec<u8>>,
     /// The reasons the language declares for a value it cannot resolve, by their place in its list.
     pub unknowns: &'static [UnknownName],
-}
-
-/// Independent inputs may share local node numbers only when every row names its file.
-pub(super) fn check_input_identity(
-    count: usize,
-    kinds: &[ryo_relations::domain::relations::types::CellKind],
-    folder: &str,
-    findings: &mut Findings,
-) -> bool {
-    if count <= 1 || kinds.contains(&ryo_relations::domain::relations::types::CellKind::File) {
-        return true;
-    }
-    findings.0.push(format!(
-        "{folder}: multiple inputs require a File column for unambiguous row identity"
-    ));
-    false
-}
-
-/// Read each input with its own symbols and local node IDs, preserving the explicit file cells.
-#[cfg(test)]
-pub(super) fn rows_of_inputs(
-    parse: &dyn ParseEngine,
-    inputs: &[PathBuf],
-    relation: Relation,
-    folder: &str,
-    findings: &mut Findings,
-) -> Option<Vec<Vec<Cell>>> {
-    rows_of_inputs_with(
-        &Selection {
-            default: parse,
-            configure: &|_| Ok(None),
-        },
-        inputs,
-        relation,
-        folder,
-        findings,
-    )
-}
-
-/// Read every independent input with its own validated parser configuration.
-pub(super) fn rows_of_inputs_with(
-    selection: &Selection<'_>,
-    inputs: &[PathBuf],
-    relation: Relation,
-    folder: &str,
-    findings: &mut Findings,
-) -> Option<Vec<Vec<Cell>>> {
-    if !check_input_identity(inputs.len(), kinds(relation), folder, findings) {
-        return None;
-    }
-    let mut paths = std::collections::BTreeSet::new();
-    let mut shown_inputs = Vec::new();
-    for input in inputs {
-        let name = input.file_name()?.to_string_lossy();
-        let shown = super::findings::read_as(&format!("{folder}/{name}"));
-        if !paths.insert(shown.clone()) {
-            findings.0.push(format!(
-                "{folder}: multiple inputs normalize to the same file {shown}"
-            ));
-            return None;
-        }
-        shown_inputs.push(shown);
-    }
-    let mut rows = Vec::new();
-    for (input, shown) in inputs.iter().zip(shown_inputs) {
-        let before = findings.0.len();
-        let bytes = match std::fs::read(input) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                findings
-                    .0
-                    .push(format!("{shown}: cannot read fixture input: {error}"));
-                return None;
-            }
-        };
-        let configured = match std::str::from_utf8(&bytes) {
-            Ok(text) => selection.select(text, &shown, findings).ok()?,
-            Err(_) => None, // Binary fixture bytes retain the language's existing parser.
-        };
-        let parse = configured
-            .as_ref()
-            .map_or(selection.default, |context| context.parse.as_ref());
-        let Some(read) = rows_of_bytes(parse, bytes, &shown, findings) else {
-            if findings.0.len() == before {
-                findings.0.push(format!(
-                    "{folder}: cannot read fixture input {}",
-                    input.display()
-                ));
-            }
-            return None;
-        };
-        rows.extend(rows_of_relation(&read, relation, &shown));
-    }
-    rows.sort();
-    Some(rows)
-}
-
-/// Read exactly the bytes whose fixture configuration was already selected.
-pub(super) fn rows_of_bytes(
-    parse: &dyn ParseEngine,
-    bytes: Vec<u8>,
-    shown: &str,
-    findings: &mut Findings,
-) -> Option<Read> {
-    let request = ParseRequest {
-        path: SourcePath(shown),
-        file: FileId(0),
-        bytes: ByteSlice(&bytes),
-        notes: NoteRequest::Unwanted,
-        fields: FieldRequest::Wanted,
-    };
-    if parse.recognition(&request) == Recognition::Declines {
-        findings.0.push(format!(
-            "{shown}: a fixture the language does not recognize: give it a path the language reads"
-        ));
-        return None;
-    }
-    let mut out = Collect::default();
-    let mut symbols = Symbols::default();
-    match read(
-        parse,
-        request,
-        &mut Elements::default(),
-        &mut symbols,
-        all(),
-        &mut out,
-    ) {
-        Ok(()) => Some(Read {
-            out,
-            symbols,
-            texts: vec![bytes.clone()],
-            bytes,
-            files: Vec::new(),
-            unknowns: parse.unknown_reasons(),
-        }),
-        Err(error) => {
-            findings.0.push(format!(
-                "{shown}: a fixture the language fails to read: {error:?}"
-            ));
-            None
-        }
-    }
 }
 
 /// The text of a name that left its file, escaped as every text is: where the language wrote it, in the bytes of the file or in
@@ -300,7 +149,26 @@ pub(super) fn rows_of_relation(read: &Read, relation: Relation, shown: &str) -> 
     rows
 }
 
-/// Holds `got` to `expected`, row by row, and says what differs.
+/// Independent inputs may share local node numbers only when every row names its file.
+pub(super) fn check_input_identity(
+    count: usize,
+    kinds: &[ryo_relations::domain::relations::types::CellKind],
+    folder: &str,
+    findings: &mut Findings,
+) -> bool {
+    if count <= 1 || kinds.contains(&ryo_relations::domain::relations::types::CellKind::File) {
+        return true;
+    }
+    findings.0.push(format!(
+        "{folder}: multiple inputs require a File column for unambiguous row identity"
+    ));
+    false
+}
+
+/// Holds `got` to `expected`, row by row, and says what differs. A node is named by its place in its file's table, and the numbering of
+/// a table is the walk's own choice: the rows are the same rows when a one-to-one renaming of the nodes makes them equal (what the
+/// frozen digests hold too, which name a node by its kind and its extent). A row that no renaming makes equal is reported with both
+/// rows.
 pub(super) fn compare(
     what: &str,
     got: &[Vec<Cell>],
@@ -308,26 +176,99 @@ pub(super) fn compare(
     show: &dyn Fn(&[Cell]) -> String,
     findings: &mut Findings,
 ) {
-    for row in got.iter().filter(|row| !expected.contains(row)) {
-        findings.0.push(format!(
-            "{what}: wrote a row not in the expected rows: {}",
-            show(row)
-        ));
+    // Each file of a fixture numbers its own nodes: the renaming is made for one file at a time (the rows name their file).
+    let file_of = |row: &Vec<Cell>| row.iter().find_map(|cell| if let Cell::File(path) = cell { Some(path.clone()) } else { None });
+    let mut files: Vec<Option<String>> = got.iter().chain(expected).map(&file_of).collect();
+    files.sort();
+    files.dedup();
+    for file in files {
+        let got_rows: Vec<&Vec<Cell>> = got.iter().filter(|row| file_of(row) == file).collect();
+        let expected_rows: Vec<&Vec<Cell>> = expected.iter().filter(|row| file_of(row) == file).collect();
+        let (got_owned, expected_owned): (Vec<Vec<Cell>>, Vec<Vec<Cell>>) = (got_rows.into_iter().cloned().collect(), expected_rows.into_iter().cloned().collect());
+        let (_, unmatched_got, unmatched_expected) = pair_up_to_nodes(&got_owned, &expected_owned);
+        for row in unmatched_got {
+            findings.0.push(format!("{what}: wrote a row not in the expected rows: {}", show(&got_owned[row])));
+        }
+        for row in unmatched_expected {
+            findings.0.push(format!("{what}: expected a row it did not write: {}", show(&expected_owned[row])));
+        }
     }
-    for row in expected.iter().filter(|row| !got.contains(row)) {
-        findings.0.push(format!(
-            "{what}: expected a row it did not write: {}",
-            show(row)
-        ));
+}
+
+/// The cells of a row with its nodes taken out (their places kept apart).
+fn split_nodes(row: &[Cell]) -> (Vec<&Cell>, Vec<(usize, u32)>) {
+    let mut rest = Vec::new();
+    let mut nodes = Vec::new();
+    for (at, cell) in row.iter().enumerate() {
+        match cell {
+            Cell::Node(place) => nodes.push((at, *place)),
+            other => rest.push(other),
+        }
     }
-    if got.len() != expected.len()
-        && got.iter().all(|row| expected.contains(row))
-        && expected.iter().all(|row| got.contains(row))
-    {
-        findings.0.push(format!(
-            "{what}: wrote {} rows, expected {}: a row is written twice",
-            got.len(),
-            expected.len()
-        ));
+    (rest, nodes)
+}
+
+/// Pairs each written row with an expected row that a one-to-one renaming of the nodes makes the same, and gives the rows left over on
+/// each side.
+fn pair_up_to_nodes(got: &[Vec<Cell>], expected: &[Vec<Cell>]) -> (usize, Vec<usize>, Vec<usize>) {
+    use std::collections::HashMap;
+    let got_parts: Vec<_> = got.iter().map(|row| split_nodes(row)).collect();
+    let expected_parts: Vec<_> = expected.iter().map(|row| split_nodes(row)).collect();
+    let mut got_left: Vec<usize> = (0..got.len()).collect();
+    let mut expected_left: Vec<usize> = (0..expected.len()).collect();
+    // The renaming so far, from a written node to an expected one and back.
+    let mut forward: HashMap<u32, u32> = HashMap::new();
+    let mut backward: HashMap<u32, u32> = HashMap::new();
+    let fits = |forward: &HashMap<u32, u32>, backward: &HashMap<u32, u32>, g: &[(usize, u32)], e: &[(usize, u32)]| -> bool {
+        g.len() == e.len()
+            && g.iter().zip(e).all(|((gat, gnode), (eat, enode))| {
+                gat == eat && forward.get(gnode).is_none_or(|mapped| mapped == enode) && backward.get(enode).is_none_or(|mapped| mapped == gnode)
+            })
+    };
+    let mut matched = 0;
+    loop {
+        let mut progress = false;
+        let mut at = 0;
+        while at < expected_left.len() {
+            let e = expected_left[at];
+            let candidates: Vec<usize> = got_left
+                .iter()
+                .copied()
+                .filter(|&g| got_parts[g].0 == expected_parts[e].0 && fits(&forward, &backward, &got_parts[g].1, &expected_parts[e].1))
+                .collect();
+            if candidates.len() == 1 {
+                let g = candidates[0];
+                for ((_, gnode), (_, enode)) in got_parts[g].1.iter().zip(&expected_parts[e].1) {
+                    let _ = forward.insert(*gnode, *enode);
+                    let _ = backward.insert(*enode, *gnode);
+                }
+                got_left.retain(|&row| row != g);
+                expected_left.remove(at);
+                matched += 1;
+                progress = true;
+            } else {
+                at += 1;
+            }
+        }
+        if !progress {
+            break;
+        }
     }
+    // Rows no single choice settles (the same cells more than once): the first that fits, in order.
+    let mut at = 0;
+    while at < expected_left.len() {
+        let e = expected_left[at];
+        if let Some(position) = got_left.iter().position(|&g| got_parts[g].0 == expected_parts[e].0 && fits(&forward, &backward, &got_parts[g].1, &expected_parts[e].1)) {
+            let g = got_left.remove(position);
+            for ((_, gnode), (_, enode)) in got_parts[g].1.iter().zip(&expected_parts[e].1) {
+                let _ = forward.insert(*gnode, *enode);
+                let _ = backward.insert(*enode, *gnode);
+            }
+            expected_left.remove(at);
+            matched += 1;
+        } else {
+            at += 1;
+        }
+    }
+    (matched, got_left, expected_left)
 }

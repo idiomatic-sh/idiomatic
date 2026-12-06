@@ -23,8 +23,6 @@ pub(crate) mod call_argument;
 
 pub(crate) mod resolves;
 
-#[cfg(any(test, feature = "fixtures"))]
-pub(crate) mod fixtures;
 
 pub(crate) mod indent_region;
 
@@ -51,6 +49,12 @@ pub(crate) mod binding_read;
 /// Generic static binding analysis.
 pub(crate) mod binding_use;
 
+/// Schedule-order name resolution.
+pub(crate) mod binding_resolution;
+
+/// The lookup path of each read or deletion.
+pub(crate) mod lookup_scope;
+
 /// Generic static binding analysis.
 pub(crate) mod binding_shadow;
 
@@ -65,4 +69,5 @@ pub(crate) mod literal_properties;
 pub(crate) mod numeric_literal;
 
 /// Canonical known module compiler features; absence is not a disabled flag.
+pub(crate) mod annotation_evaluation;
 pub(crate) mod compiler_feature;

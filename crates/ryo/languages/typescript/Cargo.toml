@@ -28,6 +28,7 @@ strum.workspace = true
 oxc_allocator = "=0.142.0"
 oxc_ast = "=0.142.0"
 oxc_ast_visit = "=0.142.0"
+oxc_syntax = "=0.142.0"
 oxc_parser = "=0.142.0"
 oxc_span = "=0.142.0"
 oxc_semantic = { version = "=0.142.0", features = ["cfg"] }
@@ -36,23 +37,19 @@ oxc_regular_expression = "=0.142.0"
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/sdk", version = "0.2.0" }
 
 [dev-dependencies]
+object.workspace = true
+# Shared vector executor and in-process query compiler, only for the benchmark.
+regex = "1"
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/sdk", features = ["fixtures"] }
-dhat.workspace = true
 # The crate itself, with its fixtures: its tests need them, and no test is run with a flag.
 idiomatic-sh-ryo-typescript = { path = ".", features = ["fixtures"] }
-divan.workspace = true
 
 [[test]]
-name = "allocation"
+name = "numbered"
 harness = false
 
 [[test]]
-name = "conformance"
-harness = false
-
-[[bench]]
-name = "provider"
-path = "benchmarks/provider/bench.rs"
+name = "routes"
 harness = false
 
 [features]
@@ -67,3 +64,7 @@ workspace = true
 schema = "divan-timing/v1"
 workloads = { generated_every_relation = [2500, 10000] }
 metrics = ["median-ns"]
+
+[[test]]
+name = "conformance"
+harness = false

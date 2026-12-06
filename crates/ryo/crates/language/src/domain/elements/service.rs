@@ -3,9 +3,7 @@
 
 use super::constants::FOREIGN_POSITION;
 use super::types::children::value::Children;
-use super::types::{
-    Elements, ElementsEngine, KindSum, ModelReadiness, Numbers, SourceOrder, SyntaxAcceptance,
-};
+use super::types::{Elements, ElementsEngine, KindSum, Numbers, SourceOrder, SyntaxAcceptance};
 use crate::domain::diagnostics::service::{
     clear, count, incomplete_lexical_stream, incomplete_syntax, listed,
 };
@@ -19,6 +17,11 @@ use ryo_relations::domain::relations::types::{
 use ryo_relations::domain::terms::types::ChildOrdinal;
 use ryo_relations::domain::terms::types::Symbol;
 
+/// Borrow the provider's private parse without taking it away from later rendering.
+pub fn retained_parse<T: std::any::Any>(elements: &Elements) -> Option<&T> {
+    engine(elements).retained.0.as_deref()?.downcast_ref()
+}
+
 /// What the language kept of its read of the file for a semantic session, taken: the table keeps nothing of it after.
 pub fn take_semantics(elements: &mut Elements) -> crate::domain::semantics::types::SemanticSlot {
     engine_mut(elements).retained.0.take().map_or(
@@ -30,7 +33,6 @@ pub fn take_semantics(elements: &mut Elements) -> crate::domain::semantics::type
 /// Empties an element table, keeping its room for the next file.
 pub fn clear_elements(elements: &mut Elements) {
     // Invalidate before touching the old population; stale models never survive a refill.
-    engine_mut(elements).model_preparation.ready = ModelReadiness::Stale;
     engine_mut(elements).retained.0 = None;
     crate::domain::flow::service::clear_flow(&mut engine_mut(elements).flow);
     elements.kind.as_mut().values.clear();
@@ -56,7 +58,7 @@ pub fn clear_elements(elements: &mut Elements) {
         *added = Count(0);
     }
     let engine = engine_mut(elements);
-    engine.line_starts.0.clear();
+    engine.native = None;
     engine.source_order = SourceOrder::Forward;
     engine.field_names.clear();
     engine.expanded.clear();
@@ -78,6 +80,13 @@ pub fn clear_elements(elements: &mut Elements) {
     engine.syntax_acceptance = SyntaxAcceptance::Undetermined;
 }
 
+/// The columns made directly by a native parser, shared with semantic reads.
+pub fn native_table(
+    elements: &Elements,
+) -> Option<&std::sync::Arc<crate::domain::node_table::types::NodeTable>> {
+    engine(elements).native.as_ref()
+}
+
 /// The parser's acceptance decision, conservative for providers that did not supply one.
 #[must_use]
 pub fn syntax_acceptance(elements: &Elements) -> SyntaxAcceptance {
@@ -97,12 +106,18 @@ pub(crate) fn engine_mut(elements: &mut Elements) -> &mut ElementsEngine {
 /// The position the next element takes: the table holds this many elements, those the language added for reading included.
 #[must_use]
 pub fn end_of(elements: &Elements) -> Position {
+    if let Some(t) = native_table(elements) {
+        return Position(t.0.kind.len().try_into().expect("file position"));
+    }
     Position(u32::try_from(elements.kind.as_ref().values.len()).unwrap_or(u32::MAX))
 }
 
 /// How many elements the file's own tree has: the table without the elements the language added for reading.
 #[must_use]
 pub fn real_count(elements: &Elements) -> Count {
+    if let Some(t) = native_table(elements) {
+        return crate::domain::node_table::service::element_count(t);
+    }
     Count(elements.kind.len())
 }
 
@@ -122,12 +137,18 @@ pub fn expanded_positions(elements: &Elements) -> impl Iterator<Item = Position>
 /// The kind of the element at `position`, as the language numbers it.
 #[must_use]
 pub fn kind_at(elements: &Elements, position: Position) -> KindBits {
+    if let Some(t) = native_table(elements) {
+        return KindBits(t.0.kind[usize::from(position)]);
+    }
     number(&elements.kind, position)
 }
 
 /// Where the element at `position` starts.
 #[must_use]
 pub fn start_at(elements: &Elements, position: Position) -> Offset {
+    if let Some(t) = native_table(elements) {
+        return Offset(t.0.start[usize::from(position)]);
+    }
     number(&elements.start, position)
 }
 
@@ -173,6 +194,9 @@ pub(crate) fn number_mut<T>(column: &mut Numbers<T>, at: Position) -> &mut T {
 /// The parent of the element at `at`; the root is its own.
 #[must_use]
 pub fn parent_at(elements: &Elements, at: Position) -> Position {
+    if let Some(t) = native_table(elements) {
+        return Position(t.0.parent[usize::from(at)]);
+    }
     number(&elements.parent, at)
 }
 
@@ -185,6 +209,9 @@ pub fn flags_at(elements: &Elements, at: Position) -> Flags {
 /// How many elements are below the element at `at`: none below a token.
 #[must_use]
 pub fn size_at(elements: &Elements, at: Position) -> Extent {
+    if let Some(t) = native_table(elements) {
+        return Extent(t.0.subtree_end[usize::from(at)].0 - at.0 - 1);
+    }
     number(&elements.size, at)
 }
 
@@ -197,6 +224,9 @@ pub fn last_at(elements: &Elements, at: Position) -> Position {
 /// Where the element at `position` ends.
 #[must_use]
 pub fn end_at(elements: &Elements, position: Position) -> Offset {
+    if let Some(t) = native_table(elements) {
+        return Offset(t.0.end[usize::from(position)]);
+    }
     number(&elements.end, position)
 }
 
@@ -208,28 +238,6 @@ pub fn children(elements: &Elements, parent: Position) -> Children<'_> {
         next: Position(parent.0 + 1),
         last: last_at(elements, parent),
     }
-}
-
-/// The child just before the element at `at` under its parent; none for a first child or the root.
-#[must_use]
-pub fn previous_sibling(elements: &Elements, at: Position) -> Option<Position> {
-    if at.0 == 0 {
-        return None;
-    }
-    children(elements, parent_at(elements, at))
-        .take_while(|each| *each != at)
-        .last()
-}
-
-/// The child just after the element at `at` under its parent; none for a last child or the root.
-#[must_use]
-pub fn next_sibling(elements: &Elements, at: Position) -> Option<Position> {
-    if at.0 == 0 {
-        return None;
-    }
-    children(elements, parent_at(elements, at))
-        .skip_while(|each| *each != at)
-        .nth(1)
 }
 
 /// The first child of the element at `of` whose kind is `kind`.
@@ -255,19 +263,16 @@ pub fn first_token_text(elements: &Elements, of: Position) -> Option<Symbol> {
 /// The place of the element at `at` among its parent's children.
 #[must_use]
 pub fn ordinal_at(elements: &Elements, at: Position) -> ChildOrdinal {
+    if let Some(t) = native_table(elements) {
+        return t.0.ordinal[usize::from(at)];
+    }
     number(&elements.ordinal, at)
 }
 
 /// How many elements the table holds.
 #[must_use]
 pub fn element_count(elements: &Elements) -> Count {
-    Count(elements.kind.len())
-}
-
-/// What the names of the kinds of the file add up to: the same for every file of a language, and not for another.
-#[must_use]
-pub fn kind_vocabulary(elements: &Elements) -> KindSum {
-    engine(elements).vocabulary
+    real_count(elements)
 }
 
 /// What each kind is called, by the number of the kind, as the file's names; no symbol for a kind none of its elements has.
@@ -282,20 +287,13 @@ pub fn notes_of(elements: &Elements) -> &Bytes {
     &engine(elements).notes
 }
 
-/// Takes what the language wrote of the file besides its tree, leaving none.
-pub fn take_notes(elements: &mut Elements) -> Bytes {
-    std::mem::take(&mut engine_mut(elements).notes)
-}
-
-/// What the language wrote of the file besides its tree, to change: the engine tags it with the language that wrote it.
-pub fn notes_mut(elements: &mut Elements) -> &mut Bytes {
-    &mut engine_mut(elements).notes
-}
-
 /// The role of the element at `at` under its parent, as the language numbers its roles; no role while the roles are not written:
 /// a language that names none never writes them, and a language reads the tree while its roles are being written.
 #[must_use]
 pub fn field_at(elements: &Elements, at: Position) -> FieldId {
+    if let Some(t) = native_table(elements) {
+        return FieldId(t.0.field[usize::from(at)]);
+    }
     if elements.field.as_ref().values.is_empty() {
         NO_FIELD
     } else {
@@ -345,9 +343,12 @@ pub fn embedded_source_at(
     elements: &Elements,
     at: Position,
 ) -> Option<ryo_relations::domain::elements::types::EmbeddedSource> {
-    holding(&engine(elements).embedded, at, |source| {
-        source.root..source.end
-    })
+    let embedded = &engine(elements).embedded;
+    // Spike (ryo-fmx3, host3): carriers ascend by root, so a position before the first root is held by none.
+    if embedded.first().is_none_or(|first| at < first.root) {
+        return None;
+    }
+    holding(embedded, at, |source| source.root..source.end)
 }
 
 /// The carrier holding `at` among disjoint carriers ascending by root, found by bisection;

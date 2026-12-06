@@ -22,14 +22,19 @@ note: required by a bound in `ryo_relations::domain::relations::collections::rel
    |     type Words: AsRef<[Bits]>;
    |                 ^^^^^^^^^^^^^ required by this bound in `RelationsItem::Words`
 
-error[E0046]: not all trait items implemented, missing: `SCOPE`, `NOTES`
+error[E0046]: not all trait items implemented, missing: `SCOPE`, `NOTES`, `FORM`, `NODE_COLUMNS`, `EXTENT`, `SIZE`, `KEYS`
  --> tests/ui/fail_relation_defined_by_a_language.rs:9:1
   |
 9 | impl RelationsItem for Mine {
-  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `SCOPE`, `NOTES` in implementation
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^ missing `SCOPE`, `NOTES`, `FORM`, `NODE_COLUMNS`, `EXTENT`, `SIZE`, `KEYS` in implementation
   |
   = help: implement the missing item: `const SCOPE: RowScope = /* value */;`
   = help: implement the missing item: `const NOTES: RelationNotes = /* value */;`
+  = help: implement the missing item: `const FORM: FactForm = /* value */;`
+  = help: implement the missing item: `const NODE_COLUMNS: &'static [(<Self as RelationsItem>::Column, NodeColumn)] = &[];`
+  = help: implement the missing item: `const EXTENT: Option<NodeExtent> = None;`
+  = help: implement the missing item: `const SIZE: Option<RelationSize> = None;`
+  = help: implement the missing item: `const KEYS: &'static [Column] = &[];`
 
 error[E0277]: the trait bound `Mine: interface::sealed::Sealed` is not satisfied
  --> tests/ui/fail_relation_defined_by_a_language.rs:9:24
@@ -45,12 +50,12 @@ help: the trait `interface::sealed::Sealed` is not implemented for `Mine`
   = help: the following other types implement trait `interface::sealed::Sealed`:
             ryo_relations::domain::relations::collections::relations::analyzed_source::item::AnalyzedSource
             ryo_relations::domain::relations::collections::relations::annotates::item::Annotates
+            ryo_relations::domain::relations::collections::relations::annotation_evaluation::item::AnnotationEvaluation
             ryo_relations::domain::relations::collections::relations::assigns::item::Assigns
             ryo_relations::domain::relations::collections::relations::attribute_path::item::AttributePath
             ryo_relations::domain::relations::collections::relations::binding_event::item::BindingEvent
             ryo_relations::domain::relations::collections::relations::binding_read::item::BindingRead
-            ryo_relations::domain::relations::collections::relations::binding_shadow::item::BindingShadow
-            ryo_relations::domain::relations::collections::relations::binding_use::item::BindingUse
+            ryo_relations::domain::relations::collections::relations::binding_resolution::item::BindingResolution
           and $N others
 note: required by a bound in `RelationsItem`
  --> $WORKSPACE/crates/relations/src/domain/relations/collections/relations/interface.rs

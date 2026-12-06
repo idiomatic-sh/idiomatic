@@ -1,0 +1,32 @@
+description = "The language library."
+why = "The scaffold places this file in each generated language crate."
+content = '''
+#[path = "inbound/contracts/parse/contract.rs"]
+pub mod contract;
+#[path = "domain/language/constants.rs"]
+pub mod constants;
+#[cfg(test)]
+#[path = "domain/language/service_test.rs"]
+mod service_test;
+'''
+
+[given]
+file = "example.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The generated file is present."
+given.files."example.rs" = '''
+#[path = "inbound/contracts/parse/contract.rs"]
+pub mod contract;
+#[path = "domain/language/constants.rs"]
+pub mod constants;
+#[cfg(test)]
+#[path = "domain/language/service_test.rs"]
+mod service_test;
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing file is reported."
+then.findings = [{ rule = "#count", path = "." }]

@@ -1,5 +1,8 @@
 //! The names of the `syntax` concept: the reasons no relation models a kind of the trees, which `sample` gives.
 
+/// The configuration identity of a parse that takes no configuration.
+pub(crate) const NO_CONFIGURATION: &str = "";
+
 /// A construct the relations read through its parts.
 #[cfg(any(test, feature = "fixtures"))]
 pub(crate) const THROUGH_PARTS: &str = "a construct the relations read through its parts: `entry` reads each part of a key, and the value beside it";
@@ -17,15 +20,3 @@ pub(crate) const PUNCTUATION: &str = "a piece of punctuation: syntax between the
 #[cfg(any(test, feature = "fixtures"))]
 pub(crate) const UNREAD_TEXT: &str =
     "text the parser could not read as any token: `syntax_error` reads what the library said of it";
-
-/// The phase every `syntax_error` row names: the parser found the error.
-pub(crate) const PARSE_PHASE: &str = "parse";
-
-/// The impact every `syntax_error` row names: the recovered tree is incomplete.
-pub(crate) const INCOMPLETE_IMPACT: &str = "incomplete";
-
-/// The code every `syntax_error` row names: the parser gives no code.
-pub(crate) const UNSPECIFIED_CODE: &str = "unspecified";
-
-/// The configuration identity of a parse that takes no configuration.
-pub(crate) const NO_CONFIGURATION: &str = "";

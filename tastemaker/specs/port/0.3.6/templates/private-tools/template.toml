@@ -1,0 +1,16 @@
+description = "Port-private tool implementation."
+why = "Adapters share the readings owned by their port."
+content = "{% for tool in captures.tool | default([]) %}\npub(crate) mod {{ tool }};\n{%- endfor %}\n"
+
+[given]
+file = 'tools.rs'
+
+[[scenarios]]
+id = 'placed'
+scenario = 'The private role is present.'
+given.files.'tools.rs' = "\n"
+
+[[scenarios]]
+id = 'missing'
+scenario = 'The private role is missing.'
+then.findings = [{ rule = 'private-tools#count', path = '.' }]

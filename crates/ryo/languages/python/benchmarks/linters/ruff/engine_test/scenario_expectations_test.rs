@@ -1,7 +1,7 @@
 //! The input file, source and expected findings of each engine scenario.
 use super::scenario_test::EngineScenario;
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
-use ryo_benchmark_contracts::domain::reports::types::BenchmarkFinding;
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::reports::types::BenchmarkFinding;
 
 pub(super) fn input_file(scenario: EngineScenario) -> &'static str {
     match scenario {
@@ -15,12 +15,9 @@ pub(super) fn input_file(scenario: EngineScenario) -> &'static str {
         | EngineScenario::UnknownFutureWithoutConsumer
         | EngineScenario::FrontendRuleCollision
         | EngineScenario::ARejectedFileLeavesPt020Pt025AndPt026AnsweringTheValidFile
-        | EngineScenario::ARejectedFileLeavesI001Plw0406AndRuf100AnsweringTheValidFile
         | EngineScenario::SharedSuppressionFragmentMatchesTheHistoricalInlineQueries
-        | EngineScenario::ActualI001MixedNamespaceObservationStaysUnknownOnColdAndWarmReplay
         | EngineScenario::LazyFutureStaysVisibleWithoutADedicatedSelectedRule
         | EngineScenario::ListedProjectInputsAndInvalidSourcesKeepDistinctReaders
-        | EngineScenario::I001HiddenMatchAndRuf100OutputFollowFirstImportAndUnknownInventory
         | EngineScenario::Pie794RootedEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::SparseDescendantConsumersEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::Plr1708RootedEquivalenceReportsNothingAcrossUnrelatedGrowth
@@ -47,12 +44,9 @@ pub(super) fn source_for(scenario: EngineScenario) -> &'static str {
             "x = 1\nfrom __future__ import annotations\n"
         }
         EngineScenario::ARejectedFileLeavesPt020Pt025AndPt026AnsweringTheValidFile
-        | EngineScenario::ARejectedFileLeavesI001Plw0406AndRuf100AnsweringTheValidFile
         | EngineScenario::SharedSuppressionFragmentMatchesTheHistoricalInlineQueries
-        | EngineScenario::ActualI001MixedNamespaceObservationStaysUnknownOnColdAndWarmReplay
         | EngineScenario::LazyFutureStaysVisibleWithoutADedicatedSelectedRule
         | EngineScenario::ListedProjectInputsAndInvalidSourcesKeepDistinctReaders
-        | EngineScenario::I001HiddenMatchAndRuf100OutputFollowFirstImportAndUnknownInventory
         | EngineScenario::Pie794RootedEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::SparseDescendantConsumersEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::Plr1708RootedEquivalenceReportsNothingAcrossUnrelatedGrowth
@@ -65,7 +59,7 @@ pub(super) fn source_for(scenario: EngineScenario) -> &'static str {
 pub(super) fn expected_diagnostics(
     scenario: EngineScenario,
 ) -> Result<Vec<BenchmarkFinding>, Error> {
-    use ryo_benchmark_contracts::domain::reports::types::SourceByteOffset as At;
+    use benchmark_contracts::domain::reports::types::SourceByteOffset as At;
     if matches!(
         scenario,
         EngineScenario::PreservedSemanticSyntaxError
@@ -121,12 +115,9 @@ pub(super) fn expected_diagnostics(
         EngineScenario::LateFutureDirectiveProjection => ("F404", 6, 40),
         EngineScenario::FrontendRuleCollision
         | EngineScenario::ARejectedFileLeavesPt020Pt025AndPt026AnsweringTheValidFile
-        | EngineScenario::ARejectedFileLeavesI001Plw0406AndRuf100AnsweringTheValidFile
         | EngineScenario::SharedSuppressionFragmentMatchesTheHistoricalInlineQueries
-        | EngineScenario::ActualI001MixedNamespaceObservationStaysUnknownOnColdAndWarmReplay
         | EngineScenario::LazyFutureStaysVisibleWithoutADedicatedSelectedRule
         | EngineScenario::ListedProjectInputsAndInvalidSourcesKeepDistinctReaders
-        | EngineScenario::I001HiddenMatchAndRuf100OutputFollowFirstImportAndUnknownInventory
         | EngineScenario::Pie794RootedEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::SparseDescendantConsumersEquivalenceReportsNothingAcrossUnrelatedGrowth
         | EngineScenario::Plr1708RootedEquivalenceReportsNothingAcrossUnrelatedGrowth

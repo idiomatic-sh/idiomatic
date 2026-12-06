@@ -6,7 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 publish = true
-description = "RyoQL parsing and planning for source queries"
+description = "RyoQL parsing, checking and lowering to the plans the executor runs"
 keywords = ["ryoql", "query-language", "compiler", "static-analysis", "ryo"]
 categories = ["development-tools", "parser-implementations"]
 autobenches = false
@@ -17,10 +17,12 @@ name = "ryo_query_language"
 [dependencies]
 ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../relations", version = "0.2.0" }
 thiserror.workspace = true
+hashbrown.workspace = true
 winnow.workspace = true
 regex-automata.workspace = true
 regex-syntax.workspace = true
 ryo_language = { package = "idiomatic-sh-ryo-language", path = "../language", version = "0.2.0" }
+ryo_matching = { package = "idiomatic-sh-ryo-matching", path = "../matching", version = "0.2.0" }
 ryo_values = { package = "idiomatic-sh-ryo-values", path = "../values", version = "0.2.0" }
 
 [dev-dependencies]

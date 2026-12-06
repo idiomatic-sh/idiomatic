@@ -9,7 +9,6 @@ publish = true
 description = "HTML language provider for Ryo"
 keywords = ["html", "parser", "static-analysis", "language-provider", "ryo"]
 categories = ["development-tools", "parser-implementations"]
-autobenches = false
 autotests = false
 
 [lib]
@@ -26,22 +25,15 @@ ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/sdk", version = "
 
 [dev-dependencies]
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/sdk", features = ["fixtures"] }
-dhat.workspace = true
 # The crate itself, with its fixtures: its tests need them, and no test is run with a flag.
 idiomatic-sh-ryo-html = { path = ".", features = ["fixtures"] }
-divan.workspace = true
 
 [[test]]
-name = "allocation"
+name = "numbered"
 harness = false
 
 [[test]]
-name = "conformance"
-harness = false
-
-[[bench]]
-name = "provider"
-path = "benchmarks/provider/bench.rs"
+name = "routes"
 harness = false
 
 [features]
@@ -51,8 +43,6 @@ fixtures = ["ryo/fixtures"]
 [lints]
 workspace = true
 
-# Established generated parser timing identities; native CPU/RSS are not inferred from Divan.
-[package.metadata.ryo.performance]
-schema = "divan-timing/v1"
-workloads = { generated_every_relation = [2500, 10000] }
-metrics = ["median-ns"]
+[[test]]
+name = "conformance"
+harness = false

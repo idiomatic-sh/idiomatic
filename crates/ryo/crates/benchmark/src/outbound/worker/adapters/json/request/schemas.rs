@@ -1,11 +1,11 @@
 //! The worker request document: the JSON a parent process passes on the command line.
 use crate::outbound::worker::adapters::json::types::{DocumentWire, WorkerPayload};
-use ryo_benchmark_contracts::domain::artifacts::types::digest::value::ArtifactDigest;
-use ryo_benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode;
-use ryo_benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations;
-use ryo_benchmark_contracts::domain::context::types::{ContextManifest, PreparedRuleContext};
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
-use ryo_benchmark_contracts::domain::requests::types::{
+use benchmark_contracts::domain::artifacts::types::digest::value::ArtifactDigest;
+use benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode;
+use benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations;
+use benchmark_contracts::domain::context::types::{ContextManifest, PreparedRuleContext};
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::requests::types::{
     ApplicabilityPolicy, CohortSelection, ContextSeal, DiagnosticOptions, DiagnosticSwitch,
     InputDeclaration, ParserConfigurationName, ParserSelection, PerformanceOptions,
     ProviderSelection, QueryModuleName, RuleContextPreparation, RuleLabel, SearchRoots,
@@ -123,9 +123,7 @@ impl TryFrom<RequestSchema> for WorkerRequest {
                 ParserSelection::Unspecified,
                 |name| {
                     ParserSelection::Named(
-                        ryo_benchmark_contracts::domain::requests::types::ParserConfigurationName(
-                            name,
-                        ),
+                        benchmark_contracts::domain::requests::types::ParserConfigurationName(name),
                     )
                 },
             ),
@@ -133,7 +131,7 @@ impl TryFrom<RequestSchema> for WorkerRequest {
                 ProviderSelection::Unspecified,
                 |name| {
                     ProviderSelection::Selected(
-                        ryo_benchmark_contracts::domain::requests::types::SourceLanguageName(name),
+                        benchmark_contracts::domain::requests::types::SourceLanguageName(name),
                     )
                 },
             ),
@@ -250,31 +248,31 @@ struct ProjectInventorySchema {
     entries: Vec<ProjectEntrySchema>,
 }
 
-impl From<ProjectInventorySchema> for ryo::linter::GivenProjectInventory {
+impl From<ProjectInventorySchema> for benchmark_contracts::domain::requests::types::GivenProjectInventory {
     fn from(wire: ProjectInventorySchema) -> Self {
         Self {
             entries: wire
                 .entries
                 .into_iter()
-                .map(|entry| ryo::linter::ProjectEntryObservation {
+                .map(|entry| benchmark_contracts::domain::requests::types::ProjectEntryObservation {
                     path: ryo::linter::RelativePath(entry.path.into_boxed_str()),
                     state: match entry.state {
-                        ProjectEntryStateSchema::File => ryo::linter::ProjectEntryState::File,
+                        ProjectEntryStateSchema::File => benchmark_contracts::domain::requests::types::ProjectEntryState::File,
                         ProjectEntryStateSchema::Directory => {
-                            ryo::linter::ProjectEntryState::Directory
+                            benchmark_contracts::domain::requests::types::ProjectEntryState::Directory
                         }
-                        ProjectEntryStateSchema::Other => ryo::linter::ProjectEntryState::Other,
-                        ProjectEntryStateSchema::Missing => ryo::linter::ProjectEntryState::Missing,
-                        ProjectEntryStateSchema::Unknown => ryo::linter::ProjectEntryState::Unknown,
+                        ProjectEntryStateSchema::Other => benchmark_contracts::domain::requests::types::ProjectEntryState::Other,
+                        ProjectEntryStateSchema::Missing => benchmark_contracts::domain::requests::types::ProjectEntryState::Missing,
+                        ProjectEntryStateSchema::Unknown => benchmark_contracts::domain::requests::types::ProjectEntryState::Unknown,
                     },
                 })
                 .collect(),
             completeness: match wire.completeness {
                 ProjectInventoryCompletenessSchema::Partial => {
-                    ryo::linter::ProjectInventoryCompleteness::Partial
+                    benchmark_contracts::domain::requests::types::ProjectInventoryCompleteness::Partial
                 }
                 ProjectInventoryCompletenessSchema::CompleteWithinDeclaredScope => {
-                    ryo::linter::ProjectInventoryCompleteness::CompleteWithinDeclaredScope
+                    benchmark_contracts::domain::requests::types::ProjectInventoryCompleteness::CompleteWithinDeclaredScope
                 }
             },
         }
@@ -312,7 +310,7 @@ impl From<ManifestSchema> for ContextManifest {
                 .map(|(path, target)| {
                     (
                         path,
-                        ryo_benchmark_contracts::domain::context::types::LinkTarget(target),
+                        benchmark_contracts::domain::context::types::LinkTarget(target),
                     )
                 })
                 .collect(),

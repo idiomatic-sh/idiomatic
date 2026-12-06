@@ -11,7 +11,7 @@ let names = select parent as alias, child from "semantic-child" where field = "n
 let identifiers = select id, name from "identifier";
 let alias_name_nodes = select l.alias as alias, l.statement as statement, l.file as file, n.child as name_id from future_aliases as l join names as n on l.alias = n.alias;
 let alias_names = select l.alias as alias, l.statement as statement, l.file as file, r.name as name from alias_name_nodes as l join identifiers as r on l.name_id = r.id;
-let obsolete = select * from alias_names where name = "absolute_import" or name = "division" or name = "generators" or name = "generator_stop" or name = "nested_scopes" or name = "print_function" or name = "unicode_literals" or name = "with_statement";
+let obsolete = select * from alias_names where name in ["absolute_import", "division", "generators", "generator_stop", "nested_scopes", "print_function", "unicode_literals", "with_statement"];
 let aliases_with_asname = select parent as alias from "semantic-child" where field = "asname";
 let unaliased = antijoin(left=obsolete,right=aliases_with_asname,left-on=["alias"],right-on=["alias"]);
 let imported_aliases = select occurrence as alias from "static-import";
@@ -22,10 +22,8 @@ let statement_counts = group-count(from=unused, keys=["statement"], count="count
 let used_statements = select l.id as id, l.file as file, l.span as span from exact_future_statements as l join statement_counts as r on l.id = r.statement;
 let reportable = select id, file, span from used_statements;
 let candidate_locations = line_located(candidates=reportable);
-let violations_matches = observation_matches(candidates=candidate_locations, codes="^(?:U010|UP010)$");
-let violations_rows = select id, file, span from candidate_locations;
-let violations = antijoin(left=violations_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "UP010"});
+let violations_matches = observation_matches(candidates=candidate_locations, code="UP010");
+let violations = antijoin(left=used_statements, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","UP010") as code from violations_matches where scope<2;
 observe ruf100_used as noqa_matches;
 emit violations subject file key(id);

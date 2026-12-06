@@ -5,18 +5,19 @@ use crate::domain::bindings::types::PossibleConstant;
 use crate::domain::declarations::service::{
     declaration, declaration_kind, declaration_span, identity, refined,
 };
-use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::relations::constants::{NAME_LIKE_CONSTANT, VARIABLE};
 use crate::domain::scopes::service::owner;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
+use crate::domain::file_view::macros::fills_rows;
 use ryo::languages;
 
-/// The reader the `ryo::reads!` below binds the `defines` relation's rows to.
+/// The reader the `fills_rows!` below binds the `defines` relation's rows to.
 pub(crate) struct DefinesItem;
 
-ryo::reads! {
+// The engine fills the relation from the walked file, by the same reader.
+fills_rows! {
     DefinesItem => languages::Defines, model(ReadIndexes) |tree, _model, at, symbols| {
         kinds: [
             Kind::Node(Node::Struct),

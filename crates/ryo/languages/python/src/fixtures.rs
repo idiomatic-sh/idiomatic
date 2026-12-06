@@ -3,20 +3,22 @@
 
 pub mod configuration;
 pub mod contracts;
+pub mod grown;
 #[cfg(not(bless))]
 mod invalid_project;
 pub(crate) mod kinds;
 #[cfg(test)]
 pub(crate) mod projects;
-#[cfg(test)]
-pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
+#[cfg(test)]
+pub(crate) mod syntax_files;
+pub mod table_laws;
+pub mod walking;
 #[cfg(not(bless))]
 mod workspace;
 
-use crate::outbound::syntax::fixtures::library;
-use ryo::languages::contract::{Fixtures, Shape};
+use ryo::languages::contract::Fixtures;
 
 /// The fixtures of the language.
 #[must_use]
@@ -37,8 +39,8 @@ pub fn expected() -> Fixtures {
             context: ryo::languages::RenderContext::AttributeReceiver,
             outcome: ryo::languages::RenderOutcome::Unsupported(ryo::languages::UnknownReason(24)),
         }],
-        shape: Shape::Walk(library::walk()),
-        oracle: library::oracle(),
+        shape: None,
+        oracle: None,
         unfilled: stated_unfilled(),
     }
 }

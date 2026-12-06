@@ -1,7 +1,8 @@
-//! The `catalog` service: the list of every relation of the catalog and the macro that declares one relation from its columns.
-//! Both are macros every crate that handles each relation calls, so a relation added to the list is answered everywhere or does not compile.
+//! The `catalog` service: the list of every relation of the catalog, a macro every crate that handles each relation calls, so a
+//! relation added to the list is answered everywhere or does not compile; and the lookups of what each relation's item declares.
 //! The list is the one declaration of the catalog: its relations, their modules and whether a language promises each one as an optional
 //! capability (`optional`) or always answers it (`baseline`). The capability enum, its map and the module list are generated from it.
+//! The macro that declares one relation from its columns (`relation_row`) is beside the catalog's types.
 
 /// Hands the catalog to `$callback`, which is a macro that takes the three groups, each relation as its variant, module, row and column.
 /// `@declared` hands the same list with each relation's capability word after its column, to `$callback`, followed by `$forward` and a
@@ -31,6 +32,8 @@ macro_rules! each_relation {
                 BindingEvent binding_event BindingEventRow BindingEventColumn optional;
                 BindingRead binding_read BindingReadRow BindingReadColumn optional;
                 BindingUse binding_use BindingUseRow BindingUseColumn optional;
+                BindingResolution binding_resolution BindingResolutionRow BindingResolutionColumn optional;
+                LookupScope lookup_scope LookupScopeRow LookupScopeColumn optional;
                 BindingShadow binding_shadow BindingShadowRow BindingShadowColumn optional;
                 ImplicitSymbol implicit_symbol ImplicitSymbolRow ImplicitSymbolColumn optional;
                 QualifiedName qualified_name QualifiedNameRow QualifiedNameColumn optional;
@@ -42,6 +45,7 @@ macro_rules! each_relation {
                 InterpolatedStringLiteral interpolated_string_literal InterpolatedStringLiteralRow InterpolatedStringLiteralColumn optional;
                 LanguageTarget language_target LanguageTargetRow LanguageTargetColumn optional;
                 CompilerFeature compiler_feature CompilerFeatureRow CompilerFeatureColumn optional;
+                AnnotationEvaluation annotation_evaluation AnnotationEvaluationRow AnnotationEvaluationColumn optional;
                 ConstantKey constant_key ConstantKeyRow ConstantKeyColumn optional;
                 FormatParse format_parse FormatParseRow FormatParseColumn optional;
                 FormatField format_field FormatFieldRow FormatFieldColumn optional;
@@ -163,73 +167,6 @@ macro_rules! kept_relations {
     };
 }
 
-/// Declares one relation of the catalog from its columns, which its module names once, in the macro it calls (the fixtures' typed rows
-/// are made from the same columns): its row, its columns and the numbers a row is stored as, with its class, its scope (`File` or
-/// `Project`) and whether it needs the languages' notes (`Needed` or `Unneeded`). A column is its name, the name of its
-/// variant, the type a row holds, what the store holds for it (a `CellKind` and the `Value` of the same name) and, when the type is
-/// not that already, the function that turns it into that.
-#[macro_export]
-#[doc(hidden)]
-macro_rules! relation_row {
-    (
-        item $item:ident, row { $( #[$row_doc:meta] )* $row:ident }, column { $( #[$column_doc:meta] )* $column:ident },
-        expected { $( #[$expected_doc:meta] )* $expected:ident }, class $class:ident, scope $scope:ident, notes $notes:ident,
-        columns { $( $( #[$doc:meta] )* $field:ident $variant:ident : $ty:ty => $kind:ident $( ( $convert:path ) )? ; )* }
-    ) => {
-        $( #[$row_doc] )*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub struct $row {
-            $( $( #[$doc] )* pub $field: $ty, )*
-        }
-
-        $( #[$column_doc] )*
-        #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-        pub enum $column {
-            $(
-                $( #[$doc] )*
-                $variant,
-            )*
-        }
-
-        impl RelationsItem for $item {
-            type Row = $row;
-            type Column = $column;
-            type Words = [$crate::domain::relations::types::Bits; [$( $crate::domain::relations::types::CellKind::$kind ),*].len()];
-            const CLASS: $crate::domain::relations::types::Class = $crate::domain::relations::types::Class::$class;
-            const SCOPE: $crate::domain::catalog::types::RowScope = $crate::domain::catalog::types::RowScope::$scope;
-            const NOTES: $crate::domain::catalog::types::RelationNotes = $crate::domain::catalog::types::RelationNotes::$notes;
-
-            fn relation() -> $crate::domain::relations::types::Relation {
-                $crate::domain::relations::types::Relation::$item
-            }
-
-            fn kinds() -> &'static [$crate::domain::relations::types::CellKind] {
-                &[ $( $crate::domain::relations::types::CellKind::$kind ),* ]
-            }
-
-            fn columns() -> Vec<$column> {
-                vec![ $( $column::$variant ),* ]
-            }
-
-            fn kind(column: $column) -> $crate::domain::relations::types::CellKind {
-                match column {
-                    $( $column::$variant => $crate::domain::relations::types::CellKind::$kind, )*
-                }
-            }
-
-            fn words(row: $row) -> [$crate::domain::relations::types::Bits; [$( $crate::domain::relations::types::CellKind::$kind ),*].len()] {
-                [ $( $crate::relation_row!(@word (row.$field) $kind $( $convert )?) ),* ]
-            }
-        }
-    };
-    (@word ($value:expr) $kind:ident) => {
-        $crate::domain::relations::service::to_bits($crate::domain::relations::types::Value::$kind($value))
-    };
-    (@word ($value:expr) $kind:ident $convert:path) => {
-        $crate::domain::relations::service::to_bits($crate::domain::relations::types::Value::$kind($convert($value)))
-    };
-}
-
 /// The lookups of what each relation's item declares beyond its columns, generated from the catalog's list.
 macro_rules! declared_lookups {
     ( $( $group:ident { $( $variant:ident $module:ident $row:ident $column:ident ; )* } )* ) => {
@@ -250,6 +187,99 @@ macro_rules! declared_lookups {
         ) -> crate::domain::catalog::types::RowScope {
             match relation {
                 $( $( crate::domain::relations::types::Relation::$variant => <crate::domain::relations::collections::relations::$module::item::$variant as crate::domain::relations::collections::relations::interface::RelationsItem>::SCOPE, )* )*
+            }
+        }
+
+        /// How the engine reaches a relation's rows, as its item declares it: read in place from the node table, or filled by the
+        /// language once per file and indexed by its key.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::domain::catalog::service::fact_form;
+        /// use ryo_relations::domain::relations::types::{FactForm, FilledKey};
+        /// use ryo_relations::domain::relations::collections::relations::function::item::FunctionColumn;
+        /// use ryo_relations::domain::relations::types::{Column, Relation};
+        ///
+        /// assert_eq!(fact_form(Relation::SyntaxTree), FactForm::NodeTable);
+        /// assert_eq!(fact_form(Relation::Function), FactForm::Filled(FilledKey::Unique(Column::Function(FunctionColumn::Id))));
+        /// ```
+        #[must_use]
+        pub fn fact_form(
+            relation: crate::domain::relations::types::Relation,
+        ) -> crate::domain::relations::types::FactForm {
+            match relation {
+                $( $( crate::domain::relations::types::Relation::$variant => <crate::domain::relations::collections::relations::$module::item::$variant as crate::domain::relations::collections::relations::interface::RelationsItem>::FORM, )* )*
+            }
+        }
+
+
+        /// Which ids of the node table a `NodeTable` relation has rows for, as its item declares it (`extent`): the file's own
+        /// tree, or the embedded segments too. Nothing for a filled relation.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::domain::catalog::service::node_extent;
+        /// use ryo_relations::domain::relations::types::{NodeExtent, Relation};
+        ///
+        /// assert_eq!(node_extent(Relation::SyntaxChild), Some(NodeExtent::Own));
+        /// assert_eq!(node_extent(Relation::SemanticChild), Some(NodeExtent::Embedded));
+        /// assert_eq!(node_extent(Relation::Function), None);
+        /// ```
+        #[must_use]
+        pub fn node_extent(
+            relation: crate::domain::relations::types::Relation,
+        ) -> Option<crate::domain::relations::types::NodeExtent> {
+            match relation {
+                $( $( crate::domain::relations::types::Relation::$variant => <crate::domain::relations::collections::relations::$module::item::$variant as crate::domain::relations::collections::relations::interface::RelationsItem>::EXTENT, )* )*
+            }
+        }
+
+        /// How a filled relation's rows grow with the file, as its item declares it (`size`). Nothing for a `NodeTable` relation,
+        /// whose rows are the table's elements.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::domain::catalog::service::relation_size;
+        /// use ryo_relations::domain::relations::types::{Relation, RelationSize};
+        ///
+        /// assert_eq!(relation_size(Relation::FilesystemFile), Some(RelationSize::PerFile));
+        /// assert_eq!(relation_size(Relation::Function), Some(RelationSize::PerElement));
+        /// assert_eq!(relation_size(Relation::SyntaxTree), None);
+        /// ```
+        #[must_use]
+        pub fn relation_size(
+            relation: crate::domain::relations::types::Relation,
+        ) -> Option<crate::domain::relations::types::RelationSize> {
+            match relation {
+                $( $( crate::domain::relations::types::Relation::$variant => <crate::domain::relations::collections::relations::$module::item::$variant as crate::domain::relations::collections::relations::interface::RelationsItem>::SIZE, )* )*
+            }
+        }
+
+        /// The columns of a relation that every language that fills it promises a fill by key for, as its item declares them
+        /// (`keys`): a fill asked by one of them never writes the relation whole. None for a relation that declares none, and
+        /// for a `NodeTable` relation. It is not the key the engine indexes a whole fill by (`fact_form`): each says what the
+        /// other does not.
+        ///
+        /// # Examples
+        ///
+        /// ```
+        /// use ryo_relations::domain::catalog::service::key_columns;
+        /// use ryo_relations::domain::relations::collections::relations::token_link::item::TokenLinkColumn;
+        /// use ryo_relations::domain::relations::types::{Column, Relation};
+        ///
+        /// let keys = key_columns(Relation::TokenLink);
+        /// assert_eq!(keys, [Column::TokenLink(TokenLinkColumn::Source), Column::TokenLink(TokenLinkColumn::Target)]);
+        /// assert!(key_columns(Relation::Comment).is_empty());
+        /// ```
+        #[must_use]
+        pub fn key_columns(
+            relation: crate::domain::relations::types::Relation,
+        ) -> &'static [crate::domain::relations::types::Column] {
+            match relation {
+                $( $( crate::domain::relations::types::Relation::$variant => <crate::domain::relations::collections::relations::$module::item::$variant as crate::domain::relations::collections::relations::interface::RelationsItem>::KEYS, )* )*
             }
         }
 
@@ -276,3 +306,59 @@ macro_rules! declared_lookups {
 }
 
 crate::each_relation!(declared_lookups);
+
+/// The extent a read of a node relation has for a language: the catalog's extent says whether the relation MAY include what a
+/// file embeds (`Embedded`) or is the file's own tree alone (`Own`), and the language's `includes_expansions` says whether it
+/// DOES; the effective extent is the conjunction, so a relation the catalog states as `Embedded` is the file's own tree alone
+/// for a language that does not cover its embedded content, and a relation the catalog states as `Own` stays `Own` whatever
+/// the language says. Nothing for a relation that is no node relation. The one rule the engine's reads and the adapter's
+/// projection both take.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_relations::domain::catalog::service::effective_extent;
+/// use ryo_relations::domain::relations::types::{NodeExtent, Relation};
+///
+/// // Rust and Python cover what they embed in the semantic relations; TypeScript (its patterns) does not.
+/// assert_eq!(effective_extent(Relation::SemanticSyntax, true), Some(NodeExtent::Embedded));
+/// assert_eq!(effective_extent(Relation::SemanticChild, false), Some(NodeExtent::Own));
+/// // The syntax relations are the own tree whatever the language says.
+/// assert_eq!(effective_extent(Relation::SyntaxTree, true), Some(NodeExtent::Own));
+/// assert_eq!(effective_extent(Relation::SyntaxChild, false), Some(NodeExtent::Own));
+/// assert_eq!(effective_extent(Relation::Function, true), None);
+/// ```
+#[must_use]
+pub fn effective_extent(
+    relation: crate::domain::relations::types::Relation,
+    includes_expansions: bool,
+) -> Option<crate::domain::relations::types::NodeExtent> {
+    use crate::domain::relations::types::NodeExtent;
+    match node_extent(relation)? {
+        NodeExtent::Embedded if includes_expansions => Some(NodeExtent::Embedded),
+        NodeExtent::Embedded | NodeExtent::Own => Some(NodeExtent::Own),
+    }
+}
+
+/// Whether a read of the node table through `relation` covers the file's own tree alone for a language that says
+/// `includes_expansions`: the catalog's extent and the language's answer together (`effective_extent`), the one rule the
+/// numbered adapter's projection takes too.
+///
+/// # Examples
+///
+/// ```
+/// use ryo_relations::domain::catalog::service::covers_own_tree_for;
+/// use ryo_relations::domain::relations::types::Relation;
+///
+/// assert!(covers_own_tree_for(Relation::SemanticSyntax, false));
+/// assert!(!covers_own_tree_for(Relation::SemanticSyntax, true));
+/// assert!(covers_own_tree_for(Relation::SyntaxTree, true));
+/// ```
+#[must_use]
+pub fn covers_own_tree_for(
+    relation: crate::domain::relations::types::Relation,
+    includes_expansions: bool,
+) -> bool {
+    effective_extent(relation, includes_expansions)
+        == Some(crate::domain::relations::types::NodeExtent::Own)
+}

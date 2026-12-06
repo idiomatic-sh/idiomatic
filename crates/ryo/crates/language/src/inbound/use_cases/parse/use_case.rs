@@ -2,27 +2,65 @@
 //! relation as not in it. The contract runs against it, and a real language replaces it with its own.
 
 use super::constants::NO_CONFIGURATION;
-use super::errors::ParseError;
 use super::interface::ParseUseCase;
-use super::service::{baseline_in, kinds_read_in, promises_in, read_in, walk_in};
-use super::types::{KindNames, ParseConfigurationIdentity, ParseRequest, SkippedDirectory};
-use super::types::{ParseEngine, absence_in};
-use crate::domain::elements::types::Elements;
-use crate::domain::elements::types::{Completion, CompletionRequirement, TableBuilder, Tree};
-use crate::domain::semantics::types::SemanticSlot;
-use crate::domain::symbols::types::{ByteSlice, Symbols};
+use super::types::{KindNames, ParseConfigurationIdentity, ParseEngine, ParseRequest, SkippedDirectory};
 use crate::inbound::use_cases::parse::types::Recognition;
-use ryo_relations::domain::answers::types::AbsenceCause;
-use ryo_relations::domain::relations::types::{Count, Position};
-use ryo_relations::domain::relations::types::{FileId, KindBits, Relation, RowWriter};
+use ryo_relations::domain::relations::types::Count;
 use ryo_relations::domain::terms::types::UnknownName;
 
-/// A language that reads no file.
 #[derive(Clone, Copy, Debug)]
 pub struct ParseUseCaseImpl;
 
+/// The file relations of the language that reads nothing: it declares none and lends no file.
+impl super::named::FileRelations for ParseUseCaseImpl {
+    fn numbered(&self) -> &dyn super::named::NumberedVisit {
+        self
+    }
+
+    fn declarations(&self) -> &'static [super::named::FileRelation] {
+        &[]
+    }
+
+    fn read(
+        &self,
+        relations: &[&super::named::FileRelation],
+        _: ParseRequest<'_>,
+        _: &crate::domain::elements::types::Elements,
+        _: &crate::domain::node_table::types::NodeTable,
+        _: &mut crate::domain::symbols::types::Symbols,
+        _: Option<&dyn super::named::FileProject>,
+    ) -> Vec<Result<Vec<ryo_relations::domain::relations::types::FactColumn>, super::errors::ParseError>> {
+        relations.iter().map(|_| Err(super::errors::ParseError::Unsupported)).collect()
+    }
+}
+
+/// The numbered visit of the language that reads nothing: it lends no file.
+impl super::named::NumberedVisit for ParseUseCaseImpl {
+    fn open(&self) -> Box<dyn super::named::NumberedReader + '_> {
+        Box::new(Nothing)
+    }
+}
+
+struct Nothing;
+
+impl super::named::NumberedReader for Nothing {
+    fn visit(
+        &mut self,
+        _: ParseRequest<'_>,
+        _: &[ryo_relations::domain::relations::types::Relation],
+        _: &[&super::named::FileRelation],
+        _: Option<&dyn super::named::FileProject>,
+        _: &mut crate::domain::symbols::types::Symbols,
+        _: &mut dyn FnMut(super::named::NumberedFile<'_>, &mut crate::domain::symbols::types::Symbols),
+    ) -> Result<(), super::errors::ParseError> {
+        Err(super::errors::ParseError::Unsupported)
+    }
+}
+
 impl ParseUseCase for ParseUseCaseImpl {
-    type FileModel = ();
+    fn file_relations(&self) -> &dyn super::named::FileRelations {
+        self
+    }
 
     fn capabilities(&self) -> &'static [ryo_relations::domain::catalog::types::OptionalCapability] {
         &[]
@@ -31,26 +69,6 @@ impl ParseUseCase for ParseUseCaseImpl {
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseConfigurationIdentity(NO_CONFIGURATION)
     }
-
-    fn file_model(&self, _tree: &Tree<'_>, _model: &mut ()) {}
-
-    fn begin_semantics(
-        &self,
-        _request: &ParseRequest<'_>,
-        _tree: &Elements,
-        _slot: &mut SemanticSlot,
-    ) {
-    }
-
-    fn semantics(&self) -> crate::domain::answers::types::SemanticAnswers<'_> {
-        crate::domain::answers::types::SemanticAnswers::Absent
-    }
-
-    fn completion_requirement(&self) -> CompletionRequirement {
-        CompletionRequirement::Independent
-    }
-
-    fn extend_file_model(&self, _tree: &Tree<'_>, _from: Position, _model: &mut ()) {}
 
     fn recognizes_explicit(&self, _request: &ParseRequest<'_>) -> Recognition {
         Recognition::Declines
@@ -75,41 +93,27 @@ impl ParseUseCase for ParseUseCaseImpl {
     fn kind_names(&self) -> KindNames {
         KindNames(Vec::new())
     }
-
-    fn read_tree(
-        &self,
-        _request: &ParseRequest<'_>,
-        _builder: &mut TableBuilder<'_>,
-    ) -> Result<(), ParseError> {
-        Err(ParseError::Unsupported)
-    }
-
-    fn complete(&self, _request: &ParseRequest<'_>, _completion: &mut Completion<'_>) {}
-
-    ryo_relations::each_relation!(@declared ryo_relations::baseline_relations, absent_syntax);
 }
 
-/// Every `ParseUseCase` is a `ParseEngine`: the engine reads it through the use case's own drive.
 impl<P: ParseUseCase> ParseEngine for P {
+    fn source_words(&self) -> Option<super::named::SourceWords> {
+        ParseUseCase::source_words(self)
+    }
+
+    fn file_relations(&self) -> &dyn super::named::FileRelations {
+        ParseUseCase::file_relations(self)
+    }
+
     fn capabilities(&self) -> Vec<ryo_relations::domain::catalog::types::OptionalCapability> {
-        promises_in(self)
+        ParseUseCase::capabilities(self).to_vec()
     }
 
     fn configuration_identity(&self) -> ParseConfigurationIdentity<'_> {
         ParseUseCase::configuration_identity(self)
     }
 
-    fn begin_semantics(
-        &self,
-        request: &ParseRequest<'_>,
-        tree: &Elements,
-        slot: &mut SemanticSlot,
-    ) {
-        ParseUseCase::begin_semantics(self, request, tree, slot);
-    }
-
     fn recognition(&self, request: &ParseRequest<'_>) -> Recognition {
-        self.recognizes(request)
+        ParseUseCase::recognizes(self, request)
     }
 
     fn skips(&self) -> &'static [SkippedDirectory] {
@@ -124,73 +128,11 @@ impl<P: ParseUseCase> ParseEngine for P {
         ParseUseCase::kind_names(self)
     }
 
+    fn stable_fields(&self) -> crate::domain::fillers::types::FieldNames {
+        ParseUseCase::stable_fields(self)
+    }
+
     fn unknown_reasons(&self) -> &'static [UnknownName] {
         ParseUseCase::unknown_reasons(self)
-    }
-
-    fn reader_kinds(&self) -> Vec<KindBits> {
-        kinds_read_in(self)
-    }
-
-    fn build_file(
-        &self,
-        request: ParseRequest<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-        wanted: &[Relation],
-    ) -> Result<(), ParseError> {
-        super::service::build_wanted_in(self, request, table, symbols, wanted)
-    }
-
-    fn build_file_explicit(
-        &self,
-        request: ParseRequest<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-        wanted: &[Relation],
-    ) -> Result<(), ParseError> {
-        super::service::build_explicit_in(self, request, table, symbols, wanted)
-    }
-
-    fn baseline_file(&self, request: &ParseRequest<'_>) -> Result<(), ParseError> {
-        baseline_in(self, request)
-    }
-
-    fn read_file(
-        &self,
-        request: ParseRequest<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-        wanted: &[Relation],
-        out: &mut dyn RowWriter,
-    ) -> Result<(), ParseError> {
-        read_in(self, request, table, symbols, wanted, out)
-    }
-
-    fn read_file_explicit(
-        &self,
-        request: ParseRequest<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-        wanted: &[Relation],
-        out: &mut dyn RowWriter,
-    ) -> Result<(), ParseError> {
-        super::service::read_explicit_in(self, request, table, symbols, wanted, out)
-    }
-
-    fn walk_file(
-        &self,
-        elements: &mut Elements,
-        symbols: &mut Symbols,
-        source: ByteSlice<'_>,
-        file: FileId,
-        wanted: &[Relation],
-        out: &mut dyn RowWriter,
-    ) {
-        walk_in(self, elements, symbols, source, file, wanted, out);
-    }
-
-    fn absence_of(&self, relation: Relation) -> Option<AbsenceCause> {
-        absence_in(self, relation)
     }
 }

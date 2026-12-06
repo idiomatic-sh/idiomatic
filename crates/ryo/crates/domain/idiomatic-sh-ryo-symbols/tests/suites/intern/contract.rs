@@ -1,0 +1,128 @@
+//! A caller can supply either the production implementation or a private fake.
+
+use crate::support::intern::fake::LocalWords;
+use ryo_symbols::{FrozenDictionary, Intern, TextLookup, intern::service::layer};
+
+/// Compare reserved slots and first occurrence guarantees through the public port.
+fn exercise(words: &mut impl Intern) {
+    let name = b"name".as_slice().into();
+    let reserved = words.reserve(name);
+    assert_eq!(
+        words.find(name),
+        TextLookup::Missing,
+        "reserved slots are absent from the ordinary index"
+    );
+    let ordinary = words.intern(name);
+    assert_ne!(reserved, ordinary, "reserve always creates a unique ID");
+    assert_eq!(words.intern(name), ordinary, "ordinary IDs are stable");
+    assert_eq!(
+        words.text(reserved),
+        words.text(ordinary),
+        "both slots lend the same spelling"
+    );
+    let events = core::cell::RefCell::new(Vec::new());
+    let input = [
+        Ok(b"fresh".as_slice()),
+        Ok(b"fresh".as_slice()),
+        Err("stop"),
+        Ok(b"tail".as_slice()),
+    ];
+    let mut emitted = Vec::new();
+    let result = words.intern_all(
+        input
+            .into_iter()
+            .inspect(|_| events.borrow_mut().push("poll")),
+        |id| {
+            events.borrow_mut().push("emit");
+            emitted.push(id);
+        },
+    );
+    assert_eq!(result, Err("stop"), "caller receives the first error");
+    assert_eq!(
+        *events.borrow(),
+        ["poll", "emit", "poll", "emit", "poll"],
+        "ordered prefix is emitted once"
+    );
+    assert_eq!(emitted.len(), 2, "error leaves the tail unpolled");
+    assert_eq!(emitted.first(), emitted.last(), "duplicates keep their ID");
+}
+
+#[test]
+fn generic_dictionary_contract() {
+    exercise(&mut layer(&FrozenDictionary::default()));
+    exercise(&mut LocalWords::default());
+}
+
+/// Check every captured ID and the read-only hits against the real public ports.
+#[test]
+fn django_spellings_retain_recorded_ids() {
+    use crate::support::intern::builder::{MANIFEST, restore};
+    use ryo_symbols::Lookup as _;
+
+    let capture = ryo_replay::Capture::load(std::path::Path::new(MANIFEST))
+        .expect("valid captured Django spellings");
+    let mut input = restore(&capture).expect("recorded starting dictionary");
+    for (index, call) in input.calls.iter().enumerate() {
+        let spelling = call.spelling.as_ref().into();
+        if input.hits.contains(&index) {
+            assert_eq!(input.words.find(spelling), TextLookup::Found(call.expected));
+        }
+        assert_eq!(input.words.intern(spelling), call.expected);
+    }
+}
+
+/// Existing immutable bytes stay at the same address across a worker fork.
+#[test]
+fn shared_spelling_bytes_survive_independent_workers() {
+    use ryo_symbols::intern::service::{base, clear, freeze, seeded, share};
+    use ryo_symbols::{Lookup, TextBytes, TextId};
+
+    fn address(words: &impl Lookup, id: TextId) -> *const u8 {
+        <&[u8]>::from(words.text(id)).as_ptr()
+    }
+
+    let common = TextBytes::from(b"common".as_slice());
+    let reserved = TextBytes::from(b"reserved".as_slice());
+    let mut initial = layer(&FrozenDictionary::default());
+    let first = initial.intern(common);
+    let absent = initial.reserve(reserved);
+    let declared = freeze(initial);
+    let mut left = seeded(&declared);
+    assert_eq!(u64::from(base(&left).count()), 0);
+    let own = left.intern(b"left".as_slice().into());
+    let snapshot = share(&left);
+    for id in [first, absent, own] {
+        assert_eq!(address(&left, id), address(&snapshot, id));
+    }
+    assert_eq!(address(&declared, first), address(&snapshot, first));
+    let mut right = seeded(&snapshot);
+    let added = left.intern(b"left tail".as_slice().into());
+    assert_eq!(
+        right.find(b"left tail".as_slice().into()),
+        TextLookup::Missing
+    );
+    assert_eq!(right.intern(b"right tail".as_slice().into()), added);
+    assert_eq!(left.text(added), b"left tail".as_slice().into());
+    assert_eq!(right.text(added), b"right tail".as_slice().into());
+    assert_eq!(snapshot.find(reserved), TextLookup::Missing);
+    assert_eq!(snapshot.text(absent), reserved);
+    clear(&mut left);
+    assert_eq!(u64::from(left.count()), 0);
+    assert_eq!(address(&snapshot, own), address(&right, own));
+
+    let mut generation = freeze(right);
+    for number in 0_u32..32 {
+        let mut file = layer(&generation);
+        let bytes = number.to_le_bytes();
+        let slot = file.intern(bytes.as_slice().into());
+        let original = address(&file, slot);
+        generation = freeze(file);
+        assert_eq!(
+            generation.find(bytes.as_slice().into()),
+            TextLookup::Found(slot)
+        );
+        assert_eq!(address(&generation, slot), original);
+        assert_eq!(address(&generation, first), address(&declared, first));
+        assert_eq!(generation.find(reserved), TextLookup::Missing);
+    }
+}

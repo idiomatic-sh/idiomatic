@@ -3,19 +3,20 @@
 //! arguments, a `cfg` predicate or an ABI. The file a `#[path = "…"]` names is an import specifier.
 
 use crate::domain::fact_extraction::service::specifier;
-use crate::domain::model::types::ReadIndexes;
 use crate::domain::nodes::types::Node;
 use crate::domain::scopes::service::owner;
 use crate::domain::string_literals::service::string_token;
 use crate::domain::syntax::service::kind_bits;
 use crate::domain::syntax::types::Kind;
 use crate::domain::tokens::types::Token;
+use crate::domain::file_view::macros::fills_rows;
 use ryo::languages;
 
-/// The reader the `ryo::reads!` below binds the `string_literal` relation's rows to.
+/// The reader the `fills_rows!` below binds the `string_literal` relation's rows to.
 pub(crate) struct StringLiteralItem;
 
-ryo::reads! {
+// The engine fills the relation from the walked file, by the same reader.
+fills_rows! {
     StringLiteralItem => languages::StringLiteral, model(ReadIndexes) |tree, _model, at, symbols| {
         kinds: [Kind::Node(Node::Literal), Kind::Token(Token::String)] as kind_bits,
         expanded,

@@ -1,0 +1,166 @@
+# idiomatic-sh-ryo-symbols  library ryo_symbols
+#
+# The public interface of domain/symbols: one public item per line, sorted within each group.
+# Symbols exports production dictionary items only. It has no Cargo features.
+# Machine tags: `[derives: ..]`, `[FILE ..]`, `[hand-written]`; a line under NO LONGER PUBLIC ends with `  -- ` and its reason.
+# The code each line comes from is quoted in sheet.md section 5 as @<rev>:<path>:<line>.
+# Names (decision 1 (c)): the run's number is `ryo_symbols::TextId`, the layer a worker adds to is `Dictionary`, the frozen
+# shared form `FrozenDictionary`. `TextId` is NOT `ryo_relations::Symbol`, which is one file's name number, is re-exported by
+# the SDK to language authors, and stays in relations with `NO_SYMBOL`.
+# No layout word appears in any signature: `Vec<Rc<[u8]>>`, `FxHashMap`, `hashbrown::HashTable`, `Arc`, `RwLock`,
+# byte offsets and the word `ids` are absent on purpose (sheet section 9).
+# Owns the text dictionary: one dense number per distinct text, read both ways. Case folding, kind/field/link tables, the
+# fixed words a reader interns, file paths and the answers' words are NOT here (sheet section 5, "What leaves").
+# For each target and compatible load, including unclaimed, seed from Programs::symbols(), bind and prepare screens
+# with the same interner, then freeze before homogeneous jobs spread.
+# Each worker copies the frozen slots and ordinary membership once with seeded and keeps that run across files.
+# Closed workers seed from a coordinator share. Each finished Rows answer carries execute's own AnswerWords.
+# For a nonempty symbol column's first slot bind after fill, execute refreshes the base ids on identity change,
+# extends the file's own ids from base + cached own length and snapshots the map once for that relation.
+# Preserve reserved mappings. Empty and nonsymbol fills intern nothing. Numeric columns stay lent.
+# Cell and column asks share one saturating count per lent Node/Symbol column. Install once at asked*8 >= rows
+# on cell asks or asked*4 >= rows on column asks. Until then translate only requested cells.
+# Clear own-prefix state per file and retain the base cache. Earlier slots keep their original snapshots.
+# Two concepts, `lookup/` (the read trait `Lookup`) and `intern/` (the adding trait `Intern`), each an interface
+# (`interface.rs`) and its service (`service.rs`); the values `FrozenDictionary` (`lookup/types.rs`) and
+# `Dictionary` (`intern/types.rs`) implement those traits in their owning services; the shared types sit in
+# `lookup/types.rs`. Each line's path shows its concept directory and primitive file; `src/lib.rs` re-exports each
+# item at the root (the root section below), so `ryo_symbols::TextId` etc. stay the names callers write. Neither trait is
+# sealed: a fixture or a second backend implements the same trait (PATTERN.md rule 3).
+# ---- the calls it offers (two interfaces; callers take them as generic parameters, never `dyn`) ----
+# The sections: USE CASES holds the contract the crate offers; PORTS the contract it needs or implements, with everything an implementer
+# must build; FACTORIES the wiring an edge calls. Everything else is private, listed last with its reason.
+
+# USE CASES
+pub trait ryo_symbols::intern::interface::Intern: ryo_symbols::lookup::interface::Lookup
+pub fn ryo_symbols::intern::interface::Intern::intern(&mut self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextId
+pub fn ryo_symbols::intern::interface::Intern::reserve(&mut self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextId
+# Consume independent computed words once per step, emitting each id in order. Stop at the first error.
+pub fn ryo_symbols::intern::interface::Intern::intern_all<B, E>(&mut self, impl IntoIterator<Item = Result<B, E>>, impl FnMut(ryo_symbols::TextId)) -> Result<(), E> where B: AsRef<[u8]>
+# Count is exclusive. Missing means absent from the ordinary index. Reserved slots may display the same bytes.
+# File lookup beyond count yields empty. An indexed run read asserts in range; capture checks width and count
+# and returns unbound capture text.
+# File and run words use TextId (u32). On an ordinary hit return the existing ID before checking capacity.
+# For a new slot, check the combined base-plus-own length before changing bytes, offsets or membership.
+# Old length u32::MAX succeeds. At 2^32, ordinary insertion panics via expect("word ID") and reserve via
+# expect("word id"). TextCount is u64 so it can express the exclusive end 2^32.
+# An ordinary hit at capacity still succeeds.
+# Screen consumes the borrowed spelling within its scoped test_text callback. Equal reserved spellings keep distinct IDs.
+pub trait ryo_symbols::lookup::interface::Lookup
+pub fn ryo_symbols::lookup::interface::Lookup::count(&self) -> ryo_symbols::lookup::types::TextCount
+pub fn ryo_symbols::lookup::interface::Lookup::find(&self, ryo_symbols::lookup::types::TextBytes<'_>) -> ryo_symbols::lookup::types::TextLookup
+pub fn ryo_symbols::lookup::interface::Lookup::text(&self, ryo_symbols::lookup::types::TextId) -> ryo_symbols::lookup::types::TextBytes<'_>
+pub struct ryo_symbols::lookup::types::FrozenDictionary  [derives: Debug]
+# Layer shares its base by identity and starts empty. A language interns empty then the checked fixed names
+# in order, then ordinary base words, and freezes. The checked count stays in language. Each reader opens independent fact and named layers and clears both between files.
+# A run share retains immutable backing without copying spellings. Detach on later mutation while shared.
+pub fn ryo_symbols::intern::service::layer(&ryo_symbols::FrozenDictionary) -> ryo_symbols::intern::types::Dictionary
+pub fn ryo_symbols::lookup::service::same(&ryo_symbols::FrozenDictionary, &ryo_symbols::lookup::types::FrozenDictionary) -> ryo_symbols::lookup::types::BodyMatch
+pub struct ryo_symbols::intern::types::Dictionary  [derives: Debug]
+pub fn ryo_symbols::intern::service::base(&ryo_symbols::Dictionary) -> &ryo_symbols::lookup::types::FrozenDictionary
+pub fn ryo_symbols::intern::service::clear(&mut ryo_symbols::Dictionary)
+pub fn ryo_symbols::intern::service::freeze(ryo_symbols::Dictionary) -> ryo_symbols::lookup::types::FrozenDictionary
+pub fn ryo_symbols::intern::service::seeded(&ryo_symbols::lookup::types::FrozenDictionary) -> ryo_symbols::intern::types::Dictionary
+pub fn ryo_symbols::intern::service::share(&ryo_symbols::Dictionary) -> ryo_symbols::lookup::types::FrozenDictionary
+impl core::clone::Clone for ryo_symbols::lookup::types::FrozenDictionary
+impl core::default::Default for ryo_symbols::lookup::types::FrozenDictionary
+impl ryo_symbols::intern::interface::Intern for ryo_symbols::intern::types::Dictionary
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::lookup::types::FrozenDictionary
+impl ryo_symbols::lookup::interface::Lookup for ryo_symbols::intern::types::Dictionary
+# FrozenDictionary is Send + Sync and its Clone shares, never copies; Dictionary is Send (Sync neither promised nor
+# forbidden). Auto traits are not listed by the generator, so a compile-time assertion holds them
+# (sheet section 6, "missing").
+pub struct ryo_symbols::lookup::types::TextId  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl core::convert::From<u32> for ryo_symbols::lookup::types::TextId
+impl core::convert::From<ryo_symbols::lookup::types::TextId> for u32
+pub struct ryo_symbols::lookup::types::TextBytes<'a>  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+impl<'a> core::convert::From<&'a [u8]> for ryo_symbols::lookup::types::TextBytes<'a>
+impl<'a> core::convert::From<ryo_symbols::lookup::types::TextBytes<'a>> for &'a [u8]
+pub struct ryo_symbols::lookup::types::TextCount  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub const fn ryo_symbols::lookup::service::count_from_le_bytes([u8; 8]) -> ryo_symbols::TextCount
+impl core::convert::From<u64> for ryo_symbols::lookup::types::TextCount
+impl core::convert::From<ryo_symbols::lookup::types::TextCount> for u64
+pub enum ryo_symbols::lookup::types::TextLookup  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash]
+pub enum ryo_symbols::lookup::types::TextLookup::Found(ryo_symbols::lookup::types::TextId)
+pub enum ryo_symbols::lookup::types::TextLookup::Missing
+pub enum ryo_symbols::lookup::types::BodyMatch  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+pub enum ryo_symbols::lookup::types::BodyMatch::Separate
+pub enum ryo_symbols::lookup::types::BodyMatch::Shared
+pub use ryo_symbols::intern::types::Dictionary
+pub use ryo_symbols::intern::interface::Intern
+pub use ryo_symbols::lookup::types::FrozenDictionary
+pub use ryo_symbols::lookup::interface::Lookup
+pub use ryo_symbols::lookup::types::BodyMatch
+pub use ryo_symbols::lookup::types::TextBytes
+pub use ryo_symbols::lookup::types::TextCount
+pub use ryo_symbols::lookup::types::TextId
+pub use ryo_symbols::lookup::types::TextLookup
+
+# PORTS
+# none: this crate needs no port
+
+# FACTORIES (not a contract)
+# none: an edge builds nothing here
+
+# A new file or run slot requires a checked conversion of its old length to u32. Document exhaustion under # Panics.
+
+
+# NO LONGER PUBLIC
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+pub const fn ryo_symbols::lookup::types::TextId::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: callers construct IDs from u32; byte-order tests live beside the value
+# Items of main and build 139 that are not public here, and where each goes:
+# On main (f4ae3bd802) there is no run dictionary. Within a file a name is the file's own `Symbol`; across files it is
+# `Name { hash, place }`, compared by hash. Five public items serve "the text of a cell" and leave or go:
+pub fn ryo_operators::domain::physical_plan::types::Resources::intern(&mut self, CellText<'_>) -> Value  -- becomes `Intern::intern`; the tagged `Value` is the table's business
+pub fn ryo_operators::domain::physical_plan::types::Resources::mint(&mut self, CellText<'_>) -> Value  -- dropped: all three implementations on main answer it as they answer `intern` (sheet decision 4)
+pub fn ryo_operators::domain::physical_plan::types::Resources::texts(&self) -> Texts<'_>  -- replaced by `Lookup::text(TextId)`
+pub struct ryo_operators::domain::table_texts::types::Texts<'a> { pub symbols, pub source, pub paths, pub arenas }  -- four borrowed layouts; gone
+pub fn ryo_operators::domain::table_texts::service::symbol_text  -- becomes `Lookup::text`
+# (`Resources` itself, `Datum`, `datum`, `name_text`, `TextView`, `RegexPattern`, `DerivedTexts` are the operators sheet's.)
+# On the perf tip (2a207464c), 25 public items of the executor and 11 of the language are this concept. All stop being
+# public where they are; 9 map onto this crate's items, the other 16 leave the dictionary for the crate named
+# (mechanisms.md M2, M12, M13, written on each line below):
+pub texts: Vec<Rc<[u8]>>  -- (field of `ryo_executor::finish::Run`) layout; inside `Dictionary`
+pub ids: FxHashMap<Rc<[u8]>, u32>  -- layout; inside `Dictionary`
+pub fn ryo_executor::finish::Run::sym(&mut self, &[u8]) -> u32  -- `Intern::intern`
+pub fn ryo_executor::finish::Run::text(&self, u32) -> &[u8]  -- `Lookup::text`
+pub struct ryo_executor::finish::population::SharedWords<'a>(Vec<(&'a [u8], bool)>)  -- a `FrozenDictionary` made by `Dictionary::share` (reserved words marked, as the `bool` marks them)
+pub fn ryo_executor::finish::Run::share_words(&self) -> SharedWords<'_>  -- `Dictionary::share` (M12)
+pub fn ryo_executor::finish::population::SharedWords::install(&self, &mut Run)  -- `Dictionary::seeded`, the copy kept (M12)
+pub fn ryo_executor::reader::public_words(&mut Run, &[UnknownName]) -> HashMap<u32, u32>  -- its two pushes become `Intern::reserve`; the rest (which reasons, the published-term map) is application/execute's
+pub fn ryo_executor::reader::symbol(&mut Run, &HashMap<u32, u32>, &Symbols, &[u8], Symbol) -> u32  -- the per-file -> run translation; application/execute's (sheet section 4)
+pub lower_symbols: FxHashMap<u32, u32>  -- the `lower` function's cache: domain/operators (functions), not the dictionary
+pub fn ryo_executor::finish::Run::lower_symbol(&mut self, u32) -> u32  -- same: domain/operators
+pub kind_sym: Vec<u32>  -- a language code -> run number table built by interning: application/execute's run state
+pub field_sym: Vec<u32>  -- same
+pub base_word_sym: Vec<u32>  -- the translation cache of gain 39: kept by the crate that translates a lent Symbol column, with the previous base (`fact_word_base`) it asks `FrozenDictionary::same` against (M13)
+pub link_sym: [u32; 3]  -- same
+pub fn ryo_executor::finish::Run::links(&mut self)  -- three `intern` calls by application/execute
+pub public_word_ids: Rc<FxHashMap<u32, u32>>  -- the published-term remap: application/execute
+pub empty: u32  -- `intern(b"")` by its caller; no field
+pub absent_word  -- a `reserve` result its caller keeps
+pub unresolved_words: Vec<u32>  -- same
+pub paths: std::sync::Arc<Vec<String>>  -- file number -> path: a second numbering, not this dictionary (application/project or outbound/corpus)
+pub answer_words  -- build 139's `answer::Words` behind its lock: application/execute's `ryo_execute::AnswerWords` (M2; execute decision 20)
+pub struct ryo_executor::finish::answer::Words { pub symbols, pub paths, pub path_ids }  -- same: `ryo_execute::AnswerWords`
+pub fn ryo_executor::finish::answer::Words::symbol(&mut self, &Run, u32) -> Result<&Arc<str>, Refusal>  -- moves with `Words` to `ryo_execute::AnswerWords` (M2); its indexed `run.text(id)` checks id < count before `Lookup::text` on the worker's dictionary
+pub fn ryo_executor::finish::answer::Words::path(&mut self, &str) -> Result<u32, Refusal>  -- paths: not this dictionary
+# The language's eleven (ryo_language::domain::facts): a file's words are this crate's `Dictionary` layered over the
+# language's `FrozenDictionary`, as build 139's `FileWords` over `BaseWords` (mechanisms.md M13);
+# the run's numbering stays apart (never one instance with two numberings):
+pub struct ryo_language::domain::facts::types::BaseWords  -- `FrozenDictionary`
+pub struct ryo_language::domain::facts::types::FileWords  -- `Dictionary` (the SDK's `pub use ryo::languages::FileWords` follows)
+pub fn ryo_language::domain::facts::service::base_words(CheckedNames<'_>, &[NameText<'_>]) -> BaseWords  -- outbound/language's `NumberedWalk::new`: `FrozenDictionary::default().layer()`, empty interned first, then the checked fixed names interned in order, then any ordinary base words and `Dictionary::freeze` (this crate's part)
+pub fn ryo_language::domain::facts::service::file_words(&BaseWords) -> FileWords  -- `FrozenDictionary::layer`
+pub fn ryo_language::domain::facts::service::clear_words(&mut FileWords)  -- `Dictionary::clear`
+pub fn ryo_language::domain::facts::service::intern(&mut FileWords, NameText<'_>) -> CellWord  -- `Intern::intern`
+pub fn ryo_language::domain::facts::service::text(&FileWords, CellWord) -> NameText<'_>  -- `Lookup::text`
+pub fn ryo_language::domain::facts::service::words_end(&FileWords) -> CellWord  -- `Lookup::count`
+pub fn ryo_language::domain::facts::service::base_count(&FileWords) -> CellWord  -- `Dictionary::base().count()`, public (the translating caller reads it)
+pub fn ryo_language::domain::facts::service::base_changed  -- `FrozenDictionary::same`, public (the caller keeps the previous base, a clone of `Dictionary::base()`)
+pub fn ryo_language::domain::facts::service::fixed(&FileWords, FixedWord) -> CellWord  -- stays in language: place + 1 in the file's own words over the language's base, as build 139 has it (mechanisms.md M13; language sheet)
+# NOT touched, on purpose: the per-file name table `ryo_language::domain::symbols` (21 public items on main,
+# 15 on the tip; `ryo_language::Symbols` on the language listing), `ryo_relations::Symbol` and `NO_SYMBOL` (one file's
+# name number, the relations listing), `NameText` (the table listing's) and `TextHash` with the cross-file name `Name`
+# (the relations listing's typed-cell group, decided with the table spike). They are one file's names (a place in the
+# file's bytes and a hash), a different concept from the run's dictionary.

@@ -17,24 +17,6 @@ pub(crate) enum Kind {
     Extra(Extra),
 }
 
-/// Whether an element is a token, a leaf, or a node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Leaf {
-    /// A token.
-    Token,
-    /// A node.
-    Node,
-}
-
-/// Whether an element is the root of its tree.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Rootness {
-    /// The root.
-    Root,
-    /// Anything below it.
-    Inner,
-}
-
 /// The role of an element under its parent: under a declaration, its name, each component value of its value, and the `important`
 /// of its `!important`; every other edge has none. `syntax_child.field` names it.
 #[derive(
@@ -62,4 +44,15 @@ pub(crate) enum Field {
     Value,
     /// The keyword of a declaration's `!important`.
     Important,
+}
+
+/// A word of a declaration: a part of it that is no white space and no comment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Word<'a> {
+    /// What it is.
+    pub kind: Kind,
+    /// The text of it as it is written; none for a node.
+    pub spelled: &'a str,
+    /// What the library decoded of it.
+    pub decoded: Option<&'a str>,
 }

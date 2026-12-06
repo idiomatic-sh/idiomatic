@@ -7,6 +7,9 @@ pub use ryo::languages::AnalyzedSourceRow
 pub use ryo::languages::Annotates
 pub use ryo::languages::AnnotatesColumn
 pub use ryo::languages::AnnotatesRow
+pub use ryo::languages::AnnotationEvaluation
+pub use ryo::languages::AnnotationEvaluationColumn
+pub use ryo::languages::AnnotationEvaluationRow
 pub use ryo::languages::Assigns
 pub use ryo::languages::AssignsColumn
 pub use ryo::languages::AssignsRow
@@ -19,6 +22,9 @@ pub use ryo::languages::BindingEventRow
 pub use ryo::languages::BindingRead
 pub use ryo::languages::BindingReadColumn
 pub use ryo::languages::BindingReadRow
+pub use ryo::languages::BindingResolution
+pub use ryo::languages::BindingResolutionColumn
+pub use ryo::languages::BindingResolutionRow
 pub use ryo::languages::BindingShadow
 pub use ryo::languages::BindingShadowColumn
 pub use ryo::languages::BindingShadowRow
@@ -34,6 +40,7 @@ pub use ryo::languages::BraceFormatParse
 pub use ryo::languages::BraceFormatParseColumn
 pub use ryo::languages::BraceFormatParseRow
 pub use ryo::languages::ByteSlice
+pub use ryo::languages::ByteSpan
 pub use ryo::languages::Bytes
 pub use ryo::languages::BytesLiteral
 pub use ryo::languages::BytesLiteralColumn
@@ -43,6 +50,8 @@ pub use ryo::languages::CallArgumentColumn
 pub use ryo::languages::CallArgumentRow
 pub use ryo::languages::CatalogRelation
 pub use ryo::languages::CellKind
+pub use ryo::languages::CellWord
+pub use ryo::languages::CheckedNames
 pub use ryo::languages::ChildOrdinal
 pub use ryo::languages::Children
 pub use ryo::languages::Column
@@ -76,15 +85,21 @@ pub use ryo::languages::DirectiveColumn
 pub use ryo::languages::DirectiveRow
 pub use ryo::languages::EdgeOrdinal
 pub use ryo::languages::ElementOrigin
+pub use ryo::languages::ElementSets
 pub use ryo::languages::Elements
 pub use ryo::languages::EmbeddedExpression
 pub use ryo::languages::EmbeddedExpressionColumn
 pub use ryo::languages::EmbeddedExpressionRow
 pub use ryo::languages::EmbeddedMapping
+pub use ryo::languages::EmbeddedRoot
 pub use ryo::languages::EmbeddedSource
+pub use ryo::languages::EmbeddedSpan
+pub use ryo::languages::EmbeddedText
 pub use ryo::languages::Entry
 pub use ryo::languages::EntryColumn
+pub use ryo::languages::EntryObservation
 pub use ryo::languages::EntryRow
+pub use ryo::languages::ExpandedPosition
 pub use ryo::languages::ExpansionId
 pub use ryo::languages::Expansions
 pub use ryo::languages::ExpressionShape
@@ -95,13 +110,26 @@ pub use ryo::languages::ExpressionTypeColumn
 pub use ryo::languages::ExpressionTypeRow
 pub use ryo::languages::Extent
 pub use ryo::languages::FLOAT_TEXT_BYTES
+pub use ryo::languages::FactAnswer
+pub use ryo::languages::FactColumn
+pub use ryo::languages::FactSource
+pub use ryo::languages::FieldCode
 pub use ryo::languages::FieldId
+pub use ryo::languages::FieldNames
 pub use ryo::languages::FieldRequest
+pub use ryo::languages::FileCompleteness
+pub use ryo::languages::FileFacts
 pub use ryo::languages::FileId
 pub use ryo::languages::FilePackage
 pub use ryo::languages::FilePackageColumn
 pub use ryo::languages::FilePackageRow
 pub use ryo::languages::FilePath
+pub use ryo::languages::FileProject
+pub use ryo::languages::FileRelation
+pub use ryo::languages::FileRelations
+pub use ryo::languages::FileRows
+pub use ryo::languages::FileVisit
+pub use ryo::languages::FileWords
 pub use ryo::languages::FilesystemExecutable
 pub use ryo::languages::FilesystemExecutableColumn
 pub use ryo::languages::FilesystemExecutableRow
@@ -114,6 +142,16 @@ pub use ryo::languages::FilesystemLineCountRow
 pub use ryo::languages::FilesystemReadFailure
 pub use ryo::languages::FilesystemReadFailureColumn
 pub use ryo::languages::FilesystemReadFailureRow
+pub use ryo::languages::Fill
+pub use ryo::languages::FillExtent
+pub use ryo::languages::FillItem
+pub use ryo::languages::FilledColumn
+pub use ryo::languages::FilledColumns
+pub use ryo::languages::FillerSentence
+pub use ryo::languages::Fillers
+pub use ryo::languages::FixedNames
+pub use ryo::languages::FixedNamesError
+pub use ryo::languages::FixedWord
 pub use ryo::languages::Flag
 pub use ryo::languages::Flags
 pub use ryo::languages::FloatBits
@@ -173,9 +211,12 @@ pub use ryo::languages::InterpolatedStringLiteralColumn
 pub use ryo::languages::InterpolatedStringLiteralRow
 pub use ryo::languages::KeptShapeWords
 pub use ryo::languages::KeyState
+pub use ryo::languages::KeyedFillItem
 pub use ryo::languages::KindBits
 pub use ryo::languages::KindName
 pub use ryo::languages::KindNames
+pub use ryo::languages::KindSet
+pub use ryo::languages::KindsPresent
 pub use ryo::languages::LanguageTarget
 pub use ryo::languages::LanguageTargetColumn
 pub use ryo::languages::LanguageTargetRow
@@ -186,6 +227,9 @@ pub use ryo::languages::LiteralProperties
 pub use ryo::languages::LiteralPropertiesColumn
 pub use ryo::languages::LiteralPropertiesRow
 pub use ryo::languages::Locatedness
+pub use ryo::languages::LookupScope
+pub use ryo::languages::LookupScopeColumn
+pub use ryo::languages::LookupScopeRow
 pub use ryo::languages::Lossless
 pub use ryo::languages::ManifestDiagnostic
 pub use ryo::languages::ManifestDiagnosticColumn
@@ -214,12 +258,25 @@ pub use ryo::languages::NO_SYMBOL
 pub use ryo::languages::NameNote
 pub use ryo::languages::NameStart
 pub use ryo::languages::NameText
+pub use ryo::languages::NamedRequest
+pub use ryo::languages::NativeColumns
+pub use ryo::languages::NativeReader
+pub use ryo::languages::NodeAccess
+pub use ryo::languages::NodeExtent
 pub use ryo::languages::NodeId
+pub use ryo::languages::NodeTable
+pub use ryo::languages::NodeTableBuilder
 pub use ryo::languages::NoteRequest
 pub use ryo::languages::Noted
+pub use ryo::languages::NumberedFacts
+pub use ryo::languages::NumberedFile
+pub use ryo::languages::NumberedReader
+pub use ryo::languages::NumberedVisit
+pub use ryo::languages::NumberedWalk
 pub use ryo::languages::NumericLiteral
 pub use ryo::languages::NumericLiteralColumn
 pub use ryo::languages::NumericLiteralRow
+pub use ryo::languages::ObservedEntries
 pub use ryo::languages::ObservedEntryState
 pub use ryo::languages::Offset
 pub use ryo::languages::OptionalCapability
@@ -235,6 +292,7 @@ pub use ryo::languages::Parse
 pub use ryo::languages::ParseConfigurationIdentity
 pub use ryo::languages::ParseError
 pub use ryo::languages::ParseRequest
+pub use ryo::languages::PartialRows
 pub use ryo::languages::PatternChild
 pub use ryo::languages::PatternChildColumn
 pub use ryo::languages::PatternChildRow
@@ -245,6 +303,7 @@ pub use ryo::languages::PatternSyntax
 pub use ryo::languages::PatternSyntaxColumn
 pub use ryo::languages::PatternSyntaxRow
 pub use ryo::languages::Position
+pub use ryo::languages::PresenceWord
 pub use ryo::languages::PrimaryFileRole
 pub use ryo::languages::Project
 pub use ryo::languages::ProjectEntries
@@ -253,6 +312,7 @@ pub use ryo::languages::ProjectNamespaceMembership
 pub use ryo::languages::ProjectNamespaceMembershipColumn
 pub use ryo::languages::ProjectNamespaceMembershipRow
 pub use ryo::languages::ProjectRequest
+pub use ryo::languages::ProjectSearchScope
 pub use ryo::languages::PropertyId
 pub use ryo::languages::Prose
 pub use ryo::languages::ProseColumn
@@ -278,6 +338,8 @@ pub use ryo::languages::ReferenceColumn
 pub use ryo::languages::ReferenceRow
 pub use ryo::languages::Refused
 pub use ryo::languages::Relation
+pub use ryo::languages::RelationNeeds
+pub use ryo::languages::RelationSize
 pub use ryo::languages::RenderContext
 pub use ryo::languages::RenderOutcome
 pub use ryo::languages::RenderRequest
@@ -292,6 +354,7 @@ pub use ryo::languages::ResolvesRow
 pub use ryo::languages::RetainedKeyIndex
 pub use ryo::languages::RootPath
 pub use ryo::languages::RowKind
+pub use ryo::languages::RowWriter
 pub use ryo::languages::Rows
 pub use ryo::languages::Sample
 pub use ryo::languages::SampleText
@@ -328,7 +391,9 @@ pub use ryo::languages::SourceLocationColumn
 pub use ryo::languages::SourceLocationRow
 pub use ryo::languages::SourceOrder
 pub use ryo::languages::SourcePath
+pub use ryo::languages::SourceWords
 pub use ryo::languages::Span
+pub use ryo::languages::Spelling
 pub use ryo::languages::StandardLibraryImport
 pub use ryo::languages::StandardLibraryImportColumn
 pub use ryo::languages::StandardLibraryImportRow
@@ -375,6 +440,12 @@ pub use ryo::languages::VisibilityColumn
 pub use ryo::languages::VisibilityRow
 pub use ryo::languages::Visiting
 pub use ryo::languages::WRITTEN_DIGITS_BYTES
+pub use ryo::languages::Walk
+pub use ryo::languages::WalkError
+pub use ryo::languages::WalkKinds
+pub use ryo::languages::WalkRequest
+pub use ryo::languages::WalkVocabulary
+pub use ryo::languages::Wanted
 pub use ryo::languages::Why
 pub use ryo::languages::WorkspaceMember
 pub use ryo::languages::WorkspaceMemberColumn
@@ -397,7 +468,6 @@ pub use ryo::languages::children
 pub use ryo::languages::clear_elements
 pub use ryo::languages::clear_keys
 pub use ryo::languages::clear_shapes
-pub use ryo::languages::completion_requirement
 pub use ryo::languages::decoded_at
 pub use ryo::languages::decoded_token
 pub use ryo::languages::diagnose
@@ -416,10 +486,13 @@ pub use ryo::languages::entry_state
 pub use ryo::languages::exact_digits
 pub use ryo::languages::expanded_semantic_child
 pub use ryo::languages::expanded_semantic_syntax
+pub use ryo::languages::facts
 pub use ryo::languages::field_at
 pub use ryo::languages::field_name_at
 pub use ryo::languages::fill_to
+pub use ryo::languages::fillers
 pub use ryo::languages::first_token_text
+pub use ryo::languages::fixed_names
 pub use ryo::languages::flags_at
 pub use ryo::languages::flow_edge_word
 pub use ryo::languages::flow_of
@@ -445,11 +518,13 @@ pub use ryo::languages::name_field
 pub use ryo::languages::name_kind
 pub use ryo::languages::native_semantic_child
 pub use ryo::languages::native_semantic_syntax
+pub use ryo::languages::native_table
 pub use ryo::languages::node_file
 pub use ryo::languages::node_id
 pub use ryo::languages::node_position
 pub use ryo::languages::node_property
 pub use ryo::languages::node_property_fmt
+pub use ryo::languages::node_table
 pub use ryo::languages::note_of
 pub use ryo::languages::note_word
 pub use ryo::languages::ordinal_at
@@ -474,13 +549,13 @@ pub use ryo::languages::relation_named
 pub use ryo::languages::release
 pub use ryo::languages::resolve_target
 pub use ryo::languages::retain_for_semantics
+pub use ryo::languages::retained_parse
 pub use ryo::languages::rewrite_shape_words
 pub use ryo::languages::search_roots
 pub use ryo::languages::set_note
 pub use ryo::languages::set_syntax_acceptance
 pub use ryo::languages::shape_class_at
 pub use ryo::languages::size_at
-pub use ryo::languages::source_locations
 pub use ryo::languages::source_order
 pub use ryo::languages::start_at
 pub use ryo::languages::syntax_acceptance
@@ -492,17 +567,18 @@ pub use ryo::languages::text_of
 pub use ryo::languages::token
 pub use ryo::languages::unknown_symbol
 pub use ryo::languages::vocabulary_symbol
-pub use ryo::languages::with_file_model
 pub use ryo::languages::write_embedded
 pub use ryo::languages::write_fields
 pub use ryo::languages::write_notes
 pub mod ryo::languages::contract
 pub use ryo::languages::contract::AnalyzedSourceExpectedRow
 pub use ryo::languages::contract::AnnotatesExpectedRow
+pub use ryo::languages::contract::AnnotationEvaluationExpectedRow
 pub use ryo::languages::contract::AssignsExpectedRow
 pub use ryo::languages::contract::AttributePathExpectedRow
 pub use ryo::languages::contract::BindingEventExpectedRow
 pub use ryo::languages::contract::BindingReadExpectedRow
+pub use ryo::languages::contract::BindingResolutionExpectedRow
 pub use ryo::languages::contract::BindingShadowExpectedRow
 pub use ryo::languages::contract::BindingUseExpectedRow
 pub use ryo::languages::contract::BraceFormatFieldExpectedRow
@@ -518,7 +594,6 @@ pub use ryo::languages::contract::Count
 pub use ryo::languages::contract::DecoratesExpectedRow
 pub use ryo::languages::contract::DefinesExpectedRow
 pub use ryo::languages::contract::DirectiveExpectedRow
-pub use ryo::languages::contract::Discard
 pub use ryo::languages::contract::EmbeddedExpressionExpectedRow
 pub use ryo::languages::contract::EntryExpectedRow
 pub use ryo::languages::contract::Expected
@@ -531,6 +606,7 @@ pub use ryo::languages::contract::FilesystemExecutableExpectedRow
 pub use ryo::languages::contract::FilesystemFileExpectedRow
 pub use ryo::languages::contract::FilesystemLineCountExpectedRow
 pub use ryo::languages::contract::FilesystemReadFailureExpectedRow
+pub use ryo::languages::contract::FindingCoordinates
 pub use ryo::languages::contract::Fixtures
 pub use ryo::languages::contract::FlowBlockExpectedRow
 pub use ryo::languages::contract::FlowEdgeExpectedRow
@@ -541,17 +617,22 @@ pub use ryo::languages::contract::FormatParseExpectedRow
 pub use ryo::languages::contract::FormatSpecificationExpectedRow
 pub use ryo::languages::contract::FunctionExpectedRow
 pub use ryo::languages::contract::FunctionTerminalExpectedRow
+pub use ryo::languages::contract::Growth
+pub use ryo::languages::contract::GrowthFault
+pub use ryo::languages::contract::GrowthReport
 pub use ryo::languages::contract::IdentifierExpectedRow
 pub use ryo::languages::contract::ImplicitSymbolExpectedRow
 pub use ryo::languages::contract::IndentRegionExpectedRow
 pub use ryo::languages::contract::InheritsExpectedRow
 pub use ryo::languages::contract::InterpolatedStringLiteralExpectedRow
+pub use ryo::languages::contract::KeyGrowth
 pub use ryo::languages::contract::KindSample
 pub use ryo::languages::contract::LanguageTargetExpectedRow
 pub use ryo::languages::contract::Leafness
 pub use ryo::languages::contract::LibraryWalk
 pub use ryo::languages::contract::LiteralExpressionParseExpectedRow
 pub use ryo::languages::contract::LiteralPropertiesExpectedRow
+pub use ryo::languages::contract::LookupScopeExpectedRow
 pub use ryo::languages::contract::ManifestDiagnosticExpectedRow
 pub use ryo::languages::contract::ManifestExpected
 pub use ryo::languages::contract::MappingExpectedRow
@@ -603,11 +684,10 @@ pub use ryo::languages::contract::Walked
 pub use ryo::languages::contract::Want
 pub use ryo::languages::contract::Wanted
 pub use ryo::languages::contract::WorkspaceMemberExpectedRow
-pub use ryo::languages::contract::build
-pub use ryo::languages::contract::check_item
 pub use ryo::languages::contract::element_count
 pub use ryo::languages::contract::expected_rows
 pub use ryo::languages::contract::file
+pub use ryo::languages::contract::grown
 pub use ryo::languages::contract::has_incomplete_lexical_stream
 pub use ryo::languages::contract::has_incomplete_syntax
 pub use ryo::languages::contract::kept
@@ -617,12 +697,10 @@ pub use ryo::languages::contract::node
 pub use ryo::languages::contract::notes_of
 pub use ryo::languages::contract::number
 pub use ryo::languages::contract::point_of
-pub use ryo::languages::contract::read
 pub use ryo::languages::contract::read_project
 pub use ryo::languages::contract::span
 pub use ryo::languages::contract::unknown
 pub use ryo::languages::contract::unlocated
-pub use ryo::languages::contract::walk
 pub use ryo::languages::contract::want_file
 pub use ryo::languages::contract::want_flag
 pub use ryo::languages::contract::want_name
@@ -633,8 +711,6 @@ pub use ryo::languages::contract::want_unknown
 pub use ryo::languages::contract::written
 pub struct ryo::languages::contract::ConfiguredFixture
 pub ryo::languages::contract::ConfiguredFixture::language: ryo::languages::Language
-pub ryo::languages::contract::ConfiguredFixture::oracle: ryo_language::inbound::use_cases::parse::fixtures::expected::Oracle
-pub ryo::languages::contract::ConfiguredFixture::shape: ryo_language::inbound::use_cases::parse::fixtures::expected::Shape
 impl core::fmt::Debug for ryo::languages::contract::ConfiguredFixture
 pub fn ryo::languages::contract::ConfiguredFixture::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ryo::languages::contract::FixtureRefusal(pub alloc::string::String)
@@ -658,14 +734,10 @@ pub fn ryo::languages::contract::ManifestDir::clone(&self) -> ryo::languages::co
 impl core::fmt::Debug for ryo::languages::contract::ManifestDir
 pub fn ryo::languages::contract::ManifestDir::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ryo::languages::contract::ManifestDir
-pub fn ryo::languages::contract::allocations(&impl ryo_language::inbound::use_cases::parse::interface::ParseUseCase, ryo_language::inbound::use_cases::parse::types::SourceFile, &dyn core::ops::function::Fn(ryo_language::domain::symbols::types::ByteSlice<'_>) -> core::result::Result<(), ryo_language::inbound::use_cases::parse::errors::ParseError>)
-pub fn ryo::languages::contract::allocations_of_linked(&ryo::languages::Language, ryo::languages::contract::ManifestDir)
 pub fn ryo::languages::contract::conformance(&ryo::languages::Language, ryo::languages::contract::ManifestDir, &ryo_language::inbound::use_cases::parse::fixtures::expected::Fixtures)
 pub fn ryo::languages::contract::conformance_with(&ryo::languages::Language, ryo::languages::contract::ManifestDir, &ryo_language::inbound::use_cases::parse::fixtures::expected::Fixtures, &dyn core::ops::function::Fn(ryo::languages::contract::FixtureText<'_>) -> core::result::Result<core::option::Option<ryo::languages::contract::ConfiguredFixture>, ryo::languages::contract::FixtureRefusal>)
-pub fn ryo::languages::contract::flow(&impl ryo_language::inbound::use_cases::parse::interface::ParseUseCase, &[ryo_language::inbound::use_cases::parse::types::SourceFile])
-pub fn ryo::languages::contract::parse(&impl ryo_language::inbound::use_cases::parse::interface::ParseUseCase)
 pub fn ryo::languages::contract::project(&impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase)
-pub fn ryo::languages::contract::reading<Item>(&ryo::languages::Language, ryo_language::domain::files::types::SourcePath<'_>, ryo_language::inbound::use_cases::parse::types::SampleText) -> core::result::Result<ryo_language::inbound::use_cases::parse::fixtures::reading::Reading, ryo_language::inbound::use_cases::parse::errors::ParseError> where Item: ryo_language::domain::answers::types::ReadItem
+pub fn ryo::languages::contract::routes_frozen(&ryo::languages::Language, ryo::languages::contract::ManifestDir, &str)
 pub struct ryo::languages::Language
 impl ryo::languages::Language
 pub fn ryo::languages::Language::build(&self) -> &ryo::languages::LanguageBuild
@@ -675,6 +747,7 @@ pub fn ryo::languages::Language::parse_engine(&self) -> alloc::sync::Arc<dyn ryo
 pub fn ryo::languages::Language::primary_role(&self, ryo_language::domain::files::types::SourcePath<'_>) -> ryo_language::domain::files::types::PrimaryFileRole
 pub fn ryo::languages::Language::project(&self) -> alloc::sync::Arc<dyn ryo_language::inbound::use_cases::project::types::ProjectEngine>
 pub fn ryo::languages::Language::skips(&self) -> &'static [ryo_language::inbound::use_cases::parse::types::SkippedDirectory]
+pub fn ryo::languages::Language::walk_engine(&self) -> alloc::sync::Arc<dyn ryo_language::inbound::use_cases::walk::types::WalkEngine>
 impl core::clone::Clone for ryo::languages::Language
 pub fn ryo::languages::Language::clone(&self) -> ryo::languages::Language
 impl core::fmt::Debug for ryo::languages::Language
@@ -712,8 +785,6 @@ impl core::marker::StructuralPartialEq for ryo::languages::LanguageName
 pub mod ryo::linter
 pub mod ryo::linter::lint
 pub mod ryo::linter::lint::entry
-pub fn ryo::linter::lint::entry::lint(ryo::linter::Languages, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::linter::Cache, ryo::linter::LintRequest) -> core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>
-pub fn ryo::linter::lint::entry::lint_with(&ryo::linter::Linter, ryo::linter::LintRequest) -> core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>
 pub mod ryo::linter::lint::errors
 #[non_exhaustive] pub enum ryo::linter::lint::errors::LintError
 pub ryo::linter::lint::errors::LintError::DuplicateHostRelation
@@ -789,6 +860,9 @@ impl core::fmt::Display for ryo::linter::ProviderCode
 pub fn ryo::linter::ProviderCode::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ryo::linter::ProviderCode
 impl core::marker::StructuralPartialEq for ryo::linter::ProviderCode
+pub mod ryo::linter::lint::executor
+pub mod ryo::linter::lint::session
+pub fn ryo::linter::lint::session::print_measurement()
 pub mod ryo::linter::lint::types
 #[non_exhaustive] pub enum ryo::linter::lint::types::Cache
 pub ryo::linter::lint::types::Cache::At(std::path::PathBuf)
@@ -973,7 +1047,6 @@ impl core::fmt::Debug for ryo::linter::HostRow
 pub fn ryo::linter::HostRow::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::StructuralPartialEq for ryo::linter::HostRow
 #[non_exhaustive] pub struct ryo::linter::lint::types::LintReport
-pub ryo::linter::lint::types::LintReport::dependencies: alloc::vec::Vec<ryo::linter::ProjectDependency>
 pub ryo::linter::lint::types::LintReport::findings: alloc::vec::Vec<ryo::linter::Finding>
 pub ryo::linter::lint::types::LintReport::skipped: alloc::vec::Vec<ryo::linter::Skipped>
 pub ryo::linter::lint::types::LintReport::unknowns: alloc::vec::Vec<ryo::linter::Unknown>
@@ -990,7 +1063,6 @@ pub struct ryo::linter::lint::types::LintRequest
 pub ryo::linter::lint::types::LintRequest::beside: alloc::vec::Vec<ryo::linter::CaseSource>
 pub ryo::linter::lint::types::LintRequest::corpus: ryo::linter::Corpus
 pub ryo::linter::lint::types::LintRequest::files: alloc::vec::Vec<ryo::linter::Glob>
-pub ryo::linter::lint::types::LintRequest::given_project_inventory: ryo::linter::GivenProjectInventory
 pub ryo::linter::lint::types::LintRequest::hosted: alloc::vec::Vec<ryo::linter::HostRelation>
 pub ryo::linter::lint::types::LintRequest::project_search_scope: ryo::linter::ProjectSearchScope
 pub ryo::linter::lint::types::LintRequest::root: std::path::PathBuf
@@ -1006,11 +1078,12 @@ pub fn ryo::linter::LintRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 impl core::marker::StructuralPartialEq for ryo::linter::LintRequest
 pub struct ryo::linter::lint::types::Linter(_)
 impl ryo::linter::Linter
-pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::linter::Cache) -> Self
-impl ryo::linter::Linter
-pub fn ryo::linter::Linter::prepare(&self, &alloc::collections::btree::map::BTreeMap<ryo::linter::RuleId, ryo::linter::Rule>, &[ryo::linter::HostRelation]) -> core::result::Result<(), ryo::linter::LintError>
+pub fn ryo::linter::Linter::lint(&self, alloc::vec::Vec<ryo::linter::LintRequest>) -> alloc::vec::Vec<core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>>
+pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache) -> Self
 impl core::fmt::Debug for ryo::linter::Linter
 pub fn ryo::linter::Linter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ryo::linter::Linter
+pub fn ryo::linter::Linter::drop(&mut self)
 pub struct ryo::linter::lint::types::Message(pub alloc::boxed::Box<str>)
 impl core::clone::Clone for ryo::linter::Message
 pub fn ryo::linter::Message::clone(&self) -> ryo::linter::Message
@@ -1390,47 +1463,6 @@ impl core::fmt::Debug for ryo::linter::Port
 pub fn ryo::linter::Port::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ryo::linter::Port
 impl core::marker::StructuralPartialEq for ryo::linter::Port
-pub enum ryo::linter::ProjectDependencyState
-pub ryo::linter::ProjectDependencyState::Missing
-pub ryo::linter::ProjectDependencyState::Present(ryo::linter::DependencyFingerprint)
-impl core::clone::Clone for ryo::linter::ProjectDependencyState
-pub fn ryo::linter::ProjectDependencyState::clone(&self) -> ryo::linter::ProjectDependencyState
-impl core::cmp::Eq for ryo::linter::ProjectDependencyState
-impl core::cmp::PartialEq for ryo::linter::ProjectDependencyState
-pub fn ryo::linter::ProjectDependencyState::eq(&self, &ryo::linter::ProjectDependencyState) -> bool
-impl core::fmt::Debug for ryo::linter::ProjectDependencyState
-pub fn ryo::linter::ProjectDependencyState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ryo::linter::ProjectDependencyState
-impl core::marker::StructuralPartialEq for ryo::linter::ProjectDependencyState
-pub enum ryo::linter::ProjectEntryState
-pub ryo::linter::ProjectEntryState::Directory
-pub ryo::linter::ProjectEntryState::File
-pub ryo::linter::ProjectEntryState::Missing
-pub ryo::linter::ProjectEntryState::Other
-pub ryo::linter::ProjectEntryState::Unknown
-impl core::clone::Clone for ryo::linter::ProjectEntryState
-pub fn ryo::linter::ProjectEntryState::clone(&self) -> ryo::linter::ProjectEntryState
-impl core::cmp::Eq for ryo::linter::ProjectEntryState
-impl core::cmp::PartialEq for ryo::linter::ProjectEntryState
-pub fn ryo::linter::ProjectEntryState::eq(&self, &ryo::linter::ProjectEntryState) -> bool
-impl core::fmt::Debug for ryo::linter::ProjectEntryState
-pub fn ryo::linter::ProjectEntryState::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ryo::linter::ProjectEntryState
-impl core::marker::StructuralPartialEq for ryo::linter::ProjectEntryState
-pub enum ryo::linter::ProjectInventoryCompleteness
-pub ryo::linter::ProjectInventoryCompleteness::CompleteWithinDeclaredScope
-pub ryo::linter::ProjectInventoryCompleteness::Partial
-impl core::clone::Clone for ryo::linter::ProjectInventoryCompleteness
-pub fn ryo::linter::ProjectInventoryCompleteness::clone(&self) -> ryo::linter::ProjectInventoryCompleteness
-impl core::cmp::Eq for ryo::linter::ProjectInventoryCompleteness
-impl core::cmp::PartialEq for ryo::linter::ProjectInventoryCompleteness
-pub fn ryo::linter::ProjectInventoryCompleteness::eq(&self, &ryo::linter::ProjectInventoryCompleteness) -> bool
-impl core::default::Default for ryo::linter::ProjectInventoryCompleteness
-pub fn ryo::linter::ProjectInventoryCompleteness::default() -> ryo::linter::ProjectInventoryCompleteness
-impl core::fmt::Debug for ryo::linter::ProjectInventoryCompleteness
-pub fn ryo::linter::ProjectInventoryCompleteness::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ryo::linter::ProjectInventoryCompleteness
-impl core::marker::StructuralPartialEq for ryo::linter::ProjectInventoryCompleteness
 pub enum ryo::linter::ProjectSearchScope
 pub ryo::linter::ProjectSearchScope::Declared(alloc::vec::Vec<ryo::linter::RelativePath>)
 pub ryo::linter::ProjectSearchScope::Undeclared
@@ -1580,34 +1612,6 @@ pub fn ryo::linter::ColumnName::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 impl core::hash::Hash for ryo::linter::ColumnName
 pub fn ryo::linter::ColumnName::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::StructuralPartialEq for ryo::linter::ColumnName
-pub struct ryo::linter::DependencyBytes<'a>(pub &'a [u8])
-impl core::convert::From<ryo::linter::DependencyBytes<'_>> for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::from(ryo::linter::DependencyBytes<'_>) -> Self
-impl<'a> core::clone::Clone for ryo::linter::DependencyBytes<'a>
-pub fn ryo::linter::DependencyBytes<'a>::clone(&self) -> ryo::linter::DependencyBytes<'a>
-impl<'a> core::cmp::Eq for ryo::linter::DependencyBytes<'a>
-impl<'a> core::cmp::PartialEq for ryo::linter::DependencyBytes<'a>
-pub fn ryo::linter::DependencyBytes<'a>::eq(&self, &ryo::linter::DependencyBytes<'a>) -> bool
-impl<'a> core::fmt::Debug for ryo::linter::DependencyBytes<'a>
-pub fn ryo::linter::DependencyBytes<'a>::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl<'a> core::marker::Copy for ryo::linter::DependencyBytes<'a>
-impl<'a> core::marker::StructuralPartialEq for ryo::linter::DependencyBytes<'a>
-pub struct ryo::linter::DependencyFingerprint(pub [u8; 16])
-impl core::clone::Clone for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::clone(&self) -> ryo::linter::DependencyFingerprint
-impl core::cmp::Eq for ryo::linter::DependencyFingerprint
-impl core::cmp::Ord for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::cmp(&self, &ryo::linter::DependencyFingerprint) -> core::cmp::Ordering
-impl core::cmp::PartialEq for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::eq(&self, &ryo::linter::DependencyFingerprint) -> bool
-impl core::cmp::PartialOrd for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::partial_cmp(&self, &ryo::linter::DependencyFingerprint) -> core::option::Option<core::cmp::Ordering>
-impl core::convert::From<ryo::linter::DependencyBytes<'_>> for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::from(ryo::linter::DependencyBytes<'_>) -> Self
-impl core::fmt::Debug for ryo::linter::DependencyFingerprint
-pub fn ryo::linter::DependencyFingerprint::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::Copy for ryo::linter::DependencyFingerprint
-impl core::marker::StructuralPartialEq for ryo::linter::DependencyFingerprint
 #[non_exhaustive] pub struct ryo::linter::Finding
 pub ryo::linter::Finding::columns: alloc::vec::Vec<ryo::linter::FindingColumn>
 pub ryo::linter::Finding::key: ryo::linter::FindingKey
@@ -1648,19 +1652,6 @@ pub fn ryo::linter::FindingKey::fmt(&self, &mut core::fmt::Formatter<'_>) -> cor
 impl core::hash::Hash for ryo::linter::FindingKey
 pub fn ryo::linter::FindingKey::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::StructuralPartialEq for ryo::linter::FindingKey
-pub struct ryo::linter::GivenProjectInventory
-pub ryo::linter::GivenProjectInventory::completeness: ryo::linter::ProjectInventoryCompleteness
-pub ryo::linter::GivenProjectInventory::entries: alloc::vec::Vec<ryo::linter::ProjectEntryObservation>
-impl core::clone::Clone for ryo::linter::GivenProjectInventory
-pub fn ryo::linter::GivenProjectInventory::clone(&self) -> ryo::linter::GivenProjectInventory
-impl core::cmp::Eq for ryo::linter::GivenProjectInventory
-impl core::cmp::PartialEq for ryo::linter::GivenProjectInventory
-pub fn ryo::linter::GivenProjectInventory::eq(&self, &ryo::linter::GivenProjectInventory) -> bool
-impl core::default::Default for ryo::linter::GivenProjectInventory
-pub fn ryo::linter::GivenProjectInventory::default() -> ryo::linter::GivenProjectInventory
-impl core::fmt::Debug for ryo::linter::GivenProjectInventory
-pub fn ryo::linter::GivenProjectInventory::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for ryo::linter::GivenProjectInventory
 pub struct ryo::linter::Glob(_)
 impl core::clone::Clone for ryo::linter::Glob
 pub fn ryo::linter::Glob::clone(&self) -> ryo::linter::Glob
@@ -1829,7 +1820,6 @@ pub fn ryo::linter::Line::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::Copy for ryo::linter::Line
 impl core::marker::StructuralPartialEq for ryo::linter::Line
 #[non_exhaustive] pub struct ryo::linter::LintReport
-pub ryo::linter::LintReport::dependencies: alloc::vec::Vec<ryo::linter::ProjectDependency>
 pub ryo::linter::LintReport::findings: alloc::vec::Vec<ryo::linter::Finding>
 pub ryo::linter::LintReport::skipped: alloc::vec::Vec<ryo::linter::Skipped>
 pub ryo::linter::LintReport::unknowns: alloc::vec::Vec<ryo::linter::Unknown>
@@ -1846,7 +1836,6 @@ pub struct ryo::linter::LintRequest
 pub ryo::linter::LintRequest::beside: alloc::vec::Vec<ryo::linter::CaseSource>
 pub ryo::linter::LintRequest::corpus: ryo::linter::Corpus
 pub ryo::linter::LintRequest::files: alloc::vec::Vec<ryo::linter::Glob>
-pub ryo::linter::LintRequest::given_project_inventory: ryo::linter::GivenProjectInventory
 pub ryo::linter::LintRequest::hosted: alloc::vec::Vec<ryo::linter::HostRelation>
 pub ryo::linter::LintRequest::project_search_scope: ryo::linter::ProjectSearchScope
 pub ryo::linter::LintRequest::root: std::path::PathBuf
@@ -1862,11 +1851,12 @@ pub fn ryo::linter::LintRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> co
 impl core::marker::StructuralPartialEq for ryo::linter::LintRequest
 pub struct ryo::linter::Linter(_)
 impl ryo::linter::Linter
-pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::linter::Cache) -> Self
-impl ryo::linter::Linter
-pub fn ryo::linter::Linter::prepare(&self, &alloc::collections::btree::map::BTreeMap<ryo::linter::RuleId, ryo::linter::Rule>, &[ryo::linter::HostRelation]) -> core::result::Result<(), ryo::linter::LintError>
+pub fn ryo::linter::Linter::lint(&self, alloc::vec::Vec<ryo::linter::LintRequest>) -> alloc::vec::Vec<core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>>
+pub fn ryo::linter::Linter::new(ryo::linter::Languages, ryo::linter::WorkerPool, ryo::linter::Cache) -> Self
 impl core::fmt::Debug for ryo::linter::Linter
 pub fn ryo::linter::Linter::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ryo::linter::Linter
+pub fn ryo::linter::Linter::drop(&mut self)
 pub struct ryo::linter::Message(pub alloc::boxed::Box<str>)
 impl core::clone::Clone for ryo::linter::Message
 pub fn ryo::linter::Message::clone(&self) -> ryo::linter::Message
@@ -2025,28 +2015,6 @@ pub fn ryo::linter::ParameterText::fmt(&self, &mut core::fmt::Formatter<'_>) -> 
 impl core::hash::Hash for ryo::linter::ParameterText
 pub fn ryo::linter::ParameterText::hash<__H: core::hash::Hasher>(&self, &mut __H)
 impl core::marker::StructuralPartialEq for ryo::linter::ParameterText
-pub struct ryo::linter::ProjectDependency
-pub ryo::linter::ProjectDependency::path: ryo::linter::RelativePath
-pub ryo::linter::ProjectDependency::state: ryo::linter::ProjectDependencyState
-impl core::clone::Clone for ryo::linter::ProjectDependency
-pub fn ryo::linter::ProjectDependency::clone(&self) -> ryo::linter::ProjectDependency
-impl core::cmp::Eq for ryo::linter::ProjectDependency
-impl core::cmp::PartialEq for ryo::linter::ProjectDependency
-pub fn ryo::linter::ProjectDependency::eq(&self, &ryo::linter::ProjectDependency) -> bool
-impl core::fmt::Debug for ryo::linter::ProjectDependency
-pub fn ryo::linter::ProjectDependency::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for ryo::linter::ProjectDependency
-pub struct ryo::linter::ProjectEntryObservation
-pub ryo::linter::ProjectEntryObservation::path: ryo::linter::RelativePath
-pub ryo::linter::ProjectEntryObservation::state: ryo::linter::ProjectEntryState
-impl core::clone::Clone for ryo::linter::ProjectEntryObservation
-pub fn ryo::linter::ProjectEntryObservation::clone(&self) -> ryo::linter::ProjectEntryObservation
-impl core::cmp::Eq for ryo::linter::ProjectEntryObservation
-impl core::cmp::PartialEq for ryo::linter::ProjectEntryObservation
-pub fn ryo::linter::ProjectEntryObservation::eq(&self, &ryo::linter::ProjectEntryObservation) -> bool
-impl core::fmt::Debug for ryo::linter::ProjectEntryObservation
-pub fn ryo::linter::ProjectEntryObservation::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::marker::StructuralPartialEq for ryo::linter::ProjectEntryObservation
 pub struct ryo::linter::ProviderName(pub alloc::boxed::Box<str>)
 impl core::clone::Clone for ryo::linter::ProviderName
 pub fn ryo::linter::ProviderName::clone(&self) -> ryo::linter::ProviderName
@@ -2218,8 +2186,7 @@ impl core::fmt::Debug for ryo::linter::Workers
 pub fn ryo::linter::Workers::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 impl core::marker::Copy for ryo::linter::Workers
 impl core::marker::StructuralPartialEq for ryo::linter::Workers
-pub fn ryo::linter::lint(ryo::linter::Languages, &ryo::linter::WorkerPool, ryo::linter::MemoryBudget, ryo::linter::Cache, ryo::linter::LintRequest) -> core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>
-pub fn ryo::linter::lint_with(&ryo::linter::Linter, ryo::linter::LintRequest) -> core::result::Result<ryo::linter::LintReport, ryo::linter::LintError>
+pub fn ryo::linter::print_measurement()
 pub mod ryo::operator
 pub mod ryo::operator::describe
 pub mod ryo::operator::describe::entry
@@ -2588,6 +2555,7 @@ pub ryo::query::run::errors::RunError::Memory
 pub ryo::query::run::errors::RunError::Memory::reason: alloc::string::String
 pub ryo::query::run::errors::RunError::MemoryBudgetExceeded
 pub ryo::query::run::errors::RunError::MemoryBudgetExceeded::budget: u64
+pub ryo::query::run::errors::RunError::MemoryBudgetExceeded::plans: alloc::vec::Vec<alloc::string::String>
 pub ryo::query::run::errors::RunError::MemoryBudgetExceeded::used: u64
 pub ryo::query::run::errors::RunError::Output
 pub ryo::query::run::errors::RunError::Output::reason: alloc::string::String
@@ -2691,7 +2659,7 @@ pub fn ryo::query::RunReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core:
 impl core::marker::StructuralPartialEq for ryo::query::RunReport
 pub struct ryo::query::run::types::RunRequest
 pub ryo::query::run::types::RunRequest::limit: ryo::query::RowLimit
-pub ryo::query::run::types::RunRequest::query: ryo::query::RyoQlQuery
+pub ryo::query::run::types::RunRequest::queries: alloc::vec::Vec<ryo::query::RyoQlQuery>
 pub ryo::query::run::types::RunRequest::root: std::path::PathBuf
 impl core::clone::Clone for ryo::query::RunRequest
 pub fn ryo::query::RunRequest::clone(&self) -> ryo::query::RunRequest
@@ -2842,6 +2810,7 @@ pub ryo::query::RunError::Memory
 pub ryo::query::RunError::Memory::reason: alloc::string::String
 pub ryo::query::RunError::MemoryBudgetExceeded
 pub ryo::query::RunError::MemoryBudgetExceeded::budget: u64
+pub ryo::query::RunError::MemoryBudgetExceeded::plans: alloc::vec::Vec<alloc::string::String>
 pub ryo::query::RunError::MemoryBudgetExceeded::used: u64
 pub ryo::query::RunError::Output
 pub ryo::query::RunError::Output::reason: alloc::string::String
@@ -3199,7 +3168,7 @@ pub fn ryo::query::RunReport::fmt(&self, &mut core::fmt::Formatter<'_>) -> core:
 impl core::marker::StructuralPartialEq for ryo::query::RunReport
 pub struct ryo::query::RunRequest
 pub ryo::query::RunRequest::limit: ryo::query::RowLimit
-pub ryo::query::RunRequest::query: ryo::query::RyoQlQuery
+pub ryo::query::RunRequest::queries: alloc::vec::Vec<ryo::query::RyoQlQuery>
 pub ryo::query::RunRequest::root: std::path::PathBuf
 impl core::clone::Clone for ryo::query::RunRequest
 pub fn ryo::query::RunRequest::clone(&self) -> ryo::query::RunRequest
@@ -3667,6 +3636,7 @@ pub fn ryo::relation::UnknownName::hash<__H: core::hash::Hasher>(&self, &mut __H
 impl core::marker::StructuralPartialEq for ryo::relation::UnknownName
 pub fn ryo::relation::describe(ryo::linter::Languages, ryo::relation::DescribeRequest) -> core::result::Result<ryo::relation::DescribeReport, ryo::relation::DescribeError>
 pub fn ryo::relation::list() -> core::result::Result<ryo::relation::ListReport, ryo::relation::ListError>
+pub macro ryo::fills!
 pub macro ryo::link!
 pub macro ryo::reads!
 pub macro ryo::selects!

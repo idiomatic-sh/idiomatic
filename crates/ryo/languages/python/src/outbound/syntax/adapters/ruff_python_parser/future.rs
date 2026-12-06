@@ -9,6 +9,7 @@ use super::types::{
     DiagnosticMessage, FutureAnnotations, FutureValidity, ParserRefusal, Said,
     SemanticSyntaxDiagnostic,
 };
+use crate::outbound::syntax::types::PythonSourceKind;
 use ruff_python_ast::Stmt;
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_ast::visitor::{Visitor, walk_stmt};
@@ -75,6 +76,37 @@ impl<'a> Visitor<'a> for FutureImports<'_> {
         }
         walk_stmt(self, stmt);
     }
+}
+
+/// Whether a module's annotations are postponed: under a valid future import, or in a stub, which is never run.
+pub(super) fn annotations_deferred(future: FutureAnnotations, kind: PythonSourceKind) -> bool {
+    future.0 || kind == PythonSourceKind::Stub
+}
+
+/// What a declaration `x: T` without a value does to `x` in a source of this kind: a stub, which is never run, declares `x` by
+/// the typing specification; a module that runs gives it no value.
+pub(super) const fn annotated_declarations(kind: PythonSourceKind) -> crate::domain::model::types::AnnotatedDeclarations {
+    match kind {
+        PythonSourceKind::Stub => crate::domain::model::types::AnnotatedDeclarations::Declared,
+        PythonSourceKind::Python => crate::domain::model::types::AnnotatedDeclarations::Unbound,
+    }
+}
+
+/// The text of the module property that records [`annotated_declarations`].
+pub(super) const fn declarations_text(declarations: crate::domain::model::types::AnnotatedDeclarations) -> ryo::languages::NameText<'static> {
+    ryo::languages::NameText(match declarations {
+        crate::domain::model::types::AnnotatedDeclarations::Declared => crate::domain::syntax::constants::MODULE_DECLARATIONS_DECLARED,
+        crate::domain::model::types::AnnotatedDeclarations::Unbound => crate::domain::syntax::constants::MODULE_DECLARATIONS_UNBOUND,
+    })
+}
+
+/// The text of the module property that records [`annotations_deferred`].
+pub(super) const fn annotation_timing(deferred: bool) -> ryo::languages::NameText<'static> {
+    ryo::languages::NameText(if deferred {
+        crate::domain::syntax::constants::MODULE_ANNOTATIONS_DEFERRED
+    } else {
+        crate::domain::syntax::constants::MODULE_ANNOTATIONS_IMMEDIATE
+    })
 }
 
 /// Validate compiler directives and enable features only in a legal module prefix.

@@ -126,6 +126,9 @@ pub(crate) fn placed(
         plans::Operation::OrderedMatch {
             left_on, right_on, ..
         }
+        | plans::Operation::AsOf {
+            left_on, right_on, ..
+        }
         | plans::Operation::Join {
             left_on, right_on, ..
         }
@@ -140,7 +143,10 @@ pub(crate) fn placed(
         | plans::Operation::Difference { .. } => {
             keyed(first, held) == FileOrigin::Held && keyed(second, held) == FileOrigin::Held
         }
-        plans::Operation::GroupCount { keys, .. } | plans::Operation::GroupDigest { keys, .. } => {
+        plans::Operation::GroupCount { keys, .. }
+        | plans::Operation::GroupBound { keys, .. }
+        | plans::Operation::GroupOrdinal { keys, .. }
+        | plans::Operation::GroupDigest { keys, .. } => {
             keyed_on(first, keys, held) == FileOrigin::Held
         }
         plans::Operation::OrderedDfs {
@@ -163,7 +169,8 @@ pub(crate) fn placed(
                     || keyed_on(second, edge_keys, held) == FileOrigin::Held)
         }
         plans::Operation::Axis { id, .. } => keyed_on(first, &[*id], held) == FileOrigin::Held,
-        plans::Operation::Closure { source, keys, .. } => {
+        plans::Operation::Closure { source, keys, .. }
+        | plans::Operation::Follow { source, keys, .. } => {
             keyed_on(first, &[*source], held) == FileOrigin::Held
                 || keyed_on(first, keys, held) == FileOrigin::Held
         }
@@ -180,49 +187,6 @@ pub(crate) fn placed(
     }
 }
 
-/// What the per-file steps hand over: every relation and every per-file step that a cross-file step reads.
-pub(crate) fn frontier_of(steps: &[plans::PlanStep]) -> Vec<parts::Input> {
-    let mut frontier = Vec::new();
-    for step in steps
-        .iter()
-        .filter(|step| step.scope == ryo_values::domain::plan_parts::types::StepScope::CrossFile)
-    {
-        for &input in named(&inputs_of(&step.operation)) {
-            let handed_over = match input {
-                parts::Input::Relation(_) | parts::Input::BoundObservation(_) => true,
-                parts::Input::Step(id) => {
-                    step_of(steps, id).scope
-                        == ryo_values::domain::plan_parts::types::StepScope::PerFile
-                }
-            };
-            if handed_over && !frontier.contains(&input) {
-                frontier.push(input);
-            }
-        }
-    }
-    frontier
-}
-
-/// Where the rows of `input` of a planned step are made: a relation's in each file, unless the project's manifests make it; a step's
-/// where it runs; none for a bound input, whose scope the plan does not hold.
-pub(crate) fn planned_scope(
-    steps: &[plans::PlanStep],
-    input: parts::Input,
-) -> Option<ryo_values::domain::plan_parts::types::StepScope> {
-    match input {
-        parts::Input::Relation(relation) => {
-            Some(if relation_scope(relation) == RowScope::Project {
-                ryo_values::domain::plan_parts::types::StepScope::CrossFile
-            } else {
-                ryo_values::domain::plan_parts::types::StepScope::PerFile
-            })
-        }
-        parts::Input::BoundObservation(_) => None,
-        parts::Input::Step(id) => {
-            ryo_values::domain::plan_parts::service::step_in(steps, id).map(|step| step.scope)
-        }
-    }
-}
 
 /// Where an input's rows are produced, and the columns they have: a relation's rows are one
 /// file's, a step's are wherever the step runs.

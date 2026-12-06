@@ -1,7 +1,7 @@
 import observation_matches from "python/ruff/suppress-matches";
 import line_located from "python/ruff/candidate-locations";
 let imports = select occurrence as alias, binding, target, file from "static-import";
-let allowed = select * from imports where matches(target, "^(?:builtins|six\.moves\.builtins)\.(?:\*|ascii|bytes|chr|dict|filter|hex|input|int|isinstance|list|map|max|min|next|object|oct|open|pow|range|round|str|super|zip)$") or target = "builtins" or target = "io.open" or target = "six.callable" or target = "six.next" or target = "six.moves.filter" or target = "six.moves.input" or target = "six.moves.map" or target = "six.moves.range" or target = "six.moves.zip";
+let allowed = select * from imports where matches(target, "^(?:builtins|six\.moves\.builtins)\.(?:\*|ascii|bytes|chr|dict|filter|hex|input|int|isinstance|list|map|max|min|next|object|oct|open|pow|range|round|str|super|zip)$") or target in ["builtins", "io.open", "six.callable", "six.next", "six.moves.filter", "six.moves.input", "six.moves.map", "six.moves.range", "six.moves.zip"];
 let aliases_with_asname = select parent as alias from "semantic-child" where field = "asname";
 let unaliased = antijoin(left=allowed,right=aliases_with_asname,left-on=["alias"],right-on=["alias"]);
 let alias_bindings = select alias, target, file, alias as binding from unaliased;
@@ -18,10 +18,8 @@ let import_statements = select id, file, span from "semantic-syntax" where kind 
 let reportable_rows = select l.statement as id, r.file as file, r.span as span from statement_counts as l join import_statements as r on l.statement = r.id;
 let reportable = select id, file, span from reportable_rows;
 let candidate_locations = line_located(candidates=reportable);
-let violations_matches = observation_matches(candidates=candidate_locations, codes="^(?:UP029)$");
-let violations_rows = select id, file, span from candidate_locations;
-let violations = antijoin(left=violations_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "UP029"});
+let violations_matches = observation_matches(candidates=candidate_locations, code="UP029");
+let violations = antijoin(left=reportable_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","UP029") as code from violations_matches where scope<2;
 observe ruf100_used as noqa_matches;
 emit violations subject file key(id);

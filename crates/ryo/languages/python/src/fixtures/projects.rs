@@ -5,13 +5,13 @@
 use std::sync::Arc;
 
 use crate::domain::links::types::Linked;
-use crate::inbound::contracts::parse::contract::ParseContract;
+
 use crate::inbound::contracts::project::contract::ProjectContract;
 use crate::outbound::manifest_reading::factory::{pep621, pip, pipenv, poetry, uv};
 use crate::outbound::manifest_reading::interface::ManifestReadingPort;
 use crate::outbound::manifest_reading::types::AvailableManifests;
 use crate::outbound::notes::factory::postcard;
-use crate::outbound::syntax::factory::ruff_python_parser;
+
 use ryo::languages::{self, Project as _, Symbols};
 
 /// What an item wrote for a repository.
@@ -172,33 +172,22 @@ fn adapters(available: &[languages::ManifestFile]) -> Vec<Arc<dyn ManifestReadin
     ]
 }
 
-/// The notes the language's own parse leaves of the file at `path` whose text is `text`; none for a file it does not read.
+/// The notes of the file at `path`: what the walk leaves of its imports, encoded.
+///
+/// # Panics
+///
+/// When a Python file is not walked: a test's source is Python the parser reads. A file of another kind has no notes.
 #[must_use]
 pub(crate) fn notes_of(path: &str, text: &str) -> languages::Bytes {
-    let parse = ParseContract::new(
-        crate::settings::PythonParserSettings::default(),
-        Arc::new(ruff_python_parser(
-            crate::settings::PythonParserSettings::default(),
-        )),
-        Arc::new(postcard()),
-    );
-    let (mut elements, mut symbols) = (languages::Elements::default(), Symbols::default());
-    let built = languages::contract::build(
-        &parse,
-        languages::ParseRequest {
-            path: languages::SourcePath(path),
-            file: languages::FileId(0),
-            bytes: languages::ByteSlice(text.as_bytes()),
-            notes: languages::NoteRequest::Wanted,
-            fields: languages::FieldRequest::Unwanted,
-        },
-        &mut elements,
-        &mut symbols,
-    );
-    match built {
-        Ok(()) => languages::contract::notes_of(&elements).clone(),
-        Err(_) => languages::Bytes::default(),
-    }
+    let mut table = languages::NodeTable::default();
+    let mut scratch = Default::default();
+    let walk = crate::walk();
+    let mut out = languages::Bytes::default();
+    let walked = super::walking::walked(&walk, path, text.as_bytes(), &[], &mut table, &mut scratch, &mut |file| {
+        file.facts.notes(file.table, file.source, &mut out);
+    });
+    assert!(walked.is_ok() || !path.ends_with(".py"), "the source is walked");
+    out
 }
 
 /// What the item writes for the repository whose files are `files`, each with its path and its text, shown with every column: the

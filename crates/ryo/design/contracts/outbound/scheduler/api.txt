@@ -1,0 +1,126 @@
+# idiomatic-sh-ryo-scheduler  library ryo_scheduler
+#
+# The public interface of outbound/scheduler: running a set of numbered jobs on workers. One public item per line, in
+# the form of the SDK's listing, sorted within each group. Machine tags: `[derives: ..]` (written as `#[derive(..)]`).
+# Quotes with @rev:path:line for the lines carried from main or the perf branch are in sheet.md, section 5.
+# Compared with the built crate by `cargo public-api -sss` through listing-diff.py.
+# Names no table type. Decisions behind this listing: spec.md section 10 (1 on_owner kept, 2 spread, 3 pool sizing,
+# 4 boxed jobs, 7 the SDK holds `Arc<dyn SchedulerPort>`, no blanket impl).
+#
+# Two use cases, their reachable types, one scheduler port and five wiring entry points.
+# Each adapter implements on_owner. The SDK calls through Arc<dyn SchedulerPort> by dereference.
+# The two use-case structs are generic over the measuring adapter `I` they keep (`Instruments` is not object-safe).
+# Files: sheet section 5t.
+#
+# Sections (owner: "the ONLY contracts that we should see are the use cases"): USE CASES is the contract the crate
+# offers; PORTS is the contract it declares because lint, project and the SDK use it, with everything an implementer
+# must build; FACTORIES is not a contract: the wiring an edge calls. NO LONGER PUBLIC lists what is not public, with
+# the reason after `  -- `.
+
+# USE CASES
+pub trait ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase: core::marker::Send + core::marker::Sync
+pub fn ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase::spread<J: core::marker::Send, T: core::marker::Send>(&self, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> ryo_scheduler::Spread<T>
+pub struct ryo_scheduler::Spread<T> { pub values: alloc::vec::Vec<T> }  [derives: Debug]
+pub trait ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase: core::marker::Send + core::marker::Sync
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase::workers_to_start(&self, ryo_scheduler::WorkersAsked) -> ryo_scheduler::WorkerCount
+pub struct ryo_scheduler::WorkersAsked  [derives: Clone, Copy, Debug, Default, PartialEq, Eq]
+impl core::convert::From<usize> for ryo_scheduler::WorkersAsked
+impl core::convert::From<ryo_scheduler::WorkersAsked> for usize
+
+# PORTS
+pub trait ryo_scheduler::SchedulerPort: core::marker::Send + core::marker::Sync + core::fmt::Debug
+pub fn ryo_scheduler::SchedulerPort::run(&self, &mut [alloc::boxed::Box<dyn core::ops::function::FnMut(ryo_scheduler::JobNumber) + core::marker::Send + '_>], ryo_scheduler::JobCount) -> core::result::Result<(), ryo_scheduler::SchedulerError>
+pub fn ryo_scheduler::SchedulerPort::on_owner(&self, &mut (dyn core::ops::function::FnMut() + core::marker::Send)) -> core::result::Result<(), ryo_scheduler::SchedulerError>
+pub enum ryo_scheduler::SchedulerError  [derives: Clone, Debug, PartialEq, Eq]
+pub ryo_scheduler::SchedulerError::NoWorkers
+pub ryo_scheduler::SchedulerError::Unavailable
+pub ryo_scheduler::SchedulerError::Unavailable::reason: ryo_scheduler::SchedulerFailure
+impl core::fmt::Display for ryo_scheduler::SchedulerError
+impl core::error::Error for ryo_scheduler::SchedulerError
+pub struct ryo_scheduler::JobCount  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::JobCount
+impl core::convert::From<ryo_scheduler::JobCount> for u32
+pub struct ryo_scheduler::JobNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::JobNumber
+impl core::convert::From<ryo_scheduler::JobNumber> for u32
+pub struct ryo_scheduler::WorkerCount  [derives: Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash]
+impl core::convert::From<u32> for ryo_scheduler::WorkerCount
+impl core::convert::From<ryo_scheduler::WorkerCount> for u32
+pub struct ryo_scheduler::SchedulerFailure  [derives: Clone, Debug, PartialEq, Eq]
+impl core::convert::From<String> for ryo_scheduler::SchedulerFailure
+impl core::convert::From<ryo_scheduler::SchedulerFailure> for String
+impl core::fmt::Display for ryo_scheduler::SchedulerFailure
+
+# FACTORIES (not a contract)
+pub struct ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>  [derives: Debug]
+pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount, I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_scheduler::inbound::use_cases::spread::interface::SpreadUseCase for ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl<I>
+pub struct ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>  [derives: Debug]
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount, I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_scheduler::inbound::use_cases::workers_to_start::interface::WorkersToStartUseCase for ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl<I>
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon<I: instrumentation::Instruments>(ryo_scheduler::WorkerCount, I) -> impl ryo_scheduler::SchedulerPort
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static, I: instrumentation::Instruments>(P, I) -> impl ryo_scheduler::SchedulerPort
+pub fn ryo_scheduler::outbound::scheduler::factory::sequential<I: instrumentation::Instruments>(I) -> impl ryo_scheduler::SchedulerPort
+# NO LONGER PUBLIC
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  [derives: Debug, Default]  -- test-local implementation or storage (D8)
+pub ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake::blocks: std::sync::mutex::Mutex<alloc::vec::Vec<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks>>  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::CountingSchedulerFake  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  [derives: Clone, Copy, Debug, PartialEq, Eq]  -- test-local implementation or storage (D8)
+impl core::convert::From<u64> for ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks  -- test-local implementation or storage (D8)
+impl core::convert::From<ryo_scheduler::outbound::scheduler::fixtures::fake::HeapBlocks> for u64  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake;  [derives: Clone, Copy, Debug, Default]  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake  -- test-local implementation or storage (D8)
+pub struct ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake;  [derives: Clone, Copy, Debug, Default]  -- test-local implementation or storage (D8)
+impl ryo_scheduler::SchedulerPort for ryo_scheduler::outbound::scheduler::fixtures::fake::FailingSchedulerFake  -- test-local implementation or storage (D8)
+pub enum ryo_scheduler::SchedulerPoint  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Spread  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Run  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::Job  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::OffOwnerJob  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::OnOwner  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub ryo_scheduler::SchedulerPoint::WorkersToStart  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+impl core::convert::From<ryo_scheduler::SchedulerPoint> for instrumentation::PointName  -- SURFACE private: internal measurement vocabulary; consumers receive PointName
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- not written: two fakes, `SchedulerFake` and `FailingSchedulerFake` (flag F12)
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Fails  -- not written: two fakes (F12)
+pub enum ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome::Runs  -- not written: two fakes (F12)
+pub ryo_scheduler::outbound::scheduler::fixtures::fake::SchedulerFake::outcome: ryo_scheduler::outbound::scheduler::fixtures::fake::FakeOutcome  -- not written: two fakes (F12)
+pub struct ryo_scheduler::ChildCpu(pub f64)  -- not written: `Instruments` has only `enter`, `leave`, `outcome`, so no engine crate reads a clock; build 139's printed clock keys (`worker_cpu`) are `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'s readings at this crate's points, printed under the same names
+# The scheduler holds no real tool: `InstrumentsRunCountersAdapter` and its factory are `ryo_profile`'s (outbound/profile:
+# `ryo_profile::outbound::instruments::factory::run_counters()`); there is no `GateKit` (the product and every gate image
+# compose `InstrumentsOff`); `cpu-time` is not in this crate's manifest. None of these is written here:
+#   pub struct ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   impl ryo_measure::run_counters::interface::RunCounters for ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   pub type ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock::Start = instrumentation::Unmeasured
+#   pub fn ryo_scheduler::outbound::run_clock::factory::thread_cpu() -> ryo_scheduler::outbound::run_clock::adapters::thread_cpu::adapter::ThreadCpuClock
+#   pub type ryo_scheduler::GateKit
+# Signatures without the measuring adapter: each is public above in the form that takes `I: Instruments`.
+pub fn ryo_scheduler::inbound::use_cases::spread::use_case::SpreadUseCaseImpl::new(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
+pub fn ryo_scheduler::inbound::use_cases::workers_to_start::use_case::WorkersToStartUseCaseImpl::new(ryo_scheduler::WorkerCount) -> Self  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon(ryo_scheduler::WorkerCount) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::rayon_over<P: core::convert::AsRef<rayon_core::thread_pool::ThreadPool> + core::marker::Send + core::marker::Sync + 'static>(P) -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+pub fn ryo_scheduler::outbound::scheduler::factory::sequential() -> impl ryo_scheduler::SchedulerPort  -- public with the measuring adapter
+# Free functions and impls that are not public:
+pub fn ryo_scheduler::spread<J: core::marker::Send, T: core::marker::Send>(&(impl ryo_scheduler::SchedulerPort + ?core::marker::Sized), ryo_scheduler::WorkerCount, alloc::vec::Vec<J>, impl core::ops::function::Fn(J) -> T + core::marker::Sync) -> ryo_scheduler::Spread<T>  -- `SpreadUseCase::spread` on `SpreadUseCaseImpl::new(scheduler, workers, I)` (USE CASES)
+pub fn ryo_scheduler::workers_to_start(ryo_scheduler::WorkersAsked, ryo_scheduler::WorkerCount) -> ryo_scheduler::WorkerCount  -- `WorkersToStartUseCase::workers_to_start` on `WorkersToStartUseCaseImpl::new(machine, I)` (USE CASES)
+impl<P: ryo_scheduler::SchedulerPort + ?core::marker::Sized> ryo_scheduler::SchedulerPort for alloc::sync::Arc<P>  -- no-sync-in-public-api: a holder calls through `Arc<dyn SchedulerPort>` by deref
+# (1) Moved: the module paths of core's port. Every item keeps its name; only the path changes.
+#   ryo_core::outbound::scheduler::interface::SchedulerPort  -> ryo_scheduler::SchedulerPort
+#   ryo_core::outbound::scheduler::types::{JobCount, JobNumber, WorkerCount}  -> ryo_scheduler::{..}
+#   ryo_core::outbound::scheduler::errors::SchedulerError  -> ryo_scheduler::SchedulerError
+#   ryo_core::outbound::scheduler::factory::{rayon, rayon_over}  -> ryo_scheduler::outbound::scheduler::factory::{..}  (main also `sequential`)
+#   All tests and their helpers are local to test targets.
+# (2) The owner-thread method stays (M19); the proof of concept's own job runner, which reaches rayon without the port, goes.
+pub fn ryo_core::outbound::scheduler::interface::SchedulerPort::on_owner(&self, &mut (dyn FnMut() + Send)) -> Result<(), SchedulerError>  -- kept as `ryo_scheduler::SchedulerPort::on_owner` above (M19), without a default body
+#   pub fn ryo_executor::check_session::jobs::run<I, T, F>(I, F) -> (Vec<T>, f64)  -- replaced by `SpreadUseCase::spread`
+# (3) Moved and folded from `values` (the crate dissolves):
+#   ryo_values::domain::runs::types::WorkersAsked  -> ryo_scheduler::WorkersAsked
+#   ryo_values::domain::runs::service::workers_to_start  -> WorkersToStartUseCase::workers_to_start
+#   ryo_values::domain::runs::types::MachineWorkers  -> ryo_scheduler::WorkerCount
+#   ryo_values::domain::runs::types::StartedWorkers  -> ryo_scheduler::WorkerCount
+# (4) Stay private, as on both sides: the adapters `SchedulerRayonAdapter`, `SchedulerSequentialAdapter` (pub(crate)),
+#   the rayon adapter's `Pool` and `built`.
+# NOT THIS SHEET'S (named so nothing is lost; see spec.md section 10, decision 5):
+#   pub trait benchmark::outbound::scheduler::interface::SchedulerPort (`run_all`, a thread per task)  -- benchmarks sheet
+#   pub(crate) trait ryo_rust::outbound::job_scheduling::interface::JobSchedulingPort  -- languages sheet
+#   impl From<Arc<rayon::ThreadPool>> for ryo::linter::WorkerPool (rayon in the SDK's public listing)  -- edges/sdk sheet
+#   pub trait tastemaker core::outbound::scheduler::interface::SchedulerPort (`run(&mut dyn FnMut())`, one job)  -- another product

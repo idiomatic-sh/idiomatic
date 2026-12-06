@@ -1,12 +1,11 @@
 //! What links the files to one another follows an edit of one of them, whatever the store holds.
 
 use crate::unbounded;
-use std::sync::Arc;
 
 use ryo_core::inbound::use_cases::lint::types::Rule;
 #[cfg(all(feature = "json", feature = "typescript"))]
 use ryo_sdk::linter::{
-    Cache as SdkCache, Corpus, Languages, LintRequest, MemoryBudget, Rule as SdkRule, RuleId,
+    Cache as SdkCache, Corpus, Languages, LintRequest, Rule as SdkRule, RuleId,
 };
 #[cfg(all(feature = "json", feature = "typescript"))]
 use ryo_sdk::query::RyoQlQuery;
@@ -42,18 +41,18 @@ fn what_links_the_files_follows_an_edit_of_one_whatever_the_store_holds() {
     );
     let rows = |kept| {
         sorted(
-            unbounded::lint_counting(root.path(), linking(), kept)
+            unbounded::lint_cached(root.path(), linking(), kept)
                 .expect("a run")
                 .rows,
         )
     };
     assert_eq!(
-        rows(Arc::clone(&store)),
+        rows(store.clone()),
         Vec::<Vec<String>>::new(),
         "nothing refers to anything yet"
     );
     assert_eq!(
-        rows(Arc::clone(&store)),
+        rows(store.clone()),
         Vec::<Vec<String>>::new(),
         "and the run after it says the same"
     );
@@ -65,12 +64,12 @@ fn what_links_the_files_follows_an_edit_of_one_whatever_the_store_holds() {
             "use crate::b::g;\npub fn f() { g(); }\n".to_owned(),
         )],
     );
-    let after = rows(Arc::clone(&store));
+    let after = rows(store.clone());
     let oracle = sorted(
-        unbounded::lint_counting(
+        unbounded::lint_cached(
             root.path(),
             linking(),
-            Arc::new(ryo_core::outbound::lint_store::factory::memory()),
+            ryo_sdk::linter::Cache::None,
         )
         .expect("a run that keeps nothing")
         .rows,
@@ -147,7 +146,6 @@ fn a_file_whose_words_cannot_move_is_read_again_and_keeps_its_findings() {
     let run = || {
         let request = LintRequest {
             project_search_scope: Default::default(),
-            given_project_inventory: Default::default(),
             source_language: ryo_sdk::linter::SourceLanguage::Recognized,
             root: root.path().to_path_buf(),
             rules: rules.clone(),
@@ -159,10 +157,9 @@ fn a_file_whose_words_cannot_move_is_read_again_and_keeps_its_findings() {
         let pool = ryo_sdk::linter::WorkerPool::from(ryo_sdk::linter::Workers(
             std::num::NonZeroUsize::MIN.saturating_add(1),
         ));
-        let report = ryo_sdk::linter::lint(
+        let report = lint_once(
             languages.clone(),
             &pool,
-            MemoryBudget::Machine,
             SdkCache::At(cache.path().to_path_buf()),
             request,
         )
@@ -190,4 +187,17 @@ fn a_file_whose_words_cannot_move_is_read_again_and_keeps_its_findings() {
     std::fs::write(root.path().join("a.js"), "// two\n").expect("w");
     let warm = run();
     assert_eq!(warm, cold, "an edit elsewhere leaves them");
+}
+
+/// One request through a new linter over `languages`: the SDK lints lists, a list of one is a single call.
+fn lint_once(
+    languages: ryo_sdk::linter::Languages,
+    pool: &ryo_sdk::linter::WorkerPool,
+    cache: ryo_sdk::linter::Cache,
+    request: ryo_sdk::linter::LintRequest,
+) -> Result<ryo_sdk::linter::LintReport, ryo_sdk::linter::LintError> {
+    ryo_sdk::linter::Linter::new(languages, pool.clone(), cache)
+        .lint(vec![request])
+        .pop()
+        .expect("one result for the one request")
 }

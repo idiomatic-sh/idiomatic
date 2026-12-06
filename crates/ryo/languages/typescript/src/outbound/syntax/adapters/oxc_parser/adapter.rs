@@ -1,33 +1,21 @@
 //! Read TypeScript with Oxc and project its typed AST into TypeScript-ESTree nodes.
 
 use super::constants::{IMPORT_META, IMPORT_OPTIONS_KEY, NEW_TARGET, NOT_UTF8};
-use super::flow::service::{drafted_flow, placed_nodes, written_flow};
-use super::patterns::service::{carried, constructed, written_patterns};
-use super::projection::service::{
-    annotate, attach, expression_body, gap, insert, jsx_names, leaf, meta_words, node_properties,
-    normalized, parameter, write,
-};
+use super::flow::service::drafted_flow;
+use super::output::{Numbered, Output};
+use super::patterns::service::{carried, constructed};
+use super::projection::service::{annotate, attach, expression_body, gap, insert, jsx_names, leaf, meta_words, node_properties, normalized, parameter};
 use super::schemas::{node_kind, source_type_of, token_kind};
-use super::types::{
-    ChildCursor, Decoded, DecodedText, FlowDraft, NodePositions, NodeProperty, Piece, Text,
-    VisitorStack,
-};
+use super::types::{ChildCursor, Decoded, DecodedText, FlowDraft, NodePositions, NodeProperty, Piece, Text, VisitorStack};
 use crate::domain::extras::types::Extra;
 use crate::domain::nodes::types::Node;
 use crate::domain::syntax::constants::{LOWERED_FLAG, RAISED_FLAG, TYPESCRIPT_SYNTAX_FLAG};
 use crate::domain::syntax::types::{Dialect, Kind};
 use crate::domain::tokens::types::Token;
 use crate::outbound::syntax::interface::SyntaxPort;
-use crate::outbound::syntax::types::SourceText;
+use crate::outbound::syntax::types::{SourceText, Wants, Walked};
 use oxc_allocator::Allocator;
-use oxc_ast::{
-    AstKind,
-    ast::{
-        ArrowFunctionExpression, FormalParameter, FormalParameterRest, ImportMeta, JSXAttribute,
-        JSXClosingElement, JSXMemberExpression, JSXNamespacedName, JSXOpeningElement, NewTarget,
-        TSGlobalDeclaration, VariableDeclarator,
-    },
-};
+use oxc_ast::{AstKind, ast::{ArrowFunctionExpression, FormalParameter, FormalParameterRest, ImportMeta, JSXAttribute, JSXClosingElement, JSXMemberExpression, JSXNamespacedName, JSXOpeningElement, NewTarget, TSGlobalDeclaration, VariableDeclarator}};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{ParseOptions, Parser, config::TokensParserConfig};
 use oxc_span::{GetSpan as _, Span};
@@ -48,7 +36,7 @@ impl<'a> Visit<'a> for VisitorStack<'a> {
                 ]);
             self.decoded.push(Decoded {
                 span: kind.span(),
-                value: DecodedText(value.to_string()),
+                value: value.as_str(),
                 token_kind: if import_options {
                     Token::Keyword
                 } else {
@@ -59,7 +47,7 @@ impl<'a> Visit<'a> for VisitorStack<'a> {
         if let Some(value) = kind.as_private_identifier() {
             self.decoded.push(Decoded {
                 span: value.span,
-                value: DecodedText(value.name.to_string()),
+                value: value.name.as_str(),
                 token_kind: Token::PrivateIdentifierToken,
             });
         }
@@ -75,14 +63,14 @@ impl<'a> Visit<'a> for VisitorStack<'a> {
         {
             self.decoded.push(Decoded {
                 span: template.span,
-                value: DecodedText(cooked.to_string()),
+                value: cooked.as_str(),
                 token_kind: Token::Template,
             });
         }
         if let AstKind::StringLiteral(literal) = kind {
             self.decoded.push(Decoded {
                 span: literal.span,
-                value: DecodedText(literal.value.to_string()),
+                value: literal.value.as_str(),
                 token_kind: Token::String,
             });
         }
@@ -212,16 +200,27 @@ impl<'a> Visit<'a> for VisitorStack<'a> {
 }
 
 impl SyntaxPort for SyntaxOxcParserAdapter {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "The parser result, tokens and diagnostics share one borrowed parse lifetime; this operation keeps their projection at that boundary"
-    )]
-    fn read(
+
+    fn walk(
         &self,
         text: SourceText<'_>,
         dialect: Dialect,
-        builder: &mut languages::TableBuilder<'_>,
-    ) {
+        builder: &mut languages::NodeTableBuilder<'_>,
+        wants: Wants,
+    ) -> Walked {
+        let mut out = Numbered::new(builder, wants);
+        project(text, dialect, &mut out);
+        Walked { flow: out.flow, patterns: out.patterns, decoded: out.decoded }
+    }
+}
+
+/// Reads the text with Oxc and projects it into the standard tree, which `out` writes.
+#[expect(
+    clippy::too_many_lines,
+    reason = "The parser result, tokens and diagnostics share one borrowed parse lifetime; this operation keeps their projection at that boundary"
+)]
+fn project(text: SourceText<'_>, dialect: Dialect, out: &mut dyn Output) {
+    {
         let source = languages::readable_text(languages::ByteSlice(text.0)).0;
         let allocator = Allocator::default();
         let source_type = source_type_of(dialect);
@@ -232,17 +231,19 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
             })
             .with_config(TokensParserConfig)
             .parse();
-        // The semantic pass runs first: it fills the reference and symbol cells of the AST the projection reads, and builds the
-        // control flow graph with the node store its block of each node is kept in, as oxlint's linter pass does; the graph is
-        // drafted by node id before the pass is dropped.
+        // References and symbol cells are used by the syntax projection. Only
+        // the four flow relations publish the graph and its node memberships.
+        let needs_flow = out.needs_flow();
         let semantic = oxc_semantic::SemanticBuilder::new()
             .with_check_syntax_error(true)
             .with_build_nodes(true)
-            .with_cfg(true)
+            .with_cfg(needs_flow)
             .build(&parsed.program);
-        let mut flow = FlowDraft::default();
-        drafted_flow(&semantic.semantic, &mut flow);
-        let mut positions = NodePositions(vec![None; semantic.semantic.nodes().len()]);
+        let mut flow = needs_flow.then(|| {
+            let mut draft = FlowDraft::default();
+            drafted_flow(&semantic.semantic, &mut draft);
+            (draft, NodePositions(vec![None; semantic.semantic.nodes().len()]))
+        });
         let mut projection = VisitorStack {
             scoping: semantic.semantic.into_scoping(),
             ..VisitorStack::default()
@@ -273,11 +274,8 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
                 let mapped = match token_kind(token.kind()) {
                     Ok(token) => Kind::Token(token),
                     Err(unrecognized) => {
-                        languages::diagnose(
-                            builder,
-                            languages::ReportText(&format!(
-                                "unrecognized parser token: {unrecognized:?}"
-                            )),
+                        out.diagnose(
+                            &format!("unrecognized parser token: {unrecognized:?}"),
                             Offset(span.start),
                             Offset(span.end),
                         );
@@ -296,7 +294,7 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
                 };
                 if let Some(decoded) = found {
                     piece.kind = Kind::Token(decoded.token_kind);
-                    piece.text = Text::Decoded(decoded.value.clone());
+                    piece.text = Text::Decoded(DecodedText(decoded.value.to_owned()));
                 }
                 leaves.push(piece);
             }
@@ -343,21 +341,23 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
                 leaf(Kind::Extra(Extra::Error), Span::new(readable, length)),
             );
         }
-        let first = languages::builder_position(builder);
-        write(&mut root, &mut projection.carriers, builder);
-        placed_nodes(&root, first, &mut positions);
-        written_flow(&flow, &positions, builder);
-        written_patterns(
+        let positions = flow
+            .as_mut()
+            .map(|(_, positions)| positions.0.as_mut_slice())
+            .unwrap_or_default();
+        out.tree(&mut root, &mut projection.carriers, positions, source);
+        if let Some((flow, positions)) = flow {
+            out.flow(&flow, &positions);
+        }
+        out.patterns(
             &allocator,
             languages::NameText(source),
             &projection.carriers,
             &projection.scoping,
-            builder,
         );
         // The parser accepts a file when neither it nor the semantic pass's syntax check reported an error and every byte was
         // readable: the files oxlint lints, where it reports only the error for any other.
-        languages::set_syntax_acceptance(
-            builder,
+        out.accept(
             if parsed.diagnostics.is_empty()
                 && semantic.diagnostics.is_empty()
                 && readable == length
@@ -375,20 +375,10 @@ impl SyntaxPort for SyntaxOxcParserAdapter {
                 .map_or(Span::new(0, readable), |label| {
                     Span::new(label.offset(), label.offset().saturating_add(label.len()))
                 });
-            languages::diagnose(
-                builder,
-                languages::ReportText(&diagnostic.to_string()),
-                Offset(span.start),
-                Offset(span.end),
-            );
+            out.diagnose(&diagnostic.to_string(), Offset(span.start), Offset(span.end));
         }
         if readable < length {
-            languages::diagnose(
-                builder,
-                languages::ReportText(NOT_UTF8),
-                Offset(readable),
-                Offset(length),
-            );
+            out.diagnose(NOT_UTF8, Offset(readable), Offset(length));
         }
     }
 }

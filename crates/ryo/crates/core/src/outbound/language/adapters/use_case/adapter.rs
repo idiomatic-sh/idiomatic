@@ -4,15 +4,11 @@
 use super::constants::{OBSERVATION_RECEIPT_DIFFERS, TWO_LANGUAGES_UNLISTED};
 use crate::outbound::language::types::{Answers, LinkedNames, RelationList, UnknownReasons};
 use ryo_relations::domain::terms::types::UnknownName;
-use ryo_values::domain::descriptions::types::{KindVocabularies, KindVocabulary, KindWord};
+use ryo_values::domain::descriptions::types::{
+    FieldWord, FixedName, KindVocabularies, KindVocabulary, KindWord,
+};
 
-use ryo_language::domain::elements::types::Elements;
-use ryo_language::domain::files::types::SourcePath;
-use ryo_language::domain::semantics::types::SemanticSlot;
-use ryo_language::domain::symbols::types::ByteSlice;
 use ryo_language::domain::symbols::types::Symbols;
-use ryo_language::inbound::use_cases::parse::errors::ParseError;
-use ryo_language::inbound::use_cases::parse::types::ParseRequest;
 use ryo_language::inbound::use_cases::project::types::ProjectRequest;
 use ryo_relations::domain::relations::service::all;
 use ryo_relations::domain::relations::types::RowWriter;
@@ -21,11 +17,9 @@ use ryo_relations::domain::relations::types::{Bytes, Relation};
 use super::connection::LanguageConnection;
 use crate::outbound::language::errors::LanguageError;
 use crate::outbound::language::interface::LanguagePort;
-use crate::outbound::language::types::RoleWriting;
 use crate::outbound::language::types::{
     Absence, FileReading, FileToRead, LinkedName, ManifestReading, NoteWriting, ProjectAnswer,
-    ProjectToRead, RefusedManifest, RelationAnswer, SourceSelection,
-};
+    ProjectToRead, RefusedManifest, RelationAnswer, SourceSelection};
 use ryo_language::domain::files::types::FilePath;
 use ryo_values::domain::stored_facts::types::{FileNotes, LanguageNumber, ReadFailure};
 
@@ -50,58 +44,29 @@ fn project_request(input: &ProjectToRead<'_>, number: LanguageNumber) -> Project
             .map(|each| match each {
                 Some(FileNotes {
                     language: written_by,
-                    notes,
-                }) if written_by.0 == number.0 => Bytes(notes.0.clone()),
-                Some(_) | None => Bytes::default(),
-            })
+                    notes}) if written_by.0 == number.0 => Bytes(notes.0.clone()),
+                Some(_) | None => Bytes::default()})
             .collect(),
-        wanted: input.wanted.to_vec(),
-    }
+        wanted: input.wanted.to_vec()}
 }
 
 /// The `use_case` language adapter.
 #[derive(Debug)]
 pub(crate) struct LanguageUseCaseAdapter {
     /// The languages linked, in the order they are listed and numbered in.
-    languages: Vec<LanguageConnection>,
-}
+    languages: Vec<LanguageConnection>}
 
 impl LanguageUseCaseAdapter {
     /// The adapter before any language is linked.
     pub(crate) fn new() -> Self {
         Self {
-            languages: Vec::new(),
-        }
+            languages: Vec::new()}
     }
 
     /// The adapter with one more language linked, after those already linked: the order it lists and numbers them in.
     pub(crate) fn with(mut self, language: LanguageConnection) -> Self {
         self.languages.push(language);
         self
-    }
-}
-
-fn parse_request(file: FileToRead<'_>) -> ParseRequest<'_> {
-    ParseRequest {
-        path: SourcePath(&file.path.0),
-        file: file.file,
-        bytes: ByteSlice(&file.bytes.0),
-        fields: match file.roles {
-            RoleWriting::Wanted => {
-                ryo_language::inbound::use_cases::parse::types::FieldRequest::Wanted
-            }
-            RoleWriting::Unwanted => {
-                ryo_language::inbound::use_cases::parse::types::FieldRequest::Unwanted
-            }
-        },
-        notes: match file.notes {
-            NoteWriting::Wanted => {
-                ryo_language::inbound::use_cases::parse::types::NoteRequest::Wanted
-            }
-            NoteWriting::Unwanted => {
-                ryo_language::inbound::use_cases::parse::types::NoteRequest::Unwanted
-            }
-        },
     }
 }
 
@@ -119,12 +84,21 @@ impl LanguagePort for LanguageUseCaseAdapter {
         )
     }
 
+    fn walks(
+        &self,
+    ) -> Vec<std::sync::Arc<dyn ryo_language::inbound::use_cases::walk::types::WalkEngine>> {
+        self.languages
+            .iter()
+            .map(|linked| std::sync::Arc::clone(&linked.walk))
+            .collect()
+    }
+
     fn unknown_reasons(&self) -> UnknownReasons {
         let mut reasons: Vec<UnknownName> = Vec::new();
         for each in self
             .languages
             .iter()
-            .flat_map(|linked| linked.parse.unknown_reasons())
+            .flat_map(|linked| linked.walk.unknown_reasons())
         {
             if !reasons.contains(each) {
                 reasons.push(*each);
@@ -133,19 +107,39 @@ impl LanguagePort for LanguageUseCaseAdapter {
         UnknownReasons(reasons)
     }
 
+    /// Each linked language's names for the run, from its walk: its kinds, its fields and its fixed names, each by place. A
+    /// language linked without a walk has the walk of the language that reads nothing, which names nothing: until its walk
+    /// lands, its kinds are the ones its parse names, as before.
     fn kind_vocabularies(&self) -> KindVocabularies {
         KindVocabularies(
             self.languages
                 .iter()
-                .map(|linked| KindVocabulary {
-                    language: linked.name.clone(),
-                    kinds: linked
-                        .parse
-                        .kind_names()
-                        .0
-                        .into_iter()
-                        .map(|name| KindWord(Box::from(name.0)))
-                        .collect(),
+                .map(|linked| {
+                    let names = linked.walk.vocabulary();
+                    let kinds = if names.kinds.0.is_empty() {
+                        linked.parse.kind_names().0
+                    } else {
+                        names.kinds.0
+                    };
+                    KindVocabulary {
+                        language: linked.name.clone(),
+                        kinds: kinds
+                            .into_iter()
+                            .map(|name| KindWord(Box::from(name.0)))
+                            .collect(),
+                        fields: names
+                            .fields
+                            .0
+                            .into_iter()
+                            .map(|name| FieldWord(Box::from(name.0)))
+                            .collect(),
+                        fixed: names
+                            .fixed
+                            .0
+                            .into_iter()
+                            .map(|name| FixedName(Box::from(name.0)))
+                            .collect(),
+                    }
                 })
                 .collect(),
         )
@@ -158,11 +152,11 @@ impl LanguagePort for LanguageUseCaseAdapter {
                 .map(|linked| RelationAnswer {
                     language: linked.name.clone(),
                     absence: linked
-                        .parse
+                        .walk
                         .absence_of(relation)
                         .or_else(|| linked.project.absence_of(relation))
                         .map_or(Absence::Reads, Absence::Because),
-                    unknowns: linked.parse.unknown_reasons(),
+                    unknowns: linked.walk.unknown_reasons(),
                 })
                 .collect(),
         )
@@ -181,114 +175,6 @@ impl LanguagePort for LanguageUseCaseAdapter {
             ManifestReading::Read
         } else {
             ManifestReading::NotRead
-        }
-    }
-
-    fn parse(
-        &self,
-        file: FileToRead<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-    ) -> FileReading {
-        let request = parse_request(file);
-        if let SourceSelection::Named(selected) = file.source_language {
-            let mut matches = self
-                .languages
-                .iter()
-                .enumerate()
-                .filter(|(_, language)| language.name == *selected);
-            let Some((number, language)) = matches.next() else {
-                return FileReading::Failed(ReadFailure(
-                    format!("explicit source provider `{}` is not linked", selected.0).into(),
-                ));
-            };
-            if matches.next().is_some() {
-                return FileReading::Failed(ReadFailure(
-                    format!("explicit source provider `{}` is ambiguous", selected.0).into(),
-                ));
-            }
-            if language.project.primary_role(SourcePath(&file.path.0))
-                == ryo_language::domain::files::types::PrimaryFileRole::Configuration
-            {
-                return FileReading::Manifest;
-            }
-            return match language
-                .parse
-                .build_file_explicit(request, table, symbols, file.wanted)
-            {
-                Ok(()) => FileReading::Read(LanguageNumber(number)),
-                Err(error) => FileReading::Failed(ReadFailure(
-                    format!("explicit source provider `{}`: {error}", selected.0).into(),
-                )),
-            };
-        }
-        let mut failure: Option<ReadFailure> = None;
-        for (number, language) in self.languages.iter().enumerate() {
-            if language.parse.recognition(&request)
-                == ryo_language::inbound::use_cases::parse::types::Recognition::Declines
-            {
-                continue;
-            }
-            match language
-                .parse
-                .build_file(request, table, symbols, file.wanted)
-            {
-                Ok(()) => return FileReading::Read(LanguageNumber(number)),
-                Err(ParseError::Unsupported) => {}
-                Err(other) => failure = Some(ReadFailure(other.to_string().into())),
-            }
-        }
-        failure.map_or_else(
-            || {
-                if self.languages.iter().any(|language| {
-                    language.project.primary_role(SourcePath(&file.path.0))
-                        == ryo_language::domain::files::types::PrimaryFileRole::Configuration
-                }) {
-                    FileReading::Manifest
-                } else {
-                    FileReading::Unsupported
-                }
-            },
-            FileReading::Failed,
-        )
-    }
-
-    fn walk(
-        &self,
-        language: LanguageNumber,
-        file: FileToRead<'_>,
-        table: &mut Elements,
-        symbols: &mut Symbols,
-        out: &mut dyn RowWriter,
-    ) {
-        if let Some(linked) = self.languages.get(language.0) {
-            linked.parse.walk_file(
-                table,
-                symbols,
-                ByteSlice(&file.bytes.0),
-                file.file,
-                file.wanted,
-                out,
-            );
-        }
-    }
-
-    fn begin_semantics(
-        &self,
-        language: LanguageNumber,
-        file: FileToRead<'_>,
-        tree: &mut Elements,
-    ) -> SemanticSlot {
-        // What the language's read kept for the session (its parsed tree) is handed to it, so the file is not parsed again.
-        let mut slot = ryo_language::domain::elements::service::take_semantics(tree);
-        if let Some(handle) = self.languages.get(language.0) {
-            handle
-                .parse
-                .begin_semantics(&parse_request(file), tree, &mut slot);
-        }
-        match slot {
-            SemanticSlot::Begun(session) => SemanticSlot::Begun(session),
-            SemanticSlot::Empty | SemanticSlot::Retained(_) => SemanticSlot::Empty,
         }
     }
 

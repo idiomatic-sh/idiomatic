@@ -1,0 +1,77 @@
+description = "A replay module implements ReplayCase and every implementing type ends in Replay."
+why = "Register concrete cases without prescribing the operation name."
+
+query = '''
+let tree-nodes = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span" from "syntax-tree" as l where l."text" = "";
+let tree-tokens = select l."id" as "id", l."kind" as "kind", l."file" as "file", l."span" as "span", l."text" as "text" from "syntax-tree" as l where l."text" != "";
+let impls = select * from tree-nodes where kind = "impl";
+let for-keywords = select * from tree-tokens where kind = "for-kw";
+let path-types = select * from tree-nodes where kind = "path-type";
+let type-children = select r."child" as "node", l."id" as "type" from path-types as l join "syntax-child" as r on l."id" = r."parent";
+let paths = select * from tree-nodes where kind = "path";
+let type-paths = select l."node" as "node", l."type" as "type" from type-children as l join paths as r on l."node" = r."id";
+let type-path-children = select r."child" as "node", l."type" as "type" from type-paths as l join "syntax-child" as r on l."node" = r."parent";
+let segments = select * from tree-nodes where kind = "path-segment";
+let type-segments = select l."node" as "segment", l."type" as "type" from type-path-children as l join segments as r on l."node" = r."id";
+let segment-children = select r."child" as "node", l."segment" as "segment", l."type" as "type" from type-segments as l join "syntax-child" as r on l."segment" = r."parent";
+let name-refs = select * from tree-nodes where kind = "name-ref";
+let segment-refs = select l."node" as "node", l."segment" as "segment", l."type" as "type" from segment-children as l join name-refs as r on l."node" = r."id";
+let ref-tokens = select l."segment" as "segment", r."child" as "token", l."type" as "type" from segment-refs as l join "syntax-child" as r on l."node" = r."parent";
+let type-names = select r."text" as "name", l."segment" as "segment", l."type" as "type" from ref-tokens as l join tree-tokens as r on l."token" = r."id";
+let impl-path-types = select l."parent" as "impl", l."ordinal" as "ordinal", l."child" as "type" from "syntax-child" as l join path-types as r on l."child" = r."id";
+let for-ordinals = select l."parent" as "impl", l."ordinal" as "keyword" from "syntax-child" as l join for-keywords as r on l."child" = r."id";
+let trait-impl-types = select l."impl" as "impl", r."keyword" as "keyword", l."ordinal" as "ordinal", l."type" as "type" from impl-path-types as l join for-ordinals as r on l."impl" = r."impl";
+let trait-traits = select * from trait-impl-types where ordinal < keyword;
+let trait-names = select l."impl" as "impl", r."name" as "trait" from trait-traits as l join type-names as r on l."type" = r."type";
+let trait-self-types = select * from trait-impl-types where ordinal > keyword;
+let trait-self-names = select l."impl" as "impl", r."name" as "name" from trait-self-types as l join type-names as r on l."type" = r."type";
+let named-trait-impls = select l."impl" as "impl", r."name" as "name", l."trait" as "trait" from trait-names as l join trait-self-names as r on l."impl" = r."impl";
+let located-trait-impls = select l."name" as "name", r."file" as "file", r."span" as "span", l."trait" as "trait" from named-trait-impls as l join impls as r on l."impl" = r."id";
+let replays = select file, name from located-trait-impls where trait = "ReplayCase";
+let files = select path as file from "filesystem.file";
+let proven = project(from=replays, columns=["file"]);
+let absent = antijoin(left=files, right=proven, left-on=["file"], right-on=["file"]);
+let no-impl = extend(from=absent, values={"problem": "has no ReplayCase implementation"});
+let named = capture(from=replays, path="name", pattern="{stem}Replay", captures=["stem"]);
+let invalid = antijoin(left=replays, right=named, left-on=["file", "name"], right-on=["file", "name"]);
+let unnamed = project(from=invalid, columns=["file"]);
+let wrong-name = extend(from=unnamed, values={"problem": "has an implementing type without the Replay suffix"});
+let findings = union(left=no-impl, right=wrong-name);
+emit findings subject "file" key("problem");
+'''
+
+[diagnostic]
+primary = "file"
+message = "this module {problem}"
+help = "Implement ReplayCase in this file on a type ending in Replay."
+
+[given]
+include = ["**/*.rs"]
+
+[[scenarios]]
+id = "generic-case"
+scenario = "Generic case."
+given.files.'benches/suites/lift.rs' = "impl<I: Instruments> ReplayCase<I> for LiftReplay {}"
+
+[[scenarios]]
+id = "qualified-case"
+scenario = "Qualified case."
+given.files.'benches/suites/lift.rs' = "impl<I> tools::ReplayCase<I> for self::LiftReplay {}"
+
+[[scenarios]]
+id = "stray-text"
+scenario = "Stray text."
+given.files.'benches/suites/lift.rs' = "// impl ReplayCase for DummyReplay {}\nstruct ReplayCase;"
+then.findings = [{ path = "benches/suites/lift.rs" }]
+
+[[scenarios]]
+id = "every-implementer-ends-in-replay"
+scenario = "Every implementer ends in replay."
+given.files.'benches/suites/lift.rs' = "impl ReplayCase for GoodReplay {}\nimpl ReplayCase for Bad {}"
+then.findings = [{ path = "benches/suites/lift.rs" }]
+
+[[scenarios]]
+id = "unrelated-trait"
+scenario = "Unrelated trait."
+given.files.'benches/suites/lift.rs' = "impl Display for LiftReplay {}"
+then.findings = [{ path = "benches/suites/lift.rs" }]

@@ -7,9 +7,6 @@ use ryo::languages::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-/// The pinned parse5 8.0.0 dumps of every fixture source, keyed by the source text.
-const STANDARD: &str = include_str!("../../../../../../tests/fixtures/standard/parse5.json");
-
 /// The node of a node cell; none for any other.
 fn node_id(cell: Option<&Cell>) -> Option<u32> {
     if let Some(Cell::Node(value)) = cell {
@@ -47,20 +44,10 @@ fn property_number(kind: &str) -> Option<u64> {
         .map(|(_, number)| *number)
 }
 
-/// The children of a node of the DOM whose published value is `text`, with the nodes of its properties taken out: an error unless
-/// they say exactly its properties, each once, a property the DOM leaves empty left out unless it is a value.
-fn without_properties(text: &str, descendants: Vec<Value>) -> Result<Vec<Value>, String> {
-    let published: Vec<(u64, String)> = if text.is_empty() {
-        Vec::new()
-    } else {
-        serde_json::from_str::<Vec<(u64, String)>>(text).map_err(|error| error.to_string())?
-    };
-    let wanted: Vec<(u64, &str)> = published
-        .iter()
-        .filter(|(number, value)| !value.is_empty() || *number == 4)
-        .map(|(number, value)| (*number, value.as_str()))
-        .collect();
-    let mut found = Vec::new();
+/// The children of a node of the DOM with the nodes of its properties taken out, and the properties they say as the one JSON text the
+/// independent dump publishes them in, each property's number and its value: an error when one of them holds nodes.
+fn without_properties(kind: &str, descendants: Vec<Value>) -> Result<(Vec<Value>, String), String> {
+    let mut found: Vec<(u64, String)> = Vec::new();
     let mut kept = Vec::new();
     for child in descendants {
         let kind = child.get(0).and_then(Value::as_str).unwrap_or_default();
@@ -73,29 +60,25 @@ fn without_properties(text: &str, descendants: Vec<Value>) -> Result<Vec<Value>,
                 {
                     return Err(format!("the property node {kind} holds nodes"));
                 }
-                found.push((
-                    number,
-                    child
-                        .get(1)
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                ));
+                found.push((number, child.get(1).and_then(Value::as_str).unwrap_or_default().to_owned()));
             }
             None => kept.push(child),
         }
     }
-    let found: Vec<(u64, &str)> = found
+    // the dump publishes every property its node has, an empty one too, which the leaves leave out
+    let all: &[u64] = match kind {
+        "element" => &[1, 2],
+        "attribute" => &[1, 2, 3, 4],
+        "document-type" => &[1, 5, 6],
+        "document" => &[7],
+        _ => &[4],
+    };
+    let ordered: Vec<(u64, String)> = all
         .iter()
-        .map(|(number, value)| (*number, value.as_str()))
+        .map(|number| (*number, found.iter().find(|(held, _)| held == number).map(|(_, value)| value.clone()).unwrap_or_default()))
         .collect();
-    if found == wanted {
-        Ok(kept)
-    } else {
-        Err(format!(
-            "the property nodes {found:?} do not say the node's properties {wanted:?}"
-        ))
-    }
+    let published = serde_json::to_string(&ordered).map_err(|error| error.to_string())?;
+    Ok((kept, published))
 }
 
 /// The tree under `id` as the rows say it, `[kind, text, children]`, the children in the order of their ordinals; an error
@@ -118,15 +101,15 @@ fn subtree(
         .flatten()
         .map(|(_, child)| subtree(*child, nodes, children, remaining - 1))
         .collect::<Result<Vec<_>, _>>()?;
-    let descendants = if matches!(
+    if matches!(
         *kind,
         "document" | "document-type" | "element" | "attribute" | "text" | "comment"
     ) {
-        without_properties(text, descendants)?
+        let (descendants, published) = without_properties(kind, descendants)?;
+        Ok(json!([kind, published, descendants]))
     } else {
-        descendants
-    };
-    Ok(json!([kind, text, descendants]))
+        Ok(json!([kind, text, descendants]))
+    }
 }
 
 /// The whole tree the `syntax_tree` and `syntax_child` rows say, each node under its one parent; an error when a row is
@@ -161,19 +144,6 @@ fn emitted(rows: &OracleRows) -> Result<Value, String> {
         values.sort_unstable();
     }
     subtree(0, &nodes, &children, nodes.len())
-}
-/// Compare every emitted node, attribute, namespace, decoded value, template subtree and edge; the nodes of the properties are held to
-/// the properties their node publishes, and then left out, as the dump has none.
-#[must_use]
-pub(crate) fn oracle(text: &str, rows: &OracleRows) -> Vec<String> {
-    let standard: Value = match serde_json::from_str(STANDARD) {
-        Ok(value) => value,
-        Err(error) => return vec![error.to_string()],
-    };
-    let Some(expected) = standard.get(text) else {
-        return vec!["source has no pinned parse5 8.0.0 whole-tree dump".to_owned()];
-    };
-    against(rows, expected)
 }
 
 /// Compare actual emitted rows with an independently supplied whole-tree expectation.

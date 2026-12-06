@@ -66,6 +66,8 @@ SHARED = (
     "tools",
     "rust-toolchain.toml",
     ".cargo",
+    ".vale",
+    ".vale.ini",
     "clippy.toml",
     "rustfmt.toml",
     "tastemaker",
@@ -79,6 +81,7 @@ SHARED = (
 # (typos, taplo, yamllint, editorconfig, gitleaks) and of the pull request title's (commitizen). Every pull request runs the
 # `root` and `pull-request` jobs, which read them; a change to one also checks the products whose tests read the whole tree.
 ROOT_ONLY = (
+    ".agents",
     "README.md",
     "LICENSE",
     "_typos.toml",

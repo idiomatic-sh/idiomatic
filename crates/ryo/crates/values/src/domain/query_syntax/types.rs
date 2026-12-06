@@ -36,6 +36,8 @@ pub enum Condition {
     Test(Filter),
     /// `a or b and c`: at least one alternative holds, each a list of conditions that all hold. There are two or more.
     Any(Vec<Vec<Condition>>),
+    /// `not matches(name, "^x")`: the conditions (all of them) do not hold.
+    Not(Vec<Condition>),
 }
 
 /// The columns a `select` keeps.
@@ -77,10 +79,21 @@ pub enum Alias {
 /// One column of a `select`, with the name it is kept under.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SelectColumn {
-    /// The column read.
-    pub column: ColumnReference,
+    /// What it holds.
+    pub column: SelectedValue,
     /// The name it is kept under.
     pub rename: Renaming,
+}
+
+/// What a column of a `select` holds: a column of what it reads, or a function applied to such columns and to texts.
+#[derive(Clone, Debug, PartialEq)]
+pub enum SelectedValue {
+    /// `l.name`.
+    Column(ColumnReference),
+    /// `concat(l.path, ".", l.name)`: computed from each row; the query names it with `as`.
+    Applied(WrittenApplied),
+    /// `1 as rank`: a number, the same in every row; the query names it with `as` (a quoted name is a column).
+    Constant(WrittenOperand),
 }
 
 /// A column, with the alias of the source it belongs to when the query writes one.

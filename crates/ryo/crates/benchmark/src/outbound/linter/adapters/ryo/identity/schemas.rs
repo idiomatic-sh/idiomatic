@@ -1,18 +1,18 @@
 //! The canonical identity texts a reference process is bound to, spelled exactly as receipts compare them.
 use crate::outbound::linter::types::CanonicalText;
-use ryo::linter::{ObservationKind, ObservationProducer};
-use ryo_benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations;
-use ryo_benchmark_contracts::domain::context::types::{
+use benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations;
+use benchmark_contracts::domain::context::types::{
     PreparedRuleContext, RuleConfiguration, RuleContextDeclaration,
 };
-use ryo_benchmark_contracts::domain::measurements::types::Invocation;
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
-use ryo_benchmark_contracts::domain::requests::types::{
+use benchmark_contracts::domain::measurements::types::Invocation;
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::requests::types::{
     CohortSelection, DiagnosticSwitch, InputDeclaration, ParserSelection, PerformanceOptions,
     ProviderSelection, RuleContextPreparation, SearchRoots,
 };
-use ryo_benchmark_contracts::domain::workloads::types::RuleContextProfile;
-use ryo_benchmark_contracts::domain::workloads::types::{PreparedCase, Tool};
+use benchmark_contracts::domain::workloads::types::RuleContextProfile;
+use benchmark_contracts::domain::workloads::types::{PreparedCase, Tool};
+use ryo::linter::{ObservationKind, ObservationProducer};
 use serde::Serialize;
 
 /// Explicit performance controls on the worker wire.
@@ -92,8 +92,8 @@ impl ProjectInventorySchema {
         ) && self.entries.is_empty()
     }
 }
-impl From<ryo::linter::GivenProjectInventory> for ProjectInventorySchema {
-    fn from(value: ryo::linter::GivenProjectInventory) -> Self {
+impl From<benchmark_contracts::domain::requests::types::GivenProjectInventory> for ProjectInventorySchema {
+    fn from(value: benchmark_contracts::domain::requests::types::GivenProjectInventory) -> Self {
         Self {
             entries: value
                 .entries
@@ -101,21 +101,21 @@ impl From<ryo::linter::GivenProjectInventory> for ProjectInventorySchema {
                 .map(|entry| ProjectEntrySchema {
                     path: entry.path.0.into_string(),
                     state: match entry.state {
-                        ryo::linter::ProjectEntryState::File => ProjectEntryStateSchema::File,
-                        ryo::linter::ProjectEntryState::Directory => {
+                        benchmark_contracts::domain::requests::types::ProjectEntryState::File => ProjectEntryStateSchema::File,
+                        benchmark_contracts::domain::requests::types::ProjectEntryState::Directory => {
                             ProjectEntryStateSchema::Directory
                         }
-                        ryo::linter::ProjectEntryState::Other => ProjectEntryStateSchema::Other,
-                        ryo::linter::ProjectEntryState::Missing => ProjectEntryStateSchema::Missing,
-                        ryo::linter::ProjectEntryState::Unknown => ProjectEntryStateSchema::Unknown,
+                        benchmark_contracts::domain::requests::types::ProjectEntryState::Other => ProjectEntryStateSchema::Other,
+                        benchmark_contracts::domain::requests::types::ProjectEntryState::Missing => ProjectEntryStateSchema::Missing,
+                        benchmark_contracts::domain::requests::types::ProjectEntryState::Unknown => ProjectEntryStateSchema::Unknown,
                     },
                 })
                 .collect(),
             completeness: match value.completeness {
-                ryo::linter::ProjectInventoryCompleteness::Partial => {
+                benchmark_contracts::domain::requests::types::ProjectInventoryCompleteness::Partial => {
                     ProjectInventoryCompletenessSchema::Partial
                 }
-                ryo::linter::ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
+                benchmark_contracts::domain::requests::types::ProjectInventoryCompleteness::CompleteWithinDeclaredScope => {
                     ProjectInventoryCompletenessSchema::CompleteWithinDeclaredScope
                 }
             },
@@ -125,7 +125,7 @@ impl From<ryo::linter::GivenProjectInventory> for ProjectInventorySchema {
 
 /// JSON records the authored data, with no inferred producers or exported diagnostics.
 pub(in crate::outbound::linter::adapters::ryo) fn observation_declarations_value(
-    declarations: &ryo_benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations,
+    declarations: &benchmark_contracts::domain::context::types::rule_observation_declarations::value::RuleObservationDeclarations,
 ) -> serde_json::Value {
     let entries = declarations
         .iter()

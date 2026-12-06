@@ -47,3 +47,29 @@ pub(crate) struct Spelled {
     /// Which token it is.
     pub token: Token,
 }
+
+/// Where a file's syntax is written as its elements come: the table of the old reading, or the node table of the walk. What writes a
+/// tree writes it once, through this, and both tables hold the same elements in the same order.
+pub(crate) trait Output {
+    /// Opens a node of `kind` at `start`.
+    fn enter(&mut self, kind: Kind, start: ryo::languages::Offset);
+    /// Writes a token of `kind` from `start` to `end`, with the text its library decoded from it when it has one.
+    fn token(
+        &mut self,
+        kind: Kind,
+        start: ryo::languages::Offset,
+        end: ryo::languages::Offset,
+        decoded: Option<&str>,
+    );
+    /// Closes the innermost node at `end`.
+    fn leave(&mut self, end: ryo::languages::Offset);
+    /// Records what is said of the file at a place.
+    fn diagnose(&mut self, message: &str, start: ryo::languages::Offset, end: ryo::languages::Offset);
+}
+
+/// The walk's node table, written through `Output`: every element with no field; the fields are given to the table when it is
+/// written, by `classify_written_fields`, which reads each element's role from the finished siblings.
+pub(crate) struct Numbered<'b, 'w> {
+    /// What it is written through.
+    pub builder: &'b mut ryo::languages::NodeTableBuilder<'w>,
+}

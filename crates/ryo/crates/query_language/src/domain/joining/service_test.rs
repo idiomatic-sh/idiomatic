@@ -4,7 +4,6 @@ use crate::domain::lowering::errors::LoweringError;
 use ryo_relations::domain::relations::types::Relation;
 use ryo_values::domain::plan_parts::types as parts;
 use ryo_values::domain::plans::types as plans;
-use ryo_values::domain::program::types as syntax;
 use ryo_values::domain::query_syntax::types as ast;
 use ryo_values::domain::query_tokens::types as tokens;
 type Input = fn();
@@ -35,7 +34,7 @@ fn lower(key: &str) -> Result<plans::Operation, LoweringError> {
     };
     let select = ast::Select {
         columns: ast::Columns::Listed(vec![ast::SelectColumn {
-            column: column("left", "file"),
+            column: ast::SelectedValue::Column(column("left", "file")),
             rename: ast::Renaming::Unchanged,
         }]),
         from: source("left"),
@@ -102,7 +101,7 @@ fn refusal_of(key: ast::JoinKey, filters: Vec<ast::Condition>) -> LoweringError 
     };
     let select = ast::Select {
         columns: ast::Columns::Listed(vec![ast::SelectColumn {
-            column: column("left", "file"),
+            column: ast::SelectedValue::Column(column("left", "file")),
             rename: ast::Renaming::Unchanged,
         }]),
         from: source("left"),

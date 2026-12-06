@@ -1,0 +1,46 @@
+[package]
+workspace = "../../../tmp"
+name = "idiomatic-sh-ryo-table"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Logical table operations, row keys and column indexes for Ryo"
+keywords = ["static-analysis", "query", "ryo"]
+categories = ["development-tools"]
+autobenches = false
+autotests = false
+
+[lib]
+name = "ryo_table"
+
+[dependencies]
+strum.workspace = true
+thiserror.workspace = true
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/instrumentation", version = "0.1.0" }
+rustc-hash.workspace = true
+zerocopy = { version = "=0.8.63", features = ["derive"] }
+
+[dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../tools/benchmark" }
+serde.workspace = true
+serde_json.workspace = true
+dhat.workspace = true
+divan.workspace = true
+
+[[bench]]
+name = "performance"
+path = "benches/performance.rs"
+harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
+
+[[test]]
+name = "allocations"
+path = "tests/allocations.rs"
+
+[lints]
+workspace = true

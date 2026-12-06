@@ -10,8 +10,9 @@ impl super::super::interface::sealed::Sealed for BindingEvent {}
 #[macro_export]
 #[doc(hidden)]
 macro_rules! binding_event {
-    ($callback:path) => {
+    ($callback:path $(, $($extra:tt)*)?) => {
         $callback! {
+            $( $($extra)* )?
         item BindingEvent,
         row { /// One explicit binding-analysis observation.
         BindingEventRow },
@@ -22,6 +23,9 @@ macro_rules! binding_event {
         class Code,
         scope File,
         notes Unneeded,
+        form Filled(Many(Occurrence)),
+        size PerElement,
+        keys [],
         columns {
         /// Real syntax occurrence; declaration events reuse defines.id and cleanup uses its handler.
         occurrence Occurrence: NodeId => Node;
@@ -39,6 +43,8 @@ macro_rules! binding_event {
         file File: FileId => File;
         /// Original occurrence extent, independent of evaluation order.
         span Span: Span => Span;
+        /// Namespace whose code holds the event before global/nonlocal routing.
+        lexical Lexical: NodeId => Node;
         }
         }
     };

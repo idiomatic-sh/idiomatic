@@ -1,0 +1,7 @@
+extends: existence
+message: "A date on the page: '%s'. Dates are history; state the fact."
+level: error
+nonword: true
+tokens:
+  - '\b\d{1,2} (Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\b'
+  - '\b20\d\d-\d\d-\d\d\b'

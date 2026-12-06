@@ -2,13 +2,13 @@
 //! never touching the filesystem, and trusts the fingerprints a receipt carries.
 use super::super::interface::ContextPort;
 use super::super::types::CorpusFiles;
-use ryo_benchmark_contracts::domain::artifacts::types::digest::value::ArtifactDigest;
-use ryo_benchmark_contracts::domain::context::types::CaseContext;
-use ryo_benchmark_contracts::domain::context::types::ContextBytes;
-use ryo_benchmark_contracts::domain::context::types::ContextManifest;
-use ryo_benchmark_contracts::domain::context::types::ProjectContextReceipt;
-use ryo_benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode;
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::artifacts::types::digest::value::ArtifactDigest;
+use benchmark_contracts::domain::context::types::CaseContext;
+use benchmark_contracts::domain::context::types::ContextBytes;
+use benchmark_contracts::domain::context::types::ContextManifest;
+use benchmark_contracts::domain::context::types::ProjectContextReceipt;
+use benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode;
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 
@@ -157,7 +157,7 @@ impl ContextPort for ContextFake {
         &self,
         manifest: &ContextManifest,
         actual_root: &Path,
-        dependencies: Vec<ryo::linter::ProjectDependency>,
+        dependencies: Vec<benchmark_contracts::domain::context::types::ProjectDependency>,
     ) -> Result<ProjectContextReceipt, Error> {
         let mut effective = manifest.clone();
         let mut observed = BTreeMap::new();
@@ -173,17 +173,17 @@ impl ContextPort for ContextFake {
             let sealed = manifest.auxiliary_files.contains_key(&declared)
                 || manifest.source_files.contains_key(&declared);
             let state = match dependency.state {
-                ryo::linter::ProjectDependencyState::Present(fingerprint) if sealed => {
+                benchmark_contracts::domain::context::types::ProjectDependencyState::Present(fingerprint) if sealed => {
                     Some(fingerprint)
                 }
-                ryo::linter::ProjectDependencyState::Missing if !sealed => {
+                benchmark_contracts::domain::context::types::ProjectDependencyState::Missing if !sealed => {
                     if !effective.missing.contains(&declared) {
                         effective.missing.push(declared);
                     }
                     None
                 }
-                ryo::linter::ProjectDependencyState::Present(_)
-                | ryo::linter::ProjectDependencyState::Missing => {
+                benchmark_contracts::domain::context::types::ProjectDependencyState::Present(_)
+                | benchmark_contracts::domain::context::types::ProjectDependencyState::Missing => {
                     return Err(Error::Invalid(format!(
                         "context dependency contradicts the seal: {}",
                         path.display()
@@ -213,13 +213,13 @@ impl ContextPort for ContextFake {
         let dependencies = observed
             .dependencies
             .iter()
-            .map(|(path, state)| ryo::linter::ProjectDependency {
+            .map(|(path, state)| benchmark_contracts::domain::context::types::ProjectDependency {
                 path: ryo::linter::RelativePath(
                     path.to_string_lossy().into_owned().into_boxed_str(),
                 ),
                 state: state.map_or(
-                    ryo::linter::ProjectDependencyState::Missing,
-                    ryo::linter::ProjectDependencyState::Present,
+                    benchmark_contracts::domain::context::types::ProjectDependencyState::Missing,
+                    benchmark_contracts::domain::context::types::ProjectDependencyState::Present,
                 ),
             })
             .collect();
@@ -231,10 +231,10 @@ impl ContextPort for ContextFake {
     fn receipt_text(
         &self,
         receipt: &ProjectContextReceipt,
-    ) -> Result<ryo_benchmark_contracts::domain::documents::types::text::value::CanonicalJson, Error>
+    ) -> Result<benchmark_contracts::domain::documents::types::text::value::CanonicalJson, Error>
     {
         Ok(
-            ryo_benchmark_contracts::domain::documents::types::text::value::CanonicalJson(
+            benchmark_contracts::domain::documents::types::text::value::CanonicalJson(
                 serde_json::Value::String(format!("{receipt:?}")).to_string(),
             ),
         )
@@ -284,7 +284,7 @@ impl ContextPort for RefusingContext {
         &self,
         manifest: &ContextManifest,
         actual_root: &Path,
-        dependencies: Vec<ryo::linter::ProjectDependency>,
+        dependencies: Vec<benchmark_contracts::domain::context::types::ProjectDependency>,
     ) -> Result<ProjectContextReceipt, Error> {
         ContextFake.receipt(manifest, actual_root, dependencies)
     }
@@ -299,7 +299,7 @@ impl ContextPort for RefusingContext {
     fn receipt_text(
         &self,
         receipt: &ProjectContextReceipt,
-    ) -> Result<ryo_benchmark_contracts::domain::documents::types::text::value::CanonicalJson, Error>
+    ) -> Result<benchmark_contracts::domain::documents::types::text::value::CanonicalJson, Error>
     {
         ContextFake.receipt_text(receipt)
     }

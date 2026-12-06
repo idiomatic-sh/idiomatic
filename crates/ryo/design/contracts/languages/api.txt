@@ -1,0 +1,424 @@
+# idiomatic-sh-ryo-<language>  library ryo_<language>   (one listing for the nine: css, go, html, json, markdown, python, rust, toml, typescript)
+#
+# The public interface of the nine language crates, one public item per line, sorted within each group.
+# Quotes with @<rev>:<path>:<line> are in the sheet, sections 2, 3 and 5.
+# Types named from other sheets (never redefined here): ryo_language::{LanguageConnection, WalkUseCase, ProjectUseCase,
+# FileFacts, WalkError, FactAnswer, FixedNamesError}
+# (outbound/language); ryo_language::{Relation, Column}; ryo_language::{Count, CellKind} and ryo_language::{FileTree,
+# KindSet} (domain/tree); ryo_language::Dictionary (a file's own words: a `FrozenDictionary::layer` over the language's
+# base, symbols decision 3 (B); `fixed` is place + 1 in those words, `Connection::fixed`).
+# Paths name the DEFINING crate so the listings can be checked by machine; a language crate imports `ryo_language` alone
+# and reaches every relations, table, symbols, operators and store name through its re-exports (the language listing's
+# section 4b; sheet decision 4). So IMPORTS is `language`.
+# Python's walk visitor captures the mutable per-file `Dictionary` and `walk_words` answers it. Every name the fixtures, tests and
+# benches write is a `ryo_language` re-export (its section 4b, ledger L52 and L59): `FrozenDictionary`, `ColumnSet`,
+# `ColumnNumber`, `RenderReason`, `MeasurementCount`, `CountName`, `NameRef`, `Line`, `LineColumn`, `Presence` (ledger L11); the tree
+# calls `ordinal_of`, `own_end`, `kinds_present` are domain/tree's.
+# `I: ryo_language::Instruments` carries `'static` in the trait itself (domain/measure, ledger L1), so a walk that holds a
+# clone of the kit goes into `LanguageConnection::new` and no line here writes a bound of its own.
+# A language implements ryo_language::inbound::use_cases::walk::interface::WalkUseCase (with Fillers, through ryo_language::fills!) and
+# the private project reader implements ProjectUseCase. The per-provider entries below identify both contracts.
+# The two contracts are named by their full paths; fixtures use public product types from `ryo_language::` and own their expected values (a language
+# depends on the language crate alone), and no fixture keeps a bare primitive or tuple: `FixtureText`/`FixtureRefusal`,
+# `GrownSource`, `DeclaredKey`, `WalkWords`, `WalkedRows`, `SourcePath`/`ByteSlice`, `Count`, and rust's `Matched` an
+# enum. Files: sheet section 5t.
+# Every enum lists its variants, taken from the code at 2a207464c; payloads are named (no bare primitive, no `Option`).
+
+# ---- 1. the product surface: what an edge links (including typed registration) ----
+# The public lines are in three sections. USE CASES is the contract the crate offers (its use-case or interface traits and
+# the request, report, error and value types they reach); PORTS is the contract it needs, declared here because this crate
+# uses it, or the domain contract it implements, with everything an implementer must build; FACTORIES is not a contract:
+# the wiring an edge calls. Everything else is private, listed under NO LONGER PUBLIC with `  -- SURFACE private:` and its
+# reason (the stub generator writes each as `pub(crate)`).
+
+# USE CASES
+# none: this crate offers no use case of its own
+
+# PORTS
+# none: this crate needs no port
+
+# FACTORIES (not a contract)
+pub fn ryo_css::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_go::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_html::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_json::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_markdown::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_python::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_python::linked_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub mod ryo_python::settings
+pub mod ryo_python::settings::parser_settings
+pub mod ryo_python::settings::parser_settings::value
+pub struct ryo_python::settings::parser_settings::value::PythonParserSettings  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, Hash]
+pub const fn ryo_python::settings::parser_settings::value::PythonParserSettings::new(ryo_python::settings::types::PythonTargetVersion) -> Self
+pub mod ryo_python::settings::types
+pub enum ryo_python::settings::types::PythonTargetVersion  [derives: Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash]
+    Py37
+    Py38
+    Py39
+    Py310
+    Py311
+    Py312
+    Py313
+    Py314
+    Py315
+    Latest
+pub fn ryo_rust::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_toml::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_typescript::linked<I: ryo_language::Instruments>(I) -> Result<ryo_language::LanguageConnection, ryo_language::FixedNamesError>
+pub fn ryo_css::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_go::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_html::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_json::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_markdown::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_python::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub enum ryo_python::PythonPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
+    WalkSyntax
+    WalkFinished
+    WalkModel
+    ProjectManifest
+    ProjectContext
+impl core::convert::From<ryo_python::PythonPoint> for ryo_language::PointName
+pub fn ryo_rust::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub enum ryo_rust::RustPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
+    WalkSyntax
+    WalkFinished
+    WalkTree
+    ProjectSpread
+impl core::convert::From<ryo_rust::RustPoint> for ryo_language::PointName
+pub fn ryo_toml::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub fn ryo_typescript::register<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+pub enum ryo_typescript::TypescriptPoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
+    WalkSyntax
+    WalkFinished
+    WalkRecognize
+impl core::convert::From<ryo_typescript::TypescriptPoint> for ryo_language::PointName
+pub fn ryo_python::register_with_settings<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(ryo_python::settings::parser_settings::value::PythonParserSettings, I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
+# ryo_css IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
+# ryo_css CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_go IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`
+# ryo_go CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_html IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
+# ryo_html CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_json IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
+# ryo_json CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_markdown IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
+# ryo_markdown CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_python IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
+# ryo_python CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_rust IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
+# ryo_rust CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_toml IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
+# ryo_toml CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# ryo_typescript IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
+# ryo_typescript CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
+# Classify the supplied NameText slice into its equal-length WordForm slice in one call.
+# Each language crate CALLS, privately, the language author library:
+#   `ryo_language::domain::builders::interface::Builders`, `ryo_language::domain::decoded::interface::Decoded`, `ryo_language::domain::element_reads::interface::ElementReads`,
+#   `ryo_language::domain::expansion_marks::interface::ExpansionMarks`, `ryo_language::domain::files::interface::Files`, `ryo_language::domain::flow::interface::Flow`,
+#   `ryo_language::domain::keys::interface::Keys`, `ryo_language::domain::names::interface::Names`, `ryo_language::domain::notes::interface::Notes`,
+#   `ryo_language::domain::project_context::interface::ProjectContext`, `ryo_language::domain::shapes::interface::Shapes`, `ryo_language::domain::symbol_table::interface::SymbolTable`,
+#   `ryo_language::domain::targets::interface::Targets`, `ryo_language::domain::trees::interface::Trees`, and the tree's one-pass writer `ryo_tree::tree_write::interface::TreeWrite`.
+# Each language crate CALLS, privately, `ryo_language::domain::connection::interface::Connection`
+#   (all nine walks call `file_source`, all nine `syntax_error_rows`, python `fixed`, every `fills!` expansion `filled`/`filled_keyed`), as `ConnectionService.syntax_error_rows(..)`,
+#   `.fixed(&vocabulary.fixed, handle)` with `use ryo_language::Connection`; `fixed_names::checked(..)` is `CheckedNames::try_from(..)`; the author library's services are made by `Default`.
+
+
+# NOTES on the lines above:
+# - Each `linked` builds its connection with `link!(name, walk: .., project: .., instruments: instruments)` (no `parse:`
+#   argument) and answers its `Result<LanguageConnection, FixedNamesError>` (outbound/language decision 13: build 139
+#   stopped there with `expect`); its walk's `WalkPorts` hold a clone of the kit, which the walk hands
+#   `Connection::file_source(&mut file, &instruments)` when it lends its file; python's and rust's project contracts hold a clone too
+#   (python's manifest and context points, rust's spread point). `linked_with_settings` is the same with the parser setting
+#   the Ruff benchmark sets.
+# - `PythonTargetVersion` keeps build 139's derives (settings.rs:13); its `#[default]` is `Latest`.
+# - Each private fixture target owns its expected rows and allocation samples. The package declares no Cargo features.
+# - The private python fixtures: `walk_words` interns empty text then checked names in order into the base
+#   and freezes it before returning a layer. The visitor holds the layer for fills. `walked` writes
+#   `FileTree::writer(W::KIND_COUNT)`; `walked_structured` always takes the enclosing kind sets and writes
+#   `FileTree::structured_writer`; `walked_rows` asks `fill` with `Demand::Columns` of every catalog column into the
+#   provider's local column sink; `configuration::select` answers Inherit when a fixture declares no target version.
+# - `Seen`'s variants are the tip's (2a207464c:crates/ryo/languages/python/src/fixtures/walking.rs:28) with named payloads;
+#   each `cases::Word` and `cases::Selection` lists main's variants (`cases.rs:7`, `:20`); `cases::Expect` is the case
+#   table's two answers, as the command line's `ryo_cli::cases::Expect` lists them.
+
+# NO LONGER PUBLIC
+# Private support of the owning provider tests and benches.
+pub mod ryo_css::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_css::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_css::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_css::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_go::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_go::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_go::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_go::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_html::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_html::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_html::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_html::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_json::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_json::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_json::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_json::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_markdown::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_markdown::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_markdown::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_markdown::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_python::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::walk_with_settings<I: ryo_language::Instruments>(ryo_python::settings::parser_settings::value::PythonParserSettings, I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_rust::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_rust::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_rust::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_rust::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_toml::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_toml::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_toml::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_toml::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_typescript::fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::allocation_samples<I: ryo_language::Instruments>(I, crate::fixtures::ManifestDir) -> Result<crate::fixtures::WalkAllocations, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::expected() -> crate::fixtures::Fixtures  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::walk<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_python::fixtures::contracts  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::contracts::pep621<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::contracts::pip<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::contracts::pipenv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::contracts::poetry<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::contracts::uv<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_rust::fixtures::contracts  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_rust::fixtures::contracts::project<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_typescript::fixtures::contracts  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::bun<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::npm<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::pnpm<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::svelte<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::tsconfig<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_typescript::fixtures::contracts::vue<I: ryo_language::Instruments>(I) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_python::fixtures::configuration  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::configuration::select<I: ryo_language::Instruments>(crate::fixtures::FixtureText<'_>, I) -> Result<crate::fixtures::ConfiguredFixture, crate::fixtures::FixtureRefusal>  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_python::fixtures::grown  -- local target support: no importing package consumes this helper or its types
+pub const ryo_python::fixtures::grown::SHAPES: [ryo_python::fixtures::grown::GrownShape; 5]  -- local target support: no importing package consumes this helper or its types
+pub enum ryo_python::fixtures::grown::GrownShape  [derives: Clone, Copy, Debug, PartialEq, Eq]  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::grown::grown_source(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_python::fixtures::grown::GrownSource  -- local target support: no importing package consumes this helper or its types
+pub struct ryo_python::fixtures::grown::GrownSource { .. }  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::grown::GrownSource::bytes(&self) -> ryo_language::ByteSlice<'_>  -- local target support: no importing package consumes this helper or its types
+pub mod ryo_python::fixtures::walking  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::walking::declared_keys(ryo_language::Relation) -> Vec<ryo_python::fixtures::walking::DeclaredKey>  -- local target support: no importing package consumes this helper or its types
+pub struct ryo_python::fixtures::walking::DeclaredKey { pub column: ryo_language::Column, pub place: ryo_language::Count, pub kind: ryo_language::CellKind }  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::walking::walk_words<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W) -> Result<ryo_python::fixtures::walking::WalkWords, ryo_language::FixedNamesError>  -- local target support: no importing package consumes this helper or its types
+pub struct ryo_python::fixtures::walking::WalkWords { pub words: ryo_language::Dictionary }  -- local target support: no importing package consumes this helper or its types
+pub fn ryo_python::fixtures::walking::walked<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- local target support: no importing package consumes this helper or its types
+pub enum ryo_css::CssPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_css::CssPoint::WalkSyntax  -- "css.walk.syntax"
+pub enum ryo_css::CssPoint::WalkFinished  -- "css.walk.finished"
+impl core::convert::From<ryo_css::CssPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub enum ryo_go::GoPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_go::GoPoint::WalkSyntax  -- "go.walk.syntax"
+pub enum ryo_go::GoPoint::WalkFinished  -- "go.walk.finished"
+pub enum ryo_go::GoPoint::WalkTree  -- "go.walk.tree"
+impl core::convert::From<ryo_go::GoPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub enum ryo_html::HtmlPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_html::HtmlPoint::WalkSyntax  -- "html.walk.syntax"
+pub enum ryo_html::HtmlPoint::WalkFinished  -- "html.walk.finished"
+impl core::convert::From<ryo_html::HtmlPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub enum ryo_json::JsonPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_json::JsonPoint::WalkSyntax  -- "json.walk.syntax"
+pub enum ryo_json::JsonPoint::WalkFinished  -- "json.walk.finished"
+impl core::convert::From<ryo_json::JsonPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub enum ryo_markdown::MarkdownPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_markdown::MarkdownPoint::WalkSyntax  -- "markdown.walk.syntax"
+pub enum ryo_markdown::MarkdownPoint::WalkFinished  -- "markdown.walk.finished"
+impl core::convert::From<ryo_markdown::MarkdownPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub enum ryo_toml::TomlPoint  -- SURFACE private: only this provider emits these points
+pub enum ryo_toml::TomlPoint::WalkSyntax  -- "toml.walk.syntax"
+pub enum ryo_toml::TomlPoint::WalkFinished  -- "toml.walk.finished"
+impl core::convert::From<ryo_toml::TomlPoint> for ryo_language::PointName  -- SURFACE private: conversion at the provider emission site
+pub fn ryo_css::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_go::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_html::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_json::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_markdown::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_rust::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_toml::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_typescript::fixtures::walk() -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pep621() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pip() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::pipenv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::poetry() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::contracts::uv() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_css::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_go::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_html::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_json::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_markdown::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::linked_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_rust::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_toml::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_typescript::linked() -> ryo_language::LanguageConnection  -- replaced by the line above that takes the kit
+pub fn ryo_python::fixtures::walk_with_settings(ryo_python::settings::parser_settings::value::PythonParserSettings) -> impl ryo_language::inbound::use_cases::walk::interface::WalkUseCase  -- replaced by the line above that takes the kit
+pub fn ryo_rust::fixtures::contracts::project() -> impl ryo_language::inbound::use_cases::project::interface::ProjectUseCase  -- replaced by the line above that takes the kit
+# Private, still in the crate. Each line keeps its signature; `  -- SURFACE private:` gives the reason.
+pub fn ryo_python::settings::parser_settings::value::PythonParserSettings::target_version(self) -> ryo_python::settings::types::PythonTargetVersion  -- SURFACE private: a helper of its value: no use case reaches it, and no caller or implementer outside the crate needs it
+pub mod ryo_python::fixtures::table_laws  -- local provider test target: a module of private items only
+pub fn ryo_python::fixtures::grown::pieces(ryo_python::fixtures::grown::GrownShape, ryo_language::Count) -> ryo_language::Count  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::column_kinds(ryo_language::Relation) -> &'static [ryo_language::CellKind]  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_own_count(&ryo_language::FileTree) -> ryo_language::Count  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_own_keys(&ryo_language::FileTree) -> ryo_python::fixtures::walking::Keys  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_placements(&ryo_language::FileTree, &ryo_python::fixtures::walking::Keys) -> Vec<ryo_python::fixtures::walking::Placement>  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_rows(&mut ryo_language::FileFacts<'_>, &ryo_python::fixtures::walking::Keys, ryo_language::Relation, &mut ryo_language::Dictionary) -> ryo_python::fixtures::walking::WalkedRows  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub fn ryo_python::fixtures::walking::walked_structured<W: ryo_language::inbound::use_cases::walk::interface::WalkUseCase>(&W, ryo_language::SourcePath<'_>, ryo_language::ByteSlice<'_>, &[ryo_language::Relation], &mut ryo_language::FileTree, &mut W::Scratch, &[ryo_language::KindSet], &mut dyn FnMut(ryo_language::FileFacts<'_>)) -> Result<(), ryo_language::WalkError>  -- local provider test target:  a helper: neither a use case, a port nor a factory
+pub struct ryo_python::fixtures::walking::ElementKey  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::Keys(pub Vec<ryo_python::fixtures::walking::ElementKey>)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::Placement  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::fixtures::walking::Seen  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::fixtures::walking::Seen::Element(ryo_python::fixtures::walking::ElementKey)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Other(ryo_language::NodeId)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Text(ryo_python::fixtures::walking::SeenText)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Unknown(ryo_language::UnknownReason)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::NoText  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::File  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Span(ryo_language::ByteSpan)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Number(ryo_language::Integer)  -- local provider test target: with its Seen
+pub enum ryo_python::fixtures::walking::Seen::Flag(ryo_language::Flag)  -- local provider test target: with its Seen
+pub struct ryo_python::fixtures::walking::WalkedRows { pub rows: Vec<Vec<ryo_python::fixtures::walking::Seen>>, pub answer: ryo_language::FactAnswer }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::fixtures::walking::SeenText(pub String)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub mod ryo_css::cases  -- local provider test target: a module of private items only
+pub enum ryo_css::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_css::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_css::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_css::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_css::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_css::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_css::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_css::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_css::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_css::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_css::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_go::cases  -- local provider test target: a module of private items only
+pub enum ryo_go::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_go::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_go::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_go::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_go::cases::Selection  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Selection::Matches  -- local provider test target: with its Selection
+pub enum ryo_go::cases::Selection::Differs  -- local provider test target: with its Selection
+pub enum ryo_go::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_go::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_go::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_go::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_go::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_go::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_html::cases  -- local provider test target: a module of private items only
+pub enum ryo_html::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_html::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_html::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_html::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_html::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_html::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_html::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_html::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_html::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_html::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_html::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_json::cases  -- local provider test target: a module of private items only
+pub enum ryo_json::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_json::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_json::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_json::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_json::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_json::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_json::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_json::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_json::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_json::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_json::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_markdown::cases  -- local provider test target: a module of private items only
+pub enum ryo_markdown::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_markdown::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_markdown::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_markdown::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_markdown::cases::Selection  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Selection::Matches  -- local provider test target: with its Selection
+pub enum ryo_markdown::cases::Selection::Differs  -- local provider test target: with its Selection
+pub enum ryo_markdown::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_markdown::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_markdown::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_markdown::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_markdown::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_markdown::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_python::cases  -- local provider test target: a module of private items only
+pub enum ryo_python::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_python::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_python::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_python::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_python::cases::Selection  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Selection::Matches  -- local provider test target: with its Selection
+pub enum ryo_python::cases::Selection::Differs  -- local provider test target: with its Selection
+pub enum ryo_python::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_python::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_python::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_python::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_python::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_python::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_rust::cases  -- local provider test target: a module of private items only
+pub enum ryo_rust::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_rust::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_rust::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_rust::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_rust::cases::Selection  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Selection::Matches  -- local provider test target: with its Selection
+pub enum ryo_rust::cases::Selection::Differs  -- local provider test target: with its Selection
+pub enum ryo_rust::cases::Matched  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Matched::Matches  -- local provider test target: with its Matched
+pub enum ryo_rust::cases::Matched::Misses  -- local provider test target: with its Matched
+pub enum ryo_rust::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_rust::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_rust::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_rust::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_rust::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_rust::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_toml::cases  -- local provider test target: a module of private items only
+pub enum ryo_toml::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_toml::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_toml::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_toml::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_toml::cases::Selection  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Selection::Matches  -- local provider test target: with its Selection
+pub enum ryo_toml::cases::Selection::Differs  -- local provider test target: with its Selection
+pub enum ryo_toml::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_toml::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_toml::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_toml::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_toml::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_toml::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+pub mod ryo_typescript::cases  -- local provider test target: a module of private items only
+pub enum ryo_typescript::cases::Word  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_typescript::cases::Word::Succeeds  -- local provider test target: with its Word
+pub enum ryo_typescript::cases::Word::Refuses  -- local provider test target: with its Word
+pub enum ryo_typescript::cases::Word::Fails  -- local provider test target: with its Word
+pub enum ryo_typescript::cases::Word::Rejects  -- local provider test target: with its Word
+pub enum ryo_typescript::cases::Expect<V, E>  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub enum ryo_typescript::cases::Expect::Value(V)  -- local provider test target: with its Expect
+pub enum ryo_typescript::cases::Expect::Error(E)  -- local provider test target: with its Expect
+pub struct ryo_typescript::cases::CaseName(pub &'static str)  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub struct ryo_typescript::cases::Case<I, V, E> { pub name: CaseName, pub word: Word, pub input: fn() -> I, pub expect: Expect<V, E> }  -- local provider test target: named by no use-case, port or factory signature: an inner type
+pub fn ryo_typescript::cases::run<I, V, E>(&[Case<I, V, E>], Word, impl Fn(I) -> Result<V, E>)  -- local provider test target: a helper: neither a use case, a port nor a factory
+# Items that left the public interface, with where each went.
+pub fn ryo_python::walk() -> impl ryo::languages::Walk  -- to `ryo_python::fixtures::walk()` (test support); its one caller is the python fillers bench, which no Cargo target builds at the tip
+pub fn ryo_python::walk_with_settings(PythonParserSettings) -> impl ryo::languages::Walk  -- to `ryo_python::fixtures::walk_with_settings()`
+pub fn ryo_typescript::walk() -> impl ryo::languages::Walk  -- to `ryo_typescript::fixtures::walk()`; doctest callers only
+pub fn ryo_rust::walk() -> impl ryo::languages::Walk  -- to `ryo_rust::fixtures::walk()`; doctest callers only
+pub fn ryo_go::fixtures::contracts::parse() -> impl languages::Parse  -- `ryo_go::fixtures::walk()` (Parse goes, outbound/language 5a)
+pub fn ryo_python::fixtures::contracts::parse() -> impl languages::Parse  -- `ryo_python::fixtures::walk()`
+pub fn ryo_rust::fixtures::contracts::parse() -> impl languages::Parse  -- `ryo_rust::fixtures::walk()`
+pub fn ryo_python::fixtures::table_laws::broken_laws(&NodeTable, Count, Offset) -> Vec<String>  -- pub(crate): private Python fixture helper checks source coverage from the walk’s token spans
+# Crate-internal and staying so (not counted above): the 47 pub(crate)/pub(super)/pub(in ..) traits of the nine (each language's ports and its walk's tree writers); ParseContract in each language is removed, not made private (its methods are the walk's).

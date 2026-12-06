@@ -107,6 +107,31 @@ pub enum SyntaxAcceptance {
     Undetermined,
 }
 
+/// Columns the consumer can inspect in addition to the rows of requested relations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NodeAccess<'a> {
+    /// The public graph, including parser properties and element origins.
+    Inspect(&'a [ryo_relations::domain::relations::types::Relation]),
+    /// The executor reads the native syntax columns and the requested provider rows.
+    Query(&'a [ryo_relations::domain::relations::types::Relation]),
+}
+
+/// The optional components requested in addition to the relations of a native file.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeColumns {
+    /// The child-edge roles of the tree.
+    pub fields: bool,
+    /// Project notes, which can consume parser values without a file relation.
+    pub notes: bool,
+}
+
+/// A provider’s direct writer for preorder positions, token flags and expansion origins.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeReader {
+    /// Write each parser position once and record origins of expanded elements.
+    pub read: fn(&[u8], &mut crate::domain::node_table::types::NodeTable, &mut Vec<Expanded>, &mut Vec<Flags>, NativeColumns, NodeAccess<'_>),
+}
+
 /// The element table of one file: its syntax tree in pre-order, column by column, 28 bytes for
 /// each element. An element's descendants are the `size` elements after it; the root is its own
 /// parent. The columns are cleared between files and never reallocated.
@@ -145,10 +170,10 @@ pub struct TableState(ElementsEngine);
 /// What the engine keeps of a file's table beside its columns: names, kind index, decoded texts, expansions, open nodes, notes.
 #[derive(Debug, Default)]
 pub(crate) struct ElementsEngine {
+    /// Fully parsed preorder columns lent to the native executor and the semantic readers.
+    pub native: Option<std::sync::Arc<crate::domain::node_table::types::NodeTable>>,
     /// Parser acceptance for this source; legacy providers remain conservative by default.
     pub syntax_acceptance: SyntaxAcceptance,
-    /// Source line starts, populated only when source-location is requested; storage is reused.
-    pub line_starts: crate::domain::location::types::SourceLineIndex,
     /// Whether native preorder also follows increasing source starts.
     pub source_order: SourceOrder,
     /// What each kind is called, by the number of the kind, as the file's names; no symbol for a kind none of its elements has.
@@ -175,10 +200,6 @@ pub(crate) struct ElementsEngine {
     pub embedded: Vec<ryo_relations::domain::elements::types::EmbeddedSource>,
     /// The open nodes while the table is built.
     pub open: Vec<OpenNode>,
-    /// The model the worker keeps for the language between files; the engine's, which the language never sees but through `file_model`.
-    pub scratch: LanguageScratch,
-    /// Engine-owned initialization identity for the current native population.
-    pub model_preparation: ModelPreparation,
     /// What the language kept of its read of the file for a semantic session, its parsed tree; emptied with the table.
     pub retained: LanguageScratch,
     /// The control flow graphs the language's read gave of the file's functions; emptied with the table, keeping its room.
@@ -218,28 +239,6 @@ impl std::fmt::Debug for LanguageScratch {
     }
 }
 
-/// Whether the worker's model has been initialized for the current native table.
-/// Completion appends do not change this identity; a native clear invalidates it first.
-#[derive(Debug, Default)]
-pub(crate) struct ModelPreparation {
-    /// Canonical parser settings, with room reused across generations.
-    pub configuration: Bytes,
-    /// Only native elements participate; appended expressions do not require a second resolver.
-    pub native_count: Count,
-    /// Set to `Ready` only by the common preparation boundary after provider initialization returns.
-    pub ready: ModelReadiness,
-}
-
-/// Whether the worker's model was initialized for the table it now holds.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(crate) enum ModelReadiness {
-    /// The model is not initialized, or the table changed under it.
-    #[default]
-    Stale,
-    /// The model was initialized by the common preparation boundary.
-    Ready,
-}
-
 /// What a language's syntax adapter builds a file's table through: the table, and the file's bytes
 /// the names are read from. The adapter opens a node, adds a token, closes a node, reports what the parser found (`enter_node`, `leave_node`, `token`, `diagnose`); its fields are the engine's, so it reaches nothing else.
 ///
@@ -249,9 +248,30 @@ pub(crate) enum ModelReadiness {
 #[derive(Debug)]
 pub struct TableBuilder<'a>(BuilderEngine<'a>);
 
+impl TableBuilder<'_> {
+    /// Keep decoded token values for the listed consumers and report whether they are needed.
+    /// A caller inspecting the public tree receives every property.
+    #[must_use]
+    pub fn decode_for(&mut self, relations: &[ryo_relations::domain::relations::types::Relation]) -> bool {
+        self.0.keep_decoded = self.reads_any(relations);
+        self.0.keep_decoded
+    }
+
+    /// Whether one of the given provider relations can be read from this file.
+    /// An inspectable public tree supplies every relation.
+    #[must_use]
+    pub fn reads_any(&self, relations: &[ryo_relations::domain::relations::types::Relation]) -> bool {
+        self.0.requested.is_none_or(|rows| relations.iter().any(|r| rows.contains(r)))
+    }
+}
+
 /// What a [`TableBuilder`] writes through, the engine's: the table, the names and the file's bytes.
 #[derive(Debug)]
 pub(crate) struct BuilderEngine<'a> {
+    /// Whether to retain the parser's decoded token values alongside their raw spelling.
+    pub keep_decoded: bool,
+    /// The provider relations admitted on this file in a closed query.
+    pub requested: Option<&'a [ryo_relations::domain::relations::types::Relation]>,
     /// The worker's table.
     pub elements: &'a mut Elements,
     /// The names of the tokens, interned as the table is built.
@@ -300,8 +320,6 @@ pub(crate) struct CompletionEngine<'a> {
     pub source: ByteSlice<'a>,
     /// The number the run gave the file.
     pub file: FileId,
-    /// What this completion was given: a prepared model only when the request's demand reads what completion adds.
-    pub requirement: CompletionRequirement,
 }
 
 impl<'a> From<CompletionEngine<'a>> for Completion<'a> {

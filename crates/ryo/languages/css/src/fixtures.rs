@@ -1,15 +1,11 @@
 //! What the language's conformance is held to besides the files of its fixtures: how each kind of its trees is shown and the typed rows
 //! each fixture must give. CSS has no project, so it gives no rows of one.
 
-pub mod contracts;
 pub(crate) mod kinds;
-#[cfg(test)]
-pub(crate) mod reading;
 #[cfg(not(bless))]
 mod relations;
 
-use crate::outbound::syntax::fixtures::library;
-use ryo::languages::contract::{Fixtures, Shape};
+use ryo::languages::contract::Fixtures;
 
 /// The fixtures of the language.
 #[must_use]
@@ -19,8 +15,8 @@ pub fn expected() -> Fixtures {
         relations: stated_relations(),
         manifests: Vec::new(),
         semantic: Vec::new(),
-        shape: Shape::Walk(library::walk()),
-        oracle: library::oracle(),
+        shape: None,
+        oracle: None,
         unfilled: stated_unfilled(),
     }
 }

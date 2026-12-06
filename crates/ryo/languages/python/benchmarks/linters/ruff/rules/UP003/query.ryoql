@@ -13,8 +13,7 @@ let argument_nodes = select id, file from "semantic-syntax" where kind = "call-a
 let call_wrappers = select l.call as call, r.id as wrapper, r.file as file from call_arguments as l join argument_nodes as r on l.wrapper = r.id;
 let positional_fields = select parent, child, ordinal from "semantic-child" where field = "args";
 let positional = select l.call as call, r.child as argument, r.ordinal as ordinal, l.file as file from call_wrappers as l join positional_fields as r on l.wrapper = r.parent;
-let later_positional_arguments = select l.call as call, l.argument as argument, l.file as file from positional as l join positional as r on l.call = r.call and l.file = r.file where l.ordinal > r.ordinal;
-let first_positional = antijoin(left=positional, right=later_positional_arguments, left-on=["call", "argument", "file"], right-on=["call", "argument", "file"]);
+let first_positional = group-min(from=positional, keys=["call", "file"], order="ordinal");
 let later_positionals = select l.call as call, l.argument as argument, l.file as file from positional as l join positional as r on l.call = r.call and l.file = r.file where l.ordinal < r.ordinal;
 let exactly_one_positional = antijoin(left=first_positional,right=later_positionals,left-on=["call","argument","file"],right-on=["call","argument","file"]);
 let keyword_fields = select parent, child from "semantic-child" where field = "keywords";
@@ -27,7 +26,7 @@ let direct_type_calls = select l.call as call, l.reference as reference, r.argum
 let qualified_type_functions = select id, file from "qualified-name" where path = "builtins.type";
 let qualified_type_function_calls = select l.call as call, l.file as file, l.function as reference from call_functions as l join qualified_type_functions as r on l.function = r.id and l.file = r.file;
 let qualified_type_calls = select l.call as call, l.reference as reference, r.argument as argument, l.file as file from qualified_type_function_calls as l join no_keywords as r on l.call = r.call and l.file = r.file;
-let primitive_arguments = select id, file from "literal-properties" where kind = "boolean" or kind = "string" or kind = "bytes" or kind = "integer" or kind = "float" or kind = "complex";
+let primitive_arguments = select id, file from "literal-properties" where kind in ["boolean", "string", "bytes", "integer", "float", "complex"];
 let direct_typed_calls = select l.call as call, l.reference as reference, l.file as file from direct_type_calls as l join primitive_arguments as r on l.argument = r.id and l.file = r.file;
 let qualified_typed_calls = select l.call as call, l.reference as reference, l.file as file from qualified_type_calls as l join primitive_arguments as r on l.argument = r.id and l.file = r.file;
 let candidates = select l.call as call, l.reference as reference, l.file as file, r.span as span from direct_typed_calls as l join calls as r on l.call = r.id and l.file = r.file;
@@ -43,7 +42,9 @@ let current_class = select l.reference as reference, r.related as lookup_scope, 
 let visible_current_class = select l.call as call, l.reference as reference, l.file as file, l.span as span, l.lookup_scope as lookup_scope, l.phase as phase, l.ordinal as ordinal from class_ancestors as l join current_class as r on l.reference = r.reference and l.file = r.file and l.lookup_scope = r.lookup_scope;
 let nonclass_scopes = antijoin(left=visible_scopes,right=class_scopes,left-on=["lookup_scope","file"],right-on=["id","file"]);
 let lookup_scopes = union(left=nonclass_scopes,right=visible_current_class);
-let prior_events = select name, scope, ordinal, file from "binding-event" where kind = "bind" or kind = "delete" or kind = "cleanup";
+let mutation_events = select occurrence, name, scope, ordinal, file from "binding-event" where kind = "bind" or kind = "delete" or kind = "cleanup";
+let first_mutations = group-min(from=mutation_events, keys=["scope","name","file"], order="ordinal");
+let prior_events = select name,scope,ordinal,file from first_mutations;
 let shadowed = select l.call as call, l.reference as reference from lookup_scopes as l join prior_events as r on l.lookup_scope = r.scope and l.file = r.file where r.name = "type" and r.ordinal < l.ordinal;
 let unshadowed = antijoin(left=candidates,right=shadowed,left-on=["call","reference"],right-on=["call","reference"]);
 let qualified_with_spans = select l.call as call, l.reference as reference, l.file as file, r.span as span from qualified_typed_calls as l join calls as r on l.call = r.id and l.file = r.file;
@@ -51,10 +52,9 @@ let qualified_reportable = antijoin(left=qualified_with_spans,right=unshadowed,l
 let direct_reportable = select call, reference, file, span from unshadowed;
 let reportable = union(left=direct_reportable,right=qualified_reportable);
 let candidate_locations = select l.call as id, l.file as file, l.span as span, r."start-line" as line from reportable as l join "source-location" as r on l.call = r.id and l.file = r.file;
-let violations_matches = observation_matches(candidates=candidate_locations, codes="^(?:U003|UP003)$");
-let violations_rows = select id, file, span from candidate_locations;
-let violations = antijoin(left=violations_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "UP003"});
+let violations_matches = observation_matches(candidates=candidate_locations, code="UP003");
+let emit_identity = select call as id,file,span from reportable;
+let violations = antijoin(left=emit_identity, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","UP003") as code from violations_matches where scope<2;
 observe ruf100_used as noqa_matches;
 emit violations subject file key(id);

@@ -11,8 +11,7 @@ let call_argument_nodes = select id from "semantic-syntax" where kind = "call-ar
 let argument_wrappers = select l.parent as call, r.id as arguments from "semantic-child" as l join call_argument_nodes as r on l.child = r.id;
 let positional_fields = select parent, child, ordinal from "semantic-child" where field = "args";
 let positional_arguments = select l.call as call, r.child as argument, r.ordinal as ordinal from argument_wrappers as l join positional_fields as r on l.arguments = r.parent;
-let later_positionals = select l.argument as argument from positional_arguments as l join positional_arguments as r on l.call = r.call where l.ordinal > r.ordinal;
-let first_by_rank = antijoin(left=positional_arguments, right=later_positionals, left-on=["argument"], right-on=["argument"]);
+let first_by_rank = group-min(from=positional_arguments, keys=["call"], order="ordinal");
 let first_positional = select call from first_by_rank;
 let keyword_fields = select parent, child from "semantic-child" where field = "keywords";
 let keyword_occurrences = select l.call as call, r.child as keyword from argument_wrappers as l join keyword_fields as r on l.arguments = r.parent;
@@ -30,10 +29,8 @@ let match_or_check = select call from keyword_names where name = "match" or name
 let eligible_calls = antijoin(left=without_exception,right=match_or_check,left-on=["call"],right-on=["call"]);
 let reportable = select l.function as id, r.file as file, r.span as span from eligible_calls as l join "semantic-syntax" as r on l.function = r.id;
 let candidate_locations = line_located(candidates=reportable);
-let violations_matches = observation_matches(candidates=candidate_locations, codes="^(?:PT010)$");
-let violations_rows = select id, file, span from candidate_locations;
-let violations = antijoin(left=violations_rows, right=violations_matches, left-on=[id, span], right-on=[id, span]);
-let ruf100_directives = select directive, file from violations_matches where scope < 2;
-let ruf100_used = extend(from=ruf100_directives, values={code: "PT010"});
+let violations_matches = observation_matches(candidates=candidate_locations, code="PT010");
+let violations = antijoin(left=reportable, right=violations_matches, left-on=[id, span], right-on=[id, span]);
+let ruf100_used = select directive,file,concat("","PT010") as code from violations_matches where scope<2;
 observe ruf100_used as noqa_matches;
 emit violations subject file key(id);

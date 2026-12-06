@@ -6,7 +6,7 @@
 use winnow::ascii::{digit1, multispace0, multispace1};
 use winnow::combinator::{alt, cut_err, delimited, eof, opt, preceded, separated, terminated};
 use winnow::prelude::*;
-use winnow::stream::LocatingSlice;
+use winnow::stream::{LocatingSlice, Stream};
 use winnow::token::{take_till, take_while};
 
 use super::constants::{GRAMMAR, Keyword, Mark, expectation, keyword_text, mark_text};
@@ -24,7 +24,7 @@ use ryo_values::domain::program::types::{
 };
 use ryo_values::domain::query_syntax::types::{
     Alias, Argument, ArgumentValue, Call, ColumnReference, Columns, Condition, Expression, Filter,
-    Join, JoinKey, Joining, QuerySource, Renaming, Select, SelectColumn, SourceReference,
+    Join, JoinKey, Joining, QuerySource, Renaming, Select, SelectColumn, SelectedValue, SourceReference,
     WrittenApplied, WrittenFunction, WrittenOperand, WrittenTest,
 };
 use ryo_values::domain::query_tokens::types::{
@@ -87,33 +87,41 @@ impl SyntaxPort for SyntaxWinnowAdapter {
         bundle: &ryo_values::domain::query_tokens::types::QueryBundle,
     ) -> Result<ryo_values::domain::program::types::ParsedQueryBundle, SyntaxError> {
         use ryo_values::domain::program::types::ParsedQueryBundle;
-        use ryo_values::domain::query_tokens::types::QueryOrigin;
         let root = self.read_root(bundle)?;
         let mut fragments = std::collections::BTreeMap::new();
         for (source_id, source) in bundle.modules.iter() {
-            let fragment = fragment_program
-                .parse(LocatingSlice::new(&*source.text))
-                .map_err(|error| {
-                    let said = error.inner().to_string();
-                    SyntaxError::Located {
-                        origin: QueryOrigin {
-                            source_id: source_id.clone(),
-                            span: QuerySpan {
-                                start: ByteOffset(error.offset()),
-                                end: ByteOffset(error.offset()),
-                            },
-                            trace: [].into(),
-                        },
-                        message: if said.is_empty() {
-                            expectation().to_owned()
-                        } else {
-                            said
-                        },
-                    }
-                })?;
+            let fragment = self.read_fragment(source_id, QueryView(&source.text))?;
             let _previous_fragment = fragments.insert(source_id.clone(), fragment);
         }
         Ok(ParsedQueryBundle { root, fragments })
+    }
+
+    fn read_fragment(
+        &self,
+        source_id: &ryo_values::domain::query_tokens::types::QuerySourceId,
+        text: QueryView<'_>,
+    ) -> Result<FragmentProgram, SyntaxError> {
+        use ryo_values::domain::query_tokens::types::QueryOrigin;
+        fragment_program
+            .parse(LocatingSlice::new(text.0))
+            .map_err(|error| {
+                let said = error.inner().to_string();
+                SyntaxError::Located {
+                    origin: QueryOrigin {
+                        source_id: source_id.clone(),
+                        span: QuerySpan {
+                            start: ByteOffset(error.offset()),
+                            end: ByteOffset(error.offset()),
+                        },
+                        trace: [].into(),
+                    },
+                    message: if said.is_empty() {
+                        expectation().to_owned()
+                    } else {
+                        said
+                    },
+                }
+            })
     }
 
     fn read_root(
@@ -616,9 +624,15 @@ pub(super) fn select(input: &mut Input<'_>) -> ModalResult<Select> {
     })
 }
 
-/// One column a `select` lists, with the name it is renamed to when it has one.
+/// One column a `select` lists (a column, or a function applied to columns and texts), with the name it is renamed to
+/// when it has one.
 pub(super) fn select_column(input: &mut Input<'_>) -> ModalResult<SelectColumn> {
-    let column = column_reference.parse_next(input)?;
+    let column = alt((
+        function.map(SelectedValue::Applied),
+        number.map(|value| SelectedValue::Constant(WrittenOperand::Number(value))),
+        column_reference.map(SelectedValue::Column),
+    ))
+    .parse_next(input)?;
     let rename = opt(preceded(
         (multispace1, keyword(Keyword::As), multispace1),
         name_or_string.map(|name| ColumnName(name.0)),
@@ -714,13 +728,62 @@ pub(super) fn conjunction(input: &mut Input<'_>) -> ModalResult<Vec<Condition>> 
     Ok(factors.into_iter().flatten().collect())
 }
 
-/// `(a or b)`, a condition in parentheses, or one filter.
+/// `not` a factor, `(a or b)`, a condition in parentheses, a membership in a written list, or one filter.
 pub(super) fn factor(input: &mut Input<'_>) -> ModalResult<Vec<Condition>> {
     alt((
         delimited(('(', multispace0), condition, (multispace0, ')')).map(conditions_of),
+        written_membership,
         filter.map(|test| vec![Condition::Test(test)]),
+        // The named negative glob test is a filter in its own right.
+        preceded((keyword(Keyword::Not), multispace1), factor).map(|negated| vec![Condition::Not(negated)]),
     ))
     .parse_next(input)
+}
+
+/// `left in ["a", "b"]` and `left not in ["a", "b"]`: membership in a list the query writes, where a list parameter is
+/// accepted. It is read as the comparisons that say it: `in` as one alternative for each written value, as `left = "a" or
+/// left = "b"` is, and `not in` as a `!=` for each. A list has one value at least.
+pub(super) fn written_membership(input: &mut Input<'_>) -> ModalResult<Vec<Condition>> {
+    let ((left, test, values), span) = (
+        terminated(operand, multispace1),
+        alt((
+            (keyword(Keyword::Not), multispace1, keyword(Keyword::In)).value(WrittenTest::NotEqual),
+            keyword(Keyword::In).value(WrittenTest::Equal),
+        )),
+        preceded(
+            (multispace0, '[', multispace0),
+            cut_err(terminated(
+                separated(
+                    1..,
+                    alt((
+                        string.map(WrittenOperand::Text),
+                        number.map(WrittenOperand::Number),
+                    )),
+                    (multispace0, ',', multispace0),
+                ),
+                (multispace0, opt((',', multispace0)), ']'),
+            )),
+        ),
+    )
+        .with_span()
+        .parse_next(input)?;
+    let values: Vec<WrittenOperand> = values;
+    let tests = values.into_iter().map(|right| {
+        Condition::Test(Filter {
+            left: left.clone(),
+            test,
+            right,
+            span: QuerySpan {
+                start: ByteOffset(span.start),
+                end: ByteOffset(span.end),
+            },
+        })
+    });
+    Ok(if test == WrittenTest::Equal {
+        conditions_of(tests.map(|test| vec![test]).collect())
+    } else {
+        tests.collect()
+    })
 }
 
 /// The conditions the alternatives of an `or` make: those of the one alternative, or one condition that any of them holds.
@@ -1062,16 +1125,31 @@ pub(super) fn string(input: &mut Input<'_>) -> ModalResult<WrittenLiteral> {
 
 /// Letters, digits, `_` and `-`: `trait-files`, `max-lines`, `emit`.
 pub(super) fn word<'i>(input: &mut Input<'i>) -> ModalResult<BareWord<'i>> {
-    take_while(1.., ('a'..='z', 'A'..='Z', '0'..='9', '_', '-'))
-        .map(BareWord)
-        .parse_next(input)
+    let bytes = input.as_bytes();
+    let end = bytes.iter().position(|&b| !word_byte(b)).unwrap_or(bytes.len());
+    if end == 0 {
+        return winnow::combinator::fail.parse_next(input);
+    }
+    Ok(BareWord(input.next_slice(end)))
 }
 
-/// A word that must be exactly `expected`.
+fn word_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-')
+}
+
+/// Compare only the expected spelling when alternatives try a keyword. A longer word
+/// with this prefix belongs to the next alternative, and must leave the stream untouched.
 fn keyword<'i>(
     expected: Keyword,
 ) -> impl Parser<Input<'i>, BareWord<'i>, winnow::error::ErrMode<winnow::error::ContextError>> {
-    word.verify(move |found: &BareWord<'_>| found.0 == keyword_text(expected))
+    let word = keyword_text(expected);
+    move |input: &mut Input<'i>| {
+        if input.starts_with(word) && !input.as_bytes().get(word.len()).is_some_and(|&b| word_byte(b)) {
+            Ok(BareWord(input.next_slice(word.len())))
+        } else {
+            winnow::combinator::fail.parse_next(input)
+        }
+    }
 }
 
 /// A mark of more than one character.

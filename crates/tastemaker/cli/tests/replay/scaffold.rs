@@ -1,4 +1,4 @@
-//! A language scaffolded from the real `tastemaker.toml` of ryo is whole: its crate compiles, and `tm check` finds no part
+//! A language scaffolded in a private CLI workspace is whole: its crate compiles, and `tm check` finds no part
 //! of it missing or misplaced. Findings about its content (the fixtures and rows the author writes) are the author's work and are not
 //! asked about here.
 
@@ -31,25 +31,23 @@ const PLACEMENT: [&str; 6] = [
 const PARTS: &str = "language-parts";
 const SAMPLES: &str = "allocation";
 
-/// Copies a tree, leaving out every `target` directory, each workspace file pinned to the built `tm`.
-fn copy(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Install the files declared by the private language-scaffold fixture.
+fn install_scene(from: &Path, to: &Path) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
-        let name = entry.file_name();
-        if name == "target" {
-            continue;
-        }
-        let (source, target) = (entry.path(), to.join(&name));
-        let kind = entry.file_type()?;
-        if kind.is_symlink() {
-            crate::fixes::link(&source, &target)?;
-        } else if kind.is_dir() {
-            copy(&source, &target)?;
+        let filename = entry.file_name();
+        let name = filename.to_string_lossy();
+        let destination = to.join(name.strip_suffix(".in").unwrap_or(&name));
+        if entry.file_type()?.is_dir() {
+            install_scene(&entry.path(), &destination)?;
         } else {
-            let _: u64 = std::fs::copy(&source, &target)?;
-            if name == crate::fixes::WORKSPACE_FILE {
-                crate::pinned::pinned(&target)?;
+            let _: u64 = std::fs::copy(entry.path(), &destination)?;
+            if destination
+                .file_name()
+                .is_some_and(|name| name == crate::fixes::WORKSPACE_FILE)
+            {
+                crate::pinned::pinned(&destination)?;
             }
         }
     }
@@ -133,21 +131,15 @@ fn a_report_without_its_findings_is_no_report() {
 
 #[test]
 fn a_fresh_language_compiles_and_lacks_no_part() {
-    let scratch = Path::new(env!("CARGO_TARGET_TMPDIR")).join("scaffold-language");
-    if scratch.exists() {
-        std::fs::remove_dir_all(&scratch).expect("the previous scene removed");
-    }
-    let crates = scratch.join("crates");
-    // Every lock first, so the copied ryo tree keeps its own: a version only another product's lock reads is not unread.
-    crate::locks::copy_locks(&root(), &root(), &scratch).expect("the workspace locks copied");
-    copy(&root().join("crates/ryo"), &crates.join("ryo")).expect("ryo copied");
-    // The role package the proofs of collection-members and program-implementation-boundary name as `foreign`.
-    let roles = "crates/tastemaker/cli/tests/fixtures/replay/roles";
-    copy(&root().join(roles), &scratch.join(roles)).expect("the role package copied");
-    copy(&root().join("tastemaker"), &scratch.join("tastemaker"))
-        .expect("the package tastemaker/ copied");
-    let workspace = crates.join("ryo");
-    run(Command::new("git").arg("init").arg("-q"), &scratch);
+    let scratch = tempfile::tempdir().expect("the scaffold test directory");
+    let workspace = scratch.path().join("workspace");
+    let unrelated = scratch.path().join("sibling");
+    std::fs::create_dir(&unrelated).expect("the sibling directory");
+    std::fs::write(unrelated.join("tastemaker.lock"), "unrelated invalid lock")
+        .expect("the planted lock");
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay/scaffold");
+    install_scene(&fixture, &workspace).expect("the private scaffold scene installed");
+    run(Command::new("git").args(["init", "-q"]), &workspace);
     let tastemaker = env!("CARGO_BIN_EXE_tm");
     run(
         Command::new(tastemaker).args([
@@ -186,9 +178,6 @@ fn a_fresh_language_compiles_and_lacks_no_part() {
 
     crate::contract::assert_contract(&language);
 
-    // The packages the copied workspace's lock names, fetched first: a machine that built only Tastemaker has not downloaded
-    // every one of ryo's (`addr2line`, a dependency for another target, among them), and the check itself runs offline.
-    run(Command::new("cargo").arg("fetch"), &workspace);
     run(
         Command::new("cargo")
             .args([
@@ -196,12 +185,13 @@ fn a_fresh_language_compiles_and_lacks_no_part() {
                 "-j",
                 "6",
                 "--offline",
+                "--locked",
                 "--all-targets",
                 "--all-features",
                 "-p",
             ])
             .arg(format!("idiomatic-sh-ryo-{LANGUAGE}"))
-            .env("CARGO_TARGET_DIR", env!("CARGO_TARGET_TMPDIR")),
+            .env("CARGO_TARGET_DIR", scratch.path().join("target")),
         &workspace,
     );
 
@@ -211,7 +201,17 @@ fn a_fresh_language_compiles_and_lacks_no_part() {
         "the scaffolded language lacks or misplaces parts:\n{}",
         misplaced.join("\n")
     );
-    std::fs::remove_dir_all(&scratch).expect("the scene removed");
+    let locks = Command::new("git")
+        .args(["ls-files", "--others", "--", ":(glob)**/tastemaker.lock"])
+        .current_dir(&workspace)
+        .output()
+        .expect("enumerate locks in the generated workspace");
+    assert!(locks.status.success());
+    assert_eq!(locks.stdout, b"tastemaker.lock\n");
+    assert_eq!(
+        std::fs::read(workspace.join("tastemaker.lock")).expect("the workspace lock"),
+        std::fs::read(fixture.join("tastemaker.lock.in")).expect("the private fixture lock"),
+    );
 }
 
 /// A capture supplied for a collection also names the nested item the collection requires.

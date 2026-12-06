@@ -1,0 +1,56 @@
+description = "Place traits in interface.rs and implement domain operations as module functions or required trait items."
+why = "The concept's service or schema exports its operations as module functions. A contract declares its methods on a trait, and explicit trait implementations remain available. An inherent impl gives the type its own associated namespace, including named constants. A locally invented trait in service.rs can hide the same type-attached API. Review the contract and its callers to establish whether the domain actually owns it."
+
+query = '''
+let nodes = select id, kind, file, span from "syntax-tree" where text = "";
+let impls = select * from nodes where kind = "impl";
+let for-words = select id from "syntax-tree" where kind = "for-kw";
+let trait-impls = select l.parent as id from "syntax-child" as l join for-words as r on l.child = r.id;
+let inherent = antijoin(left=impls, right=trait-impls, left-on=["id"], right-on=["id"]);
+let impl-locations = project(from=inherent, columns=["file", "span"]);
+let impl-findings = extend(from=impl-locations, values={"problem": "is an inherent impl"});
+let hidden = select file, span from nodes where kind = "trait" and not glob_any(file, "{interface.rs,**/interface.rs}");
+let trait-findings = extend(from=hidden, values={"problem": "declares a trait outside interface.rs"});
+let findings = union(left=impl-findings, right=trait-findings);
+emit findings subject "file" key("span", "problem");
+'''
+
+[diagnostic]
+primary = "span"
+message = "this domain role {problem}"
+help = "Declare a shared trait contract in interface.rs. Use module functions and named constants for other domain operations. Keep genuine trait implementations in the role that owns their behavior."
+
+[given]
+include = ["src/*/interface.rs", "src/*/service.rs", "src/*/schema.rs", "src/*/types.rs", "src/*/constants.rs", "src/*/*/item.rs"]
+
+[[scenarios]]
+id = "operations-and-trait-implementations"
+scenario = "Data owns its representation, a service exports an operation, and the contract has an implementation."
+given.files.'src/lookup/interface.rs' = 'pub trait Lookup { fn find(&self, key: u32) -> Option<super::types::Count>; }'
+given.files.'src/lookup/types.rs' = 'pub struct Count(pub usize);'
+given.files.'src/lookup/service.rs' = '''
+use super::types::Count;
+pub fn first(rows: &[u32], key: u32) -> Option<Count> {
+    rows.iter().position(|row| *row == key).map(Count)
+}
+impl Lookup for Index { fn find(&self, key: u32) -> Option<Count> { first(&self.rows, key) } }
+'''
+
+[[scenarios]]
+id = "moving-an-impl-cannot-change-its-role"
+scenario = "An inherent constructor or operation is refused in the service, schema and types alike."
+given.files.'src/lookup/service.rs' = 'impl InlineKey { pub fn of(rows: &[u32]) -> Self { Self(rows.to_vec()) } }'
+given.files.'src/lookup/schema.rs' = 'impl Schema { pub fn width(&self) -> usize { self.0.len() } }'
+given.files.'src/lookup/types.rs' = 'impl Count { pub fn new(value: u32) -> Self { Self(value) } }'
+then.findings = [{ path = "src/lookup/service.rs", line = 1 }, { path = "src/lookup/schema.rs", line = 1 }, { path = "src/lookup/types.rs", line = 1 }]
+
+[[scenarios]]
+id = "local-method-trait-and-associated-constant"
+scenario = "A helper trait restores method calls even when it has an implementation. A type-attached constant is also an inherent item."
+given.files.'src/lookup/service.rs' = '''
+pub trait CountOps { fn grow(&self) -> Count; }
+impl CountOps for Count { fn grow(&self) -> Count { Count(self.0 + 1) } }
+'''
+given.files.'src/lookup/constants.rs' = 'impl Count { pub const ZERO: Self = Self(0); }'
+given.files.'src/operators/filter/item.rs' = 'trait FilterOps { fn apply(&self); }'
+then.findings = [{ path = "src/lookup/service.rs", line = 1 }, { path = "src/lookup/constants.rs", line = 1 }, { path = "src/operators/filter/item.rs", line = 1 }]

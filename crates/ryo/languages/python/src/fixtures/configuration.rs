@@ -1,7 +1,6 @@
 //! Source-declared targets of the pinned Python parser suite, confined to fixture setup.
-use crate::outbound::syntax::fixtures::library;
 use crate::settings::{PythonParserSettings, PythonTargetVersion};
-use ryo::languages::contract::{ConfiguredFixture, Shape};
+use ryo::languages::contract::ConfiguredFixture;
 use serde::Deserialize;
 
 /// Only target selection is part of this fixture contract; other upstream options stay unchanged.
@@ -47,12 +46,10 @@ fn declared_target(text: &str) -> Result<Option<String>, String> {
     Ok(declared.flatten())
 }
 
-/// Construct matching parser, shape, and row callbacks using a validated target.
-fn configured<const MINOR: u8>(target: PythonTargetVersion) -> ConfiguredFixture {
+/// Construct the language for a validated target.
+fn configured(target: PythonTargetVersion) -> ConfiguredFixture {
     ConfiguredFixture {
         language: crate::linked_with_settings(PythonParserSettings::new(target)),
-        shape: Shape::Walk(library::walk_for::<MINOR>()),
-        oracle: library::oracle_for::<MINOR>(),
     }
 }
 
@@ -65,15 +62,15 @@ pub fn select(text: &str) -> Result<Option<ConfiguredFixture>, String> {
         return Ok(None);
     };
     let selected = match target.as_str() {
-        "3.7" => configured::<7>(PythonTargetVersion::Py37),
-        "3.8" => configured::<8>(PythonTargetVersion::Py38),
-        "3.9" => configured::<9>(PythonTargetVersion::Py39),
-        "3.10" => configured::<10>(PythonTargetVersion::Py310),
-        "3.11" => configured::<11>(PythonTargetVersion::Py311),
-        "3.12" => configured::<12>(PythonTargetVersion::Py312),
-        "3.13" => configured::<13>(PythonTargetVersion::Py313),
-        "3.14" => configured::<14>(PythonTargetVersion::Py314),
-        "3.15" => configured::<15>(PythonTargetVersion::Py315),
+        "3.7" => configured(PythonTargetVersion::Py37),
+        "3.8" => configured(PythonTargetVersion::Py38),
+        "3.9" => configured(PythonTargetVersion::Py39),
+        "3.10" => configured(PythonTargetVersion::Py310),
+        "3.11" => configured(PythonTargetVersion::Py311),
+        "3.12" => configured(PythonTargetVersion::Py312),
+        "3.13" => configured(PythonTargetVersion::Py313),
+        "3.14" => configured(PythonTargetVersion::Py314),
+        "3.15" => configured(PythonTargetVersion::Py315),
         _ => return Err(format!("unsupported fixture target-version {target:?}")),
     };
     Ok(Some(selected))

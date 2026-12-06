@@ -6,12 +6,12 @@ use crate::outbound::engine::types::{
     EngineConfiguration, EngineRun, loaded_engine_session::value::LoadedEngineSession,
 };
 use crate::outbound::engine::types::{FrontendDiagnosticProjection, Retention};
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::reports::types::{BenchmarkFinding, PairCount, RunReport};
+use benchmark_contracts::domain::requests::types::WorkerRequest;
 use ryo::linter::{
-    self, Cache, Cell, Corpus, Languages, LintRequest, MemoryBudget, Rule, RuleId, Slot, WorkerPool,
+    self, Cache, Cell, Corpus, Languages, LintRequest, Rule, RuleId, Slot, WorkerPool,
 };
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
-use ryo_benchmark_contracts::domain::reports::types::{BenchmarkFinding, PairCount, RunReport};
-use ryo_benchmark_contracts::domain::requests::types::WorkerRequest;
 use std::collections::BTreeMap;
 
 /// Runs authored queries through the SDK with the injected language registry.
@@ -63,7 +63,6 @@ impl EngineLocalAdapter {
             let built = linter::Linter::new(
                 self.languages.clone(),
                 Self::pool()?,
-                MemoryBudget::Machine,
                 Cache::None,
             );
             return Ok(self.kept_linter.get_or_init(|| built));
@@ -71,7 +70,6 @@ impl EngineLocalAdapter {
         Ok(own.insert(linter::Linter::new(
             self.languages.clone(),
             Self::pool()?,
-            MemoryBudget::Machine,
             cache,
         )))
     }
@@ -164,47 +162,6 @@ struct LocalEngineSession<'a> {
     _trace: Option<tracing_chrome::FlushGuard>,
 }
 impl EngineExecution for LocalEngineSession<'_> {
-    fn compile(
-        &self,
-        rules: &BTreeMap<RuleId, Rule>,
-        configuration: &EngineConfiguration,
-    ) -> Option<Result<BTreeMap<RuleId, std::time::Duration>, Error>> {
-        (self.adapter.retention == Retention::PerVerification).then_some(())?;
-        let mut own = None;
-        let engine = match self.adapter.engine(&mut own, Cache::None) {
-            Ok(engine) => engine,
-            Err(error) => return Some(Err(error)),
-        };
-        // The rules and relations the run is given, each alone first and the cache keeping what compiled.
-        let mut compiled = BTreeMap::new();
-        let mut together = Vec::new();
-        for (id, rule) in rules {
-            let started = std::time::Instant::now();
-            if engine
-                .prepare(
-                    &BTreeMap::from([(id.clone(), rule.clone())]),
-                    &configuration.hosted,
-                )
-                .is_ok()
-            {
-                let _previous = compiled.insert(id.clone(), started.elapsed());
-            } else {
-                together.push(id.clone());
-            }
-        }
-        // A rule that reads what other rules produce compiles only beside its producers, as a run compiles it: all the rules
-        // together, the rest already compiled and skipped, the time shared among the rules that needed it.
-        if !together.is_empty() {
-            let started = std::time::Instant::now();
-            if engine.prepare(rules, &configuration.hosted).is_ok() {
-                let share = started.elapsed() / u32::try_from(together.len()).unwrap_or(1);
-                for id in together {
-                    let _previous = compiled.insert(id, share);
-                }
-            }
-        }
-        Some(Ok(compiled))
-    }
     fn configuration_files(&self) -> Result<Vec<linter::RelativePath>, Error> {
         configuration_files(self.request, &self.adapter.languages)
     }
@@ -230,46 +187,42 @@ impl EngineExecution for LocalEngineSession<'_> {
         // The files run on rayon's own pool size: `RAYON_NUM_THREADS` when the caller sets it (the harness sets one), else one
         // thread per core.
         let cache = match &request.state {
-            ryo_benchmark_contracts::domain::requests::types::WorkerState::Fresh => Cache::None,
-            ryo_benchmark_contracts::domain::requests::types::WorkerState::Retained(path) => {
+            benchmark_contracts::domain::requests::types::WorkerState::Fresh => Cache::None,
+            benchmark_contracts::domain::requests::types::WorkerState::Retained(path) => {
                 Cache::At(path.clone())
             }
         };
         let (corpus, beside) = match request.project_context_mode {
-            ryo_benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::Isolated => {
+            benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::Isolated => {
                 (Corpus::Given(sources), vec![])
             }
-            ryo_benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::ListedDisk => {
+            benchmark_contracts::domain::context::types::project_context_mode::value::ProjectContextMode::ListedDisk => {
                 (Corpus::Listed(request.files.clone()), sources)
             }
         };
         let retained_rules: std::collections::BTreeSet<RuleId> = rules.keys().cloned().collect();
         let mut own = None;
         let engine = adapter.engine(&mut own, cache)?;
-        let report = linter::lint_with(
-            engine,
-            LintRequest {
+        let report = engine.lint(vec![LintRequest {
                 source_language: match &request.source_language {
-                    ryo_benchmark_contracts::domain::requests::types::ProviderSelection::Unspecified => ryo::linter::SourceLanguage::Recognized,
-                    ryo_benchmark_contracts::domain::requests::types::ProviderSelection::Selected(name) => ryo::linter::SourceLanguage::Named(
+                    benchmark_contracts::domain::requests::types::ProviderSelection::Unspecified => ryo::linter::SourceLanguage::Recognized,
+                    benchmark_contracts::domain::requests::types::ProviderSelection::Selected(name) => ryo::linter::SourceLanguage::Named(
                         ryo::languages::LanguageName(name.0.clone().into()),
                     ),
                 },
                 root: request.root.clone(),
                 project_search_scope: match &request.project_search_roots {
-                    ryo_benchmark_contracts::domain::requests::types::SearchRoots::Undeclared => ryo::linter::ProjectSearchScope::Undeclared,
-                    ryo_benchmark_contracts::domain::requests::types::SearchRoots::Declared(roots) => {
+                    benchmark_contracts::domain::requests::types::SearchRoots::Undeclared => ryo::linter::ProjectSearchScope::Undeclared,
+                    benchmark_contracts::domain::requests::types::SearchRoots::Declared(roots) => {
                         ryo::linter::ProjectSearchScope::Declared(roots.clone())
                     }
                 },
-                given_project_inventory: request.given_project_inventory.clone(),
                 rules,
                 files: vec![],
                 hosted,
                 corpus,
                 beside,
-            },
-        )
+            }]).pop().unwrap_or_else(|| Err(linter::LintError::Execution { reason: "the linter answered no request".into() }))
         .map_err(|error| Error::Invalid(error.to_string()))?;
         super::schemas::refuse_incomplete(
             &report.unknowns,
@@ -293,19 +246,20 @@ impl EngineExecution for LocalEngineSession<'_> {
             .collect();
         let skips_count = skipped.len();
         let diagnostics = diagnostic_findings(report.findings)?;
-        let dependencies = report.dependencies;
+        // The linter no longer reports the dependencies a run examined (nothing read them but this crate's context receipts).
+        let dependencies = Vec::new();
         Ok(EngineRun {
             dependencies,
             report: RunReport {
                 execution_metadata:
-                    ryo_benchmark_contracts::domain::reports::types::ExecutionMetadata::Complete,
+                    benchmark_contracts::domain::reports::types::ExecutionMetadata::Complete,
                 project_context:
-                    ryo_benchmark_contracts::domain::reports::types::ProjectContext::NotRequested,
+                    benchmark_contracts::domain::reports::types::ProjectContext::NotRequested,
                 diagnostics,
                 skipped,
                 coverage:
-                    ryo_benchmark_contracts::domain::reports::types::CoverageAccounting::Accounted(
-                        ryo_benchmark_contracts::domain::reports::types::RuleCoverage {
+                    benchmark_contracts::domain::reports::types::CoverageAccounting::Accounted(
+                        benchmark_contracts::domain::reports::types::RuleCoverage {
                             selected: PairCount(selected_pairs),
                             evaluated: PairCount(
                                 selected_pairs.checked_sub(skips_count).ok_or_else(|| {
@@ -349,10 +303,10 @@ fn diagnostic_findings(findings: Vec<linter::Finding>) -> Result<Vec<BenchmarkFi
         diagnostics.push(BenchmarkFinding {
             rule: finding.rule,
             file,
-            start: ryo_benchmark_contracts::domain::reports::types::SourceByteOffset(
+            start: benchmark_contracts::domain::reports::types::SourceByteOffset(
                 usize::try_from(span.start.0).map_err(|error| Error::Invalid(error.to_string()))?,
             ),
-            end: ryo_benchmark_contracts::domain::reports::types::SourceByteOffset(
+            end: benchmark_contracts::domain::reports::types::SourceByteOffset(
                 usize::try_from(span.end.0).map_err(|error| Error::Invalid(error.to_string()))?,
             ),
         });
@@ -366,10 +320,10 @@ fn configuration_files(
     languages: &Languages,
 ) -> Result<Vec<linter::RelativePath>, Error> {
     let selected_language = match &request.source_language {
-        ryo_benchmark_contracts::domain::requests::types::ProviderSelection::Selected(name) => {
+        benchmark_contracts::domain::requests::types::ProviderSelection::Selected(name) => {
             Some(name.0.as_str())
         }
-        ryo_benchmark_contracts::domain::requests::types::ProviderSelection::Unspecified => None,
+        benchmark_contracts::domain::requests::types::ProviderSelection::Unspecified => None,
     };
     let matching: Vec<_> = match selected_language {
         Some(selected) => languages

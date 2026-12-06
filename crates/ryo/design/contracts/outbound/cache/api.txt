@@ -1,0 +1,159 @@
+# idiomatic-sh-ryo-cache  library ryo_cache
+#
+# The public interface of outbound/cache, one public item per line, grouped and sorted within each group. Compared with
+# the built crate by cargo public-api with all features. Derives appear on their declarations.
+# The quotes behind each line are in sheet.md, sections 2 to 5, each with @<rev>:<path>:<line>. "K" below is
+# ba657e79b (branch claude/kept-cache-findings-only), crates/ryo/crates/sdk/src/resources/linter/lint/kept.rs.
+# The built crate keeps its nu-hex modules (outbound/cache/{interface, types, errors, factory, adapters/{file, memory,
+# discard}}, domain/records); the flat `pub use` re-exports every PORTS type not under `outbound::cache::interface`.
+# Owns: what a run keeps for the next run. It knows a kept record only as bytes under a key: it does not know a rule, a
+# file, a finding, a plan or a table, so no plan and no cross-file column can cross it as a typed value (spec decision 4).
+# What a record says, which rules may be replayed and which file a key names are inbound/lint's; reading the corpus's
+# files and stamps is outbound/corpus's. The cache reads and writes its own directory and nothing else.
+# A full scope hit replays the cross-file rules (`KeptScope.whole`, sheet 5b'). The `Box` forwarding impl makes a
+# `Box<dyn CachePort>` a `CachePort` itself, so the contract table runs every store through one type. `keep` writes
+# nothing when complete encoded bytes equal the file under the publication lock. IMPORTS: measure (the measuring
+# adapter). Outside: tempfile, blake3, object (the build id), thiserror.
+# inbound/lint's kept-run adapter `kept_run::factory::cached(C)` is the only caller of `read` and `keep`; the product
+# composes `memory` or `file` into it; `discard` is the tests' null store (spec decision 8, section 9). `running_build`
+# makes the build identity the edge hands `file` (build 139's read, stored.rs:446-454), or `CacheError::Unidentified`. The key and record builders stay
+# public (decision 9: checklist A2 counts the one builder and reader of a reachable type as reachable).
+# A file keep that fails before replacement leaves the previous file intact. After replacement, directory sync failure
+# leaves the complete new file visible with unknown crash durability. Either error is Unwritable; lint emits
+# `publish completed session: {e}` and returns its computed answers.
+# No public line returns or holds an `Option`: `Kept::find -> ScopeLookup { Found, Missing }`; `RecordReader::number`
+# and `bytes -> Result<_, RecordTruncated>`. No bare integer, byte slice or text in a public line (`KeyField`,
+# `RecordBytes`, `RecordNumber`, `CacheFailure`, `CacheDirectory`); the three stores and `running_build` sit at
+# `ryo_cache::outbound::cache::factory::*`. Lint frames the observed file version on the cached path.
+# Main has 21 public items for the concept (26 with variants) plus the 24 data types of ryo_values::domain::stores its
+# calls carry; the tip has 160 public declarations in four files and no trait; K has 1 (sheet section 5g).
+#
+# Sections (owner: "the ONLY contracts that we should see are the use cases"): the USE CASES section is the contract the
+# crate offers; the PORTS section is the contract it declares or implements, with everything an implementer must build;
+# the FACTORIES section is not a contract: the wiring an edge calls. The NO LONGER PUBLIC section lists what is not
+# public, with the reason after `  -- `.
+
+# USE CASES
+# none: this crate offers no use case; lint's cached adapter holds its one storage port
+
+
+# PORTS
+pub trait ryo_cache::outbound::cache::interface::CachePort: Send + Sync
+pub fn ryo_cache::outbound::cache::interface::CachePort::keep(&self, &ryo_cache::Kept) -> Result<(), ryo_cache::CacheError>
+impl<C: ryo_cache::outbound::cache::interface::CachePort + ?Sized> ryo_cache::outbound::cache::interface::CachePort for std::boxed::Box<C>
+pub fn ryo_cache::outbound::cache::interface::CachePort::read(&self) -> Result<ryo_cache::Kept, ryo_cache::CacheError>
+pub fn ryo_cache::Kept::find(&self, &ryo_cache::KeptKey) -> ryo_cache::ScopeLookup<'_>
+pub fn ryo_cache::Kept::put(&mut self, ryo_cache::KeptKey, ryo_cache::KeptScope)
+pub struct ryo_cache::RecentScope<'a> { pub key: &'a ryo_cache::KeptKey, pub scope: &'a ryo_cache::KeptScope }
+pub fn ryo_cache::Kept::recent(&self) -> impl Iterator<Item = ryo_cache::RecentScope<'_>>
+pub fn ryo_cache::Kept::merge(&mut self, &ryo_cache::Kept)
+pub struct ryo_cache::Kept  [derives: Clone, Debug, Default, PartialEq, Eq]
+pub struct ryo_cache::KeptKey  [derives: Clone, Copy, Debug, Hash, PartialEq, Eq, PartialOrd, Ord]
+pub fn ryo_cache::KeptKey::field(&self) -> ryo_cache::KeyField<'_>
+pub struct ryo_cache::KeptRecord  [derives: Clone, Debug, PartialEq, Eq]
+pub struct ryo_cache::KeptScope { pub whole: ryo_cache::KeptRecord, pub files: std::collections::BTreeMap<ryo_cache::KeptKey, ryo_cache::KeptRecord> }  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_cache::ScopeLookup<'k>  [derives: Debug, PartialEq, Eq]
+pub enum ryo_cache::ScopeLookup::Found(&'k ryo_cache::KeptScope)
+pub enum ryo_cache::ScopeLookup::Missing
+pub fn ryo_cache::KeyWriter::field(&mut self, ryo_cache::KeyField<'_>)
+pub fn ryo_cache::KeyWriter::key(self) -> ryo_cache::KeptKey
+pub fn ryo_cache::KeyWriter::new() -> ryo_cache::KeyWriter
+pub struct ryo_cache::KeyWriter  [derives: Default]
+pub fn ryo_cache::RecordReader::bytes(&mut self) -> Result<ryo_cache::RecordBytes<'r>, ryo_cache::RecordTruncated>
+pub fn ryo_cache::RecordReader::new(&'r ryo_cache::KeptRecord) -> ryo_cache::RecordReader<'r>
+pub fn ryo_cache::RecordReader::number(&mut self) -> Result<ryo_cache::RecordNumber, ryo_cache::RecordTruncated>
+pub struct ryo_cache::RecordReader<'r>
+pub struct ryo_cache::RecordTruncated  [derives: Clone, Copy, Debug, PartialEq, Eq]
+pub fn ryo_cache::RecordWriter::bytes(&mut self, ryo_cache::RecordBytes<'_>)
+pub fn ryo_cache::RecordWriter::new() -> ryo_cache::RecordWriter
+pub fn ryo_cache::RecordWriter::number(&mut self, ryo_cache::RecordNumber)
+pub fn ryo_cache::RecordWriter::record(self) -> ryo_cache::KeptRecord
+pub struct ryo_cache::RecordWriter  [derives: Default]
+pub struct ryo_cache::KeyField<'a>
+impl<'a> From<&'a [u8]> for ryo_cache::KeyField<'a>
+pub struct ryo_cache::RecordBytes<'a>
+impl<'a> From<&'a [u8]> for ryo_cache::RecordBytes<'a>
+impl AsRef<[u8]> for ryo_cache::RecordBytes<'_>
+pub struct ryo_cache::RecordNumber  [derives: Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord]
+impl From<u64> for ryo_cache::RecordNumber
+impl From<ryo_cache::RecordNumber> for u64
+pub struct ryo_cache::RecordTag  [derives: Clone, Copy, Debug, PartialEq, Eq]
+impl From<u8> for ryo_cache::RecordTag
+impl From<ryo_cache::RecordTag> for u8
+pub fn ryo_cache::RecordWriter::tag(&mut self, ryo_cache::RecordTag)
+pub fn ryo_cache::RecordReader::tag(&mut self) -> Result<ryo_cache::RecordTag, ryo_cache::RecordTruncated>
+pub enum ryo_cache::CacheError  [derives: Clone, Debug, PartialEq, Eq]
+pub enum ryo_cache::CacheError::Unreadable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
+pub enum ryo_cache::CacheError::Unwritable { directory: ryo_cache::CacheDirectory, reason: ryo_cache::CacheFailure }
+pub enum ryo_cache::CacheError::Unidentified { reason: ryo_cache::CacheFailure }
+impl core::fmt::Display for ryo_cache::CacheError
+impl core::error::Error for ryo_cache::CacheError
+pub struct ryo_cache::CacheFailure  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl From<String> for ryo_cache::CacheFailure
+pub struct ryo_cache::CacheDirectory(pub std::path::PathBuf)  [derives: Clone, Debug, PartialEq, Eq, Hash]
+
+# FACTORIES (not a contract)
+pub fn ryo_cache::outbound::cache::factory::discard<I: instrumentation::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::file<I: instrumentation::Instruments>(ryo_cache::CacheLocation, I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::memory<I: instrumentation::Instruments>(I) -> impl ryo_cache::outbound::cache::interface::CachePort
+pub fn ryo_cache::outbound::cache::factory::running_build() -> Result<ryo_cache::BuildIdentity, ryo_cache::CacheError>
+pub struct ryo_cache::BuildIdentity  [derives: Clone, Debug, PartialEq, Eq, Hash]
+impl From<String> for ryo_cache::BuildIdentity
+pub struct ryo_cache::CacheLocation { pub directory: ryo_cache::CacheDirectory, pub build: Result<ryo_cache::BuildIdentity, ryo_cache::CacheError> }
+
+# NO LONGER PUBLIC
+pub enum ryo_cache::CachePoint  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::Read  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::ReadIo  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::ReadDecode  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::Keep  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::KeepEncode  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub ryo_cache::CachePoint::KeepIo  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+impl core::convert::From<ryo_cache::CachePoint> for instrumentation::PointName  -- SURFACE private: private instrumentation vocabulary; external tools observe stable point names
+pub fn ryo_cache::KeptKey::from_field(ryo_cache::KeyField<'_>) -> Result<ryo_cache::KeptKey, ryo_cache::RecordTruncated>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers
+impl From<ryo_cache::RecordBytes<'_>> for ryo_cache::KeptRecord  -- omitted trait impl: raw container codec stays inside the file adapter; lint uses framed writers and readers
+pub fn ryo_cache::KeptRecord::bytes(&self) -> ryo_cache::RecordBytes<'_>  -- SURFACE private: raw container codec stays inside the file adapter; lint uses framed writers and readers
+impl AsRef<[u8]> for ryo_cache::KeyField<'_>  -- omitted trait impl: KeyWriter consumes the borrowed field inside cache
+impl From<ryo_cache::CacheFailure> for String  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl AsRef<str> for ryo_cache::CacheFailure  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl From<ryo_cache::BuildIdentity> for String  -- omitted trait impl: text extraction is local to cache display and file encoding
+impl AsRef<str> for ryo_cache::BuildIdentity  -- omitted trait impl: text extraction is local to cache display and file encoding
+pub ryo_cache::CachePoint::Keeps  -- not built (flag F4: the point of the removed `keeps`)
+pub enum ryo_cache::CacheKeeping  -- not built (flag F4: with `keeps`)
+pub enum ryo_cache::CacheKeeping::Keeps  -- not built (flag F4: with `keeps`)
+pub enum ryo_cache::CacheKeeping::Discards  -- not built (flag F4: with `keeps`)
+pub fn ryo_cache::outbound::cache::interface::CachePort::keeps(&self) -> ryo_cache::CacheKeeping  -- not built (flag F4: lint never asks; the kept-run adapter it is handed decides)
+pub fn ryo_cache::outbound::cache::factory::discard() -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+pub fn ryo_cache::outbound::cache::factory::file(ryo_cache::CacheLocation) -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+pub fn ryo_cache::outbound::cache::factory::memory() -> impl ryo_cache::outbound::cache::interface::CachePort  -- public in the form that takes the measuring adapter
+# Items of main, build 139 and K that are not public here, with their fates:
+# On main (f4ae3bd802), core's lint_store has 21 public items (26 with variants); all leave core. Carried, renamed or
+# narrowed (lines above): LintStorePort, keeps, ReadStore::keep, StoreKeeping (+2 variants), LintStoreError (+2 of its 3
+# variants), Store, CacheDirectory, BuildIdentity, memory, discard, postcard. Gone:
+pub trait ryo_core::outbound::lint_store::interface::ReadStore (+ tables, handed, read_old, begin_old_rows, stage_words, read_staged, keep)  -- the old engine's kept tables, handed words and staged rows: the draft keeps no table and no word (sheet decision 1)
+pub trait ryo_core::outbound::lint_store::interface::OldRowBatch (+ read)  -- same
+pub fn ryo_core::outbound::lint_store::interface::LintStorePort::stored  -- `CachePort::read`
+pub enum ryo_core::outbound::lint_store::errors::LintStoreError::NothingRead  -- see `CacheError`
+pub fn ryo_core::outbound::lint_store::factory::postcard  -- `ryo_cache::file` (the form is the adapter's, not postcard's tables)
+# The data types those calls carried, in ryo_values::domain::stores (24 public items on main, 27 on the tip, where no
+# store reads them any more): Stored, StoredFrontier, BucketsWanted, KeptRows, StagedRow, FileAgain, StoredHanded,
+# ReadHanded, HandedRows, StoredFrontierProof, ReadWords, ReadWordPayload, StoreSnapshot, OldWords, StoredWords,
+# StoredText, StoredNotes, StoredCovered, Crossing, StoredRule, StoredFile, StoredFrontierReadiness, MadeAgain, Reuse
+# -- none crosses the draft; their fate is the values split (plan 10.5), not this crate.
+# On the perf tip (2a207464c): 160 public declarations in executor/src/check_session/replay/stored.rs (78),
+# stored/request_answers.rs (39), stored/shards.rs (35) and stored_block.rs (8), plus about 200 public fields. None is
+# public in the draft; the whole-session store they make is not carried (sheet decision 1). The ones that matter:
+pub struct ryo_executor::check_session::replay::stored::Store { 53 pub fields }  -- the whole session: plans' bindings, request proofs, file answers, frontier blocks
+pub fn ryo_executor::check_session::replay::stored::Store::{prepare, probe, reuse_closed, admit, local, save, decline, closed, reuse_context, remember_entries, population_proof}  -- the 11 calls over the driver's `Batch`, `World`, `ReportSlots`, `Receipt`, `Answer`, `Population`, `Environment`, `Authority`, `Refusal`
+pub fn ryo_executor::check_session::replay::stored::Store::{open, directory, publish, request_inputs, bind_work, offer, truncate_work, bind_version, inventory, contract_file, lookup, lookup_in, lookup_for, packet, put, record, group, changed_record, same_frontier, program_inputs, remember_program_inputs, environment_proof}  -- the other 22: `read`/`keep` and private adapter work
+pub type ryo_executor::check_session::replay::stored::Key = [u8; 32]  -- `KeptKey`
+pub fn ryo_executor::check_session::replay::stored::key(value: impl Hash) -> Key  -- `KeyWriter`
+pub struct ryo_executor::check_session::replay::stored::request_answers::{Stamp, SavedStamp, FileObservation, Observations, InputScope, RequestInputs}  -- Hash every listed version on a keeping run. The whole record contains consulted content paths with digest or absence, and separately the observed path kinds. Re-read consulted content and compare both evidence classes before whole replay. Drop the old observation store.
+pub struct ryo_executor::check_session::replay::stored::request_answers::{Record, Packet, Schema, PackedRow, Rows} / enum PackedValue / fn pack_rows, unpack_rows  -- a request's packed answer rows: what a record says is lint's
+pub fn ryo_executor::check_session::stored_block::{encode, pack_column, restore} / enum Column, Word, WordId / struct Header  -- frontier column blocks: never kept (application/project decision 3)
+pub struct ryo_executor::check_session::replay::stored::shards::{Shards, Packets, Records, MappedRecord}  -- the adapter's private file form
+# On the perf tip, in the SDK (not public, listed because they hold the concept today):
+pub(super) struct ryo_sdk::...::lint::session::call_cache::CallCache (query, path_digest, table)  -- its key digests: `KeyWriter`; its in-process whole-call memo is not kept between runs (mechanisms.md M19) (perf row 10)
+# K (ba657e79b), sdk lint/kept.rs: `pub fn files_evaluated(&Path) -> usize` (bench-hooks counter) is covered by the SDK's injected
+# evaluation counter; the private `Writer`, `Reader`, `load`, `publish`, `field` and `Key` are the lines above; `plan`, `remember`,
+# `replay`, `dependencies_current`, `tree`, `build_identity` are inbound/lint's (and corpus reads) and the edge's.

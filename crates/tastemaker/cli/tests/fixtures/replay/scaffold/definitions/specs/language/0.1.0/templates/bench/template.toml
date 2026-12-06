@@ -1,0 +1,24 @@
+description = "The language bench."
+why = "The scaffold places this file in each generated language crate."
+content = '''
+fn main() {
+    assert!("generated.{{ ext | default('sample') }}".ends_with(".{{ ext | default('sample') }}"));
+}
+'''
+
+[given]
+file = "example.rs"
+
+[[scenarios]]
+id = "present"
+scenario = "The generated file is present."
+given.files."example.rs" = '''
+fn main() {
+    assert!("generated.ts".ends_with(".ts"));
+}
+'''
+
+[[scenarios]]
+id = "missing"
+scenario = "A missing file is reported."
+then.findings = [{ rule = "#count", path = "." }]

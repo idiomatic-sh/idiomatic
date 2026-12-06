@@ -125,7 +125,7 @@ version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "73cd58deff2140a0a8eae87e417bd01db68a33e148aa93d1e8cd837e55e312b6"
 dependencies = [
- "object",
+ "object 0.39.1",
 ]
 
 [[package]]
@@ -1242,31 +1242,26 @@ checksum = "ae293c039020f9ec10710af98d29ce6aa2051486638b49c9a6409f3b4a9e98ad"
 [[package]]
 name = "idiomatic-sh-ryo-core"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
- "blake3",
  "idiomatic-sh-ryo-execution",
- "idiomatic-sh-ryo-execution-runtime",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "ignore",
  "memchr",
- "postcard",
  "rayon",
  "rustc-hash 2.1.3",
- "serde",
  "sysinfo",
- "tempfile",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-css"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "cssparser",
  "idiomatic-sh-ryo-sdk",
@@ -1274,67 +1269,64 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-derived"
-version = "0.2.0"
-dependencies = [
- "hashbrown 0.17.1",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-values",
- "rustc-hash 2.1.3",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-execution"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-execution-domain",
- "idiomatic-sh-ryo-execution-runtime",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
- "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-execution-domain"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "hashbrown 0.17.1",
- "idiomatic-sh-ryo-derived",
  "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "rustc-hash 2.1.3",
  "thiserror 2.0.20",
- "tracing",
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-execution-runtime"
+name = "idiomatic-sh-ryo-executor"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "blake3",
- "idiomatic-sh-ryo-derived",
+ "bumpalo",
+ "cpu-time",
+ "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution-domain",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
+ "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
+ "memmap2",
+ "object 0.37.3",
+ "postcard",
+ "rayon",
+ "regex",
  "rustc-hash 2.1.3",
- "thiserror 2.0.20",
- "tracing",
+ "serde",
+ "serde_json",
+ "sha2",
+ "smallvec",
+ "tempfile",
+ "unicode-width",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-go"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
  "postcard",
@@ -1348,6 +1340,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-html"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
  "serde_json",
@@ -1361,6 +1354,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-json"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
  "jsonc-parser",
@@ -1370,6 +1364,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-language"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "hashbrown 0.17.1",
  "idiomatic-sh-ryo-relations",
@@ -1380,6 +1375,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-markdown"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
  "pulldown-cmark",
@@ -1389,6 +1385,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-matching"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "globset",
  "regex-automata",
@@ -1396,28 +1393,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-operators"
-version = "0.2.0"
-dependencies = [
- "hashbrown 0.17.1",
- "heck",
- "idiomatic-sh-ryo-derived",
- "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-relations",
- "idiomatic-sh-ryo-values",
- "num-bigint 0.4.8",
- "rustc-hash 2.1.3",
- "thiserror 2.0.20",
- "unicode-width",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
- "indexmap",
+ "num-bigint 0.4.8",
  "pep508_rs",
  "postcard",
  "pyproject-toml",
@@ -1434,8 +1415,11 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-query_language"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
+ "hashbrown 0.17.1",
  "idiomatic-sh-ryo-language",
+ "idiomatic-sh-ryo-matching",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "regex-automata",
@@ -1447,6 +1431,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-relations"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "strum",
 ]
@@ -1454,6 +1439,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-rust"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "cargo-platform",
  "globset",
@@ -1468,29 +1454,33 @@ dependencies = [
  "thiserror 2.0.20",
  "toml 1.1.4+spec-1.1.0",
  "unicode-ident",
- "unicode-properties",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-sdk"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
+ "blake3",
+ "globset",
  "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution",
- "idiomatic-sh-ryo-execution-runtime",
+ "idiomatic-sh-ryo-executor",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
- "idiomatic-sh-ryo-operators",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
  "rayon",
+ "rustc-hash 2.1.3",
  "thiserror 2.0.20",
+ "tracing",
 ]
 
 [[package]]
 name = "idiomatic-sh-ryo-toml"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "idiomatic-sh-ryo-sdk",
  "strum",
@@ -1501,6 +1491,7 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-typescript"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
  "globset",
  "idiomatic-sh-ryo-sdk",
@@ -1513,6 +1504,7 @@ dependencies = [
  "oxc_regular_expression",
  "oxc_semantic",
  "oxc_span",
+ "oxc_syntax",
  "postcard",
  "serde",
  "serde_json",
@@ -1524,7 +1516,10 @@ dependencies = [
 [[package]]
 name = "idiomatic-sh-ryo-values"
 version = "0.2.0"
+source = "git+https://github.com/idiomatic-sh/idiomatic?rev=2a207464cebad3f30235abc5c9276de4bc6a1e9e#2a207464cebad3f30235abc5c9276de4bc6a1e9e"
 dependencies = [
+ "cpu-time",
+ "heck",
  "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-relations",
  "thiserror 2.0.20",
@@ -1858,6 +1853,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
+name = "memmap2"
+version = "0.9.11"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d1219ed1b7f229ee7104d281dd01d6802fe28bb6e95d292942c4daacdeb798c0"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "memoffset"
 version = "0.9.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2004,6 +2008,15 @@ checksum = "33fafba39597d6dc1fb709123dfa8289d39406734be322956a69f0931c73bb15"
 dependencies = [
  "libc",
  "objc2-core-foundation",
+]
+
+[[package]]
+name = "object"
+version = "0.37.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff76201f031d8863c38aa7f905eca4f53abbfa15f609db4277d44cd8938f33fe"
+dependencies = [
+ "memchr",
 ]
 
 [[package]]

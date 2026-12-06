@@ -1,10 +1,10 @@
 //! Private oxlint wire data, decoded without IO into canonical benchmark reports.
 use super::constants;
+use benchmark_contracts::domain::measurements::types::ProcessOutput;
+use benchmark_contracts::domain::reports::errors::ReportsError as Error;
+use benchmark_contracts::domain::reports::types::{BenchmarkFinding, RunReport};
+use benchmark_contracts::domain::requests::types::RunRequest;
 use ryo::linter::{RelativePath, RuleId};
-use ryo_benchmark_contracts::domain::measurements::types::ProcessOutput;
-use ryo_benchmark_contracts::domain::reports::errors::ReportsError as Error;
-use ryo_benchmark_contracts::domain::reports::types::{BenchmarkFinding, RunReport};
-use ryo_benchmark_contracts::domain::requests::types::RunRequest;
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -103,7 +103,7 @@ impl TryFrom<OxlintReportSchema<'_>> for RunReport {
             selected,
         } = schema;
         check_status(output)?;
-        let report: ReportSchema = serde_json::from_slice(&output.stdout.0)
+        let report: ReportSchema = crate::json_input::decode(&output.stdout.0)
             .map_err(|error| Error::Json(Box::new(error)))?;
         if (output.status.0 == 0_i32) != report.diagnostics.is_empty() {
             return Err(Error::Invalid(constants::CONTRADICTORY_STATUS.into()));
@@ -152,23 +152,22 @@ impl TryFrom<OxlintReportSchema<'_>> for RunReport {
             diagnostics.push(BenchmarkFinding {
                 rule,
                 file,
-                start: ryo_benchmark_contracts::domain::reports::types::SourceByteOffset(start),
-                end: ryo_benchmark_contracts::domain::reports::types::SourceByteOffset(end),
+                start: benchmark_contracts::domain::reports::types::SourceByteOffset(start),
+                end: benchmark_contracts::domain::reports::types::SourceByteOffset(end),
             });
         }
         Ok(RunReport {
             execution_metadata:
-                ryo_benchmark_contracts::domain::reports::types::ExecutionMetadata::Unavailable {
-                    reason: ryo_benchmark_contracts::domain::reports::types::UnavailableReason(
+                benchmark_contracts::domain::reports::types::ExecutionMetadata::Unavailable {
+                    reason: benchmark_contracts::domain::reports::types::UnavailableReason(
                         constants::NO_ACCOUNTING.into(),
                     ),
                 },
             project_context:
-                ryo_benchmark_contracts::domain::reports::types::ProjectContext::NotRequested,
+                benchmark_contracts::domain::reports::types::ProjectContext::NotRequested,
             diagnostics,
             skipped: Vec::new(),
-            coverage:
-                ryo_benchmark_contracts::domain::reports::types::CoverageAccounting::Unaccounted,
+            coverage: benchmark_contracts::domain::reports::types::CoverageAccounting::Unaccounted,
             files: request.files.clone(),
         })
     }

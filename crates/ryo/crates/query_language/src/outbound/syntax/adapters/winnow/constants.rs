@@ -235,7 +235,7 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
     },
     GrammarLine {
         name: "select_column",
-        form: "column_reference [ as name_or_string ]",
+        form: "( function | number | column_reference ) [ as name_or_string ]",
         example: "l.name as \"name\"",
     },
     GrammarLine {
@@ -270,8 +270,13 @@ pub(crate) const GRAMMAR: &[GrammarLine] = &[
     },
     GrammarLine {
         name: "factor",
-        form: "\"(\" condition \")\" | filter",
+        form: "\"(\" condition \")\" | written_membership | filter",
         example: "(kind = \"a\" or kind = \"b\")",
+    },
+    GrammarLine {
+        name: "written_membership",
+        form: "operand [ not ] in \"[\" ( string | number ) { \",\" ( string | number ) } \"]\"",
+        example: "kind in [\"for\", \"async-for\"]",
     },
     GrammarLine {
         name: "filter",

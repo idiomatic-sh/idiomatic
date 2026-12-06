@@ -152,6 +152,10 @@ mod source_location {
     include!("../../tests/fixtures/relations/source_location/expected.rs");
 }
 
+/// When Python evaluates each element of an annotation.
+mod annotation_evaluation {
+    include!("../../tests/fixtures/relations/annotation_evaluation/expected.rs");
+}
 /// The independently authored lexical-region fixture.
 mod indent_region {
     include!("../../tests/fixtures/relations/indent_region/expected.rs");
@@ -163,6 +167,8 @@ pub(super) fn expected() -> Vec<Expected> {
         binding_event::expected(),
         binding_read::expected(),
         binding_use::expected(),
+        binding_resolution::expected(),
+        lookup_scope::expected(),
         binding_shadow::expected(),
         implicit_symbol::expected(),
         brace_format_parse::expected(),
@@ -210,6 +216,7 @@ pub(super) fn expected() -> Vec<Expected> {
         embedded_expression::expected(),
         source_location::expected(),
         indent_region::expected(),
+        annotation_evaluation::expected(),
     ]
 }
 
@@ -315,6 +322,16 @@ mod binding_read {
 /// Canonical positive fixture for `binding_use`.
 mod binding_use {
     include!("../../tests/fixtures/relations/binding_use/expected.rs");
+}
+
+/// Canonical positive fixture for `binding_resolution`.
+mod binding_resolution {
+    include!("../../tests/fixtures/relations/binding_resolution/expected.rs");
+}
+
+/// Canonical positive fixture for `lookup_scope`.
+mod lookup_scope {
+    include!("../../tests/fixtures/relations/lookup_scope/expected.rs");
 }
 
 /// Canonical positive fixture for `binding_shadow`.

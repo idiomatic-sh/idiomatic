@@ -1,15 +1,11 @@
 //! The `lint` use case's failures.
 
 use super::types::ProviderFault;
-use crate::domain::budget::errors::BudgetError;
-use crate::domain::visit::errors::VisitError;
 use crate::outbound::corpus::errors::CorpusError;
 use crate::outbound::language::errors::LanguageError;
-use crate::outbound::lint_store::errors::LintStoreError;
 use crate::outbound::memory::errors::MemoryError;
 use crate::outbound::row_sink::errors::RowSinkError;
 use crate::outbound::scheduler::errors::SchedulerError;
-use ryo_execution_runtime::outbound::facts::errors::FactsError;
 use ryo_values::domain::program::types::RefusedQuery;
 use ryo_values::domain::rule_requests::errors::RuleRequestsError;
 
@@ -83,12 +79,6 @@ pub enum LintError {
     #[error("corpus: {reason}")]
     Corpus {
         /// What the corpus port said.
-        reason: String,
-    },
-    /// The store a run keeps could not be read or written.
-    #[error("store: {reason}")]
-    Store {
-        /// What the store port said.
         reason: String,
     },
     /// The fact store failed.
@@ -170,52 +160,6 @@ impl From<RuleRequestsError> for LintError {
     }
 }
 
-impl From<BudgetError> for LintError {
-    fn from(error: BudgetError) -> Self {
-        match error {
-            BudgetError::TooLarge { size, budget } => Self::TooLarge {
-                size: size.0,
-                budget: budget.0,
-            },
-            BudgetError::Exceeded {
-                used,
-                budget,
-                plans,
-            } => Self::MemoryBudgetExceeded {
-                used: used.0,
-                budget: budget.0,
-                plans: plans.into_iter().map(|id| id.0.to_string()).collect(),
-            },
-        }
-    }
-}
-
-impl From<VisitError> for LintError {
-    fn from(error: VisitError) -> Self {
-        match error {
-            VisitError::UnknownRelation { relation } => Self::Language {
-                reason: format!("the catalog does not list {relation:?}"),
-            },
-        }
-    }
-}
-
-impl From<FactsError> for LintError {
-    fn from(error: FactsError) -> Self {
-        Self::Facts {
-            reason: error.to_string(),
-        }
-    }
-}
-
-impl From<LintStoreError> for LintError {
-    fn from(error: LintStoreError) -> Self {
-        Self::Store {
-            reason: error.to_string(),
-        }
-    }
-}
-
 impl From<CorpusError> for LintError {
     fn from(error: CorpusError) -> Self {
         Self::Corpus {
@@ -257,33 +201,6 @@ impl From<RowSinkError> for LintError {
     }
 }
 
-impl From<crate::application::file_analysis::errors::FileAnalysisError> for LintError {
-    fn from(error: crate::application::file_analysis::errors::FileAnalysisError) -> Self {
-        use crate::application::file_analysis::errors::FileAnalysisError;
-        match error {
-            FileAnalysisError::Execution(error) => Self::Execution {
-                reason: error.to_string(),
-            },
-            FileAnalysisError::ProjectObservationMismatch => Self::Language {
-                reason: "project entry observation receipt did not match the engine batch"
-                    .to_owned(),
-            },
-            FileAnalysisError::SourceLanguage { name } => Self::SourceLanguage { name },
-            FileAnalysisError::Store(error) => error.into(),
-            FileAnalysisError::Corpus(error) => error.into(),
-            FileAnalysisError::Provider { provider, code } => Self::Provider {
-                provider,
-                code: code.into(),
-            },
-            FileAnalysisError::Facts(error) => error.into(),
-            FileAnalysisError::Rules(error) => error.into(),
-            FileAnalysisError::Budget(error) => error.into(),
-            FileAnalysisError::Memory(error) => error.into(),
-            FileAnalysisError::Language(error) => error.into(),
-        }
-    }
-}
-
 /// What was wrong with a language's output, as the `Provider` failure shows it: a value the failure carries, not a failure of its own.
 impl std::fmt::Display for ProviderFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -296,53 +213,3 @@ impl std::fmt::Display for ProviderFault {
     }
 }
 
-impl From<ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError>
-    for LintError
-{
-    fn from(
-        error: ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError,
-    ) -> Self {
-        match error {
-            ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError::Observations(
-                reason,
-            ) => Self::ObservationBindings {
-                reason: reason.to_string(),
-            },
-            ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError::Rules(reason) => {
-                reason.into()
-            }
-            ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError::Query {
-                id,
-                error,
-            } => Self::Query { id, error },
-            ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError::UnknownKind {
-                id,
-                reason,
-            } => Self::UnknownKind {
-                id: id.0.to_string(),
-                reason: reason.0.into(),
-            },
-            error @ ryo_execution::inbound::use_cases::compile_rules::interface::RuleCompilationError::UnknownRuleIndex {
-                ..
-            } => Self::Execution {
-                reason: error.to_string(),
-            },
-        }
-    }
-}
-
-impl From<crate::application::cross_file::errors::CrossFileError> for LintError {
-    fn from(error: crate::application::cross_file::errors::CrossFileError) -> Self {
-        use crate::application::cross_file::errors::CrossFileError;
-        match error {
-            CrossFileError::Operating(error) => Self::ObservationExecution {
-                reason: error.to_string(),
-            },
-            CrossFileError::Rules(error) => error.into(),
-            CrossFileError::Facts(error) => error.into(),
-            CrossFileError::Scheduler(error) => error.into(),
-            CrossFileError::Budget(error) => error.into(),
-            CrossFileError::Memory(error) => error.into(),
-        }
-    }
-}
