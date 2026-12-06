@@ -427,7 +427,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | K1 | dataflow.dot nodes match the listing | dataflow.dot cluster_ryo_symbols: trace Dictionary → Intern and Lookup, FrozenDictionary → Lookup (three implements edges) | Builder (read) |
    | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for symbols | Integrator |
    | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings (stub-workspace.py) | Integrator |
-   | K4 | moved code fits the contract | compile fit.rs, including layered lookup and seeded interning, with all warnings denied | Builder |
+   | K4 | moved code fits the contract | compile tests/fit.rs, including layered lookup and seeded interning, with all warnings denied | Builder |
    | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for symbols; no language name in src | Builder |
    | L2 | no linter or rule concept | same `leaks.py` run | Builder |
    | L3 | every relation, kind, word named comes from a language | the crate names no word (texts of any family intern alike) | Builder |

@@ -161,7 +161,7 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
         let point = RUN;
         let count = u32::from(count);
         let supplied = u64::try_from(workers.len()).unwrap_or(u64::MAX);
-        let _span = Extent::enter(&self.instruments, RUN, row_counts(u64::from(count), supplied));
+        let _span = Extent::enter(&self.instruments, RUN, row_counts(u64::from(count).into(), supplied.into()));
         if workers.is_empty() {
             self.instruments.outcome(point, NO_WORKERS);
             return Err(SchedulerError::NoWorkers);
@@ -177,7 +177,7 @@ impl<I: Instruments> SchedulerPort for PoolAdapter<I> {
                     let off_owner = std::thread::current().id() != caller;
                     let mut dispatch = |job| {
                         let _job = Extent::enter(kit, JOB, []);
-                        let _off = off_owner.then(|| Extent::enter(kit, OFF_OWNER, row_counts(0, 0)));
+                        let _off = off_owner.then(|| Extent::enter(kit, OFF_OWNER, row_counts(0.into(), 0.into())));
                         worker(JobNumber::from(job));
                     };
                     if ordinary {
@@ -432,10 +432,10 @@ fn drop_on_caller(port: &impl SchedulerPort) -> Result<(), SchedulerError> {
 }
 
 /// The two counters this Ryo operation reports.
-fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+fn row_counts(input: instrumentation::CountAmount, output: instrumentation::CountAmount) -> [MeasurementCount; 2] {
     use instrumentation::count_literal;
     [
-        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
-        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+        MeasurementCount { name: count_literal(b"rows_in"), value: input },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output },
     ]
 }

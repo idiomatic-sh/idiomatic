@@ -168,7 +168,7 @@ of 6.1.
 
 ### 6.2 Domain roles and operation ownership
 
-New and migrated domain crates use `idiomatic.arch/domain@0.2.1`. A concept
+New and migrated domain crates use `idiomatic.arch/domain@0.2.2`. A concept
 has a module file and a directory. Put named data and derived comparisons in
 `types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
 there when their bodies directly wrap, unwrap or borrow the representation.
@@ -213,9 +213,9 @@ The closure check compares both directory and file paths. A broad `src/**` or
 actual paths; the approved package tree supplies expected paths. Verify the applicable
 Rust test targets and recorded case identities independently under the suite rules below.
 
-| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Placement at the documentation baseline | Target and build acceptance |
+| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Selected or historical placement | Target and build acceptance |
 |---|---:|---:|---|---|
-| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.2 | Verify current domain roles and complete package inventory. |
 | [symbols](domain/symbols/spec.md) | 5 | 5 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [tree](domain/tree/spec.md) | 3 | 3 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [relations](domain/relations/spec.md) | 20 | 0 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
@@ -224,8 +224,8 @@ Rust test targets and recorded case identities independently under the suite rul
 | [plan](domain/plan/spec.md) | 4 | 4 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [programs](domain/programs/spec.md) | 2 | 2 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 
-The placement column describes `crates/ryo/tastemaker.toml` at the starting revision
-`0578c8d`. Target trees and destination columns are build orders. Historical revision,
+Table shows the selected domain role spec. The legacy-domain entries record the initial placement
+at revision `0578c8d`; each build order selects its current domain role spec. Target trees and destination columns are build orders. Historical revision,
 path and line columns in the move inventories still locate the original implementation.
 A passing check on an unbuilt package or on the old placement provides no target proof.
 Verify the selected current placement against the built package at its own stack step.
@@ -407,7 +407,7 @@ Companions, not primitives:
 | `src/lib.rs` | The concept `mod` lines and the flat `pub use` of what the listing names |
 
 Each crate's tests and compile probes cover only that crate. Use local mocks for other crates' traits and create
-test inputs locally. An implementer tests its own implementation. Its fit.rs checks that its own listing composes
+test inputs locally. An implementer tests its own implementation. Its tests/fit.rs checks that its own listing composes
 and makes no assertions about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
 including `fixtures`. No crate uses another crate's test code or test inputs.
 
@@ -456,24 +456,23 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
-#### Table and measure role files
+#### Table role files
 
-The table and measure packages use `idiomatic.arch/domain@0.2.0`. Each concept directory groups
+The table package uses `idiomatic.arch/domain@0.2.2`. Each concept directory groups
 its related types, including scalar constructors and conversions, in role files.
 Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
 and worker-share data. Row lookup owns index construction and buffer retention.
 Row key owns inline storage, heap fallback, borrowing and hashing.
 Table groups the reader/writer interfaces, schemas, word mappings, logical types,
 error and constants in the corresponding files. This package declares no collections.
-The measure concept `instruments` groups its measurement interfaces, service,
-constants and scalar types in role files. The seven domain packages awaiting
+The shared [instrumentation utility](tooling-ownership.md) has its own package contract. The seven domain packages awaiting
 migration have legacy placements at the baseline. Each of their build orders selects the current role spec and the closed inventory above.
 
 ### 6.4 Which namespace uses which crate spec
 
 | Namespace | Crate spec | Inside |
 |---|---|---|
-| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.0 | Concepts and role files; domain imports only |
+| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.2 | Concepts and role files; domain imports only |
 | Unmigrated `crates/domain/*` | idiomatic.arch/domain@0.1.4 | Earlier concepts, values and collections |
 | application, outbound and inbound under crates/ | idiomatic.arch/nu-hex@0.4.1 | Concepts, use cases and ports |
 | `crates/languages/*` | `idiomatic.ryo/language@0.5.1` | Walk, project, collections and syntax adapter |

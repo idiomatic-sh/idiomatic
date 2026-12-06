@@ -46,7 +46,7 @@ Paths used below:
   `WorkerPool`, `Workers`), 5c (re-exports), 5d (`RunError`), 5t (Files), 5r (the composition, field by field), 7
   (perf),
   8 (benchmarks), 10 (decisions 10 to 17), the reconcile and profiling sections, and the flags paragraph at the top;
-  `BUILD.md` section 3 step 3. `edges/sdk/fit.rs` (`compose`, `instrumented`, `rows`, `SdkRefusal`, `Measured`, the
+  `BUILD.md` section 3 step 3. `edges/sdk/tests/fit.rs` (`compose`, `instrumented`, `rows`, `SdkRefusal`, `Measured`, the
   three stores) is the reference spelling of the composition, compiled against the stubs; `checks/dataflow_paths.py`
   `compose_ports` writes the same wiring for the composition probe.
 - Your dependencies are the generated stubs (BUILD.md section 3 step 3): `git -C
@@ -266,7 +266,7 @@ Build ScopeConfiguration with From<String> from the provider identity and frame 
 
    What `Linter::new` and `instrumented` build, once: the private `compose(..)` in
    `src/resources/linter/lint/composition.rs`, written in sheet 5r step by step and compiled as written in
-   `edges/sdk/fit.rs` (`compose`, `instrumented`):
+   `edges/sdk/tests/fit.rs` (`compose`, `instrumented`):
 
    1. `skips` from `metadata.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
       languages, kit.clone()))`.
@@ -493,7 +493,7 @@ Verify every line before you say done.
 | A1 | sections in order | api.txt: USE CASES, PORTS (`cache::KeptRun`), FACTORIES (none), NO LONGER PUBLIC, in that order | Builder |
 | A2 | use cases are the edge's entry functions | `Linter::new`, `Linter::instrumented`, `Linter::lint`, `query::run`, `query::validate`; the rest are re-exports of reachable types | Builder |
 | A3 | ports declared by their user | `cache::KeptRun` is declared by the SDK, whose `Linter::new` needs it | Builder |
-| A4 | an implementer has everything public | `KeptRun` names lint's `KeptRunPort`, language's `RootPath`, corpus' `SkippedDirectories`; fit.rs implements it for a caller's store | Builder |
+| A4 | an implementer has everything public | `KeptRun` names lint's `KeptRunPort`, language's `RootPath`, corpus' `SkippedDirectories`; tests/fit.rs implements it for a caller's store | Builder |
 | A5 | everything else private | the 73 NO LONGER PUBLIC lines absent or `pub(crate)` | Builder |
 | A6 | factories called only by edges | the SDK is an edge; only `composition.rs` files name a factory | Builder |
 | A7 | built API equals api.txt | `listing-diff.py ryo` and the `diff` against the regenerated api.txt (item 9) | Builder |
@@ -539,7 +539,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes | dataflow.dot:4-11 (the entries incl. `Linter::instrumented`) | Builder |
 | K2 | `dataflow.py` passes | 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe`, 0/0 | Builder |
-| K4 | moved operations fit | compile fit.rs under B1 | Builder |
+| K4 | moved operations fit | compile tests/fit.rs under B1 | Builder |
 | L1 | no language concept | `leaks.py` 0 leaks (SDK tests use a local provider) | Builder |
 | L2 | no rule concept | same | Builder |
 | L3 | relations declared by languages | the edge names no relation | Builder |

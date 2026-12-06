@@ -373,7 +373,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    | K1 | dataflow.dot matches | StoreFactory, Tables, StoredRead, TableRead, ColumnRead, TableWrite, AnswerWrite, TableFill and CarryNumbers; project implements the private mapper (dataflow.dot:444,453–460; private cross_file body → CarryNumbers at :588) | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
-   | K4 | fit of the moved code | compile fit.rs with the locked stub; run its behavioral cases on the real crate | Builder |
+   | K4 | fit of the moved code | compile tests/fit.rs with the locked stub; run its behavioral cases on the real crate | Builder |
    | L1 | no language concept | `python3 checks/leaks.py` | Builder |
    | L2 | no rule or linter concept | leaks.py | Builder |
    | L3 | engine names nothing a language declares | names no relation or kind | Builder |
@@ -459,8 +459,8 @@ OUTDIR is the judged image directory and PRICE_COMPARE_TAG the paired price-line
 benchmark REFERENCE_MANIFEST from profiling.md §9.4.
 Run I11/I12 in one shell.
 
-When migrating the index-build signature, update the consumers in `domain/table/fit.rs` and
-`domain/tree/fit.rs` to pass the caller's kit to both public construction functions. Compile and
+When migrating the index-build signature, update the consumers in `domain/table/tests/fit.rs` and
+`domain/tree/tests/fit.rs` to pass the caller's kit to both public construction functions. Compile and
 exercise the probes with the matching table listing during implementation.
 
 ### Builder checks on the actual crate PR head

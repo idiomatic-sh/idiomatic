@@ -893,7 +893,7 @@ for contract in ("ryo_lint::QueryHeadingsPort", "ryo_screen::inbound::use_cases:
 
 # SDK marker types are private. Use the listing's composition declaration and its compiled fit witness.
 sdk = bylib["ryo"]
-sdk_fit = open(os.path.join(ROOT, sdk.folder, "fit.rs")).read()
+sdk_fit = open(os.path.join(ROOT, sdk.folder, "tests", "fit.rs")).read()
 for n, line in enumerate(open(sdk.listing), 1):
     if not line.startswith("#") or sec(sdk, n) is None:
         continue

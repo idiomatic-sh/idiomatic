@@ -52,7 +52,7 @@ pub struct ryo_cli::resources::CommandLine(pub Vec<std::ffi::OsString>)  [derive
 # FACTORIES (not a contract)
 # None. All tests and mocks are private. No features or test exports.
 
-# What the private compositions name, with the crate that owns each (sheet section 5r; the probe is fit.rs):
+# What the private compositions name, with the crate that owns each (sheet section 5r; the probe is tests/fit.rs):
 # ryo_language::{RootPath, Languages, LanguagePort, FixedNamesError, outbound::language::factory::linked(languages, kit)}   outbound/language
 # ryo_corpus::{SkippedDirectories, CorpusFile, outbound::corpus::factory::{ignore(root, given, skipped, kit), memory(given, inventory, kit)}}   outbound/corpus
 # ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon(workers, kit)}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)

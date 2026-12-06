@@ -40,7 +40,7 @@ price-line-run.py tag. Set artifacts to the integration artifact directory used 
 | moves.tsv | every file to move, from where, and how it changes (1,597 rows, all 10,761 tip files under crates/ryo/languages) |
 | tests.tsv | every test that must pass (404 rows) |
 | sheet.md | the evidence: 5 the drafted interface, 5t files and Tastemaker, 5v call sites of the author library's named answers and provider-local fixture data, 5w enum variants, 5L the move of `indent-region` and `mention`, 5x every lint silencer of the moved code, 5r notes for other crates, 7 perf, 8 benchmarks, 9 checks, Profiling |
-| fit.rs | provider entry points compiled with a local kit and registrar in each of the nine stubs |
+| tests/fit.rs | provider entry points compiled with a local kit and registrar in each of the nine stubs |
 | outbound/language/api.txt | the words a language writes |
 | ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` §5 (namespace). §§2, 4 set binding ownership and §7 sets I001 parity. |

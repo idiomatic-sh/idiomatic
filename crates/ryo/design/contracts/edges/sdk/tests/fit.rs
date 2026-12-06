@@ -209,7 +209,7 @@ mod domain {
                     let answers = self.inner.lint(requests);
                     self.kit.leave(
                         start,
-                        &row_counts(asked, u64::try_from(answers.len()).unwrap_or(u64::MAX)),
+                        &row_counts(asked.into(), u64::try_from(answers.len()).unwrap_or(u64::MAX).into()),
                     );
                     answers
                 }
@@ -1012,7 +1012,7 @@ fn measured_lint_forwards_one_ordered_batch(mut first: ryo_lint::LintRequest, mu
     };
     assert_eq!(*start, PointName::from("sdk.linter.lint"));
     assert_eq!(start, end);
-    assert_eq!(counts.as_slice(), row_counts(2, 2));
+    assert_eq!(counts.as_slice(), row_counts(2.into(), 2.into()));
 }
 
 /// Keep completed measurements on the kit shared with the public constructor.
@@ -1067,7 +1067,7 @@ fn local_ports(languages: ryo::linter::LanguageRegistrations<LocalInstruments>, 
     assert!(matches!(linter.lint(vec![request]).as_slice(), [Ok(_)]));
     assert!(scheduler.0.load(std::sync::atomic::Ordering::Relaxed) > 0);
     let completed = kit.0.lock().unwrap();
-    for (name, expected) in [("sdk.linter.new", Vec::new()), ("sdk.linter.lint", row_counts(1, 1).to_vec())] {
+    for (name, expected) in [("sdk.linter.new", Vec::new()), ("sdk.linter.lint", row_counts(1.into(), 1.into()).to_vec())] {
         let point = PointName::from(name);
         let entries = completed.iter().filter(|m| matches!(m, Measurement::Enter(p) if *p == point)).count();
         assert_eq!(entries, 1);
@@ -1306,10 +1306,10 @@ fn registered_lint<K: Instruments, W: ryo_language::inbound::use_cases::walk::in
 }
 
 /// The two counters this Ryo operation reports.
-fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+fn row_counts(input: instrumentation::CountAmount, output: instrumentation::CountAmount) -> [MeasurementCount; 2] {
     use instrumentation::count_literal;
     [
-        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
-        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+        MeasurementCount { name: count_literal(b"rows_in"), value: input },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output },
     ]
 }

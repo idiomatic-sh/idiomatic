@@ -857,7 +857,7 @@ on an
     decision 4 a record is bytes lint writes. Made, structure: this crate's form (moves.tsv, schemas.rs row), not K's
     bytes; another form reads empty, as another build's does.
 14. **`Kept`'s derives.** Made, structure: Clone, Debug, Default, PartialEq, Eq (ledger L45; `Default` so a fake
-    outside the crate answers an empty store, `fit.rs`).
+    outside the crate answers an empty store, `tests/fit.rs`).
 15. **Identity refusal.** Made, reading of entry.rs:51-52,297. The composed file store retains the identity Result;
     after linking, a read failure refuses only runnable slots before admission, using the original reason.
 

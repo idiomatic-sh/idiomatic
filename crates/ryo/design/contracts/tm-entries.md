@@ -66,28 +66,7 @@ off, memory, at, memory_with and at_with in ryo::linter::cache.
 
 ### 5.6 Build 139 placement crosswalk
 
-Numbers identify rows in the pinned Ryo manifest. Section 5.4 links the manifests containing the parameters and paths.
-
-| Source | Entry and destination |
-|---|---|
-| 11, 33, 40–41, 60 | Workspace-wide test layout, BDD, fixtures and interface checks |
-| 12–15, 18–32 | Package allowlists at each new Cargo.toml, including the tools at the repository root |
-| 16–17 | The execution seam packages are retired. The SDK spec places the exported resource surface. |
-| 35–36 | crate-layers and edges-apart under crates; measure is the domain leaf |
-| 37–38 | Distribution wiring at the CLI manifest and distribution proof; extension-point-ports at crates/languages |
-| 42–45 | Default methods, feature gates and language leaks over the new namespaces |
-| 59, 61–62, 68 | Provider collections, item contracts and fixtures, and the provider's absence citation |
-| 63 | derived-view-acquisition on lint, including src/inbound/use_cases/lint/use_case.rs |
-| 64 | derived-view-acquisition on execute and operators, including scan/use_case.rs and run/service.rs |
-| 65 | runtime-authority on execute, operators and programs, for private PreparedProgram and BoundPrograms records |
-| 66 | program-implementation-boundary on lint, programs and execute, including programs/src/load/service.rs |
-| 67 | compiler-ui at outbound language's tests/compile_fail.rs; the SDK's former UI runner moves there |
-| 69–74 | Operators, facts, fixture witness, catalog, grammar and relation column rules at the named owners |
-| 77–83, 88–103 | Product metadata, release files, CLI build script, language UI, lint allocation, SDK public API |
-| 84–87 | SDK UI files join outbound language's existing UI entries |
-| 105–124, 178–183, 188–191 | Package and namespace entries of section 2, lint pipeline and benchmark harness |
-| 125, 176 | Product-wide Rust and project specs, with the new CLI and language roots |
-| 185–187 | Provider imports, language spec and the product's distribution directory |
+[Build 139 manifest crosswalk](SPEC-REVIEW.md#build-139-manifest-crosswalk) maps the pinned entries to their owners.
 
 ### 5.7 Releases and installation order
 
@@ -195,7 +174,7 @@ These domain test checks are separate from the three replay checks.
 
 No crate exports test code or consumes another crate’s test code or test inputs. Each crate’s tests and probes cover
 only itself. An implementer exercises its own implementation and mocks foreign interfaces locally.
-Each `fit.rs` checks that its own crate’s listing composes with those mocks.
+Each `tests/fit.rs` checks that its own crate’s listing composes with those mocks.
 
 The section 2 inventory uses the following checks. This includes all nine language providers
 and the benchmark libraries. Production call sites establish external uses. Each placement uses its
@@ -312,12 +291,10 @@ Lint owns the path_globs port, schemas and factory. Corpus supplies files. The n
 
 ### 5.13 Measurement
 
-#### 10a. Measure
+#### 10a. Shared instrumentation
 
-Domain-measure selects instruments in contracts and local-contracts. Concept 0.2.4 requires its local service and
-service test. Private cases exercise only measure. Each consumer owns its own test cases and doubles.
-Measure-is-pure selects no-normal-dependencies 0.1.1. It reports each normal declaration at the binding span.
-Measure supplies Instruments and InstrumentsOff. Consumers keep their recording doubles in their own tests.
+The neutral utility owns the signed Instruments and Off contract. The repository checks its standalone package and dependency direction.
+Ryo consumers compose the utility and own their test doubles. See [tool ownership](tooling-ownership.md).
 
 #### 10b. Injection and composition
 
@@ -375,40 +352,7 @@ negative scenarios. Then check placement on the actual paths; a passing rule sce
 
 ### 5.15 Violation audit
 
-Rows below track the listing changes. Their implementation gate is the selected spec and its scenarios over the
-built crate. Zero means no numbered violation was assigned to that folder. Each listed design must pass a general
-versioned rule with positive and negative scenarios. A design decision grants no suppression.
-
-| Review folder | Finding IDs | Listing disposition |
-|---|---|---|
-| domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
-| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. Implement the three component replay checks in §5.13 10e for each service role, with its fixture-backed replay in `benches/suites/<concept>.rs`. |
-| domain/tree | V61, V84 | Corrected listing |
-| domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
-| domain/relations | V7 | Corrected listing |
-| domain/operators | V4, V18, V29, V34, V35, V62, V80 | Corrected listing |
-| domain/ryoql | V8, V21, V37, V38, V68, V74, V82 | Corrected listing |
-| domain/plan | V5, V19, V36, V44, V73, V76 | Corrected listing |
-| domain/programs | V6, V20, V45, V81 | Corrected listing |
-| application/screen | V3, V17, V33, V52, V58, V79 | Corrected listing |
-| application/execute | V1, V15, V31, V56, V57, V77, V42 | Form B, section 5d |
-| application/project | V2, V16, V32, V43, V78 | Corrected listing |
-| outbound/language | V14, V27, V30, V59, V70, V71, V86 | Corrected listing |
-| outbound/store | V66, V87 | Corrected listing |
-| outbound/cache | V12, V85 | Corrected listing |
-| outbound/corpus | V13, V26, V41, V63, V64, V75 | Corrected listing |
-| outbound/scheduler | V65 | Corrected listing |
-| inbound/lint | V24, V50 | Form B, section 5d |
-| inbound/validate | V25, V51 | Corrected listing |
-| edges/sdk | V69, V88 | Corrected listing |
-| languages | V89, V90, V91, V92 | Corrected listing |
-| domain/measure | 0 | Pure measurement contract, section 10a |
-| outbound/profile | 0 | Outbound-only layout, section 10d |
-| edges/cli | 0 | Dedicated CLI templates, section 5.5 |
-| benchmarks | 0 | Tool and image placements, section 9c |
-
-V67 covers factory re-exports in scheduler, cache, lint and ryoql. Factories use the port's factory module.
-V11, V23, V46–49 and V72 belonged to the dropped describe crate. Its product paths and placements are retired.
+[Listing audit by package](SPEC-REVIEW.md#listing-audit-by-package) records the finding IDs and their dispositions. The selected native spec and its passing and failing controls verify each built package.
 
 ## 6. Requirements
 

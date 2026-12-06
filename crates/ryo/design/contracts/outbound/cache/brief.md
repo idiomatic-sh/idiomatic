@@ -451,7 +451,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | K1 | dataflow.dot nodes match listing | lint holds KeptRunPort; only cached calls CachePort in dataflow.dot | Builder |
 | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-| K4 | fit probes mirror merged updates and ordered persistence | fit.rs ordered_updates; I1 runs equivalent adapter cases | Builder, Integrator |
+| K4 | fit probes mirror merged updates and ordered persistence | tests/fit.rs ordered_updates; I1 runs equivalent adapter cases | Builder, Integrator |
 | L1 | no language concept | `python3 $C/checks/leaks.py` 0 leaks | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py | Builder |
 | L3 | engine names no hard-coded relation or word | the listing names none | Builder |

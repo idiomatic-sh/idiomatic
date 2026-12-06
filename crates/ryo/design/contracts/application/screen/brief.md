@@ -429,7 +429,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | G2 | stderr keys and tracing events still produced | `CHECK_SESSION` `screen`, `bound_proofs`, `skipped`, `certified`, `literal_positions`, `requirement_programs` still printed (execute counts them) | Integrator |
 | H1 | Owns is one thing | spec.md section 1; sheet section 1 | Builder |
 | H2 | each lever changeable inside the crate | L22 ONE-CRATE (levers.md:67); L20, L7 later iterations | Builder |
-| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and fit.rs | Builder |
+| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and tests/fit.rs | Builder |
 | H4 | each public item has a consumer or is part of a used signature or contract | sheet section 5 audit | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
 | I2 | moves.tsv covers every file | `coverage.py`; 120 rows accounted for in item 2 | Builder |
@@ -442,7 +442,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | K1 | dataflow.dot nodes and edges match | the edges build both use-case factories and `PriceService::new`, `ClausesService::new`, `WitnessRunService::new` (dataflow.dot:57, :60, :63) | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
-| K4 | moved code can use the public contract | Compile fit.rs with warnings denied. Compose the preparation factory, borrowed ScreenFile readers, both passes and alternate pricing. | Builder |
+| K4 | moved code can use the public contract | Compile tests/fit.rs with warnings denied. Compose the preparation factory, borrowed ScreenFile readers, both passes and alternate pricing. | Builder |
 | L1 | no language concept | `leaks.py` | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
 | L3 | relations and words come from a language | tree-read relations are the catalog's; `ScreenLanguage` data | Builder |

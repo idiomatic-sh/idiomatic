@@ -19,6 +19,10 @@ crates/ryo/
     └── edges/                 shipped CLI and SDK composition in the target layout
 ```
 
+![Ryo dependency graph showing the shared instrumentation library, project tools and shipped domain crates](ryo-dependencies.png)
+
+Arrows point toward the dependency. Table and symbols are staged in the refactor stack.
+
 | Repository path | Responsibility | Example |
 | --- | --- | --- |
 | `tools/<utility>/` | A utility with an independent manifest, dependency graph, tests and benchmarks. Its contract makes sense outside every product. | `tools/instrumentation/` defines points, outcomes, named counts, Off and optional generic recorders. |

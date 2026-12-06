@@ -446,7 +446,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, bases, hosted, admission}`, `Admission`, `bind::service::node` | Builder |
 | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new) (dataflow.dot cluster_ryo_programs); each service implements its trait | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
-| K4 | fit probes exercise moved calls | Compile fit.rs with warnings denied; run the corresponding tests.tsv cases at I1 | Builder, Integrator |
+| K4 | fit probes exercise moved calls | Compile tests/fit.rs with warnings denied; run the corresponding tests.tsv cases at I1 | Builder, Integrator |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
 | L1 | no language concept | `leaks.py`; the kind tests use a fake language (checks/leaks.py) | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |

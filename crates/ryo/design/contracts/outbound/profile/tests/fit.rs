@@ -268,26 +268,26 @@ fn owner_and_workers() -> ClocksLine {
     let clocks = RunClocks::new();
     let spread = clocks.enter(PointName::from("scheduler.spread"));
     let on_owner = clocks.enter(PointName::from("scheduler.job"));
-    clocks.leave(on_owner, &row_counts(1, 1));
+    clocks.leave(on_owner, &row_counts(1.into(), 1.into()));
     let worker = clocks.clone();
     let joined = std::thread::spawn(move || {
         let job = worker.enter(PointName::from("scheduler.job"));
         let marker = worker.enter(PointName::from("scheduler.off_owner_job"));
         let versions = worker.enter(PointName::from("lint.lint.versions"));
-        worker.leave(versions, &row_counts(1, 1));
+        worker.leave(versions, &row_counts(1.into(), 1.into()));
         let register = worker.enter(PointName::from("lint.lint.register"));
         worker.outcome(PointName::from("lint.lint.register"), OutcomeName::from("charged"));
-        worker.leave(register, &row_counts(1, 1));
+        worker.leave(register, &row_counts(1.into(), 1.into()));
         let delivery = worker.enter(PointName::from("lint.lint.decode"));
         worker.outcome(PointName::from("lint.lint.decode"), OutcomeName::from("charged"));
-        worker.leave(delivery, &row_counts(1, 1));
+        worker.leave(delivery, &row_counts(1.into(), 1.into()));
         let checks = worker.enter(PointName::from("execute.scan.checks"));
-        worker.leave(checks, &row_counts(1, 1));
+        worker.leave(checks, &row_counts(1.into(), 1.into()));
         worker.leave(marker, &[]);
-        worker.leave(job, &row_counts(1, 1));
+        worker.leave(job, &row_counts(1.into(), 1.into()));
     })
     .join();
-    clocks.leave(spread, &row_counts(2, 2));
+    clocks.leave(spread, &row_counts(2.into(), 2.into()));
     if joined.is_err() {
         return ClocksLine::from(String::new());
     }
@@ -314,10 +314,10 @@ fn service<I: Instruments>(instruments: I) {
     let worker = instruments.clone();
     let joined = std::thread::spawn(move || {
         let job = worker.enter(PointName::from("scheduler.job"));
-        worker.leave(job, &row_counts(1, 1));
+        worker.leave(job, &row_counts(1.into(), 1.into()));
     })
     .join();
-    instruments.leave(start, &row_counts(1, u64::from(joined.is_ok())));
+    instruments.leave(start, &row_counts(1.into(), u64::from(joined.is_ok()).into()));
 }
 
 /// Findings 2, 4, 6 and 7, ledger L48 and PM ruling R2: the composition the profiler package's two binaries make, one
@@ -399,9 +399,9 @@ fn finish_writers(a: TraceFile, b: TraceFile) {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             let left = first.enter(PointName::from("execute.scan"));
-            first.leave(left, &row_counts(1, 2));
+            first.leave(left, &row_counts(1.into(), 2.into()));
             let right = second.enter(PointName::from("lint.lint.decode"));
-            second.leave(right, &row_counts(3, 4));
+            second.leave(right, &row_counts(3.into(), 4.into()));
         });
     });
     let kept = first.clone();
@@ -454,7 +454,7 @@ fn library_rows() -> MeterLines {
     let kit = RunClocks::new();
     for name in ["alpha.walk.syntax", "beta.walk.syntax"] {
         let point = kit.enter(PointName::from(name));
-        kit.leave(point, &row_counts(1, 1));
+        kit.leave(point, &row_counts(1.into(), 1.into()));
     }
     let lines = kit.lines();
     assert!(lines.0.iter().any(|row| row.as_ref().contains("\tryo_alpha\t")));
@@ -548,8 +548,8 @@ fn instruction_windows() {
     let point = PointName::from("probe.nested");
     let a = outer.enter(point);
     let b = inner.enter(point);
-    inner.leave(b, &row_counts(1, 1));
-    outer.leave(a, &row_counts(1, 1));
+    inner.leave(b, &row_counts(1.into(), 1.into()));
+    outer.leave(a, &row_counts(1.into(), 1.into()));
     inner.finish();
     outer.finish();
 }
@@ -562,19 +562,19 @@ fn refused_windows() {
         let start = kit.enter(PointName::from(name));
         if name == "execute.scan.evaluation" {
             let layout = kit.enter(PointName::from("execute.scan.project_tables"));
-            kit.leave(layout, &row_counts(1, 0));
+            kit.leave(layout, &row_counts(1.into(), 0.into()));
         }
         if name == "lint.lint.decode" {
             std::thread::scope(|scope| {
                 scope.spawn(|| {
                     let off = kit.enter(PointName::from("scheduler.off_owner_job"));
                     let chunk = kit.enter(PointName::from("lint.lint.decode_chunk"));
-                    kit.leave(chunk, &row_counts(1, 0));
-                    kit.leave(off, &row_counts(1, 0));
+                    kit.leave(chunk, &row_counts(1.into(), 0.into()));
+                    kit.leave(off, &row_counts(1.into(), 0.into()));
                 });
             });
         }
-        kit.leave(start, &row_counts(1, 0));
+        kit.leave(start, &row_counts(1.into(), 0.into()));
         assert!(kit.lines().0.iter().any(|row| row.as_ref().contains(name)));
         let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
         for phase in [ClockKey::Assembly, ClockKey::Second, ClockKey::ReadParse] {
@@ -594,7 +594,7 @@ fn supplied_outcomes() {
         for answer in [ACCEPTED, REFUSED, ACCEPTED] {
             let start = kit.enter(point);
             kit.outcome(point, answer);
-            kit.leave(start, &row_counts(1, 0));
+            kit.leave(start, &row_counts(1.into(), 0.into()));
         }
         let records = kit.lines();
         let line = records.0.iter().find(|row| row.as_ref().split('\t').nth(1) == Some(name)).unwrap();
@@ -628,7 +628,7 @@ fn delivery_postings() {
             let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
             assert_eq!(RunClocks::seconds(&sums, ClockKey::Assembly), 2.0);
         }
-        kit.leave(start, &row_counts(1, 0));
+        kit.leave(start, &row_counts(1.into(), 0.into()));
         assert!(kit.delivery_workers.lock().unwrap_or_else(PoisonError::into_inner).is_zero());
     }
     let sums = kit.sums.lock().unwrap_or_else(PoisonError::into_inner);
@@ -653,10 +653,10 @@ pub fn probes() -> usize {
 }
 
 /// The two counters this Ryo operation reports.
-fn row_counts(input: u64, output: u64) -> [MeasurementCount; 2] {
+fn row_counts(input: instrumentation::CountAmount, output: instrumentation::CountAmount) -> [MeasurementCount; 2] {
     use instrumentation::count_literal;
     [
-        MeasurementCount { name: count_literal(b"rows_in"), value: input.into() },
-        MeasurementCount { name: count_literal(b"rows_out"), value: output.into() },
+        MeasurementCount { name: count_literal(b"rows_in"), value: input },
+        MeasurementCount { name: count_literal(b"rows_out"), value: output },
     ]
 }

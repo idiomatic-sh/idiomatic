@@ -701,7 +701,7 @@ are measured at the calling service's point.
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`); the stub compile proves the moved layout with its `OnceLock` lazies and `Mutex` spare is `Send + Sync` (fit.rs `moved_tree_is_send_and_sync`) |
+| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`); the stub compile proves the moved layout with its `OnceLock` lazies and `Mutex` spare is `Send + Sync` (tests/fit.rs `moved_tree_is_send_and_sync`) |
 | main's `Elements` compared by name only | none | main's 36 functions were a per-element model of the old reader; the listing is the tip's (mechanisms.md M43) |
 | resolved tree calls | builder | Adapt kind_codes in finish/file_version.rs:32, walk/numbered.rs:151,256 and parse fixtures frozen.rs:191,198,209, routes.rs:114,201 and walked.rs:48,52,119,123. Adapt tree is_token in walked.rs:52, numbered.rs:310, HTML adapter_test.rs:95 and Markdown projection.rs:18,74 and walk_test.rs:82. Keep the executor kind_codes(run) map and language-local Leaf helpers. |
 | file screen effect outside Python | gate | TypeScript and Rust effects are unmeasured; hold build 139 cells (upgrades.md §1.6). |

@@ -49,7 +49,7 @@ scratch=$(mktemp -d)
 git -C /workspaces/idiomatic-public-benchmark show "2a207464c:crates/ryo/Cargo.lock" > "$scratch/Cargo.lock"
 # Exit 0 and write the pinned workspace lock.
 STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scratch/out"
-# Exit 0 and generate the locked workspace with fit.rs under the store package.
+# Exit 0 and generate the locked workspace with tests/fit.rs under the store package.
 (cd "$scratch/out" && RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-table \
   -p idiomatic-sh-ryo-measure --all-targets --all-features --offline --target-dir "$scratch/target")
 # Exit 0 with no errors or warnings for the public adapter and both imported domain crates.
@@ -557,7 +557,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the store's adapters and its factory `Stores::new` | Builder |
 | K2 | checks/dataflow.py passes | `python3 $C/checks/dataflow.py "$C"` prints nothing for outbound/store | Builder |
 | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
-| K4 | the moved code fits | Compile fit.rs via B1 with all targets and warnings denied; I1 exercises the real slot, transfer, iterator and pool cases | Builder and integrator |
+| K4 | the moved code fits | Compile tests/fit.rs via B1 with all targets and warnings denied; I1 exercises the real slot, transfer, iterator and pool cases | Builder and integrator |
 | L1 | no language concept outside languages/ | `python3 $C/checks/leaks.py "$C"` prints nothing for outbound/store | Builder |
 | L2 | no linter or benchmark rule concept | `python3 $C/checks/leaks.py "$C"` prints nothing for outbound/store | Builder |
 | L3 | every relation, kind and word is declared by a language | no relation, kind or word named (api.txt header); `python3 $C/checks/leaks.py "$C"` prints nothing | Builder |

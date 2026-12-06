@@ -97,7 +97,7 @@ their own package in the repository's tools, so the `ryo` package compiles none 
   The two dhat adapters run in dedicated allocator integration tests.
 - Every `Start` is `Unmeasured`: an adapter keeps its per-point state per thread inside itself (a per-thread stack
   pushed at `enter`, popped at `leave`), so the start value carries nothing and no adapter type leaks into the engine
-  crates' signatures. fit.rs proves a run-counters adapter of this shape in safe Rust (`Clone + Send + Sync + 'static`,
+  crates' signatures. tests/fit.rs proves a run-counters adapter of this shape in safe Rust (`Clone + Send + Sync + 'static`,
   the owner and nesting rules, the clock line), and a depth switch shared by threads.
 - `factory::on(TraceFile)` reads nothing but its file; it runs the five in-process tools. The instructions and samples
   tools are passed alone in a run under Callgrind or perf started with collection off; the allocations and heap

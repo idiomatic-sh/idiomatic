@@ -46,7 +46,7 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 | moves.tsv | every file or range to move, from where, and how it changes (289 rows) |
 | tests.tsv | every test that must pass (152 rows) |
 | sheet.md | the evidence: section 5t (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8, Reconcile, Profiling, and the "No timings flag" paragraph at its top |
-| fit.rs | the compositions of sheet 5r written against the listings for type checking; run_query is a type witness. Implement entry and dispatch from sheet 5r |
+| tests/fit.rs | the compositions of sheet 5r written against the listings for type checking; run_query is a type witness. Implement entry and dispatch from sheet 5r |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
@@ -245,7 +245,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    |---|---|---|
    | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`instrumentation::Off`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
    | `query run` composition | Build the scheduler once. Pass the paired opener registry to the scan constructor before the kit. ScopeConfiguration owns the configuration spelling through From<String>. Implement sheet 5r’s captured-budget lint factory, headings adapter and injected scan. | run command |
-   | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (fit.rs `validate`) | `query validate`'s `command.rs` |
+   | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (tests/fit.rs `validate`) | `query validate`'s `command.rs` |
 
    Never built or reached for by the command line itself: the SDK; a second language list; a
    global or static (`QUIET` and `PROGRESS` go, F8); query run's table shape (lint's `rows` answers it); a session,
@@ -414,7 +414,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | G2 stderr keys and events | the progress line unchanged; no `--timings` output (removed, F10) | read the built crate | Integrator |
 | H1 owns one thing | "one command line turned into one call, its answer printed" | read the built crate | Builder |
 | H2 levers change in one crate | allocator in main.rs; teardown in each composition.rs | read the built crate | Builder |
-| H3 self-contained | CLI tests its own adapters with private mocks. No test exports, features or SDK dependency. | self-contained.py and fit.rs | Builder |
+| H3 self-contained | CLI tests its own adapters with private mocks. No test exports, features or SDK dependency. | self-contained.py and tests/fit.rs | Builder |
 | H4 minimal surface | Four public items. The binary and profiler call run. The command-tree tests call command. | minimal-surface.py, B2 and sheet §5j | Builder |
 | I1 no open choice; commands | `check-workorders.py` prints nothing for edges/cli | `check-workorders.py` | Builder |
 | I2 moves cover the concept | `coverage.py` 0 failures | `coverage.py` | Builder |
@@ -426,7 +426,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | J3 spec matches listing | spec.md: `Stores::new(..kit..)`, one binary, `run(.., CommandLine, I)`, `InstrumentsOff` in `ryo` | read the file and line named | Builder |
 | K1 dataflow nodes | dataflow.dot:13-18 (entries `command`, `run`; zero factories) | read the file and line named | Builder |
 | K2 `dataflow.py` passes | 0 failures | read the built crate | Builder |
-| K3 probe type-checks | stub compilation of fit.rs | BUILD.md §3 | Builder |
+| K3 probe type-checks | stub compilation of tests/fit.rs | BUILD.md §3 | Builder |
 | K4 moved code fits | Build the real RowsPorts, invoke its budget factory and release it before counting owners | B1 and I1 | Builder and integrator |
 | L1 no language concept | `leaks.py` 0 (the nine languages only in `languages.rs`, `no-language-names`' exception) | `leaks.py` | Builder |
 | L2 no rule concept | `leaks.py` 0 | `leaks.py` | Builder |
