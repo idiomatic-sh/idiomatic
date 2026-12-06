@@ -66,16 +66,7 @@ impl ToolsPort for ToolsSubprocessAdapter {
                 |command, key| command.env_remove(key),
             )
             .envs(SET);
-        if let Some(directory) = self.connection.staged_artifacts() {
-            // Cargo uses relative input paths and mtimes. Sharing its artifacts with the working copy
-            // can let either tree execute a binary built from the other's source.
-            let _: &mut Command = command
-                .envs(super::constants::CARGO_TARGETS.map(|name| (name, directory)))
-                .env(
-                    super::constants::CARGO_INTERMEDIATES,
-                    directory.join(super::constants::INTERMEDIATES),
-                );
-        }
+        self.connection.configure_artifacts(&mut command);
         // The tool starts with no signal blocked, whatever the command blocks to take its own.
         #[cfg(unix)]
         let spawned = CommandWrap::from(command)

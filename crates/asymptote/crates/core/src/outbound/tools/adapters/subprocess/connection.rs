@@ -32,9 +32,16 @@ impl ToolsConnection {
         self
     }
 
-    /// The private output base, when this connection checks staged contents.
-    pub(super) fn staged_artifacts(&self) -> Option<&std::path::Path> {
-        self.staged_artifacts.as_deref()
+    /// Cargo identifies source by relative path and mtime. Keep its stage-built binaries private.
+    pub(super) fn configure_artifacts(&self, command: &mut std::process::Command) {
+        if let Some(directory) = &self.staged_artifacts {
+            let _: &mut std::process::Command = command
+                .envs(super::constants::CARGO_TARGETS.map(|name| (name, directory)))
+                .env(
+                    super::constants::CARGO_INTERMEDIATES,
+                    directory.join(super::constants::INTERMEDIATES),
+                );
+        }
     }
 
     /// Notes that the tool leading `group` runs.
