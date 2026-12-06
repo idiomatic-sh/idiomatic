@@ -1,6 +1,6 @@
 //! Replay the production Off adapter with arguments observed during a Django table index build.
 use ryo_measure::{Instruments, PointName, RowsIn, RowsOut, Unmeasured, instruments::service::off};
-use ryo_replay::{Capture, OperationId, Preparation, RecordingKit, ReplayCase, ReplayError};
+use ryo_replay_core::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use serde::Deserialize;
 use std::hint::black_box;
 
@@ -73,9 +73,9 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
             output: captured.rows_out.into(),
         };
         // Check the exact calls with an observable adapter before timing the production no-op.
-        let audit = RecordingKit::default();
+        let audit = SpanAudit::default();
         let _start = dispatch(&audit, &span);
-        audit.verify_points(capture, REFERENCE)?;
+        audit.0.verify_points(capture, REFERENCE)?;
         Ok(Preparation {
             prepared: span,
             expected: (),
@@ -93,4 +93,50 @@ impl<I: Instruments> ReplayCase<I> for SpanReplay {
         // Off's return type is the complete public result. Preparation checks the dispatch witness.
         Ok(())
     }
+}
+
+/// Measure's bench-local instrumentation witness. Its production library has no replay dependency.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SpanAudit(ryo_replay_core::ReplayObservations);
+
+impl From<ryo_replay_core::ReplayObservations> for SpanAudit {
+    fn from(value: ryo_replay_core::ReplayObservations) -> Self {
+        Self(value)
+    }
+}
+
+impl Instruments for SpanAudit {
+    type Start = ryo_replay_core::ObservationStart;
+    fn enter(&self, point: PointName) -> Self::Start {
+        self.0.enter(<&str>::from(point).into())
+    }
+    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut) {
+        self.0
+            .leave(start, u64::from(rows_in).into(), u64::from(rows_out).into());
+    }
+    fn outcome(&self, point: PointName, outcome: ryo_measure::OutcomeName) {
+        self.0
+            .outcome(<&str>::from(point).into(), <&str>::from(outcome).into());
+    }
+}
+
+/// Bind this bootstrap case to a real measurement implementation and the shared recorder.
+///
+/// # Errors
+///
+/// Reports a failed capture or replay verification.
+pub(crate) fn register<W>(
+    suite: &mut ryo_replay_core::Suite<W>,
+    manifest: &std::path::Path,
+) -> Result<(), ReplayError>
+where
+    W: std::io::Write,
+{
+    fn bind<I>(observed: ryo_replay_core::ReplayObservations) -> I
+    where
+        I: Instruments + From<ryo_replay_core::ReplayObservations>,
+    {
+        I::from(observed)
+    }
+    suite.run::<SpanReplay, SpanAudit>(manifest, bind::<SpanAudit>)
 }

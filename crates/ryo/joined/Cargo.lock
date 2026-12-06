@@ -237,7 +237,7 @@ name = "idiomatic-sh-ryo-measure"
 version = "0.2.0"
 dependencies = [
  "divan",
- "idiomatic-sh-ryo-replay",
+ "idiomatic-sh-ryo-replay-core",
  "serde",
  "toml",
 ]
@@ -246,8 +246,15 @@ dependencies = [
 name = "idiomatic-sh-ryo-replay"
 version = "0.2.0"
 dependencies = [
- "cpu-time",
  "idiomatic-sh-ryo-measure",
+ "idiomatic-sh-ryo-replay-core",
+]
+
+[[package]]
+name = "idiomatic-sh-ryo-replay-core"
+version = "0.2.0"
+dependencies = [
+ "cpu-time",
  "serde",
  "sha2",
  "toml",

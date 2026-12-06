@@ -52,3 +52,18 @@ fn a_column_past_the_row_is_refused() {
         "missing column and original shape"
     );
 }
+
+#[test]
+fn column_name_literals_preserve_valid_utf8_in_const_contexts() {
+    const EMPTY: crate::NameText<'static> = table::name_literal(b"");
+    const ACCENT: crate::NameText<'static> = table::name_literal(b"caf\xc3\xa9");
+    assert_eq!(<&str>::from(EMPTY), "");
+    assert_eq!(<&str>::from(ACCENT), "café");
+}
+
+#[test]
+fn invalid_column_name_bytes_are_refused() {
+    let failure = std::panic::catch_unwind(|| table::name_literal(&[0xff]))
+        .expect_err("invalid bytes must not produce a column name");
+    assert_eq!(failure.downcast_ref::<&str>(), Some(&"names must be UTF-8"));
+}

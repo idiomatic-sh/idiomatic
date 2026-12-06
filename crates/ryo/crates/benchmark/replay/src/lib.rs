@@ -1,24 +1,8 @@
-//! Run verified captures through production Ryo operations.
-mod arguments;
-mod artifacts;
-mod capture;
+//! Run production Ryo cases with the typed measurement adapter.
+pub use ryo_replay_core::{Capture, OperationId, Preparation, ReplayError, report};
 mod case;
-mod collector;
+pub use case::ReplayCase;
+mod registration;
 #[cfg(test)]
-mod collector_test;
-mod composition;
-mod error;
-mod operation;
-mod outbound;
-pub mod report;
-#[cfg(test)]
-mod report_test;
-mod suite;
-#[cfg(test)]
-mod suite_test;
-
-pub use capture::Capture;
-pub use case::{Preparation, ReplayCase};
-pub use error::ReplayError;
-pub use operation::OperationId;
-pub use suite::{RecordingKit, ReplaySuite as Suite};
+mod registration_test;
+pub use registration::{InstrumentedSuite as Suite, RecordingKit};
