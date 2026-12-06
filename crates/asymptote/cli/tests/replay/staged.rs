@@ -38,6 +38,8 @@ fn assert_result(
     original_disk: &[u8],
     index: &[u8],
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let config = tempfile::NamedTempFile::new()?;
+    std::fs::write(config.path(), "[clone]\n    defaultRemoteName = upstream\n")?;
     for mode in [
         &["--diff", "staged", "--groups", "commit"][..],
         &["--hook", "pre-commit"][..],
@@ -47,9 +49,7 @@ fn assert_result(
             .chain(mode.iter().copied())
             .collect();
         let checked = cli(repo)
-            .env("GIT_CONFIG_COUNT", "1")
-            .env("GIT_CONFIG_KEY_0", "clone.defaultRemoteName")
-            .env("GIT_CONFIG_VALUE_0", "upstream")
+            .env("GIT_CONFIG_GLOBAL", config.path())
             .args(args)
             .output()?;
         let json: serde_json::Value = serde_json::from_slice(&checked.stdout)?;
@@ -210,5 +210,37 @@ fn staged_product_reports_the_original_git_path() -> Result<(), Box<dyn std::err
         expected,
         "report paths must use the original Git path including its native Windows prefix"
     );
+    Ok(())
+}
+
+#[test]
+fn a_staged_tool_can_only_configure_its_private_clone() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = tempfile::tempdir()?;
+    let repo = scene.path();
+    git(repo, &["init", "-q"])?;
+    git(
+        repo,
+        &["config", "remote.origin.url", "file:///original-repository"],
+    )?;
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        "[[tools]]\nid='configure-clone'\ngroups=['local']\ntarget='asymptote.toml'\nrun=['git','config','--local','stage.proof','executed']\n",
+    )?;
+    git(repo, &["add", "asymptote.toml"])?;
+    let metadata = repo.join(".git");
+    let config = std::fs::read(metadata.join("config"))?;
+    let index = std::fs::read(metadata.join("index"))?;
+    let run = cli(repo)
+        .env("GIT_COMMON_DIR", &metadata)
+        .args(["check", "--diff", "staged", "--json"])
+        .output()?;
+    assert_eq!(std::fs::read(metadata.join("config"))?, config);
+    assert_eq!(std::fs::read(metadata.join("index"))?, index);
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    assert!(String::from_utf8_lossy(&run.stdout).contains("configure-clone"));
     Ok(())
 }
