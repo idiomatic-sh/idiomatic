@@ -6,12 +6,12 @@
 
 | Invocation | Selection |
 | --- | --- |
-| `asymptote check --groups local --since origin/main` | Select local checks whose target matches a path changed from the merge base to HEAD, plus local checks without a target. Keep the existing accepted-findings comparison for that revision. |
+| `asymptote check --groups local --diff origin/main` | Select local checks whose target matches a path changed from the merge base to HEAD, plus local checks without a target. Keep the existing accepted-findings comparison for that revision. |
 | `asymptote check --hook pre-commit` | Select checks in any of the hook’s configured groups whose target matches a staged path, plus checks in those groups without a target. |
 | `asymptote check --groups local` | Select every local check. |
 | `asymptote check --groups local,test` | Select every check in either group once. |
 
-Commit as you go and run `asymptote check --groups local --since HEAD~1` from the crate directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
+Commit as you go and run `asymptote check --groups local --diff HEAD~1` from the crate directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
 
 **Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. A tool without a target runs whenever any of its groups is selected. Shared and cross-product CI checks use this form.
 
@@ -39,7 +39,7 @@ target = "**"
 run = ["cargo", "test", "--locked", "--offline"]
 ```
 
-**Cold cache, table-only PR.** CI runs `asymptote check --groups local,test --since <base>` from each crate. When the only change is `idiomatic-sh-ryo-table/src/lib.rs`, table’s check runs once and symbols’ check skips. A warm checkout selects and launches the same command. In 0.1.3, `--since` selects the findings baseline only.
+**Cold cache, table-only PR.** CI runs `asymptote check --groups local,test --diff <base>` from each crate. When the only change is `idiomatic-sh-ryo-table/src/lib.rs`, table’s check runs once and symbols’ check skips. A warm checkout selects and launches the same command. In 0.1.3, `--diff` selects the findings baseline only.
 
 On the pinned public main revision, the following proposed file works in both `crates/asymptote/crates/values/` and `crates/tastemaker/crates/values/`. Each crate owns a copy, and its package tests run from that directory.
 

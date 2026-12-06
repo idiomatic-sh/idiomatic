@@ -84,7 +84,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_since_that_names_nothing_is_refused"),
         word: Word::Refuses,
-        input: || (vec!["--since", ""], Scene::Lint(None)),
+        input: || (vec!["--diff", ""], Scene::Lint(None)),
         expect: Expect::error(Outcome::Failure),
     },
     Case {

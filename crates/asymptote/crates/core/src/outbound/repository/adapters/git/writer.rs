@@ -1,56 +1,97 @@
-//! Serialize literal file names for Git's NUL-delimited index-info protocol.
-use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::types::Printed;
-use std::path::Path;
+//! Resolve caller paths and serialize the resulting concrete filenames to Git's index-info protocol.
 
-/// Prepare a stream of synthetic index entries. File contents are never read.
+use std::collections::BTreeSet;
+use std::io::{Seek as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+
+use super::connection::completed;
+use super::constants::{ENUMERATE_FILES, GLOB_BYTES, WITH_HEAD};
+use crate::outbound::repository::errors::RepositoryError;
+use crate::outbound::repository::types::{GitArguments, GitQuery, Printed};
+use asymptote_values::domain::manifest::types::ProductRoot;
+use asymptote_values::domain::renames::types::Head;
+
+/// Resolve the argv spelling without canonicalizing the leaf: deleted paths still have an owner.
+fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
+    let mut absolute = PathBuf::new();
+    for component in path.components() {
+        if component == Component::ParentDir {
+            let _popped = absolute.pop();
+        } else {
+            absolute.push(component);
+        }
+    }
+    let relative = absolute
+        .strip_prefix(top)
+        .map_err(|error| RepositoryError::Failed {
+            reason: format!(
+                "file '{}' is outside repository '{}': {error}",
+                path.display(),
+                top.display()
+            ),
+        })?;
+    if relative.as_os_str().is_empty() {
+        return Err(RepositoryError::Failed {
+            reason: format!("expected a file below '{}'", top.display()),
+        });
+    }
+    Ok(relative.to_path_buf())
+}
+
+/// A Git pathname uses slash separators, even on Windows.
+fn git_name(path: &Path) -> Vec<u8> {
+    path.components()
+        .map(|part| part.as_os_str().as_encoded_bytes())
+        .collect::<Vec<_>>()
+        .join(&b'/')
+}
+
+/// Existing literal filenames take precedence over glob syntax. Other patterns are expanded by Git against
+/// tracked files, staged deletions and nonignored untracked files before any tool glob is consulted.
 pub(super) fn filenames(
-    top: &Path,
-    files: &[std::path::PathBuf],
+    at: &ProductRoot,
+    files: &[PathBuf],
     object: &Printed,
+    head: &Head,
 ) -> Result<std::fs::File, RepositoryError> {
-    use std::io::{Seek as _, Write as _};
-    let io_failure = |error: std::io::Error| RepositoryError::Failed {
+    let io_error = |error: std::io::Error| RepositoryError::Failed {
         reason: error.to_string(),
     };
-    let mut records = tempfile::tempfile().map_err(io_failure)?;
+    let mut names = BTreeSet::new();
+    let mut globs = Vec::new();
     for path in files {
-        let mut absolute = std::path::PathBuf::new();
-        for component in path.components() {
-            if component == std::path::Component::ParentDir {
-                let _: bool = absolute.pop();
-            } else {
-                absolute.push(component);
-            }
-        }
-        let relative = absolute
-            .strip_prefix(top)
-            .map_err(|_| RepositoryError::Failed {
-                reason: format!(
-                    "file '{}' is outside repository '{}'",
-                    path.display(),
-                    top.display()
-                ),
+        let name = git_name(&relative(Path::new(&*at.0), path)?);
+        if name.iter().any(|byte| GLOB_BYTES.contains(byte)) && path.symlink_metadata().is_err() {
+            let text = std::str::from_utf8(&name).map_err(|error| RepositoryError::Failed {
+                reason: format!("invalid glob '{}': {error}", path.display()),
             })?;
-        if relative.as_os_str().is_empty() {
-            return Err(RepositoryError::Failed {
-                reason: format!("expected a file below '{}'", top.display()),
-            });
+            globs.push(format!(":(top,glob){text}"));
+        } else {
+            let _new = names.insert(name);
         }
-        write!(records, "100644 {}\t", object.0.trim()).map_err(io_failure)?;
-        let mut components = relative.components().peekable();
-        while let Some(component) = components.next() {
-            records
-                .write_all(component.as_os_str().as_encoded_bytes())
-                .map_err(io_failure)?;
-            if components.peek().is_some() {
-                records
-                    .write_all(super::constants::SEPARATOR.as_bytes())
-                    .map_err(io_failure)?;
-            }
-        }
-        records.write_all(&[0]).map_err(io_failure)?;
     }
-    records.rewind().map_err(io_failure)?;
+    if !globs.is_empty() {
+        let args = ENUMERATE_FILES
+            .into_iter()
+            .chain(matches!(head, Head::Commit(_)).then_some(WITH_HEAD))
+            .chain([super::constants::PATHS])
+            .chain(globs.iter().map(String::as_str))
+            .collect();
+        let listed = completed(at, &GitArguments(args), None, GitQuery::TargetPaths)?;
+        names.extend(
+            listed
+                .stdout
+                .split(|byte| *byte == 0)
+                .filter(|name| !name.is_empty())
+                .map(<[u8]>::to_vec),
+        );
+    }
+    let mut records = tempfile::tempfile().map_err(io_error)?;
+    for name in names {
+        write!(records, "100644 {}\t", object.0.trim()).map_err(io_error)?;
+        records.write_all(&name).map_err(io_error)?;
+        records.write_all(&[0]).map_err(io_error)?;
+    }
+    records.rewind().map_err(io_error)?;
     Ok(records)
 }

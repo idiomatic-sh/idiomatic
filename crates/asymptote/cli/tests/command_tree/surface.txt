@@ -16,7 +16,7 @@ asymptote check
   --no-color
   --quiet -q
   --root <ROOT>
-  --since <REV>
+  --diff <REV>
   --timings <TIMINGS>
 asymptote up
   --at <PATH:LINE>

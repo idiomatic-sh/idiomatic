@@ -10,7 +10,7 @@
 
 ### Features
 
-- An optional manifest-relative `target` Git glob selects a tool for committed changes with `--since` and staged changes
+- An optional manifest-relative `target` Git glob selects a tool for committed changes with `--diff` and staged changes
   with the pre-commit hook. Tools without a target remain eligible in every check of their groups.
 
 ## [0.1.3] - 2026-11-16

@@ -118,3 +118,16 @@ pub(super) const EMPTY_TREE: [&str; 4] = ["hash-object", "-t", "tree", "--stdin"
 pub(super) const EMPTY_BLOB: [&str; 2] = ["hash-object", "--stdin"];
 /// Read explicit filename records from stdin without writing any objects.
 pub(super) const LOAD_FILENAMES: [&str; 4] = ["update-index", "--info-only", "-z", "--index-info"];
+
+/// Git filenames eligible when expanding an editor's glob.
+pub(super) const ENUMERATE_FILES: [&str; 5] = [
+    "ls-files",
+    "-z",
+    "--cached",
+    "--others",
+    "--exclude-standard",
+];
+/// Include paths removed from this index but present at HEAD.
+pub(super) const WITH_HEAD: &str = "--with-tree=HEAD";
+/// Characters which introduce a Git wildcard.
+pub(super) const GLOB_BYTES: &[u8] = b"*?[";

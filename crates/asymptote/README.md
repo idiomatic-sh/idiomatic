@@ -102,14 +102,14 @@ members = ["crates/*"]
 ```sh
 asymptote check                       # run every tool against the lock
 asymptote check --groups lint,check   # run only these groups
-asymptote check --since origin/main   # only what this branch introduced is new
+asymptote check --diff origin/main   # only what this branch introduced is new
 asymptote check --fix                 # run each tool's fix command first
 asymptote up --reason "<why>"         # accept unresolved violations
 asymptote down                        # clear resolved violations
 ```
 
 A tool may declare one manifest-relative Git glob, such as `target = "crates/values/**"`.
-`check --since origin/main` selects it for committed changes since the merge base.
+`check --diff origin/main` selects it for committed changes since the merge base.
 The pre-commit hook selects it for staged changes. Tools without a target run whenever their groups match.
 
 The lock is committed with the code. `up` and `down` each write a new file in `.asymptote/operations/`.
@@ -121,7 +121,7 @@ The lock is committed with the code. `up` and `down` each write a new file in `.
 | `id` | The tool's name in the lock and the output. Required. |
 | `run` | The command, as a list. Asymptote runs CLIs on your `PATH`; it installs nothing. Required. |
 | `groups` | One or more labels selected by `--groups` or `[hooks]`. |
-| `target` | Optional manifest-relative Git glob used by `--since` and the pre-commit hook. |
+| `target` | Optional manifest-relative Git glob used by `--diff` and the pre-commit hook. |
 | `output` | `sarif` or `bmf`. Without it, the tool passes or fails on its exit code. |
 | `fix` | The command `check --fix` runs first. |
 | `timeout-seconds` | How long the tool may run. Default 600. |

@@ -24,8 +24,8 @@ pub enum CheckError {
     /// The store could not be written.
     #[error(transparent)]
     Store(#[from] CheckStoreError),
-    /// `--since` needs a commit to compare from, and the working tree stands on none.
-    #[error("`--since` compares from a commit, and the working tree stands on none")]
+    /// `--diff` needs a commit to compare from, and the working tree stands on none.
+    #[error("`--diff` compares from a commit, and the working tree stands on none")]
     NoHead,
 }
 

@@ -96,7 +96,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("since_becomes_a_request_against_its_revision"),
         word: Word::Succeeds,
-        input: || Question::Line(vec!["--since", "origin/main"]),
+        input: || Question::Line(vec!["--diff", "origin/main"]),
         expect: Expect::Value(std::borrow::Cow::Borrowed("since All")),
     },
     Case {
@@ -228,7 +228,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_blank_since_is_refused"),
         word: Word::Refuses,
-        input: || Question::Line(vec!["--since", " "]),
+        input: || Question::Line(vec!["--diff", " "]),
         expect: Expect::Refusal(|said| said.contains("since")),
     },
     Case {

@@ -8,7 +8,9 @@ use asymptote_values::domain::manifest::types::ProductRoot;
 
 use crate::outbound::repository::errors::RepositoryError;
 
-use crate::outbound::repository::types::StagedSnapshot;
+use super::constants::{INDEX, INDEX_FILE, NEGATIVE_ANSWER};
+use crate::outbound::repository::types::{GitArguments, GitQuery, StagedSnapshot};
+use asymptote_values::domain::git::constants::NOT_A_REPOSITORY;
 
 impl StagedSnapshot {
     /// Materialize the effective index without checking out, refreshing or locking the developer's index.
@@ -18,7 +20,7 @@ impl StagedSnapshot {
             .canonicalize()
             .map_err(failed)?;
         let relative = here.strip_prefix(&source).map_err(failed)?;
-        let index = super::adapter::effective_index(&source)?;
+        let index = effective_index(&source)?;
         let checkout = tempfile::tempdir().map_err(failed)?;
         let snapshot = checkout.path();
         drop(run(git(&source)
@@ -114,4 +116,73 @@ fn failed(error: impl std::fmt::Display) -> RepositoryError {
     RepositoryError::Failed {
         reason: format!("could not prepare the staged snapshot: {error}"),
     }
+}
+
+/// Ask Git for the active index in the invoking process's directory. A hook may supply an index relative to
+/// that directory, even when this product or its requested `--root` lives elsewhere.
+fn effective_index(top: &Path) -> Result<std::path::PathBuf, RepositoryError> {
+    let directory = top.join(super::constants::GIT_METADATA);
+    let directory = directory.to_string_lossy();
+    let args = [super::constants::GIT_DIRECTORY, &directory]
+        .into_iter()
+        .chain(INDEX)
+        .collect();
+    let root = ProductRoot(top.to_string_lossy().into());
+    let output = completed(&root, &GitArguments(args), None, GitQuery::HookIndex)?;
+    super::schemas::index_path(&output.stdout)
+}
+
+/// The finished run of `git <arguments>` over the index file `index`, when it succeeds.
+pub(super) fn completed(
+    root: &ProductRoot,
+    arguments: &GitArguments<'_>,
+    index: Option<&Path>,
+    query: GitQuery,
+) -> Result<Output, RepositoryError> {
+    completed_with_input(root, arguments, index, query, Stdio::null())
+}
+
+/// Runs a Git query with one explicit input stream.
+pub(super) fn completed_with_input(
+    root: &ProductRoot,
+    arguments: &GitArguments<'_>,
+    index: Option<&Path>,
+    query: GitQuery,
+    input: Stdio,
+) -> Result<Output, RepositoryError> {
+    // A hook's variables are removed before the index file is set, which is one of them.
+    let literal =
+        (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
+    let mut git = Command::new(GIT);
+    if query != GitQuery::HookIndex {
+        let _: &mut Command = git.current_dir(Path::new(&*root.0));
+    }
+    let output = HOOK_VARIABLES
+        .iter()
+        .copied()
+        .filter(|variable| query != GitQuery::HookIndex || *variable != INDEX_FILE)
+        .chain(super::constants::PATHSPEC_VARIABLES)
+        .fold(
+            git.args(literal).args(&arguments.0).stdin(input),
+            |command, variable| command.env_remove(variable),
+        )
+        .envs(index.map(|index| (INDEX_FILE, index)))
+        .output()
+        .map_err(|error| RepositoryError::Failed {
+            reason: error.to_string(),
+        })?;
+    if output.status.success()
+        || (query == GitQuery::TargetDiff && output.status.code() == Some(NEGATIVE_ANSWER))
+    {
+        return Ok(output);
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains(NOT_A_REPOSITORY) {
+        return Err(RepositoryError::NotARepository {
+            location: root.0.to_string(),
+        });
+    }
+    Err(RepositoryError::Failed {
+        reason: stderr.trim().to_owned(),
+    })
 }

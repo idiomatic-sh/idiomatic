@@ -306,21 +306,8 @@ impl CheckUseCase for CheckUseCaseImpl {
         let mut excluded = Vec::new();
         let eligible = |tool: &Tool| selects(&request.groups, &tool.groups) == Running::Runs;
         let matched = if let Some(diff) = &changes {
-            let targets = manifest
-                .tools
-                .iter()
-                .filter(|tool| eligible(tool))
-                .filter_map(|tool| {
-                    if let Target::Glob(target) = &tool.target {
-                        Some(target.clone())
-                    } else {
-                        None
-                    }
-                })
-                .collect();
-            self.ports
-                .repository
-                .matching_targets(diff, &Targets(targets))?
+            let targets = super::service::targets(&manifest.tools, &request.groups);
+            self.ports.repository.matching_targets(diff, &targets)?
         } else {
             Targets::default()
         };

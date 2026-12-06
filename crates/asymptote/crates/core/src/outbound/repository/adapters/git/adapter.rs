@@ -1,13 +1,12 @@
 //! The repository port, implemented with the git command line: one engine for every question, so the renames it
 //! carries records through are the ones git itself reports, and nothing else of git is linked.
 
+use super::connection::{completed, completed_with_input};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 use super::constants::{
-    AT_PATH, CACHED, DIFF, DIFF_TARGET, END, HEAD, INDEX, INDEX_FILE, INTENT_TO_ADD, LOG_ADDED,
-    LOG_RENAMES, LS_FILES, LS_TREE, MERGE_BASE, NEGATIVE_ANSWER, PATHS, PEEL, RANGE, REV_PARSE,
-    SEPARATOR, SHOW, UNTRACKED,
+    AT_PATH, CACHED, DIFF, DIFF_TARGET, END, HEAD, INDEX, INTENT_TO_ADD, LOG_ADDED, LOG_RENAMES,
+    LS_FILES, LS_TREE, MERGE_BASE, PATHS, PEEL, RANGE, REV_PARSE, SEPARATOR, SHOW, UNTRACKED,
 };
 use super::schemas::{history, introductions, is_object_id, paths, renames};
 use super::settings::RepositoryGitSettings;
@@ -17,7 +16,7 @@ use crate::outbound::repository::types::{
     Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames, Targets,
     TrackedFile, TrackedFiles, Worktree,
 };
-use asymptote_values::domain::git::constants::{GIT, HOOK_VARIABLES, NOT_A_REPOSITORY, TOP_LEVEL};
+use asymptote_values::domain::git::constants::TOP_LEVEL;
 use asymptote_values::domain::inputs::service::beneath;
 use asymptote_values::domain::manifest::types::{Pathspec, ProductRoot};
 use asymptote_values::domain::operations::types::{OperationText, Revision};
@@ -41,20 +40,6 @@ impl RepositoryGitAdapter {
             settings: RepositoryGitSettings { root, worktree },
         }
     }
-}
-
-/// Ask Git for the active index in the invoking process's directory. A hook may supply an index relative to
-/// that directory, even when this product or its requested `--root` lives elsewhere.
-pub(super) fn effective_index(top: &Path) -> Result<std::path::PathBuf, RepositoryError> {
-    let directory = top.join(super::constants::GIT_METADATA);
-    let directory = directory.to_string_lossy();
-    let args = [super::constants::GIT_DIRECTORY, &directory]
-        .into_iter()
-        .chain(INDEX)
-        .collect();
-    let root = ProductRoot(top.to_string_lossy().into());
-    let output = completed(&root, &GitArguments(args), None, GitQuery::HookIndex)?;
-    super::schemas::index_path(&output.stdout)
 }
 
 /// Every file of the working tree of the repository `start` is in, listed once from its top: two git commands for
@@ -125,61 +110,6 @@ fn applied(
     Ok(())
 }
 
-/// The finished run of `git <arguments>` over the index file `index`, when it succeeds.
-fn completed(
-    root: &ProductRoot,
-    arguments: &GitArguments<'_>,
-    index: Option<&Path>,
-    query: GitQuery,
-) -> Result<std::process::Output, RepositoryError> {
-    completed_with_input(root, arguments, index, query, Stdio::null())
-}
-
-/// Runs a Git query with one explicit input stream.
-fn completed_with_input(
-    root: &ProductRoot,
-    arguments: &GitArguments<'_>,
-    index: Option<&Path>,
-    query: GitQuery,
-    input: Stdio,
-) -> Result<std::process::Output, RepositoryError> {
-    // A hook's variables are removed before the index file is set, which is one of them.
-    let literal =
-        (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
-    let mut git = Command::new(GIT);
-    if query != GitQuery::HookIndex {
-        let _: &mut Command = git.current_dir(Path::new(&*root.0));
-    }
-    let output = HOOK_VARIABLES
-        .iter()
-        .copied()
-        .filter(|variable| query != GitQuery::HookIndex || *variable != INDEX_FILE)
-        .chain(super::constants::PATHSPEC_VARIABLES)
-        .fold(
-            git.args(literal).args(&arguments.0).stdin(input),
-            |command, variable| command.env_remove(variable),
-        )
-        .envs(index.map(|index| (INDEX_FILE, index)))
-        .output()
-        .map_err(|error| RepositoryError::Failed {
-            reason: error.to_string(),
-        })?;
-    if output.status.success()
-        || (query == GitQuery::TargetDiff && output.status.code() == Some(NEGATIVE_ANSWER))
-    {
-        return Ok(output);
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    if stderr.contains(NOT_A_REPOSITORY) {
-        return Err(RepositoryError::NotARepository {
-            location: root.0.to_string(),
-        });
-    }
-    Err(RepositoryError::Failed {
-        reason: stderr.trim().to_owned(),
-    })
-}
-
 /// The commit `revision` names, when it names one.
 fn commit(root: &ProductRoot, revision: &Revision) -> Result<Option<Revision>, RepositoryError> {
     let peeled = format!("{}{PEEL}", revision.0);
@@ -219,7 +149,7 @@ fn selected_targets(
             .collect();
         let output = completed(root, &GitArguments(args), index, query)?;
         if !output.stdout.is_empty() || !output.status.success() {
-            let _: bool = matched.0.insert(target.clone());
+            let _inserted = matched.0.insert(target.clone());
         }
     }
     Ok(matched)
@@ -231,10 +161,11 @@ fn explicit_index(
     top: &Path,
     files: &[std::path::PathBuf],
     index: &Path,
+    head: &Head,
 ) -> Result<(), RepositoryError> {
     let at = ProductRoot(top.to_string_lossy().into_owned().into());
     let object = git(&at, &GitArguments(super::constants::EMPTY_BLOB.to_vec()))?;
-    let records = super::writer::filenames(top, files, &object)?;
+    let records = super::writer::filenames(&at, files, &object, head)?;
     drop(completed_with_input(
         &at,
         &GitArguments(super::constants::LOAD_FILENAMES.to_vec()),
@@ -246,7 +177,7 @@ fn explicit_index(
 }
 
 /// Wrap an I/O error from building the temporary selection index.
-fn io_failure(error: std::io::Error) -> RepositoryError {
+fn io_failure(error: &std::io::Error) -> RepositoryError {
     RepositoryError::Failed {
         reason: error.to_string(),
     }
@@ -297,10 +228,10 @@ impl RepositoryPort for RepositoryGitAdapter {
         let empty;
         let index = match changes {
             ChangedPaths::Files(files) => {
-                scratch = tempfile::tempdir().map_err(io_failure)?;
+                scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
                 let index = scratch.path().join(super::constants::SCRATCH_INDEX);
                 let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
-                explicit_index(top, files, &index)?;
+                explicit_index(top, files, &index, &self.head()?)?;
                 return selected_targets(
                     root,
                     targets,
@@ -310,12 +241,13 @@ impl RepositoryPort for RepositoryGitAdapter {
                 );
             }
             ChangedPaths::WorkingTree => {
-                scratch = tempfile::tempdir().map_err(io_failure)?;
+                scratch = tempfile::tempdir().map_err(|error| io_failure(&error))?;
                 let index = scratch.path().join(super::constants::SCRATCH_INDEX);
                 let current = git(root, &GitArguments(INDEX.to_vec()))?;
                 let current = Path::new(current.0.trim_end());
                 if current.is_file() {
-                    let _: u64 = std::fs::copy(current, &index).map_err(io_failure)?;
+                    let _copied =
+                        std::fs::copy(current, &index).map_err(|error| io_failure(&error))?;
                 }
                 let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
                 let at = ProductRoot(top.to_string_lossy().into_owned().into());

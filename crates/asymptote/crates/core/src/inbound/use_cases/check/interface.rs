@@ -11,7 +11,7 @@ pub trait CheckUseCase: Send + Sync {
     /// # Errors
     ///
     /// `Manifest`, `Lock`, `Fold`, `Repository` or `Store` when the product, its lock, its history or its store cannot
-    /// be read or written; `NoHead` for `--since` on a tree with no commit. A tool that fails is no error: its run
+    /// be read or written; `NoHead` for `--diff` on a tree with no commit. A tool that fails is no error: its run
     /// says so, and the verdict is undetermined.
     fn check(&self, request: CheckRequest) -> Result<CheckReport, CheckError>;
 }

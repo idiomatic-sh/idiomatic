@@ -33,15 +33,18 @@ use crate::output::schemas::{
 /// Why the arguments were refused.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum CheckSchemaError {
-    /// `--since` names nothing.
-    #[error("`--since` names no revision")]
+    /// `--diff` names nothing.
+    #[error("`--diff` names no revision")]
     EmptySince,
     /// `--fix` under `--dry-run`: a fix command rewrites files, which a dry run writes none of.
     #[error("`--fix` cannot be previewed with `--dry-run`: a tool's fix command rewrites files")]
     FixDryRun,
+    /// A fix in a private staged checkout would be discarded.
+    #[error("a staged check cannot apply --fix to your working tree")]
+    StagedFix,
     /// Pre-commit already supplies the staged path source and executes on an isolated snapshot.
     #[error(
-        "pre-commit supplies --staged and cannot be combined with another path source or --fix"
+        "pre-commit supplies --diff staged and cannot be combined with another path source or --fix"
     )]
     PreCommitPaths,
     /// A `--hook` names a hook the root's `[hooks]` does not map.
@@ -88,11 +91,12 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
     fn next(&self) -> crate::outcome::remedy::Next {
         match self {
             Self::EmptySince => crate::outcome::remedy::Next::Fix(
-                "name the revision to compare with: `--since origin/main`".to_owned(),
+                "name the revision to compare with: `--diff origin/main`".to_owned(),
             ),
             Self::FixDryRun => crate::outcome::remedy::Next::Fix(
                 "run `asymptote check --fix` to apply the fixes, or `asymptote check --dry-run` to preview the check".to_owned(),
             ),
+            Self::StagedFix => crate::outcome::remedy::Next::Fix("run `asymptote check --fix` on the working tree".to_owned()),
             Self::PreCommitPaths => crate::outcome::remedy::Next::Fix(
                 "run `asymptote check --hook pre-commit` for the staged snapshot".to_owned(),
             ),
@@ -116,18 +120,12 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
 /// Mutually exclusive path sources for `check`.
 #[derive(Debug, clap::Args)]
 pub(super) struct PathArgumentsSchema {
-    /// Select targeted tools by committed changes from the merge base to HEAD and judge against what REV accepted.
-    #[arg(long, value_name = "REV", group = "paths")]
-    since: Option<String>,
-    /// Select targeted tools matching any of these literal paths from the invoking directory.
-    #[arg(long, num_args = 1.., value_name = "PATH", group = "paths")]
+    /// Select targets by Git changes: working-tree (on disk vs HEAD), staged (check the index snapshot), or a revision (merge base to HEAD).
+    #[arg(long, value_name = "working-tree|staged|REV", conflicts_with = "files")]
+    diff: Option<String>,
+    /// Select targets matching these literal paths or quoted Git globs, relative to the invoking directory.
+    #[arg(value_name = "PATH_OR_GLOB")]
     files: Vec<std::path::PathBuf>,
-    /// Select targets whose files on disk differ from HEAD, including nonignored untracked files.
-    #[arg(long, group = "paths")]
-    working_tree: bool,
-    /// Select targets changed in the index and run checks on its contents.
-    #[arg(long, group = "paths", conflicts_with = "fix")]
-    staged: bool,
 }
 
 /// The arguments as the command line gives them, offered to the conversion.
@@ -158,9 +156,10 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
         if schema.fix && edge.writing == asymptote_core::domain::ratchet::types::Writing::DryRun {
             return Err(CheckSchemaError::FixDryRun);
         }
-        let against = match arguments.since {
-            None if arguments.staged => Against::Staged,
-            None if arguments.working_tree => Against::WorkingTree,
+        let against = match arguments.diff.as_deref() {
+            Some("staged") if schema.fix => return Err(CheckSchemaError::StagedFix),
+            Some("staged") => Against::Staged,
+            Some("working-tree") => Against::WorkingTree,
             None if !arguments.files.is_empty() => Against::Files(
                 arguments
                     .files
@@ -265,7 +264,7 @@ pub(super) fn layout(layout: Layout, format: Format) -> Result<(), CheckSchemaEr
 ///
 /// # Errors
 ///
-/// `EmptySince` for a `--since` that names nothing; `FixDryRun` for a `--fix` under `--dry-run`.
+/// `EmptySince` for a `--diff` that names nothing; `FixDryRun` for a `--fix` under `--dry-run`.
 pub(super) fn request(
     paths: PathArgumentsSchema,
     hook: Option<&str>,
@@ -385,7 +384,7 @@ pub(super) struct FailedFixSchema {
 /// The counts.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub(super) struct SummarySchema {
-    /// New violations: introduced since `--since`'s revision, when it is given.
+    /// New violations: introduced since `--diff`'s revision, when it is given.
     pub new: usize,
     /// Records some of whose violations no longer occur.
     pub resolved: usize,
@@ -408,7 +407,7 @@ pub(super) struct CheckReportSchema {
     /// Each record that cannot be judged, and why.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unjudged: Vec<UnjudgedSchema>,
-    /// The revision `--since` named.
+    /// The revision `--diff` named.
     pub since: Option<String>,
     /// The counts.
     pub summary: SummarySchema,
