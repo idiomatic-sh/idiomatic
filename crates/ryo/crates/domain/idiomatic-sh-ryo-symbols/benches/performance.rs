@@ -81,5 +81,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut suite = Suite::from_env(io::stdout())?;
     suite.run::<intern::InternReplay>(intern::builder::MANIFEST)?;
     suite.run::<lookup::LookupReplay>(intern::builder::MANIFEST)?;
-    Ok(suite.finish()?)
+    suite.finish()?;
+    if args.is_empty() {
+        growth(3)?;
+    }
+    Ok(())
 }

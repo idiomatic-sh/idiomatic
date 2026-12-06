@@ -37,10 +37,11 @@ the pinned public API comparison, 24 unit cases, four contract cases, the alloca
 doctests. Full scoped Tastemaker reports zero findings and zero suppressions. Its external Rust
 module registries keep contract and allocator cases in distinct native executables.
 
-From `crates/ryo`, run `cargo test --manifest-path tmp/Cargo.toml --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
-cases with `cargo bench --manifest-path tmp/Cargo.toml --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
-Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
-`--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
+From the symbols crate, run `cargo test --locked --offline` and `cargo bench --locked --offline --bench performance`.
+Cargo resolves the symbols manifest to the checked-in `crates/ryo/tmp/Cargo.lock`. The default benchmark verifies both Django replays,
+then runs the 16 paired Divan growth checks at 256 and 1,024 words using spellings from the same capture.
+Append `-- --case symbols.intern` or `-- --case symbols.lookup` to replay one workload,
+`-- --samples 3` to replay both, or `-- --sample-count 3` to run growth alone.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
 Cargo runs the external `fit` integration target during the ordinary symbols package test.
