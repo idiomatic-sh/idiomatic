@@ -64,7 +64,7 @@ group = "check"
 # the inputs are the whole workspace (`.`), with what ryo's tests read beyond it (../tastemaker, ../../tastemaker) and the
 # template's entries first. Every test tool of ryo names the same: inputs are coarse and safe. The BDD runners and the doctests,
 # which nextest cannot list, run in `test-bdd` and `test-doc`.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E"]
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-benchmark) | package(=idiomatic-sh-benchmark-contracts) | package(=idiomatic-sh-ryo-core) | package(=idiomatic-sh-ryo-execution) | package(=idiomatic-sh-ryo-execution-domain) | package(=idiomatic-sh-ryo-executor) | package(=idiomatic-sh-ryo-language) | package(=idiomatic-sh-ryo-matching) | package(=idiomatic-sh-ryo-query_language) | package(=idiomatic-sh-ryo-relations) | package(=idiomatic-sh-ryo-sdk) | package(=idiomatic-sh-ryo-values)"]
 timeout-seconds = 3600
 inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker", ".", "../tastemaker"]
 
@@ -94,6 +94,14 @@ timeout-seconds = 3600
 inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
 
 [[tools]]
+id = "test-operator-catalog-doc"
+group = "check"
+# Keep the nightly rustdoc listing of the shipped query operator catalog nonempty.
+run = ["bash", "-c", "set -euo pipefail; nightly=$(python3 -c 'import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"workspace\"][\"metadata\"][\"api\"][\"nightly\"])'); listing=$(cargo \"+$nightly\" test --locked --all-features -p idiomatic-sh-ryo-values --doc -- --list domain::query_operators); grep -Eq ': test$' <<< \"$listing\""]
+timeout-seconds = 3600
+inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+
+[[tools]]
 id = "cargo-doc"
 group = "check"
 # The rustdoc lints of `[workspace.lints.rustdoc]`: only a documentation build reports them.
@@ -104,16 +112,16 @@ inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 [[tools]]
 id = "test-boundary-contract"
 group = "check"
-# The execution crate's boundary contract suite, its ignored tests too: it fails when the suite lists no test.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(test) & binary(=boundary_contract)"]
+# The SDK integration suite for the caller-provided language boundary, its ignored tests too: it fails when the suite lists no test.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-sdk) & kind(test) & binary(=lint_provider)"]
 timeout-seconds = 3600
 inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "test-execution-use-case"
 group = "check"
-# The execution use case's tests in the execution crate's lib, its ignored tests too: it fails when none is listed.
-run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-execution) & kind(lib) & test(/^inbound::use_cases::execution::/)"]
+# The executor's check-session tests, including live provider fault and publication cases, its ignored tests too: it fails when none is listed.
+run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "--run-ignored", "all", "-E", "package(=idiomatic-sh-ryo-executor) & kind(lib) & test(/^check_session::/)"]
 timeout-seconds = 3600
 inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 
