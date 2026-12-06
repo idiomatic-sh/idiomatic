@@ -58,12 +58,10 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-symbols"
-spec = "idiomatic.ryo/legacy-domain"
+spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-symbols"]
 [specs.params]
-local-contracts = []
-contracts = []
-item-trait = []
+collections = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -1848,3 +1846,49 @@ inventory = [
 template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv"
 description = "The production span records declared by the sibling capture manifest."
+
+[[rules]]
+alias = "domain-symbols-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-symbols/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-symbols/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/intern.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/src/lookup/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/fake.rs" },
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/words.bin"
+description = "The replay payload declared by the sibling case manifest."
+
+[[specs]]
+alias = "symbols-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-symbols"]
