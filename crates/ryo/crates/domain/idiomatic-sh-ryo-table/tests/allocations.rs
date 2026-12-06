@@ -1,5 +1,6 @@
 //! Run each DHAT observation in a fresh process with a single libtest worker.
 #![cfg(test)]
+use ryo_table as subject;
 mod suites {
     mod row_key {
         mod allocations;
@@ -8,11 +9,7 @@ mod suites {
         mod allocations;
     }
 }
-mod support {
-    pub(crate) mod tables {
-        pub(crate) mod fake;
-    }
-}
+mod support;
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
 fn blocks() -> u64 {

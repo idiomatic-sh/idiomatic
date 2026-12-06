@@ -1,6 +1,6 @@
 //! Opens independent worker-local table stores.
-use crate::support::tables::fake::CountingStore;
-use ryo_table::{StoreFactory, WorkerShare};
+use super::super::tables::fake::CountingStore;
+use crate::subject::{StoreFactory, WorkerShare};
 /// Opens an independent fixture on the caller's worker.
 pub(crate) struct Factory;
 impl StoreFactory for Factory {

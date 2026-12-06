@@ -45,3 +45,6 @@ pub use table::types::RowNumber;
 pub use table::types::ShapeColumn;
 pub use table::types::WordMap;
 pub use table::types::WordRenumbering;
+
+#[cfg(test)]
+use crate as subject;

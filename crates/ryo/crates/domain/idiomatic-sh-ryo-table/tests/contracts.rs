@@ -1,5 +1,6 @@
-//! Executable table contracts.
-#![cfg(test)]
+//! Public table behavior exercised as an external caller.
+use ryo_table as subject;
+// Executable table contracts.
 mod suites {
     mod row_lookup {
         mod contract;
@@ -12,10 +13,8 @@ mod suites {
     }
 }
 mod support {
-    pub(crate) mod store_factory {
-        pub(crate) mod fake;
-    }
-    pub(crate) mod tables {
-        pub(crate) mod fake;
+    include!("support/mod.rs");
+    pub(crate) mod row_lookup {
+        pub(crate) mod builder;
     }
 }

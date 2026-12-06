@@ -1805,9 +1805,21 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contract.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contract.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/fill.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/handoff.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/projection.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/crossing.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/population.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/mod.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/row_lookup/builder.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/builder.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/recorder.rs" },
 ]
 
 [[templates]]
@@ -1860,3 +1872,33 @@ include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/
 [[rules]]
 rule = "idiomatic.ryo/nonblank-ignore-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/mod.rs"
+description = "Native module wiring for the test-only table ports."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/crossing.rs"
+description = "Assertions on sending and receiving tables across worker boundaries."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/population.rs"
+description = "Assertions on ordered piece selection and equality."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/fill.rs"
+description = "Measured fill adoption and storage growth."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/handoff.rs"
+description = "Measured packed transfer and worker population."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/projection.rs"
+description = "Measured column projection and repeat construction."

@@ -1,4 +1,7 @@
 //! Replay and synthetic growth cases for `row_lookup`.
+pub(super) mod capture {
+    include!("../../tests/support/row_lookup/builder.rs");
+}
 mod workload {
     //! Keys supplied to each index build.
 
@@ -116,8 +119,8 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
     type Expected = BTreeMap<IndexKey, Vec<RowNumber>>;
     type Output<'a> = ColumnIndex;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
-        let data = crate::fixture::<Fixture>(capture)?.index;
-        crate::check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
+        let data = capture::fixture::<Fixture>(capture)?.index;
+        capture::check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
         let (keys, spare) = data.inputs()?;
         let mut expected = BTreeMap::<IndexKey, Vec<RowNumber>>::new();
         if data.rows.len() != keys.len() {
@@ -163,8 +166,8 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     type Expected = Vec<Vec<RowNumber>>;
     type Output<'a> = Vec<&'a [RowNumber]>;
     fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
-        let data = crate::fixture::<Fixture>(capture)?.index;
-        crate::check_count(
+        let data = capture::fixture::<Fixture>(capture)?.index;
+        capture::check_count(
             capture,
             <Self as ReplayCase<I>>::OPERATION,
             data.probes.len(),

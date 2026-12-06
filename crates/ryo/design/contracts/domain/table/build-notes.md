@@ -193,3 +193,14 @@ visibility findings in table, up from 20, alongside six workspace package
 metadata findings. The released domain@0.2.0 ownership examples predate
 the clarification that a schema describes data and its operations belong to
 the responsible service. The current pattern and ownership skill record it.
+
+## Worker ports and isolated suites
+
+The table package passes the all-target, all-feature Cargo check with `RUSTFLAGS=-Dwarnings`.
+Its native suite verifier executed 17 libtests, all 21 public contract cases, all 16 process-isolated allocation
+cases, and the documented examples. A factory-created sender and receiver check renumbering and population.
+The symbol-binding check verifies the provider's original storage and independently reads the bound words.
+All four Django replays and all nine two-size growth cases ran through the default performance target.
+The five assertion and measurement helper modules retain their original outer test names. A planted sixth
+file at `tests/suites/table/contract/unlisted_sixth.rs` failed both the package inventory and the closed native
+benchmark placement. The native check reported 52 separate production findings on this revision.

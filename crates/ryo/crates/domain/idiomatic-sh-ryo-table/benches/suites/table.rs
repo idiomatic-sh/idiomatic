@@ -1,4 +1,5 @@
 //! Replay and synthetic growth cases for table.
+use super::row_lookup::capture;
 mod workload {
     //! Schema and file dictionary inputs.
 
@@ -132,8 +133,8 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         ];
         let mut inputs = Vec::new();
         let mut expected = Vec::new();
-        let columns = crate::fixture::<Fixture>(capture)?.columns;
-        crate::check_count(capture, <Self as ReplayCase<I>>::OPERATION, columns.len())?;
+        let columns = capture::fixture::<Fixture>(capture)?.columns;
+        capture::check_count(capture, <Self as ReplayCase<I>>::OPERATION, columns.len())?;
         for (names, types, asked, result) in columns {
             if names.len() != types.len() {
                 return Err(ReplayError::new("reference schema length mismatch"));

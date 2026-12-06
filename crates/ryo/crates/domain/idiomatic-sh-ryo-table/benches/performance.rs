@@ -23,37 +23,11 @@ const OPERATIONS: [&str; 9] = [
 use divan::Bencher;
 use ryo_replay::{Capture, ReplayError, Suite};
 
-fn fixture<T>(capture: &Capture) -> Result<T, ReplayError>
-where
-    T: serde::de::DeserializeOwned,
-{
-    let bytes = capture
-        .file("django-index.bin")?
-        .strip_prefix(b"RYOREPL1")
-        .ok_or_else(|| ReplayError::new("unknown Django capture version"))?;
-    serde_json::from_slice(bytes).map_err(|e| ReplayError::new(e.to_string()))
-}
-
-/// Reject a truncated or extended capture before timing the advertised batch.
-fn check_count(
-    capture: &Capture,
-    operation: ryo_replay::OperationId,
-    actual: usize,
-) -> Result<(), ReplayError> {
-    let expected = capture.operation_count(operation)?;
-    if usize::try_from(expected) != Ok(actual) {
-        return Err(ReplayError::new(format!(
-            "expected {expected} operations, capture contains {actual}"
-        )));
-    }
-    Ok(())
-}
-
 fn replay() -> Result<(), ReplayError> {
     let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/row_lookup/django-index");
     let manifest = Capture::manifest(&case_dir);
-    let mut suite = Suite::from_env(std::io::stdout())?;
+    let mut suite = Suite::from_env(io::stdout())?;
     suite.run::<row_lookup::FromKeysReplay>(&manifest)?;
     suite.run::<row_lookup::GetReplay>(&manifest)?;
     suite.run::<row_key::FromCellsReplay>(&manifest)?;
