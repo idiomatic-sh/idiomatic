@@ -3,11 +3,17 @@ import json
 import pathlib
 import subprocess
 import tempfile
+import tomllib
 
+# The Cargo package owns the check's working directory. Read the same toolchain pin as test-doc.
+workspace = pathlib.Path(__file__).resolve().parents[6]
+nightly = tomllib.loads((workspace / "Cargo.toml").read_text())["workspace"]["metadata"]["api"]["nightly"]
 with tempfile.TemporaryDirectory(prefix="ryo-measure-listing-") as target:
-    subprocess.run(["cargo", "+nightly", "rustdoc", "--offline", "--lib", "--target-dir", target,
+    subprocess.run(["cargo", f"+{nightly}", "rustdoc", "--locked", "--offline", "--lib", "--target-dir", target,
                     "--", "-Z", "unstable-options", "--output-format", "json"], check=True)
     doc = json.loads((pathlib.Path(target) / "doc" / "ryo_measure.json").read_text())
+if doc["format_version"] != 61:
+    raise SystemExit(f"{nightly}: expected rustdoc JSON format 61, got {doc['format_version']}")
 index = doc["index"]
 actual = set()
 value_traits = {"Clone", "Copy", "Debug", "PartialEq", "Eq"}

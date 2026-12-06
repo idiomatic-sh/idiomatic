@@ -20,12 +20,11 @@ JSON. Review found an extra `Hash` on `OutcomeName`; the builder removed it and 
 `PointName` hashable as specified. Reintroducing `Hash` on `OutcomeName` in an isolated
 copy fails the test and identifies both derive sets.
 
-The coordinator approved the package-local `tests/listing/check_paths.py` helper for
+The coordinator approved the package-local `tests/suites/instruments/check_paths.py` helper for
 the executable listing test. The Rust test invokes it on a newly built rustdoc index.
 The coordinator also approved two package-local files beyond the inventory in
 `moves.tsv`. The private `src/instruments/constants.rs` shares fallback storage for
-the two const constructors. The private `benches/report.rs` helper parses paired medians. Cargo runs its
-regression cases as the `bench_report` test target. The production measure library has
+the two const constructors. The shared `ryo_replay::report` helper parses paired medians. Its regression cases run with the replay package tests. The production measure library has
 no normal dependency.
 
 ## Tastemaker adjudication
@@ -74,11 +73,7 @@ lines with `unreachable pub item`. The compiler recommends `pub(crate)`.
 
 The focused command from `crates/ryo` is
 `tm check --format json crates/domain/idiomatic-sh-ryo-measure`.
-At that revision it reported the 13 findings above and no suppressions. The complete workspace check
-also reports one placement specific to the benchmark helper at `crates/ryo/tastemaker.toml`.
-The `manifest-placements` rule rejects the one-file placement for `benches/report.rs`.
-The approved reporting role has one consumer. Its declarations and regression test are
-checked by the scoped template, while the manifest diagnostic remains open.
+At that revision it reported the 13 findings above and no suppressions. The report parser and its tests now live in the shared replay package.
 
 The checklist evidence generator runs in a separate proof workspace. It supplies no
 reviewed contract rows to the actual product policy queries. Copying those data into
@@ -94,9 +89,10 @@ The four measurement types and their conversions now live in `src/instruments/ty
 The Django fixture retains a table-owned point observed while replaying build 139's
 captured index inputs. The measure package replays those arguments against the actual
 Off adapter. An untimed RecordingKit independently verifies the point's name, one call
-and both 1,043-row totals before the timed call. The expected Off return is the zero-sized
-`Unmeasured` token. Running the measure bench emits one REPLAY record and zero POINT
-records. Its runtime includes the replay harness. The paired instruction probes remain
-the overhead check for Off. Changing only the manifest's expected output rows to 1,042
+and both 1,043-row totals before the timed call. The return type guarantees the zero-sized `Unmeasured` token. The timed Off case
+observes duration only. Preparation validates forwarding against the captured event.
+I8's `--sample-count 3` runs this check for each sample, prints three REPLAY records,
+then prints the paired growth measurements. I11 compares the bare and Off instruction
+probes to check the default adapter's overhead. Changing only the manifest's expected output rows to 1,042
 causes the bench to fail before it prints a timing. After both packages join the stack,
 the table package independently verifies the capture link against its binary inputs.

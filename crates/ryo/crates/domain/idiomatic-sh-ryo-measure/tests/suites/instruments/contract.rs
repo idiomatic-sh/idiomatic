@@ -60,6 +60,10 @@ where
 
 #[test]
 fn listing_matches() {
+    // Supplying N and checking the function item prevents an array-to-slice coercion
+    // from hiding a changed const-generic constructor contract.
+    let _: fn(&'static [u8; 3]) -> types::PointName = service::point_literal::<3>;
+    let _: fn(&'static [u8; 3]) -> types::OutcomeName = service::outcome_literal::<3>;
     span::<_, measure::Unmeasured>(&OFF);
     service_value(OFF);
     let recording = crate::support::instruments::recorder::Recorder::default();

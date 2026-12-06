@@ -271,15 +271,16 @@ The isolated `measure.instruments.span` replay times the shipped `InstrumentsOff
 `enter` and `leave` on the captured Django arguments. The fixture records one completed
 `table.row_lookup.build` span, with 1,043 rows in and 1,043 out. Preparation drives the
 same calls through an independent recorder and compares the point name, call count and
-both row counts with the manifest. The timed adapter returns `Unmeasured` and emits
-no points. This case measures the adapter overhead. Table's own replay measures index
+both row counts with the manifest. The timed adapter’s return type guarantees `Unmeasured`. This case times the production
+adapter. Only preparation observes dispatch events. I11 compares the Off and bare instruction
+probes to check elimination of instrumentation work. Table's own replay measures index
 construction and checks the resulting postings.
 
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `Instrumentsservice::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, ordinary unit tests and benchmarks measuring Off overhead |
+| `service::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, ordinary unit tests and benchmarks measuring Off overhead |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
