@@ -1705,7 +1705,7 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1496
+count = 1498
 description = "The reviewed contract snapshot, including its source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
 
 [[templates]]
