@@ -39,38 +39,53 @@ idiomatic-sh-ryo-table/
 │       ├── service_test.rs
 │       ├── types.rs
 │       └── types_test.rs
-├── benches/                 # proposed replay layout
-│   ├── performance.rs       # Cargo entry point for the shared runner
-│   ├── row_key.rs           # grouping keys from row_key/service.rs
-│   ├── row_lookup.rs        # FromKeysReplay and GetReplay for row_lookup/service.rs
-│   └── table.rs             # word translations from table/service.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── row_key.rs
+│       ├── row_lookup.rs
+│       └── table.rs
 └── tests/
+    ├── contracts.rs
     ├── allocations.rs
-    ├── bench_report.rs    # benchmark report integration target
-    ├── fixtures.rs
-    ├── fixtures/
-    │   └── row_lookup/
-    │       ├── django-index.bin    # captured keys, spare state and expected answers
-    │       └── django-index.toml    # corpus, revisions, settings and capture digest
-    ├── row_key_heap.rs    # DHAT integration target
-    ├── support.rs
-    └── support/
-        ├── crossings.rs
-        ├── reads.rs
-        ├── store.rs
-        └── store/
-            ├── model.rs
-            └── model/
-                ├── packed.rs
-                ├── reader.rs
-                └── writer.rs
+    ├── suites/
+    │   ├── row_key/
+    │   │   └── allocations.rs
+    │   ├── row_lookup/
+    │   │   └── contract.rs
+    │   ├── store_factory/
+    │   │   └── contract.rs
+    │   └── table/
+    │       ├── contract.rs
+    │       └── allocations.rs
+    ├── support/
+    │   ├── store_factory/
+    │   │   └── fake.rs
+    │   └── tables/
+    │       └── fake.rs
+    └── fixtures/
+        └── row_lookup/
+            └── django-index/
+                ├── case.toml
+                └── django-index.bin
 ```
 
-Target layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. The source and existing test
-paths come from PR #75. The replay refactor flattens the component benches, moves the existing report
-and DHAT test targets to `tests/bench_report.rs` and `tests/row_key_heap.rs`, and supplies the pinned
-Django fixture under `tests/fixtures/row_lookup/`. Update the two explicit Cargo test paths in the
-same change. Today those targets still use `benches/report.rs` and `benches/row_key/heap.rs`.
+Target layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. Keep existing `src/**/*_test.rs`
+unit tests beside their role files. `tests/contracts.rs` loads the three public contract suites.
+Each case is an ordinary, directly selectable Rust `#[test]` function. Test suites require no common
+`TestCase` trait. `ReplayCase` belongs to the production-operation performance replays under `benches/suites/`.
+
+`tests/allocations.rs` is the single DHAT binary. It loads the table and row-key allocation suites,
+installs the allocator once and protects every profiler session with the same process-wide guard.
+Run the target with one libtest thread for clean allocation windows. The row-key suite checks both
+allocated blocks and bytes on either side of inline capacity.
+
+The private tables fake owns reader, writer, packed state and crossing counters. The factory fake
+implements the worker-opening port. The fixture directory holds data and provenance. The contract
+suite and replay both read the recorded Django keys and expected rows from the same files.
+The shared dev runner owns report parsing and its paired/invalid-median regression test.
+
+See the [domain test suite conventions](../../PATTERN.md#domain-test-suites).
 
 Each concept with a `service.rs` has a matching bench file. `table/schema.rs` declares the shared
 shape and has its own unit tests. A schema alone creates no replay obligation. Likewise,
@@ -360,8 +375,8 @@ None. `table/interface.rs` and `store_factory/interface.rs` declare the store an
 which implements `Tables` and `StoreFactory`, and hands it in. Callers are generic over `S: Tables`, never `dyn`, except
 `TableFill`.
 
-The allocation binary owns the private store and counter modules under tests/support.
-The table allocation binary runs its private checks on the local store. The library exports production code only.
+The contract and allocation targets share private fakes from `tests/support/`. The public library exports
+production code only.
 
 ### 5.4 Key types
 
@@ -822,7 +837,7 @@ enclosing points. Replays measure sequences of these calls in batches.
 
 The shared trait and execution order are defined in [ReplayCase and the shared runner](../../profiling.md#replaycase-and-the-shared-runner).
 
-Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. The bench file contains at least
+Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. The bench file contains at least
 one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
 `Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.
 
@@ -845,8 +860,8 @@ See the [table crate directory structure](#table-crate-directory-structure) for 
 
 The existing synthetic Divan suite runs `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get` and `inline_key/of`
-at N and 4N for growth. Run `cargo test -p idiomatic-sh-ryo-table --test row_key_heap -- --nocapture`
-for the isolated four/five-cell allocation proof. The store continues to measure its concrete table,
+at N and 4N for growth. Run `cargo test -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
+for the isolated table and four/five-cell row-key allocation proofs. The store continues to measure its concrete table,
 writer, fill and factory operations through `Stores` in its own crate.
 
 ## 10. Decisions

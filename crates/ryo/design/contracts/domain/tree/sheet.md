@@ -465,14 +465,10 @@ tree_write/interface.rs about 260, tree_write/service.rs about 340, numbering/se
 doc comment and example sits on its declaration in `interface.rs` (the tip's 413 + 240 doc lines leave the two service
 files); the writer's numbering helpers (node_table/service.rs:112-276) are the crate-private concept `numbering/`, as
 relations' `form/`.
-Outside src: the crate's tests folder holds three allocation binaries, ordinary test targets with the default harness,
-each with `dhat::Alloc` as `#[global_allocator]` (main's counter) and one `#[test]` under a testing
-`dhat::Profiler`, so one profiler runs a process: `tests/allocations.rs` holds the writer growth comparison
-`writer_growth_on_reused_columns`, and `tests/crossings.rs` holds
-`tree_reads_cross_no_owned_cell`; `tests/points.rs` holds `tree_enters_every_point`.
-The fixed-depth test runs alone in tests/constant_allocations.rs.
-The crate's divan bench is
-`benches/performance.rs` (moves.tsv).
+The two libtest roots are `tests/contracts.rs` and `tests/allocations.rs`. The allocation binary
+installs DHAT once. Its tree-read suite measures cell crossings. Its tree-write suite owns writer growth
+and fixed-depth allocations. Run with a fresh profiler per case and one test thread. The locate
+contract suite owns `tree_enters_every_point`. The bench entry point loads the five service replays.
 
 ### 5w. Enum variants listed
 
@@ -495,8 +491,8 @@ The dedicated constant_allocations test prices complete fixed-depth files at bot
 |---|---|---|
 | the tree's 10 case rows | `@2a207464c:crates/ryo/crates/language/src/domain/node_table/service_test.rs:91` and siblings | **carried** into this crate's `service_test.rs`, over FileTree/FileTreeWriter. The high-kind case reads membership and enumeration; six storage words are checked inside kinds_present |
 | the tree-index test | `@2a207464c:crates/ryo/crates/executor/src/finish/file_version.rs:132` | **restated** here over `child_rows`: the parent probe is an index of the tree; **new** beside it, `start_and_end_probes_answer_each_element_at_its_offset` over `starting_at`/`ending_at` |
-| writer allocation growth | new | Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using the two keyed counts in tests/writer-reference.tsv. |
-| a read hands out no owned column | none | **new**: `tree_reads_cross_no_owned_cell` in `tests/crossings.rs`, the seven ordinary reads in tests.tsv and warmed probe reads at N and 4N make 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
+| writer allocation growth | new | Use N=256 and 4N=1024 elements, a vocabulary of two kinds, one root of kind 0 with all remaining elements one-byte tokens of kind 1, field 0 throughout and no properties. Warm each implementation at 4N so all column and bucket capacities suffice. With dhat total_blocks deltas around the same write and seven ordinary reads, require at each size no more allocations than build 139 using the two keyed counts in tests/fixtures/tree_write/writer-reference/writer-reference.tsv. |
+| a read hands out no owned column | none | **new**: `tree_reads_cross_no_owned_cell` in `tests/suites/tree_read/allocations.rs`, the seven ordinary reads in tests.tsv and warmed probe reads at N and 4N make 0 allocations, every answer a `Copy` value or a borrowed slice (profiling.md section 6.2) |
 | an unlocated node keeps `NO_SPAN` | none (service.rs:352-361 has no example) | **new**: `an_unlocated_node_spans_no_span` |
 | the doc examples of the public calls | `node_table/service.rs` at the tip (35 of its 37 public functions have one; `structured` and `enter_unlocated_node` have none) | **restated** as the methods' doc examples; a new one for each call that had none and each new read; the examples of the five calls private here go |
 | `FileTree`, `FileTreeWriter` are Send + Sync | none | **MISSING**: a compile-time assertion (a `const` fn bound, no new crate) |

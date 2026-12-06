@@ -57,7 +57,7 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 |---|---|---|---|---|
 | S1 | Compiles clean | exits 0, no warning | `RUSTFLAGS=-Dwarnings cargo check --all-targets --all-features`; clippy `-D warnings` | Builder (item 9 BUILDER) |
 | S2 | Public interface equals api.txt | prints nothing (204 public lines) | `cargo public-api` + `checks/listing-diff.py` | Builder (item 9 BUILDER) |
-| S3 | Every tests.tsv test passes | all 45 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
+| S3 | Every tests.tsv test passes | all 47 local rows pass, none ignored | nextest and doctests | Builder and Integrator (item 9) |
 | S4 | Checklist A-N all PASS | every line PASS or n/a with its reason | section 4 | Builder + Integrator (before done) |
 | S5 | Findings identical to build 139 | identical (BUILD.md section 3 step 4) | 12 workloads of `build/ports/short-check.sh` | Integrator (from the first layer that builds an image) |
 | S6 | G1 instructions: `ryo_table` and the program total | no non-std crate of at least 1% of build 139's total (ryo_table judged on its own if it reaches 1%, else inside the total), and no total, more than **+0.2%** against build 139, on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md:87) | Callgrind exclusive Ir by crate, median of 3 passes | Integrator (item 9 INTEGRATOR) |
@@ -115,7 +115,7 @@ src/
 ```
 
 The allocation target in `tests/allocations.rs` uses the crate's counting store and read checks.
-Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. It holds at least one
+Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds at least one
 `ReplayCase` implementation, and each implementing type ends in `Replay`. See the
 [table directory structure](spec.md#table-crate-directory-structure) and
 [shared trait](../../profiling.md#replaycase-and-the-shared-runner).
@@ -190,27 +190,29 @@ Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. It holds at lea
       `build` forwards it to `from_keys`, which records one aggregate build. The store retains the
       points for its concrete table operations. Item 6 lists per-row and per-cell exclusions.
 
-5. WRITE THE TESTS (tests.tsv, 45 rows)
-   All 45 rows belong to table: 4 restated tests and 41 new tests.
+5. WRITE THE TESTS (tests.tsv, 47 rows)
+   All 47 rows belong to table: 4 restated tests and 43 local cases. See [domain test suites](../../PATTERN.md#domain-test-suites).
 
    | Proves | Tests | File |
    |---|---|---|
-   | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | tests/support/reads.rs |
+   | public Django row lookups | `django_index_returns_captured_rows` | tests/suites/row_lookup/contract.rs |
+   | inline/heap boundary | `allocation_at_the_inline_boundary` | tests/suites/row_key/allocations.rs |
+   | main's cases, restated | `the_cell_at_a_column_is_the_value_there`, `a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are` | tests/suites/table/contract.rs |
    | main's refusal, restated | `a_column_past_the_row_is_refused` (`TableError::NoSuchColumn { name, shape }`) | src/table/service_test.rs |
    | the refusal texts | `each_refusal_prints_its_text` (build 139's texts) | src/table/errors_test.rs |
    | index-build measurement | `table_enters_every_point`, including direct and delegated entry and zero-row build | src/row_lookup/service_test.rs |
    | the moved index and row key | `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`; `an_inline_key_compares_and_hashes_as_its_cells` | src/row_lookup/service_test.rs; src/row_key/service_test.rs |
    | the shared shape | `a_shape_is_send_and_sync` (const assertion), `a_cloned_shape_shares_its_columns` | src/table/schema_test.rs |
-   | prepare copies no column; fills | `prepare_allocates_the_same_for_two_and_two_hundred_columns`, `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused` | tests/support/reads.rs |
-   | warm write and release | `write_release_allocations_are_equal_at_n_and_4n` (equal calls at 1,000 and 4,000 rows, plus the 100,000-row stress case) | tests/allocations.rs |
-   | build 139's agreement case | `file_columns_match_owned_cells_in_the_executor_namespace` | tests/support/reads.rs |
-   | hot data stays in the store (NOCOPY, sheet 6e) | `a_reader_and_a_cursor_are_copy` (const assertion; compile_fail doctest: a reader holding a Vec fails E0204), `reading_n_cells_allocates_nothing` (N = 1,000 and 100,000; filled columns Number, Span, Flag), `a_cloned_table_shares_its_cells`, `a_fill_reuses_its_spare`, `a_filled_node_or_symbol_column_is_translated_once`, `set_calls_allocate_per_set_not_per_cell` | tests/support/reads.rs |
-   | local allocation checks | `local_table_allocation_checks` (under `dhat::Alloc`), `crossings_count_each_call_once` | tests/allocations.rs |
-   | set calls by cursor; keyed reads | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `a_writer_carries_columns_then_takes_whole_columns`, `matching_lists_the_rows_of_one_key`, `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit` | tests/support/reads.rs |
-   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | tests/support/reads.rs |
-   | worker slot, batched probes, populations, allocation and reads | `validated_slot_binds_once`, `keys_survive_one_batched_probe`, `population_equality_compares_piece_content`, `retention_charge_saturates`, `constant_extend_reuses_room`, `fact_reads_stay_borrowed` | tests/support/reads.rs |
+   | prepare copies no column; fills | `prepare_allocates_the_same_for_two_and_two_hundred_columns`, `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
+   | warm write and release | `write_release_allocations_are_equal_at_n_and_4n` (equal calls at 1,000 and 4,000 rows, plus the 100,000-row stress case) | tests/suites/table/allocations.rs |
+   | build 139's agreement case | `file_columns_match_owned_cells_in_the_executor_namespace` | tests/suites/table/contract.rs |
+   | hot data stays in the store (NOCOPY, sheet 6e) | `a_reader_and_a_cursor_are_copy` (const assertion; compile_fail doctest: a reader holding a Vec fails E0204), `reading_n_cells_allocates_nothing` (N = 1,000 and 100,000; filled columns Number, Span, Flag), `a_cloned_table_shares_its_cells`, `a_fill_reuses_its_spare`, `a_filled_node_or_symbol_column_is_translated_once`, `set_calls_allocate_per_set_not_per_cell` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
+   | local allocation checks | `local_table_allocation_checks` (under `dhat::Alloc`), `crossings_count_each_call_once` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
+   | set calls by cursor; keyed reads | `gather_appends_rows_by_cursor`, `append_adds_every_row_of_a_reader`, `a_writer_carries_columns_then_takes_whole_columns`, `matching_lists_the_rows_of_one_key`, `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
+   | build 139's moved mechanisms | `a_packed_table_reads_as_its_table`, `renumber_maps_file_and_symbol_cells`, `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces`, `answers_read_as_the_located_table`, `a_retained_table_reads_as_written` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
+   | worker slot, batched probes, populations, allocation and reads | `validated_slot_binds_once`, `keys_survive_one_batched_probe`, `population_equality_compares_piece_content`, `retention_charge_saturates`, `constant_extend_reuses_room`, `fact_reads_stay_borrowed` | tests/suites/table/allocations.rs and tests/suites/table/contract.rs |
    | the word map | `a_word_map_answers_base_own_reserved_and_absent_words` (base, own and reserved words read as their run words; NO_SYMBOL as the absent word) | src/table/service_test.rs |
-   | the store factory | `worker_handles_keep_separate_tables` (`WorkerShare(Count::from(1))` and `(Count::from(4))`) | tests/support/reads.rs |
+   | the store factory | `worker_handles_keep_separate_tables` (`WorkerShare(Count::from(1))` and `(Count::from(4))`) | tests/suites/store_factory/contract.rs |
    | the layout is unreachable | `the_layout_cannot_be_reached` (compile_fail doctest) | src/table/interface.rs |
 
 6. PROFILE
@@ -356,7 +358,7 @@ Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. It holds at lea
    | H4 | every export serves a caller | Check sheet section 9 and the B2 listing comparison. | Builder |
    | I1 | no open choice; DONE WHEN commands | `python3 checks/check-workorders.py` prints nothing for table | Builder |
    | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
-   | I3 | tests carried or explained | 4 restated source tests and 41 new local tests | Builder |
+   | I3 | tests carried or explained | 4 restated source tests and 43 new local tests | Builder |
    | I4 | DONE WHEN commands run as written | item 9 | Builder |
    | I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0 | Builder |
    | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |

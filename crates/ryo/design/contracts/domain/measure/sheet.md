@@ -193,7 +193,7 @@ the explicit crate-root exports); `src/instruments.rs` (mod lines); `src/instrum
 
 **Files.** The instruments concept groups files by role. Beside `src/`: `README.md` (crate-readme template with runnable Off example), `Cargo.toml` (no
 dependencies),
-`benches/performance.rs` and `tests/listing.rs`.
+`benches/performance.rs` and `tests/suites/instruments/contract.rs`.
 
 ```text
 src/
@@ -237,7 +237,7 @@ Construct Off with service::off().
 IMPORTS: none
 CROSSED: per point
 
-Normal dependencies: none. Dev dependencies: divan only. Test code implements its mock locally.
+Normal dependencies: none. Dev dependencies: Divan and shared replay tooling. Test code implements its mock locally.
 
 H4 inventory. SDK and language use the qualified Off alias. The composition graph names ryo_measure::instruments::service::off.
 Instruments, its Start and its three calls are implemented by profile. Their signatures require PointName, OutcomeName,

@@ -188,9 +188,72 @@ Define domain traits in `interface.rs` and implement their contracts or Rust
 traits in the owning role. Keep constants at module scope. Group operations by
 the responsibility they serve.
 
-Tests sit beside the role whose behavior they prove. Only declared
+Unit tests sit beside the role whose behavior they prove. Only declared
 collections have nested entry directories. See the
 [Ryo domain ownership skill](../../../../.agents/skills/ryo-domain-ownership/SKILL.md).
+
+### Domain test suites
+
+A domain package keeps its `src/<concept>/<role>_test.rs` unit tests. Cross-module behavior through the
+package's public interface belongs in a contract suite. An allocation guarantee belongs in an allocation
+suite. The crate's requirements and test inventory determine which subjects need each kind. Write ordinary
+Rust `#[test]` functions. `ReplayCase` applies to benchmarks. Domain tests need no common trait.
+
+| Package path | Responsibility |
+|---|---|
+| `tests/contracts.rs` | Cargo integration target that wires all required contract suites. |
+| `tests/allocations.rs` | Cargo integration target that wires all required allocation suites and installs their allocator. |
+| `tests/suites/<subject>/contract.rs` | Check observable results, ordering, failures or port behavior for one subject. |
+| `tests/suites/<subject>/allocations.rs` | Check the specified block or byte budget for one subject. |
+| `tests/support/<port>/fake.rs` | Provide the package's deterministic implementation of a collaborator. |
+| `tests/support/<port>/recorder.rs` | Record calls and arguments that a test observes. |
+| `tests/support/<concept>/builder.rs` | Construct inputs or starting state for that concept. |
+| `tests/fixtures/<subject>/<case>/case.toml` | Identify the case and its crate-owned input and expected-output files. |
+| `benches/suites/<subject>.rs` | Implement `ReplayCase` for the covered domain service. `benches/performance.rs` drives it. |
+
+Keep the Cargo roots thin. In each root, include the subject file as a Rust module named for its subject.
+For example, the `contracts` target can declare
+`#[path = "suites/instruments/contract.rs"] mod instruments;`. Identify a passing case by its Cargo target
+and exact libtest name, including nested modules. Here that pair can be `contracts` and
+`instruments::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
+Use only the support roles in the table, and add a role file when a suite needs it. The port may be
+owned by another crate. Operators can provide a fake for table's `Tables` port under `tests/support/tables/`.
+A row key can have
+an allocation proof for the inline-to-heap transition. A symbol lookup can have a contract proof for a
+repeated spelling. A relation seal can use its native trybuild driver, Rust input and expected `.stderr`.
+Existing BDD features and steps likewise use their native harness. A schema or a new concept creates no
+automatic obligation for a test binary, a fake, a recorder, or fixture data.
+
+For a file-backed case, `case.toml` names each actual input and expected-output file by relative path and
+pins its digest. Record provenance, including the corpus revision, producer revision and workload settings
+for a captured case. A project, several input files and several expected outputs can belong to one case.
+The owning package's tests and replays may read the same immutable capture. Its directory names the
+owning subject. When several subjects use it, the manifest names the consumers, for example
+`subjects = ["load", "bind"]`, and the runner selects the recorded boundary for the requested case.
+Restore independent starting
+state for every run and check results against the recorded expectation. For example, a case with separate
+files can describe its payloads as follows. Replace each placeholder with the SHA-256 of the named file.
+
+```toml
+[[files]]
+path = "keys.bin"
+roles = ["input"]
+sha256 = "<digest of keys.bin>"
+
+[[files]]
+path = "matches.bin"
+roles = ["expected"]
+sha256 = "<digest of matches.bin>"
+```
+
+A binary capture that holds both the keys and their expected matches has one file entry with
+`roles = ["input", "expected"]` and one digest. Keep expected matches fixed when running a candidate.
+
+For a process-global allocation counter, prepare inputs before the measured interval. Execute each profiled
+test in a fresh process, or serialize the entire allocator target on one thread with fresh profiler state
+for each case. Exclude concurrent background allocations from the measured process. CI verifies the results
+of the applicable suites, including their case identities. The [domain suite placement](tm-entries.md#domain-test-placement)
+specifies the wiring and negative controls.
 
 #### Legacy primitives for domain@0.1.4
 

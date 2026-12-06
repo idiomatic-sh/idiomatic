@@ -534,13 +534,14 @@ crates/domain/idiomatic-sh-ryo-symbols/src/
 ```
 
 The hash table and byte buffer are private to the two `value.rs` files.
-Outside src: tests/public_api.rs checks root aliases and traits against the built crate. Also build
+Outside src: tests/suites/lookup/contract.rs checks root aliases and traits against the built crate. Also build
 `tests/allocations.rs` (the allocation binary, `dhat::Alloc` as its global allocator (build 139's counter),
 one test alone in its process: `intern_allocations_independent_of_n`; moves.tsv allocation row) and
 `benches/performance.rs`
 (brief item 6).
 
-**Self-contained tests (H3).** Symbols imports no Ryo crate, normally or for development. The private LocalWords
+**Self-contained tests (H3).** Symbols imports no normal Ryo dependency. Its benches use the shared dev runner. The
+private LocalWords
 test backend implements Lookup and Intern here. Symbols has no Cargo features and exports no test code.
 Its tests build their own inputs and exercise Dictionary and FrozenDictionary directly.
 

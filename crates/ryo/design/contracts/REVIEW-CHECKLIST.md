@@ -223,7 +223,10 @@ language linter benches and crates/tastemaker/benchmarks/project/live.
 directory plus a primitive file name (`interface.rs`, `service.rs`, `types.rs`, `value.rs`, `constants.rs`,
 `errors.rs`, `item.rs`, `fixtures.rs` and `fixtures/`, `*_test.rs` and, outside `domain/`, the nu-hex and edge spec
 roles), the crate root, a manifest, or a `<dir>.rs` module file beside its directory that the sheet shows holding
-only `mod` lines.
+only `mod` lines. For domain package tests and benchmarks use the additional paths in the
+[domain test suites](PATTERN.md#domain-test-suites). Check each applicable Cargo root and its suite wiring
+against the TM placement. Independently verify that Cargo ran the expected named tests under each target.
+Run allocation cases serially with fresh profiler state. Keep the crate's native UI and BDD checks.
 
 **D3.** Each concept declares its trait in `interface.rs`. A local implementation lives in `service.rs`. A
 contract-only concept has no local service: table declares StoreFactory and outbound/store implements it. Domain has

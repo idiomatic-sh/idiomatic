@@ -1,5 +1,86 @@
 # symbols: Technical Requirements
 
+## Symbols crate directory structure
+
+```text
+idiomatic-sh-ryo-symbols/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── intern/
+│   │   ├── dictionary/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── dictionary.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── intern.rs
+│   ├── lib.rs
+│   ├── lookup/
+│   │   ├── frozen_dictionary/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── frozen_dictionary.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── text_bytes/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── text_bytes.rs
+│   │   ├── text_count/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── text_count.rs
+│   │   ├── text_id/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── text_id.rs
+│   │   └── types.rs
+│   └── lookup.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── intern.rs
+│       └── lookup.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── intern/
+    │       └── django-words/
+    │           ├── case.toml
+    │           └── words.bin
+    ├── suites/
+    │   ├── intern/
+    │   │   ├── allocations.rs
+    │   │   └── contract.rs
+    │   └── lookup/
+    │       └── contract.rs
+    └── support/
+        └── intern/
+            └── fake.rs
+```
+
+The source roles follow this work order’s listing, including its legacy `value.rs` modules. The
+proposed package suites preserve the existing `Intern` and `Lookup` contracts. Move
+`generic_dictionary_contract` and its local `LocalWords` implementation into the intern contract
+suite and fake. Move `root_contract` into the lookup contract suite. Keep its root export,
+conversion, concurrency and trait checks for both dictionary implementations. Existing role tests
+and privacy doctests continue to run.
+
+The intern allocation suite owns `intern_allocations_independent_of_n` in the isolated DHAT
+target. Keep its warm-up and equality checks. Both service replays restore the same crate-owned
+capture of real input spellings, reserved and base IDs, layer state and expected results.
+Compare assigned IDs, ordered text and failed lookups. Measure the token sequence in batches.
+
+Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
+and allocation cases as ordinary `#[test]` functions under their respective Cargo targets. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
+Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

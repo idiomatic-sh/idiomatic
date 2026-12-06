@@ -1,5 +1,110 @@
 # tree: Technical Requirements
 
+## Tree crate directory structure
+
+```text
+idiomatic-sh-ryo-tree/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── src/
+│   ├── cases.rs
+│   ├── lib.rs
+│   ├── locate/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── locate.rs
+│   ├── numbering/
+│   │   ├── interface.rs
+│   │   └── service.rs
+│   ├── numbering.rs
+│   ├── tree_read/
+│   │   ├── constants.rs
+│   │   ├── file_tree/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── file_tree.rs
+│   │   ├── interface.rs
+│   │   ├── kinds_present/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── kinds_present.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── tree_read.rs
+│   ├── tree_text/
+│   │   ├── interface.rs
+│   │   └── service.rs
+│   ├── tree_text.rs
+│   ├── tree_write/
+│   │   ├── file_tree_writer/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── file_tree_writer.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   └── tree_write.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── locate.rs
+│       ├── numbering.rs
+│       ├── tree_read.rs
+│       ├── tree_text.rs
+│       └── tree_write.rs
+└── tests/
+    ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── tree_write/
+    │       ├── django-file/
+    │       │   ├── case.toml
+    │       │   └── tree.bin
+    │       └── writer-reference/
+    │           ├── case.toml
+    │           └── writer-reference.tsv
+    ├── suites/
+    │   ├── locate/
+    │   │   └── contract.rs
+    │   ├── tree_read/
+    │   │   ├── allocations.rs
+    │   │   └── contract.rs
+    │   ├── tree_text/
+    │   │   └── contract.rs
+    │   └── tree_write/
+    │       ├── allocations.rs
+    │       └── contract.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+The source roles follow this work order’s listing, including the crate-private numbering service
+and legacy value modules. Keep the role-local unit tests and public documentation examples. The
+contract target includes the public read, text, write and locate conformance cases. Its locate
+suite also runs `tree_enters_every_point` against the private instrument recorder.
+
+The allocation target runs `tree_reads_cross_no_owned_cell` for tree reads and both
+`constant_file_allocations` and `writer_growth_on_reused_columns` for tree writes.
+Keep the two keyed reference counts for N=256 and 4N=1024 in `writer-reference.tsv`.
+Pin its producing revision and digest in the sibling manifest. Load both budgets before
+starting DHAT and retain the existing per-size comparisons and fixed-depth equality check.
+
+The separate pinned Django case contains real source bytes, writer events, location requests,
+and their expected node/token order, text, spans and places. Rebuild the starting tree in
+`prepare` for read, text and locate cases. Replay writes against fresh writer state.
+Numbering is crate-private. Register its suite from the owning module in the optimized test
+harness and replay the original numbering input. The product library keeps its private boundary.
+
+Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
+and allocation cases as ordinary `#[test]` functions under their respective Cargo targets. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
+Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

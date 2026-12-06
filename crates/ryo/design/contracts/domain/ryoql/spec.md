@@ -1,5 +1,235 @@
 # ryoql: Technical Requirements
 
+## Ryoql crate directory structure
+
+Target package layout derived from the [move inventory](moves.tsv), [test inventory](tests.tsv) and [build
+brief](brief.md). The Django capture filenames below are proposed deliverables.
+
+```text
+idiomatic-sh-ryo-ryoql/
+├── Cargo.toml
+├── LICENSE
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── binding.rs
+│       ├── check.rs
+│       ├── checking.rs
+│       ├── conditions.rs
+│       ├── expanding.rs
+│       ├── linking.rs
+│       ├── observation_inputs.rs
+│       ├── operation_shapes.rs
+│       ├── parse.rs
+│       ├── program_line.rs
+│       ├── program_text.rs
+│       ├── remapping.rs
+│       ├── rooting.rs
+│       ├── syntax.rs
+│       └── validation.rs
+├── src/
+│   ├── binding.rs
+│   ├── cases.rs
+│   ├── check.rs
+│   ├── checking.rs
+│   ├── conditions.rs
+│   ├── expanding.rs
+│   ├── lib.rs
+│   ├── linking.rs
+│   ├── observation_inputs.rs
+│   ├── operation_shapes.rs
+│   ├── parse.rs
+│   ├── program.rs
+│   ├── program_line.rs
+│   ├── program_text.rs
+│   ├── query_syntax.rs
+│   ├── query_tokens.rs
+│   ├── remapping.rs
+│   ├── rooting.rs
+│   ├── syntax.rs
+│   ├── validation.rs
+│   ├── binding/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── check/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── refusal_message.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   ├── refusal_message/
+│   │   │   └── value.rs
+│   │   └── service_test/
+│   │       └── test.rs
+│   ├── checking/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── conditions/
+│   │   ├── interface.rs
+│   │   └── service.rs
+│   ├── expanding/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── linking/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── observation_inputs/
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── operation_shapes/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── parse/
+│   │   ├── interface.rs
+│   │   ├── parsed_modules.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── shared_program.rs
+│   │   ├── types.rs
+│   │   ├── parsed_modules/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── service_test/
+│   │   │   ├── fixtures.rs
+│   │   │   └── test.rs
+│   │   └── shared_program/
+│   │       ├── value.rs
+│   │       └── value_test.rs
+│   ├── program/
+│   │   └── types.rs
+│   ├── program_line/
+│   │   ├── interface.rs
+│   │   └── service.rs
+│   ├── program_text/
+│   │   ├── interface.rs
+│   │   └── service.rs
+│   ├── query_syntax/
+│   │   └── types.rs
+│   ├── query_tokens/
+│   │   ├── constants.rs
+│   │   └── types.rs
+│   ├── remapping/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── rooting/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   ├── syntax/
+│   │   ├── byte_offset.rs
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── query_module_catalog.rs
+│   │   ├── query_module_source.rs
+│   │   ├── query_source_id.rs
+│   │   ├── query_trace.rs
+│   │   ├── query_view.rs
+│   │   ├── ryo_ql_query.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── step_identity.rs
+│   │   ├── types.rs
+│   │   ├── byte_offset/
+│   │   │   └── value.rs
+│   │   ├── query_module_catalog/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── query_module_source/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── query_source_id/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── query_trace/
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── query_view/
+│   │   │   └── value.rs
+│   │   ├── ryo_ql_query/
+│   │   │   ├── errors.rs
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   ├── service_test/
+│   │   │   ├── grammar.rs
+│   │   │   ├── scenarios.rs
+│   │   │   ├── test.rs
+│   │   │   ├── grammar/
+│   │   │   │   └── test.rs
+│   │   │   └── scenarios/
+│   │   │       ├── fixtures.rs
+│   │   │       └── test.rs
+│   │   └── step_identity/
+│   │       └── value.rs
+│   └── validation/
+│       ├── errors.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+└── tests/
+    ├── allocations.rs
+    ├── bdd.rs
+    ├── contracts.rs
+    ├── check/
+    │   ├── acceptance.feature
+    │   └── acceptance.rs
+    ├── fixtures/
+    │   └── check/
+    │       └── django/
+    │           ├── case.toml
+    │           ├── expected.capture
+    │           └── rule.ryoql
+    ├── suites/
+    │   ├── check/
+    │   │   └── contract.rs
+    │   └── syntax/
+    │       └── allocations.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+### Package suites and migration
+
+Apply the [domain test suites](../../PATTERN.md#domain-test-suites) at this package’s PR. Use the destinations below
+when an older ledger row or command names the previous target. The named predicates and budgets carry forward.
+
+| Inventory item | Target package location | Required evidence |
+|---|---|---|
+| `tests/points.rs` | `tests/suites/check/contract.rs` via `--test contracts` | `ryoql_enters_every_point` runs its recorded inputs through the public services, checks all 13 points and their outcomes, and verifies balanced checks for accepted and refused inputs. |
+| Test body in `tests/allocations.rs` | `tests/suites/syntax/allocations.rs` via the thin `tests/allocations.rs` target | `borrowed_standalone_allocations` checks the empty view and compares the valid input with the build-139 borrowed constructor. |
+| Local point recorder | `tests/support/instruments/recorder.rs` | Restore its individual event and outcome expectations. |
+| `tests/bdd.rs`, `tests/check/acceptance.feature`, `tests/check/acceptance.rs` | Same BDD target, feature and steps shown above | Preserve the native scenarios. |
+
+The proposed Django case stores real rule text with the recorded parse/check result or diagnostic.
+Run `contracts`, `allocations` and `bdd` independently. Keep the parser and checker unit tests at their
+source roles. Preserve the original rule text, outcomes and N/4N lock when exercising the performance target.
+
+The suite roots register ordinary `#[test]` functions. CI verifies that the expected test names actually pass. Run
+the allocation target alone with `-- --test-threads=1` and reset the profiler for each test. TM checks the domain
+suite placement and the replay files paired with the production services. Use
+`cargo bench -p idiomatic-sh-ryo-ryoql --bench performance` for the crate-local replay comparison.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

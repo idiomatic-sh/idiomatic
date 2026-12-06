@@ -4,6 +4,12 @@ BEAD: ryo-fmx3.1.13.23.5.6            WORKTREE: /workspaces/ryo-build/symbols
 BRANCH: claude/ryo-tree-symbols            PR BASE: claude/ryo-tree-table
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-symbols      (package idiomatic-sh-ryo-symbols, library ryo_symbols)
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -107,48 +113,12 @@ replay cell without its floor gives no
      `divan = "=0.1.21"`. No Ryo crate.
    - `[[test]] name = "allocations"` (path `tests/allocations.rs`); `[[bench]] name = "performance"`, `harness = false`.
    - Features: none.
-   The src tree to create (sheet.md 5t):
-
-   ```text
-   crates/ryo/crates/domain/idiomatic-sh-ryo-symbols/
-   ├── Cargo.toml               # the manifest: dependencies and features as item 1
-   ├── README.md                     # the sheet's Owns sentence
-   ├── LICENSE                       # copied from 2a207464c:crates/ryo/crates/language/LICENSE
-   ├── benches/performance.rs        # divan, harness = false (item 7)
-   ├── tests/public_api.rs           # root_contract compiles downstream calls against the built library
-   ├── tests/allocations.rs          # dhat::Alloc as #[global_allocator]; one test alone in its process
-   └── src/                     # the crate's code
-       ├── lib.rs                    # mod lookup; mod intern; the flat pub use of the nine root names
-       ├── lookup.rs                 # pub mod interface; pub mod service; pub mod types; pub mod frozen_dictionary; mod text_id; mod text_count; mod text_bytes; #[cfg(test)] mod service_test;
-       ├── lookup/              # the `lookup` concept's files
-       │   ├── interface.rs          # pub trait Lookup { count, find, text }
-       │   ├── service.rs            # impl Lookup for FrozenDictionary; impl Lookup for Dictionary
-       │   ├── service_test.rs       # the Lookup cases, run against both values
-       │   ├── text_id.rs  # pub mod value; #[cfg(test)] mod value_test;
-       │   ├── text_count.rs  # pub mod value; #[cfg(test)] mod value_test;
-       │   ├── text_bytes.rs  # pub mod value; #[cfg(test)] mod value_test;
-       │   ├── {text_id,text_count,text_bytes}/value.rs  # private scalar storage and conversions
-       │   ├── {text_id,text_count,text_bytes}/value_test.rs  # round trips and borrowed identity
-       │   ├── types.rs              # TextId, TextBytes, TextCount, TextLookup, BodyMatch
-       │   ├── frozen_dictionary.rs  # pub mod value; #[cfg(test)] mod value_test;
-       │   └── frozen_dictionary/ # the `frozen_dictionary` concept's files
-       │       ├── value.rs          # pub struct FrozenDictionary: layer, same; Clone, Default; the compile_fail doctest
-       │       └── value_test.rs     # same: Shared for clones, Separate for equal freezes; Send + Sync assertion
-       ├── intern.rs                 # pub mod interface; pub mod service; pub mod dictionary; #[cfg(test)] mod service_test;
-       └── intern/              # the `intern` concept's files
-           ├── interface.rs          # pub trait Intern: Lookup { intern, reserve, intern_all }
-           ├── service.rs            # impl Intern for Dictionary
-           ├── service_test.rs       # one text one id; reserve never found by intern; low ids equal across layers
-           ├── dictionary.rs         # pub mod value; #[cfg(test)] mod value_test;
-           └── dictionary/      # the `dictionary` concept's files
-               ├── value.rs          # Dictionary: base, clear, freeze, seeded, share
-               └── value_test.rs     # clear voids own ids; freeze and share/seeded keep reserved words; Send assertion
-   ```
+   The [symbols package layout](spec.md#symbols-crate-directory-structure) lists the target source and suite files.
 
    The hash table and byte buffer are private to the two `value.rs` files.
 
-2. MOVE THE CODE (moves.tsv, 49 rows)
-   Counts by kind: 1 copied, 6 signature, 36 rewritten, 3 from-branch and 3 left-behind = 49.
+2. MOVE THE CODE (moves.tsv, 58 rows)
+   Counts by kind: 1 copied, 6 signature, 36 rewritten, 3 from-branch and 3 left-behind and 9 new = 58.
 
    `lookup/` (reading)
 
@@ -198,7 +168,7 @@ replay cell without its floor gives no
    | 2a207464c:crates/ryo/crates/language/LICENSE | LICENSE | copied | link to ../../../../../LICENSE (outbound/language owns the source row) |
    | (new) | tests/allocations.rs | rewritten | the allocation binary: `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;`, read by `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()`, one test alone in its process: `intern_allocations_independent_of_n` |
    | (new) | benches/performance.rs | rewritten | Thirteen scalar, value and stream operations, N and 4N. |
-   | (new) | tests/public_api.rs | rewritten | Register root_contract as a test. Exercise every root name and all trait bounds listed in tests.tsv against the real crate, with distinct ordinary and reserved examples. |
+   | (new) | tests/suites/lookup/contract.rs | rewritten | Register root_contract as a test. Exercise every root name and all trait bounds listed in tests.tsv against the real crate, with distinct ordinary and reserved examples. |
    | (new) | src/lookup/{text_id,text_count,text_bytes}.rs and each value.rs and value_test.rs | rewritten (9 rows) | Declare each value with private storage, standard conversions and a public little-endian constructor on TextCount and a crate-private one on TextId; test widths, byte order and slice identity. |
 
    LEFT BEHIND (3 rows; none of it is written here)
@@ -314,7 +284,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | Past the count, find is pure | `text_at_or_above_count_is_the_empty_text`, `find_never_adds` (lookup/service_test.rs) |
    | Thread safety and private layout | `frozen_is_send_and_sync_dictionary_is_send` (value_test.rs, compile-time), `the_layout_cannot_be_reached` (compile_fail doctest in lookup/frozen_dictionary/value.rs) |
    | Append boundary, stream errors, downstream interface | capacity_checked_before_append, stream_keeps_prefix_on_error, root_contract (tests.tsv) |
-   | Allocations independent of N | `intern_allocations_independent_of_n` (tests/allocations.rs, alone in its process under `dhat::Alloc`: prebuild 4N distinct variable-width words, warm entry and byte capacities, clear, then replay the same N or 4N prefix, which makes 0 allocator calls; `find`, `text`, `count` make 0) |
+   | Allocations independent of N | `intern_allocations_independent_of_n` (tests/suites/intern/allocations.rs, alone in its process under `dhat::Alloc`: prebuild 4N distinct variable-width words, warm entry and byte capacities, clear, then replay the same N or 4N prefix, which makes 0 allocator calls; `find`, `text`, `count` make 0) |
 
 6. PROFILE
    TAKES INSTRUMENTS: none: **takes no `I: Instruments`.** `Intern` and `Lookup` perform unmetered token work (`intern`,
@@ -352,7 +322,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    Each operation above uses the prebuilt dictionary fixture at N and 4N through the registered performance target.
    Read both keyed growth locks. I9 collects build, bench, exercising and zero-file profiles. I10 joins each workload.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: none; external hashbrown and rustc-hash; dev only: dhat and divan
+   MAY IMPORT: none; external hashbrown and rustc-hash; dev only: DHAT, Divan and shared replay tooling
    DONE WHEN: I8, I9, I10
 
 7. HOLD THE PERFORMANCE
@@ -389,7 +359,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | 12-workload findings | findings identical to build 139 | `bash $E/build/ports/short-check.sh <rev>` | every step PASS, exit 0 | Integrator after the domain layer, gate |
    | Bar-table window (`window-nine.sh`: quiet-nine, startup-nine) | the cpu1, wall10, heap1, heap10 cells above | `for r in 1 2 3; do bash $E/build/codex/lane.sh window bash $E/build/tm-int/scripts/window-nine.sh gate<rev>r$r "b139=$REFERENCE_IMAGES@2a207464c,new=<images>@<rev>"; done` | every cell at build 139 or better beyond its NF | gate |
    | Price line by crate (Callgrind) | G1 for `ryo_symbols` and the total, G3 | item 9 INTEGRATOR `PRICE_BY_CRATE=1` line; `price-malloc-calls.py` | within +0.2% / +0.5% | Integrator, gate |
-   | Allocation test | a file's words allocate per buffer growth, not per word | `cargo nextest run -p idiomatic-sh-ryo-symbols` (tests/allocations.rs) | `intern_allocations_independent_of_n` passes | Integrator |
+   | Allocation test | a file's words allocate per buffer growth, not per word | `cargo nextest run -p idiomatic-sh-ryo-symbols` (tests/suites/intern/allocations.rs) | `intern_allocations_independent_of_n` passes | Integrator |
 
    The lint images (`vec`, `vec_ts`, `vec_rust`, `tm`) exercise the crate end to end; no benchmark names the run
       dictionary.
@@ -400,7 +370,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    |---|---|
    | `crate-symbols` | the crate entry, package idiomatic-sh-ryo-symbols, library ryo_symbols (`idiomatic.arch/crate`, tm-entries.md:99) |
    | `domain-symbols` | the domain spec placement, `contracts = []`, `item-trait = []` (`idiomatic.arch/domain@0.1.0`, tm-entries.md:100) |
-   | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = []` (no Ryo crate, dev-dependencies included; tm-entries.md:101) |
+   | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = []` for normal dependencies and the shared runner in the dev graph |
    | `static-domain-interfaces`, `no-cell-copies` | workspace rules that hold this crate |
    | `instruments-composed-at-edge`, `no-local-timing`, `service-takes-instruments` | profiling rules; `service-takes-instruments` holds with nothing to check (tm-entries.md:679) |
 
@@ -447,7 +417,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | H3 | self-contained tests | Zero features, zero test exports and zero Ryo dependencies. LocalWords and all test cases stay inside symbols tests. | Builder |
    | H4 | minimal surface | Compare the 47 items with the caller and source audit in sheet section 5t. | Builder |
    | I1 | no open choice; every DONE WHEN line a command | `python3 $SHEETS/checks/check-workorders.py $SHEETS \| grep domain/symbols` prints nothing | Builder |
-   | I2 | moves.tsv covers every file; sources real | every one of the 49 rows done as item 2; copy LICENSE; outbound/language owns its source | Builder |
+   | I2 | moves.tsv covers every file; sources real | every one of the 58 rows done as item 2; copy LICENSE; outbound/language owns its source | Builder |
    | I3 | tests.tsv carries every old test or says why | item 5: 25 rows present (item 9 MISSING loop) | Builder |
    | I4 | every DONE WHEN command runs as written with its expected result | item 9: `$SHEETS`, `$E`, `$TAG` defined at the top | Builder |
    | I5 | contracts still compile together | the crate builds against the stub workspace with `-Dwarnings` (item 9) | Builder |
@@ -488,7 +458,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | N19 | heap at peak by crate (P20) | I9-I10 matrix-set and original receipts | Integrator |
    | N20 | allocator calls (P21), G3 +0.5% | I9-I10 matrix-set and original receipts; `price-malloc-calls.py` | Integrator |
    | N21 | allocated bytes (P22) | I9-I10 matrix-set and original receipts | Integrator |
-   | N22 | allocations independent of N (P23) | tests.tsv names `intern_allocations_independent_of_n` in tests/allocations.rs | Builder writes, Integrator runs |
+   | N22 | allocations independent of N (P23) | tests.tsv names `intern_allocations_independent_of_n` in tests/suites/intern/allocations.rs | Builder writes, Integrator runs |
    | N23 | cell crossings | n/a: touches no cell | - |
    | N24 | retained bytes | n/a: keeps no answers past the run | - |
    | N25 | page faults (P26) | I9-I10 matrix-set and original receipts (bench) | Integrator |
@@ -549,7 +519,7 @@ RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-symbols --all-targets --all
 # B2: the public interface equals api.txt.
 cargo public-api -p idiomatic-sh-ryo-symbols --all-features -sss > /tmp/ryo_symbols.api \
   && python3 $C/checks/listing-diff.py ryo_symbols /tmp/ryo_symbols.api
-cargo test -p idiomatic-sh-ryo-symbols --test public_api root_contract -- --exact
+cargo test -p idiomatic-sh-ryo-symbols --test contracts root_contract
 # Exactly one passing test, zero failures, plus empty listing diff.
 # B5: compare manifest names against the test harness and the private-layout compile_fail doctest.
 bash -eu -s -- "$C" <<'SYMBOL_CASES'

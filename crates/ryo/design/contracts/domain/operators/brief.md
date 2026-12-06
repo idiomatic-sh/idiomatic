@@ -23,6 +23,12 @@ stop). One list of operators (34 items), one of functions (14 items); main's fou
 comparisons, the kernels and the stops, and the `I: Instruments` kit; the edges (`Linter::new`, `query::run`, the
 command line's `resources::run`) compose them and hand `InstrumentsOff` in the product.
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -113,8 +119,8 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
      installed.
    - Omit the Cargo features table. Tests use only private helpers and local mocks.
      No `profile` feature: per-operator CPU, calls and rows are `operators.kernel.<word>` at the injected kit.
-   - `[[test]]` targets `allocation` (tests/allocation.rs), `bdd` (tests/bdd.rs, `harness = false`), `points`
-     (tests/points.rs); `[[bench]] name = "performance"`, `harness = false`.
+   - `[[test]]` targets `allocations` (tests/allocations.rs), `bdd` (tests/bdd.rs, `harness = false`), `contracts`
+     (tests/contracts.rs); `[[bench]] name = "performance"`, `harness = false`.
    The src tree to create (sheet.md 5t; every `<dir>.rs` module file holds `mod` lines only):
 
    ```text
@@ -309,7 +315,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | main README.md; LICENSE | README.md, LICENSE | rewritten, path-only | |
    | main:ops/cases.rs | src/cases.rs | restored-main | the case-table runner (cfg test) |
    | main benches/performance.rs, performance/{graphs, kernels}/bench.rs | benches/ | restored-main (3) | inputs through the operators-local Tables mock; exercise the original graphs and kernels plus the public service bench |
-   | main tests/allocation.rs | tests/allocation.rs | restored-main | against `FileBuffers<S>` with a test store: equal warm dhat counts at N and 4N plus the original larger cases |
+   | main tests/allocation.rs | tests/suites/run/allocations.rs | restored-main | against `FileBuffers<S>` with a test store: equal warm dhat counts at N and 4N plus the original larger cases |
    | main tests/bdd.rs; run acceptance.rs; plan acceptance.rs | tests/bdd.rs | restored-main (2), rewritten (1) | runs the prepare and run features at their new paths |
    | main plan and run acceptance.feature | tests/features/{prepare, run}.feature | restored-main (2) | 2 plan scenarios as they are; 2 run scenarios restated over a test store |
 
@@ -485,8 +491,8 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | The run's promises | `stop_and_gate_answer_before_the_kernel`, `producer_not_read_is_absent`, `keyed_antijoin_does_not_make_its_right_whole`, `keyed_read_matches_whole`, `view_lent_unmade_then_made_once`, `closure_read_through_its_adjacency`, `fill_once_per_relation_per_file`, `file_buffers_keep_their_tables_on_the_worker`, `crossings_per_kernel_run`, `one_path`, `run_enters_its_points` (run/service_test.rs); `groups_answer_as_the_tip`, `groups_hold_no_cell`, `groups_read_each_key_cell_once_per_insert_and_compare` (run/groups/value_test.rs); the stops leaves (`stops_kinds_absent`, `stops_file_test_fails`, `stops_no_rows_leaf`, `stops_literal_absent_leaf`, `stops_leaf_order`, stops/service_test.rs); `kernel_refuses_a_step_it_did_not_prepare` (kernels/service_test.rs); `inputs_in_written_order` (operator_catalog/service_test.rs), `text_maker_refused_as_a_test` (compare/service_test.rs), `first_ask_records_as_build_139`, `binds_once_per_worker_at_first_ask`, `bad_pattern_faults_in_the_files_that_reach_the_node`, `cross_file_phase_makes_no_view_and_marks_constants`, `kind_and_field_words_come_from_plan_inputs` (run/service_test.rs), `request_ended_clears_the_constant_memo` (run/file_buffers/value_test.rs), `empty_prepared_program_reads_empty` (prepare/prepared_program/value_test.rs), `unsupported_render_keeps_its_reason` (render_syntax/item_test.rs) | new (30) |
    | Run with local inputs and resources | `run_reads_input_rows`, `run_renders_in_order` (run/service_test.rs) | new (2) |
    | Swapped parts | `swapped_kernel_answers_its_operator` (kernels/service_test.rs), `proceeding_stops_keep_findings` (stops/service_test.rs) | new (2) |
-   | Points | `operators_enters_every_point` (tests/points.rs, the services over `LocalInstruments`) | new |
-   | Allocations independent of N | `allocations_independent_of_cell_count` (tests/allocation.rs) | new |
+   | Points | `operators_enters_every_point` (tests/suites/run/contract.rs, the services over `LocalInstruments`) | new |
+   | Allocations independent of N | `allocations_independent_of_cell_count` (tests/suites/run/allocations.rs) | new |
    | Behaviour scenarios | tests/features/prepare.feature (2 carried), tests/features/run.feature (2 restated), run by tests/bdd.rs | carried, restated |
    | Case harness | `cases::*` (src/cases.rs) | restated |
 
@@ -613,7 +619,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | G4, G5, G6 | I8 and I11: five plain images, three metered twins and the default install | Integrator |
    | G2 and the bar cells | `window-nine.sh gate-operators ... cold` then `window-table.py gate-operators-new` (section 5, I12) | Integrator, gate |
    | Landing gates | the per-crate price line on fastapi and dagster with InstrumentsOff | Integrator |
-   | Allocations independent of N | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocation` | Integrator |
+   | Allocations independent of N | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocations -- --test-threads=1` | Integrator |
    | Growth per method | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --bench performance -- --sample-count 3` | Integrator |
 
    The benchmarks that prove it:
@@ -626,7 +632,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
    | Price line (findings on five workloads, Callgrind by crate) | findings equal; G1, G3, landing gates | section 5, I8 to I10 | exit 0 within +0.2% / +0.5% | Integrator |
    | Bar-table window (`window-nine.sh`: quiet-nine, startup-nine, window-warm) | every cpu1, wall10, heap1, heap10, warm and one-edit cell above | section 5, I12 | every cell at build 139 or better beyond NF | Integrator, gate |
    | Release images (`nm`) | no test-only code or real tool shipped | section 5, I11 | 0 four times | Integrator |
-   | Allocation test | equal warm dhat counts at N and 4N plus the original larger cases | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocation -- --test-threads=1` | exact warm dhat counts equal at N and 4N; 1,000 and 100,000 cases pass | Integrator |
+   | Allocation test | equal warm dhat counts at N and 4N plus the original larger cases | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocations -- --test-threads=1` | exact warm dhat counts equal at N and 4N; 1,000 and 100,000 cases pass | Integrator |
    | Crossing test | `crossings_per_kernel_run`: one reader per input per kernel run, no `owned_cell` | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators` | passes | Integrator |
 
    The lint images (`vec`, `vec_ts`, `vec_rust`) and the `tm` check reach the crate through the SDK only; the
@@ -730,7 +736,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
 | N19 | heap at peak by crate (P20) | I14/I15 matrix and I16 point captures | Integrator |
 | N20 | allocator calls (P21), G3 +0.5% | I14/I15 P21-alloc-calls, I16 isolated allocator rows and paired I10 G3 | Integrator |
 | N21 | allocated bytes (P22) | I14/I15 matrix and I16 point captures | Integrator |
-| N22 | allocations independent of N (P23) | `allocations_independent_of_cell_count`; `cargo test --test allocation` | Builder writes, Integrator runs |
+| N22 | allocations independent of N (P23) | `allocations_independent_of_cell_count`; `cargo test --test allocations -- --test-threads=1` | Builder writes, Integrator runs |
 | N23 | cell crossings (P24) | `crossings_per_kernel_run` (`owned_cell` 0, reads in place) | Builder writes, Integrator runs |
 | N24 | retained bytes | n/a: keeps no answers past the run | - |
 | N25 | page faults (P26) | I14/I15 matrix and I16 point captures (bench) | Integrator |
@@ -750,7 +756,7 @@ window, medians of three passes, NF from fresh matched reference self-windows (g
 | N39 | compile time by crate (P40) | I14/I15 P40 seconds for actual operators Cargo unit | Integrator |
 | N40 | tool: clock | a clock row per point in the metered run | Integrator |
 | N41 | tool: allocations | an allocations row per point | Integrator |
-| N42 | tool: counts; `operators_enters_every_point` | tests/points.rs over its own `LocalInstruments` | Builder writes, Integrator runs |
+| N42 | tool: counts; `operators_enters_every_point` | tests/suites/run/contract.rs over its own `LocalInstruments` | Builder writes, Integrator runs |
 | N43 | tool: trace | a trace span per point | Integrator |
 | N44 | tool: instructions | Callgrind collection at the points holds only them | Integrator |
 | N45 | tool: samples | I16 dedicated samples adapter under controlled perf, with raw attributed samples | Integrator |
@@ -782,8 +788,9 @@ CAP=$(mktemp -d)
 export C CAP
 ```
 
-Step 5 builds tests/fixtures/profile/inventory, listing one case directory per run. Each directory contains
-query.ryoql, files/, the asserted emitting point names in points, and exact Empty/Proceed counts in stops.json.
+Step 5 builds tests/fixtures/profile/inventory, listing one case directory per run. Each fixture directory supplies
+case.toml with paths and digests for
+query.ryoql, the source files, the asserted emitting point names in points, and exact Empty/Proceed counts in stops.json.
 Use the restored graphs and kernel fixtures to exercise every reachable prepared word, kernel and bind function,
 including the conditional probe, band, adjacency, render and both stop outcomes. The recording test compares their
 union with the typed inventory before the profiler reads these files.
@@ -820,7 +827,7 @@ cargo public-api --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-opera
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | I1 | every tests.tsv row whose destination is in the crate passes against the real crates | see I1 below | reconcile cargo test -- --list with each destination and case table in tests.tsv; fail on a missing case before running every row by name (270 rows: 54 carried, 167 restated, 48 new, 1 dropped); none ignored; the 11 compile_fail doctests fail to compile |
-| I2 | allocations do not grow with the cell count N | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocation -- --test-threads=1` | exact warm dhat counts equal at N and 4N; 1,000 and 100,000 cases pass |
+| I2 | allocations do not grow with the cell count N | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --test allocations -- --test-threads=1` | exact warm dhat counts equal at N and 4N; 1,000 and 100,000 cases pass |
 | I3 | the bench builds against the listing | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --bench performance --no-run` | exits 0 |
 | I4 | the crate imports exactly what its sheet says | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators --edges normal --depth 1 \| grep -o 'idiomatic-sh-ryo-[a-z_-]*' \| sort -u` | prints the six package names prefixed with idiomatic-sh-ryo- in sorted order |
 | I5 | no switch, text dispatch or old fallback is left | see I5 below | prints nothing |
@@ -840,10 +847,10 @@ cargo public-api --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-opera
 # I1: compare qualified names before running, then check exact pass receipts.
 test -f crates/ryo/Cargo.toml
 ops=(--manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-operators)
-cargo test "${ops[@]}" --lib --test allocation --test points -- --list > "$CAP/tests"
+cargo test "${ops[@]}" --lib --test allocations --test contracts -- --list > "$CAP/tests"
 python3 "$C/domain/operators/verify-tests.py" "$C/domain/operators/tests.tsv" "$CAP/tests"
 # Silent exit 0; destination names and compile-failure fences exist.
-cargo test "${ops[@]}" --lib --test allocation --test points -- --show-output --test-threads=1 > "$CAP/results"
+cargo test "${ops[@]}" --lib --test allocations --test contracts -- --show-output --test-threads=1 > "$CAP/results"
 cargo test "${ops[@]}" --doc >> "$CAP/results"
 cargo test "${ops[@]}" --test bdd >> "$CAP/results"
 python3 "$C/domain/operators/verify-tests.py" "$C/domain/operators/tests.tsv" "$CAP/tests" "$CAP/results"

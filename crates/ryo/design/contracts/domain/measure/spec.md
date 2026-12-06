@@ -1,5 +1,57 @@
 # domain/measure: Technical Requirements
 
+## Measure crate directory structure
+
+```text
+idiomatic-sh-ryo-measure/
+├── Cargo.toml
+├── README.md
+├── src/
+│   ├── cases.rs
+│   ├── instruments/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
+│   ├── instruments.rs
+│   └── lib.rs
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       └── instruments.rs
+└── tests/
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── instruments/
+    │       └── django-index-build/
+    │           ├── case.toml
+    │           └── spans.tsv
+    ├── suites/
+    │   └── instruments/
+    │       ├── check_paths.py
+    │       └── contract.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+The source inventory is the shipped measure package on the table branch. The target keeps its eight
+listed tests, `src/cases.rs`, adjacent unit tests and existing public surface. `tests/contracts.rs`
+loads the public Instruments suite. Move `listing_matches` and its native rustdoc-path checker together.
+Retain the generic adapter witness, exact paths, associated start type, clone/thread bounds, Off behavior
+and test-local recorder. The shared runner takes the old report parser and its regression tests.
+
+`benches/suites/instruments.rs` replays a captured sequence of point, outcome and row-count events
+from a pinned Django run through the adapter contract. Check event order and counts against the capture
+using the recorder. Keep the bare-loop, Off-span and Off-outcome N/4N comparisons and the exact
+instruction equality gate. Measure declares no allocator suite or normal dependency on a profiler.
+
+Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
+cases as ordinary `#[test]` functions under the contracts target. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
+Each capture manifest pins its actual input and expected answers. The paths above are the build target.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -21,7 +73,7 @@ so they pay
 for no tool. The crate exposes only production items. Each crate counts allocations
 with dhat in its own test. It has no normal dependencies.
 Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure for its
-index-build point. Symbols keeps its caller-owned measurement. Measure has no Ryo dev-dependencies. Each test owns its mock.
+index-build point. Symbols keeps its caller-owned measurement. The runner is dev-only. Each test owns its mock.
 
 ## 2. Scope
 

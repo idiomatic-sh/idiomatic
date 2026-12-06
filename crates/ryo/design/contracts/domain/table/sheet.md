@@ -530,14 +530,14 @@ src/
 ```
 
 **Benchmark inventory.** The package target is `benches/performance.rs`. Each
-`src/<concept>/service.rs` requires a flat `benches/<concept>.rs` with at least one
+`src/<concept>/service.rs` requires a flat `benches/suites/<concept>.rs` with at least one
 `ReplayCase` implementation. Each implementing type ends in `Replay`.
 
 | Bench file | Production work |
 |---|---|
-| `benches/table.rs` | Table service operations on shapes and word translations. |
-| `benches/row_lookup.rs` | Build postings from the captured keys and replay the lookup sequence separately. |
-| `benches/row_key.rs` | Construct grouping keys from captured rows. |
+| `benches/suites/table.rs` | Table service operations on shapes and word translations. |
+| `benches/suites/row_lookup.rs` | Build postings from the captured keys and replay the lookup sequence separately. |
+| `benches/suites/row_key.rs` | Construct grouping keys from captured rows. |
 
 Use the inputs and independent expected answers described by [table spec §9.1](spec.md#91-domain-replay-example).
 The synthetic N/4N Divan cases and separate four/five-cell DHAT test retain their growth and allocation checks.
@@ -722,7 +722,7 @@ main's operators crate is the only place a table is tested as a table, and every
 | `a_column_past_the_row_is_refused` | `@f4ae3bd802:.../rows/service_test.rs:24` | **restated** (**ADV**) as a `ryo_table::table::service::column_number` refusal (`TableError::NoSuchColumn { name, shape }`) at prep, since `cell` no longer returns a `Result` and `write` returns none |
 | `file_columns_match_owned_cells_in_the_executor_namespace` | `@2a207464c:.../finish/fact_view.rs:193` | **carried**, restated: a lent reader and an owned reader answer the same `cell` and the same cursor `at` for every row |
 | `reserved_cells_are_not_file_dictionary_offsets` | `@2a207464c:.../finish/fact_view.rs:181` | stays with the store (it is about the word namespace, not the table contract) |
-| `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | Operators carries the original workload. Table separately specifies `write_release_allocations_are_equal_at_n_and_4n` in tests/allocations.rs for warmed write and release. |
+| `allocations_do_not_grow_with_rows_or_the_graph` | `@f4ae3bd802:crates/ryo/crates/operators/tests/allocation.rs:19` | Operators carries the original workload. Table separately specifies `write_release_allocations_are_equal_at_n_and_4n` in tests/suites/table/allocations.rs for warmed write and release. |
 | the 35 operator seam tests | main `operators/.../run/use_case_test*` | belong to the operators sheet, but each must be rewritten generic over `S: Tables` — they construct `Table { kinds, cells, count }` literals today |
 | a `gather`/`append`/`matching` case table | — | **MISSING**. Three of the five hot calls are `@new` and nothing on either side tests them |
 | `distinct` (**ADV**) | main's `distinct_rows/service_test.rs` (beside `kept_once`, not read) | **restated** against `Tables::distinct`: first of equal rows kept, in order; the same table back when none repeats; one and two columns and wider read: main's test has 2 rows over one Number column (`a_repeated_row_is_kept_once_the_first_in_place`, `rows_without_repeats_are_kept_as_they_are`, `@f4ae3bd802:crates/ryo/crates/operators/src/domain/distinct_rows/service_test.rs:16` and :22); the two-column and wider rows are new, not restated (tests.tsv:7) |
@@ -734,7 +734,7 @@ main's operators crate is the only place a table is tested as a table, and every
 **What this means for the owner.** The table is the one concept every other sheet writes its interface against, and it
 is the concept with the least proof of its own on either side: 2 case rows on main, 0 at the tip. The 166 tests that do
 exercise tables are in a crate that was deleted (`operators` is absent at `2a207464c`), written against a type the draft
-removes. Table checks its ports with a private local store in tests/support/reads.rs, covering
+removes. Table checks its ports with a private local store in tests/suites/table/contract.rs, covering
 `cell`, `column`/`at`, `kind`, `matching`, `row`, `gather`, `append`, `finish`,
 `distinct`, `release` (`column_into` gone; the NOCOPY cases of 6e added) (**ADV**: the cursor, `kind` and `distinct`
 added), plus the carried allocation row. Section 11 lists this as open.
@@ -743,15 +743,16 @@ added), plus the carried allocation row. Section 11 lists this as open.
 
 Owner: hot data is never copied outside the store "bc we're DIing the store around"; "how can we promise this will
 actually be implemented like that". The compiler holds the shapes (api.txt header). These cases hold what it cannot see:
-whether a read allocates and whether a clone copies cells. The cases run only in the table allocation binary.
+whether a read allocates and whether a clone copies cells. Allocation windows run in the dedicated allocations
+binary. Public behavior checks run in the contracts target.
 
 The allocation test owns the following support:
 
 - the counter is `dhat` (build 139's, core/src/outbound/scheduler/fixtures/fake.rs:53-55; ledger L2), a
   dev-dependency (`dhat = "=0.3.3"`). The test binary declares `dhat::Alloc` as its `#[global_allocator]`, reads
-  `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()` and holds one test, so no
-  other test's allocations are counted.
-- `tests/support/crossings.rs`: `Crossings`, the table spike C's counter set under its own names
+  `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()` and serializes profiler
+  sessions with a process-wide guard. Run buffered allocation checks in a single-threaded libtest process.
+- `tests/support/tables/fake.rs`: `Crossings`, the table spike C's counter set under its own names
   (domain/table/spec.md section 8 `CROSSED` lines). Set-level: `read`, `write`, `write_retained`, `prepare`, `distinct`,
   `release`, `pack`, `renumber`, `population`, `write_answers`, `gather`, `finish`, `row`, `column`, `append`,
   `matching`, `rows_of`, `find`, `fact_read`. Per cell: `owned_cell`, `fact_cell`, `owned_at`, `fact_at`. Per column:
@@ -761,11 +762,11 @@ The allocation test owns the following support:
   "owned" table is one made by `write` or `write_retained` then `finish`. No counter counts copied cells: no call copies
   a column out of the store. `write_retained`, `population` and `write_answers` are counted like the other set-level
   calls.
-- `tests/support/store.rs`: `CountingStore`, a fixture that implements `Tables` and `StoreFactory` and counts into
+- `tests/support/tables/fake.rs`: `CountingStore`, a fixture that implements `Tables` and counts into
   `Crossings`. It withdraws full or prefix width in one borrow at open and adopts computed buffers, so it allocates
   nothing per cell itself.
 
-| Case (`tests/support/reads.rs`) | What it asserts | Why |
+| Case (suite path in `tests.tsv`) | What it asserts | Why |
 |---|---|---|
 | `a_reader_and_a_cursor_are_copy` | a `const` assertion `fn copy<T: Copy>() {}` instantiated at `S::Reader<'_>` and `<S::Reader<'_> as TableRead>::Cursor<'_>`; a `compile_fail` doctest: a reader holding a `Vec` does not implement the trait bound (E0204) | the compiler's layer, stated as a test so a weakened bound fails a named case |
 | `reading_n_cells_allocates_nothing` | over a filled table of Number, Span and Flag columns and a computed table of N rows and two columns: `read`, `column`, then `at` on every row, then `cell` on every row, make 0 allocations, for N = 1,000 and N = 100,000 | a read never allocates, whatever the layout; a filled Node or Symbol column is installed only upon reaching its shared ask threshold (next rows) |
@@ -773,7 +774,7 @@ The allocation test owns the following support:
 | `a_cloned_table_shares_its_cells` | `table.clone()` makes 0 allocations for N = 100,000; the clone reads the same cells; `release` of either leaves the other readable | `Table: Clone` is a handle, not a deep copy, which the compiler cannot see |
 | `a_fill_reuses_its_spare` | a fitting warm take/push/submit reuses the same payload buffers; filled cache metadata is measured separately at fixed width | the fill path is the one owned cell list, and it is the store's own spare (perf rows 24, 25, 37) |
 | `set_calls_allocate_per_set_not_per_cell` | after one warm-up at N = 100,000: `write` + `gather` + `finish` + `distinct` + `release` make the same number of allocations at N = 1,000 as at N = 4,000 and in the separate N = 100,000 stress case | the store's own copies (gather, distinct) stay inside it and are paid per set |
-| `crossings_count_each_call_once` | 1 fact cell, 2 fact at, 3 owned cells, 4 owned at: deltas 1,2,3,4; cell_reads=4, cursor_reads=6; check set_calls and gathered_cells separately | local counter calibration in tests/allocations.rs |
+| `crossings_count_each_call_once` | 1 fact cell, 2 fact at, 3 owned cells, 4 owned at: deltas 1,2,3,4; cell_reads=4, cursor_reads=6; check set_calls and gathered_cells separately | local counter calibration in tests/suites/table/contract.rs |
 | `keys_survive_one_batched_probe` | For [3,1,3,2] and [3,1,2], drop the reader, pass one owned handle to a recursive probe on the mutable store. Check len 3, independent clone position, yields [1,2,3], same answers with unequal duplicate payloads, backing reusable after final drop. | Table-local mock |
 | `population_equality_compares_piece_content` | Same for equal content in distinct storage; Different for changed home, piece boundaries, value, row count or schema presence. | Table-local mock |
 | `retention_charge_saturates` | Expect rows times max(width,1), including empty and zero-width shapes. Exercise the local charge helper at usize::MAX rows and width two; expect usize::MAX without materializing rows. | Table-local mock |
@@ -784,14 +785,14 @@ The allocation test owns the following support:
 Tests a work order copies into `tests.tsv` (columns: source_rev, source_path, test_name, destination_path, fate):
 
 ```text
-- - a_reader_and_a_cursor_are_copy crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - reading_n_cells_allocates_nothing crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - a_cloned_table_shares_its_cells crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - a_fill_reuses_its_spare crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - a_filled_node_or_symbol_column_is_translated_once crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - set_calls_allocate_per_set_not_per_cell crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs new
-- - crossings_count_each_call_once crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs new
-- - local_table_allocation_checks crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs new
+- - a_reader_and_a_cursor_are_copy crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs new
+- - reading_n_cells_allocates_nothing crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
+- - a_cloned_table_shares_its_cells crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
+- - a_fill_reuses_its_spare crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
+- - a_filled_node_or_symbol_column_is_translated_once crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
+- - set_calls_allocate_per_set_not_per_cell crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
+- - crossings_count_each_call_once crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs new
+- - local_table_allocation_checks crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs new
 ```
 
 The binary declares dhat::Alloc and runs its private checks over CountingStore.
@@ -801,12 +802,12 @@ each is a tests.tsv row.
 
 | Case | File | What it asserts |
 |---|---|---|
-| `a_packed_table_reads_as_its_table` | `tests/support/reads.rs` | `pack(&t, home, read, &mut numbers)` read through `StoredRead` answers `t`'s rows, kinds and cells, a column not read as the absent word, File and Symbol cells through `numbers`; an empty table still asks `numbers.file(home)`; a Node cell past a position is refused `UnboundNode`; `Packed: Send + Sync + 'static` (const assertion); packing a table of N rows makes allocations independent of N per column |
-| `renumber_maps_file_and_symbol_cells` | `tests/support/reads.rs` | `renumber(p, files, words)`: a File cell `f` reads `files[f]`, a Node cell's file half goes through `files` and its node half is kept, a Symbol cell `s` reads `words[s]`; the absent word and every other kind are unchanged; an empty block's home file is 0 (build 139's `CarriedBlock::receive`, finish/population.rs:628-671) |
-| `a_population_reads_its_pieces_in_file_order` | `tests/support/reads.rs` | Verify provider disagreement before step mismatch. At fixed piece count, construction bytes and blocks stay independent of row count. Test before full materialization. |
-| `answers_read_as_the_located_table` | `tests/support/reads.rs` | `write_answers`, a typed `row` per kept row and `finish` give the rows and kinds written; every cell reads back unchanged; `Answers: Send + Sync + 'static` (const assertion) |
-| `a_retained_table_reads_as_written` | `tests/support/reads.rs` | `write_retained` then `finish` holds the same cells as `write` then `finish` over the same rows; it takes one allocation per column at its room, whatever was released into the pool before |
-| `worker_handles_keep_separate_tables` | tests/support/reads.rs | Open local stores with shares one and four. Release the first table and read the second unchanged. |
+| `a_packed_table_reads_as_its_table` | `tests/suites/table/allocations.rs` | `pack(&t, home, read, &mut numbers)` read through `StoredRead` answers `t`'s rows, kinds and cells, a column not read as the absent word, File and Symbol cells through `numbers`; an empty table still asks `numbers.file(home)`; a Node cell past a position is refused `UnboundNode`; `Packed: Send + Sync + 'static` (const assertion); packing a table of N rows makes allocations independent of N per column |
+| `renumber_maps_file_and_symbol_cells` | `tests/suites/table/contract.rs` | `renumber(p, files, words)`: a File cell `f` reads `files[f]`, a Node cell's file half goes through `files` and its node half is kept, a Symbol cell `s` reads `words[s]`; the absent word and every other kind are unchanged; an empty block's home file is 0 (build 139's `CarriedBlock::receive`, finish/population.rs:628-671) |
+| `a_population_reads_its_pieces_in_file_order` | `tests/suites/table/allocations.rs` | Verify provider disagreement before step mismatch. At fixed piece count, construction bytes and blocks stay independent of row count. Test before full materialization. |
+| `answers_read_as_the_located_table` | `tests/suites/table/contract.rs` | `write_answers`, a typed `row` per kept row and `finish` give the rows and kinds written; every cell reads back unchanged; `Answers: Send + Sync + 'static` (const assertion) |
+| `a_retained_table_reads_as_written` | `tests/suites/table/allocations.rs` | `write_retained` then `finish` holds the same cells as `write` then `finish` over the same rows; it takes one allocation per column at its room, whatever was released into the pool before |
+| `worker_handles_keep_separate_tables` | tests/suites/store_factory/contract.rs | Open local stores with shares one and four. Release the first table and read the second unchanged. |
 
 ## 7. Perf gains it carries
 
@@ -932,7 +933,7 @@ available to their callers.
 
 | Items without a direct external call in the listing or probe inventory | Consumer or disposition |
 |---|---|
-| CountingStore, CountingTable, CountingValidated, CountingReader, CountingColumn, CountingWriter, CountingPieces, CountingKeys, Crossings | Private to the allocation test under tests/support. |
+| CountingStore, CountingTable, CountingValidated, CountingReader, CountingColumn, CountingWriter, CountingPieces, CountingKeys, Crossings | Private to the package’s tests under tests/support/tables/fake.rs. |
 | from_le_bytes on Half, ColumnNumber, IndexKey, RowCount, RowNumber | Runtime conversions suffice. The query-language column constants in idioms and rewriting are left behind (ryoql moves 65, 114). |
 | Offset::from_le_bytes | Crate-private for NO_SPAN. Consumers read the public sentinel and use From for runtime offsets. |
 | ryo_table::table::service::name_literal, ryo_table::table::service::position_from_le_bytes, ryo_table::table::service::cell_word_from_le_bytes | Static term names (relations terms/constants.rs:12), node expectation (language parse/fixtures/expected.rs:191–192), null word (executor check_session/refusal.rs:118). |

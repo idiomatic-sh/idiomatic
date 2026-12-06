@@ -40,8 +40,8 @@ The checker reported each substituted trait and retained the extra bound.
 The release Divan target exercises nine operations at 256 and 1,024 columns,
 words or rows. It checks both medians before it prints per-element costs at
 each size and percentage growth. `bench_report` rejects missing operations,
-duplicate or invalid sizes, zero and non-finite durations. The benchmark's
-parser is private to the crate.
+duplicate or invalid sizes, zero and non-finite durations. In that build the benchmark parser was private to table.
+The target layout moves its validation and regression test to the shared replay runner.
 
 The S1 fastapi remeasurement, build-139 image parity, call attribution after
 upgrades 1 and 2, allocator gates and product CPU and memory gates remain open.
@@ -174,7 +174,7 @@ passes the caller's kit through the production index builder. Package-owned repl
 use the same point, `table.row_lookup.build`.
 
 The target bench layout and fixture belong to [table spec §9.1](spec.md#91-domain-replay-example).
-Each production service has a flat bench file implementing the shared trait. Review the Django
+Each production service has a matching file under `benches/suites/` implementing the shared trait. Review the Django
 capture, local correctness and timing comparison, and matching metered engine evidence separately
 from the existing synthetic growth and heap receipts.
 

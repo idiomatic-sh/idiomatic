@@ -92,6 +92,40 @@ cell only at or under its target, as the median of three passes in its quiet win
 | pandas | 6.14 | 1.16 | 268 | 30 | 177 | 74 |
 | fastapi | 0.86 | 0.28 | 179 | 19 | 122 | 74 |
 
+### 2.1 Domain package test acceptance
+
+For every domain PR, place package-level contract and allocation cases under `tests/suites/<subject>/`
+and replay cases under `benches/suites/<concept>.rs`. The Cargo entry points remain in `tests/` and
+`benches/`. The [domain test suites](PATTERN.md#domain-test-suites) define the roles for tests, support
+and fixture manifests. Keep source-local unit tests and native UI or BDD harnesses with their existing
+assertions. When migrating an older work order, carry its named cases, inputs, expected answers and bounds
+to the new locations. The migration crosswalk at the top of each linked domain spec governs the target
+paths and command names wherever an older brief, sheet or inventory still uses the previous destination.
+Keep the original revisions, source paths, predicate names and expected results for traceability. Update
+the destination columns and command consumers when implementing the migration.
+
+1. **Prep (PR 0).** Resolve the domain TM placement and prove the layout against clean and deliberately
+   broken examples. Use the [domain test placement](tm-entries.md#domain-test-placement) for the controls.
+2. **Measure and table (PRs 1 and 2).** Compile and run the applicable contract and allocation targets
+   separately. These contain ordinary Rust `#[test]` functions. Run the shared runner's report/parser
+   regression in its own dev-tooling package. Table only depends on that tooling for development.
+3. **Remaining domain PRs (3, 4, 9, 10, 11, 13 and 16).** Apply the same placement to each package.
+   The work order determines which subjects have contract cases and which have allocation guarantees.
+   Use the existing PR table for each package's concrete workload. Exercise each native harness separately.
+4. **Integration (.26).** For each domain join, compare Cargo's discovered tests and actual passing names
+   against the required cases in the crate's tests.tsv. Reject an empty run or a suite Cargo never reached.
+   Run each profiled allocator case in a fresh process, or serialize with a verified fresh counter per case.
+   When validating an individual invocation, use the exact libtest name and require one test to pass.
+   Keep the existing checks on measured blocks, bytes, growth and final product performance.
+
+From the Ryo workspace, the table owner runs both integration targets and the performance target.
+
+```bash
+cargo test --locked -p idiomatic-sh-ryo-table --test contracts
+cargo test --locked -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+```
+
 ## 3. Steps
 
 ### Step 1. Prepare the branch
@@ -205,23 +239,23 @@ PRs and joined SHA. .26 maintains the stack. The owner alone merges PR 25 into c
 
 | PR | Assignment | Bead | Head | Base | Replay and profiling proof |
 |---|---|---|---|---|---|
-| 0 | prep | .1, .2, .29 | `claude/ryo-tree` | `claude/tm-one-path` | .1 fixes both source-role mappings and stages the reference capture procedure. .29 pins the TM release that checks them. .2 runs the clean fixtures and each of the three refusal plants on the resolved placements. |
-| 1 | domain/measure | .3 | `claude/ryo-tree-measure` | `claude/ryo-tree` | .3 makes the shared dev-only replay trait and runner build against the real Instruments contract. Keep the bare/Off cost proof in measure. The .3 owner selects the dev-tooling location and records its resolved dependency closure before table consumes it. |
-| 2 | domain/table | .4 | `claude/ryo-tree-table` | `claude/ryo-tree-measure` | .4 captures a real Django index build on the pinned reference and delivers the crate-owned fixture. From a clean checkout, build table and its dependencies only. Reproduce row IDs and compare reference/candidate cost for the same keys. Retain the typed build point for the integrated check. |
-| 3 | domain/symbols | .6 | `claude/ryo-tree-symbols` | `claude/ryo-tree-table` | .6 replays a captured token sequence through the symbol service and verifies the resulting word IDs. Time per-token calls in batches. |
-| 4 | domain/tree | .5 | `claude/ryo-tree-tree` | `claude/ryo-tree-symbols` | .5 restores real file contents and location requests. Verify the tree service returns the captured locations. |
+| 0 | prep | .1, .2, .29 | `claude/ryo-tree` | `claude/tm-one-path` | .1 fixes both source-role mappings and stages the reference capture procedure. .29 pins the TM release that checks them. .2 runs the three replay refusal plants and the separate domain suite placement and wiring controls, then restores the passing fixtures. |
+| 1 | [domain/measure](domain/measure/spec.md) | .3 | `claude/ryo-tree-measure` | `claude/ryo-tree` | .3 makes the shared dev-only replay trait and runner build against the real Instruments contract. Keep the bare/Off cost proof in measure. The .3 owner selects the dev-tooling location and records its resolved dependency closure before table consumes it. The shared runner owns the report parser and its regression tests. Measure exercises its own contract suites at this join. |
+| 2 | [domain/table](domain/table/spec.md) | .4 | `claude/ryo-tree-table` | `claude/ryo-tree-measure` | .4 captures a real Django index build on the pinned reference and delivers the crate-owned fixture. From a clean checkout, build table and its dependencies only. Reproduce row IDs and compare reference/candidate cost for the same keys. Run the table contract and allocation binaries independently, including the four/five-cell row-key check. Retain the typed build point for the integrated check. |
+| 3 | [domain/symbols](domain/symbols/spec.md) | .6 | `claude/ryo-tree-symbols` | `claude/ryo-tree-table` | .6 replays a captured token sequence through the symbol service and verifies the resulting word IDs. Time per-token calls in batches. |
+| 4 | [domain/tree](domain/tree/spec.md) | .5 | `claude/ryo-tree-tree` | `claude/ryo-tree-symbols` | .5 restores real file contents and location requests. Verify the tree service returns the captured locations. |
 | 5 | outbound/store | .16 | `claude/ryo-tree-store` | `claude/ryo-tree-tree` | .16 replays store services with the captured worker share and table state. Verify results and that a measured index build receives the store kit. |
 | 6 | outbound/cache | .17 | `claude/ryo-tree-cache` | `claude/ryo-tree-store` | .17 exercises each concrete cache adapter with recorded keys and starting state. Verify hit/miss and retained data. |
 | 7 | outbound/scheduler | .19 | `claude/ryo-tree-scheduler` | `claude/ryo-tree-cache` | .19 exercises each scheduler implementation with a recorded job set and worker configuration. Verify jobs and outcomes and retain the worker count with the reading. |
 | 8 | outbound/profile | .28 | `claude/ryo-tree-profile` | `claude/ryo-tree-scheduler` | .28 supplies real collector adapters. Run an isolated case with the applicable tools and validate outputs and documented host refusals. Queue process checks until profiler assembly after CLI. |
-| 9 | domain/relations | .7 | `claude/ryo-tree-relations` | `claude/ryo-tree-profile` | .7 restores catalog requests and verifies their relation descriptors. Measure hot scalar requests in a batch. |
-| 10 | domain/operators | .8 | `claude/ryo-tree-operators` | `claude/ryo-tree-relations` | .8 restores a real operator input and worker scratch, verifies result rows, and proves the same kit reaches table index construction. |
-| 11 | domain/ryoql | .9 | `claude/ryo-tree-ryoql` | `claude/ryo-tree-operators` | .9 replays parsing and checking on captured rule text and verifies the results or diagnostics. |
+| 9 | [domain/relations](domain/relations/spec.md) | .7 | `claude/ryo-tree-relations` | `claude/ryo-tree-profile` | .7 restores catalog requests and verifies their relation descriptors. Measure hot scalar requests in a batch. |
+| 10 | [domain/operators](domain/operators/spec.md) | .8 | `claude/ryo-tree-operators` | `claude/ryo-tree-relations` | .8 restores a real operator input and worker scratch, verifies result rows, and proves the same kit reaches table index construction. |
+| 11 | [domain/ryoql](domain/ryoql/spec.md) | .9 | `claude/ryo-tree-ryoql` | `claude/ryo-tree-operators` | .9 replays parsing and checking on captured rule text and verifies the results or diagnostics. |
 | 12 | outbound/language | .15 | `claude/ryo-tree-language` | `claude/ryo-tree-ryoql` | .15 replays the applicable linked-language roles and verifies the ordered observations at the provider boundary. |
-| 13 | domain/plan | .10 | `claude/ryo-tree-plan` | `claude/ryo-tree-language` | .10 replays lowering and planning from captured inputs and checks the resulting plan against the recorded result. |
+| 13 | [domain/plan](domain/plan/spec.md) | .10 | `claude/ryo-tree-plan` | `claude/ryo-tree-language` | .10 replays lowering and planning from captured inputs and checks the resulting plan against the recorded result. |
 | 14 | outbound/corpus | .18 | `claude/ryo-tree-corpus` | `claude/ryo-tree-plan` | .18 replays inventory and corpus reads through their concrete adapters and verifies files and bytes for the pinned corpus. |
 | 15 | languages | .20 | `claude/ryo-tree-languages` | `claude/ryo-tree-corpus` | .20 runs each of the nine providers against its own pinned real source input through its language placement and existing provider target. Preserve production forwarding through the language contract. |
-| 16 | domain/programs | .11 | `claude/ryo-tree-programs` | `claude/ryo-tree-languages` | .11 restores the actual rule load and binding inputs and verifies the prepared result. |
+| 16 | [domain/programs](domain/programs/spec.md) | .11 | `claude/ryo-tree-programs` | `claude/ryo-tree-languages` | .11 restores the actual rule load and binding inputs and verifies the prepared result. |
 | 17 | inbound/validate | .22 | `claude/ryo-tree-validate` | `claude/ryo-tree-programs` | .22 drives the validate use case with its recorded inputs and verifies diagnostics, including their order. |
 | 18 | application/screen | .12 | `claude/ryo-tree-screen` | `claude/ryo-tree-validate` | .12 exercises the screen use case and its service separately. Compare recorded decisions for the same file and rules. |
 | 19 | application/execute | .13 | `claude/ryo-tree-execute` | `claude/ryo-tree-screen` | .13 runs scan and each covered service independently, including private roles through the optimized package test harness. Demonstrate scan orchestration and the screening pass on the captured file. |
@@ -243,7 +277,7 @@ instruction, bar-table and retention checks have distinct receipts in .26 and .2
 
 Follow the [shared replay contract](profiling.md#replaycase-and-the-shared-runner) at each stack checkpoint above.
 Domain and nu-hex builders apply the [three TM checks](tm-entries.md#10e-component-replays) to each covered
-implementation file.
+implementation file. Domain replays use `benches/suites/<concept>.rs` under [§2.1](#21-domain-package-test-acceptance).
 The provider, SDK, CLI and tool packages retain their own placements, workloads and process checks.
 
 1. The package owner captures a production boundary on the pinned reference engine before its implementation moves.

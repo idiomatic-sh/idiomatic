@@ -286,6 +286,12 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    Report process-wide memory and external observer totals at the measured scope. A missing required reading,
    changed expected answer or dropped child point must fail CI even if the run exits successfully.
 
+For domain crates, put the case for each covered service in `benches/suites/<subject>.rs`. Its real
+fixture belongs under `tests/fixtures/<subject>/<case>/`. Its `case.toml` identifies the actual inputs and
+expected outputs, their digests and provenance. A domain test and its replay may share the case. See the
+[domain test suites](PATTERN.md#domain-test-suites) for fixture and allocation proofs. Nu-hex keeps the
+role-specific paths in the [execute example](application/execute/spec.md#91-component-replays).
+
 Declare `benches/performance.rs` as the replay target and disable automatic bench discovery when
 `benches/*.rs` also contains case modules. Declare any other required benchmark targets explicitly.
 Compile each component file as a module of its target. For a private component, include that same file under

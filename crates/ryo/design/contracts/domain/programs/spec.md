@@ -1,5 +1,86 @@
 # domain/programs: Technical Requirements
 
+## Programs crate directory structure
+
+Target at the programs work order, with the existing source roles and the domain suite layout.
+
+```text
+idiomatic-sh-ryo-programs/
+├── Cargo.toml
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── bind.rs
+│       └── load.rs
+├── src/
+│   ├── bind.rs
+│   ├── lib.rs
+│   ├── load.rs
+│   ├── bind/
+│   │   ├── bound_programs.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── bound_programs/
+│   │       ├── value.rs
+│   │       └── value_test.rs
+│   └── load/
+│       ├── interface.rs
+│       ├── programs.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── programs/
+│           ├── value.rs
+│           └── value_test.rs
+└── tests/
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── load/
+    │       └── django/
+    │           ├── boundaries.bin
+    │           └── case.toml
+    ├── suites/
+    │   └── instruments/
+    │       └── contract.rs
+    └── support/
+        ├── instruments/
+        │   └── recorder.rs
+        ├── lower/
+        │   └── fake.rs
+        └── parse/
+            └── fake.rs
+```
+
+### Package test and replay migration
+
+Apply the following destination overrides when consuming [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv).
+Carry the remaining source and role-local tests to their listed paths.
+
+| Existing proof or source | Destination and owner |
+|---|---|
+| `tests/points.rs` in the move and test inventories | `tests/suites/instruments/contract.rs`, run by `tests/contracts.rs`. Preserve `programs_enters_every_point`: exercise Load and Bind, check the six point names, paired exits, counts and typed outcomes. |
+| Local Parse and Lower fixtures and point log | `tests/support/parse/fake.rs` and `tests/support/lower/fake.rs` read the recorded replies from the verified capture for the selected invocation. `tests/support/instruments/recorder.rs` observes their caller's points. |
+| `load/rules` and `bind/rules` in `benches/performance.rs` | Keep the Cargo entry point and N/4N comparisons. `benches/suites/load.rs` and `benches/suites/bind.rs` isolate the production services. |
+| Captured production boundaries | `tests/fixtures/load/django/case.toml` pins the real Django workload. Its checked `boundaries.bin` stores the load input, bind request, starting dictionary, collaborator replies and expected results for both replays. |
+
+The manifest lists both `load` and `bind`. Both consume the same immutable capture, the single source
+of the expected replies. The runner prepares the fixture-backed ports before measuring either operation.
+Keep a fake or recorder private to this package. A bench can include its source via a local module path.
+Load verifies the accepted rules and refusals in input order. Bind restores the selected load, language and
+starting dictionary before measurement and verifies the resulting graph and binding reads. Run the two
+production services separately and compare those outputs with the captured answers. On the whole-program
+path, verify the real load and bind points under §9. Keep the two compile-fail doctests on the shared values.
+
+For the builder, `cargo test -p idiomatic-sh-ryo-programs --test contracts` must execute the named point
+case. Run the package's ordinary unit tests and doctests as well. Select the component cases through
+`cargo bench -p idiomatic-sh-ryo-programs --bench performance`. CI compares the required subjects and
+case identities with actual passing runs and rejects an orphaned file, an ignored case or a digest mismatch.
+The integrator retains the existing allocation gate on the whole workload. This crate has no specified
+package-local allocation budget. See the [domain suite contract](../../PATTERN.md#domain-test-suites).
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

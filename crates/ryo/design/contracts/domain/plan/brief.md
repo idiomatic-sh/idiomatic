@@ -4,6 +4,12 @@ BEAD: ryo-fmx3.1.13.23.5.10            WORKTREE: /workspaces/ryo-build/plan
 BRANCH: claude/ryo-tree-plan            PR BASE: claude/ryo-tree-language
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-plan  (library ryo_plan)
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

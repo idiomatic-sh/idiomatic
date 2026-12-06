@@ -11,6 +11,12 @@ person can read, placed in the text. It runs the front checks: syntax, names, li
 It does not lower to a plan and does not run the checks that need an input's columns; `plan` does both.
 Its callers: programs' load calls `Parse` (the lint path); validate and the SDK's `query run` call `Check`.
 
+At this crate's migration, the [package spec and path crosswalk](spec.md) and
+[BUILD §2.1](../../BUILD.md#21-domain-package-test-acceptance) supplies the
+destination layout and Cargo commands for package-level contract, allocation and replay suites. Carry the
+named tests, budgets and native harnesses below into the updated inventory. The
+[domain test suites](../../PATTERN.md#domain-test-suites) define the support roles and fixture manifests.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

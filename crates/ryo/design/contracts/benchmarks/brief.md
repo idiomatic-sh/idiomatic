@@ -948,6 +948,10 @@ PUBLIC_API
 cargo test --manifest-path crates/tastemaker/benchmarks/project/live/Cargo.toml --test replay_probe
 ```
 
+Run the report/parser regression in the shared runner's package, first at PR 1 and again when the collector
+joins at PR 24. Include the previously covered paired medians and invalid-input cases. The table package's
+contract and allocation targets exercise table behavior. See [BUILD §2.1](../BUILD.md#21-domain-package-test-acceptance).
+
 For PR 24, exercise the dev runner introduced before the table PR. Select the same captured case on both
 revisions, verify its results, collect the applicable tools and compare with the recorded settings. As a
 negative control, supply a different fixture digest and require the comparison to refuse the pair. At final

@@ -1,5 +1,121 @@
 # domain/plan: Technical Requirements
 
+## Plan crate directory structure
+
+Target at the plan work order, with the existing source roles and the domain suite layout.
+
+```text
+idiomatic-sh-ryo-plan/
+├── Cargo.toml
+├── README.md
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── expansion.rs
+│       ├── kind_check.rs
+│       ├── lower.rs
+│       ├── partition.rs
+│       ├── passes.rs
+│       └── typing.rs
+├── src/
+│   ├── expansion.rs
+│   ├── kind_check.rs
+│   ├── lib.rs
+│   ├── lower.rs
+│   ├── partition.rs
+│   ├── passes.rs
+│   ├── typing.rs
+│   ├── expansion/
+│   │   ├── constants.rs
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── steps.rs
+│   │   ├── types.rs
+│   │   └── steps/
+│   │       ├── value.rs
+│   │       └── value_test.rs
+│   ├── kind_check/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   └── types.rs
+│   ├── lower/
+│   │   ├── constants.rs
+│   │   ├── errors.rs
+│   │   ├── interface.rs
+│   │   ├── rule_id.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── step_nodes.rs
+│   │   ├── types.rs
+│   │   ├── rule_id/
+│   │   │   ├── errors.rs
+│   │   │   ├── value.rs
+│   │   │   └── value_test.rs
+│   │   └── step_nodes/
+│   │       ├── value.rs
+│   │       └── value_test.rs
+│   ├── partition/
+│   │   ├── interface.rs
+│   │   ├── partitioned_rule.rs
+│   │   ├── service.rs
+│   │   ├── service_test.rs
+│   │   ├── types.rs
+│   │   └── partitioned_rule/
+│   │       ├── value.rs
+│   │       └── value_test.rs
+│   ├── passes/
+│   │   ├── interface.rs
+│   │   ├── service.rs
+│   │   └── service_test.rs
+│   └── typing/
+│       ├── errors.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       └── types.rs
+└── tests/
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── lower/
+    │       └── django/
+    │           ├── boundaries.bin
+    │           └── case.toml
+    ├── suites/
+    │   └── instruments/
+    │       └── contract.rs
+    └── support/
+        └── instruments/
+            └── recorder.rs
+```
+
+### Package test and replay migration
+
+Apply the following destination overrides when consuming [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv).
+Carry the remaining source and role-local tests to their listed paths.
+
+| Existing proof or source | Destination and owner |
+|---|---|
+| `tests/points.rs` in the move and test inventories | `tests/suites/instruments/contract.rs`, run by `tests/contracts.rs`. Preserve `plan_enters_every_point`: compare ordered entries, exits, counts and outcomes, including accepted zero-step and refused judgments and the mixed lower result. |
+| Local point log | `tests/support/instruments/recorder.rs` observes the actual `LowerService`, `PassesService` and `PartitionService` point emissions. |
+| Lowering, passes and cut growth checks in `benches/performance.rs` | Keep the Cargo entry point and N/4N comparisons. It dispatches replay cases from all six `benches/suites/` files. |
+| Captured production boundaries | `tests/fixtures/lower/django/case.toml` identifies the pinned Django workload. Its checked `boundaries.bin` contains the inputs, state and expected outputs for each service crossing in that load. |
+
+The capture manifest lists all six consuming subjects and records each one's boundary inputs and answers.
+Replay each service directly. Lower checks the resulting plans or located refusals. Expansion, typing and kind
+checking restore their own inputs and check steps, typed columns and kind verdicts. Passes checks marked steps.
+Partition checks the cut and slice. Compile cases for private services at their owner in the optimized library
+test harness. Time only the actual invocation. Check recorded point names, row counts and outcomes on the
+whole-program path under §9.
+
+For the builder, `cargo test -p idiomatic-sh-ryo-plan --test contracts` must execute the named point
+case. Run the package's ordinary unit tests and doctests as well. Select the component cases through
+`cargo bench -p idiomatic-sh-ryo-plan --bench performance`. CI compares the required subjects and
+case identities with actual passing runs and rejects an orphaned file, an ignored case or a digest mismatch.
+The integrator retains the existing allocation gate on the whole workload. This crate has no specified
+package-local allocation budget. See the [domain suite contract](../../PATTERN.md#domain-test-suites).
+
 ## 0. Beads
 
 | Bead | What it tracks | State |
