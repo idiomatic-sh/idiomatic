@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use super::types::{Against, CheckPorts, CheckRequest, Fixing};
+use super::types::{Against, CheckPorts, CheckReport, CheckRequest, Fixing, Reuse};
 use super::use_case::CheckUseCaseImpl;
 use crate::application::accepted_state::service::AcceptedState;
 use crate::application::cached_report::service::CachedReport;
@@ -583,4 +583,59 @@ fix = ["sh", "-c", 'echo "$1" >> .git/calls', "literal", "{fix}"]
         )));
     }
     Ok(product)
+}
+
+/// The complete observable result of the declared SARIF fixture, independent of any cached answer.
+#[must_use]
+pub fn expected_report(root: ProductRoot, has_finding: bool) -> CheckReport {
+    use super::types::ToolRun;
+    use asymptote_values::domain::judgement::types::{Inventory, Judgement, Run, Status, Verdict};
+    use asymptote_values::domain::violations::types::{
+        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId,
+        Suppression, ToolId, Violation,
+    };
+    let new = if has_finding {
+        vec![Violation {
+            path: RepoPath("src/a.rs".into()),
+            place: Place::Line(LineNumber(1)),
+            tool: ToolId("lint".into()),
+            rule: RuleId("r".into()),
+            level: Level::Warning,
+            suppression: Suppression::Unsuppressed,
+            message: MessageText("finding".into()),
+            // The production digest fingerprints the source line, replacing the tool-supplied hash.
+            fingerprint: Fingerprinted::Known(Fingerprint(2_039_020_613_143_530_717)),
+        }]
+    } else {
+        Vec::new()
+    };
+    CheckReport {
+        root,
+        runs: vec![ToolRun {
+            failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
+            run: Run {
+                tool: ToolId("lint".into()),
+                status: Status::Completed,
+                inventory: Inventory::Declared([RuleId("r".into())].into()),
+                reported: if has_finding {
+                    [RuleId("r".into())].into()
+                } else {
+                    std::collections::BTreeSet::default()
+                },
+            },
+            reuse: Reuse::Ran,
+        }],
+        outcome: Judgement {
+            new,
+            ..Judgement::default()
+        },
+        verdict: if has_finding {
+            Verdict::Changed
+        } else {
+            Verdict::Pass
+        },
+        against: Against::Lock,
+        perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
+        failed_fixes: Vec::new(),
+    }
 }

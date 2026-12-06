@@ -5,8 +5,8 @@ use cucumber::{given, then, when};
 use crate::Behavior;
 
 use asymptote_core::inbound::use_cases::check::fixtures::{
-    fixing, literal_product, lock_state, measured_product, request, scenario, scene, seed_lock,
-    use_case,
+    expected_report, fixing, literal_product, lock_state, measured_product, request, scenario,
+    scene, seed_lock, use_case,
 };
 use asymptote_core::inbound::use_cases::check::interface::CheckUseCase as _;
 use asymptote_core::inbound::use_cases::check::types::{Against, CheckRequest, Fixing, Reuse};
@@ -262,7 +262,7 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start.clone(), Reuse::Ran, true));
+        .push(expected_report(asked.start.clone(), true));
     match change.as_ref() {
         "no change" => {}
         "source and tool output edit" => {
@@ -282,20 +282,19 @@ fn reopened_cache(world: &mut Behavior, change: String) -> Result<(), Box<dyn st
         other => return Err(format!("unknown lifecycle change: {other}").into()),
     }
     let has_finding = change.as_ref() != "source and tool output edit";
-    let reuse = Reuse::Ran;
     world
         .check_reports
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start.clone(), reuse, has_finding));
+        .push(expected_report(asked.start.clone(), has_finding));
     // A rebuilt batch must itself survive another independent reopen.
     world
         .check_reports
         .push(real_check(root).check(asked.clone())?);
     world
         .expected_check_reports
-        .push(expected_report(asked.start, Reuse::Ran, has_finding));
+        .push(expected_report(asked.start, has_finding));
     Ok(())
 }
 
@@ -310,64 +309,6 @@ fn complete_reports(world: &mut Behavior) {
         world.check_reports, world.expected_check_reports,
         "a reopened check answered other than its lifecycle expects"
     );
-}
-
-/// The complete observable result of the declared SARIF fixture, independent of any cached answer.
-fn expected_report(
-    root: ProductRoot,
-    reuse: Reuse,
-    has_finding: bool,
-) -> asymptote_core::inbound::use_cases::check::types::CheckReport {
-    use asymptote_core::inbound::use_cases::check::types::{CheckReport, ToolRun};
-    use asymptote_values::domain::judgement::types::{Inventory, Judgement, Run, Status, Verdict};
-    use asymptote_values::domain::violations::types::{
-        Fingerprint, Fingerprinted, Level, LineNumber, MessageText, Place, RepoPath, RuleId,
-        Suppression, ToolId, Violation,
-    };
-    let new = if has_finding {
-        vec![Violation {
-            path: RepoPath("src/a.rs".into()),
-            place: Place::Line(LineNumber(1)),
-            tool: ToolId("lint".into()),
-            rule: RuleId("r".into()),
-            level: Level::Warning,
-            suppression: Suppression::Unsuppressed,
-            message: MessageText("finding".into()),
-            // The production digest fingerprints the source line, replacing the tool-supplied hash.
-            fingerprint: Fingerprinted::Known(Fingerprint(2_039_020_613_143_530_717)),
-        }]
-    } else {
-        Vec::new()
-    };
-    CheckReport {
-        root,
-        runs: vec![ToolRun {
-            failure_output: asymptote_values::domain::reports::types::FailureOutput::Unavailable,
-            run: Run {
-                tool: ToolId("lint".into()),
-                status: Status::Completed,
-                inventory: Inventory::Declared([RuleId("r".into())].into()),
-                reported: if has_finding {
-                    [RuleId("r".into())].into()
-                } else {
-                    std::collections::BTreeSet::default()
-                },
-            },
-            reuse,
-        }],
-        outcome: Judgement {
-            new,
-            ..Judgement::default()
-        },
-        verdict: if has_finding {
-            Verdict::Changed
-        } else {
-            Verdict::Pass
-        },
-        against: Against::Lock,
-        perf: asymptote_values::domain::perf::types::PerfOutcome::default(),
-        failed_fixes: Vec::new(),
-    }
 }
 
 /// Opens an independent production connection and injects the real adapters.

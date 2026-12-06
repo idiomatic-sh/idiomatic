@@ -238,7 +238,6 @@ pub(super) fn request(
 pub(super) struct SuppressedSchema {
     /// The violation.
     #[serde(flatten)]
-    // ignore: idiomatic.arch/pub-item-unreferenced-elsewhere - a field of the printed wire shape: serde reads it, and the shape keeps one visibility for every field (clippy::partial_pub_fields)
     pub finding: ViolationSchema,
     /// Why the ignore suppresses it, as it says; empty where it says nothing.
     pub reason: String,
