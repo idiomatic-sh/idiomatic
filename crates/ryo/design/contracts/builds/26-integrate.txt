@@ -13,6 +13,12 @@ are accounted for. Rewrite joined manifests to workspace inheritance, real Ryo p
 Resolve the product lock offline and maintain the product release list. Join the three language linter bench members.
 Keep lint images standalone. Assemble the four tools members after CLI, benchmarks and profiler sources are available;
 keep tools/profiler out of the product and its release list. .25 supplies the root benchmark placements and lock.
+Before publishing a crate with a normal dependency on idiomatic-instrumentation, verify that its
+manifest specifies a registry version and that that exact compatible neutral package is available in
+the release registry. The independent tools/instrumentation foundation currently sets publish=false.
+If the package is still private or unavailable, stop the product release at the dry run. Its owner
+must authorize and complete the neutral package release before the dependent product can ship.
+Validate the packaged dependency graph and Cargo's registry resolution in a clean directory.
 Set workspace.metadata.api.listing to crates/edges/idiomatic-sh-ryo-sdk/api.txt. On the merged tree remove surviving
 ../ryo/languages inputs in Tastemaker asymptote.toml while retaining ../ryo/crates. Change release.yml's old CLI
 working-directory to crates/ryo/crates/edges/idiomatic-sh-ryo and update both directory and product expectations
