@@ -30,10 +30,11 @@ impl StagedConnection {
     ///
     /// Returns the Git or filesystem error when a consistent snapshot cannot be prepared.
     pub fn open(start: &ProductRoot) -> Result<Self, RepositoryError> {
-        let here = Path::new(&*start.0).canonicalize().map_err(failed)?;
-        let source = super::schemas::index_path(&run(git(&here).args(TOP_LEVEL))?.stdout)?
-            .canonicalize()
-            .map_err(failed)?;
+        let here = dunce::canonicalize(&*start.0).map_err(failed)?;
+        let source = dunce::canonicalize(super::schemas::index_path(
+            &run(git(&here).args(TOP_LEVEL))?.stdout,
+        )?)
+        .map_err(failed)?;
         let relative = here.strip_prefix(&source).map_err(failed)?;
         let index = effective_index(&source)?;
         let checkout = tempfile::tempdir().map_err(failed)?;
@@ -66,7 +67,7 @@ impl StagedConnection {
         // The private repository has its own native index and HEAD. Tools cannot accidentally push to the
         // developer checkout as origin. Git objects are shared read-only through the clone's alternates.
         drop(run(
-            git(snapshot).args(super::constants::UNSET_SOURCE_REMOTE)
+            git(snapshot).args(super::constants::REMOVE_SOURCE_REMOTE)
         )?);
         let staged_start = ProductRoot(snapshot.join(relative).to_string_lossy().into());
         Ok(Self {
@@ -96,8 +97,8 @@ impl StagedConnection {
     ///
     /// Returns an error if a reported root is outside the snapshot.
     pub fn original(&self, staged: &ProductRoot) -> Result<ProductRoot, RepositoryError> {
-        let path = Path::new(&*staged.0).canonicalize().map_err(failed)?;
-        let snapshot = self.checkout.path().canonicalize().map_err(failed)?;
+        let path = dunce::canonicalize(&*staged.0).map_err(failed)?;
+        let snapshot = dunce::canonicalize(self.checkout.path()).map_err(failed)?;
         let relative = path.strip_prefix(snapshot).map_err(failed)?;
         Ok(ProductRoot(
             self.source.join(relative).to_string_lossy().into(),

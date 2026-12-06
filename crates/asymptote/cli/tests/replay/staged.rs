@@ -46,7 +46,12 @@ fn assert_result(
             .into_iter()
             .chain(mode.iter().copied())
             .collect();
-        let checked = cli(repo).args(args).output()?;
+        let checked = cli(repo)
+            .env("GIT_CONFIG_COUNT", "1")
+            .env("GIT_CONFIG_KEY_0", "clone.defaultRemoteName")
+            .env("GIT_CONFIG_VALUE_0", "upstream")
+            .args(args)
+            .output()?;
         let json: serde_json::Value = serde_json::from_slice(&checked.stdout)?;
         assert_eq!(
             checked.status.success(),
@@ -177,5 +182,33 @@ fn staged_cargo_builds_cannot_replace_a_working_tree_binary()
             );
         }
     }
+    Ok(())
+}
+
+#[test]
+fn staged_product_reports_the_original_git_path() -> Result<(), Box<dyn std::error::Error>> {
+    use asymptote_core::outbound::repository::factory::StagedConnection;
+    use asymptote_values::domain::manifest::types::ProductRoot;
+
+    let scene = tempfile::tempdir()?;
+    let repo = scene.path().join("repository with spaces");
+    let member = repo.join("member");
+    std::fs::create_dir_all(&member)?;
+    std::fs::write(member.join("tracked"), "stage")?;
+    git(&repo, &["init", "-q"])?;
+    git(&repo, &["add", "member"])?;
+    let top = Command::new("git")
+        .arg("-C")
+        .arg(&repo)
+        .args(["rev-parse", "--show-toplevel"])
+        .output()?;
+    assert!(top.status.success());
+    let expected = Path::new(std::str::from_utf8(&top.stdout)?.trim_end()).join("member");
+    let snapshot = StagedConnection::open(&ProductRoot(member.to_string_lossy().into()))?;
+    assert_eq!(
+        Path::new(&*snapshot.original(snapshot.start())?.0),
+        expected,
+        "report paths must use the original Git path including its native Windows prefix"
+    );
     Ok(())
 }
