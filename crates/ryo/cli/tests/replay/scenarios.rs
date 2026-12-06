@@ -47,13 +47,15 @@ fn variants_benched_finds_what_its_scenarios_state() {
 #[test]
 fn captured_workload_finds_what_its_scenarios_state() {
     let _beside = crate::beside();
-    rule_fixtures::check("captured-workload");
+    rule_fixtures::check("crate/captured-workload");
+    rule_fixtures::check("provider-package/captured-workload");
 }
 
 #[test]
 fn bdd_runner_finds_what_its_scenarios_state() {
     let _beside = crate::beside();
-    rule_fixtures::check("bdd-runner");
+    rule_fixtures::check("crate/bdd-runner");
+    rule_fixtures::check("provider-package/bdd-runner");
 }
 
 #[test]

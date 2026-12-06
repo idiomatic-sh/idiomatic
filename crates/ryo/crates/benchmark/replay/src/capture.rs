@@ -1,4 +1,4 @@
-use crate::ReplayError;
+use super::{error::ReplayError, operation::OperationId};
 use serde::Deserialize;
 use sha2::{Digest as _, Sha256};
 use std::{
@@ -138,11 +138,12 @@ impl Capture {
     /// # Errors
     ///
     /// Reports a capture that omits this operation.
-    pub fn operation_count(&self, operation: super::OperationId) -> Result<u64, ReplayError> {
+    pub fn operation_count(&self, operation: OperationId) -> Result<u64, ReplayError> {
+        let name: &str = operation.into();
         self.operations
-            .get(operation.0)
+            .get(name)
             .copied()
-            .ok_or_else(|| ReplayError::new(format!("missing capture count for {}", operation.0)))
+            .ok_or_else(|| ReplayError::new(format!("missing capture count for {name}")))
     }
 
     /// Read the input when a case declares exactly one input artifact.

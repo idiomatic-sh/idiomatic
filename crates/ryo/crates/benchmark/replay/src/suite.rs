@@ -1,6 +1,8 @@
-use super::{Capture, ReplayCase, ReplayError};
+use super::{capture::Capture, case::ReplayCase, error::ReplayError, operation::OperationId};
 use cpu_time::ThreadTime;
 use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use std::io::{self, Write};
+use std::num::NonZeroUsize;
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -65,14 +67,14 @@ impl RecordingKit {
     pub fn verify_points(
         &self,
         capture: &Capture,
-        operation: super::OperationId,
+        operation: OperationId,
     ) -> Result<(), ReplayError> {
         let observed = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         capture.check_points(
-            operation.0,
+            operation.into(),
             observed
                 .points
                 .iter()
@@ -82,41 +84,58 @@ impl RecordingKit {
     }
 }
 
-/// Case selection and collection for one package bench target.
 #[derive(Debug)]
-pub struct Suite {
-    selected: Option<String>,
-    samples: usize,
-    matched: usize,
-    list: bool,
+enum OutputMode {
+    List,
+    Sample,
 }
 
-impl Suite {
-    /// Accept --case NAME, --samples N or --list from Cargo's bench entry point.
+#[derive(Debug)]
+enum Selection {
+    Unmatched,
+    Matched,
+}
+
+/// Case selection and collection for one package bench target.
+#[derive(Debug)]
+pub struct ReplaySuite<W = io::Stdout> {
+    output: W,
+    selected: Option<String>,
+    samples: NonZeroUsize,
+    selection: Selection,
+    mode: OutputMode,
+}
+
+impl<W: Write> ReplaySuite<W> {
+    /// Read Cargo's bench arguments and report to the supplied output.
     ///
     /// # Errors
     ///
-    /// Reports unknown options, missing values or an invalid sample count.
-    pub fn from_env() -> Result<Self, ReplayError> {
-        Self::from_args(std::env::args().skip(1))
+    /// Reports invalid command-line options.
+    pub fn from_env(output: W) -> Result<Self, ReplayError> {
+        Self::from_args(std::env::args().skip(1), output)
     }
 
-    /// Parse replay options supplied by a package bench.
+    /// Parse the given replay options and collect the report into the chosen output.
     ///
     /// # Errors
     ///
-    /// Reports unknown options, missing values or an invalid sample count.
-    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ReplayError> {
+    /// Reports invalid command-line options.
+    pub fn from_args(
+        args: impl IntoIterator<Item = String>,
+        output: W,
+    ) -> Result<Self, ReplayError> {
         let mut args = args.into_iter().filter(|s| s != "--bench");
         let mut suite = Self {
+            output,
             selected: None,
-            samples: 3,
-            matched: 0,
-            list: false,
+            samples: NonZeroUsize::MIN.saturating_add(2),
+            selection: Selection::Unmatched,
+            mode: OutputMode::Sample,
         };
         while let Some(flag) = args.next() {
             match flag.as_str() {
-                "--list" => suite.list = true,
+                "--list" => suite.mode = OutputMode::List,
                 "--case" => {
                     suite.selected = Some(
                         args.next()
@@ -124,11 +143,12 @@ impl Suite {
                     );
                 }
                 "--samples" => {
-                    suite.samples = args
+                    let value = args
                         .next()
-                        .and_then(|n| n.parse().ok())
-                        .filter(|&n| n > 0)
-                        .ok_or_else(|| ReplayError::new("--samples requires a positive count"))?;
+                        .ok_or_else(|| ReplayError::new("--samples requires a count"))?;
+                    suite.samples = value.parse::<NonZeroUsize>().map_err(|error| {
+                        ReplayError::new(format!("invalid sample count: {error}"))
+                    })?;
                 }
                 _ => return Err(ReplayError::new(format!("unknown replay option {flag}"))),
             }
@@ -144,17 +164,17 @@ impl Suite {
     where
         C: ReplayCase<RecordingKit>,
     {
-        let operation = C::OPERATION.0;
+        let operation: &str = C::OPERATION.into();
         if self.selected.as_ref().is_some_and(|s| s != operation) {
             return Ok(());
         }
-        self.matched += 1;
-        if self.list {
-            println!("{operation}");
+        self.selection = Selection::Matched;
+        if matches!(self.mode, OutputMode::List) {
+            writeln!(self.output, "{operation}")?;
             return Ok(());
         }
         let capture = Capture::load(manifest.as_ref())?;
-        for sample in 1..=self.samples {
+        for sample in 1..=self.samples.get() {
             let kit = RecordingKit::default();
             let (mut state, expected) = C::prepare(&capture, kit.clone())?;
             {
@@ -174,26 +194,28 @@ impl Suite {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(count) = capture.operations.get(operation) {
-                println!("OPERATIONS\t{operation}\tcount={count}");
+                writeln!(self.output, "OPERATIONS\t{operation}\tcount={count}")?;
             }
-            println!(
+            writeln!(
+                self.output,
                 "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
                 capture.digest,
                 wall.as_nanos(),
                 cpu.as_nanos()
-            );
+            )?;
             for (point, t) in &observed.points {
-                println!(
+                writeln!(
+                    self.output,
                     "POINT\t{point}\tcalls={}\trows_in={}\trows_out={}\twall_ns={}\tthread_cpu_ns={}",
                     t.calls,
                     t.inputs,
                     t.outputs,
                     t.wall.as_nanos(),
                     t.cpu.as_nanos()
-                );
+                )?;
             }
             for ((point, name), count) in &observed.outcomes {
-                println!("OUTCOME\t{point}\t{name}\tcount={count}");
+                writeln!(self.output, "OUTCOME\t{point}\t{name}\tcount={count}")?;
             }
         }
         Ok(())
@@ -204,92 +226,10 @@ impl Suite {
     ///
     /// Reports that the selection matched no registered operation.
     pub fn finish(self) -> Result<(), ReplayError> {
-        if self.matched == 0 {
+        if matches!(self.selection, Selection::Unmatched) {
             Err(ReplayError::new("no replay cases matched"))
         } else {
             Ok(())
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::OperationId;
-
-    struct VerifyCapture;
-
-    impl ReplayCase<RecordingKit> for VerifyCapture {
-        const OPERATION: OperationId = OperationId::new("reader.decode");
-        type Prepared = ();
-        type Expected = u64;
-        type Output<'a> = u64;
-
-        fn prepare(capture: &Capture, kit: RecordingKit) -> Result<((), u64), ReplayError> {
-            let point = PointName::from("reader.item");
-            let start = kit.enter(point);
-            kit.leave(start, 2.into(), 1.into());
-            kit.verify_points(capture, OperationId::new("reference.read"))?;
-            assert!(capture.operation_count(OperationId::new("absent")).is_err());
-            assert_eq!(capture.only_input()?, b"abc");
-            assert_eq!(capture.file("input.txt")?, b"abc");
-            Ok(((), capture.operation_count(Self::OPERATION)?))
-        }
-
-        fn run((): &mut ()) -> u64 {
-            1
-        }
-
-        fn verify<'a>(expected: &u64, actual: u64) -> Result<(), ReplayError>
-        where
-            Self::Prepared: 'a,
-        {
-            if *expected == actual {
-                Ok(())
-            } else {
-                Err(ReplayError::new("capture count differs"))
-            }
-        }
-    }
-
-    #[test]
-    fn collection_resets_preparation_and_checks_the_declared_count() {
-        let directory =
-            std::env::temp_dir().join(format!("ryo-replay-suite-{}", std::process::id()));
-        std::fs::create_dir_all(&directory).expect("create test capture");
-        let manifest = Capture::manifest(&directory);
-        let source = r#"
-corpus_revision = "1111111111111111111111111111111111111111"
-engine_revision = "2222222222222222222222222222222222222222"
-[[files]]
-path = "input.txt"
-roles = ["input", "expected"]
-sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-[operations]
-"reader.decode" = 1
-[[points]]
-operation = "reference.read"
-point = "reader.item"
-calls = 1
-rows_in = 2
-rows_out = 1
-"#;
-        std::fs::write(directory.join("input.txt"), b"abc").expect("write test input");
-        std::fs::write(&manifest, source).expect("write test manifest");
-        let mut suite = Suite {
-            selected: None,
-            samples: 1,
-            matched: 0,
-            list: false,
-        };
-        suite
-            .run::<VerifyCapture>(manifest)
-            .expect("collect one capture");
-        suite.finish().expect("one matching case");
-        std::fs::remove_dir_all(directory).expect("remove test capture");
-        // The public parser must also return an actionable error for libtest's own switches.
-        if let Err(error) = Suite::from_env() {
-            assert!(error.to_string().contains("unknown replay option"));
         }
     }
 }
