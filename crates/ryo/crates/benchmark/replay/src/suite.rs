@@ -1,4 +1,4 @@
-use super::{Capture, ReplayCase, ReplayError};
+use super::{capture::Capture, case::ReplayCase, error::ReplayError, operation::OperationId};
 use cpu_time::ThreadTime;
 use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
 use std::io::{self, Write};
@@ -67,14 +67,14 @@ impl RecordingKit {
     pub fn verify_points(
         &self,
         capture: &Capture,
-        operation: super::OperationId,
+        operation: OperationId,
     ) -> Result<(), ReplayError> {
         let observed = self
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         capture.check_points(
-            operation.0,
+            operation.into(),
             observed
                 .points
                 .iter()
@@ -98,7 +98,7 @@ enum Selection {
 
 /// Case selection and collection for one package bench target.
 #[derive(Debug)]
-pub struct Suite<W = io::Stdout> {
+pub struct ReplaySuite<W = io::Stdout> {
     output: W,
     selected: Option<String>,
     samples: NonZeroUsize,
@@ -106,7 +106,7 @@ pub struct Suite<W = io::Stdout> {
     mode: OutputMode,
 }
 
-impl Suite {
+impl ReplaySuite {
     /// Accept --case NAME, --samples N or --list from Cargo's bench entry point.
     ///
     /// # Errors
@@ -126,7 +126,7 @@ impl Suite {
     }
 }
 
-impl<W: Write> Suite<W> {
+impl<W: Write> ReplaySuite<W> {
     /// Collect the report into the destination selected by the caller.
     ///
     /// # Errors
@@ -175,7 +175,7 @@ impl<W: Write> Suite<W> {
     where
         C: ReplayCase<RecordingKit>,
     {
-        let operation = C::OPERATION.0;
+        let operation: &str = C::OPERATION.into();
         if self.selected.as_ref().is_some_and(|s| s != operation) {
             return Ok(());
         }
