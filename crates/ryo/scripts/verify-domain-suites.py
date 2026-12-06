@@ -64,6 +64,8 @@ def libtest(cargo, args, package, required, isolated=False, subcases=None):
     invoke = [*cargo, *args, "--"]
     discovered = set(LIST.findall(command([*invoke, "--list", "--format", "terse"], package)))
     require_cases(f"{package.name} {' '.join(args)} discovery", required, discovered)
+    if args == ["--test", "fit"] and discovered != required:
+        raise ValueError(f"{package.name} fit: unprescribed {', '.join(sorted(discovered - required))}")
     if not discovered:
         raise ValueError(f"{package.name} {' '.join(args)}: empty libtest target")
     # Each row receipt must come from the exact libtest case that owns it.
