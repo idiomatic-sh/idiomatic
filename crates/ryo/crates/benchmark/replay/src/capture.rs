@@ -1,13 +1,10 @@
 //! Read-only access to verified inputs and reference observations.
 use super::{
-    artifacts::{Artifacts, Calls, CaptureManifestDigest, PointCounts, RecordedName},
+    artifacts::Artifacts,
     error::{ReplayError, ReplayProblem},
     operation::OperationId,
 };
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Immutable input and expected-output artifacts validated before replay.
 #[derive(Debug)]
@@ -29,43 +26,9 @@ impl Capture {
         crate::composition::load(path).map(Self)
     }
 
-    /// Return the manifest identity printed with each sample.
-    pub(crate) fn digest(&self) -> &CaptureManifestDigest {
-        &self.0.digest
-    }
-
-    /// Look up the operation count when this capture includes one.
-    pub(crate) fn declared_count(&self, operation: OperationId) -> Option<Calls> {
-        self.0.operations.get(<&str>::from(operation)).copied()
-    }
-
-    /// Compare the complete observed point inventory with the reference.
-    pub(crate) fn check_points(
-        &self,
-        operation: OperationId,
-        actual: &BTreeMap<&RecordedName, PointCounts>,
-    ) -> Result<(), ReplayError> {
-        let operation: &str = operation.into();
-        let mut expected = BTreeMap::new();
-        for record in self
-            .0
-            .points
-            .iter()
-            .filter(|point| point.operation.0 == operation)
-        {
-            if expected.insert(&record.name, record.counts).is_some() {
-                return Err(ReplayError::new(format!(
-                    "duplicate expected point {}",
-                    record.name
-                )));
-            }
-        }
-        if *actual != expected {
-            return Err(ReplayError::new(format!(
-                "{operation}: expected points {expected:?}, observed {actual:?}"
-            )));
-        }
-        Ok(())
+    /// Borrow the typed inventory for internal point and count verification.
+    pub(crate) const fn reference(&self) -> &Artifacts {
+        &self.0
     }
 
     /// Read the operation count declared by the capture.
@@ -75,7 +38,8 @@ impl Capture {
     /// Reports a capture that omits this operation.
     pub fn operation_count(&self, operation: OperationId) -> Result<u64, ReplayError> {
         let name: &str = operation.into();
-        self.declared_count(operation)
+        self.0
+            .declared_count(operation)
             .map(|count| count.0)
             .ok_or_else(|| ReplayError::new(format!("missing capture count for {name}")))
     }

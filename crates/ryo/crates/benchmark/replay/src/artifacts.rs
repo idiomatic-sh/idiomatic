@@ -1,4 +1,5 @@
 //! Verified artifacts and point counts read from one capture.
+use crate::{error::ReplayError, operation::OperationId};
 use ryo_measure::{RowsIn, RowsOut};
 use std::{borrow::Borrow, collections::BTreeMap, fmt, path::PathBuf};
 
@@ -90,5 +91,40 @@ impl Default for PointCounts {
             inputs: 0.into(),
             outputs: 0.into(),
         }
+    }
+}
+
+impl Artifacts {
+    /// Look up the operation count when this capture includes one.
+    pub(crate) fn declared_count(&self, operation: OperationId) -> Option<Calls> {
+        self.operations.get(<&str>::from(operation)).copied()
+    }
+
+    /// Compare the complete observed point inventory with the reference.
+    pub(crate) fn check_points(
+        &self,
+        operation: OperationId,
+        actual: &BTreeMap<&RecordedName, PointCounts>,
+    ) -> Result<(), ReplayError> {
+        let operation: &str = operation.into();
+        let mut expected = BTreeMap::new();
+        for record in self
+            .points
+            .iter()
+            .filter(|point| point.operation.0 == operation)
+        {
+            if expected.insert(&record.name, record.counts).is_some() {
+                return Err(ReplayError::new(format!(
+                    "duplicate expected point {}",
+                    record.name
+                )));
+            }
+        }
+        if *actual != expected {
+            return Err(ReplayError::new(format!(
+                "{operation}: expected points {expected:?}, observed {actual:?}"
+            )));
+        }
+        Ok(())
     }
 }

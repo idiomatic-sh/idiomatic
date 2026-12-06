@@ -749,6 +749,10 @@ apart = "crates/languages"
 allowed-paths = [
   # These named dev boundaries decode OS arguments and external artifact/Divan formats, or render errors.
   "crates/benchmark/replay/src/arguments.rs",
+  # The public artifact view exchanges file names, byte slices and counts with package-owned fixture decoders.
+  "crates/benchmark/replay/src/capture.rs",
+  # A capture's external operation name also appears in the bench command line and its report records.
+  "crates/benchmark/replay/src/operation.rs",
   "crates/benchmark/replay/src/outbound/capture/adapters/toml/schemas.rs",
   "crates/benchmark/replay/src/report.rs",
   "crates/benchmark/replay/src/error.rs",
