@@ -32,7 +32,7 @@ ruff_python_ast = "=0.0.18"
 ruff_text_size = "=0.0.18"
 unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"] }
 ryo = { package = "idiomatic-sh-ryo-sdk", path = "../../crates/sdk", version = "0.2.0" }
-ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../crates/relations", optional = true }
+ryo_relations = { package = "idiomatic-sh-ryo-relations", path = "../../crates/relations", version = "0.2.0", optional = true }
 
 [dev-dependencies]
 object.workspace = true
