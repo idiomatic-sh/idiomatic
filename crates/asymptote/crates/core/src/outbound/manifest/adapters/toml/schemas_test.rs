@@ -376,3 +376,12 @@ fn succeeds() {
 fn refuses() {
     run(CASES, Word::Refuses, subject);
 }
+
+#[test]
+fn written_tool_preserves_each_group_membership() -> Result<(), String> {
+    let source = "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']";
+    let parsed = manifest(source)?;
+    let written = super::written(&parsed)?;
+    assert_eq!(manifest(&written)?, parsed);
+    Ok(())
+}
