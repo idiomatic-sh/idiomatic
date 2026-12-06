@@ -1,7 +1,11 @@
 //! Run verified captures through production Ryo operations.
 mod capture;
 pub mod report;
+#[cfg(test)]
+mod report_test;
 mod suite;
+#[cfg(test)]
+mod suite_test;
 
 pub use capture::Capture;
 use ryo_measure::Instruments;
