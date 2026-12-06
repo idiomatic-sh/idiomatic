@@ -34,6 +34,7 @@ const SUBJECTS: &[&str] = &[
     "freeze",
     "seeded",
     "share",
+    "retained_shares",
 ];
 
 /// Register growth cases at the top level so each result has the same stable report key.
@@ -48,7 +49,7 @@ macro_rules! growth_cases {
     };
 }
 
-growth_cases!(intern => intern, reserve, intern_all, base, layer, clear, freeze, share, seeded);
+growth_cases!(intern => intern, reserve, intern_all, base, layer, clear, freeze, share, retained_shares, seeded);
 growth_cases!(lookup => count, find, text, same);
 
 /// Use the dev runner's common parser to price the existing N/4N growth checks.

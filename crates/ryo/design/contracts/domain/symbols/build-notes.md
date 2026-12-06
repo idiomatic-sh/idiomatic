@@ -50,14 +50,14 @@ The integrated CPU, heap and instruction gates require the joined engine.
 
 `shared_spelling_bytes_survive_independent_workers` checks addresses in the original, seed and shared
 snapshot. The workers append different bytes under the same next ID, clear independently, and retain
-the original IDs and reserved slots through 32 further freezes. The public `Dictionary` keeps a read
-prefix and a writable packed suffix. A one-segment snapshot retains that buffer. Sharing a layered
-dictionary retains all backing byte buffers and builds a membership index over the segments. A later
-write to a still-shared writable suffix detaches it. Repeated shares alternating with writes can
-therefore copy and re-index successively larger suffixes. The production cross-file path shares once
-at worker close.
+the original IDs and reserved slots through 32 further freezes. A share retains the same packed byte buffers. A subsequent write starts a fresh packed suffix,
+and the earlier snapshots keep independent contents. Repeated shares of the same state reuse a
+cached snapshot. A newly appended suffix consolidates only trailing runs in its size class or
+smaller. There are at most 32 immutable runs; a single share can still consolidate the full prefix
+at a size-class transition. Already-consolidated entries reuse their saved hashes.
 
-The five-sample growth run split the first 256 and 1,024 recorded Django spellings between the
-seed and the writable suffix. A layered `share` took 4.555 and 3.051 ns per input spelling respectively
-(about 1.17 and 3.12 µs per complete share). This experiment prices one share of a populated worker.
-The two package comparisons above use the final snapshot implementation and the same pinned CPU.
+`retained_snapshot_runs_advance_by_size_class` keeps 1,024 versions alive and checks ordinary and
+reserved answers after further writes. Indexes outside each consolidation retain their original
+addresses. The test counts 5,632 slots across all consolidations. The `retained_shares` growth case
+times distinct Django spellings with every intermediate snapshot retained. The `share` case prices
+one uncached share after preparing a worker with both a seed and a writable suffix.

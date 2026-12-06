@@ -92,15 +92,42 @@ pub(crate) enum SymbolSnapshot {
     Empty,
     /// A single packed spelling segment and its ordinary index.
     Packed(Arc<SymbolSlots>),
-    /// One lookup index for independently retained spelling segments.
-    Joined {
-        /// Parts in ascending ID order.
-        parts: Vec<SymbolPart>,
-        /// Search every part with a single ordinary membership probe.
-        ordinary: HashTable<SymbolAddress>,
+    /// Search runs of strictly decreasing size class, all sharing their spelling bytes.
+    Runs {
+        /// Ordered by first global ID. Two runs never have the same leading size bit.
+        runs: Vec<SymbolRun>,
         /// Exclusive end including reserved slots.
         count: TextCount,
     },
+}
+
+/// A contiguous range of IDs whose membership index can be shared independently.
+#[derive(Clone, Debug)]
+pub(crate) struct SymbolRun {
+    /// First global ID in the run.
+    pub(crate) first: TextId,
+    /// Total slots, including unindexed reservations.
+    pub(crate) count: TextCount,
+    /// A new packed segment, or a consolidated index over segments.
+    pub(crate) index: RunIndex,
+}
+
+/// Both forms clone only a shared handle when a later snapshot retains the run.
+#[derive(Clone, Debug)]
+pub(crate) enum RunIndex {
+    /// Original packed bytes with their existing ordinary index.
+    Packed(Arc<SymbolSlots>),
+    /// A consolidated index keeps the original packed spelling addresses.
+    Merged(Arc<RunPostings>),
+}
+
+/// Membership and row locations for one consolidated range of IDs.
+#[derive(Debug, Default)]
+pub(crate) struct RunPostings {
+    /// Constituent segments in ascending ID order.
+    pub(crate) parts: Vec<SymbolPart>,
+    /// One membership probe within this run.
+    pub(crate) ordinary: HashTable<SymbolAddress>,
 }
 
 /// Starting ID and retained bytes of one segment.
@@ -115,6 +142,8 @@ pub(crate) struct SymbolPart {
 /// Address of an indexed ordinary slot in a joined snapshot.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SymbolAddress {
+    /// Reuse the original spelling hash on later size-class merges.
+    pub(crate) hash: SpellingHash,
     /// Index of the part that owns the bytes.
     pub(crate) part: SymbolPartNumber,
     /// Local ID within that part.

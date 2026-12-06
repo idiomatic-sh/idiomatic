@@ -219,7 +219,7 @@ pub enum BodyMatch {
 
 /// A read-only dictionary, safe to read from every worker at once (Send + Sync); `Clone` shares, never copies.
 #[derive(Debug)]
-pub struct FrozenDictionary { /* private: one byte buffer, offsets, a hash table of numbers */ }
+pub struct FrozenDictionary { /* private: retained packed spellings and ordinary membership indexes */ }
 /// A dictionary that can add: its frozen base plus its own texts, numbered after the base (Send).
 #[derive(Debug)]
 pub struct Dictionary { /* private: its base and its own texts */ }
@@ -227,6 +227,15 @@ pub struct Dictionary { /* private: its base and its own texts */ }
 
 lookup::service::count_from_le_bytes constructs TextCount at compile time. TextId converts from and into u32. TextBytes converts both ways
 with a borrowed byte slice of the same lifetime. The lookup types module declares these records and their transparent conversions.
+
+A worker writes into a packed suffix. A snapshot retains its spelling bytes and groups earlier
+segments into indexed runs by slot count. Each occupied size class appears at most once, so
+finding a spelling probes at most 32 immutable indexes plus the current writable suffix for
+32-bit IDs. Reading a known ID locates its run and segment by sorted offsets. Sharing the same
+worker state again returns its cached view. The first subsequent write opens a fresh suffix.
+A share that crosses several size classes can consolidate the whole prefix in one call. Over
+successive snapshots, each previously indexed slot advances at most 32 classes. Each
+consolidation reuses cached hashes for runs already merged.
 
 The full listing (47 public lines and one private constructor) is `api.txt`.
 

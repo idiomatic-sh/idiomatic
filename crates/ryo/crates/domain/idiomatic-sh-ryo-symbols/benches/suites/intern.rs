@@ -182,11 +182,44 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
     let spellings = growth_words(count);
     let (prefix, suffix) = spellings.split_at(spellings.len() / 2);
     let base = service::freeze(populated(prefix));
-    let mut worker = service::seeded(&base);
-    for text in suffix {
-        let _id = worker.intern(text.as_ref().into());
-    }
-    bench.bench_local(|| black_box(service::share(&worker)));
+    bench
+        .with_inputs(|| {
+            let mut worker = service::seeded(&base);
+            for text in suffix {
+                let _id = worker.intern(text.as_ref().into());
+            }
+            worker
+        })
+        .bench_local_refs(|worker| black_box(service::share(worker)));
+}
+
+/// Freeze and retain a view after each new spelling while a worker keeps writing.
+/// Distinct spellings from the captured Django calls force every iteration to actually append.
+pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    let words = growth_words(u32::MAX);
+    let needed = usize::try_from(count).unwrap_or(usize::MAX);
+    let input: Vec<_> = words
+        .iter()
+        .map(AsRef::as_ref)
+        .filter(|&word| seen.insert(word))
+        .take(needed)
+        .collect();
+    assert_eq!(input.len(), needed, "enough distinct captured spellings");
+    bench
+        .with_inputs(|| {
+            (
+                service::layer(&FrozenDictionary::default()),
+                Vec::with_capacity(needed),
+            )
+        })
+        .bench_local_refs(|(worker, views)| {
+            for text in &input {
+                let _id = black_box(worker.intern((*text).into()));
+                views.push(black_box(service::share(worker)));
+            }
+        });
 }
 
 /// Measure seeded at the supplied workload size.

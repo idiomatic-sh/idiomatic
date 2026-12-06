@@ -25,6 +25,8 @@ pub struct Dictionary {
     pub(crate) base: FrozenDictionary,
     /// Writable suffix.
     pub(crate) own: std::sync::Arc<SymbolSlots>,
+    /// Most recent immutable view, promoted to the read prefix before a subsequent write.
+    pub(crate) snapshot: std::sync::OnceLock<FrozenDictionary>,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
     pub(crate) prefix: FrozenDictionary,
 }

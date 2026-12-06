@@ -188,3 +188,76 @@ fn stream_keeps_prefix_on_error() {
         .unwrap();
     assert_eq!(empty, []);
 }
+
+/// Every retained ID stays reachable with bounded run count and bounded total consolidation work.
+#[test]
+fn retained_snapshot_runs_advance_by_size_class() {
+    use crate::lookup::types::{RunIndex, SymbolSnapshot, TextId};
+    use std::sync::Arc;
+
+    let mut worker = layer(&FrozenDictionary::default());
+    let mut snapshots = Vec::new();
+    let mut consolidated = 0;
+    for id in 0_u32..1024 {
+        let bytes = id.to_le_bytes();
+        let text = TextBytes::from(bytes.as_slice());
+        let actual = if id.is_multiple_of(7) {
+            worker.reserve(text)
+        } else {
+            worker.intern(text)
+        };
+        assert_eq!(actual, TextId::from(id));
+        assert_eq!(
+            worker.own.ends.len(),
+            1,
+            "a new write cannot copy the shared prefix"
+        );
+        let frozen = share(&worker);
+        assert_eq!(same(&share(&worker), &frozen), BodyMatch::Shared);
+        if let SymbolSnapshot::Runs { runs, .. } = frozen.0.as_ref() {
+            assert!(runs.len() <= 32);
+            assert!(
+                runs.array_windows::<2>()
+                    .all(|[previous, next]| previous.count.0.ilog2() > next.count.0.ilog2())
+            );
+            let last = runs.last().unwrap();
+            if matches!(last.index, RunIndex::Merged(_)) {
+                consolidated += last.count.0;
+            }
+            if let Some(FrozenDictionary(earlier)) = snapshots.last()
+                && let SymbolSnapshot::Runs { runs: prior, .. } = earlier.as_ref()
+            {
+                for (old_run, new_run) in prior.iter().zip(runs).take(runs.len() - 1) {
+                    match (&old_run.index, &new_run.index) {
+                        (RunIndex::Packed(x), RunIndex::Packed(y)) => assert!(Arc::ptr_eq(x, y)),
+                        (RunIndex::Merged(x), RunIndex::Merged(y)) => assert!(Arc::ptr_eq(x, y)),
+                        _ => panic!("an untouched run must retain its index"),
+                    }
+                }
+            }
+        }
+        snapshots.push(frozen);
+    }
+    assert_eq!(
+        consolidated, 5632,
+        "a binary carry consolidates the trailing runs together (512 slots at each smaller merged size, then 1024 at the final merge)"
+    );
+    for (offset, snapshot) in snapshots.iter().enumerate() {
+        let n = u32::try_from(offset).unwrap();
+        for id in [0, n / 2, n] {
+            let bytes = id.to_le_bytes();
+            let expected = TextBytes::from(bytes.as_slice());
+            assert_eq!(snapshot.text(TextId::from(id)), expected);
+            let lookup = if id.is_multiple_of(7) {
+                TextLookup::Missing
+            } else {
+                TextLookup::Found(TextId::from(id))
+            };
+            assert_eq!(snapshot.find(expected), lookup);
+        }
+        assert_eq!(
+            snapshot.find((n + 1).to_le_bytes().as_slice().into()),
+            TextLookup::Missing
+        );
+    }
+}
