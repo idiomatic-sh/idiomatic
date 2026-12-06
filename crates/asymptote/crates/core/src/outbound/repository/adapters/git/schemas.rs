@@ -21,6 +21,9 @@ pub(super) enum GitSchemaError {
     /// Git could not supply the absolute path to the selected index.
     #[error("git rev-parse did not return an absolute index path")]
     IndexPath,
+    /// A Git path was empty or contained a NUL byte.
+    #[error("Git returned an empty or NUL-containing pathname")]
+    InvalidPath,
 }
 
 /// What `git diff --name-status -z` printed.
@@ -165,9 +168,11 @@ pub(super) fn paths(raw: &str) -> Vec<RepoPath> {
         .collect()
 }
 
-/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
-pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
-    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+/// Decode one raw Git pathname without replacing bytes on Unix.
+pub(super) fn wire_path(path: &[u8]) -> Result<&std::ffi::OsStr, RepositoryError> {
+    if path.is_empty() || path.contains(&0) {
+        return Err(failed(&GitSchemaError::InvalidPath));
+    }
     #[cfg(unix)]
     let path = <std::ffi::OsStr as std::os::unix::ffi::OsStrExt>::from_bytes(path);
     #[cfg(not(unix))]
@@ -176,6 +181,13 @@ pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryE
             reason: error.to_string(),
         }
     })?);
+    Ok(path)
+}
+
+/// The index path from Git's rev-parse. Git writes one terminating LF; whitespace in the path is significant.
+pub(super) fn index_path(bytes: &[u8]) -> Result<std::path::PathBuf, RepositoryError> {
+    let path = bytes.strip_suffix(b"\n").unwrap_or(bytes);
+    let path = wire_path(path)?;
     let path = std::path::Path::new(path);
     if path.is_absolute() {
         Ok(path.to_owned())

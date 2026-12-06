@@ -160,10 +160,14 @@ pub fn check(adapter: &impl RepositoryPort) {
                     head: head.clone(),
                     against: Revision("HEAD^".into()),
                 };
-                format!(
-                    "{:?}",
-                    adapter.target_changed(&range, &Pathspec("a.rs".into()))?
-                )
+                let targets = crate::outbound::repository::types::Targets(
+                    [Pathspec("a.rs".into())].into_iter().collect(),
+                );
+                if adapter.matching_targets(&range, &targets)? == targets {
+                    "Changed".to_owned()
+                } else {
+                    "Unchanged".to_owned()
+                }
             }
             Question::History => adapter
                 .rename_history(&HistoryStart::Beginning, &head)?

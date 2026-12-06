@@ -43,6 +43,7 @@ pub const CASES: &[Case<Input, Value, Failure>] = &[
 pub fn check(adapter: &impl ToolsPort, directory: &ProductRoot) {
     run(CASES, Word::Succeeds, |argv| -> Result<Value, Failure> {
         let completion = adapter.run(&Invocation {
+            tree: crate::outbound::tools::types::ExecutionTree::Working,
             argv: Argv(
                 argv.into_iter()
                     .map(|argument| Argument(argument.into()))

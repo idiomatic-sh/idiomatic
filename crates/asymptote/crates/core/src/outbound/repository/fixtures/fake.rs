@@ -3,7 +3,7 @@
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Difference, Files, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles, Worktree,
+    Files, Introductions, RenameHistory, Renames, TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::manifest::types::Pathspec;
 use asymptote_values::domain::operations::types::Revision;
@@ -94,16 +94,19 @@ impl RepositoryPort for RepositoryFake {
         })
     }
 
-    fn target_changed(
+    fn matching_targets(
         &self,
         _changes: &super::super::types::ChangedPaths,
-        target: &Pathspec,
-    ) -> Result<Difference, RepositoryError> {
-        Ok(if self.changed_targets.contains(target) {
-            Difference::Changed
-        } else {
-            Difference::Unchanged
-        })
+        targets: &super::super::types::Targets,
+    ) -> Result<super::super::types::Targets, RepositoryError> {
+        Ok(super::super::types::Targets(
+            targets
+                .0
+                .iter()
+                .filter(|target| self.changed_targets.contains(target))
+                .cloned()
+                .collect(),
+        ))
     }
 
     fn renames_to_worktree(&self, _from: &Revision) -> Result<Renames, RepositoryError> {

@@ -842,6 +842,7 @@ dependencies = [
  "blake3",
  "cargo_metadata",
  "cucumber",
+ "dunce",
  "globset",
  "idiomatic-sh-asymptote-core",
  "idiomatic-sh-asymptote-values",

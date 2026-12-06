@@ -7,6 +7,7 @@ asymptote
   --root <ROOT>
   --timings <TIMINGS>
 asymptote check
+  --diff <working-tree|staged|REV>
   --dry-run -n
   --fix
   --format <FORMAT>
@@ -16,8 +17,8 @@ asymptote check
   --no-color
   --quiet -q
   --root <ROOT>
-  --since <REV>
   --timings <TIMINGS>
+  <PATH_OR_GLOB>
 asymptote up
   --at <PATH:LINE>
   --dry-run -n

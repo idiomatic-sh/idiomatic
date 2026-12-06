@@ -135,11 +135,11 @@ fn fold(error: &OperationsError) -> Next {
     }
 }
 
-/// The next step when git cannot answer the renames or the `--since` revision.
+/// The next step when git cannot answer the renames or the `--diff` revision.
 fn repository(error: &RepositoryError) -> Next {
     match error {
         RepositoryError::NotARepository { .. } => {
-            Next::Fix("run in a git repository: renames and `--since` read its history".to_owned())
+            Next::Fix("run in a git repository: renames and `--diff` read its history".to_owned())
         }
         RepositoryError::UnknownRevision { .. } => Next::Fix(
             "name a revision this clone holds, or fetch it: `git fetch origin`".to_owned(),
@@ -168,7 +168,7 @@ impl Remedy for CheckError {
             Self::Repository(error) => repository(error),
             Self::Store(error) => store(error),
             Self::NoHead => {
-                Next::Fix("commit first, or check against the lock without `--since`".to_owned())
+                Next::Fix("commit first, or check against the lock without `--diff`".to_owned())
             }
         }
     }

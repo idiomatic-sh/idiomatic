@@ -10,6 +10,8 @@ use crate::outbound::tools::types::GroupId;
 /// The running tools' process groups, shared by the adapters bound to it and the edge that opened it.
 #[derive(Clone, Debug, Default)]
 pub struct ToolsConnection {
+    /// Build output isolated from other worktrees when the caller chose a staged checkout.
+    staged_artifacts: Option<std::path::PathBuf>,
     /// The groups of the tools running now.
     running: Arc<Mutex<BTreeSet<GroupId>>>,
     /// Whether the command is stopping: a run looking at its child ends it.
@@ -21,6 +23,25 @@ impl ToolsConnection {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Bind the private build output shared by commands checking the same staged tree.
+    #[must_use]
+    pub fn with_staged_artifacts(mut self, directory: Option<std::path::PathBuf>) -> Self {
+        self.staged_artifacts = directory;
+        self
+    }
+
+    /// Cargo identifies source by relative path and mtime. Keep its stage-built binaries private.
+    pub(super) fn configure_artifacts(&self, command: &mut std::process::Command) {
+        if let Some(directory) = &self.staged_artifacts {
+            let _: &mut std::process::Command = command
+                .envs(super::constants::CARGO_TARGETS.map(|name| (name, directory)))
+                .env(
+                    super::constants::CARGO_INTERMEDIATES,
+                    directory.join(super::constants::INTERMEDIATES),
+                );
+        }
     }
 
     /// Notes that the tool leading `group` runs.

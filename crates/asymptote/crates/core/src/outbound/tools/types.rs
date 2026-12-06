@@ -2,9 +2,20 @@
 
 use asymptote_values::domain::manifest::types::{Argv, ProductRoot, Seconds};
 
+/// Which repository the command may discover through Git's environment.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutionTree {
+    /// Run in the user's normal working tree and environment.
+    Working,
+    /// Run in a private checkout with its own Git metadata.
+    Staged,
+}
+
 /// One run asked of a tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Invocation {
+    /// Repository context for child processes.
+    pub tree: ExecutionTree,
     /// The command line.
     pub argv: Argv,
     /// Where it runs: the product's root, so a tool's own configuration resolves the same whatever is checked.

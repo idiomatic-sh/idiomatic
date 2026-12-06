@@ -46,9 +46,16 @@ impl ToolsPort for ToolsSubprocessAdapter {
             return unstartable(EMPTY);
         };
         let mut command = Command::new(found(program));
+        let hook_variables: &[&str] = match invocation.tree {
+            crate::outbound::tools::types::ExecutionTree::Working => &[],
+            crate::outbound::tools::types::ExecutionTree::Staged => {
+                &asymptote_values::domain::git::constants::HOOK_VARIABLES
+            }
+        };
         // The builder hands back the command it configures; only its effect on `command` is wanted.
         let _: &mut Command = REMOVED
             .iter()
+            .chain(hook_variables)
             .fold(
                 command
                     .args(arguments.iter().map(|argument| &*argument.0))
@@ -59,6 +66,7 @@ impl ToolsPort for ToolsSubprocessAdapter {
                 |command, key| command.env_remove(key),
             )
             .envs(SET);
+        self.connection.configure_artifacts(&mut command);
         // The tool starts with no signal blocked, whatever the command blocks to take its own.
         #[cfg(unix)]
         let spawned = CommandWrap::from(command)

@@ -11,12 +11,15 @@ use crate::outcome::Outcome;
     reason = "clap fills these fields, the command hands them to the sibling `schemas.rs` and that file's tests read them; `pub` would publish them through the library's public `CheckArguments`, where Tastemaker's `no-public-options` refuses a public `Option`, and private fields would hide them from those tests"
 )]
 #[command(
-    after_help = "Examples:\n  asymptote check\n  asymptote check --since origin/main\n  asymptote check --fix --format sarif\n  asymptote check --groups lint,check\n  asymptote check --groups perf\n  asymptote check --hook pre-commit\n\nGroups: every tool in asymptote.toml declares one or more labels in `groups`; its `output` is read the same in any group. A plain `check` runs every tool, and `--groups a,b` each tool labelled a or b once, including a tool in both. Tools outside the groups named are not run, not reported, and their lock records are not judged. Each selected tool executes its literal argv on every check.\n\nHooks: the root asymptote.toml's `[hooks]` table maps a git hook to the groups it runs (none when it has no `[hooks]` table, which `--hook` refuses), and `asymptote init` installs a script for each that runs `asymptote check --hook <name>`. Inside a member, `--hook` reads the root's table. Pre-commit selects targeted tools by staged paths. A tool without a target stays eligible.\n\nPerf: a tool with `output = \"bmf\"` reports medians with an optional spread (`lower_value`, `upper_value`). A run whose `lower_value` is over its record's best fails; one with no record fails as unseeded (seed it with `asymptote up --reason <why> --tool <id>`); one whose `upper_value` is under the best rewrites the best to the run's `value` in the lock, and passes: this is the one place `check` writes the lock, and only a plain check writes it (`--fix` and `--since` never do), so commit it. A run that reports no spread is compared by its `value` alone. A tool's `tolerance-percent` table lets a measure it names rise that many whole percent over its best before the run fails.\n\nWorkspace: at a root whose asymptote.toml names `members` (globs of directories that each hold an asymptote.toml), `check` runs the root's tools, then each member's against its own lock and report, and prefixes each line with the member's path; it ends as the worst of them (2 a tool failed, 1 new or resolved, 0 clean). Inside a member it runs that member alone."
+    after_help = "Examples:\n  asymptote check --groups edit src/lib.rs\n  asymptote check --groups commit --diff working-tree\n  asymptote check --groups commit --diff staged\n  asymptote check --groups ci --diff origin/main\n  asymptote check\n  asymptote check --fix --format sarif\n  asymptote check --groups lint,check\n  asymptote check --groups perf\n  asymptote check --hook pre-commit\n\nGroups: every tool in asymptote.toml declares one or more labels in `groups`; its `output` is read the same in any group. A plain `check` runs every tool, and `--groups a,b` each tool labelled a or b once, including a tool in both. Tools outside the groups named are not run, not reported, and their lock records are not judged. Each selected tool executes its literal argv on every check.\n\nHooks: the root asymptote.toml's `[hooks]` table maps a git hook to the groups it runs (none when it has no `[hooks]` table, which `--hook` refuses), and `asymptote init` installs a script for each that runs `asymptote check --hook <name>`. Inside a member, `--hook` reads the root's table. Pre-commit runs matching targeted tools against the index snapshot. Untargeted tools run for a revision such as --diff origin/main or a full run. Positional paths, --diff working-tree and --diff staged select only tools with matching targets.\n\nPerf: a tool with `output = \"bmf\"` reports medians with an optional spread (`lower_value`, `upper_value`). A run whose `lower_value` is over its record's best fails; one with no record fails as unseeded (seed it with `asymptote up --reason <why> --tool <id>`); one whose `upper_value` is under the best rewrites the best to the run's `value` in the lock, and passes: this is the one place `check` writes the lock, and only a plain check writes it (positional paths, `--fix` and `--diff` never do), so commit it. A run that reports no spread is compared by its `value` alone. A tool's `tolerance-percent` table lets a measure it names rise that many whole percent over its best before the run fails.\n\nWorkspace: at a root whose asymptote.toml names `members` (globs of directories that each hold an asymptote.toml), `check` runs the root's tools, then each member's against its own lock and report, and prefixes each line with the member's path; it ends as the worst of them (2 a tool failed, 1 new or resolved, 0 clean). Inside a member it runs that member alone."
 )]
 pub struct CheckArguments {
-    /// Select targeted tools by committed changes from the merge base to HEAD and judge against what REV accepted.
-    #[arg(long, value_name = "REV")]
-    pub(super) since: Option<String>,
+    /// Select targets by Git changes: working-tree (on disk vs HEAD), staged (check the index snapshot), or a revision (merge base to HEAD).
+    #[arg(long, value_name = "working-tree|staged|REV", conflicts_with = "files")]
+    pub(super) diff: Option<String>,
+    /// Select targets matching these literal paths or quoted Git globs, relative to the invoking directory.
+    #[arg(value_name = "PATH_OR_GLOB")]
+    pub(super) files: Vec<std::path::PathBuf>,
     /// Run each tool's fix command first, saying on stderr each one that fails; the lock is never written.
     #[arg(long)]
     pub(super) fix: bool,
@@ -38,14 +41,30 @@ pub(super) fn answer(
     on_signal: fn(Box<dyn Fn() + Send>),
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
     let hook = arguments.hook.clone();
-    let request = super::schemas::request(arguments.since, arguments.fix, arguments.groups, edge)
-        .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
+    let mut request = super::schemas::request(
+        arguments.diff,
+        arguments.files,
+        hook.as_deref(),
+        arguments.fix,
+        arguments.groups,
+        edge,
+    )
+    .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     let refused = |error: asymptote_core::outbound::manifest::errors::ManifestError| {
         crate::output::fail(
             &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
             Outcome::Error,
         )
     };
+    let snapshot = super::connections::staged(&request, on_signal).map_err(|error| {
+        crate::output::fail(
+            &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
+            Outcome::Error,
+        )
+    })?;
+    request.start = snapshot
+        .as_ref()
+        .map_or(request.start, |snapshot| snapshot.start().clone());
     // The root's `[hooks]` is read on every check, so a hook mapping a group no tool declares is refused before a
     // commit's hook meets it.
     let table = super::composition::build_hooks(&request.start).map_err(refused)?;
@@ -53,7 +72,7 @@ pub(super) fn answer(
         .map_err(|error| crate::output::fail(&error, Outcome::Failure))?;
     let workspace = super::composition::build(
         &request.start,
-        &super::connections::connect(&edge.build, &edge.store),
+        &super::connections::connect(&edge.build, &edge.store, snapshot.as_ref()),
         on_signal,
     )
     .map_err(refused)?;
@@ -68,10 +87,20 @@ pub(super) fn answer(
         .map(|product| {
             (
                 product.path.0.to_string(),
-                product.service.check(CheckRequest {
-                    start: product.root.clone(),
-                    ..request.clone()
-                }),
+                product
+                    .service
+                    .check(CheckRequest {
+                        start: product.root.clone(),
+                        ..request.clone()
+                    })
+                    .and_then(|mut report| {
+                        report.root = snapshot
+                            .as_ref()
+                            .map(|snapshot| snapshot.original(&report.root))
+                            .transpose()?
+                            .unwrap_or(report.root);
+                        Ok(report)
+                    }),
             )
         })
         .collect();

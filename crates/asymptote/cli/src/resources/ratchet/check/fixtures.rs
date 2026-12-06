@@ -11,8 +11,8 @@ const IGNORED: &str = r#"{"version": "2.1.0", "runs": [{"tool": {"driver": {"nam
 
 /// The product's `asymptote.toml`: its one SARIF tool, `lint`.
 const MANIFEST: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n";
-/// The same manifest, with the `pre-commit` hook mapped to the `lint` group, as the commit gate is.
-const HOOKED: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n\n[hooks]\npre-commit = [\"lint\"]\n";
+/// The same manifest, with a push hook mapped to the lint group.
+const HOOKED: &str = "[[tools]]\nid = \"lint\"\nrun = [\"sh\", \"-c\", \"cat lint.sarif\"]\ngroups = [\"lint\"]\noutput = \"sarif\"\n\n[hooks]\npre-push = [\"lint\"]\n";
 
 /// A product in a temporary directory: its manifest, the tool's log and the file it reports on.
 ///

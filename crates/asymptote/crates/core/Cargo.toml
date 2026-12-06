@@ -16,6 +16,7 @@ name = "asymptote_core"
 
 [dependencies]
 blake3.workspace = true
+dunce.workspace = true
 globset.workspace = true
 jiff.workspace = true
 percent-encoding.workspace = true

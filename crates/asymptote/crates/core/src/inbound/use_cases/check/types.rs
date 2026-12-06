@@ -24,6 +24,10 @@ use asymptote_values::domain::violations::types::ToolId;
 pub enum Against {
     /// The lock in the working tree.
     Lock,
+    /// The caller's literal file paths, made absolute at the CLI edge.
+    Files(Vec<std::path::PathBuf>),
+    /// All net on-disk changes relative to HEAD.
+    WorkingTree,
     /// The working-tree lock, selecting targeted tools against the staged Git index.
     Staged,
     /// What `<rev>`'s branch accepted: the union of its lock at the merge base with the working tree and at its tip,

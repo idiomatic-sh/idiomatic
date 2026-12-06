@@ -6,7 +6,7 @@ asymptote is the ratchet: its own product, not a part of Tastemaker, reading any
 
 ```text
 asymptote init [-n]                         # write a minimal asymptote.toml and the git hook scripts [hooks] lists
-asymptote check [--since <rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
+asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
                                             # run the tools, judge them against the lock; 0 clean, 1 new, resolved or perf failing, 2 a tool failed
 asymptote up --reason <why> [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [-n]
 asymptote down [-n]                         # drain every record the last check found fixed or no longer reported
@@ -119,7 +119,7 @@ judged by its spread: `lower_value` and `upper_value`, or its `value` alone wher
 | the run against the record | `check` |
 |---|---|
 | its low end is above `best` | fails (exit 1): `regressed: check-ryo/wall-ms 920 is over the best 831 (ryo-bench)` |
-| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700, commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--since` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
+| its high end is below `best`, and its `value` too | rewrites `best` to the run's `value` in the lock, in a new operation, and passes: `improved: check-ryo/wall-ms 831 -> 700, commit the lock (ryo-bench)`. This is the one place `check` writes the lock, only a plain `check` writes it, and only ever lower: `--fix` and `--diff` never do, and say so (``the lock is left as it is: a plain `asymptote check` rewrites the best``) |
 | otherwise | passes |
 | no record | fails (exit 1): ``unseeded: check-ryo/wall-ms 831; seed with `asymptote up --reason <why> --tool ryo-bench` `` |
 | a recorded measure the tool no longer reports (its run completed) | resolved (exit 1): `asymptote down` drops the record |
@@ -196,20 +196,22 @@ relative to the tool's own `asymptote.toml`. Git's glob rules apply: `*` stays w
 and `**` can cross directory boundaries. A relative path such as `../shared/**` can reach another directory in
 the same repository. An ordinary check runs every tool in the requested groups, including targeted tools.
 
-With `--since <rev>`, a targeted tool runs when its glob matches a committed change between the merge base
-and HEAD. With `--hook pre-commit`, it runs when the glob matches a staged change. Adding, deleting, or renaming
-a path can select a tool; a rename can select tools for both names. Working-tree-only edits do not select a tool.
-The command runs in the product's working directory and reads the files present there, even when the index chose it.
-A tool without a target always runs when its group is selected. Each matching tool runs once per check.
-If no tool matches, no tool runs. Tools skipped by their groups or target do not resolve findings or update their
-performance records. An explicit `--since` alongside `--hook` uses the hook groups and the committed comparison.
+Supply literal filenames or quoted Git globs relative to the invoking directory. Each matching target runs once.
+`--diff working-tree` compares on-disk contents to HEAD, including nonignored untracked files. `--diff staged`
+and the mapped pre-commit hook use the index to select checks and run their commands in a private staged checkout.
+These modes omit tools without targets. A staged check reports its results without rewriting the working-tree report
+or lock. Apply fixes in the working tree.
 
-`check --since <rev>` judges the run against what `<rev>`'s branch accepted: the union of the lock at the merge base of
+A revision selects targets changed from the merge base to HEAD, including both names of a rename, and includes
+untargeted tools in the selected groups. A full check runs every declared tool even on a clean tree. See the
+[five workflows](working-tree-checks.md) for examples. Tools skipped by group or target retain their accepted records.
+
+`check --diff <rev>` judges the run against what `<rev>`'s branch accepted: the union of the lock at the merge base of
 `HEAD` and `<rev>` and at `<rev>` itself, carried through the renames committed since the merge base. A finding this
 branch accepted with `up` is still new against it, so a run sees exactly what its branch introduced:
 
 ```text
-$ asymptote check --since origin/main
+$ asymptote check --diff origin/main
 crates/core/src/new.rs:12:9: cargo-clippy/clippy::unwrap_used: used `unwrap()` on a `Result` value
 1 introduced since origin/main, 0 resolved
 ```
@@ -239,7 +241,7 @@ with them.
 |---|---|
 | one file per operation, never edited, merged by git | "Concurrent branches add different files, so stock Git, jj, and Mercurial merge them without a custom driver or local installation." |
 | the fold: a descendant wins, concurrent accepts keep both reasons and the stricter count, a concurrent removal wins | "one concurrent branch removes an id: removal wins, so the gate fails closed" |
-| `--since <rev>` | the accepted set is the union of the lock at the merge base and at the target's tip, so a run cannot pass by accepting its own findings; a caller uses it to decide what a branch introduced |
+| `--diff <rev>` | the accepted set is the union of the lock at the merge base and at the target's tip, so a run cannot pass by accepting its own findings; a caller uses it to decide what a branch introduced |
 | `check --fix` runs each tool's fix command first, and never writes the lock | the path to a clean run is `check --fix` then `check`; accepting a finding is `up`, with `--reason` |
 | `up` needs `--reason`, which applies to every record it writes | "`--reason` is mandatory and lands on every record it writes, so accepting a finding is a visible, attributable act in review" |
 | renames carried through git: a record moves to the new path only when the run reports its identity there; `down` drops it otherwise | "A git rename carries a record to the new path only when the run reports its identity there; otherwise the record is dropped." |
@@ -266,7 +268,7 @@ exit-status one.
    1, is a failed tool: no finding is dropped unjudged.
 4. Key each finding: the item fingerprint of its line (the item that encloses it: a function, a method, a type),
    the whole file's for a result with no region, or the tool's `primaryLocationLineHash` when the file cannot be read.
-5. Fold the lock; under `--since`, fold the lock at the
+5. Fold the lock; under `--diff`, fold the lock at the
    merge base and at the revision and unite them.
 6. Carry the records through git's renames since the earliest operation that accepted one, and the working tree's.
 7. Judge: a key seen more often than accepted is new by the surplus; a record short at its path takes the same content

@@ -9,9 +9,9 @@ use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fi
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::types::{ChangedPaths, Difference};
+use crate::outbound::repository::types::{ChangedPaths, Targets};
 use crate::outbound::sarif::types::{Reported, SarifText};
-use crate::outbound::tools::types::{Completion, Ending, Invocation};
+use crate::outbound::tools::types::{Completion, Ending, ExecutionTree, Invocation};
 use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::judgement::service::{compare, tail, verdict, with_perf};
 use asymptote_values::domain::judgement::types::{
@@ -100,10 +100,12 @@ impl CheckUseCaseImpl {
     fn scan(
         &self,
         root: &ProductRoot,
+        tree: ExecutionTree,
         tool: &Tool,
         read: &mut BTreeMap<RepoPath, Option<ReadFile>>,
     ) -> Scanned {
         let completion = self.ports.tools.run(&Invocation {
+            tree,
             argv: tool.run.clone(),
             directory: root.clone(),
             timeout: tool.timeout,
@@ -191,7 +193,8 @@ impl CheckUseCaseImpl {
                 head: tip,
                 against,
             }) => Ok(self.ports.accepted.since(tip, against, merge_base)?),
-            Some(ChangedPaths::Staged) | None => Ok(self.ports.accepted.current(head)?),
+            Some(ChangedPaths::Staged | ChangedPaths::Files(_) | ChangedPaths::WorkingTree)
+            | None => Ok(self.ports.accepted.current(head)?),
         }
     }
 
@@ -206,6 +209,7 @@ impl CheckUseCaseImpl {
                     return None;
                 };
                 let completion = self.ports.tools.run(&Invocation {
+                    tree: ExecutionTree::Working,
                     argv: argv.clone(),
                     directory: root.clone(),
                     timeout: tool.timeout,
@@ -257,7 +261,7 @@ impl CheckUseCaseImpl {
         let allowed = allowances(tools);
         let mut perf = judge(&measured(scanned), &records, &ran, &allowed);
         let improved = rewritten(&perf);
-        if request.fixing == Fixing::Fix || matches!(request.against, Against::Since(_)) {
+        if request.fixing == Fixing::Fix || request.against != Against::Lock {
             perf.rewriting = Rewriting::Withheld;
         } else if improved.is_empty() {
             // Nothing improved: the lock already holds every best.
@@ -282,6 +286,8 @@ impl CheckUseCase for CheckUseCaseImpl {
         let head = self.ports.repository.head()?;
         let changes = match (&request.against, &head) {
             (Against::Lock, _) => None,
+            (Against::Files(paths), _) => Some(ChangedPaths::Files(paths.clone())),
+            (Against::WorkingTree, _) => Some(ChangedPaths::WorkingTree),
             (Against::Staged, _) => Some(ChangedPaths::Staged),
             (Against::Since(revision), Head::Commit(tip)) => {
                 let against = self.ports.repository.commit(revision)?;
@@ -296,22 +302,20 @@ impl CheckUseCase for CheckUseCaseImpl {
         };
         let mut tools = Vec::new();
         let mut excluded = Vec::new();
-        let mut matched = BTreeMap::new();
+        let eligible = |tool: &Tool| selects(&request.groups, &tool.groups) == Running::Runs;
+        let matched = if let Some(diff) = &changes {
+            let targets = super::service::targets(&manifest.tools, &request.groups);
+            self.ports.repository.matching_targets(diff, &targets)?
+        } else {
+            Targets::default()
+        };
         for tool in &manifest.tools {
-            let selected = match (
-                selects(&request.groups, &tool.groups),
-                &changes,
-                &tool.target,
-            ) {
-                (Running::Skips, _, _) => false,
-                (Running::Runs, Some(diff), Target::Glob(target)) => match matched.entry(target) {
-                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-                    std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
-                        self.ports.repository.target_changed(diff, target)? == Difference::Changed,
-                    ),
-                },
-                (Running::Runs, _, _) => true,
-            };
+            let selected = eligible(tool)
+                && match (&changes, &tool.target) {
+                    (None, _) | (Some(ChangedPaths::Commits { .. }), Target::Always) => true,
+                    (Some(_), Target::Glob(target)) => matched.0.contains(target),
+                    (Some(_), Target::Always) => false,
+                };
             if selected {
                 tools.push(tool.clone());
             } else {
@@ -319,11 +323,15 @@ impl CheckUseCase for CheckUseCaseImpl {
             }
         }
         let failed_fixes = self.fix(&root, &tools, request.fixing);
-        let mut stored = self.ports.store.load();
         let mut read = BTreeMap::<RepoPath, Option<ReadFile>>::new();
+        let tree = if matches!(request.against, Against::Staged) {
+            ExecutionTree::Staged
+        } else {
+            ExecutionTree::Working
+        };
         let scanned: Vec<Scanned> = tools
             .iter()
-            .map(|tool| self.scan(&root, tool, &mut read))
+            .map(|tool| self.scan(&root, tree, tool, &mut read))
             .collect();
         let violations: Vec<Violation> = scanned
             .iter()
@@ -333,37 +341,40 @@ impl CheckUseCase for CheckUseCaseImpl {
         let answered = super::service::answered(&scanned);
         let mut accepted = self.accepted(&head, changes.as_ref())?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
-        // Capture the files supporting the current judgement, including a perf result with no source locations.
-        // A future up or down verifies this snapshot before it writes the lock.
-        let mut touched = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
-            Ok(files) => files.0,
-            Err(RepositoryError::NotARepository { .. }) => Vec::new(),
-            Err(error) => return Err(error.into()),
-        };
-        touched.retain(|path| !path.0.split('/').any(|part| part == LOCK_SEGMENT));
-        touched.extend(violations.iter().map(|finding| finding.path.clone()));
-        touched.extend(accepted.iter().map(|record| record.key.path.clone()));
-        touched.push(RepoPath(MANIFEST.into()));
-        touched.sort_unstable();
-        touched.dedup();
-        let stats = self.ports.sources.stats(&touched);
-        let digested = self
-            .ports
-            .sources
-            .digests(&unread(&stored.recorded, &stats));
-        let judged = recorded(&stored.recorded, &stats, &digested.0);
-        stored.recorded = judged;
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;
         let verdict = with_perf(verdict(&runs, &outcome), &perf);
-        // Current failures and completions determine which records a later up or down may change.
-        let kept = super::service::keeping(&stored.report, &manifest.tools, &tools, scanned);
-        stored.report = KeptReport::Kept(std::sync::Arc::new(Report {
-            head,
-            scanned: kept,
-        }));
-        // Reporting this verdict is possible even when persisting it fails.
-        let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
+        if !matches!(request.against, Against::Staged) {
+            let mut stored = self.ports.store.load();
+            // Capture the files supporting the current judgement, including a perf result with no source locations.
+            // A future up or down verifies this snapshot before it writes the lock.
+            let mut touched = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
+                Ok(files) => files.0,
+                Err(RepositoryError::NotARepository { .. }) => Vec::new(),
+                Err(error) => return Err(error.into()),
+            };
+            touched.retain(|path| !path.0.split('/').any(|part| part == LOCK_SEGMENT));
+            touched.extend(violations.iter().map(|finding| finding.path.clone()));
+            touched.extend(accepted.iter().map(|record| record.key.path.clone()));
+            touched.push(RepoPath(MANIFEST.into()));
+            touched.sort_unstable();
+            touched.dedup();
+            let stats = self.ports.sources.stats(&touched);
+            let digested = self
+                .ports
+                .sources
+                .digests(&unread(&stored.recorded, &stats));
+            let judged = recorded(&stored.recorded, &stats, &digested.0);
+            stored.recorded = judged;
+            // Current failures and completions determine which records a later up or down may change.
+            let kept = super::service::keeping(&stored.report, &manifest.tools, &tools, scanned);
+            stored.report = KeptReport::Kept(std::sync::Arc::new(Report {
+                head,
+                scanned: kept,
+            }));
+            // Reporting this verdict is possible even when persisting it fails.
+            let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
+        }
         Ok(CheckReport {
             root,
             runs: answered,

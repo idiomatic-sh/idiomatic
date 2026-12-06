@@ -96,7 +96,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("since_becomes_a_request_against_its_revision"),
         word: Word::Succeeds,
-        input: || Question::Line(vec!["--since", "origin/main"]),
+        input: || Question::Line(vec!["--diff", "origin/main"]),
         expect: Expect::Value(std::borrow::Cow::Borrowed("since All")),
     },
     Case {
@@ -226,10 +226,10 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("0 new, 0 resolved\n|Success")),
     },
     Case {
-        name: CaseName("a_blank_since_is_refused"),
+        name: CaseName("a_blank_diff_is_refused"),
         word: Word::Refuses,
-        input: || Question::Line(vec!["--since", " "]),
-        expect: Expect::Refusal(|said| said.contains("since")),
+        input: || Question::Line(vec!["--diff", " "]),
+        expect: Expect::Refusal(|said| said.contains("--diff")),
     },
     Case {
         name: CaseName("a_fix_under_a_dry_run_is_refused_because_a_fix_command_writes"),
@@ -519,7 +519,9 @@ fn requested(
         writing,
     };
     super::request(
-        parsed.arguments.since,
+        parsed.arguments.diff,
+        parsed.arguments.files,
+        parsed.arguments.hook.as_deref(),
         parsed.arguments.fix,
         parsed.arguments.groups,
         &edge,
@@ -577,7 +579,9 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let request = requested(line, asymptote_core::domain::ratchet::types::Writing::Write)?;
             let against = match request.against {
                 Against::Since(_) => "since",
-                Against::Lock | Against::Staged => "lock",
+                Against::Lock | Against::Staged | Against::WorkingTree | Against::Files(_) => {
+                    "lock"
+                }
             };
             format!("{against} {:?}", request.groups)
         }

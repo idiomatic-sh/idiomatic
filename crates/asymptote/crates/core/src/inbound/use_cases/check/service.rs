@@ -38,3 +38,24 @@ pub(super) fn answered(scanned: &[Scanned]) -> Vec<super::types::ToolRun> {
         })
         .collect()
 }
+
+/// Distinct manifest globs that can select a command from the chosen groups.
+pub(super) fn targets(
+    tools: &[Tool],
+    groups: &asymptote_values::domain::manifest::types::Groups,
+) -> crate::outbound::repository::types::Targets {
+    use asymptote_values::domain::manifest::{
+        service::selects,
+        types::{Running, Target},
+    };
+    crate::outbound::repository::types::Targets(
+        tools
+            .iter()
+            .filter(|tool| selects(groups, &tool.groups) == Running::Runs)
+            .filter_map(|tool| match &tool.target {
+                Target::Glob(glob) => Some(glob.clone()),
+                Target::Always => None,
+            })
+            .collect(),
+    )
+}

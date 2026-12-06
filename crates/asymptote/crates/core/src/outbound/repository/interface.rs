@@ -44,11 +44,11 @@ pub trait RepositoryPort: std::fmt::Debug + Send + Sync {
     /// # Errors
     ///
     /// Returns the repository error if Git cannot determine the difference.
-    fn target_changed(
+    fn matching_targets(
         &self,
         changes: &super::types::ChangedPaths,
-        target: &Pathspec,
-    ) -> Result<super::types::Difference, RepositoryError>;
+        targets: &super::types::Targets,
+    ) -> Result<super::types::Targets, RepositoryError>;
 
     /// The renames between `from` and the index and working tree.
     ///

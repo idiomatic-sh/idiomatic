@@ -101,3 +101,53 @@ fn sigint_ends_check_and_its_running_tool() {
 fn sigterm_ends_check_and_its_running_tool() {
     ended_by("TERM", 15);
 }
+
+#[test]
+fn sigterm_removes_the_staged_checkout() -> Result<(), Box<dyn std::error::Error>> {
+    let scene = tempfile::tempdir()?;
+    let repo = scene.path().join("repo");
+    let snapshots = scene.path().join("snapshots");
+    let receipt = scene.path().join("started");
+    std::fs::create_dir_all(&repo)?;
+    std::fs::create_dir_all(&snapshots)?;
+    super::ratchet::git(&repo, &["init", "-q"]);
+    std::fs::write(
+        repo.join("asymptote.toml"),
+        r#"[[tools]]
+id = "stage-signal"
+groups = ["local"]
+target = "asymptote.toml"
+run = ["sh", "-c", 'pwd > "$STAGE_RECEIPT"; exec sleep 30']
+"#,
+    )?;
+    super::ratchet::git(&repo, &["add", "asymptote.toml"]);
+    let mut cli = Command::new(env!("CARGO_BIN_EXE_asymptote"))
+        .current_dir(&repo)
+        .env("TMPDIR", &snapshots)
+        .env("STAGE_RECEIPT", &receipt)
+        .env_remove("GIT_DIR")
+        .env_remove("GIT_INDEX_FILE")
+        .args(["check", "--diff", "staged"])
+        .spawn()?;
+    let cwd = written(&receipt, Duration::from_secs(15));
+    assert!(
+        std::path::Path::new(&cwd).is_dir(),
+        "staged tool must execute"
+    );
+    let sent = Command::new("kill")
+        .args(["-TERM", &cli.id().to_string()])
+        .status()?;
+    assert!(sent.success());
+    let status = cli.wait()?;
+    assert_eq!(
+        std::fs::read_dir(snapshots)?.count(),
+        0,
+        "leaked checkout after {status}"
+    );
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(15_i32),
+        "SIGTERM must complete signal teardown before the main thread returns: {status}"
+    );
+    Ok(())
+}

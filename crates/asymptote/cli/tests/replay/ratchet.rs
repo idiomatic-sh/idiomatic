@@ -126,7 +126,7 @@ fn a_check_that_did_not_run_a_tool_resolves_nothing_of_its_records() {
 fn overlapping_groups_select_each_tool_once_for_cli_and_hook() {
     let manifest = r#"
 [hooks]
-pre-commit = ["local", "test"]
+pre-push = ["local", "test"]
 
 [[tools]]
 id = "unit"
@@ -141,7 +141,7 @@ run = ["sh", "-c", "echo slow >> launched"]
     for args in [
         ["--groups", "test"],
         ["--groups", "local,test"],
-        ["--hook", "pre-commit"],
+        ["--hook", "pre-push"],
     ] {
         let product = tempfile::tempdir().expect("create product");
         let path = product.path();
@@ -158,7 +158,7 @@ run = ["sh", "-c", "echo slow >> launched"]
 }
 
 #[test]
-fn a_staged_check_cannot_drain_an_excluded_tools_earlier_result() {
+fn an_editor_check_cannot_drain_an_excluded_tools_earlier_result() {
     let product = accepted();
     let path = product.path();
     let config = MANIFEST
@@ -175,7 +175,7 @@ fn a_staged_check_cannot_drain_an_excluded_tools_earlier_result() {
     let all = asymptote(path, &["check"]);
     assert!(said(&all).contains("2 resolved"), "{}", said(&all));
     git(path, &["add", "one.sarif"]);
-    let scoped = asymptote(path, &["check", "--hook", "pre-commit"]);
+    let scoped = asymptote(path, &["check", "one.sarif"]);
     assert!(said(&scoped).contains("1 resolved"), "{}", said(&scoped));
     let down = asymptote(path, &["down"]);
     assert!(said(&down).contains("1 drained"), "{}", said(&down));
@@ -185,7 +185,7 @@ fn a_staged_check_cannot_drain_an_excluded_tools_earlier_result() {
 }
 
 #[test]
-fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performance_record() {
+fn an_editor_fix_runs_only_the_targeted_command_and_preserves_the_other_performance_record() {
     let scene = tempfile::tempdir().expect("scene");
     let repo = scene.path();
     git(repo, &["init", "-q"]);
@@ -218,7 +218,10 @@ fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performan
         .expect("remove one measure");
     }
     git(repo, &["add", "table.bmf"]);
-    let fixed = asymptote(repo, &["check", "--fix", "--hook", "pre-commit"]);
+    let staged_fix = asymptote(repo, &["check", "--fix", "--hook", "pre-commit"]);
+    assert!(!staged_fix.status.success());
+    assert!(!repo.join("fixed").exists());
+    let fixed = asymptote(repo, &["check", "--fix", "table.bmf"]);
     assert!(said(&fixed).contains("1 resolved"), "{}", said(&fixed));
     assert_eq!(
         std::fs::read_to_string(repo.join("fixed")).expect("fixes"),
@@ -238,4 +241,43 @@ fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performan
         "{}",
         said(&remaining)
     );
+}
+
+#[test]
+fn narrowed_performance_comparisons_report_improvements_without_rewriting_the_lock() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "user.name", "test"]);
+    git(repo, &["config", "user.email", "test@example.com"]);
+    let manifest = "[[tools]]\nid='bench'\ngroups=['perf']\ntarget='result.bmf'\noutput='bmf'\nrun=['cat','result.bmf']";
+    std::fs::write(repo.join("asymptote.toml"), manifest).expect("manifest");
+    let data = repo.join("result.bmf");
+    std::fs::write(&data, r#"{"bench":{"time":{"value":10}}}"#).expect("baseline");
+    git(repo, &["add", "."]);
+    git(repo, &["commit", "-qm", "baseline"]);
+    let initial = asymptote(repo, &["check"]);
+    assert!(said(&initial).contains("1 unseeded"), "{}", said(&initial));
+    let seed = asymptote(repo, &["up", "--reason", "fixture"]);
+    assert!(seed.status.success(), "{}", said(&seed));
+    let operations = repo.join(".asymptote/operations");
+    let count = || operations.read_dir().expect("lock").count();
+    let previous = count();
+    std::fs::write(&data, r#"{"bench":{"time":{"value":4,"upper_value":5}}}"#)
+        .expect("better measurement");
+    for args in [
+        &["check", "--diff", "working-tree"][..],
+        &["check", "result.bmf"][..],
+    ] {
+        let narrowed = asymptote(repo, args);
+        assert!(
+            said(&narrowed).contains("1 improved"),
+            "{}",
+            said(&narrowed)
+        );
+        assert_eq!(count(), previous);
+    }
+    let full = asymptote(repo, &["check"]);
+    assert!(full.status.success(), "{}", said(&full));
+    assert!(count() > previous);
 }

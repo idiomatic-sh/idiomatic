@@ -9,6 +9,8 @@ use asymptote_values::domain::manifest::types::ProductRoot;
 /// the product's root they are kept in.
 #[derive(Debug)]
 pub(crate) struct RatchetCheckConnections {
+    /// Private build output for commands running against one captured index.
+    pub staged_artifacts: Option<std::path::PathBuf>,
     /// The build that runs: a store another build wrote reads as empty.
     pub build: Build,
     /// The directory beneath the product's root where the store is kept.
@@ -17,8 +19,14 @@ pub(crate) struct RatchetCheckConnections {
 
 /// Works out where the stores are kept: beneath the product's root in `cache`, by `build`.
 #[must_use]
-pub(crate) fn connect(build: &Build, cache: &std::path::Path) -> RatchetCheckConnections {
+pub(crate) fn connect(
+    build: &Build,
+    cache: &std::path::Path,
+    snapshot: Option<&asymptote_core::outbound::repository::factory::StagedConnection>,
+) -> RatchetCheckConnections {
     RatchetCheckConnections {
+        staged_artifacts: snapshot
+            .map(asymptote_core::outbound::repository::factory::StagedConnection::artifacts),
         build: build.clone(),
         cache: cache.to_path_buf(),
     }
@@ -30,4 +38,26 @@ pub(crate) fn store(connections: &RatchetCheckConnections, root: &ProductRoot) -
         directory: std::path::Path::new(&*root.0).join(&connections.cache),
         build: connections.build.clone(),
     }
+}
+
+/// Build a private Git checkout for commands reading the staged snapshot.
+///
+/// # Errors
+///
+/// Returns the Git or filesystem error if the staged tree could not be prepared.
+pub(super) fn staged(
+    request: &asymptote_core::inbound::use_cases::check::types::CheckRequest,
+    on_signal: fn(Box<dyn Fn() + Send>),
+) -> Result<
+    Option<asymptote_core::outbound::repository::factory::StagedConnection>,
+    asymptote_core::outbound::repository::errors::RepositoryError,
+> {
+    (request.against == asymptote_core::inbound::use_cases::check::types::Against::Staged)
+        .then(|| {
+            asymptote_core::outbound::repository::factory::StagedConnection::open(
+                &request.start,
+                on_signal,
+            )
+        })
+        .transpose()
 }
