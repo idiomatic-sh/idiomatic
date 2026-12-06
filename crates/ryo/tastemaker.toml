@@ -1878,6 +1878,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-measure/Cargo.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/README.md" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/src/cases.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments.rs" },
@@ -1891,8 +1892,12 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
 ]
 
@@ -2027,4 +2032,40 @@ include = [
   "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs",
   "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs",
   "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs",
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs"
+description = "External Rust declarations for the native measure target."
+
+[[rules]]
+alias = "domain-measure-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs",
 ]
