@@ -9,6 +9,7 @@ idiomatic-sh-ryo-table/
 ├── README.md
 ├── benches/
 │   ├── performance.rs
+│   ├── suites.rs
 │   └── suites/
 │       ├── row_key.rs
 │       ├── row_lookup.rs
@@ -55,15 +56,22 @@ idiomatic-sh-ryo-table/
     │           ├── case.toml
     │           └── django-index.bin
     ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
     │   ├── row_key/
-    │   │   └── allocations.rs
+    │   │   ├── allocations.rs
+    │   │   └── allocations_suite.rs
     │   ├── row_lookup/
-    │   │   └── contract.rs
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
     │   ├── store_factory/
-    │   │   └── contract.rs
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
     │   └── table/
     │       ├── allocations.rs
+    │       ├── allocations_suite.rs
     │       ├── contract.rs
+    │       ├── contracts_suite.rs
     │       ├── allocations/
     │       │   ├── fill.rs
     │       │   ├── handoff.rs
@@ -72,7 +80,12 @@ idiomatic-sh-ryo-table/
     │           ├── crossing.rs
     │           └── population.rs
     └── support/
-        ├── mod.rs
+        ├── ports.rs
+        ├── store_factory.rs
+        ├── stored_read.rs
+        ├── table_read.rs
+        ├── table_write.rs
+        ├── tables.rs
         ├── row_lookup/
         │   └── builder.rs
         ├── store_factory/

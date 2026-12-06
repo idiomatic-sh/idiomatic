@@ -16,10 +16,10 @@ fn django_index_returns_captured_rows() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/row_lookup/django-index"),
     ))
     .expect("digest checked capture");
-    let index = crate::support::row_lookup::builder::fixture::<Recording>(&capture)
+    let index = crate::capture::fixture::<Recording>(&capture)
         .expect("decode capture")
         .index;
-    crate::support::row_lookup::builder::check_count(
+    crate::capture::check_count(
         &capture,
         ryo_replay::OperationId::new("table.row_lookup.get"),
         index.probes.len(),
