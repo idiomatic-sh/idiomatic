@@ -47,7 +47,7 @@ opens each worker's store with the share defined in `store_factory/types.rs`.
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` section 6; they are part of this build, not later. |
 
-- Normal dependencies are `ryo_measure` and `rustc-hash =2.1.3`. The latter supplies the
+- Normal dependencies are `ryo_measure`, `zerocopy =0.8.63` for primitive-slice hash compatibility and `rustc-hash =2.1.3` for the
   `ReservedWords` and `ColumnIndex` maps. The shared replay runner, DHAT and Divan are dev tooling.
   Use the package's own fixtures and local collaborators.
 
@@ -485,7 +485,7 @@ tail -n +3 $C/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/
 |---|---|---|---|
 | I1 | every tests.tsv test passes against the real crates | `cargo nextest run --manifest-path "$T" -p idiomatic-sh-ryo-table` | exits 0 |
 | I2 | the doc tests pass | `cargo test --manifest-path "$T" --doc -p idiomatic-sh-ryo-table` | passes (the compile_fail doctests included) |
-| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists rustc-hash 2.1.3 and idiomatic-sh-ryo-measure |
+| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists rustc-hash 2.1.3, zerocopy 0.8.63 and idiomatic-sh-ryo-measure |
 | I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table |
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
 | I6 | the command's check holds | see I6 below | prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built, gate-nocopy.md step 1) |

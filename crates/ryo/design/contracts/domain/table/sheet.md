@@ -750,8 +750,8 @@ The allocation test owns the following support:
 
 - the counter is `dhat` (build 139's, core/src/outbound/scheduler/fixtures/fake.rs:53-55; ledger L2), a
   dev-dependency (`dhat = "=0.3.3"`). The test binary declares `dhat::Alloc` as its `#[global_allocator]`, reads
-  `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()` and serializes profiler
-  sessions with a process-wide guard. Run buffered allocation checks in a single-threaded libtest process.
+  `dhat::HeapStats::get().total_blocks` under `dhat::Profiler::builder().testing().build()` inside a fresh
+  single-threaded libtest child for each selected case.
 - `tests/support/tables/fake.rs`: `Crossings`, the table spike C's counter set under its own names
   (domain/table/spec.md section 8 `CROSSED` lines). Set-level: `read`, `write`, `write_retained`, `prepare`, `distinct`,
   `release`, `pack`, `renumber`, `population`, `write_answers`, `gather`, `finish`, `row`, `column`, `append`,
@@ -1224,4 +1224,4 @@ The Divan target (N35, N36, N53) reports elapsed time for the crate's own operat
 `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`,
 `column_index/get`, `inline_key/of`, at N and 4N; the contract's calls are timed by the store's bench through `Stores`.
 The Django replay calls the same measured function and checks the captured postings. The allocation
-binary counts through `dhat` as a dev-dependency (ledger L2). Normal dependencies are `ryo_measure` and `rustc-hash`.
+binary counts through `dhat` as a dev-dependency (ledger L2). Normal dependencies are `ryo_measure`, `rustc-hash` and `zerocopy` for hashing the transparent cell-word slice as primitive bytes.

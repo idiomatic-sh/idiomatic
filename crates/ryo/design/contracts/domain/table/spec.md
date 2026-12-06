@@ -83,14 +83,13 @@ The first tree is the package inventory. Use the [domain role rules](../../PATTE
 for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
 
 
-Target layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. Keep existing `src/**/*_test.rs`
+Implemented layout for `crates/ryo/crates/domain/idiomatic-sh-ryo-table/`. Keep existing `src/**/*_test.rs`
 unit tests beside their role files. `tests/contracts.rs` loads the three public contract suites.
 Each case is an ordinary, directly selectable Rust `#[test]` function. Test suites require no common
 `TestCase` trait. `ReplayCase` belongs to the production-operation performance replays under `benches/suites/`.
 
 `tests/allocations.rs` is the single DHAT binary. It loads the table and row-key allocation suites,
-installs the allocator once and protects every profiler session with the same process-wide guard.
-Run the target with one libtest thread for clean allocation windows. The row-key suite checks both
+installs the allocator once and launches each selected proof in its own single-threaded libtest child process. The row-key suite checks both
 allocated blocks and bytes on either side of inline capacity.
 
 The private tables fake owns reader, writer, packed state and crossing counters. The factory fake
@@ -160,7 +159,7 @@ layer never import the store, and a second store can swap in at the edge with no
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| measure (the injected Instruments trait) | rustc-hash =2.1.3 (`ReservedWords`' map and `ColumnIndex`'s, build 139's `FxHashMap`); dev: dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
+| measure (the injected Instruments trait) | rustc-hash =2.1.3 (build 139's `FxHashMap`), zerocopy =0.8.63 (allocation-free bulk slice hashing); dev: the shared replay runner, serde, serde_json, smallvec, dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
 
 ## 5. Contract
 
@@ -854,7 +853,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. The benc
 one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
 `Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.
 
-See the [table crate directory structure](#table-crate-directory-structure) for the source and bench paths.
+See the [table crate directory structure](#table-crate-directory-structure) for the source and bench paths. The package has verified all four Django cases, the nine N/4N pairs and the allocation contracts. The pinned image reproduced the fixture digest in two independent runs. The full-engine proof belongs to the joined executable. [Capture and paired measurements](replay.md)
 
 1. Capture an index build and its lookup sequence from a pinned Django run. Keep the corpus and
    Ryo revisions, workload settings, stable point, row count, ordered keys with duplicates, spare

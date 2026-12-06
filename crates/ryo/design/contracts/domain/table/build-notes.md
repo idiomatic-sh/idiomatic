@@ -5,6 +5,12 @@ as a library published with the product. At the initial build its sole normal de
 `rustc-hash 2.1.3`. The release group still uses the workspace version.
 This branch adds one crate above measure at `00721d23d8`.
 
+## Django replay implementation
+
+The current package passes 14 unit cases, 21 public contract cases, 16 independent allocation cases and three doctests. The shared runner passes the paired/invalid report regression. The four real-data cases and nine existing N/4N growth pairs run through the standard performance target. See the [capture and paired package measurements](replay.md) for exact commands, digests and date-independent reproduction.
+
+The primitive slice hash failure recorded in the earlier receipts below is resolved. The transparent `CellWord` uses `zerocopy` for safe allocation-free access to the whole byte slice, preserving the primitive slice's single write to the hasher, including the empty input. The concrete full-engine callers and all required collector readings are integration proofs. The package results establish the component boundary.
+
 ## Moves and integration
 
 `column_index/value.rs` carries build 139's ordered dense and sparse postings
