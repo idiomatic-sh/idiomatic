@@ -277,8 +277,17 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
         reported(&asymptote(&member, &["check", "tests/x.ignored", "--json"])),
         ["tests"]
     );
-    assert_eq!(reported(&asymptote(&member,&["check","src/*.rs","src/*","tests/never*.rs","--json"])), ["source"]);
-    assert_eq!(reported(&asymptote(&member,&["check","tests/*.ignored","--json"])), Vec::<String>::new());
+    assert_eq!(
+        reported(&asymptote(
+            &member,
+            &["check", "src/*.rs", "src/*", "tests/never*.rs", "--json"]
+        )),
+        ["source"]
+    );
+    assert_eq!(
+        reported(&asymptote(&member, &["check", "tests/*.ignored", "--json"])),
+        Vec::<String>::new()
+    );
     assert_eq!(
         reported(&asymptote(&member, &["check", "README", "--json"])),
         Vec::<String>::new()

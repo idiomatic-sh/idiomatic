@@ -110,7 +110,9 @@ asymptote down                        # clear resolved violations
 
 A tool may declare one manifest-relative Git glob, such as `target = "crates/values/**"`.
 `check --diff origin/main` selects it for committed changes since the merge base.
-The pre-commit hook selects it for staged changes. Tools without a target run whenever their groups match.
+Use `check src/lib.rs` or a quoted Git glob for saved files, `check --diff working-tree` for on-disk changes since HEAD,
+and `check --diff staged` for the index. The pre-commit hook uses the same staged snapshot. These modes select only
+matching targets. Revision comparisons and full checks also run untargeted checks. See [the five commands](docs/working-tree-checks.md).
 
 The lock is committed with the code. `up` and `down` each write a new file in `.asymptote/operations/`.
 

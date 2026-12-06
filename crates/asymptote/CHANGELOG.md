@@ -10,8 +10,9 @@
 
 ### Features
 
-- An optional manifest-relative `target` Git glob selects a tool for committed changes with `--diff` and staged changes
-  with the pre-commit hook. Tools without a target remain eligible in every check of their groups.
+- Select matching tools by passing filenames or quoted Git globs to `check`. Use `--diff working-tree` for
+  on-disk edits, `--diff staged` to execute against the index, and `--diff <rev>` for a committed comparison.
+  The mapped pre-commit hook also checks staged bytes. Plain `check` runs every declared tool.
 
 ## [0.1.3] - 2026-11-16
 

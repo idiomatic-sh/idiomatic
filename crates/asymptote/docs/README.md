@@ -6,7 +6,7 @@ asymptote is the ratchet: its own product, not a part of Tastemaker, reading any
 
 ```text
 asymptote init [-n]                         # write a minimal asymptote.toml and the git hook scripts [hooks] lists
-asymptote check [--diff <rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
+asymptote check [<PATH_OR_GLOB>... | --diff <working-tree|staged|rev>] [--fix] [--groups <group>[,<group>]... | --hook <name>]
                                             # run the tools, judge them against the lock; 0 clean, 1 new, resolved or perf failing, 2 a tool failed
 asymptote up --reason <why> [--rule <id>]... [--path <glob>]... [--tool <id>]... [--at <path>:<line>]... [-n]
 asymptote down [-n]                         # drain every record the last check found fixed or no longer reported
@@ -196,13 +196,15 @@ relative to the tool's own `asymptote.toml`. Git's glob rules apply: `*` stays w
 and `**` can cross directory boundaries. A relative path such as `../shared/**` can reach another directory in
 the same repository. An ordinary check runs every tool in the requested groups, including targeted tools.
 
-With `--diff <rev>`, a targeted tool runs when its glob matches a committed change between the merge base
-and HEAD. With `--hook pre-commit`, it runs when the glob matches a staged change. Adding, deleting, or renaming
-a path can select a tool; a rename can select tools for both names. Working-tree-only edits do not select a tool.
-The command runs in the product's working directory and reads the files present there, even when the index chose it.
-A tool without a target always runs when its group is selected. Each matching tool runs once per check.
-If no tool matches, no tool runs. Tools skipped by their groups or target do not resolve findings or update their
-performance records. An explicit `--diff` alongside `--hook` uses the hook groups and the committed comparison.
+Supply literal filenames or quoted Git globs relative to the invoking directory. Each matching target runs once.
+`--diff working-tree` compares on-disk contents to HEAD, including nonignored untracked files. `--diff staged`
+and the mapped pre-commit hook use the index to select checks and run their commands in a private staged checkout.
+These modes omit tools without targets. A staged check reports its results without rewriting the working-tree report
+or lock. Apply fixes in the working tree.
+
+A revision selects targets changed from the merge base to HEAD, including both names of a rename, and includes
+untargeted tools in the selected groups. A full check runs every declared tool even on a clean tree. See the
+[five workflows](working-tree-checks.md) for examples. Tools skipped by group or target retain their accepted records.
 
 `check --diff <rev>` judges the run against what `<rev>`'s branch accepted: the union of the lock at the merge base of
 `HEAD` and `<rev>` and at `<rev>` itself, carried through the renames committed since the merge base. A finding this

@@ -7,13 +7,13 @@
 | Invocation | Selection |
 | --- | --- |
 | `asymptote check --groups local --diff origin/main` | Select local checks whose target matches a path changed from the merge base to HEAD, plus local checks without a target. Keep the existing accepted-findings comparison for that revision. |
-| `asymptote check --hook pre-commit` | Select checks in any of the hook’s configured groups whose target matches a staged path, plus checks in those groups without a target. |
+| `asymptote check --hook pre-commit` | Select checks in the hook’s configured groups whose target matches a staged path, and run them against the staged snapshot. |
 | `asymptote check --groups local` | Select every local check. |
 | `asymptote check --groups local,test` | Select every check in either group once. |
 
 Commit as you go and run `asymptote check --groups local --diff HEAD~1` from the crate directory to check targets changed by your latest commit, or use the PR’s actual base ref to cover the full branch.
 
-**Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. A tool without a target runs whenever any of its groups is selected. Shared and cross-product CI checks use this form.
+**Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. Untargeted checks run in full and revision comparisons when their groups match. Positional paths, working-tree and staged checks require a matching target. See [how to choose the paths](working-tree-checks.md).
 
 ### Where published crates declare their checks
 
