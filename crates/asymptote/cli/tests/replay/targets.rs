@@ -138,18 +138,27 @@ fn pre_commit_uses_the_hooks_actual_index_even_before_the_first_commit() {
     assert!(staged.success(), "Git populated the hook index");
     let plain = invoked(repo, &["check", "--hook", "pre-commit"]);
     assert!(plain.is_empty(), "{plain:?}");
-    let alternate = Command::new(env!("CARGO_BIN_EXE_asymptote"))
-        .args(["check", "--hook", "pre-commit"])
-        .current_dir(repo)
-        .env("GIT_INDEX_FILE", &index)
-        .output()
-        .expect("run pre-commit hook");
-    assert!(alternate.status.success(), "{}", said(&alternate));
-    assert_eq!(
-        std::fs::read_to_string(repo.join("calls.log")).expect("read trace"),
-        "test\n",
-        "the staged alternate index selected the target"
-    );
+    let caller = scene.path().join("caller");
+    std::fs::create_dir_all(&caller).expect("a separate invoking directory");
+    let relative = Path::new("../.git/alternate-index");
+    for index_name in [index.as_path(), relative] {
+        let alternate = Command::new(env!("CARGO_BIN_EXE_asymptote"))
+            .arg("--root")
+            .arg(repo)
+            .args(["check", "--hook", "pre-commit"])
+            .current_dir(&caller)
+            .env("GIT_INDEX_FILE", index_name)
+            .output()
+            .expect("run pre-commit hook");
+        assert!(alternate.status.success(), "{}", said(&alternate));
+        let trace = repo.join("calls.log");
+        assert_eq!(
+            std::fs::read_to_string(&trace).expect("read trace"),
+            "test\n",
+            "from {caller:?}, index {index_name:?} selected the target"
+        );
+        std::fs::remove_file(trace).expect("reset trace");
+    }
 }
 
 #[test]

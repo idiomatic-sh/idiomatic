@@ -102,3 +102,8 @@ pub(super) const PATHSPEC_VARIABLES: [&str; 4] = [
     "GIT_GLOB_PATHSPECS",
     "GIT_NOGLOB_PATHSPECS",
 ];
+
+/// Use a specific worktree's Git metadata while resolving its index in the caller's directory.
+pub(super) const GIT_DIRECTORY: &str = "--git-dir";
+/// Git's directory or worktree pointer at the root of the working tree.
+pub(super) const GIT_METADATA: &str = ".git";

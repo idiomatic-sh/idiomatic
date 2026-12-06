@@ -38,9 +38,38 @@ impl RepositoryGitAdapter {
         worktree: Result<Worktree, RepositoryError>,
     ) -> Self {
         Self {
-            settings: RepositoryGitSettings { root, worktree },
+            settings: RepositoryGitSettings {
+                root,
+                worktree,
+                hook_index: std::sync::OnceLock::new(),
+            },
         }
     }
+}
+
+/// Ask Git for the active index in the invoking process's directory. A hook may supply an index relative to
+/// that directory, even when this product or its requested `--root` lives elsewhere.
+fn hook_index(settings: &RepositoryGitSettings) -> Result<&Path, RepositoryError> {
+    settings
+        .hook_index
+        .get_or_init(|| {
+            let worktree = settings.worktree.as_ref().map_err(Clone::clone)?;
+            let directory = worktree.top.join(super::constants::GIT_METADATA);
+            let directory = directory.to_string_lossy();
+            let args = [super::constants::GIT_DIRECTORY, &directory]
+                .into_iter()
+                .chain(INDEX)
+                .collect();
+            let output = completed(
+                &settings.root,
+                &GitArguments(args),
+                None,
+                GitQuery::HookIndex,
+            )?;
+            super::schemas::index_path(&output.stdout)
+        })
+        .as_deref()
+        .map_err(Clone::clone)
 }
 
 /// Every file of the working tree of the repository `start` is in, listed once from its top: two git commands for
@@ -121,15 +150,17 @@ fn completed(
     // A hook's variables are removed before the index file is set, which is one of them.
     let literal =
         (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
+    let mut git = Command::new(GIT);
+    if query != GitQuery::HookIndex {
+        let _: &mut Command = git.current_dir(Path::new(&*root.0));
+    }
     let output = HOOK_VARIABLES
         .iter()
-        .chain(&super::constants::PATHSPEC_VARIABLES)
+        .copied()
+        .filter(|variable| query != GitQuery::HookIndex || *variable != INDEX_FILE)
+        .chain(super::constants::PATHSPEC_VARIABLES)
         .fold(
-            Command::new(GIT)
-                .args(literal)
-                .args(&arguments.0)
-                .current_dir(Path::new(&*root.0))
-                .stdin(Stdio::null()),
+            git.args(literal).args(&arguments.0).stdin(Stdio::null()),
             |command, variable| command.env_remove(variable),
         )
         .envs(index.map(|index| (INDEX_FILE, index)))
@@ -217,14 +248,7 @@ impl RepositoryPort for RepositoryGitAdapter {
         let index = match changes {
             ChangedPaths::Staged => {
                 args.push(CACHED);
-                // Git may provide a temporary index to a pre-commit hook (including partial commits).
-                // ignore: idiomatic.arch/no-env-reads - Git sets GIT_INDEX_FILE for the pre-commit hook to select the actual commit index, including a partial commit.
-                std::env::var_os(INDEX_FILE)
-                    .map(std::path::absolute)
-                    .transpose()
-                    .map_err(|error| RepositoryError::Failed {
-                        reason: error.to_string(),
-                    })?
+                Some(hook_index(&self.settings)?)
             }
             ChangedPaths::Commits {
                 merge_base: base,
@@ -239,7 +263,7 @@ impl RepositoryPort for RepositoryGitAdapter {
         let output = completed(
             &self.settings.root,
             &GitArguments(args),
-            index.as_deref(),
+            index,
             GitQuery::TargetDiff,
         )?;
         Ok(if output.status.success() {

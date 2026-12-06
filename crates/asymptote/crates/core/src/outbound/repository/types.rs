@@ -80,6 +80,8 @@ pub(crate) enum GitQuery {
     Command,
     /// Match a Git glob; zero is unchanged, one is changed.
     TargetDiff,
+    /// Ask Git for its absolute index path in the caller's working directory.
+    HookIndex,
 }
 
 /// A git command line, after `git`.
