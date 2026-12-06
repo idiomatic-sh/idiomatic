@@ -43,13 +43,20 @@ fn main() -> std::process::ExitCode {
                 format!("{}:{}:{modified}", env!("CARGO_PKG_VERSION"), meta.len())
             },
         );
-    asymptote_cli::resources::run(&start, &build, on_signal)
+    let outcome = asymptote_cli::resources::run(&start, &build, on_signal);
+    // Normal return and the signal thread both own process teardown. Wait if the signal has already
+    // stopped a running child, and retire the last cleanup handles before otherwise returning.
+    ON_SIGNAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clear();
+    outcome
 }
 
 /// What a SIGINT or SIGTERM runs before the command ends: stopping the tools each composition's connection notes.
 static ON_SIGNAL: std::sync::Mutex<Vec<Box<dyn Fn() + Send>>> = std::sync::Mutex::new(Vec::new());
 
-/// Runs `stop` when a SIGINT or SIGTERM ends the command, before it ends (`signalled`): handed to the command tree,
+/// Runs `stop` when a SIGINT or SIGTERM ends the command, before it ends: handed to the command tree,
 /// which hands it to the command that runs tools.
 fn on_signal(stop: Box<dyn Fn() + Send>) {
     ON_SIGNAL
@@ -58,22 +65,9 @@ fn on_signal(stop: Box<dyn Fn() + Send>) {
         .push(stop);
 }
 
-/// Unwinds registrations in reverse so subprocesses stop before their workspace is removed: called when a SIGINT or SIGTERM ends the command, before it ends.
-#[cfg(unix)]
-fn signalled() {
-    for stop in ON_SIGNAL
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .iter()
-        .rev()
-    {
-        stop();
-    }
-}
-
 /// Makes SIGINT and SIGTERM end the command at once with every tool it runs: both are blocked before any other
 /// thread starts, so every thread inherits the mask, and taken on a thread of their own, which stops the running
-/// tools (`signalled`) and raises the signal again, unblocked, so the command ends as the signal ends it.
+/// tools and raises the signal again, unblocked, so the command ends as the signal ends it.
 /// No handler is installed; a tool starts with no signal blocked.
 fn stop_on_signals() {
     #[cfg(unix)]
@@ -89,7 +83,14 @@ fn stop_on_signals() {
             let Ok(signal) = set.wait() else {
                 return;
             };
-            signalled();
+            // Hold the registration lock through termination. A child killed below can wake the main
+            // thread immediately, which must not exit while its staged checkout is being removed.
+            let registrations = ON_SIGNAL
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            for stop in registrations.iter().rev() {
+                stop();
+            }
             set.thread_unblock().unwrap_or_default();
             nix::sys::signal::raise(signal).unwrap_or_default();
             // Still here: the signal was ignored when the command started (a background job of a script ignores

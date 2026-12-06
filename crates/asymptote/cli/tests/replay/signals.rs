@@ -138,7 +138,16 @@ run = ["sh", "-c", 'pwd > "$STAGE_RECEIPT"; exec sleep 30']
         .args(["-TERM", &cli.id().to_string()])
         .status()?;
     assert!(sent.success());
-    assert!(!cli.wait()?.success());
-    assert_eq!(std::fs::read_dir(snapshots)?.count(), 0, "leaked checkout");
+    let status = cli.wait()?;
+    assert_eq!(
+        std::fs::read_dir(snapshots)?.count(),
+        0,
+        "leaked checkout after {status}"
+    );
+    assert_eq!(
+        std::os::unix::process::ExitStatusExt::signal(&status),
+        Some(15_i32),
+        "SIGTERM must complete signal teardown before the main thread returns: {status}"
+    );
     Ok(())
 }

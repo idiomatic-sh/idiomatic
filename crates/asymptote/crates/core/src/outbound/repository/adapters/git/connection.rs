@@ -41,12 +41,11 @@ impl StagedConnection {
         let relative = here.strip_prefix(&source).map_err(failed)?;
         let index = effective_index(&source)?;
         let checkout = std::sync::Arc::new(tempfile::tempdir().map_err(failed)?);
-        let open = std::sync::Arc::downgrade(&checkout);
+        let interrupted = std::sync::Arc::clone(&checkout);
         on_signal(Box::new(move || {
-            if let Some(interrupted) = open.upgrade() {
-                // The signal thread terminates the process without unwinding this checkout's owner.
-                std::fs::remove_dir_all(interrupted.path()).unwrap_or_default();
-            }
+            // The registration keeps this checkout alive until normal or signalled teardown has the
+            // shutdown lock. A weak reference could disappear while the last owner was still deleting.
+            std::fs::remove_dir_all(interrupted.path()).unwrap_or_default();
         }));
         let snapshot = checkout.path();
         drop(run(git(&source)
