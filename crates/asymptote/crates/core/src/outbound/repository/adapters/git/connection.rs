@@ -16,7 +16,7 @@ use asymptote_values::domain::git::constants::NOT_A_REPOSITORY;
 #[derive(Debug)]
 pub struct StagedConnection {
     /// Temporary checkout; dropping the connection removes its files and writable Git metadata.
-    checkout: tempfile::TempDir,
+    checkout: std::sync::Arc<tempfile::TempDir>,
     /// Real repository root used only to map product names for display.
     source: std::path::PathBuf,
     /// The requested starting directory in the staged checkout.
@@ -29,7 +29,10 @@ impl StagedConnection {
     /// # Errors
     ///
     /// Returns the Git or filesystem error when a consistent snapshot cannot be prepared.
-    pub fn open(start: &ProductRoot) -> Result<Self, RepositoryError> {
+    pub fn open(
+        start: &ProductRoot,
+        on_signal: fn(Box<dyn Fn() + Send>),
+    ) -> Result<Self, RepositoryError> {
         let here = dunce::canonicalize(&*start.0).map_err(failed)?;
         let source = dunce::canonicalize(super::schemas::index_path(
             &run(git(&here).args(TOP_LEVEL))?.stdout,
@@ -37,7 +40,14 @@ impl StagedConnection {
         .map_err(failed)?;
         let relative = here.strip_prefix(&source).map_err(failed)?;
         let index = effective_index(&source)?;
-        let checkout = tempfile::tempdir().map_err(failed)?;
+        let checkout = std::sync::Arc::new(tempfile::tempdir().map_err(failed)?);
+        let open = std::sync::Arc::downgrade(&checkout);
+        on_signal(Box::new(move || {
+            if let Some(checkout) = open.upgrade() {
+                // The signal thread terminates the process without unwinding this checkout's owner.
+                std::fs::remove_dir_all(checkout.path()).unwrap_or_default();
+            }
+        }));
         let snapshot = checkout.path();
         drop(run(git(&source)
             .args(super::constants::SHARED_CLONE)

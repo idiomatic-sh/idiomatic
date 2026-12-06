@@ -204,7 +204,7 @@ fn staged_product_reports_the_original_git_path() -> Result<(), Box<dyn std::err
         .output()?;
     assert!(top.status.success());
     let expected = Path::new(std::str::from_utf8(&top.stdout)?.trim_end()).join("member");
-    let snapshot = StagedConnection::open(&ProductRoot(member.to_string_lossy().into()))?;
+    let snapshot = StagedConnection::open(&ProductRoot(member.to_string_lossy().into()), drop)?;
     assert_eq!(
         Path::new(&*snapshot.original(snapshot.start())?.0),
         expected,

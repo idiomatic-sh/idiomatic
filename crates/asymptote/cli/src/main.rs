@@ -58,13 +58,14 @@ fn on_signal(stop: Box<dyn Fn() + Send>) {
         .push(stop);
 }
 
-/// Runs what `on_signal` was given: called when a SIGINT or SIGTERM ends the command, before it ends.
+/// Unwinds registrations in reverse so subprocesses stop before their workspace is removed: called when a SIGINT or SIGTERM ends the command, before it ends.
 #[cfg(unix)]
 fn signalled() {
     for stop in ON_SIGNAL
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .iter()
+        .rev()
     {
         stop();
     }

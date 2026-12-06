@@ -56,7 +56,7 @@ pub(super) fn answer(
             Outcome::Error,
         )
     };
-    let snapshot = super::connections::staged(&request).map_err(|error| {
+    let snapshot = super::connections::staged(&request, on_signal).map_err(|error| {
         crate::output::fail(
             &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
             Outcome::Error,
