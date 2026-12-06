@@ -44,7 +44,8 @@ From the contracts root in a POSIX shell:
         package=$(basename "$(dirname "$manifest")")
         RUSTFLAGS='-D warnings' cargo check -p "$package" --all-targets --all-features --offline --target-dir "$work-target"
     done
-Expected: 32 packages checked, exit 0, zero errors and warnings.
+Acceptance requires every generated product fit and the composition probe to compile without warnings.
+The instrumentation package is a separately checked dependency.
 Test modules are private and compiled with cfg(test). No crate declares a test-only Cargo feature.
 Tests and probes exercise their own crate with local inputs and mocks.
 PROBES (bead ryo-fmx3.1.13.23.4.175.2): a crate folder's `fit.rs` (write_fit) is that crate's compile probes: plain
@@ -80,7 +81,7 @@ FOLDERS = [ "domain/table", "domain/tree", "domain/symbols", "domain/relations",
            "domain/plan", "domain/programs", "outbound/scheduler", "outbound/store", "outbound/cache",
            "outbound/language", "outbound/corpus", "application/screen", "application/execute", "application/project",
            "inbound/lint", "inbound/validate", "edges/sdk", "edges/cli", "languages",
-           "outbound/profile"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); domain/measure added PROFILING 29 Nov; outbound/profile added OPT-IN 29 Nov
+           "outbound/profile"]  # inbound/describe dropped 29 Nov (owner: "crate? delete both."); generic instrumentation is built separately; outbound/profile added OPT-IN 29 Nov
 LANGUAGES = ["css", "go", "html", "json", "markdown", "python", "rust", "toml", "typescript"]
 # crates/ryo/Cargo.toml [workspace.dependencies] at 2a207464c (tracing-subscriber pinned to its Cargo.lock version)
 EXTERNAL = {"zerocopy": '{ version = "=0.8.63", features = ["derive"] }', "strum": '{ version = "=0.27.2", features = ["derive"] }', "rayon": '"=1.12.0"', "blake3": '"=1.8.6"', "hashbrown": '"=0.17.1"', "rustc-hash": '"=2.1.3"',

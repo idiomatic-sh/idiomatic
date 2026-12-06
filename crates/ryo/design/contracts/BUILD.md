@@ -240,7 +240,18 @@ STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scr
 (
   cd "$scratch/out"
   cargo metadata --offline --no-deps --format-version 1 > "$scratch/meta.json"
-  jq -e '.workspace_members | length == 31' "$scratch/meta.json"
+  # Compare the signed package identities, including the nine concrete language providers.
+  {
+    for listing in "$C"/{domain,application,inbound,outbound,edges}/*/api.txt; do
+      awk '/^# [^ ]+  *library / { print $2; exit }' "$listing"
+    done
+    sed -n '1s/.*(one listing for the nine: \(.*\))/\1/p' "$C/languages/api.txt" |
+      tr ',' '\n' | sed 's/^ *\(.*\)/idiomatic-sh-ryo-\1/'
+    echo idiomatic-sh-ryo-probe
+  } | sort > "$scratch/expected-members"
+  jq -r '.workspace_members as $members | .packages[] |
+    select(.id as $id | $members | index($id)) | .name' "$scratch/meta.json" |
+    sort | diff - "$scratch/expected-members"
   mapfile -t packages < <(jq -r '.packages[].name' "$scratch/meta.json")
   for pkg in "${packages[@]}"; do
     RUSTFLAGS=-Dwarnings cargo check -p "$pkg" --offline --all-targets --all-features --target-dir "$scratch/target"

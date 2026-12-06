@@ -1683,8 +1683,48 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1504
+count = 1494
 description = "The reviewed design contracts, build ledgers, and the checks and capture tools that reproduce the crate evidence. The two archived workspace manifests remain source listings."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/api.txt"
+description = "The archived measure api.txt before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/brief.md"
+description = "The archived measure brief.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/fit.rs"
+description = "The archived measure fit.rs before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/moves.tsv"
+description = "The archived measure moves.tsv before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/qa.md"
+description = "The archived measure qa.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/sheet.md"
+description = "The archived measure sheet.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/spec.md"
+description = "The archived measure spec.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/tests.tsv"
+description = "The archived measure tests.tsv before shared instrumentation moved to its own package."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
