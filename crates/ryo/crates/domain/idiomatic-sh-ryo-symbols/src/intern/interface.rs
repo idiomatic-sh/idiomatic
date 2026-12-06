@@ -24,14 +24,8 @@ pub trait Intern: Lookup {
     fn intern_all<B, E>(
         &mut self,
         words: impl IntoIterator<Item = Result<B, E>>,
-        mut emit: impl FnMut(TextId),
+        emit: impl FnMut(TextId),
     ) -> Result<(), E>
     where
-        B: AsRef<[u8]>,
-    {
-        for word in words {
-            emit(self.intern(TextBytes::from(word?.as_ref())));
-        }
-        Ok(())
-    }
+        B: AsRef<[u8]>;
 }

@@ -1,19 +1,16 @@
 //! Run the selected production dictionary workload.
+#![expect(
+    clippy::inline_modules,
+    reason = "native modules connect the package's prescribed Cargo suite and support paths"
+)]
+/// Register each service subject under its native benchmark module.
 mod suites {
     pub(crate) mod intern;
     pub(crate) mod lookup;
 }
 use suites::{intern, lookup};
 
-// The benchmark and contract targets share the decoder for the crate-owned capture.
-mod builder {
-    include!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/support/intern/builder.rs"
-    ));
-}
-
-use ryo_replay::{Capture, Suite};
+use ryo_replay::Suite;
 use std::{
     io::{self, Write as _},
     process::{Command, Stdio},
@@ -21,32 +18,6 @@ use std::{
 
 /// Smaller size for the independent two-size growth checks.
 const SIZE: u32 = 256;
-
-/// Spellings in their observed order from the same Django capture.
-#[expect(
-    clippy::expect_used,
-    reason = "Divan's registered growth functions cannot propagate an invalid capture; fail the target"
-)]
-fn growth_words(count: u32) -> Vec<Box<[u8]>> {
-    let capture = Capture::load(std::path::Path::new(CAPTURE)).expect("pinned growth input");
-    builder::restore(&capture)
-        .expect("valid growth fixture")
-        .calls
-        .into_iter()
-        .take(usize::try_from(count).unwrap_or(usize::MAX))
-        .map(|call| call.spelling)
-        .collect()
-}
-
-/// Fill the measured prefix before Divan begins timing a read operation.
-fn populated(words: &[Box<[u8]>]) -> ryo_symbols::Dictionary {
-    use ryo_symbols::{FrozenDictionary, Intern as _, intern::service::layer};
-    let mut dict = layer(&FrozenDictionary::default());
-    for text in words {
-        let _id = dict.intern(text.as_ref().into());
-    }
-    dict
-}
 
 /// Growth report keys for this package.
 const SUBJECTS: &[&str] = &[
@@ -95,12 +66,6 @@ fn growth(samples: u32) -> io::Result<()> {
     ryo_replay::report::write(SUBJECTS, table, SIZE, &mut io::stdout().lock())
 }
 
-/// The crate-owned sequence recorded from the production engine.
-const CAPTURE: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/intern/django-words/case.toml"
-);
-
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args()
         .skip(1)
@@ -118,7 +83,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     let mut suite = Suite::from_env()?;
-    suite.run::<intern::InternReplay>(CAPTURE)?;
-    suite.run::<lookup::LookupReplay>(CAPTURE)?;
+    suite.run::<intern::InternReplay>(intern::builder::MANIFEST)?;
+    suite.run::<lookup::LookupReplay>(intern::builder::MANIFEST)?;
     Ok(suite.finish()?)
 }

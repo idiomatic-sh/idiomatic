@@ -1,6 +1,6 @@
 //! Reconstruct the actual read-only portion of the reference call stream.
 
-use crate::builder::{Call, restore};
+use super::intern::builder::{Call, restore};
 use ryo_replay::{Capture, OperationId, RecordingKit, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, Lookup as _, TextLookup};
 
@@ -75,7 +75,7 @@ impl ReplayCase<RecordingKit> for LookupReplay {
     }
 }
 
-use crate::{growth_words, populated};
+use super::intern::{growth_words, populated};
 use divan::Bencher;
 use ryo_symbols::{TextId, intern::service::freeze, lookup::service::same as same_body};
 use std::hint::black_box;

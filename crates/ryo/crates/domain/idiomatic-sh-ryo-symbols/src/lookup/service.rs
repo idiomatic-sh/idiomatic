@@ -1,7 +1,9 @@
 //! Dictionary reads and frozen-body identity.
-
 use super::interface::Lookup;
-use super::types::{BodyMatch, FrozenDictionary, TextBytes, TextCount, TextId, TextLookup, Words};
+use super::types::{
+    BodyMatch, FrozenDictionary, PackedSpellings, SpellingEnd, SpellingHash, SymbolPart,
+    SymbolPartNumber, SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
+};
 use crate::intern::types::Dictionary;
 use core::hash::BuildHasher as _;
 use std::sync::Arc;
@@ -23,91 +25,125 @@ pub fn same(left: &FrozenDictionary, right: &FrozenDictionary) -> BodyMatch {
 }
 
 /// Hash a spelling once for lookup and insertion.
-pub(crate) fn hash(text: &[u8]) -> u64 {
-    rustc_hash::FxBuildHasher.hash_one(text)
+pub(crate) fn hash(text: TextBytes<'_>) -> SpellingHash {
+    SpellingHash(rustc_hash::FxBuildHasher.hash_one(text.0))
 }
 
-/// Borrow the byte range of one dense slot.
-pub(crate) fn spelling<'a>(ends: &[usize], bytes: &'a [u8], index: usize) -> &'a [u8] {
-    let Some(&end) = ends.get(index) else {
-        return &[];
+/// Borrow a byte range within one packed segment.
+pub(crate) fn spelling(words: &SymbolSlots, slot: TextId) -> TextBytes<'_> {
+    span_bytes(&words.bytes, &words.ends, slot)
+}
+
+/// Borrow an addressable spelling from the packed bytes and their exclusive ends.
+pub(crate) fn span_bytes<'a>(
+    bytes: &'a PackedSpellings,
+    ends: &[SpellingEnd],
+    slot: TextId,
+) -> TextBytes<'a> {
+    let index = usize::try_from(slot.0).unwrap_or(usize::MAX);
+    let Some(end) = ends.get(index) else {
+        return TextBytes(&[]);
     };
     let start = index
         .checked_sub(1)
         .and_then(|previous| ends.get(previous))
-        .copied()
-        .unwrap_or_default();
-    bytes.get(start..end).unwrap_or_default()
+        .map_or(0, |previous_end| previous_end.0);
+    TextBytes(bytes.0.get(start..end.0).unwrap_or_default())
 }
 
-/// Look up a local slot using an already computed fingerprint.
-fn find_slot(words: &Words, text: &[u8], hash: u64) -> Option<u32> {
+/// Addresses in the joined index are constructed only from the accompanying part inventory.
+#[expect(
+    clippy::indexing_slicing,
+    reason = "every stored part address comes from enumerating this frozen part slice"
+)]
+pub(crate) fn addressed_part(parts: &[SymbolPart], number: SymbolPartNumber) -> &SymbolPart {
+    &parts[number.0]
+}
+
+/// Probe one ordinary index without rehashing the input.
+fn find_slot(words: &SymbolSlots, text: TextBytes<'_>, hash: SpellingHash) -> Option<TextId> {
     words
         .ordinary
-        .find(hash, |&id| {
-            spelling(
-                &words.ends,
-                &words.bytes,
-                usize::try_from(id).unwrap_or(usize::MAX),
-            ) == text
-        })
+        .find(hash.0, |&slot| spelling(words, slot) == text)
         .copied()
 }
 
-/// Probe the shared and private indexes with one hash.
-pub(crate) fn find_in_layer(words: &Dictionary, text: &[u8], hash: u64) -> TextLookup {
-    let base = &words.base.0;
-    if !base.ordinary.is_empty()
-        && let Some(id) = find_slot(base, text, hash)
-    {
-        return TextLookup::Found(TextId(id));
+/// Search the immutable prefix using its own index.
+fn find_frozen(
+    words: &FrozenDictionary,
+    text: TextBytes<'_>,
+    hash: SpellingHash,
+) -> Option<TextId> {
+    match words.0.as_ref() {
+        SymbolSnapshot::Empty => None,
+        SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
+        SymbolSnapshot::Joined {
+            parts, ordinary, ..
+        } => ordinary
+            .find(hash.0, |address| {
+                spelling(&addressed_part(parts, address.part).slots, address.slot) == text
+            })
+            .map(|address| TextId(addressed_part(parts, address.part).first.0 + address.slot.0)),
     }
-    match find_slot(&words.own, text, hash) {
-        Some(own) => TextLookup::Found(TextId(
-            u32::try_from(base.ends.len()).unwrap_or_default() + own,
-        )),
-        None => TextLookup::Missing,
+}
+
+/// Probe the read prefix and write suffix using one fingerprint.
+pub(crate) fn find_in_layer(
+    words: &Dictionary,
+    text: TextBytes<'_>,
+    hash: SpellingHash,
+) -> TextLookup {
+    if let Some(id) = find_frozen(&words.prefix, text, hash) {
+        return TextLookup::Found(id);
     }
+    find_slot(&words.own, text, hash).map_or(TextLookup::Missing, |slot| {
+        TextLookup::Found(TextId(
+            u32::try_from(words.prefix.count().0).unwrap_or_default() + slot.0,
+        ))
+    })
 }
 
 impl Lookup for FrozenDictionary {
     fn count(&self) -> TextCount {
-        TextCount(u64::try_from(self.0.ends.len()).unwrap_or(u64::MAX))
+        match self.0.as_ref() {
+            SymbolSnapshot::Empty => TextCount(0),
+            SymbolSnapshot::Packed(slots) => {
+                TextCount(u64::try_from(slots.ends.len()).unwrap_or(u64::MAX))
+            }
+            SymbolSnapshot::Joined { count, .. } => *count,
+        }
     }
 
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        find_slot(&self.0, text.0, hash(text.0))
-            .map_or(TextLookup::Missing, |id| TextLookup::Found(TextId(id)))
+        find_frozen(self, text, hash(text)).map_or(TextLookup::Missing, TextLookup::Found)
     }
 
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        TextBytes(spelling(
-            &self.0.ends,
-            &self.0.bytes,
-            usize::try_from(id.0).unwrap_or(usize::MAX),
-        ))
+        match self.0.as_ref() {
+            SymbolSnapshot::Empty => TextBytes(&[]),
+            SymbolSnapshot::Packed(slots) => spelling(slots, id),
+            SymbolSnapshot::Joined { parts, .. } => {
+                let end = parts.partition_point(|part| part.first.0 <= id.0);
+                let Some(part) = end.checked_sub(1).and_then(|index| parts.get(index)) else {
+                    return TextBytes(&[]);
+                };
+                spelling(&part.slots, TextId(id.0 - part.first.0))
+            }
+        }
     }
 }
 
 impl Lookup for Dictionary {
     fn count(&self) -> TextCount {
-        TextCount(
-            u64::try_from(self.base.0.ends.len()).unwrap_or(u64::MAX)
-                + u64::try_from(self.own.ends.len()).unwrap_or(u64::MAX),
-        )
+        TextCount(self.prefix.count().0 + u64::try_from(self.own.ends.len()).unwrap_or(u64::MAX))
     }
-
     fn find(&self, text: TextBytes<'_>) -> TextLookup {
-        find_in_layer(self, text.0, hash(text.0))
+        find_in_layer(self, text, hash(text))
     }
-
     fn text(&self, id: TextId) -> TextBytes<'_> {
-        let Some(own) = usize::try_from(id.0)
-            .unwrap_or(usize::MAX)
-            .checked_sub(self.base.0.ends.len())
-        else {
-            return self.base.text(id);
+        let Some(local) = u64::from(id.0).checked_sub(self.prefix.count().0) else {
+            return self.prefix.text(id);
         };
-        TextBytes(spelling(&self.own.ends, &self.own.bytes, own))
+        spelling(&self.own, TextId(u32::try_from(local).unwrap_or_default()))
     }
 }

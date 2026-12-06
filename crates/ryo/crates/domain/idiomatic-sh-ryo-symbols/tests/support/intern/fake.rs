@@ -44,4 +44,18 @@ impl Intern for LocalWords {
         self.0.push((<&[u8]>::from(text).to_vec(), false));
         slot
     }
+
+    fn intern_all<B, E>(
+        &mut self,
+        words: impl IntoIterator<Item = Result<B, E>>,
+        mut emit: impl FnMut(TextId),
+    ) -> Result<(), E>
+    where
+        B: AsRef<[u8]>,
+    {
+        for word in words {
+            emit(self.intern(word?.as_ref().into()));
+        }
+        Ok(())
+    }
 }

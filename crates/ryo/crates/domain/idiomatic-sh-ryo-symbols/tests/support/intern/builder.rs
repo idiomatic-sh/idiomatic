@@ -7,6 +7,12 @@ use ryo_symbols::{
 };
 use std::ops::Range;
 
+/// Shared by the package's Cargo contract and benchmark targets.
+pub(crate) const MANIFEST: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/intern/django-words/case.toml"
+);
+
 /// One production input and the ID returned by the reference execution.
 pub(crate) struct Call {
     /// Input spelling at the reference boundary.

@@ -1,6 +1,18 @@
 //! Replay the ordered calls on the actual mutable dictionary.
+#![expect(
+    clippy::inline_modules,
+    reason = "native modules connect the package's prescribed Cargo suite and support paths"
+)]
 
-use crate::builder::{Call, restore};
+/// The benchmark and contract targets share the decoder for the crate-owned capture.
+pub(crate) mod builder {
+    include!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/support/intern/builder.rs"
+    ));
+}
+
+use builder::{Call, restore};
 use ryo_replay::{Capture, OperationId, RecordingKit, ReplayCase, ReplayError};
 use ryo_symbols::{Dictionary, Intern as _, TextId};
 
@@ -60,7 +72,32 @@ impl ReplayCase<RecordingKit> for InternReplay {
     }
 }
 
-use crate::{growth_words, populated};
+/// Spellings in their observed order from the same Django capture.
+#[expect(
+    clippy::expect_used,
+    reason = "Divan's registered growth functions cannot propagate an invalid capture; fail the target"
+)]
+pub(super) fn growth_words(count: u32) -> Vec<Box<[u8]>> {
+    let capture =
+        Capture::load(std::path::Path::new(builder::MANIFEST)).expect("pinned growth input");
+    restore(&capture)
+        .expect("valid growth fixture")
+        .calls
+        .into_iter()
+        .take(usize::try_from(count).unwrap_or(usize::MAX))
+        .map(|call| call.spelling)
+        .collect()
+}
+
+/// Fill the measured prefix before Divan begins timing a read operation.
+pub(super) fn populated(words: &[Box<[u8]>]) -> Dictionary {
+    let mut dict = service::layer(&FrozenDictionary::default());
+    for text in words {
+        let _id = dict.intern(text.as_ref().into());
+    }
+    dict
+}
+
 use divan::Bencher;
 use ryo_symbols::{FrozenDictionary, intern::service};
 use std::hint::black_box;
@@ -116,9 +153,7 @@ pub(crate) fn base(bench: Bencher<'_, '_>, count: u32) {
 pub(crate) fn layer(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
     bench
-        .with_inputs(|| {
-            Vec::with_capacity(usize::try_from(count).expect("bounded growth workload"))
-        })
+        .with_inputs(|| Vec::with_capacity(usize::try_from(count).unwrap_or(usize::MAX)))
         .bench_local_refs(|layers| {
             for _ in 0..count {
                 layers.push(black_box(service::layer(&frozen)));
@@ -144,8 +179,14 @@ pub(crate) fn freeze(bench: Bencher<'_, '_>, count: u32) {
 
 /// Measure share at the supplied workload size.
 pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
-    let input = populated(&growth_words(count));
-    bench.bench_local(|| black_box(service::share(&input)));
+    let spellings = growth_words(count);
+    let (prefix, suffix) = spellings.split_at(spellings.len() / 2);
+    let base = service::freeze(populated(prefix));
+    let mut worker = service::seeded(&base);
+    for text in suffix {
+        let _id = worker.intern(text.as_ref().into());
+    }
+    bench.bench_local(|| black_box(service::share(&worker)));
 }
 
 /// Measure seeded at the supplied workload size.

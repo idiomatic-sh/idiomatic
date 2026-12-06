@@ -1,4 +1,9 @@
 //! Public dictionary contracts.
+#![cfg(test)]
+#![expect(
+    clippy::inline_modules,
+    reason = "native modules connect the package's prescribed Cargo suite and support paths"
+)]
 
 mod support {
     pub(crate) mod intern {

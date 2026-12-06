@@ -1,9 +1,13 @@
 //! Allocate and preserve text IDs across file layers and worker snapshots.
-
 use super::interface::Intern;
-use super::types::Dictionary;
-use crate::lookup::service::{find_in_layer, hash, spelling};
-use crate::lookup::types::{FrozenDictionary, TextBytes, TextId, TextLookup, Words};
+use super::types::{Dictionary, SlotOperation};
+use crate::lookup::interface::Lookup as _;
+use crate::lookup::service::{addressed_part, find_in_layer, hash, span_bytes, spelling};
+use crate::lookup::types::{
+    FrozenDictionary, SpellingEnd, SymbolAddress, SymbolPart, SymbolPartNumber, SymbolSlots,
+    SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
+};
+use hashbrown::HashTable;
 use std::sync::Arc;
 
 /// Start an empty layer sharing all of the base's word IDs.
@@ -11,7 +15,8 @@ use std::sync::Arc;
 pub fn layer(base: &FrozenDictionary) -> Dictionary {
     Dictionary {
         base: base.clone(),
-        own: Words::default(),
+        prefix: base.clone(),
+        own: Arc::default(),
     }
 }
 
@@ -21,123 +26,147 @@ pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
     &dictionary.base
 }
 
-/// Forget this layer's additions and retain its storage for the next file.
+/// Forget worker additions. Unshared buffers retain their allocation for the next file.
 pub fn clear(dictionary: &mut Dictionary) {
-    dictionary.own.bytes.clear();
-    dictionary.own.ends.clear();
-    dictionary.own.ordinary.clear();
+    dictionary.prefix.clone_from(&dictionary.base);
+    if let Some(slots) = Arc::get_mut(&mut dictionary.own) {
+        slots.ordinary.clear();
+        slots.ends.clear();
+        slots.bytes.0.clear();
+    } else {
+        dictionary.own = Arc::default();
+    }
 }
 
-/// Start a worker with its own retained allocation for each storage buffer.
+/// Open a worker with the original IDs and an independent, initially empty write suffix.
 #[must_use]
-pub fn seeded(base: &FrozenDictionary) -> Dictionary {
+pub fn seeded(words: &FrozenDictionary) -> Dictionary {
     Dictionary {
         base: FrozenDictionary::default(),
-        own: (*base.0).clone(),
+        prefix: words.clone(),
+        own: Arc::default(),
     }
 }
 
-/// Keep a read-only snapshot while the source dictionary remains mutable.
+/// Retain immutable spelling bytes and reserved slots while allowing subsequent independent mutation.
 #[must_use]
 pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
-    if dictionary.own.ends.is_empty() {
-        return dictionary.base.clone();
-    }
-    let mut words = (*dictionary.base.0).clone();
-    if words.ends.is_empty() {
-        words = dictionary.own.clone();
-    } else {
-        extend(&mut words, &dictionary.own);
-    }
-    FrozenDictionary(Arc::new(words))
+    snapshot(&dictionary.prefix, Arc::clone(&dictionary.own))
 }
 
-/// Finish a mutable layer and obtain an immutable shareable dictionary.
+/// Finalize the file. A live snapshot keeps its byte buffers at the same addresses.
 #[must_use]
 pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
-    if dictionary.own.ends.is_empty() {
-        return dictionary.base;
-    }
-    if dictionary.base.0.ends.is_empty() {
-        return FrozenDictionary(Arc::new(dictionary.own));
-    }
-    let mut words = Arc::unwrap_or_clone(dictionary.base.0);
-    extend(&mut words, &dictionary.own);
-    FrozenDictionary(Arc::new(words))
+    snapshot(&dictionary.prefix, dictionary.own)
 }
 
-/// Append a complete suffix while indexing only its ordinary entries.
-fn extend(base: &mut Words, own: &Words) {
-    let first_byte = base.bytes.len();
-    let first_slot = u32::try_from(base.ends.len()).unwrap_or_default();
-    base.bytes.extend_from_slice(&own.bytes);
-    base.ends
-        .extend(own.ends.iter().map(|end| first_byte + end));
-    for &id in &own.ordinary {
-        let slot = first_slot + id;
-        let hash_slot = |&key: &u32| {
-            hash(spelling(
-                &base.ends,
-                &base.bytes,
-                usize::try_from(key).unwrap_or(usize::MAX),
-            ))
-        };
-        let _entry = base
-            .ordinary
-            .insert_unique(hash_slot(&slot), slot, hash_slot);
+/// A layered snapshot builds one lookup index over shared packed segments. An additional
+/// layer never introduces a chain of hash probes or a chain of recursive reads.
+fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>) -> FrozenDictionary {
+    if own.ends.is_empty() {
+        return prefix.clone();
     }
+    let mut parts = match prefix.0.as_ref() {
+        SymbolSnapshot::Empty => return FrozenDictionary(Arc::new(SymbolSnapshot::Packed(own))),
+        SymbolSnapshot::Packed(slots) => vec![SymbolPart {
+            first: TextId(0),
+            slots: Arc::clone(slots),
+        }],
+        SymbolSnapshot::Joined { parts, .. } => parts.clone(),
+    };
+    let start = prefix.count().0;
+    let count = TextCount(start + u64::try_from(own.ends.len()).unwrap_or(u64::MAX));
+    parts.push(SymbolPart {
+        first: TextId(u32::try_from(start).unwrap_or_default()),
+        slots: own,
+    });
+    let capacity = parts.iter().map(|part| part.slots.ordinary.len()).sum();
+    let mut ordinary = HashTable::with_capacity(capacity);
+    let fingerprint = |address: &SymbolAddress| {
+        hash(spelling(
+            &addressed_part(&parts, address.part).slots,
+            address.slot,
+        ))
+        .0
+    };
+    for (number, part) in parts.iter().enumerate() {
+        for &slot in &part.slots.ordinary {
+            let address = SymbolAddress {
+                part: SymbolPartNumber(number),
+                slot,
+            };
+            let _entry = ordinary.insert_unique(fingerprint(&address), address, fingerprint);
+        }
+    }
+    FrozenDictionary(Arc::new(SymbolSnapshot::Joined {
+        parts,
+        ordinary,
+        count,
+    }))
 }
 
 /// Check the combined slot number before mutating any buffer.
-pub(super) fn checked_id(start: u64, end: u64, message: &str) -> u32 {
-    #[expect(
-        clippy::expect_used,
-        reason = "the dictionary contract rejects a 33-bit ID before appending bytes"
-    )]
-    u32::try_from(start + end).expect(message)
+#[expect(
+    clippy::panic,
+    reason = "the public interning and reservation contracts require distinct capacity errors before a buffer changes"
+)]
+pub(super) fn checked_id(prefix: TextCount, suffix: TextCount, operation: SlotOperation) -> TextId {
+    match u32::try_from(prefix.0.saturating_add(suffix.0)) {
+        Ok(id) => TextId(id),
+        Err(error) => match operation {
+            SlotOperation::Intern => panic!("word ID: {error:?}"),
+            SlotOperation::Reserve => panic!("word id: {error:?}"),
+        },
+    }
 }
 
-/// Append the bytes and remember their exclusive end.
-fn append(words: &mut Words, spelling: &[u8]) {
-    words.bytes.extend_from_slice(spelling);
-    words.ends.push(words.bytes.len());
+/// Append one spelling without changing its ordinary membership.
+fn append(words: &mut SymbolSlots, text: TextBytes<'_>) {
+    words.bytes.0.extend_from_slice(text.0);
+    words.ends.push(SpellingEnd(words.bytes.0.len()));
 }
 
 impl Intern for Dictionary {
     fn intern(&mut self, text: TextBytes<'_>) -> TextId {
-        let fingerprint = hash(text.0);
-        if let TextLookup::Found(id) = find_in_layer(self, text.0, fingerprint) {
+        let fingerprint = hash(text);
+        if let TextLookup::Found(id) = find_in_layer(self, text, fingerprint) {
             return id;
         }
-        let own = self.own.ends.len();
-        let id = checked_id(
-            u64::try_from(self.base.0.ends.len()).unwrap_or(u64::MAX),
-            u64::try_from(own).unwrap_or(u64::MAX),
-            "word ID",
+        let own = TextCount(u64::try_from(self.own.ends.len()).unwrap_or(u64::MAX));
+        let id = checked_id(self.prefix.count(), own, SlotOperation::Intern);
+        let slots = Arc::make_mut(&mut self.own);
+        append(slots, text);
+        let SymbolSlots {
+            bytes,
+            ends,
+            ordinary,
+        } = slots;
+        let _entry = ordinary.insert_unique(
+            fingerprint.0,
+            TextId(u32::try_from(own.0).unwrap_or_default()),
+            |slot| hash(span_bytes(bytes, ends, *slot)).0,
         );
-        let words = &mut self.own;
-        append(words, text.0);
-        let _entry = words.ordinary.insert_unique(
-            fingerprint,
-            u32::try_from(own).unwrap_or_default(),
-            |&key| {
-                hash(spelling(
-                    &words.ends,
-                    &words.bytes,
-                    usize::try_from(key).unwrap_or(usize::MAX),
-                ))
-            },
-        );
-        TextId(id)
+        id
     }
 
     fn reserve(&mut self, text: TextBytes<'_>) -> TextId {
-        let id = checked_id(
-            u64::try_from(self.base.0.ends.len()).unwrap_or(u64::MAX),
-            u64::try_from(self.own.ends.len()).unwrap_or(u64::MAX),
-            "word id",
-        );
-        append(&mut self.own, text.0);
-        TextId(id)
+        let own = TextCount(u64::try_from(self.own.ends.len()).unwrap_or(u64::MAX));
+        let id = checked_id(self.prefix.count(), own, SlotOperation::Reserve);
+        append(Arc::make_mut(&mut self.own), text);
+        id
+    }
+
+    fn intern_all<B, E>(
+        &mut self,
+        words: impl IntoIterator<Item = Result<B, E>>,
+        mut emit: impl FnMut(TextId),
+    ) -> Result<(), E>
+    where
+        B: AsRef<[u8]>,
+    {
+        for word in words {
+            emit(self.intern(word?.as_ref().into()));
+        }
+        Ok(())
     }
 }

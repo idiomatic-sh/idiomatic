@@ -38,9 +38,26 @@ the same runner. Ten alternating pairs produced these median thread CPU readings
 
 | Operation | Build 139 | Refactored symbols |
 |---|---:|---:|
-| Intern 11,075 captured spellings | 236.40 µs | 203.62 µs |
-| Look up 1,218 existing spellings | 21.19 µs | 19.04 µs |
+| Intern 11,075 captured spellings | 240.19 µs | 219.27 µs |
+| Look up 1,218 existing spellings | 21.63 µs | 20.35 µs |
 
 The reference used the build-139 `facts::service::intern` and `FileWords`. For the read-only comparison its
 intern-hit path returns the existing ID without changing the dictionary. This is a package comparison.
 The integrated CPU, heap and instruction gates require the joined engine.
+
+
+## Shared worker spellings
+
+`shared_spelling_bytes_survive_independent_workers` checks addresses in the original, seed and shared
+snapshot. The workers append different bytes under the same next ID, clear independently, and retain
+the original IDs and reserved slots through 32 further freezes. The public `Dictionary` keeps a read
+prefix and a writable packed suffix. A one-segment snapshot retains that buffer. Sharing a layered
+dictionary retains all backing byte buffers and builds a membership index over the segments. A later
+write to a still-shared writable suffix detaches it. Repeated shares alternating with writes can
+therefore copy and re-index successively larger suffixes. The production cross-file path shares once
+at worker close.
+
+The five-sample growth run split the first 256 and 1,024 recorded Django spellings between the
+seed and the writable suffix. A layered `share` took 4.555 and 3.051 ns per input spelling respectively
+(about 1.17 and 3.12 µs per complete share). This experiment prices one share of a populated worker.
+The two package comparisons above use the final snapshot implementation and the same pinned CPU.

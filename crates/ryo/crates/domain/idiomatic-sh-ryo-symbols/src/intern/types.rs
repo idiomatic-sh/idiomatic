@@ -4,13 +4,36 @@
     reason = "services within the crate share storage whose layout stays private to external callers"
 )]
 
-use crate::lookup::types::{FrozenDictionary, Words};
+use crate::lookup::types::{FrozenDictionary, SymbolSlots};
 
 /// Worker-owned additions over an immutable base.
+///
+/// ```
+/// use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextBytes, TextLookup};
+/// use ryo_symbols::intern::service::{freeze, layer};
+///
+/// let mut words = layer(&FrozenDictionary::default());
+/// let name = TextBytes::from(&b"name"[..]);
+/// let id = words.intern(name);
+/// let base = freeze(words);
+/// assert_eq!(base.find(name), TextLookup::Found(id));
+/// assert_eq!(base.text(id), name);
+/// ```
 #[derive(Debug)]
 pub struct Dictionary {
     /// Shared frozen prefix.
     pub(crate) base: FrozenDictionary,
     /// Writable suffix.
-    pub(crate) own: Words,
+    pub(crate) own: std::sync::Arc<SymbolSlots>,
+    /// Read prefix until clear (includes worker seeds that the public base excludes).
+    pub(crate) prefix: FrozenDictionary,
+}
+
+/// Which public operation reports a full dictionary.
+#[derive(Clone, Copy)]
+pub(super) enum SlotOperation {
+    /// Ordinary interning.
+    Intern,
+    /// An unindexed reservation.
+    Reserve,
 }

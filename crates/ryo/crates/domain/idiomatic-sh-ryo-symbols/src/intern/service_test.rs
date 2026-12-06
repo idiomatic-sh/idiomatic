@@ -139,11 +139,22 @@ fn clear_gives_a_voided_id_to_another_text() {
 
 #[test]
 fn capacity_checked_before_append() {
+    use super::types::SlotOperation;
     let max = u64::from(u32::MAX);
-    for message in ["word ID", "word id"] {
-        assert_eq!(checked_id(max - 7, 6, message), u32::MAX - 1);
-        assert_eq!(checked_id(max - 7, 7, message), u32::MAX);
-        let panic = std::panic::catch_unwind(|| checked_id(max - 7, 8, message)).unwrap_err();
+    for (operation, message) in [
+        (SlotOperation::Intern, "word ID"),
+        (SlotOperation::Reserve, "word id"),
+    ] {
+        assert_eq!(
+            u32::from(checked_id((max - 7).into(), 6.into(), operation)),
+            u32::MAX - 1
+        );
+        assert_eq!(
+            u32::from(checked_id((max - 7).into(), 7.into(), operation)),
+            u32::MAX
+        );
+        let panic = std::panic::catch_unwind(|| checked_id((max - 7).into(), 8.into(), operation))
+            .unwrap_err();
         let text = panic.downcast_ref::<String>().unwrap();
         assert!(text.starts_with(message));
     }

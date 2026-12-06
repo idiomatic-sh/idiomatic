@@ -1,18 +1,13 @@
-# Ryo symbols
+# idiomatic-sh-ryo-symbols
 
-Ryo dictionaries assign dense IDs to byte strings. A frozen dictionary can be shared among workers.
-A layer keeps the base IDs and its own additions. Reserving a spelling always allocates a distinct ID.
+Ryo dictionaries give byte spellings dense IDs and preserve their meanings across worker snapshots.
 
-## Usage
+## Domains
 
-```rust
-use ryo_symbols::{FrozenDictionary, Intern, Lookup, TextBytes, TextLookup};
-use ryo_symbols::intern::service::{freeze, layer};
+### intern
 
-let mut words = layer(&FrozenDictionary::default());
-let name = TextBytes::from(&b"name"[..]);
-let id = words.intern(name);
-let base = freeze(words);
-assert_eq!(base.find(name), TextLookup::Found(id));
-assert_eq!(base.text(id), name);
-```
+Assign ordinary and reserved IDs in a writable layer, freeze its contents and seed an independent worker.
+
+### lookup
+
+Find an ordinary spelling, borrow the bytes at an ID and compare the identity of frozen snapshots.
