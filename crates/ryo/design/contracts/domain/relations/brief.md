@@ -496,7 +496,7 @@ BoundPrograms. D1 keeps other worker-local records at first ask.
    | Entry | What it holds |
    |---|---|
    | `crate-relations` | (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49) |
-   | `domain-relations` | (`idiomatic.arch/domain@0.2.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
+   | `domain-relations` | (`idiomatic.arch/domain@0.2.2`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
    | `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` | (tm-entries.md:51) |
    | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
    | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
@@ -530,7 +530,7 @@ C = the contracts folder (`$SHEETS`).
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
 | C7 | a fixture can implement each use case in a few lines; a test drives the crate | local sinks and the private blanket-implementation test in tests.tsv | Builder |
-| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.0` | Integrator (`tm check`) |
+| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.2` | Integrator (`tm check`) |
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |

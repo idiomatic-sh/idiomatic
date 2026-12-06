@@ -746,7 +746,7 @@ paired String conversions`;
 - Rows V19, V36, V44 and V73 of tm-entries.md section 5.15 are resolved by the domain pattern (5g): `Lower` re-exported
   at the root, its three methods kept, `LowerService<E: LowerEnv>` (form B), `TryFrom` in `lower/types.rs`.
 
-**Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.2.0`):
+**Files.** The concept tree (PATTERN.md; files named only by primitive; `idiomatic.arch/domain@0.2.2`):
 
 See the complete [package directory tree](spec.md#plan-crate-directory-structure) and its source role ownership table.
 
@@ -885,7 +885,7 @@ load and target.
   cannot arise here: the table types this listing names are load-time data.
 - `dyn`: none; `LowerService` is generic over the comparisons and both catalogs.
 - Tastemaker: `fact-reads-through-lookup` must follow `plan_lowering` to its new path; `crate-plan` and `domain-plan`
-  (`idiomatic.arch/domain@0.2.0`, tm-entries.md) entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
+  (`idiomatic.arch/domain@0.2.2`, tm-entries.md) entries are new; the `layer-order` sets name `idiomatic-sh-ryo-plan`.
 
 ## 10. Decisions for the owner              (each: the example from the code; why; what we get; my recommendation)
 

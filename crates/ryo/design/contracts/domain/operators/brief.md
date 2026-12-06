@@ -581,7 +581,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | Entry | What it holds |
    |---|---|
    | `crate-operators` | `idiomatic.arch/crate`, package idiomatic-sh-ryo-operators, library ryo_operators; tm-entries.md:116 |
-   | `domain-operators` | `idiomatic.arch/domain@0.2.0`; tm-entries.md:117 |
+   | `domain-operators` | `idiomatic.arch/domain@0.2.2`; tm-entries.md:117 |
    | `internal-package-allowlist` | for operators' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-measure"]` (tm-entries.md:60) |
    | `operator-meaning-once` | re-point of line 69: calls `OperatorCall::*`; tm-entries.md:61 |
    | `item-fixtures` | re-point of line 62 |
