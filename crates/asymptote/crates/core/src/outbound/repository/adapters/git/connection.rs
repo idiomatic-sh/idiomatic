@@ -52,7 +52,7 @@ impl StagedConnection {
         }
         let tree = run(git(&source)
             .arg(super::constants::WRITE_TREE)
-            .env(super::constants::INDEX_FILE, &private_index)
+            .env(INDEX_FILE, &private_index)
             .env(
                 super::constants::OBJECT_DIRECTORY,
                 snapshot.join(super::constants::CLONE_OBJECTS),

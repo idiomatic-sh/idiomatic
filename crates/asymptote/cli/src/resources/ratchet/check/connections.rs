@@ -31,3 +31,21 @@ pub(crate) fn store(connections: &RatchetCheckConnections, root: &ProductRoot) -
         build: connections.build.clone(),
     }
 }
+
+/// Build a private Git checkout for commands reading the staged snapshot.
+///
+/// # Errors
+///
+/// Returns the Git or filesystem error if the staged tree could not be prepared.
+pub(super) fn staged(
+    request: &asymptote_core::inbound::use_cases::check::types::CheckRequest,
+) -> Result<
+    Option<asymptote_core::outbound::repository::factory::StagedConnection>,
+    asymptote_core::outbound::repository::errors::RepositoryError,
+> {
+    (request.against == asymptote_core::inbound::use_cases::check::types::Against::Staged)
+        .then(|| {
+            asymptote_core::outbound::repository::factory::StagedConnection::open(&request.start)
+        })
+        .transpose()
+}

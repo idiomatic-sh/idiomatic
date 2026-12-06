@@ -39,11 +39,11 @@ fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
 }
 
 /// A Git pathname uses slash separators, even on Windows.
-fn git_name(path: &Path) -> Vec<u8> {
+fn git_name(path: &Path) -> std::ffi::OsString {
     path.components()
-        .map(|part| part.as_os_str().as_encoded_bytes())
+        .map(Component::as_os_str)
         .collect::<Vec<_>>()
-        .join(&b'/')
+        .join(std::ffi::OsStr::new(super::constants::SEPARATOR))
 }
 
 /// Existing literal filenames take precedence over glob syntax. Other patterns are expanded by Git against
@@ -61,13 +61,20 @@ pub(super) fn filenames(
     let mut globs = Vec::new();
     for path in files {
         let name = git_name(&relative(Path::new(&*at.0), path)?);
-        if name.iter().any(|byte| GLOB_BYTES.contains(byte)) && path.symlink_metadata().is_err() {
-            let text = std::str::from_utf8(&name).map_err(|error| RepositoryError::Failed {
-                reason: format!("invalid glob '{}': {error}", path.display()),
+        if name
+            .as_encoded_bytes()
+            .iter()
+            .any(|byte| GLOB_BYTES.contains(byte))
+            && path.symlink_metadata().is_err()
+        {
+            let text = std::str::from_utf8(name.as_encoded_bytes()).map_err(|error| {
+                RepositoryError::Failed {
+                    reason: format!("invalid glob '{}': {error}", path.display()),
+                }
             })?;
             globs.push(format!(":(top,glob){text}"));
         } else {
-            let _new = names.insert(name);
+            let _new = names.insert(name.as_encoded_bytes().to_vec());
         }
     }
     if !globs.is_empty() {

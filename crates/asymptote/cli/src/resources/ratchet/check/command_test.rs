@@ -178,13 +178,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
         name: CaseName("a_hook_runs_the_groups_the_root_maps_it_to"),
         word: Word::Succeeds,
-        input: || (vec!["--hook", "pre-commit"], Scene::Lint(None)),
+        input: || (vec!["--hook", "pre-push"], Scene::Lint(None)),
         expect: Expect::Value((std::borrow::Cow::Borrowed(""), Outcome::Failure)),
     },
     Case {
         name: CaseName("a_hook_the_root_does_not_map_is_refused_naming_the_hooks_it_maps"),
         word: Word::Refuses,
-        input: || (vec!["--hook", "pre-push"], Scene::Lint(None)),
+        input: || (vec!["--hook", "post-merge"], Scene::Lint(None)),
         expect: Expect::error(Outcome::Failure),
     },
     Case {

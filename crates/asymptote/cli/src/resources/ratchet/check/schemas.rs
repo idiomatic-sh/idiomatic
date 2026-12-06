@@ -117,21 +117,12 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
     }
 }
 
-/// Mutually exclusive path sources for `check`.
-#[derive(Debug, clap::Args)]
-pub(super) struct PathArgumentsSchema {
-    /// Select targets by Git changes: working-tree (on disk vs HEAD), staged (check the index snapshot), or a revision (merge base to HEAD).
-    #[arg(long, value_name = "working-tree|staged|REV", conflicts_with = "files")]
-    diff: Option<String>,
-    /// Select targets matching these literal paths or quoted Git globs, relative to the invoking directory.
-    #[arg(value_name = "PATH_OR_GLOB")]
-    files: Vec<std::path::PathBuf>,
-}
-
 /// The arguments as the command line gives them, offered to the conversion.
 struct CheckArgumentsSchema<'a> {
-    /// Mutually exclusive path selectors parsed by clap.
-    paths: PathArgumentsSchema,
+    /// Git comparison source parsed by clap.
+    diff: Option<String>,
+    /// Positional filenames or Git globs supplied from the invoking directory.
+    files: Vec<std::path::PathBuf>,
     /// Optional hook supplying group selection.
     hook: Option<&'a str>,
     /// Whether the tools should apply fixes.
@@ -147,7 +138,6 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
 
     fn try_from(schema: CheckArgumentsSchema<'_>) -> Result<Self, Self::Error> {
         let edge = schema.edge;
-        let arguments = schema.paths;
         let words: Vec<Group> = schema
             .groups
             .iter()
@@ -156,12 +146,12 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
         if schema.fix && edge.writing == asymptote_core::domain::ratchet::types::Writing::DryRun {
             return Err(CheckSchemaError::FixDryRun);
         }
-        let against = match arguments.diff.as_deref() {
+        let mut against = match schema.diff.as_deref() {
             Some("staged") if schema.fix => return Err(CheckSchemaError::StagedFix),
             Some("staged") => Against::Staged,
             Some("working-tree") => Against::WorkingTree,
-            None if !arguments.files.is_empty() => Against::Files(
-                arguments
+            None if !schema.files.is_empty() => Against::Files(
+                schema
                     .files
                     .into_iter()
                     .map(|path| std::path::Path::new(edge.here.0.as_ref()).join(path))
@@ -171,10 +161,11 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
             Some(since) if since.trim().is_empty() => return Err(CheckSchemaError::EmptySince),
             Some(since) => Against::Since(Revision(since.into())),
         };
-        if schema.hook == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK)
-            && (against != Against::Lock || schema.fix)
-        {
-            return Err(CheckSchemaError::PreCommitPaths);
+        if schema.hook == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK) {
+            if against != Against::Lock || schema.fix {
+                return Err(CheckSchemaError::PreCommitPaths);
+            }
+            against = Against::Staged;
         }
         Ok(Self {
             start: edge.start.clone(),
@@ -266,14 +257,16 @@ pub(super) fn layout(layout: Layout, format: Format) -> Result<(), CheckSchemaEr
 ///
 /// `EmptySince` for a `--diff` that names nothing; `FixDryRun` for a `--fix` under `--dry-run`.
 pub(super) fn request(
-    paths: PathArgumentsSchema,
+    diff: Option<String>,
+    files: Vec<std::path::PathBuf>,
     hook: Option<&str>,
     fix: bool,
     groups: Vec<String>,
     edge: &crate::edge::Edge,
 ) -> Result<CheckRequest, CheckSchemaError> {
     CheckArgumentsSchema {
-        paths,
+        diff,
+        files,
         hook,
         fix,
         groups,

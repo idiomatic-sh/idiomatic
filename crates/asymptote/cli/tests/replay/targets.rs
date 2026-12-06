@@ -24,11 +24,18 @@ fn invoked(product: &Path, arguments: &[&str]) -> Vec<String> {
 fn reported(output: &std::process::Output) -> Vec<String> {
     assert!(output.status.success(), "{}", said(output));
     let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON report");
-    json["tools"]
+    json.get("tools")
+        .expect("tools")
         .as_array()
         .expect("reported checks")
         .iter()
-        .map(|tool| tool["id"].as_str().expect("tool id").to_owned())
+        .map(|tool| {
+            tool.get("id")
+                .expect("id")
+                .as_str()
+                .expect("tool id")
+                .to_owned()
+        })
         .collect()
 }
 
@@ -241,12 +248,12 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
         "working-tree",
         "--json",
     ];
-    assert!(reported(&asymptote(&member, &dirty)).is_empty());
+    assert_eq!(reported(&asymptote(&member, &dirty)), Vec::<String>::new());
     std::fs::write(member.join("src/data"), "staged").expect("stage modified file");
     git(repo, &["add", "member/src/data"]);
     std::fs::write(member.join("src/data"), "base").expect("restore HEAD on disk");
     std::fs::write(member.join("tests/x.ignored"), "ignore").expect("ignored untracked file");
-    assert!(reported(&asymptote(&member, &dirty)).is_empty());
+    assert_eq!(reported(&asymptote(&member, &dirty)), Vec::<String>::new());
     let path = "src/new [1].rs";
     std::fs::write(member.join(path), "new").expect("untracked");
     std::fs::remove_file(member.join("tests/test")).expect("unstaged deletion");
@@ -280,7 +287,7 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
     assert_eq!(
         reported(&asymptote(
             &member,
-            &["check", "src/*.rs", "src/*", "tests/never*.rs", "--json"]
+            &["check", "src/*.rs", "src/*", "tests/*.missing", "--json"]
         )),
         ["source"]
     );
@@ -307,6 +314,6 @@ fn editor_paths_and_working_tree_use_the_actual_product_root_and_net_bytes_on_di
         asymptote(&member, &["check", "src/data", "--diff", "working-tree"])
             .status
             .code()
-            .is_some_and(|code| code != 0)
+            .is_some_and(|code| code != 0_i32)
     );
 }

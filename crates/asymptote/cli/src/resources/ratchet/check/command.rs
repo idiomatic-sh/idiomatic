@@ -14,9 +14,12 @@ use crate::outcome::Outcome;
     after_help = "Examples:\n  asymptote check --groups edit src/lib.rs\n  asymptote check --groups commit --diff working-tree\n  asymptote check --groups commit --diff staged\n  asymptote check --groups ci --diff origin/main\n  asymptote check\n  asymptote check --fix --format sarif\n  asymptote check --groups lint,check\n  asymptote check --groups perf\n  asymptote check --hook pre-commit\n\nGroups: every tool in asymptote.toml declares one or more labels in `groups`; its `output` is read the same in any group. A plain `check` runs every tool, and `--groups a,b` each tool labelled a or b once, including a tool in both. Tools outside the groups named are not run, not reported, and their lock records are not judged. Each selected tool executes its literal argv on every check.\n\nHooks: the root asymptote.toml's `[hooks]` table maps a git hook to the groups it runs (none when it has no `[hooks]` table, which `--hook` refuses), and `asymptote init` installs a script for each that runs `asymptote check --hook <name>`. Inside a member, `--hook` reads the root's table. Pre-commit runs matching targeted tools against the index snapshot. Untargeted tools stay eligible with --diff or a full run.\n\nPerf: a tool with `output = \"bmf\"` reports medians with an optional spread (`lower_value`, `upper_value`). A run whose `lower_value` is over its record's best fails; one with no record fails as unseeded (seed it with `asymptote up --reason <why> --tool <id>`); one whose `upper_value` is under the best rewrites the best to the run's `value` in the lock, and passes: this is the one place `check` writes the lock, and only a plain check writes it (`--fix` and `--diff` never do), so commit it. A run that reports no spread is compared by its `value` alone. A tool's `tolerance-percent` table lets a measure it names rise that many whole percent over its best before the run fails.\n\nWorkspace: at a root whose asymptote.toml names `members` (globs of directories that each hold an asymptote.toml), `check` runs the root's tools, then each member's against its own lock and report, and prefixes each line with the member's path; it ends as the worst of them (2 a tool failed, 1 new or resolved, 0 clean). Inside a member it runs that member alone."
 )]
 pub struct CheckArguments {
-    /// Select checks by one path source.
-    #[command(flatten)]
-    pub(super) paths: super::schemas::PathArgumentsSchema,
+    /// Select targets by Git changes: working-tree (on disk vs HEAD), staged (check the index snapshot), or a revision (merge base to HEAD).
+    #[arg(long, value_name = "working-tree|staged|REV", conflicts_with = "files")]
+    pub(super) diff: Option<String>,
+    /// Select targets matching these literal paths or quoted Git globs, relative to the invoking directory.
+    #[arg(value_name = "PATH_OR_GLOB")]
+    pub(super) files: Vec<std::path::PathBuf>,
     /// Run each tool's fix command first, saying on stderr each one that fails; the lock is never written.
     #[arg(long)]
     pub(super) fix: bool,
@@ -39,7 +42,8 @@ pub(super) fn answer(
 ) -> Result<(impl crate::output::Encoded + use<>, Outcome), Outcome> {
     let hook = arguments.hook.clone();
     let mut request = super::schemas::request(
-        arguments.paths,
+        arguments.diff,
+        arguments.files,
         hook.as_deref(),
         arguments.fix,
         arguments.groups,
@@ -52,20 +56,12 @@ pub(super) fn answer(
             Outcome::Error,
         )
     };
-    let staged = request.against
-        == asymptote_core::inbound::use_cases::check::types::Against::Staged
-        || hook.as_deref() == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK);
-    let snapshot = staged
-        .then(|| {
-            asymptote_core::outbound::repository::factory::StagedConnection::open(&request.start)
-        })
-        .transpose()
-        .map_err(|error| {
-            crate::output::fail(
-                &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
-                Outcome::Error,
-            )
-        })?;
+    let snapshot = super::connections::staged(&request).map_err(|error| {
+        crate::output::fail(
+            &asymptote_core::inbound::use_cases::check::errors::CheckError::from(error),
+            Outcome::Error,
+        )
+    })?;
     request.start = snapshot
         .as_ref()
         .map_or(request.start, |snapshot| snapshot.start().clone());
