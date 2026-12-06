@@ -93,7 +93,8 @@ def test_git_repo_and_checkout_path_determine_product_identity(tmp_path):
         audit.check_source(tmp_path, dict(pkg, source=source.replace("idiomatic-sh", "mirror")), {}, {}, {})
 
 
-def test_source_replacement_requires_registered_identity(tmp_path):
+def test_source_replacement_requires_registered_identity(tmp_path, monkeypatch):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo-home"))
     tool = package(tmp_path / "tools/tool", "tool")
     config = tool.parent / ".cargo/config.toml"
     config.parent.mkdir()
@@ -130,3 +131,48 @@ def test_historical_product_is_identified_without_its_repository_hint(tmp_path):
     pkg = dict(name="unusual-history", version="0.1.0", source=audit.CRATES_IO, manifest_path=str(archive))
     with pytest.raises(ValueError, match="crates.io product unusual-history"):
         audit.check_source(tmp_path, pkg, {}, {}, {})
+
+@pytest.mark.parametrize("setting", [
+    '[patch.crates-io]\nserde={path="../product"}',
+    'paths=["../product"]',
+    'include=["other.toml"]',
+])
+def test_overrides_inside_tool_or_cargo_home(tmp_path, monkeypatch, setting):
+    cargo_home = tmp_path / "cargo-home"
+    cargo_home.mkdir()
+    monkeypatch.setenv("CARGO_HOME", str(cargo_home))
+    tool = package(tmp_path / "tools/tool", "tool")
+    for location in (tool.parent / ".cargo", cargo_home):
+        location.mkdir(exist_ok=True)
+        config = location / "config.toml"
+        config.write_text(setting)
+        with pytest.raises(ValueError, match=str(config)):
+            audit.check_configuration(tmp_path, tool)
+        config.unlink()
+    monkeypatch.setenv("CARGO_SOURCE_CRATES_IO_REPLACE_WITH", "elsewhere")
+    with pytest.raises(ValueError, match="CARGO_SOURCE_CRATES_IO_REPLACE_WITH"):
+        audit.check_configuration(tmp_path, tool)
+
+
+def test_complete_offline_audit_and_fetch_on_workspace_members(tmp_path, monkeypatch, capsys):
+    monkeypatch.setenv("CARGO_HOME", str(tmp_path / "cargo-home"))
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    (tmp_path / "asymptote.toml").write_text('members=["crates/*"]')
+    tool = package(tmp_path / "tools/tool", "tool", '[dependencies]\nhelper={path="helper"}')
+    helper = package(tool.parent / "helper", "helper")
+    helper.write_text(helper.read_text().replace("[workspace]", ""))
+    tool.write_text(tool.read_text().replace("[workspace]", '[workspace]\nmembers=["helper"]'))
+    graph(tmp_path, tool)
+    audit.audit(tmp_path, fetch=True)
+    assert capsys.readouterr().out.count("0.1.0 tools/") == 2
+
+
+def test_git_dependency_can_use_another_registered_global_package(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    manifest = package(tmp_path / "tools/other", "other")
+    source = "git+https://github.com/idiomatic-sh/idiomatic.git#" + "a" * 40
+    pkg = dict(name="other", version="0.1.0", source=source, manifest_path=str(manifest))
+    registered = {"other": Path("tools/other/Cargo.toml")}
+    assert "git=" in audit.check_source(tmp_path, pkg, {}, {}, registered)
+    external = dict(pkg, source=source.replace("idiomatic-sh/idiomatic", "rust-lang/rust-clippy"))
+    assert "rust-lang/rust-clippy" in audit.check_source(tmp_path, external, {}, {}, {})

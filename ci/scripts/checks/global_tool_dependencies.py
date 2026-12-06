@@ -63,8 +63,8 @@ def check_configuration(root, manifest):
             data = tomllib.loads(config.read_text())
             if any("replace-with" in source for source in data.get("source", {}).values()):
                 raise ValueError(f"unregistered Cargo source replacement in {config}")
-            if data.get("paths") or data.get("include"):
-                raise ValueError(f"unregistered Cargo path override or included config in {config}")
+            if data.get("patch") or data.get("paths") or data.get("include"):
+                raise ValueError(f"unregistered Cargo patch, path override or included config in {config}")
     for key in os.environ:
         if key.startswith("CARGO_SOURCE_") or key == "CARGO_PATHS":
             raise ValueError(f"unregistered Cargo dependency source override: {key}")

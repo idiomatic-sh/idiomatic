@@ -127,6 +127,7 @@ jobs:
             crates/asymptote -> ../../target
             crates/tastemaker -> ../../target
             crates/ryo -> ../../target
+            tools/lints -> ../../target
       # The installed tools, restored whole while the tool table is unchanged: install.py then leaves every tool at its declared
       # version as it is.
       - id: cargo_bin_cache

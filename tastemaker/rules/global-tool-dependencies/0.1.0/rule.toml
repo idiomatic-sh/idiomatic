@@ -1,5 +1,5 @@
 description = "A repository-global Cargo tool can depend on other global tools and external packages."
-why = "Global tooling must build independently of each product, including product-owned helpers and fixtures. Enforce the direction on every direct Cargo package edge. Every local target of a global tool must itself be a global tool, so a product cannot enter transitively through another repository helper. Workspace membership and unused dependency catalog entries do not link two packages."
+why = "Global tooling must build independently of each product, including product-owned helpers and fixtures. Enforce the direction on every direct Cargo package edge. Every local target of a global tool must itself be a global tool, so a product cannot enter transitively through another repository helper. Workspace membership and unused dependency catalog entries do not link two packages. The companion Cargo gate resolves filesystem symlinks and checks archived dependency provenance."
 
 query = '''
 let deps = select source, target, package, kind, origin from "package-dependency" where kind = "normal" or kind = "dev" or kind = "build";
@@ -8,7 +8,10 @@ let nested_sources = project(from=nested, columns=["source", "target", "package"
 let root_source = select * from deps where source = "tools/Cargo.toml";
 let global_sources = union(left=nested_sources, right=root_source);
 let paths = select source, target, package, kind from global_sources where origin = "path";
-let resolved = select l.source as source, l.target as target, l.package as package, l.kind as kind from global_sources as l join "filesystem.file" as r on l.target = r.path;
+let target_manifests = capture(from=global_sources, path="target", pattern="{*folder}/Cargo.toml", captures=["folder"]);
+let nested_resolved = project(from=target_manifests, columns=["source", "target", "package", "kind"]);
+let root_resolved = select source, target, package, kind from global_sources where target = "Cargo.toml";
+let resolved = union(left=nested_resolved, right=root_resolved);
 let local = union(left=paths, right=resolved);
 let global_targets = capture(from=local, path="target", pattern="tools/{*other}/Cargo.toml", captures=["other"]);
 let nested_allowed = project(from=global_targets, columns=["source", "target", "package", "kind"]);
@@ -26,7 +29,7 @@ message = "global tool `{file}` has a {kind} dependency on `{package}` outside g
 help = "Keep product-specific code in the product. Pass inputs into shared tools, or use an independently owned global package."
 
 [given]
-include = ["**/Cargo.toml"]
+include = ["tools/**/Cargo.toml"]
 files.'Cargo.toml' = '''
 [workspace]
 resolver = "3"
