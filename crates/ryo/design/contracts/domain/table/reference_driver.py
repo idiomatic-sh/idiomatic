@@ -1,6 +1,9 @@
 """Overlay only the shared benchmark driver on the old package for an A/B run."""
 
-import shutil, sys, subprocess
+import shutil
+import subprocess
+import sys
+import tomllib
 from pathlib import Path
 
 if len(sys.argv) != 2:
@@ -24,34 +27,56 @@ if (
 new = Path(__file__).resolve().parents[4]
 old = reference / "crates/ryo"
 pkg = Path("crates/domain/idiomatic-sh-ryo-table")
-for f in (Path("Cargo.toml"), Path("Cargo.lock"), pkg / "Cargo.toml"):
-    shutil.copy2(new / f, old / f)
-for d in ("crates/benchmark/replay", pkg / "tests/fixtures", pkg / "benches"):
-    shutil.copytree(new / d, old / d, dirs_exist_ok=True)
-# Bench-only shim for the baseline's three-argument API. The old production src is unchanged.
+# The reference uses the candidate's real Cargo graph, collector and verification code.
+# The table implementation under comparison stays exactly as recorded by Git.
+joined = Path("joined")
+(old / joined).mkdir(exist_ok=True)
+for name in ("Cargo.toml", "Cargo.lock"):
+    shutil.copy2(new / joined / name, old / joined / name)
+members = tomllib.loads((new / joined / "Cargo.toml").read_text())["workspace"]["members"]
+for member in members:
+    current = (new / joined / member).resolve()
+    previous = old / current.relative_to(new)
+    if current == new / pkg:
+        shutil.copy2(current / "Cargo.toml", previous / "Cargo.toml")
+        for dev in ("benches", "tests"):
+            shutil.copytree(current / dev, previous / dev, dirs_exist_ok=True)
+    else:
+        shutil.copytree(current, previous, ignore=shutil.ignore_patterns("target"), dirs_exist_ok=True)
+
+# Only the baseline has three-argument builds. Adapt the two benchmark calls to that API.
 p = old / pkg / "benches/suites/row_lookup.rs"
-s = (
-    p.read_text()
-    .replace(
-        "use ryo_table::row_lookup::service as row_lookup;",
-        "use super::baseline as row_lookup;",
-    )
-    .replace(
-        "use ryo_table::row_lookup::service as index;", "use self::baseline as index;"
-    )
-)
+s = p.read_text()
+binding = "use ryo_table::row_lookup::service as index;"
+if s.count(binding) != 1:
+    raise SystemExit("cannot locate the row_lookup workload binding")
+s = s.replace(binding, "use self::baseline as index;")
 s += """
 mod baseline {
-    pub(super) use ryo_table::row_lookup::service::{get,give_back,take_keys};
-    use ryo_table::{ColumnIndex,RowCount,RowNumber,IndexKey,IndexSpare,row_lookup::service};
+    pub(super) use ryo_table::row_lookup::service::{get, give_back, key_of, take_keys};
     use ryo_measure::Instruments;
-    pub(super) fn build<I: Instruments>(rows:RowCount, key:impl Fn(RowNumber)->IndexKey, spare:&mut IndexSpare, _: &I)->ColumnIndex{service::build(rows,key,spare)}
-    pub(super) fn from_keys<I: Instruments>(rows:RowCount, keys:Vec<IndexKey>, spare:&mut IndexSpare, kit:&I)->ColumnIndex{
-        let start=kit.enter("table.row_lookup.build".into());
-        let count=u64::try_from(usize::from(rows)).expect("reference row count");
-        let built=service::from_keys(rows,keys,spare);
+    use ryo_table::{ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber, row_lookup::service};
+
+    pub(super) fn build<I: Instruments>(
+        rows: RowCount,
+        key: impl Fn(RowNumber) -> IndexKey,
+        spare: &mut IndexSpare,
+        _: &I,
+    ) -> ColumnIndex {
+        service::build(rows, key, spare)
+    }
+
+    pub(super) fn from_keys<I: Instruments>(
+        rows: RowCount,
+        keys: Vec<IndexKey>,
+        spare: &mut IndexSpare,
+        kit: &I,
+    ) -> ColumnIndex {
+        let start = kit.enter(ryo_measure::instruments::service::point_literal(b"table.row_lookup.build"));
+        let count = u64::try_from(usize::from(rows)).expect("reference row count");
+        let index = service::from_keys(rows, keys, spare);
         kit.leave(start, count.into(), count.into());
-        built
+        index
     }
 }
 """
