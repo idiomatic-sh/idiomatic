@@ -248,11 +248,11 @@ Rust `#[test]` functions. `ReplayCase` applies to benchmarks. Domain tests need 
 | `tests/fixtures/<subject>/<case>/case.toml` | Identify the case and its crate-owned input and expected-output files. |
 | `benches/suites/<subject>.rs` | Implement `ReplayCase` for the covered domain service. `benches/performance.rs` drives it. |
 
-Keep the Cargo roots thin. In each root, include the subject file as a Rust module named for its subject.
+Keep the Cargo roots thin. Register each subject and its role through native Rust child modules.
 For example, the `contracts` target can declare
-`#[path = "suites/instruments/contract.rs"] mod instruments;`. Identify a passing case by its Cargo target
+`mod suites { mod instruments { mod contract; } }`. Identify a passing case by its Cargo target
 and exact libtest name, including nested modules. Here that pair can be `contracts` and
-`instruments::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
+`suites::instruments::contract::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
 Use only the support roles in the table, and add a role file when a suite needs it. The port may be
 owned by another crate. Operators can provide a fake for table's `Tables` port under `tests/support/tables/`.
 A row key can have

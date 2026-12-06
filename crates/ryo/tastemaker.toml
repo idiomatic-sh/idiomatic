@@ -1584,46 +1584,6 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs"
-description = "The allocation target measures the public table API."
-
-[[templates]]
-template = "idiomatic.arch/test-group-module"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures.rs"
-description = "The contract's unit tests share the integration target's private support modules."
-
-[[templates]]
-template = "idiomatic.arch/test-group-module"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support.rs"
-description = "The allocation target declares its private support modules here."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/reads.rs"
-description = "Private allocation checks read and write through the table contract."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/crossings.rs"
-description = "Counters for calls at the mock store boundary."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/packed.rs"
-description = "One part of the private store for the table allocation tests."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/reader.rs"
-description = "One part of the private store for the table allocation tests."
-
-[[templates]]
-template = "idiomatic.arch/local-test-support"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store/model/writer.rs"
-description = "One part of the private store for the table allocation tests."
-
-[[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
 file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
 description = "The benchmark's table writer and the executable test for incomplete timing data."
@@ -1791,3 +1751,62 @@ template = "idiomatic.arch/doc-page"
 file = "crates/domain/AGENTS.md"
 params = { page = "AGENTS" }
 description = "Contributor instructions that route domain work to the shared ownership skill."
+
+[[rules]]
+alias = "domain-table-files"
+rule = "idiomatic.ryo/domain-package-files"
+include = ["crates/domain/idiomatic-sh-ryo-table/**"]
+[rules.params]
+links = [{ path = "crates/domain/idiomatic-sh-ryo-table/LICENSE", target = "../../../../../LICENSE" }]
+inventory = [
+  { path = "crates/domain/idiomatic-sh-ryo-table/Cargo.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/LICENSE" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/README.md" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_key.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/table.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/lib.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/store_factory/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/constants.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/errors.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/errors_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/interface.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/interface_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/schema.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/schema_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/service.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/service_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/table/types_test.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/case.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/django-index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/fake.rs" },
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/django-index.bin"
+description = "The replay payload declared by the sibling case manifest."

@@ -1,4 +1,4 @@
-description = "Each src/<concept>/service.rs has a benches/<concept>/workload.rs in its crate. Each benchmark concept has a source service."
+description = "Each src/<concept>/service.rs has a benches/suites/<concept>.rs in its crate. Each benchmark concept has a source service."
 why = "The service owns observable behavior. A workload exercises that behavior in the corresponding benchmark directory. Data and interface declarations alone create no workload obligation. The Cargo manifest anchors diagnostics to the crate whose coverage needs attention."
 
 query = '''
@@ -15,28 +15,25 @@ let member-service-keys = project(from=member-services, columns=["root", "concep
 let top-service-keys = project(from=top-services, columns=["root", "concept"]);
 let services = union(left=member-service-keys, right=top-service-keys);
 
-let member-bench-files = capture(from=files, path="path", pattern="{*root}/benches/{concept}/{*file}", captures=["root", "concept", "file"]);
-let root-bench-files = capture(from=files, path="path", pattern="benches/{concept}/{*file}", captures=["concept", "file"]);
-let top-bench-files = extend(from=root-bench-files, values={"root": "/"});
-let member-bench-roles = project(from=member-bench-files, columns=["root", "concept", "file"]);
-let top-bench-roles = project(from=top-bench-files, columns=["root", "concept", "file"]);
-let bench-roles = union(left=member-bench-roles, right=top-bench-roles);
-let subjects = project(from=bench-roles, columns=["root", "concept"]);
-let workloads = select root, concept from bench-roles where file = "workload.rs";
-
-let uncovered = antijoin(left=services, right=workloads, left-on=["root", "concept"], right-on=["root", "concept"]);
-let unowned = antijoin(left=subjects, right=services, left-on=["root", "concept"], right-on=["root", "concept"]);
-let workload-gaps = extend(from=uncovered, values={"side": "benches", "role": "workload"});
-let service-gaps = extend(from=unowned, values={"side": "src", "role": "service"});
-let gaps = union(left=workload-gaps, right=service-gaps);
-let findings = select m.path as path, g.concept as concept, g.side as side, g.role as role from gaps as g join manifests as m on g.root = m.root;
+let member-benches = capture(from=files, path="path", pattern="{*root}/benches/suites/{concept}.rs", captures=["root", "concept"]);
+let root-benches = capture(from=files, path="path", pattern="benches/suites/{concept}.rs", captures=["concept"]);
+let top-benches = extend(from=root-benches, values={"root": "/"});
+let member-bench-keys = project(from=member-benches, columns=["root", "concept"]);
+let top-bench-keys = project(from=top-benches, columns=["root", "concept"]);
+let benches = union(left=member-bench-keys, right=top-bench-keys);
+let missing = antijoin(left=services, right=benches, left-on=["root", "concept"], right-on=["root", "concept"]);
+let extra = antijoin(left=benches, right=services, left-on=["root", "concept"], right-on=["root", "concept"]);
+let missing-benches = extend(from=missing, values={"side": "missing replay"});
+let orphan-benches = extend(from=extra, values={"side": "missing source service"});
+let gaps = union(left=missing-benches, right=orphan-benches);
+let findings = select m.path as path, g.concept as concept, g.side as side from gaps as g join manifests as m on g.root = m.root;
 emit findings subject "path" key("concept", "side");
 '''
 
 [diagnostic]
 primary = "path"
-message = "this crate is missing `{side}/{concept}/{role}.rs`"
-help = "Give each source service a workload under the same benchmark concept. Keep benchmark subjects with the service they exercise."
+message = "{side} for {concept}"
+help = "Give each source service a matching ReplayCase suite in this crate. Keep benchmark subjects with the service they exercise."
 
 [given]
 include = ["**"]
@@ -46,7 +43,7 @@ id = "unseen-service-and-declarations"
 scenario = "A newly named service has a workload. Schema and interface concepts, nested files named service.rs, test files and harness files create no obligation."
 given.files.'Cargo.toml' = '[package]'
 given.files.'src/alpha/service.rs' = ''
-given.files.'benches/alpha/workload.rs' = ''
+given.files.'benches/suites/alpha.rs' = ''
 given.files.'benches/alpha/elapsed.rs' = ''
 given.files.'src/beta/schema.rs' = ''
 given.files.'src/gamma/interface.rs' = ''
@@ -78,7 +75,7 @@ id = "benchmark-without-service"
 scenario = "A workload or metric alongside only a source schema has no matching service."
 given.files.'Cargo.toml' = '[package]'
 given.files.'src/beta/schema.rs' = ''
-given.files.'benches/beta/workload.rs' = ''
+given.files.'benches/suites/beta.rs' = ''
 given.files.'benches/beta/cpu.rs' = ''
 then.findings = [{ path = "Cargo.toml" }]
 
@@ -87,7 +84,7 @@ id = "renamed-service"
 scenario = "A one-sided rename reports the missing workload and the orphaned benchmark."
 given.files.'engine/Cargo.toml' = '[package]'
 given.files.'engine/src/alpha/service.rs' = ''
-given.files.'engine/benches/beta/workload.rs' = ''
+given.files.'engine/benches/suites/beta.rs' = ''
 then.findings = [{ path = "engine/Cargo.toml" }, { path = "engine/Cargo.toml" }]
 
 [[scenarios]]
@@ -96,5 +93,5 @@ scenario = "A different crate's workload cannot cover a service of the same name
 given.files.'workspace/one/Cargo.toml' = '[package]'
 given.files.'workspace/one/src/fresh/service.rs' = ''
 given.files.'workspace/two/Cargo.toml' = '[package]'
-given.files.'workspace/two/benches/fresh/workload.rs' = ''
+given.files.'workspace/two/benches/suites/fresh.rs' = ''
 then.findings = [{ path = "workspace/one/Cargo.toml" }, { path = "workspace/two/Cargo.toml" }]
