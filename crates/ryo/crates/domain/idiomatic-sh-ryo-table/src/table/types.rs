@@ -13,17 +13,17 @@ pub(super) type EncodedCount = [u8; size_of::<usize>()];
 pub(super) type EncodedPosition = [u8; 4];
 
 /// Unsigned storage of one table cell word.
-pub(super) type CellWordStorage = u64;
+type CellWordStorage = u64;
 /// Machine-width item count stored in a table.
-pub(super) type CountStorage = usize;
+type CountStorage = usize;
 /// Wire ordinal carried by a file position.
-pub(super) type PositionStorage = u32;
+type PositionStorage = u32;
 /// Wire ordinal carried by a byte offset.
-pub(super) type OffsetStorage = u32;
+type OffsetStorage = u32;
 /// Text borrowed from an already validated column name.
-pub(super) type BorrowedColumnSpelling<'a> = &'a str;
+type BorrowedColumnSpelling<'a> = &'a str;
 /// Owned storage retained by a column name.
-pub(super) type OwnedColumnSpelling = Box<str>;
+type OwnedColumnSpelling = Box<str>;
 
 /// One cell word interpreted according to its column kind.
 ///
