@@ -1,13 +1,15 @@
 //! Replay and synthetic growth cases for `row_lookup`.
 
-use crate::{check_count, fixture};
 use divan::Bencher;
 use ryo_measure::Instruments;
-use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
+use ryo_replay::{Preparation, ReplayCase};
 use ryo_table::row_lookup::service as index;
 use ryo_table::{CellWord, ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber};
 use std::collections::BTreeMap;
 use std::hint::black_box;
+
+// All four replays and the contract tests share this Django index decoder.
+include!("../../tests/support/row_lookup/builder.rs");
 
 /// Dense, one-cell key equal to the source row ordinal.
 fn ordinal_key(row: RowNumber) -> IndexKey {

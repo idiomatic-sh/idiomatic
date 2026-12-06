@@ -22,10 +22,7 @@ const OPERATIONS: [&str; 9] = [
 ];
 
 use divan::Bencher;
-use ryo_replay::Suite;
-
-// The four replay cases share the same decoder as the table contract tests.
-include!("../tests/support/row_lookup/builder.rs");
+use ryo_replay::{Capture, ReplayError, Suite};
 
 /// Replay each table service against its recorded Django inputs.
 fn replay() -> Result<(), ReplayError> {

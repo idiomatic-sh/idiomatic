@@ -1,6 +1,6 @@
 //! Replay and synthetic growth cases for table.
 
-use crate::{check_count, fixture};
+use super::row_lookup::{check_count, fixture};
 use divan::Bencher;
 use ryo_measure::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
