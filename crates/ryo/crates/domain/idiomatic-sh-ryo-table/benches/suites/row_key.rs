@@ -41,7 +41,7 @@ pub(crate) mod elapsed {
     }
 }
 use ryo_measure::Instruments;
-use ryo_replay::{Capture, OperationId, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::{CellWord, InlineKey};
 use std::borrow::Borrow;
 
@@ -60,13 +60,16 @@ impl<I: Instruments> ReplayCase<I> for FromCellsReplay {
     fn prepare(
         capture: &Capture,
         _kit: I,
-    ) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = capture::fixture::<Fixture>(capture)?.row_keys;
         capture::check_count(capture, <Self as ReplayCase<I>>::OPERATION, data.len())?;
         let output = Vec::with_capacity(data.len());
         let words = |raw: Vec<u64>| raw.into_iter().map(CellWord::from).collect::<Vec<_>>();
         let (inputs, expected) = data.into_iter().map(|(i, e)| (words(i), words(e))).unzip();
-        Ok(((inputs, output), expected))
+        Ok(Preparation {
+            prepared: (inputs, output),
+            expected,
+        })
     }
     fn run((inputs, keys): &mut Self::Prepared) -> Self::Output<'_> {
         keys.extend(

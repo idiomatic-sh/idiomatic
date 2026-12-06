@@ -14,16 +14,27 @@ pub(crate) struct Elapsed {
     pub cpu: Duration,
 }
 
+/// Marks recorded at the start of one measured interval.
+pub(crate) struct SampleClock {
+    /// Starting monotonic clock reading.
+    pub wall: Instant,
+    /// Starting CPU reading for the current thread.
+    pub cpu: ThreadTime,
+}
+
 /// Start a paired wall and thread CPU sample.
-pub(crate) fn start() -> (Instant, ThreadTime) {
+pub(crate) fn start() -> SampleClock {
     let cpu = ThreadTime::now();
-    (Instant::now(), cpu)
+    SampleClock {
+        wall: Instant::now(),
+        cpu,
+    }
 }
 
 /// Finish both readings before any verification or formatting.
-pub(crate) fn elapsed((wall, cpu): (Instant, ThreadTime)) -> Elapsed {
+pub(crate) fn elapsed(start: &SampleClock) -> Elapsed {
     Elapsed {
-        wall: wall.elapsed(),
-        cpu: cpu.elapsed(),
+        wall: start.wall.elapsed(),
+        cpu: start.cpu.elapsed(),
     }
 }

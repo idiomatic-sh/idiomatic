@@ -1,4 +1,5 @@
 //! Run verified captures through production Ryo operations.
+mod arguments;
 mod artifacts;
 mod capture;
 mod case;
@@ -17,7 +18,7 @@ mod suite;
 mod suite_test;
 
 pub use capture::Capture;
-pub use case::ReplayCase;
+pub use case::{Preparation, ReplayCase};
 pub use error::ReplayError;
 pub use operation::OperationId;
 pub use suite::{RecordingKit, ReplaySuite as Suite};

@@ -1,7 +1,7 @@
 //! Read-only access to verified inputs and reference observations.
 use super::{
-    artifacts::{Artifacts, PointCounts},
-    error::ReplayError,
+    artifacts::{Artifacts, Calls, CaptureManifestDigest, PointCounts, RecordedName},
+    error::{ReplayError, ReplayProblem},
     operation::OperationId,
 };
 use std::{
@@ -26,16 +26,16 @@ impl Capture {
     ///
     /// Reports unreadable files, invalid provenance, an incorrect digest or missing capture roles.
     pub fn load(path: &Path) -> Result<Self, ReplayError> {
-        crate::composition::load(path)
+        crate::composition::load(path).map(Self)
     }
 
     /// Return the manifest identity printed with each sample.
-    pub(crate) fn digest(&self) -> &str {
+    pub(crate) fn digest(&self) -> &CaptureManifestDigest {
         &self.0.digest
     }
 
     /// Look up the operation count when this capture includes one.
-    pub(crate) fn declared_count(&self, operation: OperationId) -> Option<u64> {
+    pub(crate) fn declared_count(&self, operation: OperationId) -> Option<Calls> {
         self.0.operations.get(<&str>::from(operation)).copied()
     }
 
@@ -43,7 +43,7 @@ impl Capture {
     pub(crate) fn check_points(
         &self,
         operation: OperationId,
-        actual: &BTreeMap<&str, PointCounts>,
+        actual: &BTreeMap<&RecordedName, PointCounts>,
     ) -> Result<(), ReplayError> {
         let operation: &str = operation.into();
         let mut expected = BTreeMap::new();
@@ -51,12 +51,9 @@ impl Capture {
             .0
             .points
             .iter()
-            .filter(|point| point.operation == operation)
+            .filter(|point| point.operation.0 == operation)
         {
-            if expected
-                .insert(record.name.as_str(), record.counts)
-                .is_some()
-            {
+            if expected.insert(&record.name, record.counts).is_some() {
                 return Err(ReplayError::new(format!(
                     "duplicate expected point {}",
                     record.name
@@ -79,6 +76,7 @@ impl Capture {
     pub fn operation_count(&self, operation: OperationId) -> Result<u64, ReplayError> {
         let name: &str = operation.into();
         self.declared_count(operation)
+            .map(|count| count.0)
             .ok_or_else(|| ReplayError::new(format!("missing capture count for {name}")))
     }
 
@@ -89,7 +87,7 @@ impl Capture {
     /// Reports a case whose input must instead be selected by name.
     pub fn only_input(&self) -> Result<&[u8], ReplayError> {
         let [name] = self.0.inputs.as_slice() else {
-            return Err(ReplayError::new("expected a single input artifact"));
+            return Err(ReplayProblem::AmbiguousInput.into());
         };
         self.artifact(name)
     }
@@ -108,13 +106,7 @@ impl Capture {
         self.0
             .files
             .get(name)
-            .map(Vec::as_slice)
+            .map(|artifact| artifact.0.as_slice())
             .ok_or_else(|| ReplayError::new(format!("missing capture file {}", name.display())))
-    }
-}
-
-impl From<Artifacts> for Capture {
-    fn from(artifacts: Artifacts) -> Self {
-        Self(artifacts)
     }
 }

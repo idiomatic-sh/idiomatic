@@ -229,6 +229,11 @@ operation accepts the existing `Instruments` contract. A replay can call the sam
 checkout with only the owning package and its dependencies.
 
 ```rust
+pub struct Preparation<State, Oracle> {
+    pub prepared: State,
+    pub expected: Oracle,
+}
+
 pub trait ReplayCase<I: Instruments> {
     const OPERATION: OperationId;
 
@@ -241,7 +246,7 @@ pub trait ReplayCase<I: Instruments> {
     fn prepare(
         capture: &Capture,
         kit: I,
-    ) -> Result<(Self::Prepared, Self::Expected), ReplayError>;
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError>;
 
     fn run<'a>(state: &'a mut Self::Prepared) -> Self::Output<'a>;
 
@@ -253,6 +258,9 @@ pub trait ReplayCase<I: Instruments> {
         Self::Prepared: 'a;
 }
 ```
+
+`prepare` returns a fresh `Preparation` for each sample. The runner passes its `prepared` field to
+`run` and its `expected` field to `verify` after stopping the clocks.
 
 `Capture` contains the immutable input, starting state and independently recorded answers. `OperationId`
 identifies the selected case's production operation. Its capture records the typed production point that

@@ -77,7 +77,7 @@ pub(crate) mod elapsed {
     }
 }
 use ryo_measure::Instruments;
-use ryo_replay::{Capture, OperationId, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::row_lookup::service as index;
 use ryo_table::{ColumnIndex, IndexKey, IndexSpare, RowNumber};
 use std::collections::BTreeMap;
@@ -118,7 +118,10 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
     type Prepared = (Vec<IndexKey>, IndexSpare, I);
     type Expected = BTreeMap<IndexKey, Vec<RowNumber>>;
     type Output<'a> = ColumnIndex;
-    fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = capture::fixture::<Fixture>(capture)?.index;
         capture::check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
         let (keys, spare) = data.inputs()?;
@@ -136,7 +139,10 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
                     .into(),
             );
         }
-        Ok(((keys, spare, kit), expected))
+        Ok(Preparation {
+            prepared: (keys, spare, kit),
+            expected,
+        })
     }
     fn run((keys, spare, kit): &mut Self::Prepared) -> ColumnIndex {
         index::from_keys(keys.len().into(), std::mem::take(keys), spare, kit)
@@ -165,7 +171,10 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
     type Prepared = (ColumnIndex, Vec<IndexKey>, Vec<&'static [RowNumber]>);
     type Expected = Vec<Vec<RowNumber>>;
     type Output<'a> = Vec<&'a [RowNumber]>;
-    fn prepare(capture: &Capture, kit: I) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
+    fn prepare(
+        capture: &Capture,
+        kit: I,
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let data = capture::fixture::<Fixture>(capture)?.index;
         capture::check_count(
             capture,
@@ -185,7 +194,10 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
             })
             .unzip();
         let replies = Vec::with_capacity(probes.len());
-        Ok(((index, probes, replies), expected))
+        Ok(Preparation {
+            prepared: (index, probes, replies),
+            expected,
+        })
     }
     fn run<'a>((index, keys, empty): &'a mut Self::Prepared) -> Self::Output<'a> {
         let mut replies: Vec<&'a [RowNumber]> = std::mem::take(empty);

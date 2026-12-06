@@ -104,7 +104,7 @@ pub(crate) mod elapsed {
     }
 }
 use ryo_measure::Instruments;
-use ryo_replay::{Capture, OperationId, ReplayCase, ReplayError};
+use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::{CellKind, ColumnNumber, Shape, ShapeColumn, TableError};
 
 #[derive(serde::Deserialize)]
@@ -122,7 +122,7 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
     fn prepare(
         capture: &Capture,
         _kit: I,
-    ) -> Result<(Self::Prepared, Self::Expected), ReplayError> {
+    ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
         let kinds = [
             CellKind::Node,
             CellKind::Symbol,
@@ -152,7 +152,10 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
             expected.push(result.into());
         }
         let result = Vec::with_capacity(inputs.len());
-        Ok(((inputs, result), expected))
+        Ok(Preparation {
+            prepared: (inputs, result),
+            expected,
+        })
     }
     fn run((inputs, result): &mut Self::Prepared) -> Self::Output<'_> {
         result.extend(inputs.iter().map(|(shape, name)| {
