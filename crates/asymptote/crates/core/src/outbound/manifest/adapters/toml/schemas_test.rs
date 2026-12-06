@@ -11,6 +11,12 @@ type Failure = String;
 
 const CASES: &[Case<Input, Value, Failure>] = &[
     Case {
+        name: CaseName("a_written_tool_preserves_each_group_membership"),
+        word: Word::Succeeds,
+        input: || "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']",
+        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:1")),
+    },
+    Case {
         name: CaseName("a_tool_with_an_empty_group_array_is_refused"),
         word: Word::Refuses,
         input: || "[[tools]]\nid = \"t\"\nrun = [\"t\"]\ngroups = []\n",
@@ -312,7 +318,9 @@ const CASES: &[Case<Input, Value, Failure>] = &[
 ];
 
 fn told(text: Input) -> Result<String, Failure> {
-    let parsed = manifest(text)?;
+    let original = manifest(text)?;
+    let parsed = manifest(&super::written(&original)?)?;
+    assert_eq!(parsed, original);
     let mut parts: Vec<String> = parsed
         .tools
         .iter()
@@ -375,13 +383,4 @@ fn succeeds() {
 #[test]
 fn refuses() {
     run(CASES, Word::Refuses, subject);
-}
-
-#[test]
-fn written_tool_preserves_each_group_membership() -> Result<(), String> {
-    let source = "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']";
-    let parsed = manifest(source)?;
-    let written = super::written(&parsed)?;
-    assert_eq!(manifest(&written)?, parsed);
-    Ok(())
 }
