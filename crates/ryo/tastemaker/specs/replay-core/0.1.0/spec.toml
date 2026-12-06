@@ -4,9 +4,9 @@ templates = [
   { template = "manifest", file = "Cargo.toml", description = "The non-published replay library." },
   { alias = "library", template = "role", file = "src/lib.rs", params = { declaration = "mod capture;" }, description = "Public package exports and module wiring." },
   { alias = "arguments", template = "role", file = "src/arguments.rs", params = { declaration = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}" }, description = "Decode the package bench command line into workload selection and sampling controls." },
-  { alias = "artifacts", template = "role", file = "src/artifacts.rs", params = { declaration = "pub(crate) struct PointCounts { pub calls: Calls, pub inputs: RowsIn, pub outputs: RowsOut }" }, description = "Verified inputs and recorded point observations." },
+  { alias = "artifacts", template = "role", file = "src/artifacts.rs", params = { declaration = "pub(crate) struct PointCounts { pub calls: Calls, pub inputs: CapturedInputRows, pub outputs: CapturedOutputRows }" }, description = "Verified inputs and recorded point observations." },
   { alias = "capture", template = "role", file = "src/capture.rs", params = { declaration = "pub struct Capture(Artifacts);" }, description = "Read-only handle to the verified capture." },
-  { alias = "case", template = "role", file = "src/case.rs", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" }, description = "Typed prepare, run and verify contract." },
+  { alias = "case", template = "role", file = "src/case.rs", params = { declaration = "pub trait ReplayCase<I> {}" }, description = "Typed prepare, run and verify contract." },
   { alias = "clock", template = "role", file = "src/collector.rs", params = { declaration = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }" }, description = "Monotonic wall and current-thread CPU intervals." },
   { alias = "clock-proof", template = "role", file = "src/collector_test.rs", params = { declaration = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}" }, description = "Executes real work and samples both clocks." },
   { alias = "composition", template = "role", file = "src/composition.rs", params = { declaration = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}" }, description = "Chooses the TOML input adapter at the public capture loading boundary." },
@@ -14,7 +14,7 @@ templates = [
   { alias = "operation", template = "role", file = "src/operation.rs", params = { declaration = "pub struct OperationId(&'static str);" }, description = "Stable workload identity." },
   { alias = "report", template = "role", file = "src/report.rs", params = { declaration = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}" }, description = "Validate and format paired Divan observations." },
   { alias = "report-proof", template = "role", file = "src/report_test.rs", params = { declaration = "#[test] fn paired_measure_probes_and_invalid_measurements() {}" }, description = "Paired workload output and its invalid-observation controls." },
-  { alias = "suite", template = "role", file = "src/suite.rs", params = { declaration = "pub struct RecordingKit(Arc<Mutex<Observed>>);" }, description = "Run selected cases and verify observations after each timed call." },
+  { alias = "suite", template = "role", file = "src/suite.rs", params = { declaration = "pub struct ReplayObservations(Arc<Mutex<Observed>>);" }, description = "Run selected cases and verify observations after each timed call." },
   { alias = "suite-proof", template = "role", file = "src/suite_test.rs", params = { declaration = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}" }, description = "Exercise preparation, sampling and independent capture verification." },
   { alias = "outbound", template = "role", file = "src/outbound.rs", params = { declaration = "pub(crate) mod capture;" }, description = "Declare the capture reader." },
   { alias = "source", template = "role", file = "src/outbound/capture.rs", params = { declaration = "pub(crate) mod adapters;" }, description = "Declare implementations of the capture reader." },
@@ -28,12 +28,12 @@ at = "runner"
 [[scenarios]]
 id = "roles-present"
 scenario = "The complete registered package has one file per declared role."
-given.files.'runner/Cargo.toml' = "[package]\nname = \"idiomatic-sh-ryo-replay\"\npublish = false\n\n[lib]\nname = \"ryo_replay\""
+given.files.'runner/Cargo.toml' = "[package]\nname = \"idiomatic-sh-ryo-replay-core\"\npublish = false\n\n[lib]\nname = \"ryo_replay_core\""
 given.files.'runner/src/lib.rs' = "mod capture;"
 given.files.'runner/src/arguments.rs' = "pub(crate) fn parse(args: impl IntoIterator<Item = String>) -> Result<ReplayOptions, ReplayError> {}"
-given.files.'runner/src/artifacts.rs' = "pub(crate) struct PointCounts { pub calls: Calls, pub inputs: RowsIn, pub outputs: RowsOut }"
+given.files.'runner/src/artifacts.rs' = "pub(crate) struct PointCounts { pub calls: Calls, pub inputs: CapturedInputRows, pub outputs: CapturedOutputRows }"
 given.files.'runner/src/capture.rs' = "pub struct Capture(Artifacts);"
-given.files.'runner/src/case.rs' = "pub trait ReplayCase<I: Instruments> {}"
+given.files.'runner/src/case.rs' = "pub trait ReplayCase<I> {}"
 given.files.'runner/src/collector.rs' = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }"
 given.files.'runner/src/collector_test.rs' = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}"
 given.files.'runner/src/composition.rs' = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}"
@@ -41,7 +41,7 @@ given.files.'runner/src/error.rs' = "pub struct ReplayError(String);"
 given.files.'runner/src/operation.rs' = "pub struct OperationId(&'static str);"
 given.files.'runner/src/report.rs' = "pub fn write(required: &[&str], table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {}"
 given.files.'runner/src/report_test.rs' = "#[test] fn paired_measure_probes_and_invalid_measurements() {}"
-given.files.'runner/src/suite.rs' = "pub struct RecordingKit(Arc<Mutex<Observed>>);"
+given.files.'runner/src/suite.rs' = "pub struct ReplayObservations(Arc<Mutex<Observed>>);"
 given.files.'runner/src/suite_test.rs' = "#[test] fn collection_resets_preparation_and_checks_the_declared_count() {}"
 given.files.'runner/src/outbound.rs' = "pub(crate) mod capture;"
 given.files.'runner/src/outbound/capture.rs' = "pub(crate) mod adapters;"
@@ -53,5 +53,5 @@ given.files.'runner/src/outbound/capture/adapters/toml/schemas.rs' = "pub(super)
 id = "unowned-module"
 scenario = "Additional modules require a declared role."
 given.files.'runner/src/other.rs' = "pub fn extra() {}"
-then.only = ["idiomatic.ryo/replay-runner#closed"]
-then.findings = [{ rule = "replay-runner#closed", path = "runner/src/other.rs" }]
+then.only = ["idiomatic.ryo/replay-core#closed"]
+then.findings = [{ rule = "replay-core#closed", path = "runner/src/other.rs" }]

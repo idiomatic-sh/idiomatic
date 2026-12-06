@@ -1,10 +1,6 @@
 //! Clocks for a completed interval on the replay thread.
 use cpu_time::ThreadTime;
-use ryo_measure::PointName;
 use std::time::{Duration, Instant};
-
-/// Point identity and clock marks carried by the recording adapter.
-pub(crate) type PointStart = (PointName, Instant, ThreadTime);
 
 /// Wall and CPU durations from the same replay thread.
 pub(crate) struct Elapsed {
@@ -15,6 +11,7 @@ pub(crate) struct Elapsed {
 }
 
 /// Marks recorded at the start of one measured interval.
+#[derive(Clone, Copy, Debug)]
 pub(crate) struct SampleClock {
     /// Starting monotonic clock reading.
     pub wall: Instant,

@@ -745,14 +745,14 @@ test-contracts = [
 apart = "crates/languages"
 allowed-paths = [
   # These named dev boundaries decode OS arguments and external artifact/Divan formats, or render errors.
-  "crates/benchmark/replay/src/arguments.rs",
+  "crates/benchmark/replay-core/src/arguments.rs",
   # The public artifact view exchanges file names, byte slices and counts with package-owned fixture decoders.
-  "crates/benchmark/replay/src/capture.rs",
+  "crates/benchmark/replay-core/src/capture.rs",
   # A capture's external operation name also appears in the bench command line and its report records.
-  "crates/benchmark/replay/src/operation.rs",
-  "crates/benchmark/replay/src/outbound/capture/adapters/toml/schemas.rs",
-  "crates/benchmark/replay/src/report.rs",
-  "crates/benchmark/replay/src/error.rs",
+  "crates/benchmark/replay-core/src/operation.rs",
+  "crates/benchmark/replay-core/src/outbound/capture/adapters/toml/schemas.rs",
+  "crates/benchmark/replay-core/src/report.rs",
+  "crates/benchmark/replay-core/src/error.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -1542,8 +1542,8 @@ rule = "idiomatic.ryo/no-path-to"
 include = ["crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
 [rules.params]
 owned = [
-  { file = "crates/benchmark/replay/src/collector.rs", target = "std::time::Instant" },
-  { file = "crates/benchmark/replay/src/collector.rs", target = "cpu_time::ThreadTime" },
+  { file = "crates/benchmark/replay-core/src/collector.rs", target = "std::time::Instant" },
+  { file = "crates/benchmark/replay-core/src/collector.rs", target = "cpu_time::ThreadTime" },
 ]
 bans = [
   { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" },
@@ -1824,3 +1824,13 @@ include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/
 spec = "idiomatic.ryo/replay-runner"
 include = ["crates/benchmark/replay"]
 description = "Shared development-only replay runner, capture source, sample collector and their executable proofs."
+
+[[specs]]
+spec = "idiomatic.ryo/replay-core"
+include = ["crates/benchmark/replay-core"]
+description = "Instrument-independent capture verification, sample collection and report format."
+
+[[rules]]
+rule = "idiomatic.ryo/replay-core-owner"
+include = ["**/Cargo.toml"]
+description = "All package replays use the typed facade except measure's bootstrap bench."

@@ -9,12 +9,11 @@ mod suites {
 const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];
 
 /// Run and verify the real captured Off workload before printing timings.
-fn replay(options: Result<ryo_replay::Suite, ryo_replay::ReplayError>) -> io::Result<()> {
+fn replay(options: Result<ryo_replay_core::Suite, ryo_replay_core::ReplayError>) -> io::Result<()> {
     let mut suite = options.map_err(io::Error::other)?;
     let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/instruments/django-index-build");
-    suite
-        .run::<suites::instruments::SpanReplay>(ryo_replay::Capture::manifest(&case_dir))
+    suites::instruments::register(&mut suite, &ryo_replay_core::Capture::manifest(&case_dir))
         .map_err(io::Error::other)?;
     suite.finish().map_err(io::Error::other)
 }
@@ -97,7 +96,7 @@ fn measure(samples: u32) -> io::Result<()> {
         return Err(io::Error::other(child.status.to_string()));
     }
     let table = str::from_utf8(&child.stdout).map_err(io::Error::other)?;
-    ryo_replay::report::write(&OPERATIONS, table, SIZE, &mut output)
+    ryo_replay_core::report::write(&OPERATIONS, table, SIZE, &mut output)
 }
 
 /// Runs only the fixed-work entry for Callgrind, otherwise runs the timing suite.
@@ -120,18 +119,18 @@ fn main() -> io::Result<()> {
             divan::Divan::default().sample_count(samples).run_benches();
         }
         [flag, count] if flag == "--sample-count" => {
-            replay(ryo_replay::Suite::from_args(
+            replay(ryo_replay_core::Suite::from_args(
                 ["--samples".into(), count.clone()],
                 io::stdout(),
             ))?;
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
         [] => {
-            replay(ryo_replay::Suite::from_env(io::stdout()))?;
+            replay(ryo_replay_core::Suite::from_env(io::stdout()))?;
             measure(3)?;
         }
         [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
-            replay(ryo_replay::Suite::from_env(io::stdout()))?;
+            replay(ryo_replay_core::Suite::from_env(io::stdout()))?;
         }
         _ => divan::main(),
     }

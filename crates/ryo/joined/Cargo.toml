@@ -1,6 +1,6 @@
 # Packages enter this Cargo workspace as their refactor work orders ship in the stack.
 [workspace]
-members = ["../crates/domain/idiomatic-sh-ryo-measure", "../crates/benchmark/replay"]
+members = ["../crates/domain/idiomatic-sh-ryo-measure", "../crates/benchmark/replay", "../crates/benchmark/replay-core"]
 resolver = "3"
 
 [workspace.package]

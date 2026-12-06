@@ -18,7 +18,7 @@ name = "ryo_measure"
 divan.workspace = true
 serde.workspace = true
 toml = "=1.1.4"
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
+ryo_replay_core = { package = "idiomatic-sh-ryo-replay-core", path = "../../benchmark/replay-core" }
 
 [[bench]]
 name = "performance"
