@@ -400,7 +400,7 @@ inside the interpreter's step bodies), which leaves the table with the names: it
 `pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>` (`@new` as a signature),
 and the variant carries the name, `NoSuchColumn { name: ColumnName, shape: Shape }`. the free function is the shape's
 own method,
-`ryo_table::table::service::column_number(&self, name: NameText<'_>)`, and `Shape` is a value (section 5u).
+`ryo_table::table::service::column_number(shape: &Shape, name: NameText<'_>)`, and `Shape` is a value (section 5u).
 
 ### 5f. How it is built
 

@@ -56,5 +56,6 @@ mod baseline {
 }
 """
 p.write_text(s)
-if git("diff", "--name-only", "HEAD", "--", str(pkg / "src")):
+source = (old / pkg / "src").relative_to(reference)
+if git("status", "--porcelain", "--untracked-files=all", "--", str(source)):
     raise SystemExit("reference sources changed")

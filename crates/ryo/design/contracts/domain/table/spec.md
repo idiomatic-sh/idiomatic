@@ -252,8 +252,8 @@ pub trait Tables {
     fn release(&mut self, table: Self::Table);
     /// Packs a file's table to leave its worker, once per file per crossing (build 139's `World::carry`): `home` is
     /// the file's number in the table's run, `read` the columns the cut reads (every other column packs as the absent
-    /// word in its original position). Only an explicit false masks a column; missing mask entries retain it. A
-    /// table of no rows still asks `numbers.file(home)` and answers an empty packed table (frontier.rs:320-323).
+    /// word in its original position). A table of no rows still asks `numbers.file(home)` and answers an empty
+    /// packed table (frontier.rs:320-323).
     fn pack<N: CarryNumbers>(&mut self, table: &Self::Table, home: CellWord, read: &[ColumnNumber], numbers: &mut N)
         -> Result<Self::Packed, TableError>;
     /// Re-numbers a carried block once (build 139's `CarriedBlock::receive`): File cells and the file half of Node
@@ -396,12 +396,11 @@ production code only.
 /// A step's column list, a value. `Send + Sync`; a clone is a reference count and copies no column.
 pub struct Shape { /* private: the columns behind one `Arc<[ShapeColumn]>` */ }
 impl From<Vec<ShapeColumn>> for Shape {}
-impl Shape {
-    /// The columns, in order.
-    pub fn columns(&self) -> &[ShapeColumn];
-    /// The one name lookup: the column with that name, or `NoSuchColumn`; called at prep, never per row.
-    pub fn column_number(&self, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
-}
+// Implemented by table::service.
+/// The columns in source order.
+pub fn columns(shape: &Shape) -> &[ShapeColumn];
+/// Resolve a name at preparation time. An unknown name returns `NoSuchColumn`.
+pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, TableError>;
 
 /// One column of a shape.
 pub struct ShapeColumn {

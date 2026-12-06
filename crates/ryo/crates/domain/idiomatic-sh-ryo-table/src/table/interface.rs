@@ -99,8 +99,8 @@ pub trait Tables {
     fn release(&mut self, table: Self::Table);
     /// Packs a file's table to leave its worker, once per file per crossing (build 139's `World::carry`): `home` is
     /// the file's number in the table's run, `read` the columns the cut reads (every other column packs as the absent
-    /// word in its original position). Only an explicit false masks a column; missing mask entries retain it. A
-    /// table of no rows still asks `numbers.file(home)` and answers an empty packed table (frontier.rs:320-323).
+    /// word in its original position). A table of no rows still asks `numbers.file(home)` and answers an empty
+    /// packed table (frontier.rs:320-323).
     ///
     /// # Errors
     ///
