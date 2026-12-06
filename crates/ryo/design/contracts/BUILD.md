@@ -169,6 +169,10 @@ valid. Macro expressions such as `concat!(…)` and `include_str!(…)` must be 
 literal reason. Tastemaker checks written attributes before macro expansion. Review checks that
 the reason explains the consequence of ignoring this particular result.
 
+Every ignored test states why it is skipped. Clippy's `ignore_without_reason` checks bare
+`#[ignore]`. Tastemaker's `idiomatic.ryo/nonblank-ignore-reason` rejects an explicit empty
+or whitespace-only string, including one inside `cfg_attr`.
+
 When a public contract changes, compile every already migrated consumer affected by that contract
 against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
 the new revision. A package passes when all applicable checks pass and findings are resolved.
