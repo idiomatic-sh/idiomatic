@@ -1,0 +1,30 @@
+//! Run verified captures through production Ryo operations.
+mod arguments;
+mod artifacts;
+mod capture;
+mod case;
+mod collector;
+#[cfg(test)]
+mod collector_test;
+mod composition;
+mod error;
+pub mod index_span;
+mod operation;
+mod outbound;
+mod recording;
+#[cfg(test)]
+mod registration_test;
+pub mod report;
+#[cfg(test)]
+mod report_test;
+mod suite;
+#[cfg(test)]
+mod suite_test;
+
+pub use capture::Capture;
+pub use case::{Preparation, ReplayCase};
+pub use collector::{Elapsed, Timed, sample};
+pub use error::ReplayError;
+pub use operation::OperationId;
+pub use recording::{RecordingKit, RecordingStart, verify_snapshot};
+pub use suite::ReplaySuite as Suite;

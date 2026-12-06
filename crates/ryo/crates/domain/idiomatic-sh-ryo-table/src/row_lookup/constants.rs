@@ -1,4 +1,4 @@
-//! Capacity limits of the worker's index buffers.
+//! Capacity limits and measurement names for index construction.
 
 /// Total four-byte cells retained for reusable row and offset buffers.
 pub(super) const IX_CELLS: usize = 1 << 20;

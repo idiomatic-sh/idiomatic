@@ -188,7 +188,7 @@ figures below are orientation only):
    | main SCHED/fixtures/fake.rs, fake_test.rs | same | signature (2) | `fails: bool` becomes two fakes, `SchedulerFake` (runs) and `FailingSchedulerFake` (fails), no `FakeOutcome` (F12); `CountingSchedulerFake.blocks: Mutex<Vec<HeapBlocks>>`, one per job of the last run in tests/counting_allocations.rs; dhat is dev-only; every fake answers `on_owner` |
    | - | src/inbound.rs, inbound/use_cases.rs, use_cases/spread.rs, use_cases/workers_to_start.rs | rewritten (4) | `mod` lines only |
    | - | spread/interface.rs, spread/types.rs | rewritten (2) | `SpreadUseCase::spread<J, T>(&self, Vec<J>, impl Fn(J) -> T + Sync) -> Spread<T>`; `Spread<T> { values: Vec<T> }` |
-   | W executor check_session/jobs.rs:1-48 | spread/use_case.rs | from-branch | `SpreadUseCaseImpl<I> { scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount, instruments: I }`: `jobs::run`'s data flow (jobs and slots in Mutexes, `workers.clamp(1, count.max(1))` closures, one `run` per set, answers in job order), entered as `scheduler.spread` only (each adapter enters `scheduler.job`); written to the workspace lints (decision 8): no owner thread id (its one use, the CPU read, is gone), `usize::try_from` and `.get(..)` for the job index, `unwrap_or_else(PoisonError::into_inner)` on the locks, the port refusal asserted with “the scheduler runs the jobs” and its debug error, the three panics (over `u32::MAX` jobs, a job taken twice, a job that did not run) as `assert!`s under `# Panics`; use the explicit boxed return type and scoped zero-row guard in fit.rs MovedSpread, recording the port outcome before the refusal panic |
+   | W executor check_session/jobs.rs:1-48 | spread/use_case.rs | from-branch | `SpreadUseCaseImpl<I> { scheduler: Arc<dyn SchedulerPort>, workers: WorkerCount, instruments: I }`: `jobs::run`'s data flow (jobs and slots in Mutexes, `workers.clamp(1, count.max(1))` closures, one `run` per set, answers in job order), entered as `scheduler.spread` only (each adapter enters `scheduler.job`); written to the workspace lints (decision 8): no owner thread id (its one use, the CPU read, is gone), `usize::try_from` and `.get(..)` for the job index, `unwrap_or_else(PoisonError::into_inner)` on the locks, the port refusal asserted with “the scheduler runs the jobs” and its debug error, the three panics (over `u32::MAX` jobs, a job taken twice, a job that did not run) as `assert!`s under `# Panics`; use the explicit boxed return type and scoped zero-row guard in tests/fit.rs MovedSpread, recording the port outcome before the refusal panic |
    | W executor check_session/jobs.rs:49-89 | spread/use_case_test.rs | from-branch | the two jobs tests over `spread`, plus the active-count row |
    | - | workers_to_start/interface.rs | rewritten | `WorkersToStartUseCase::workers_to_start(&self, WorkersAsked) -> WorkerCount` |
    | tip RUNS/types.rs:21-23 | workers_to_start/types.rs | signature | opaque WorkersAsked, both usize conversions |
@@ -263,7 +263,7 @@ figures below are orientation only):
    tests.tsv). Every adapter test and `SchedulerFake` run
    the private adapter behavior checks; `FailingSchedulerFake` runs the refusal rows; `CountingSchedulerFake` uses
    the isolated counting_allocations binary for positive deltas and replacement. The local check covers unmetered success.
-   Use the local LocalOff Instruments mock for unmetered tests and benchmarks; fit.rs supplies its methods.
+   Use the local LocalOff Instruments mock for unmetered tests and benchmarks; tests/fit.rs supplies its methods.
    Adapter-only point cases drive
    spread and run with one thread-recording kit, comparing event threads with callback threads (tests.tsv).
 
@@ -289,8 +289,8 @@ figures below are orientation only):
 6. PROFILE
    TAKES INSTRUMENTS: `SpreadUseCaseImpl::new`, `WorkersToStartUseCaseImpl::new`, `factory::rayon`,
       `factory::rayon_over`,
-      `factory::sequential`, each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge
-      hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      `factory::sequential`, each `I: instrumentation::Instruments` (generic, never dyn); the edge
+      hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `scheduler.spread` (`Spread`); `scheduler.run` (`Run`); `scheduler.job` (`Job`) (per step);
       `scheduler.off_owner_job` (`OffOwnerJob`) (per step); `scheduler.on_owner`
       (`OnOwner`); `scheduler.workers_to_start` (`WorkersToStart`). Build 139's clocks: every job runs inside one
@@ -326,7 +326,7 @@ figures below are orientation only):
       admission or delivery chunk): +0.2% instructions or
       less against build 139 on fastapi and dagster,
          with InstrumentsOff.
-   MAY IMPORT: measure (idiomatic-sh-ryo-measure); no Ryo dev dependencies.
+   MAY IMPORT: instrumentation (idiomatic-instrumentation); no Ryo dev dependencies.
    DONE WHEN: B4, I1, I7, I8, I9, I10, I11, I12
 
 7. HOLD THE PERFORMANCE
@@ -408,7 +408,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 | D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; the tree of step 1 | Builder |
 | D3 | behaviour one trait in interface.rs, impl in the role file, no I/O in domain | use cases in `inbound/use_cases/*/{interface,use_case}.rs`; no domain concept | Builder |
 | D4 | no file over the length rule, no catch-all names | names of step 1 | Integrator (`tm check`) |
-| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `measure` = MAY IMPORT | Builder |
+| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `instrumentation` = MAY IMPORT | Builder |
 | E1 | no open tm-entries.md section 5.15 row | V65 FIXED | Builder |
 | E2 | `crate-scheduler` and spec entry exist at the new path | step 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | `port-takes-no-settings` glob holds at the new path | Builder |
@@ -434,7 +434,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 | K1 | dataflow.dot nodes match listing | use cases, port, factories and their edges in dataflow.dot | Builder |
 | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-| K4 | moved implementation and real callers fit | B1 compiles the verbatim fit.rs; I1 runs scheduler_contract and exhaustion | Builder and integrator |
+| K4 | moved implementation and real callers fit | B1 compiles the verbatim tests/fit.rs; I1 runs scheduler_contract and exhaustion | Builder and integrator |
 | L1 | no language concept | `python3 $C/checks/leaks.py` 0 leaks | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py | Builder |
 | L3 | engine names no hard-coded relation or word | none named | Builder |
@@ -500,7 +500,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 | N54 | zero cost off: product and gate pass `InstrumentsOff` | G1 lines of section 5; edges compose | Integrator |
 | N55 | per-step points have landing-gate lines | LANDING GATE for Job and OffOwnerJob | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static outbound/scheduler` prints nothing | Builder |
-| N57 | IMPORTS names measure | sheet IMPORTS `measure` = MAY IMPORT | Builder |
+| N57 | IMPORTS names instrumentation | sheet IMPORTS `instrumentation` = MAY IMPORT | Builder |
 | N58 | no withdrawn profiling design | profiling.py static | Builder |
 | N59 | crate in every per-crate measure's output | I11/I12 verify four distinct profile roles, six points, raw observer artifacts and quiet Off | Integrator |
 
@@ -509,7 +509,7 @@ n/a: profiling.md section 3 gives `n` for scheduler.
 9. DONE WHEN:
 
 Run builder commands in the scheduler package with C bound to the contracts directory above. Before B1 run
-`mkdir -p tests && cp "$C/outbound/scheduler/fit.rs" tests/fit.rs`. Expect a verbatim integration test with
+`mkdir -p tests && cp "$C/outbound/scheduler/tests/fit.rs" tests/fit.rs`. Expect a verbatim integration test with
 scheduler_contract calling the public probes driver. Apply workspace warnings to the test as well as the library.
 For integration run Cargo from crates/ryo and source searches, image checks and profiler invocations from the repository
 root. Use Bash with the built collector, ryo, ryo-profile and ryo-profile-alloc on PATH. I7–I9 use the revision,
@@ -534,7 +534,7 @@ cargo public-api -p idiomatic-sh-ryo-scheduler -sss > /tmp/ryo_scheduler.api && 
   python3 $C/checks/listing-diff.py ryo_scheduler /tmp/ryo_scheduler.api
 ```
 
-For B2 compile fit.rs as tests/fit.rs against the real crate with B1. Inspect the unnormalized listing for paths,
+For B2 use B1 to compile the dossier’s tests/fit.rs against the real crate. Inspect the unnormalized listing for paths,
 lifetimes, generic bounds, conditional Debug, field visibility and conversions.
 
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)

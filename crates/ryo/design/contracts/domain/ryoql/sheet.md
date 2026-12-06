@@ -631,7 +631,7 @@ lint path); the RUF100 room (ryoql's `Arc`, plan's `RuleRole::Observed`, program
 
 ## 9. Checks
 
-IMPORTS: table, relations, operators, measure
+IMPORTS: table, relations, operators, instrumentation
 
 CROSSED: per request
 
@@ -853,7 +853,7 @@ Takes the kit: `SyntaxService::new`, `ParseService::new`, `CheckService::new` (a
 - `ryoql.check.summary` (`CheckSummary`)
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-ryo_measure::instruments::service::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+instrumentation::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 

@@ -32,7 +32,7 @@ fn django_index_returns_captured_rows() {
         keys.len().into(),
         keys,
         &mut IndexSpare::default(),
-        &ryo_measure::instruments::service::off(),
+        &instrumentation::Off,
     );
     for (key, expected) in index.probes {
         assert_eq!(

@@ -1034,7 +1034,7 @@ pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {  @2a207464
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, measure
+IMPORTS: table, tree, symbols, relations, instrumentation
 
 CROSSED: per step
 

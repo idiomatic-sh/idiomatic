@@ -260,7 +260,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
    Swappable parts instead: `Price` (preparation's arrange), `Clauses` (the contents pass), `WitnessRun` (the checks
    pass). Measuring: 14 points through the injected adapter; six are per file and have landing-gate lines;
-   none sits inside a per-element or per-token loop. Default compositions pass `ryo_measure::InstrumentsOff`.
+   none sits inside a per-element or per-token loop. Default compositions pass `instrumentation::Off`.
 
 5. WRITE THE TESTS (tests.tsv, 37 rows)
    4 carried, 3 restated, 30 new = 37 (36 in this crate; row 26 is the listing check run by full rustdoc comparison).
@@ -287,9 +287,9 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 
 6. PROFILE
    TAKES INSTRUMENTS: `PrepareScreensUseCaseImpl::new`, `ScreenUseCaseImpl::new`, `PriceService::new`,
-      `ClausesService::new`, `WitnessRunService::new`: each `I: ryo_measure::instruments::interface::Instruments`
+      `ClausesService::new`, `WitnessRunService::new`: each `I: instrumentation::Instruments`
       (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter
-         (`ryo_measure::InstrumentsOff` in the product and gate
+         (`instrumentation::Off` in the product and gate
       images)
    POINTS: `screen.prepare_screens` (`PrepareScreens`); `screen.prepare.live` (`PrepareLive`); `screen.prepare.proof`
       (`PrepareProof`); `screen.prepare.rows_and_skips` (`PrepareRowsAndSkips`); `screen.prepare.roots`
@@ -320,7 +320,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
       `WitnessRun` (domain/witness_run/interface.rs)
    OWNS: P32 (`distinct_pairs`, `bound_proofs`, `certified_pairs`, `literal_positions`, `requirement_programs`,
    `requirement_bindings`)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `ryo_measure::instruments::service::off()`
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `instrumentation::Off`
       with bench-local inputs: `prepare_screens/*`, `screen/*`, `price/arrange`, `clauses/contents`, `witness_run/checks`,
       each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
    LANDING GATE:
@@ -330,7 +330,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
          +0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
       The two injected per-file seams (`Clauses::contents`, `WitnessRun::checks`, generic, never `dyn`): +0.2%
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, measure
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, language, instrumentation
       (idiomatic-sh-ryo-measure); external dev dependencies are dhat and divan.
    DONE WHEN: I8, I9, I10
 
@@ -429,7 +429,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | G2 | stderr keys and tracing events still produced | `CHECK_SESSION` `screen`, `bound_proofs`, `skipped`, `certified`, `literal_positions`, `requirement_programs` still printed (execute counts them) | Integrator |
 | H1 | Owns is one thing | spec.md section 1; sheet section 1 | Builder |
 | H2 | each lever changeable inside the crate | L22 ONE-CRATE (levers.md:67); L20, L7 later iterations | Builder |
-| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and fit.rs | Builder |
+| H3 | tests supply local mocks and keep all test code private | manifest, tests.tsv and tests/fit.rs | Builder |
 | H4 | each public item has a consumer or is part of a used signature or contract | sheet section 5 audit | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
 | I2 | moves.tsv covers every file | `coverage.py`; 120 rows accounted for in item 2 | Builder |
@@ -442,7 +442,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | K1 | dataflow.dot nodes and edges match | the edges build both use-case factories and `PriceService::new`, `ClausesService::new`, `WitnessRunService::new` (dataflow.dot:57, :60, :63) | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
-| K4 | moved code can use the public contract | Compile fit.rs with warnings denied. Compose the preparation factory, borrowed ScreenFile readers, both passes and alternate pricing. | Builder |
+| K4 | moved code can use the public contract | Compile tests/fit.rs with warnings denied. Compose the preparation factory, borrowed ScreenFile readers, both passes and alternate pricing. | Builder |
 | L1 | no language concept | `leaks.py` | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
 | L3 | relations and words come from a language | tree-read relations are the catalog's; `ScreenLanguage` data | Builder |
@@ -508,7 +508,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G4–G6 at the gate | Integrator |
 | N55 | per-file points have a landing gate | LANDING GATE lines of item 6; `profiling.py static` | Builder (static), Integrator (run) |
 | N56 | brief has its PROFILE item | B8 and check-workorders.py exit 0. Integrator runs I8-I12 with the resolved collectors. | Builder |
-| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
+| N57 | IMPORTS and MAY IMPORT name instrumentation | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
 | N59 | the crate appears in every per-crate measure | I9/I10 matrix-set and raw receipts pass | Integrator |
 
@@ -567,7 +567,7 @@ git grep -n -E 'RefCell|Rc<|Mutex|thread_local|Vec<CellWord>|&\[u64\]|NodeTable|
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | the crate imports exactly MAY IMPORT | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix depth \| sed -n 's/^1\([^ ]*\).*/\1/p' \| sort -u` | lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-sh-ryo-measure and regex, smallvec, rustc-hash, bumpalo |
+| I1 | the crate imports exactly MAY IMPORT | `cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen -e normal --depth 1 --prefix depth \| sed -n 's/^1\([^ ]*\).*/\1/p' \| sort -u` | lists exactly the 8 Ryo crates of MAY IMPORT, idiomatic-instrumentation and regex, smallvec, rustc-hash, bumpalo |
 | I2 | every tests.tsv test passes against the real crates | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-screen` | passes, no test ignored |
 | I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check crates/application/idiomatic-sh-ryo-screen)` | exits 0 with the tree-built tm |
 | I4 | findings and counters | see I4 below | Compare evaluated pairs on the row 19 one-worker Tastemaker session (trial da4a3a9dc), and pairs asked on Django (row 35), hono and vite (row 28), to the same counters on matching build 139 runs. |

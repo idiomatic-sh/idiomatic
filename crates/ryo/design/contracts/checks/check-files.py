@@ -39,7 +39,7 @@ globs outside src/, dropped rows (`-`) and the dropped crate inbound/describe (o
 A non-domain sheet with no section 5t "Files" list is printed once (the reviewer has nothing to check D2 against)."""
 import glob, os, re, sys, subprocess
 from pathlib import Path
-from contract_folders import domain_tree
+from contract_folders import ACTIVE, domain_tree
 from source_checkout import REPO
 from functools import cache
 
@@ -314,7 +314,8 @@ def main():
     fails = []
     rows = []    # (where, crate, rel, ns, note)
     domain_paths = {}
-    for spec in sorted((Path(ROOT) / "domain").glob("*/spec.md")):
+    for folder in sorted(name for name in ACTIVE if name.startswith("domain/")):
+        spec = Path(ROOT) / folder / "spec.md"
         files, directories = domain_tree(spec)
         package = f"crates/ryo/crates/domain/idiomatic-sh-ryo-{spec.parent.name}/"
         domain_paths[package] = files | directories

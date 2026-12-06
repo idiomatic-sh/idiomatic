@@ -98,6 +98,10 @@ def test_the_own_tools_are_their_published_releases_pinned_apart_from_their_work
     assert install.ARCHIVES["taplo"]["version"] == "0.10.0"
 
 
+def test_startup_acceptance_uses_the_annotator_from_the_pinned_valgrind_distribution() -> None:
+    assert "callgrind_annotate" in install.ARCHIVES["valgrind"]["commands"]
+
+
 def test_the_dylint_pin_is_read_from_the_file_that_holds_it() -> None:
     assert install.dylint_version() == tomllib.loads((ROOT / "tools/lints/Cargo.toml").read_text())["dependencies"]["dylint_linting"].removeprefix("=")
 

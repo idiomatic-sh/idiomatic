@@ -968,8 +968,8 @@ No divan bench measures the phase on either side.
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per file
 
@@ -1257,8 +1257,8 @@ The importer move inventories cover 127 build-139 source paths for lint and 103 
 | BudgetCheck::{Fits, Exceeds} | RuleBudget::check returns these outcomes. Lint implements the resident-memory budget, and the project budget cases distinguish Fits from Exceeds and a failed read. |
 | CrossFileSpread::spread; CrossFileJobs; JobAnswers | CrossFileEnv::Spread is supplied at the edge. A private project test replaces the policy and executes the real groups passed to spread. |
 | CrossFileJobs::{group_count, registered_work, run_shard}; JobAnswers::{new, append} | The spread contract and external bench policy inspect each count, run interleaved shards and append their tagged answers; executor/check_session/replay/batch.rs:766–769 and closed_workers.rs:272,312. |
-| CrossFileEnv::{Stores, Locate, Run, Instruments, Spread, Budget}; ProjectPopulationEnv::{Stores, Catalog, Description, Instruments} | SDK implements each associated type in edges/sdk/fit.rs:117–120,145–150. |
-| Handovers.0; ProjectRoot::Refused.0; CrossFileError::MemoryRead.0; ProjectAuthority::{Given, Disk} | Composition supplies the shard vector in checks/dataflow_paths.py:907. Lint constructs the root refusal and consumes the memory message in inbound/lint/fit.rs:289,877. The host branch supplies the inventory at session/entry.rs:564–567; the disk branch supplies a path. |
+| CrossFileEnv::{Stores, Locate, Run, Instruments, Spread, Budget}; ProjectPopulationEnv::{Stores, Catalog, Description, Instruments} | SDK implements each associated type in edges/sdk/tests/fit.rs:117–120,145–150. |
+| Handovers.0; ProjectRoot::Refused.0; CrossFileError::MemoryRead.0; ProjectAuthority::{Given, Disk} | Composition supplies the shard vector in checks/dataflow_paths.py:907. Lint constructs the root refusal and consumes the memory message in inbound/lint/tests/fit.rs:289,877. The host branch supplies the inventory at session/entry.rs:564–567; the disk branch supplies a path. |
 | ClosedPopulations::new; RequestDependencies.{request, observed}; CrossFileAnswers.{dependencies, unread} | Lint owns retained reads per call scope and validates the corresponding request's observed state before reuse, as required by the retained scope in session/entry.rs:565–575. |
 | RequestFile::Unread.{file, refused}; CrossFileAnswer.{request, rule, skipped, partial}; CrossFilePartial.{at, read}; RequestUnread.{request, files} | Lint builds and decodes tagged request results, skips and path-specific unknowns at session/entry.rs:734–748,875–880. |
 | RuleBudget::check | The local budget tests exercise both decisions. |

@@ -1,0 +1,18 @@
+description = "The Rust declaration that identifies an instrumentation source or executable proof."
+why = "A file with an unrelated declaration cannot stand in for the target role."
+content = "{{ declaration }}"
+[params.declaration]
+type = "string"
+description = "The required Rust declaration."
+[given]
+file = "src/interface.rs"
+params = { declaration = "pub trait Instruments {}" }
+[[scenarios]]
+id = "interface"
+scenario = "The Rust module supplies its required public interface."
+given.files.'src/interface.rs' = "pub trait Instruments { type Start; }"
+[[scenarios]]
+id = "other"
+scenario = "A module with the wrong responsibility fails."
+given.files.'src/interface.rs' = "pub struct Other;"
+then.findings = [{ rule = "#template", path = "src/interface.rs" }]

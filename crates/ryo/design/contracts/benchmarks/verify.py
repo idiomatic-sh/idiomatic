@@ -4,6 +4,7 @@ import json
 import math
 import os
 import shutil
+import shlex
 from pathlib import Path
 import re
 import runpy
@@ -189,7 +190,7 @@ def meter(directory):
                 require(int(values[outcome]) == count, f"wrong {lib}/{point}/{outcome}")
     problems = []
     checker["check_outputs"](data, (directory / "meter.txt").read_text(), checker["matrix"](str(CHECK.parents[1])),
-                             "ryo_measure", problems)
+                             "instrumentation", problems)
     # Native-only point captures need not run the out-of-process profilers.
     point_errors = [msg for msg in problems if not re.match(r"^(MISSING P[0-9]+ |INVALID (UNIT|BREAKDOWN|COMPONENT) |NONZERO P[0-9]+ )", msg)]
     require(not point_errors, "\n".join(point_errors))
@@ -201,7 +202,7 @@ def profile(directory):
 
 CHECK = Path(__file__).resolve().parents[1] / "checks/profiling.py"
 BUILD_KINDS = ("P39-binary-bytes", "P40-compile-s")
-BENCH_ONLY = set("benchmark benchmark_contracts profile_tools ryo_profile ryo_go ryo_html ryo_css "
+BENCH_ONLY = set("benchmark benchmark_contracts profile_tools ryo_replay ryo_profile ryo_profiler ryo_go ryo_html ryo_css "
                  "ryo_markdown ryo_json ryo_toml".split())
 
 
@@ -210,6 +211,47 @@ def raw(directory, row):
     require(path.is_relative_to(directory.resolve()), f"artifact outside capture {path}")
     require(path.is_file() and path.stat().st_size, f"missing raw evidence {path}")
     return path
+
+
+def startup_ir(report, image):
+    """Reconcile exclusive per-function Ir with the complete, identified plain or metered run."""
+    command, = [line[4:].strip() for line in report.read_text().splitlines() if line.startswith("cmd:")]
+    arguments = shlex.split(command)
+    require(Path(arguments[0]).name == image, f"wrong Callgrind executable for {image}")
+    annotated = subprocess.check_output(["callgrind_annotate", "--inclusive=no", "--show=Ir", "--threshold=100",
+                                         "--show-percs=no", "--auto=no", str(report)], text=True)
+    raw_total, = re.findall(r"(?m)^\s*([\d,]+)\s+PROGRAM TOTALS$", annotated)
+    total = int(raw_total.replace(",", ""))
+    body = annotated.split("file:function", 1)[1]
+    entries = [(int(amount.replace(",", "")), symbol) for amount, symbol in
+               re.findall(r"(?m)^\s*([\d,]+)\s+([^\n]+)$", body)]
+    require(total > 0 and sum(amount for amount, _ in entries) == total, "incomplete startup instruction attribution")
+    require(any(re.search(r"(?:/crates/ryo/|\bryo(?:_\w+)?::)", symbol) and count > 0 for count, symbol in entries),
+            f"missing product debug attribution for {image}")
+    shared = recorded = 0
+    for count, entry in entries:
+        source, _, function = entry.partition(":")
+        # A product function generic over Off still belongs to the product.
+        if "/tools/instrumentation/src/" in source or function.lstrip("<").startswith("instrumentation::"):
+            shared += count
+        if "/tools/instrumentation/src/recording.rs" in source or function.lstrip("<").startswith("instrumentation::recording::"):
+            recorded += count
+    return shared, recorded, arguments[1:]
+
+
+def off_startup(directory, startup, control, row):
+    """Require measured zero on the actual Off binary and sensitivity on its same-revision metered twin."""
+    image = startup["target"].removeprefix("image:")
+    require(startup["target"] == "image:" + image and startup["workload"] == "zero-file", "expected plain zero-file image")
+    require(control["target"] == startup["target"] + "_metered" and control["revision"] == startup["revision"]
+            and control["workload"] == startup["workload"],
+            "wrong metered control for Off startup")
+    plain, _, plain_args = startup_ir(raw(directory, row), image)
+    _, recorded, metered_args = startup_ir(raw(directory, control), image + "_metered")
+    require(plain_args == metered_args, "startup controls ran different arguments")
+    require(type(row["value"]) is int and row["value"] == plain == 0,
+            "plain startup executed attributable instrumentation instructions")
+    require(recorded > 0, "metered control has no attributable recorder instructions")
 
 
 def build_amount(build, receipt, measure, identity, library):
@@ -270,6 +312,8 @@ def join(build, bench, work, zero, libraries, single=False):
         if not single and not bench_only:
             require(current["target"].startswith("image:") and current["workload"] != "zero-file",
                     "wrong exercising workload")
+            if lib == "instrumentation":
+                require(current["target"].endswith("_metered"), "instrumentation sampling needs a recording-enabled image")
             if lib == "ryo_execute":
                 workloads = {"image:vec": {"fastapi", "dagster"}, "image:vec_ts": {"hono"},
                              "image:vec_rust": {"ripgrep"}, "image:tm": {"root"}}
@@ -316,12 +360,15 @@ def join(build, bench, work, zero, libraries, single=False):
             checker["check_artifact"](folder, measure, lib, row)
             artifact = raw(folder, row)
             if measure == "P12":
-                require(row["value"] > 0, f"no startup instructions for {lib}")
+                if lib == "instrumentation":
+                    off_startup(folder, startup, row["recording_control"], row)
+                else:
+                    require(row["value"] > 0, f"no startup instructions for {lib}")
             if measure == "P6":
                 require(type(row["value"]) is int and row["value"] > 0, f"no samples for {lib}")
                 # The frame map names the decoded symbols, including inline frames, from this executable.
                 symbols = json.loads((folder / "frame-map.json").read_bytes())[lib]
-                stacks = artifact.read_text().strip().split("\n\n")
+                stacks = checker["perf_stacks"](artifact).strip().split("\n\n")
                 observed = sum(any(re.search(r"(?<![\w:])" + re.escape(symbol) + r"(?![\w:])", stack)
                                    for symbol in symbols) for stack in stacks)
                 require(symbols and all(symbols) and observed >= row["value"], f"missing {lib} sampled stacks")

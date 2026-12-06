@@ -493,7 +493,7 @@ The scalar values keep their fields private and expose conversions through stand
 - Apply the current domain role placements to `intern` and `lookup`. Keep `Intern` and `Lookup` in their interfaces and their trait implementations and operations in their respective services.
 
 **Files** (PATTERN.md section 3). Two concepts; every file named by its primitive; placed by `domain-symbols`
-(`idiomatic.arch/domain@0.2.0`, `collections = []`).
+(`idiomatic.arch/domain@0.2.2`, `collections = []`).
 
 See the complete [package directory tree](spec.md#symbols-crate-directory-structure) and its source role ownership table.
 

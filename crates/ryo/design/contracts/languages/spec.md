@@ -45,7 +45,7 @@ one crate alone. A language depends on `ryo_language` alone and never names the 
 | frozen routes | each language's `tests/routes` tables: row counts and digests of every relation it fills, recorded at build 139. |
 | conformance | each language's catalog rows compared with its hand-written `expected.rs` fixtures (python 52, typescript 35, rust 25, go 23, html 12, markdown 12, json 11, toml 11, css 10; python's `indent-region` and rust's `mention` fixtures leave conformance for their service tests). |
 | husk | a file holding only a comment; 96 of them (43 tests) are not carried. |
-| the kit | the injected measuring adapter `I: ryo_language::Instruments` (the re-export of `ryo_measure::Instruments`, whose trait carries `Clone + Send + Sync + 'static`); `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: ryo_language::Instruments` (the re-export of `instrumentation::Instruments`, whose trait carries `Clone + Send + Sync + 'static`); `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | B133 | commit f0219b3b3, cited for tests and benches that existed only there. |
 

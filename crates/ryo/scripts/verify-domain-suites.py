@@ -258,9 +258,21 @@ def check_package(package, workspace):
                 raise ValueError(f"{name}: missing native diagnostic proof for {case}")
 
 
+def check_local_dependency(owner, dep, joined, instrumentation):
+    """Permit joined members and the independently owned instrumentation package."""
+    if not dep.get("path"):
+        return
+    path = Path(dep["path"]).resolve()
+    if path in joined:
+        return
+    if path == instrumentation and dep["name"] == "idiomatic-instrumentation":
+        return
+    raise ValueError(f"{owner} depends on a local package outside the joined graph: {path}")
+
+
 def joined_packages(product):
     """Check the two Cargo roots and return the real members of the refactor workspace."""
-    joined_root = product / "joined"
+    joined_root = product / "tmp"
     manifests = [tomllib.loads((root / "Cargo.toml").read_text()) for root in (product, joined_root)]
     released, joined = [doc["workspace"] for doc in manifests]
     if joined["lints"] != released["lints"]:
@@ -285,12 +297,12 @@ def joined_packages(product):
                 if pkg["id"] in metadata["workspace_members"]}
 
     old, new = members(product), members(joined_root)
+    instrumentation = (product.parents[1] / "tools/instrumentation").resolve()
     for owner, package in new.items():
         if owner in old:
             raise ValueError(f"{owner} belongs to both workspaces")
         for dep in package["dependencies"]:
-            if dep.get("path") and Path(dep["path"]) not in new:
-                raise ValueError(f"{owner} depends on a local package outside the joined graph: {dep['path']}")
+            check_local_dependency(owner, dep, new, instrumentation)
     for folder in ("domain", "application", "inbound", "outbound", "edges", "languages"):
         for path in (product / "crates" / folder).glob("*/Cargo.toml"):
             if path.parent not in new:

@@ -178,7 +178,7 @@ pub enum ryo_programs::load::types::ProgramsPoint::LoadLower
 pub enum ryo_programs::load::types::ProgramsPoint::LoadAssemble
 pub enum ryo_programs::load::types::ProgramsPoint::Bind
 pub enum ryo_programs::load::types::ProgramsPoint::BindRule
-impl core::convert::From<ryo_programs::load::types::ProgramsPoint> for ryo_measure::instruments::types::PointName
+impl core::convert::From<ryo_programs::load::types::ProgramsPoint> for instrumentation::PointName
 
 
 # PORTS
@@ -207,8 +207,8 @@ pub type ryo_programs::load::service::LoadEnv::Prepare: ryo_operators::Prepare +
 # A language's fixed names are checked where the language is linked (`CheckedNames`), not here (sheet section 11).
 
 # The measuring kit each environment carries
-pub type ryo_programs::load::service::LoadEnv::Instruments: ryo_measure::instruments::interface::Instruments
-pub type ryo_programs::bind::service::BindEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_programs::load::service::LoadEnv::Instruments: instrumentation::Instruments
+pub type ryo_programs::bind::service::BindEnv::Instruments: instrumentation::Instruments
 
 
 # NO LONGER PUBLIC

@@ -16,7 +16,7 @@ CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-profile  (library ryo_profile
 ## 1. Inputs
 
 A new, published crate that holds every real measuring tool, each as one adapter of the one trait
-`ryo_measure::Instruments`. It is laid out as every outbound crate is (the scheduler is the model): one outbound port,
+`instrumentation::Instruments`. It is laid out as every outbound crate is (the scheduler is the model): one outbound port,
 `instruments`, whose trait `InstrumentsPort` is an `Instruments` that also answers its METER rows (`lines`), and whose
 trait `RunClocksPort` is an `InstrumentsPort` that also answers build 139's clock keys as one line (`clocks`). Nine
 adapters sit beneath it: `InstrumentsClockAdapter`, `InstrumentsAllocationsAdapter`, `InstrumentsCountsAdapter`,
@@ -45,7 +45,7 @@ evidence repository). "Script" lines are run from $C.
 | moves.tsv | every file to write (65 rows: the crate, its build 139 inputs, the profiler package) |
 | tests.tsv | every test that must pass (18 rows) |
 | sheet.md | the evidence: section 1 (the design), section 5 (each listed item), section 5t (the file tree), section 9 (directions) |
-| fit.rs | compile probes: a run-counters adapter and a depth switch of the shapes below, written in safe Rust against the listing |
+| tests/fit.rs | compile probes: a run-counters adapter and a depth switch of the shapes below, written in safe Rust against the listing |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack; outbound/scheduler's crate is the model of a port with adapters and a factory |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3); the crate is its own workspace root in your
@@ -181,10 +181,10 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
    | - | benches/performance.rs (crate root) | new | the divan bench of item 6 (BENCH), eight regular adapters; benches/allocator.rs covers both dhat tools |
    | - | lib.rs, outbound.rs | new | `mod` lines only, no re-export |
    | - | outbound/instruments.rs | new | the port's module file, as the tree |
-   | - | outbound/instruments/interface.rs | new | `pub trait InstrumentsPort: ryo_measure::Instruments { fn lines(&self) -> MeterLines; fn finish(&self); }` and `pub trait RunClocksPort: InstrumentsPort { fn clocks(&self) -> ClocksLine; }` |
+   | - | outbound/instruments/interface.rs | new | `pub trait InstrumentsPort: instrumentation::Instruments { fn lines(&self) -> MeterLines; fn finish(&self); }` and `pub trait RunClocksPort: InstrumentsPort { fn clocks(&self) -> ClocksLine; }` |
    | - | outbound/instruments/types.rs | new | MeterLines, MeterLine, ClocksLine and TraceFile derive Clone, Debug, Eq, PartialEq; opaque Clone, Debug PerfControl::new(PathBuf) shares the FIFO session; InstructionControl::new() shares the child’s per-thread depths. |
    | - | outbound/instruments/factory.rs | new | `clock()`, `allocations()`, `counts()`, `trace(TraceFile)`, `instructions(InstructionControl)`, `samples(PerfControl)`, `heap_snapshot()`, `hardware()` each `-> impl InstrumentsPort`; `run_counters()`, `on(TraceFile)` each `-> impl RunClocksPort` |
-   | - | outbound/instruments/tools.rs, tools/<tool>.rs and tools/<tool>/service.rs (nine each) | new | each tool's measuring code, once, as the tool table below; `pub(crate) fn enter(&<Tool>Readings, PointName)`, `leave(&<Tool>Readings, RowsIn, RowsOut)`, `lines(&<Tool>Readings) -> MeterLines`, `outcome` for counts and run counters, run counters' `clocks(&RunCountersReadings) -> ClocksLine`; the only files that name an outside crate |
+   | - | outbound/instruments/tools.rs, tools/<tool>.rs and tools/<tool>/service.rs (nine each) | new | each tool's measuring code, once, as the tool table below; `pub(crate) fn enter(&<Tool>Readings, PointName)`, `leave(&<Tool>Readings, &[MeasurementCount])`, `lines(&<Tool>Readings) -> MeterLines`, `outcome` for counts and run counters, run counters' `clocks(&RunCountersReadings) -> ClocksLine`; the only files that name an outside crate |
    | - | outbound/instruments/adapters.rs, adapters/<dir>.rs, adapters/<dir>/adapter.rs (ten) | new | `pub(crate) struct Instruments<Dir>Adapter`, one field (its tool's readings), each method one call into its tool module; `InstrumentsOnAdapter` holds the five in-process tools' readings |
    | - | tests/port.rs | new | check shared run-counters output across joined clones |
    | 2a207464c:crates/ryo/crates/executor/src/bench_support.rs:3-6 | outbound/instruments/tools/run_counters/service.rs | rewritten | `thread_cpu()`, read at enter and leave as a `Duration` (no `thread_local!`) |
@@ -207,7 +207,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
    |---|---|---|
    | clock | `ClockReadings::default()` | At leave retain exact max_ns and log2 wall-ns bucket counts. For p50/p90/p99 return the lower edge of the first bucket reaching ceil(p*N); zero has its own bucket. Emit no row for an unentered point. Retain inclusive/thread-self CPU and wall less CPU. |
    | allocations | `AllocationsReadings::new()` | starts the process's one `dhat::Profiler` (`dhat::Profiler::builder().testing().build()`, R2 testing setup) and keeps it in an `Arc`; reads `dhat::HeapStats::get()`'s `total_blocks` and `total_bytes` at enter and leave (process-wide: exact for a point when one worker runs) |
-   | counts | `CountsReadings::default()` | calls, rows in, rows out; `outcome` counts each outcome per point |
+   | counts | `CountsReadings::default()` | calls and each supplied counter summed by name; `outcome` counts each outcome per point |
    | trace | `TraceReadings::new(TraceFile)` | Each instance owns a locked Chrome JSON writer for its TraceFile. Write named B/E events with pid, stable per-thread tid and monotonic microsecond timestamps on every enter/leave directly to that writer, including on reused workers. Escape names with serde_json. After workers join, finish closes the JSON array and flushes exactly once even with surviving clones. TraceReadings derives Clone and implements Debug manually without formatting the writer. |
    | instructions | `InstructionsReadings::new(control)` | With --collect-atstart=no, toggle Callgrind on the executing thread at its outermost enter and final leave. Keep depths by ThreadId across every adapter sharing the child’s InstructionControl; outside Valgrind requests do nothing. Off Linux report collect=unsupported. |
    | samples | `SamplesReadings::new(PerfControl)` | The collector creates a distinct FIFO and observer per child and passes only its path. The child constructs one PerfControl::new(path), clones it into its samples adapters and joins workers before finish. Hold the shared mutex across both depth transition and command. On Linux open write-only with O_NONBLOCK; write enable\n at 0→1 and disable\n at 1→0 in a single write. Absent reader, full pipe, disconnect, short write or other failure marks the session control=unsupported and releases the lock without retry. Off Linux report unsupported. |
@@ -216,7 +216,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
    | run_counters | `RunCountersReadings::default()` | One run-counters kit per live session, cloned by workers. Charge `lint.lint.versions` even for an early continue; Commit fill read_parse only at check_session.rs:1278 and evaluation only at :1611. Discard unposted deltas on fill refusal (:1228) and layout return (:1420). Stage off-owner chunk CPU per enclosing delivery until entry.rs:755 after successful joins. Post assembly only at :818. Receipt and part errors (:739,744) discard pending deltas. Every leave still records METER. Only terminal `lint.lint.register` with outcome charged feeds project. Classify each callback by its own caller via scheduler.off_owner_job; charge off-owner spread.job and decode_chunk only in that callback. Signed admission subtracts six phases from worker_cpu. At RoundTally publication once per completed nonempty epoch, consume `epoch_complete` on `lint.lint` and replace published bound_proofs with the session cumulative proof CPU. |
 
    Every adapter: `pub(crate) struct Instruments<Dir>Adapter`, one per `adapter.rs`, with `impl
-   ryo_measure::Instruments`
+   instrumentation::Instruments`
    (`Start = Unmeasured`) and `impl InstrumentsPort` (imported as
    `crate::outbound::instruments::interface::InstrumentsPort`), and for the run counters and `on` `impl RunClocksPort`.
    A single-tool adapter is a thin wrapper: one field, its tool's `<Tool>Readings`, and each method one call into
@@ -341,7 +341,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
       Drive enter/outcome/leave, read lines and finish on each kit, and read clocks on run_counters and on.
       The performance target uses nested and threaded fixture events. The allocator target isolates each dhat process.
    LANDING GATE: none (no per-step point).
-   MAY IMPORT: measure (idiomatic-sh-ryo-measure). Outside: cpu-time, serde_json, dhat,
+   MAY IMPORT: instrumentation (idiomatic-instrumentation). Outside: cpu-time, serde_json, dhat,
       and on Linux libc, crabgrind and perf-event2, each in its tool module only. Dev: divan.
    DONE WHEN: B3, B5, I3, I5, I6, I7, I8, I9
 
@@ -349,7 +349,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 
    | Perf gain | Where | Depends on |
    |---|---|---|
-   | none (sheet.md section 7; no perf-gains.tsv row). It costs the product nothing because no default composition links it | the whole crate | every `Start = Unmeasured`, so no adapter type reaches an engine signature; default compositions pass `ryo_measure::InstrumentsOff` |
+   | none (sheet.md section 7; no perf-gains.tsv row). It costs the product nothing because no default composition links it | the whole crate | every `Start = Unmeasured`, so no adapter type reaches an engine signature; default compositions pass `instrumentation::Off` |
 
    Mechanisms it must not change: none of mechanisms.md belongs to it; M46's ledger columns come back as its METER rows.
 
@@ -388,7 +388,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 |---|---|---|---|
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, NO LONGER PUBLIC | api.txt section headers | Builder |
 | A2 | use cases are traits named for directories | n/a: no use case | - |
-| A3 | each port declared by its user | `InstrumentsPort` and `RunClocksPort` are declared here, beside their adapters; the supertrait `ryo_measure::Instruments` is measure's, which every user imports | Builder |
+| A3 | each port declared by its user | `InstrumentsPort` and `RunClocksPort` are declared here, beside their adapters; the supertrait `instrumentation::Instruments` is measure's, which every user imports | Builder |
 | A4 | an implementer has everything public | `InstrumentsPort`, `RunClocksPort`, `MeterLines`, `MeterLine`, `ClocksLine` and measure's types are public | Builder |
 | A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC; the `tools` modules and their state private | Builder |
 | A6 | one factory per adapter, only edges call factories | one `factory::<dir>(..)` per adapter, named for its directory; callers are edges (the profiler package, metered images, SDK user) | Builder |
@@ -404,12 +404,12 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | C4 | injected types generic | n/a: nothing is injected into this crate; no type parameter anywhere | - |
 | C5 | `dyn` only where crossed once | static tool calls: `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | engine crates never name it (`instruments-composed-at-edge`) | Integrator |
-| C7 | a fixture can implement the trait; a test drives fakes | fit.rs implements both ports locally and drives its local run-counters implementation from the owner and a joined worker | Builder |
+| C7 | a fixture can implement the trait; a test drives fakes | tests/fit.rs implements both ports locally and drives its local run-counters implementation from the owner and a joined worker | Builder |
 | D1 | spec matches namespace | outbound: `nu-hex` 0.4.1 with port 0.3.5 (`nu-hex-profile`, tm-entries.md 10d) | Integrator |
 | D2 | files are concept dir + primitive | `python3 checks/check-files.py C` prints nothing for profile; tree equals section 3 item 1 | Builder |
 | D3 | one trait per concept, implemented in service.rs | the port's traits `InstrumentsPort` and its extension `RunClocksPort` in interface.rs, implemented in each `adapter.rs` and the local test | Builder |
 | D4 | no long file, no catch-all name | small files | Builder |
-| D5 | imports only what directions allow | outbound imports domain: measure only; adapters import `tools`, never another adapter; sheet IMPORTS equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
+| D5 | imports only what directions allow | outbound imports domain: instrumentation only; adapters import `tools`, never another adapter; sheet IMPORTS equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
 | E1 | no open tm-entries.md section 5.15 row | none (new crate) | Integrator |
 | E2 | `crate-profile` and spec entry exist | `crate-profile`; `nu-hex-profile` (tm-entries.md 10d) | Integrator |
 | E3 | rules with old paths re-listed | n/a: no old path | - |
@@ -428,7 +428,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
 | I3 | tests carried or explained; contract tests per adapter | the README default-on test covers the moved trace path; one direct test per adapter and a joined-clone output test | Builder |
 | I4 | DONE WHEN commands run as written | section 5 | Builder |
-| I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0, `fit.rs` included | Builder |
+| I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0, `tests/fit.rs` included | Builder |
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
 | J2 | ledger has no trait without a fate | `python3 checks/check-ledger.py` | Builder |
 | J3 | spec matches the listing | spec.md section 5 against api.txt | Builder |
@@ -470,7 +470,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | N54 | zero cost off | section 5 I3 (G5, G6) | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | - |
 | N56 | PROFILE item complete | section 3 item 6 PROFILE; `profiling.py static outbound/profile` prints nothing | Builder |
-| N57 | IMPORTS names measure | sheet IMPORTS measure; MAY IMPORT measure | Builder |
+| N57 | IMPORTS names instrumentation | sheet IMPORTS instrumentation; MAY IMPORT instrumentation | Builder |
 | N58 | no withdrawn profiling design | `profiling.py static` | Builder |
 | N59 | appears in every per-crate measure | I8 matrix-set exits zero and verifies role, library, components and raw receipts (I8; profiling.md 8.3's `prof` column) | Integrator |
 

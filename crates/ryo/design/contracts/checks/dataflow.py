@@ -388,6 +388,16 @@ for fid, (c, m, owner) in FACTORY.items():
         edge(fid, x, "calls", own_types(param_text(m)))
 
 # an edge's compositions (checks/dataflow_paths.py: the wiring the probe type-checks): entry -> factory, entry -> use case
+# The default kit is a real linked external value; it has no generated product stub.
+GraphOwner = collections.namedtuple("GraphOwner", "lib folder")
+instrumentation_owner = GraphOwner("instrumentation", "tools/instrumentation")
+SHORT[instrumentation_owner.lib] = "instrumentation"
+neutral_listing = os.path.abspath(os.path.join(ROOT, "../../../../tools/instrumentation/checks/api.txt"))
+with open(neutral_listing) as source:
+    for line, signature in enumerate(source, 1):
+        if signature.strip() == "pub struct instrumentation::Off":
+            node("instrumentation::Off", "value", instrumentation_owner, "Off", line)
+
 COMPOSED_CALLS = []
 for entry, used in paths.COMPOSITIONS.items():
     if entry not in NODES:
@@ -643,7 +653,7 @@ def has_handle_owner(c, d, m, handle):
         return any(re.fullmatch(r"&mut ryo_store::Store(?:<.+>)?", p) for p in m.params)
     store = handle.removesuffix("::Table")
     for p in m.params:
-        if p in (f"&mut {store}", f"&mut ryo_operators::FileBuffers<{store}>"):
+        if p in (f"&mut {store}", f"&mut ryo_operators::FileBuffers<{store}>", f"&ryo_operators::FileBuffers<{store}>"):
             return True
         scratch = re.fullmatch(r"&mut ryo_execute::ScanScratch<(.+)>", p)
         if scratch and sw.split_top(scratch[1])[1:2] == [store]:
@@ -828,7 +838,7 @@ for pname, p in paths.PATHS.items():
     calls = [step["call"] for step in p["steps"]]
     if "ScanWorkers::share" in calls:
         order = ["ScanWorkers::share", "Bind::bind", "PrepareScreensUseCase::prepare_screens", "SchedulerPort::run",
-                 "ScanWorkers::open", "FileBuffers::open", "ScanUseCase::scan", "Run::run",
+                 "ScanWorkers::open", "ryo_operators::run::service::open", "ScanUseCase::scan", "Run::run",
                  "ReceiveUseCase::receive", "ScanScratch::close"]
         if [call for call in calls if call in order] != order:
             fail("path", f"path {pname}: shared preparation, worker scan or close is out of order")
@@ -883,7 +893,7 @@ for contract in ("ryo_lint::QueryHeadingsPort", "ryo_screen::inbound::use_cases:
 
 # SDK marker types are private. Use the listing's composition declaration and its compiled fit witness.
 sdk = bylib["ryo"]
-sdk_fit = open(os.path.join(ROOT, sdk.folder, "fit.rs")).read()
+sdk_fit = open(os.path.join(ROOT, sdk.folder, "tests", "fit.rs")).read()
 for n, line in enumerate(open(sdk.listing), 1):
     if not line.startswith("#") or sec(sdk, n) is None:
         continue
@@ -897,10 +907,9 @@ for n, line in enumerate(open(sdk.listing), 1):
         edge(src, impl[1], "implements")
 
 # Image and profiler mains have move rows rather than public Rust signatures.
-GraphOwner = collections.namedtuple("GraphOwner", "lib folder")
 image_owner = GraphOwner("lint_images", "benchmarks")
 profiler_owner = GraphOwner("profiler", "tools/profiler")
-graph_crates = [*crates, image_owner, profiler_owner]
+graph_crates = [*crates, instrumentation_owner, image_owner, profiler_owner]
 profile_bins = {
     "ryo-profile": ("tools/profiler/src/main.rs", ("clock", "counts", "trace", "hardware", "instructions",
                                                    "samples", "run_counters", "on")),

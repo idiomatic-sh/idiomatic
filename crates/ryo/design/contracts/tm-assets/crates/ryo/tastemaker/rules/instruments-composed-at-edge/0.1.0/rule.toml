@@ -40,7 +40,7 @@ params={real-tools=['ryo_profile::*'],plain=['bin/plain.rs'],metered=['bin/meter
 [[scenarios]]
 id = 'default-off'
 scenario = 'default off.'
-given.files.'bin/vec.rs' = "use ryo_measure::InstrumentsOff;"
+given.files.'bin/vec.rs' = "use instrumentation::Off;"
 
 [[scenarios]]
 id = 'plain-real'

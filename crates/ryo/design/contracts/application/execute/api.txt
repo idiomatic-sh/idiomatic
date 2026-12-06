@@ -344,11 +344,11 @@ pub struct ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl<E>
 # The edge supplies concrete Locate, Catalog, Terms and Openers through new.
 
 # The constructors that take the kit and the injected parts
-pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Instruments: instrumentation::Instruments
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::ScreeningPass: ryo_execute::domain::screening_pass::interface::ScreeningPass<<Self::Stores as ryo_table::StoreFactory>::Store, Self::Locate>
 pub trait ryo_execute::domain::screening_pass::service::ScreeningPassEnv: Send + Sync
 pub type ryo_execute::domain::screening_pass::service::ScreeningPassEnv::Screen: ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase
-pub type ryo_execute::domain::screening_pass::service::ScreeningPassEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_execute::domain::screening_pass::service::ScreeningPassEnv::Instruments: instrumentation::Instruments
 pub struct ryo_execute::domain::screening_pass::service::ScreeningPassService<E: ryo_execute::domain::screening_pass::service::ScreeningPassEnv>
 pub fn ryo_execute::domain::screening_pass::service::ScreeningPassService::new(E::Screen, E::Instruments) -> Self where E: ryo_execute::domain::screening_pass::service::ScreeningPassEnv
 impl<S: ryo_table::Tables, L: ryo_tree::Locate, E: ryo_execute::domain::screening_pass::service::ScreeningPassEnv> ryo_execute::domain::screening_pass::interface::ScreeningPass<S, L> for ryo_execute::domain::screening_pass::service::ScreeningPassService<E>
@@ -389,7 +389,7 @@ pub enum ryo_execute::ExecutePoint::OpenSeeded  -- "execute.open.seeded" (no bui
 pub enum ryo_execute::ExecutePoint::OpenTree  -- "execute.open.tree" (no build 139 clock)
 pub enum ryo_execute::ExecutePoint::ScanClear  -- "execute.scan.clear" (no build 139 clock: `clear_symbols`, :1617, after `Clock.evaluate` closes)
 pub enum ryo_execute::ExecutePoint::ScanNextFile  -- "execute.scan.next_file" (build 139's `Clock.evaluate`, `next_file` at :1432)
-impl core::convert::From<ryo_execute::ExecutePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private
+impl core::convert::From<ryo_execute::ExecutePoint> for instrumentation::PointName  -- SURFACE private
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Screen: ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase  -- replaced by the line that takes the kit
 pub fn ryo_execute::inbound::use_cases::scan::use_case::ScanUseCaseImpl::new(E::Screen, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate) -> Self where E: ryo_execute::inbound::use_cases::scan::use_case::ScanEnv  -- replaced by the line that takes the kit
 pub type ryo_execute::inbound::use_cases::scan::use_case::ScanEnv::Profile: ryo_operators::Profile + Send + Sync  -- removed: build 139's step ledger was dormant (`configure` called nowhere since d93a15aab4; every `enter` returned at profile.rs:84); per-operator and per-stage CPU, runs and rows come from the kit's points in this crate and operators (`execute.rule.evaluate`, PATTERN.md section 9), the rest out of process by crate

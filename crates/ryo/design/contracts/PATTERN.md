@@ -44,7 +44,7 @@ packs, cases and references live under tools/ or languages/*/benchmarks/. Apply 
 | Static dispatch | A generic call resolved at compile time, permitting inlining. |
 | Worker scratch | The per-thread state a worker opens: its store and its dictionary layer. |
 | Lend | Pass a `&mut` borrow to a callee for one call; the callee never keeps it. |
-| `Instruments` | The one measuring trait in `ryo_measure`; `InstrumentsOff` is its no-op implementation. |
+| `Instruments` | The one measuring trait in `tools/instrumentation`; `Off` is its no-op implementation. |
 | Build 139 | The reference build of today's engine, commit `2a207464c`. |
 | nu-hex | Layout for application, outbound and inbound crates, version 0.4.1. |
 
@@ -65,32 +65,32 @@ None: the pattern offers no calls. It fixes the shape of every crate's use cases
 The one port every measurable service takes, and its tool adapters:
 
 ```rust
-// ryo_measure (domain/measure)
+// tools/instrumentation
 /// The measuring seam every measurable service takes through `new`, so tools are injected, never compiled in.
 pub trait Instruments: core::clone::Clone + core::marker::Send + core::marker::Sync + 'static {
-    /// What `enter` hands to `leave`; `Unmeasured` (zero-sized) for `InstrumentsOff`, so an off point costs nothing.
-    type Start;                                            // Unmeasured for InstrumentsOff
+    /// What `enter` hands to `leave`; `Unmeasured` (zero-sized) for `Off`, so an off point costs nothing.
+    type Start;                                            // Unmeasured for Off
     /// Starts a measured point and returns its start, so every tool sees the same span.
     fn enter(&self, point: PointName) -> Self::Start;
     /// Close each span once on its originating thread, innermost first, including refusals and early returns.
-    /// Ends the point begun by `enter`, with the rows it consumed and made, so rates per row can be reported.
-    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut);
+    /// Ends the point begun by `enter`, with its caller-defined observation units.
+    fn leave(&self, start: Self::Start, counts: &[MeasurementCount]);
     /// Counts one named answer at a point (found, missing, refused), so answers that matter show in the counts.
     fn outcome(&self, point: PointName, outcome: OutcomeName);
 }
 /// Stable dotted name shared by all tools. Each emitting crate maps its own point enum to this type.
 pub struct PointName(&'static str);
-/// Rows a point consumed; a named count, never a bare integer.
-pub struct RowsIn(u64);
-/// Rows a point made; a named count, never a bare integer.
-pub struct RowsOut(u64);
+/// One named count in a borrowed slice at span close.
+pub struct MeasurementCount { pub name: CountName, pub value: CountAmount }
+pub struct CountName(&'static str);
+pub struct CountAmount(u64);
 /// A counted answer's name, a constant of the concept's `constants.rs`, never a literal at a call site.
 pub struct OutcomeName(&'static str);
-// InstrumentsOff: every tool off; compiles away.
+// Off: every tool off; compiles away.
 
 // ryo_profile (outbound/profile): one adapter per tool, built by a factory
 /// A real measuring tool: an `Instruments` adapter supplying METER rows to the edge.
-pub trait InstrumentsPort: ryo_measure::Instruments {
+pub trait InstrumentsPort: instrumentation::Instruments {
     /// The tool's METER rows in point order, for the edge to print.
     fn lines(&self) -> MeterLines;
     /// Finalizes output after workers join. Repeated calls are harmless.
@@ -142,7 +142,7 @@ pub struct ScanUseCaseImpl<E> { /* private fields */ }
 
 ### 5.4 Key types
 
-Section 5.2 shows the four newtypes owned by domain/measure (spec.md section 5.4).
+The [standalone instrumentation package](../../../../tools/instrumentation/README.md) owns the observation types in section 5.2. The consumer supplies its own measurement units.
 
 ## 6. Requirements
 
@@ -168,7 +168,7 @@ of 6.1.
 
 ### 6.2 Domain roles and operation ownership
 
-New and migrated domain crates use `idiomatic.arch/domain@0.2.1`. A concept
+New and migrated domain crates use `idiomatic.arch/domain@0.2.2`. A concept
 has a module file and a directory. Put named data and derived comparisons in
 `types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
 there when their bodies directly wrap, unwrap or borrow the representation.
@@ -205,7 +205,7 @@ file or native harness changes the spec and its corresponding placement in the s
 | Package root and `src/lib.rs` | The package metadata and Cargo target roots in its tree. The library root declares concepts and re-exports the public interface. |
 | `src/<concept>.rs` and `src/<concept>/` | The named concept shell, its selected roles from §6.2 and their adjacent proofs. The service implements domain operations; transparent representation conversions stay with the data. |
 | Declared collections | The named collection shell and any declared interface, the named entry shells, their `item.rs`, its proof and any listed entry constants. Operators has 48 implementations; relations has 78. The package placement must model the full catalog path. |
-| Private unit-test groups | The specific test-only module files and case helpers in the tree. Operators and RyoQL have nested groups. Measure, tree, operators, relations and RyoQL declare a crate-local `cases.rs`. The owning test module must reach each helper. |
+| Private unit-test groups | The specific test-only module files and case helpers in the tree. Operators and RyoQL have nested groups. Tree, operators, relations and RyoQL declare a crate-local `cases.rs`. The owning test module must reach each helper. |
 | `tests/` and `benches/` | The suite roots, subjects, support roles, fixture case manifests and listed payloads in this package. Native UI and BDD files are admitted only through their named harnesses. The three replay checks still apply to each production service. |
 
 The closure check compares both directory and file paths. A broad `src/**` or
@@ -213,10 +213,9 @@ The closure check compares both directory and file paths. A broad `src/**` or
 actual paths; the approved package tree supplies expected paths. Verify the applicable
 Rust test targets and recorded case identities independently under the suite rules below.
 
-| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Placement at the documentation baseline | Target and build acceptance |
+| Domain | Record modules consolidated | Prior adjacent proofs reassigned | Selected or historical placement | Target and build acceptance |
 |---|---:|---:|---|---|
-| [measure](domain/measure/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
-| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.0 | Verify current domain roles and complete package inventory. |
+| [table](domain/table/spec.md) | 0 | 0 | domain@0.2.2 | Verify current domain roles and complete package inventory. |
 | [symbols](domain/symbols/spec.md) | 5 | 5 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [tree](domain/tree/spec.md) | 3 | 3 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [relations](domain/relations/spec.md) | 20 | 0 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
@@ -225,8 +224,8 @@ Rust test targets and recorded case identities independently under the suite rul
 | [plan](domain/plan/spec.md) | 4 | 4 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 | [programs](domain/programs/spec.md) | 2 | 2 | Ryo legacy-domain | Migrate to current domain roles and complete package inventory. |
 
-The placement column describes `crates/ryo/tastemaker.toml` at the starting revision
-`0578c8d`. Target trees and destination columns are build orders. Historical revision,
+Table shows the selected domain role spec. The legacy-domain entries record the initial placement
+at revision `0578c8d`; each build order selects its current domain role spec. Target trees and destination columns are build orders. Historical revision,
 path and line columns in the move inventories still locate the original implementation.
 A passing check on an unbuilt package or on the old placement provides no target proof.
 Verify the selected current placement against the built package at its own stack step.
@@ -408,7 +407,7 @@ Companions, not primitives:
 | `src/lib.rs` | The concept `mod` lines and the flat `pub use` of what the listing names |
 
 Each crate's tests and compile probes cover only that crate. Use local mocks for other crates' traits and create
-test inputs locally. An implementer tests its own implementation. Its fit.rs checks that its own listing composes
+test inputs locally. An implementer tests its own implementation. Its tests/fit.rs checks that its own listing composes
 and makes no assertions about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
 including `fixtures`. No crate uses another crate's test code or test inputs.
 
@@ -457,24 +456,23 @@ crates/domain/idiomatic-sh-ryo-symbols/src/  # the dictionary contracts and thei
     └── dictionary/{value.rs, value_test.rs}  # files of this value or concept
 ```
 
-#### Table and measure role files
+#### Table role files
 
-The table and measure packages use `idiomatic.arch/domain@0.2.0`. Each concept directory groups
+The table package uses `idiomatic.arch/domain@0.2.2`. Each concept directory groups
 its related types, including scalar constructors and conversions, in role files.
 Each role with tests has a sibling `<role>_test.rs`. The store factory has an interface
 and worker-share data. Row lookup owns index construction and buffer retention.
 Row key owns inline storage, heap fallback, borrowing and hashing.
 Table groups the reader/writer interfaces, schemas, word mappings, logical types,
 error and constants in the corresponding files. This package declares no collections.
-The measure concept `instruments` groups its measurement interfaces, service,
-constants and scalar types in role files. The seven domain packages awaiting
+The shared [instrumentation utility](tooling-ownership.md) has its own package contract. The seven domain packages awaiting
 migration have legacy placements at the baseline. Each of their build orders selects the current role spec and the closed inventory above.
 
 ### 6.4 Which namespace uses which crate spec
 
 | Namespace | Crate spec | Inside |
 |---|---|---|
-| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.0 | Concepts and role files; domain imports only |
+| New and migrated `crates/domain/*` | idiomatic.arch/domain@0.2.2 | Concepts and role files; domain imports only |
 | Unmigrated `crates/domain/*` | idiomatic.arch/domain@0.1.4 | Earlier concepts, values and collections |
 | application, outbound and inbound under crates/ | idiomatic.arch/nu-hex@0.4.1 | Concepts, use cases and ports |
 | `crates/languages/*` | `idiomatic.ryo/language@0.5.1` | Walk, project, collections and syntax adapter |
@@ -650,7 +648,7 @@ instruments and report (profiling.md section 5.3).
 | REQ-PAT-19 | Measurable services MUST take the generic kit through new. A measured domain free function borrows the caller's kit. | service-takes-instruments |
 | REQ-PAT-20 | Map each approved point enum variant to a stable PointName. | Source review and local test recorder |
 | REQ-PAT-21 | Place points only outside cell, row, element and token loops. | Review, profiling declarations and gate |
-| REQ-PAT-22 | Product and gate mains, including Linter::new, MUST compose InstrumentsOff, run clocks off. | G4–G6 |
+| REQ-PAT-22 | Product and gate mains, including Linter::new, MUST compose Off, run clocks off. | G4–G6 |
 | REQ-PAT-23 | Real tools MUST be composed at the roots in profiling.md section 5.3. | instruments-composed-at-edge |
 | REQ-PAT-24 | All engine measurement MUST use the kit. | no-local-timing draft, tm-entries.md 5.13 |
 | REQ-PAT-25 | Inject every independently replaceable part through new. | Review checklist N |
@@ -662,7 +660,7 @@ A unit service crossed per element takes none. For crates
 with approved points, define one `<Crate>Point` enum in types.rs. Use the typed conversion at each site, with no
 string literal. Pair enter and leave, including early returns. Record each inner-loop exclusion on the sheet.
 For each per-step point the brief gives its name and this landing line:
-“+0.2% instructions or less against build 139 on fastapi and dagster, with InstrumentsOff”.
+“+0.2% instructions or less against build 139 on fastapi and dagster, with Off”.
 
 Each metered main passes factory::on(TraceFile(..)) and reads RunClocksPort::clocks. CHECK_SESSION clocks reports
 prep, read_parse, first, second, project, assembly, admission, bound_proofs and worker_cpu. Compare the first seven.
@@ -775,7 +773,7 @@ Feature: hot data stays in the store
 Feature: measurement is chosen at the edge
   Scenario: the product binary
     Given the ryo binary is built in release
-    Then it passes InstrumentsOff to every service
+    Then it passes Off to every service
     And it contains 0 ryo_profile symbols
 
   Scenario: measuring one tool

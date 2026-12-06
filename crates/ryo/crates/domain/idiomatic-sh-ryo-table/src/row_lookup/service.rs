@@ -4,15 +4,22 @@ use super::constants::{
     DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
 };
 use super::types::{
-    ColumnIndex, IndexKey, IndexSpare, KeyedRow, PostingRange, PostingStorage, TablePoint,
+    ColumnIndex, IndexCounter, IndexKey, IndexSpare, KeyedRow, PostingRange, PostingStorage,
+    TablePoint,
 };
 use crate::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
+use instrumentation::{Instruments, MeasurementCount};
 use rustc_hash::FxHashMap;
-use ryo_measure::{Instruments, RowsIn, RowsOut};
 
-impl From<TablePoint> for ryo_measure::PointName {
+impl From<TablePoint> for instrumentation::PointName {
     fn from(point: TablePoint) -> Self {
         Self::from(<&'static str>::from(point))
+    }
+}
+
+impl From<IndexCounter> for instrumentation::CountName {
+    fn from(counter: IndexCounter) -> Self {
+        Self::from(<&'static str>::from(counter))
     }
 }
 
@@ -70,8 +77,21 @@ where
         sparse(&keys, spare)
     };
     return_scratch(spare, keys);
-    let indexed = u64::from(length.unwrap_or_default());
-    kit.leave(start, RowsIn::from(indexed), RowsOut::from(indexed));
+    kit.leave(
+        start,
+        &[
+            MeasurementCount {
+                name: IndexCounter::InputKeys.into(),
+                value: u64::from(length.unwrap_or_default()).into(),
+            },
+            MeasurementCount {
+                name: IndexCounter::Postings.into(),
+                value: u64::try_from(index.as_ref().rows.len())
+                    .unwrap_or_default()
+                    .into(),
+            },
+        ],
+    );
     index
 }
 
@@ -151,12 +171,12 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
 /// # Examples
 ///
 /// ```
-/// use ryo_measure::instruments::service::off;
+/// use instrumentation::Off;
 /// use ryo_table::{IndexKey, IndexSpare, RowNumber};
 /// use ryo_table::row_lookup::service::{from_keys, get};
 ///
 /// let keys = [7, 3, 7, 5, 7].map(IndexKey::from).to_vec();
-/// let index = from_keys(keys.len().into(), keys, &mut IndexSpare::default(), &off());
+/// let index = from_keys(keys.len().into(), keys, &mut IndexSpare::default(), &Off);
 ///
 /// assert_eq!(get(&index, 7.into()).0, [0, 2, 4].map(RowNumber::from));
 /// assert!(get(&index, 9.into()).0.is_empty());

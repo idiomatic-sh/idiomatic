@@ -92,7 +92,7 @@ Feature: The index counts decisions
 ## 4. How to read
 
 1. Read the crate's spec for its contract, requirements and decisions.
-2. Build from its brief, moves.tsv, tests.tsv, api.txt and fit.rs together with the applicable upgrades.md sections.
+2. Build from its brief, moves.tsv, tests.tsv, api.txt and tests/fit.rs together with the applicable upgrades.md sections.
    Apply the listed upgrades from the start. Their named mechanisms take precedence. Resolve conflicts under BUILD.md
    section 6.
 3. Read DECISIONS.md for outcomes and their provenance.

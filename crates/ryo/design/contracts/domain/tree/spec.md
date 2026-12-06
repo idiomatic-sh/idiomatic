@@ -655,7 +655,7 @@ Feature: Locating an offset
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `LocateService::new` | `I: ryo_measure::Instruments` (generic, never `dyn`) | the edges, for execute (`ScanEnv::Locate`) and project's cross-file run |
+| `LocateService::new` | `I: instrumentation::Instruments` (generic, never `dyn`) | the edges, for execute (`ScanEnv::Locate`) and project's cross-file run |
 | `FileTree::default` (derived Default) | nothing | a language's walk, execute, project, once per worker |
 | `tree_write::service::writer`, `tree_write::service::structured_writer` (writer service) | language kind count (e.g. 4 for 10,000 elements of four kinds); enclosing kind sets only for structured_writer | a language's walk, once per file |
 
@@ -670,8 +670,8 @@ Feature: Locating an offset
 
 | Measuring point | Where | Rows in / out |
 |---|---|---|
-| `tree.locate.next_file` (`TreePoint::NextFile`) | `locate/service.rs`, around `next_file`, once per file | no (`RowsIn::from(0)`, `RowsOut::from(0)`) |
-| `tree.locate.line_starts` (`TreePoint::LineStarts`) | `locate/service.rs`, the line-start fill on the first in-range place_of including EOF; reject past EOF before entering the point | no |
+| `tree.locate.next_file` (`TreePoint::NextFile`) | `locate/service.rs`, around `next_file`, once per file | no (pass `&[]` to `leave`) |
+| `tree.locate.line_starts` (`TreePoint::LineStarts`) | `locate/service.rs`, the line-start fill on the first in-range place_of including EOF; reject past EOF before entering the point | no (pass `&[]` to `leave`) |
 
 Places with deliberately no point (measured out of process by crate): every `TreeRead` and `TreeText` read on `FileTree`
 (per element); every `TreeWrite` call on `FileTreeWriter` (per element); `starting_at`, `ending_at`, `child_rows`,
@@ -701,7 +701,7 @@ are measured at the calling service's point.
 
 | Item | Owner | Why it is open |
 |---|---|---|
-| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`); the stub compile proves the moved layout with its `OnceLock` lazies and `Mutex` spare is `Send + Sync` (fit.rs `moved_tree_is_send_and_sync`) |
+| Send + Sync of `FileTree` and `FileTreeWriter` (`FileTree: Send + Sync`) | builder (bead ryo-fmx3.1.13.23.5.5) | held by a compile-time assertion the build adds (test `file_tree_and_writer_are_send_and_sync`); the stub compile proves the moved layout with its `OnceLock` lazies and `Mutex` spare is `Send + Sync` (tests/fit.rs `moved_tree_is_send_and_sync`) |
 | main's `Elements` compared by name only | none | main's 36 functions were a per-element model of the old reader; the listing is the tip's (mechanisms.md M43) |
 | resolved tree calls | builder | Adapt kind_codes in finish/file_version.rs:32, walk/numbered.rs:151,256 and parse fixtures frozen.rs:191,198,209, routes.rs:114,201 and walked.rs:48,52,119,123. Adapt tree is_token in walked.rs:52, numbered.rs:310, HTML adapter_test.rs:95 and Markdown projection.rs:18,74 and walk_test.rs:82. Keep the executor kind_codes(run) map and language-local Leaf helpers. |
 | file screen effect outside Python | gate | TypeScript and Rust effects are unmeasured; hold build 139 cells (upgrades.md §1.6). |

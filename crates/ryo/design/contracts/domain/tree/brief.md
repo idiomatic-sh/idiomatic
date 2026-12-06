@@ -213,7 +213,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `LocateService::new(I)` | the `I: ryo_measure::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `ryo_measure::instruments::service::off()`; `tree_enters_every_point` passes `PointLog::default()` |
+   | `LocateService::new(I)` | the `I: instrumentation::Instruments` adapter, generic (default compositions pass `InstrumentsOff`) | execute (`ScanEnv::Locate`) and project's cross-file run, composed at the edges; the bench passes `instrumentation::Off`; `tree_enters_every_point` passes `PointLog::default()` |
    | `FileTree::default()` (derived Default) | nothing | once per worker by the language's walk, execute, project |
    | `tree_write::service::writer(&mut FileTree, Count)`, `tree_write::service::structured_writer(&mut FileTree, Count, &[KindSet])` (writer service) | the language kind count; only structured_writer also takes enclosing kind sets | once per file by the language's walk |
    | local CallLog (service_test.rs) | nothing | tests only |
@@ -266,7 +266,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | every point entered (new) | `tree_enters_every_point`: `LocateService::new(PointLog::default())` over two fixture files; the local log contains balanced reset and fill events in order | tests/suites/locate/contract.rs |
 
 6. PROFILE
-   TAKES INSTRUMENTS: `LocateService::new` (`I: ryo_measure::instruments::interface::Instruments`, generic): `Locate` is
+   TAKES INSTRUMENTS: `LocateService::new` (`I: instrumentation::Instruments`, generic): `Locate` is
          crossed per finding row, with per-file initialization (`next_file`, the line-start fill); `FileTree`,
          `FileTreeWriter` take none (per-element
             values,
@@ -289,7 +289,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
             `LocateService<I>`
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors only (`FileTree::default`,
-         `tree_write::service::writer` and its real `FileTreeWriter`, `LocateService::new(ryo_measure::instruments::service::off())`):
+         `tree_write::service::writer` and its real `FileTreeWriter`, `LocateService::new(instrumentation::Off)`):
             `tree/write`, `tree/read`, one bench
          per method of `TreeRead` (`tree_read/<method>`, 25), `TreeWrite` (`tree_write/<method>`, 12) and `Locate`
          (`locate/place_of`, `locate/next_file`), each at N and 4N elements printing ns-per-element, ns-per-element-4n,
@@ -305,7 +305,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
       own_end, starting_at, ordinal_of, acceptance_of, decoded_of, diagnostics, embedded_segments,
       property_of, syntax_error_count
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table (idiomatic-sh-ryo-table), measure (idiomatic-sh-ryo-measure, `LocateService<I>`'s kit); outside
+   MAY IMPORT: table (idiomatic-sh-ryo-table), instrumentation (idiomatic-instrumentation, `LocateService<I>`'s kit); outside
       memchr;
          and for tests dhat,
             divan
@@ -389,7 +389,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | D2 | files are concept dir + primitive | `python3 checks/check-files.py "$C"` prints nothing for tree; tree equals item 1 | Builder |
    | D3 | one trait per concept, no I/O | each concept interface.rs plus service.rs | Builder |
    | D4 | no long file, no catch-all name, no ignore | item 9 BUILDER `find` (400 lines) and `git grep` ignore lines print nothing | Builder |
-   | D5 | imports only what directions allow | sheet IMPORTS `table, measure` equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
+   | D5 | imports only what directions allow | sheet IMPORTS `table, instrumentation` equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
    | E1 | no open tm-entries.md section 5.15 row | every tree row FIXED | Integrator |
    | E2 | `crate-tree`, `domain-tree` exist | tm-entries.md §5.5 and the Ryo manifest | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old tree path | - |
@@ -415,7 +415,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | K1 | dataflow.dot matches | tree trait and implementation edges in dataflow.dot | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
-   | K4 | moved behavior compiles | fit.rs exercises the visible prefix, decoded reads, bitmap clauses and local implementation tests | Builder |
+   | K4 | moved behavior compiles | tests/fit.rs exercises the visible prefix, decoded reads, bitmap clauses and local implementation tests | Builder |
    | L1 | no language concept | `python3 checks/leaks.py` | Builder |
    | L2 | no rule or linter concept | leaks.py | Builder |
    | L3 | engine names nothing a language declares | names no relation | Builder |
@@ -457,7 +457,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | N30 | kept-store size | n/a: Tree persists no kept store records | - |
    | N31 | session counters | n/a: feeds none | - |
    | N32 | node counters | n/a: Tree owns no executor node counters | - |
-   | N33 | rows in and out | n/a: its points make no rows (`RowsIn::from(0)`, `RowsOut::from(0)`) | - |
+   | N33 | rows in and out | n/a: its points make no rows (supply an empty counter slice to `leave`) | - |
    | N34 | outcomes | n/a: OUTCOMES none (`Place::Missing` is per row) | - |
    | N35 | growth N and 4N | every bench prints the three growth measures | Integrator |
    | N36 | micro-bench covers every method | `tree_read/<method>` (19 direct plus six inherited, enumerated under BENCH), `tree_write/<method>` (12), `locate/*` (2), `tree/write`, `tree/read` | Builder writes, Integrator runs |
@@ -481,7 +481,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | N54 | zero cost off | composes nothing; default compositions pass `InstrumentsOff`; G1 the gate's | Integrator |
    | N55 | per-step landing-gate line | n/a: no per-step point | - |
    | N56 | PROFILE item complete | `python3 checks/profiling.py static domain/tree` prints nothing | Builder |
-   | N57 | IMPORTS names measure | sheet IMPORTS `table, measure`; MAY IMPORT measure | Builder |
+   | N57 | IMPORTS names instrumentation | sheet IMPORTS `table, instrumentation`; MAY IMPORT instrumentation | Builder |
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | I10–I12 join build, bench, gate workloads and zero-file profiles, validate raw captures | Integrator |
 

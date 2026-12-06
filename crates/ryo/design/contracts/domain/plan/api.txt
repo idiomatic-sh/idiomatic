@@ -244,13 +244,13 @@ pub type ryo_plan::lower::service::LowerEnv::Operators: ryo_operators::OperatorC
 # The environment's seams and kit, and the two services that take the kit
 pub type ryo_plan::lower::service::LowerEnv::Passes: ryo_plan::passes::interface::Passes
 pub type ryo_plan::lower::service::LowerEnv::Partition: ryo_plan::partition::interface::Partition
-pub type ryo_plan::lower::service::LowerEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_plan::lower::service::LowerEnv::Instruments: instrumentation::Instruments
 pub struct ryo_plan::passes::service::PassesService<I>
-pub fn ryo_plan::passes::service::PassesService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::passes::interface::Passes for ryo_plan::passes::service::PassesService<I>
+pub fn ryo_plan::passes::service::PassesService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_plan::passes::interface::Passes for ryo_plan::passes::service::PassesService<I>
 pub struct ryo_plan::partition::service::PartitionService<I>
-pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>
+pub fn ryo_plan::partition::service::PartitionService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_plan::partition::interface::Partition for ryo_plan::partition::service::PartitionService<I>
 
 
 # NO LONGER PUBLIC
@@ -268,7 +268,7 @@ pub enum ryo_plan::lower::types::PlanPoint::Partition  -- SURFACE private: only 
 pub enum ryo_plan::lower::types::PlanPoint::KindCheck  -- SURFACE private: only plan emits these points
 pub enum ryo_plan::lower::types::PlanPoint::Logical  -- SURFACE private: only plan emits these points
 pub enum ryo_plan::lower::types::PlanPoint::Judge  -- SURFACE private: only plan emits these points
-impl core::convert::From<ryo_plan::lower::types::PlanPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: only plan emits these points
+impl core::convert::From<ryo_plan::lower::types::PlanPoint> for instrumentation::PointName  -- SURFACE private: only plan emits these points
 pub struct ryo_plan::lower::service::LowerService<E>  -- replaced by the line that takes the kit
 pub fn ryo_plan::lower::service::LowerService::new(E::Compare, E::Catalog, E::Operators) -> Self where E: ryo_plan::lower::service::LowerEnv  -- replaced by the line that takes the kit
 # Never public, so not listed line by line: the crate-private concepts `expansion/`, `typing/`, `kind_check/` (each a

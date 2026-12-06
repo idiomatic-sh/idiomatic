@@ -164,13 +164,13 @@ pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScree
 pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv::Compare: ryo_operators::Compare + Send + Sync + 'static
 pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv::Catalog: ryo_relations::Catalog + Send + Sync
 pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv::Description: ryo_relations::Description + Send + Sync
-pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv::Instruments: instrumentation::Instruments
 pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<E: ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv>
 pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new(E::Price, E::Compare, E::Catalog, E::Description, E::Instruments) -> Self where E: ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv
 impl<E: ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensEnv> ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl<E>
 pub struct ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>
-pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(C, W, I) -> Self where C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments
-impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: ryo_measure::instruments::interface::Instruments> ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>
+pub fn ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl::new(C, W, I) -> Self where C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: instrumentation::Instruments
+impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::witness_run::interface::WitnessRun, I: instrumentation::Instruments> ryo_screen::inbound::use_cases::screen::interface::ScreenUseCase for ryo_screen::inbound::use_cases::screen::use_case::ScreenUseCaseImpl<C, W, I>
 
 # Prepare only successful bound.reads(binding). Use bound.cut(binding) and bound.crossings(binding) for effective roots.
 # Intersect each prepared kind bitmap once per file via KindsPresent::intersects. Add clause needs to binding reads.
@@ -198,16 +198,16 @@ impl<C: ryo_screen::domain::clauses::interface::Clauses, W: ryo_screen::domain::
 
 # The constructors that take the kit, for the injected parts
 pub struct ryo_screen::domain::price::service::PriceService<I>
-pub fn ryo_screen::domain::price::service::PriceService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::price::interface::Price for ryo_screen::domain::price::service::PriceService<I>
+pub fn ryo_screen::domain::price::service::PriceService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_screen::domain::price::interface::Price for ryo_screen::domain::price::service::PriceService<I>
 impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::price::service::PriceService<I>
 pub struct ryo_screen::domain::clauses::service::ClausesService<I>
-pub fn ryo_screen::domain::clauses::service::ClausesService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::clauses::interface::Clauses for ryo_screen::domain::clauses::service::ClausesService<I>
+pub fn ryo_screen::domain::clauses::service::ClausesService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_screen::domain::clauses::interface::Clauses for ryo_screen::domain::clauses::service::ClausesService<I>
 impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::clauses::service::ClausesService<I>
 pub struct ryo_screen::domain::witness_run::service::WitnessRunService<I>
-pub fn ryo_screen::domain::witness_run::service::WitnessRunService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_screen::domain::witness_run::interface::WitnessRun for ryo_screen::domain::witness_run::service::WitnessRunService<I>
+pub fn ryo_screen::domain::witness_run::service::WitnessRunService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_screen::domain::witness_run::interface::WitnessRun for ryo_screen::domain::witness_run::service::WitnessRunService<I>
 impl<I: core::clone::Clone> core::clone::Clone for ryo_screen::domain::witness_run::service::WitnessRunService<I>
 
 # NO LONGER PUBLIC
@@ -231,7 +231,7 @@ pub enum ryo_screen::ScreenPoint::ScreenChecks  -- "screen.screen.checks"
 pub enum ryo_screen::ScreenPoint::ChecksRowGuards  -- "screen.checks.row_guards"
 pub enum ryo_screen::ScreenPoint::ChecksWitness  -- "screen.checks.witness"
 pub enum ryo_screen::ScreenPoint::ChecksExact  -- "screen.checks.exact"
-impl core::convert::From<ryo_screen::ScreenPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: the one place a point becomes its stable name
+impl core::convert::From<ryo_screen::ScreenPoint> for instrumentation::PointName  -- SURFACE private: the one place a point becomes its stable name
 pub struct ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  -- replaced by the line that takes the kit (FACTORIES)
 pub fn ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl::new() -> Self  -- replaced by the line that takes the kit (FACTORIES)
 impl ryo_screen::inbound::use_cases::prepare_screens::interface::PrepareScreensUseCase for ryo_screen::inbound::use_cases::prepare_screens::use_case::PrepareScreensUseCaseImpl  -- replaced by the line that takes the kit (FACTORIES)

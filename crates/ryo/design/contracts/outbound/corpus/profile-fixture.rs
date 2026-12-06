@@ -2,7 +2,7 @@
 use ryo_corpus::outbound::corpus::{factory, interface::CorpusPort};
 use ryo_corpus::{CorpusEntry, CorpusListing, PathStat, SkippedDirectories};
 use ryo_language::{FilePath, GivenProjectInventory, RootPath};
-use ryo_measure::Instruments;
+use instrumentation::Instruments;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 

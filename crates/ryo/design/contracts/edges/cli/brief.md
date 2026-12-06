@@ -22,7 +22,7 @@ composes `query run` itself, as the released version did: lint's `RowsUseCaseImp
 `composition.rs`, with its own one language list (the nine languages, always linked) and no SDK dependency. Its public
 surface is the edge's entry: `resources`, `resources::command()`, `resources::run(RootPath, WorkerCount, CommandLine,
 I)` and the `CommandLine` it parses. The `ryo`
-binary's `main` passes `ryo_measure::instruments::service::off()` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
+binary's `main` passes `instrumentation::Off` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
 The package has ONE binary: `ryo-profile` is the tools package `tools/profiler`, which calls `resources::run` with a
 `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of ryo"; ledger L48, L77); this package does not depend on
 idiomatic-sh-ryo-profile. The `ryo` binary has no `--timings` and prints no timings (spec.md section 9). The command line
@@ -46,7 +46,7 @@ $EVIDENCE = /workspaces/ryo-poc-evidence/next. The scripts the commands below ru
 | moves.tsv | every file or range to move, from where, and how it changes (289 rows) |
 | tests.tsv | every test that must pass (152 rows) |
 | sheet.md | the evidence: section 5t (Files), 5r (the `query run` and `query validate` compositions, field by field; it holds over 5, 5t, 5j, 6, 7), 7, 8, Reconcile, Profiling, and the "No timings flag" paragraph at its top |
-| fit.rs | the compositions of sheet 5r written against the listings for type checking; run_query is a type witness. Implement entry and dispatch from sheet 5r |
+| tests/fit.rs | the compositions of sheet 5r written against the listings for type checking; run_query is a type witness. Implement entry and dispatch from sheet 5r |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
@@ -203,7 +203,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    | Destination concept | Source -> destination | Kind | What changes |
    |---|---|---|---|
    | crate root (4) | Cargo.toml, build.rs (rewritten); LICENSE (path-only), README.md (rewritten) | as kind | manifest of item 1; build.rs writes ONE language list (`connections<I>(I) -> Result<Languages, FixedNamesError>`, skips from each connection's `WalkEngine::skips`), from `../../languages/idiomatic-sh-ryo-<name>`, with no feature check |
-   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `ryo_measure::instruments::service::off()` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
+   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `instrumentation::Off` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
    | src/ top level (6) | lib.rs, edge.rs, cases.rs, resources.rs, languages_test.rs (signature); languages.rs (rewritten: generated registration, replacing `linked`, `linked_connections`, `linked_sdk`, `skipped`) | signature, rewritten | types to their owners (`RootPath`, `WorkerCount`, `CacheDirectory`); `run` takes `CommandLine`; 4 public lines |
    | outcome (4) | outcome.rs, remedy.rs and their tests | signature | Assert ExitStatus.0 and the reachable Fix and Report remedies. |
    | output (22) | output, progress, schemas, pager and their tests; core row sink becomes private writer | moves.tsv | Pass render through print helpers. Terminal write_with closes and waits. Restate the dry-run module test rows over the selected render and usage handling (M3.29). |
@@ -243,9 +243,9 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`ryo_measure::instruments::service::off()`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
+   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`instrumentation::Off`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
    | `query run` composition | Build the scheduler once. Pass the paired opener registry to the scan constructor before the kit. ScopeConfiguration owns the configuration spelling through From<String>. Implement sheet 5r’s captured-budget lint factory, headings adapter and injected scan. | run command |
-   | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (fit.rs `validate`) | `query validate`'s `command.rs` |
+   | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (tests/fit.rs `validate`) | `query validate`'s `command.rs` |
 
    Never built or reached for by the command line itself: the SDK; a second language list; a
    global or static (`QUIET` and `PROGRESS` go, F8); query run's table shape (lint's `rows` answers it); a session,
@@ -299,18 +299,18 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    Test the CLI refusal mapper and private output writer directly. Supply all mock implementations locally.
 
 6. PROFILE
-   MAY IMPORT: measure, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
+   MAY IMPORT: instrumentation, lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators,
       screen, execute, project, relations, table, tree, the nine languages; never profile (owner D5);
       tests implement local rows, validation, scheduler and measuring mocks.
    TAKES INSTRUMENTS: `run<I>` takes the adapter and hands a clone to every service's `new`; `ryo`'s main passes
-      `ryo_measure::instruments::service::off()` (the product and gate images); the tools package's `ryo-profile` passes a
+      `instrumentation::Off` (the product and gate images); the tools package's `ryo-profile` passes a
       `ryo_profile` adapter
    POINTS: none (no point of its own); its two commands are measured by tools/profiler calling resources::run
       with the selected kit. The metered lint images call the SDK. Profile product children externally by crate.
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its
       own); measured out of process by crate
       one cell rendered: none: per-cell
-   SWAPPABLE PARTS: the adapter `run<I>` is handed -> `ryo_measure::Instruments` (`InstrumentsOff` in `ryo`; a
+   SWAPPABLE PARTS: the adapter `run<I>` is handed -> `instrumentation::Instruments` (`InstrumentsOff` in `ryo`; a
       `ryo_profile` adapter in the tools package's `ryo-profile`, whose lines are the only timing output); `--format`
       -> the private `Render`; the global allocator -> the binary picks it, jemalloc (perf row 37)
    The collector gives each observed child its own FIFO. That child constructs one PerfControl and shares clones.
@@ -414,7 +414,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | G2 stderr keys and events | the progress line unchanged; no `--timings` output (removed, F10) | read the built crate | Integrator |
 | H1 owns one thing | "one command line turned into one call, its answer printed" | read the built crate | Builder |
 | H2 levers change in one crate | allocator in main.rs; teardown in each composition.rs | read the built crate | Builder |
-| H3 self-contained | CLI tests its own adapters with private mocks. No test exports, features or SDK dependency. | self-contained.py and fit.rs | Builder |
+| H3 self-contained | CLI tests its own adapters with private mocks. No test exports, features or SDK dependency. | self-contained.py and tests/fit.rs | Builder |
 | H4 minimal surface | Four public items. The binary and profiler call run. The command-tree tests call command. | minimal-surface.py, B2 and sheet §5j | Builder |
 | I1 no open choice; commands | `check-workorders.py` prints nothing for edges/cli | `check-workorders.py` | Builder |
 | I2 moves cover the concept | `coverage.py` 0 failures | `coverage.py` | Builder |
@@ -426,7 +426,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | J3 spec matches listing | spec.md: `Stores::new(..kit..)`, one binary, `run(.., CommandLine, I)`, `InstrumentsOff` in `ryo` | read the file and line named | Builder |
 | K1 dataflow nodes | dataflow.dot:13-18 (entries `command`, `run`; zero factories) | read the file and line named | Builder |
 | K2 `dataflow.py` passes | 0 failures | read the built crate | Builder |
-| K3 probe type-checks | stub compilation of fit.rs | BUILD.md §3 | Builder |
+| K3 probe type-checks | stub compilation of tests/fit.rs | BUILD.md §3 | Builder |
 | K4 moved code fits | Build the real RowsPorts, invoke its budget factory and release it before counting owners | B1 and I1 | Builder and integrator |
 | L1 no language concept | `leaks.py` 0 (the nine languages only in `languages.rs`, `no-language-names`' exception) | `leaks.py` | Builder |
 | L2 no rule concept | `leaks.py` 0 | `leaks.py` | Builder |
@@ -493,7 +493,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 | N54 zero cost off | `ryo` passes `InstrumentsOff`; G4, G5, G6 | read the built crate | Integrator |
 | N55 per-step landing-gate line | n/a: no per-step point | n/a | n/a |
 | N56 profile work order | B9 checks both scripts. I4 and I7–I11 exercise the resolved commands. | Section 5 | Builder and integrator |
-| N57 IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | read the built crate | Builder |
+| N57 IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | read the built crate | Builder |
 | N58 no withdrawn design | `profiling.py static` prints nothing | `profiling.py static` | Builder |
 | N59 complete profile evidence | I8 checks workload identity, matrix components and original receipts. | Section 5 | Integrator |
 

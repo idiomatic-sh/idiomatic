@@ -246,7 +246,7 @@ calls. `new(LanguageRegistrations, WorkerPool, C: cache::KeptRun)` takes the cal
 `Cache` enum
 (spec.md section 9); `instrumented(.., C, K: Instruments, R: SessionReportPort)` is `new` with the caller's kit and
 session report (the metered images and the harness; `new` passes `InstrumentsOff` and `report::off()`; owner D6). `K`
-needs no bound of its own: `Instruments` is `'static` (ledger L1), so `Box<dyn LintUseCase>` over it compiles (fit.rs,
+needs no bound of its own: `Instruments` is `'static` (ledger L1), so `Box<dyn LintUseCase>` over it compiles (tests/fit.rs,
 `instrumented`). `Linter` holds one private field, `Box<dyn ryo_lint::LintUseCase>`, over the private `Measured<U, K> {
 inner: U, kit: K }` (`src/domain/wiring/types.rs`): its `lint` answers an empty list before any work, as build 139:
 
@@ -272,7 +272,7 @@ avoid ... many paths and just hve a single one"):
 
 | Store | Is | Who passes it (owner D4, the PM's application) | `skipped(root)` |
 |---|---|---|---|
-| `cache::off()` | lint's `kept_run::factory::off(ryo_measure::instruments::service::off())`: no key, no read | a one-call process; `query::run` | none |
+| `cache::off()` | lint's `kept_run::factory::off(instrumentation::Off)`: no key, no read | a one-call process; `query::run` | none |
 | `cache::memory()` | `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(kit.clone()), kit)` | a linter called again (build 139's `Cache::None` there: Tastemaker's dry run, the replaying image) | none |
 | `cache::at(path)` | `kept_run::factory::cached(file(CacheLocation { directory: CacheDirectory(path), build }, kit.clone()), kit)` | build 139's `Cache::At(dir)` (Tastemaker's check, the warm and one-edit images) | the directory beneath the root |
 
@@ -522,7 +522,7 @@ are moved, not redesigned.
 ### 5r. The composition
 
 This is the composition `checks/dataflow_paths.py` `compose_ports` writes and the composition probe type-checks, spelled
-with the SDK's own marker names, each generic over the kit; `edges/sdk/fit.rs` compiles it as written here (`compose`,
+with the SDK's own marker names, each generic over the kit; `edges/sdk/tests/fit.rs` compiles it as written here (`compose`,
 `instrumented`, `rows`), 0 errors, 0 warnings. Every line is build 139's wiring moved, not a new mechanism; every
 constructor is its listing's.
 
@@ -546,7 +546,7 @@ Build ScopeConfiguration with From<String> from the provider identity and frame 
 1. Collect scope identities from the connections in order. Copy skips into typed FilePath values, then
    `port = Arc::new(ryo_language::outbound::language::factory::linked(metadata,
    kit.clone()))`.
-2. `kit` = `ryo_measure::instruments::service::off()` from `Linter::new` and `query::run`, the caller's `K` from
+2. `kit` = `instrumentation::Off` from `Linter::new` and `query::run`, the caller's `K` from
    `instrumented`; a clone goes to each measured constructor. The production wrapper supplies `stores = ryo_store::Stores::new(ColumnPoolService::new(kit.clone()),
    kit.clone())` and the disk factory to compose. The recording test supplies its delegating factory; clones to the
    scan and the population, the original to the cross-file.
@@ -575,14 +575,14 @@ scheduler, workers, cache, UnboundedBudget::new(kit.clone()), report, kit.clone(
 `LintUseCaseImpl::new(ports)`, leave, and hold
 `Linter(Box::new(Measured { inner, kit }))`: the field in types.rs is `pub(super) Box<dyn ryo_lint::LintUseCase>`,
 crossed once
-per `lint` call. `new` is `instrumented` with `ryo_measure::instruments::service::off()` and `report::off()`. `Linter::lint(&self,
+per `lint` call. `new` is `instrumented` with `instrumentation::Off` and `report::off()`. `Linter::lint(&self,
 requests)` is `self.0.lint(requests)` and nothing after it (C3, row 17); `Measured` answers an empty round before any
 work and measures the rest (5a).
 
 **`impl From<Workers> for WorkerPool`** is
 `WorkerPool(Arc::new(ryo_scheduler::outbound::scheduler::factory::rayon(started, kit)), started)` with `started =
 WorkersToStartUseCaseImpl::new(machine, kit.clone()).workers_to_start(WorkersAsked::from(workers.0.get()))` and `kit =
-ryo_measure::instruments::service::off()`, `machine` the machine's count read here as build 139's `build_pool` reads it (scheduler A2:
+instrumentation::Off`, `machine` the machine's count read here as build 139's `build_pool` reads it (scheduler A2:
 `workers_to_start` is a use case). A metered image that wants the scheduler measured builds `rayon(.., its kit)` itself
 and hands it with `WorkerPool::over`.
 **`WorkerPool::over(scheduler, workers)`** only holds what the caller built (decision 2): it builds nothing. Tastemaker
@@ -702,7 +702,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(ryo_measure::instruments::service::off()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(instrumentation::Off).word(name) in validate/composition.rs.
 
 The SDK passes the caller’s session report into lint. A local double verifies report forwarding.
 
@@ -758,7 +758,7 @@ At the tip the opposite held: rows 10 (call cache), 13 (workers), 14 (warm store
 
 ## 9. Checks
 
-IMPORTS: lint,validate,programs,ryoql,plan,operators,relations,table,tree,screen,execute,project,language,store,cache,corpus,scheduler,measure
+IMPORTS: lint,validate,programs,ryoql,plan,operators,relations,table,tree,screen,execute,project,language,store,cache,corpus,scheduler,instrumentation
 
 Plain SDK calls use InstrumentsOff in Linter::new. Images use Linter::instrumented with the supplied kit and report.
 
@@ -932,7 +932,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   `LanguageRegistrations` from its caller. IMPORTS names `tree` (`LocateService`). The store is `Arc<dyn
   ryo_lint::KeptRunPort>` in
   `LintPorts.kept_run`. The ledger's constructor shapes (L24, L29, L39, L47, L51, L66) are written in 5r and compiled by
-  `edges/sdk/fit.rs` and the composition probe.
+  `edges/sdk/tests/fit.rs` and the composition probe.
   edges/sdk/tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example
   names `ryo_lint::PathGlobsError`, `test-contracts` lists 5r's paths, `the-sdk-picks-nothing-below` is placed.
   check-files.py admits the sdk spec's `resource` template. DECIDED 20.8, 20.9.

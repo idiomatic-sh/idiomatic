@@ -1,7 +1,7 @@
 //! Replay and synthetic growth cases for `row_lookup`.
 
 use divan::Bencher;
-use ryo_measure::Instruments;
+use instrumentation::Instruments;
 use ryo_replay::{Preparation, ReplayCase};
 use ryo_table::row_lookup::service as index;
 use ryo_table::{CellWord, ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber};
@@ -30,21 +30,11 @@ pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
     let mut spare = IndexSpare::default();
     let rows = RowCount::from((0..count).len());
     bencher.bench_local(|| {
-        let index = index::build(
-            rows,
-            ordinal_key,
-            &mut spare,
-            &ryo_measure::instruments::service::off(),
-        );
+        let index = index::build(rows, ordinal_key, &mut spare, &instrumentation::Off);
         index::give_back(black_box(index), &mut spare);
         let mut keys = index::take_keys(&mut spare);
         keys.extend((0..count).map(adjacent_key));
-        let batched = index::from_keys(
-            rows,
-            keys,
-            &mut spare,
-            &ryo_measure::instruments::service::off(),
-        );
+        let batched = index::from_keys(rows, keys, &mut spare, &instrumentation::Off);
         index::give_back(black_box(batched), &mut spare);
     });
 }
@@ -58,7 +48,7 @@ pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
                 RowCount::from((0..count).len()),
                 ordinal_key,
                 &mut spare,
-                &ryo_measure::instruments::service::off(),
+                &instrumentation::Off,
             )
         })
         .bench_local_refs(|index| {

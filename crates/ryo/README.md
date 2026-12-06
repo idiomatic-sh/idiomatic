@@ -63,3 +63,7 @@ defines: A name a file declares or brings in, under its shared kind, with the la
 ```
 
 RyoQL itself is described in [the RyoQL reference](https://github.com/idiomatic-sh/idiomatic/blob/main/crates/ryo/docs/ryoql.md).
+
+## Development
+
+See the [temporary refactor workspace](tmp/README.md) to build and test the migrated packages.

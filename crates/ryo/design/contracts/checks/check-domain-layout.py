@@ -48,10 +48,9 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--inventory", metavar="DOMAIN", help="print the TM inventory for a domain build")
     args = parser.parse_args()
-    specs = {spec.parent.name: domain_tree(spec) for spec in sorted(CONTRACTS.glob("*/spec.md"))}
-    missing_specs = {folder.split("/")[1] for folder in ACTIVE if folder.startswith("domain/")} - specs.keys()
-    if missing_specs:
-        parser.error(f"missing specifications for {', '.join(sorted(missing_specs))}")
+    subjects = [folder.split("/")[1] for folder in ACTIVE if folder.startswith("domain/")]
+    # Read every active spec explicitly, including domains before their code is built.
+    specs = {subject: domain_tree(CONTRACTS / subject / "spec.md") for subject in subjects}
     if args.inventory:
         if args.inventory not in specs:
             parser.error(f"unknown domain {args.inventory!r}")

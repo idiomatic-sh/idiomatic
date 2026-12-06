@@ -1,7 +1,7 @@
 # Build inbound/validate
 
 BEAD: ryo-fmx3.1.13.23.5.22            WORKTREE: /workspaces/ryo-build/validate
-BRANCH: claude/ryo-tree-validate            PR BASE: claude/ryo-tree-programs
+BRANCH: claude/ryo-tree-validate            PR BASE: claude/ryo-tree-languages
 CRATE: crates/ryo/crates/inbound/idiomatic-sh-ryo-validate  (library ryo_validate)
 
 ## 0. Beads
@@ -35,7 +35,7 @@ Paths used below:
 | moves.tsv | every file or range to move, from where, and how it changes (37 rows) |
 | tests.tsv | every test that must pass (15 rows) |
 | sheet.md | the evidence: 5b types, 5c what the implementation does (kinds, check, judge, map each answer), 5d how it is built, 5t Files, 6 proof, 9 checks, Profiling |
-| fit.rs | the compile probes: the moved body, the located diagnostic, the fakes and adapters over the listed ports |
+| tests/fit.rs | the compile probes: the moved body, the located diagnostic, the fakes and adapters over the listed ports |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
@@ -242,10 +242,10 @@ Decisions in force (spec.md section 10; DECISIONS.md 18.1 to 18.9):
    passes no table value (sheet 9).
 
 6. PROFILE
-   MAY IMPORT: table, relations, operators, ryoql, plan, language, measure; dev: divan
+   MAY IMPORT: table, relations, operators, ryoql, plan, language, instrumentation; dev: divan
    TAKES INSTRUMENTS: both adapter factories and `ValidateUseCaseImpl::new`, `I:
-   ryo_measure::instruments::interface::Instruments` (generic, never
-      dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and every judged image)
+   instrumentation::Instruments` (generic, never
+      dyn); the edge hands a clone of its adapter (`instrumentation::Off` in the product and every judged image)
    POINTS: `validate.validate` (`Validate`); `validate.validate.kinds` (`Kinds`); `validate.validate.check` (`Check`);
       `validate.validate.judge` (`Judge`); `validate.validate.locate` (`Locate`); `validate.validate.summary`
       (`Summary`)
@@ -368,7 +368,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes match | validate cluster, ports and adapter edges in dataflow.dot against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace | Builder |
-| K4 | moved body, error mapping and factories type-check | compile fit.rs with warnings denied (B1) | Builder |
+| K4 | moved body, error mapping and factories type-check | compile tests/fit.rs with warnings denied (B1) | Builder |
 | L1 | no language concept | `python3 C/checks/leaks.py C` 0 leaks | Builder |
 | L2 | no linter or rule concept | same | Builder |
 | L3 | relations declared by languages | checks catalog, named, hosted and observation declarations | Builder |
@@ -434,7 +434,7 @@ Verify every line before you say done.
 | N54 | zero cost off | product and gate images pass `InstrumentsOff`; I9 and I12 require G1, G4–G6 | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | n/a |
 | N56 | PROFILE item complete | item 6; `profiling.py static inbound/validate` prints nothing | Builder |
-| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
+| N57 | IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | Builder |
 | N58 | no withdrawn profiling design | none on the listing | Builder |
 | N59 | crate in every per-crate measure | I7/I8/I11 verify raw receipts, full keys, units, targets, positive samples, zero I/O and every point | Integrator |
 

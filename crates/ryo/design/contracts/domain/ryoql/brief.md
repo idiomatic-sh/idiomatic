@@ -81,7 +81,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    [[test]] bdd, harness = false        [[bench]] performance, path benches/performance.rs, harness = false
    ```
 
-   Local tests and fit.rs mock Instruments, Catalog and OperatorCatalog. Test all three RyoQL services directly using
+   Local tests and tests/fit.rs mock Instruments, Catalog and OperatorCatalog. Test all three RyoQL services directly using
    private cases.
    No Cargo features. No regex-automata, regex-syntax, ryo_language, ryo_matching, ryo_values (they leave with the older
    lowering): not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not
@@ -146,7 +146,7 @@ Record each origin before descending. Expose only the nested result to the calle
    | Use cases | `Parse` (modules, rules), `Check` (check, check_parsed, locate, summary), each `Send + Sync` with private service tests |
    | Values a user makes | RyoQlQuery, QueryModuleCatalog, QueryModuleSource, QuerySourceId, QueryTrace, ParsedModules, SharedProgram |
    | Types | QueryRequest, CheckedQuery, QuerySummary, NamedRelationSchema, PlanParameter, RuleText, RuleProgram, UnreadFragment, UnreadQuery, Attribution, CheckError, SyntaxError, QueryBundleError, RefusedQuery (+ Display), RefusedKind, RefusalMessage (+ Display), the observation names, and the written program with every field and variant (WrittenProgram, FragmentProgram, LetStep, Expression, Select, Condition, ... as listed) |
-   | Private points | `RyoqlPoint` (13 variants, parse/types.rs) and `impl From<RyoqlPoint> for ryo_measure::instruments::types::PointName` |
+   | Private points | `RyoqlPoint` (13 variants, parse/types.rs) and `impl From<RyoqlPoint> for instrumentation::PointName` |
    | Port | `Syntax` (read, read_bundle, read_fragment, read_root) |
    | Factories (not a contract) | `SyntaxService<E>` + `new(E::Instruments)`, `SyntaxEnv { Instruments }`; `ParseService<S, I>` + `new(S, I)`; `CheckService<E>` + `new(E::Syntax, E::Catalog, E::Operators, E::Instruments)`, `CheckEnv { Syntax, Catalog, Operators, Instruments }` |
 
@@ -165,7 +165,7 @@ Record each origin before descending. Expose only the nested result to the calle
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `SyntaxService::<E>::new(E::Instruments)` where `E: SyntaxEnv` | the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
+   | `SyntaxService::<E>::new(E::Instruments)` where `E: SyntaxEnv` | the adapter (`instrumentation::Instruments`) | edges/sdk and edges/cli compositions (validate's too) |
    | `ParseService::new(S, I)`, `impl<S: Syntax, I: Instruments> Parse` | a `Syntax` (SyntaxService); the adapter | the same edges, handed to programs' load |
    | `CheckService::<E>::new(E::Syntax, E::Catalog, E::Operators, E::Instruments)` where `E: CheckEnv` | a `Syntax`; relations' catalog (`ryo_relations::Catalog + Send + Sync`); operators' catalog (`ryo_operators::OperatorCatalog + Send + Sync`); the adapter | the same edges, handed to inbound/validate and the SDK's `query run` |
 
@@ -183,7 +183,7 @@ Record each origin before descending. Expose only the nested result to the calle
    c) NO CONFIG FLAGS: no Cargo features, environment reads, mode arguments or boolean algorithm switches.
    Keep unit-test helpers under cfg(test). Inject the parser through Syntax.
    d) Measuring: the services enter 13 points through the injected adapter; nothing inside a per-token loop. Default
-   compositions (the product, every gate image) pass `ryo_measure::InstrumentsOff`.
+   compositions (the product, every gate image) pass `instrumentation::Off`.
 
 5. WRITE THE TESTS (tests.tsv, 66 rows)
    (Row numbers below count the data rows of tests.tsv from 1, after the column header.)
@@ -212,8 +212,8 @@ Record each origin before descending. Expose only the nested result to the calle
 
 6. PROFILE
    TAKES INSTRUMENTS: `SyntaxService::new`, `ParseService::new`, `CheckService::new`: each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
-      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
+      the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `ryoql.parse.modules` (`ParseModules`, in ParseService::modules); `ryoql.parse.rules` (`ParseRules`, in
       ParseService::rules); `ryoql.syntax.read` (`SyntaxRead`); `ryoql.syntax.fragment` (`SyntaxFragment`);
       `ryoql.syntax.bundle` (`SyntaxBundle`); `ryoql.syntax.root` (`SyntaxRoot`) (the four in SyntaxService);
@@ -227,7 +227,7 @@ Record each origin before descending. Expose only the nested result to the calle
       (api.txt:408)
    OWNS: P38 (shared with plan, programs)
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
-      ryo_measure::instruments::service::off() and fixtures prepared before timing. Time each method separately at N and 4N.
+      instrumentation::Off and fixtures prepared before timing. Time each method separately at N and 4N.
       Parse::modules takes a supplied catalog; rules takes ordered rule texts. Check::check takes valid requests;
       check_parsed borrows shared parsed modules. locate receives the CheckedQuery and comparison word; summary
       receives a successfully judged CheckedQuery. Syntax::read takes standalone text; read_bundle takes a root
@@ -235,7 +235,7 @@ Record each origin before descending. Expose only the nested result to the calle
       Divide elapsed ns by input count for each size and print both ns-per-element
       values and 100 * (normalized_4n / normalized_n - 1) as growth-percent.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table, relations, operators, measure (the injected adapter); external dev dependencies only; every one as
+   MAY IMPORT: table, relations, operators, instrumentation (the injected adapter); external dev dependencies only; every one as
    package idiomatic-sh-ryo-<name>
    DONE WHEN: B4, I11, I18, I12, I14, I13, I15, I16
 
@@ -312,7 +312,7 @@ At observation binding, compare against catalog, hosted and named sources before
 returns SourceCollision through ObservationInputs.
 
 In parse/types.rs define private OutcomeName constants ACCEPTED, REFUSED, PARSED and UNREAD with
-ryo_measure::instruments::service::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
+instrumentation::outcome_literal and the lowercase bytes of each name. Both check entries count accepted on Ok and refused on Err.
 Parse::modules counts parsed or unread for the catalog result. Parse::rules counts parsed or unread per returned rule
 at its batch point. Call Instruments::outcome on the corresponding typed point. Balance enter/leave on both branches.
 
@@ -414,7 +414,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N33 | rows in and out | `ryoql.parse.*` counts rows carry texts in and out (`rows_in`, `rows_out`) | Integrator |
 | N34 | outcomes | P35 counts accepted/refused at each check entry and parsed/unread at each parse entry; points fixture exercises all outcomes | Integrator |
 | N35 | growth at N and 4N | BENCH line of step 6; `profiling.py static` | Integrator |
-| N36 | micro-bench of every use case through public `new` with `ryo_measure::instruments::service::off()` | `parse`, `check`, `syntax` benches | Integrator |
+| N36 | micro-bench of every use case through public `new` with `instrumentation::Off` | `parse`, `check`, `syntax` benches | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (step 7) | Integrator |
 | N38 | binary size by crate | I18 P39-binary-bytes for every linked image, reconciled to its symbol sizes | Integrator |
 | N39 | compile time by crate | I18 P40-compile-s for the actual ryoql Cargo unit, matched to its timing receipt | Integrator |
@@ -435,7 +435,7 @@ at its batch point. Call Instruments::outcome on the corresponding typed point. 
 | N54 | zero cost off | Off produces zero METER rows with identical answers; G1 and both positive controls at G4–G6 | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | - |
 | N56 | brief has its PROFILE item | PROFILE resolves to B4 and I11–I16 plus I18; static check exits 0 and prints nothing | Builder |
-| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; step 6 MAY IMPORT | Builder |
+| N57 | IMPORTS and MAY IMPORT name instrumentation | sheet.md section 9 IMPORTS; step 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` | Builder |
 | N59 | the crate appears in every per-crate measure | I13 matrix-set exits 0 with no diagnostic; I15 verifies original meter and raw evidence | Integrator |
 

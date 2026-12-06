@@ -35,6 +35,11 @@ def verify(index_dir, span_dir):
         rows_in=len(index["keys"]),
         rows_out=len(index["rows"]),
     )
+    (point,) = index_case["points"]
+    if point != {"operation": expected["point"], **expected} or any(
+        type(point.get(key)) is not type(value) for key, value in expected.items()
+    ):
+        raise ValueError("table point manifest differs from the original keys and postings")
     trace = tomllib.loads(artifact(span_dir, span_case, "span.toml").decode())
     if any(type(trace.get(key)) is not type(value) for key, value in expected.items()) or trace != expected:
         raise ValueError(
@@ -46,19 +51,19 @@ def verify(index_dir, span_dir):
 
 
 if __name__ == "__main__":
-    domain = Path(__file__).resolve().parents[4] / "crates/domain"
+    ryo = Path(__file__).resolve().parents[4]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--index-dir",
         type=Path,
-        default=domain
-        / "idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index",
+        default=ryo
+        / "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index",
     )
     parser.add_argument(
         "--span-dir",
         type=Path,
-        default=domain
-        / "idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build",
+        default=ryo
+        / "tools/benchmark/tests/fixtures/instruments/django-index-build",
     )
     args = parser.parse_args()
     verify(args.index_dir, args.span_dir)

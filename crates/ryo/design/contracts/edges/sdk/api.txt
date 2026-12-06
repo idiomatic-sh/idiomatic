@@ -81,23 +81,23 @@
 pub struct ryo::linter::Linter
 pub fn ryo::linter::Linter::lint(&self, Vec<ryo::linter::LintRequest>) -> Vec<Result<ryo::linter::LintReport, ryo::linter::LintError>>
 pub fn ryo::linter::Linter::new<C: ryo::linter::cache::KeptRun + 'static>(ryo::linter::LanguageRegistrations, ryo::linter::WorkerPool, C) -> Self
-pub fn ryo::linter::Linter::instrumented<C: ryo::linter::cache::KeptRun + 'static, K: ryo_measure::instruments::interface::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::LanguageRegistrations<K>, ryo::linter::WorkerPool, C, K, R) -> Self
+pub fn ryo::linter::Linter::instrumented<C: ryo::linter::cache::KeptRun + 'static, K: instrumentation::Instruments, R: ryo_lint::SessionReportPort + 'static>(ryo::linter::LanguageRegistrations<K>, ryo::linter::WorkerPool, C, K, R) -> Self
 impl core::fmt::Debug for ryo::linter::Linter  [hand-written]
 pub struct ryo::linter::WorkerPool
 impl core::convert::From<ryo::linter::Workers> for ryo::linter::WorkerPool
 pub fn ryo::linter::WorkerPool::over(std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, ryo_scheduler::WorkerCount) -> Self
-pub fn ryo::linter::WorkerPool::try_default<I: ryo_measure::instruments::interface::Instruments>(I) -> Result<Self, ryo_scheduler::SchedulerError>
-pub fn ryo::linter::WorkerPool::current_thread<I: ryo_measure::instruments::interface::Instruments>(I) -> Self
+pub fn ryo::linter::WorkerPool::try_default<I: instrumentation::Instruments>(I) -> Result<Self, ryo_scheduler::SchedulerError>
+pub fn ryo::linter::WorkerPool::current_thread<I: instrumentation::Instruments>(I) -> Self
 pub fn ryo::linter::cache::off() -> impl ryo::linter::cache::KeptRun
 pub fn ryo::linter::cache::memory() -> impl ryo::linter::cache::KeptRun
 pub fn ryo::linter::cache::at(std::path::PathBuf) -> impl ryo::linter::cache::KeptRun
-pub fn ryo::linter::cache::memory_with<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo::linter::cache::KeptRun
-pub fn ryo::linter::cache::at_with<I: ryo_measure::instruments::interface::Instruments>(std::path::PathBuf, I) -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::memory_with<I: instrumentation::Instruments>(I) -> impl ryo::linter::cache::KeptRun
+pub fn ryo::linter::cache::at_with<I: instrumentation::Instruments>(std::path::PathBuf, I) -> impl ryo::linter::cache::KeptRun
 pub fn ryo::linter::report::off() -> impl ryo_lint::SessionReportPort
-pub fn ryo::linter::report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<ryo_measure::InstrumentsOff>
+pub fn ryo::linter::report::check_session_line() -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<instrumentation::Off>
 pub fn ryo::linter::report::node_counters_event() -> impl ryo_lint::SessionReportPort
-pub fn ryo::linter::report::check_session_line_with<I: ryo_measure::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
-pub fn ryo::linter::report::node_counters_event_with<I: ryo_measure::Instruments>(I) -> impl ryo_lint::SessionReportPort
+pub fn ryo::linter::report::check_session_line_with<I: instrumentation::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
+pub fn ryo::linter::report::node_counters_event_with<I: instrumentation::Instruments>(I) -> impl ryo_lint::SessionReportPort
 pub use ryo::linter::report::RoundTally = ryo_lint::RoundTally
 pub use ryo::linter::report::SessionReportPort = ryo_lint::SessionReportPort
 pub struct ryo::linter::Workers(pub core::num::NonZeroUsize)
@@ -166,15 +166,15 @@ pub use ryo::linter::MemoryBytes = ryo_lint::MemoryBytes
 pub use ryo::linter::FileSize = ryo_corpus::FileSize
 pub use ryo::linter::CacheError = ryo_cache::CacheError
 pub use ryo::linter::FixedNamesError = ryo_language::FixedNamesError
-pub use ryo::linter::InstrumentsOff = ryo_measure::InstrumentsOff
+pub use ryo::linter::InstrumentsOff = instrumentation::Off
 pub use ryo::linter::HostColumnName = ryo_relations::HostColumnName
 pub use ryo::linter::HostKind = ryo_relations::HostKind
 pub use ryo::linter::HostRelationName = ryo_relations::HostRelationName
 pub use ryo::linter::HostedColumn = ryo_relations::HostedColumn
 pub use ryo::linter::HostedRelation = ryo_relations::HostedRelation
-pub struct ryo::linter::LanguageRegistrations<K: ryo_measure::Instruments = ryo_measure::InstrumentsOff>  [derives: Clone]
-impl<K: ryo_measure::Instruments> core::default::Default for ryo::linter::LanguageRegistrations<K>
-impl<K: ryo_measure::Instruments> ryo_language::LanguageRegistration for ryo::linter::LanguageRegistrations<K>
+pub struct ryo::linter::LanguageRegistrations<K: instrumentation::Instruments = instrumentation::Off>  [derives: Clone]
+impl<K: instrumentation::Instruments> core::default::Default for ryo::linter::LanguageRegistrations<K>
+impl<K: instrumentation::Instruments> ryo_language::LanguageRegistration for ryo::linter::LanguageRegistrations<K>
 pub type ryo::linter::LanguageRegistrations::Registered = ryo_language::LanguageNumber
 pub use ryo::linter::ObservationName = ryo_ryoql::ObservationName
 pub use ryo::linter::ParameterName = ryo_operators::ParameterName
@@ -294,7 +294,7 @@ pub fn ryo::linter::cache::KeptRun::skipped(&self, &ryo_language::RootPath) -> r
 # The paired SDK registrar implements the typed provider callback before metadata erasure.
 # This crate IMPLEMENTS `ryo_language::LanguageRegistration`, `ryo_lint::QueryHeadingsPort`, `ryo_lint::RefusalPort`,
 #   `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` and `ryo::linter::cache::KeptRun`.
-# Measuring: `Linter::new` composes `ryo_measure::instruments::service::off()` for plain callers; `Linter::instrumented` takes the
+# Measuring: `Linter::new` composes `instrumentation::Off` for plain callers; `Linter::instrumented` takes the
 #   caller's kit (the metered images pass the real tools of `ryo_profile`); a clone goes to every service's `new`. The SDK CALLS
 #   `Instruments::enter` and `leave` at its two private points (`sdk.linter.new`, `sdk.linter.lint`) and never `lines`; the
 #   metered image that built the real kit writes its METER rows. Owner (D6): "we want maxium instrumentation so we can

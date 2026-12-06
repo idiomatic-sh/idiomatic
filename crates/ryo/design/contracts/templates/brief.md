@@ -29,7 +29,7 @@ CRATE: <each manifest, package, library and binary in this folder, including too
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour |
-| sheet.md and fit.rs | Import directions, decisions and compile probes for moved code |
+| sheet.md and tests/fit.rs | Import directions, decisions and compile probes for moved code |
 | api.txt | The crate’s public contract listing |
 | moves.tsv | Source revisions, ranges and destinations |
 | tests.tsv | Reconcile each source row and its authorized fate in step 5 |
@@ -99,7 +99,7 @@ from the first step. Follow upgrades.md on a conflict and record the precise aff
 
 5. WRITE THE TESTS (tests.tsv, N rows)
 
-   Cover only this crate in its tests and fit.rs probe. Mock other crates' traits locally, create inputs locally
+   Cover only this crate in its tests and tests/fit.rs probe. Mock other crates' traits locally, create inputs locally
    and test implemented traits here. No crate exports test code or has a Cargo feature for tests, including `fixtures`.
    No crate uses another crate's test code or test inputs.
 

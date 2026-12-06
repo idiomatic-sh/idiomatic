@@ -38,7 +38,7 @@ from spec_sections import section, table_rows
 
 ROOT = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TIP, MAIN, B133 = "2a207464c", "f4ae3bd802", "f0219b3b3"
-from contract_folders import FOLDERS
+from contract_folders import ACTIVE, FOLDERS
 FATES = {"carried", "restated", "new", "dropped"}
 NO_SOURCE = {"-", "new", ""}
 QUOTE = re.compile(r'"[^"]{3,}"|“[^”]{3,}”')
@@ -389,7 +389,7 @@ def spec_promises(crate, text):
     return out
 
 
-for crate in FOLDERS:
+for crate in ACTIVE:
     spec = os.path.join(ROOT, crate, "spec.md")
     if not os.path.exists(spec):
         if crate != "inbound/describe":

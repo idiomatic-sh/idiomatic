@@ -252,16 +252,16 @@ pub enum ryo_lint::MemoryError::NoneAvailable
 pub enum ryo_lint::MemoryError::Unreadable { reason: ryo_lint::ReadFailure }
 
 # FACTORIES (not a contract)
-pub fn ryo_lint::outbound::memory::factory::sysinfo<I: ryo_measure::instruments::interface::Instruments>(ryo_lint::MemoryBudget, I) -> impl ryo_lint::MemoryPort
-pub fn ryo_lint::outbound::session_report::factory::off<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_lint::SessionReportPort
-pub fn ryo_lint::outbound::session_report::factory::check_session_line<I: ryo_measure::instruments::interface::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
-pub struct ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I: ryo_measure::instruments::interface::Instruments> { .. }  [derives: Clone, Debug]
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_lint::SessionReportPort for ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
-pub fn ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter::write(&self, &mut dyn std::io::Write) -> std::io::Result<()> where I: ryo_measure::instruments::interface::Instruments
-pub fn ryo_lint::outbound::session_report::factory::node_counters_event<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_lint::SessionReportPort
-pub fn ryo_lint::outbound::kept_run::factory::off<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_lint::KeptRunPort
-pub fn ryo_lint::outbound::kept_run::factory::cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static, I: ryo_measure::instruments::interface::Instruments>(C, I) -> impl ryo_lint::KeptRunPort
-pub fn ryo_lint::outbound::budget::factory::resident_memory<M: ryo_lint::MemoryPort + 'static, I: ryo_measure::instruments::interface::Instruments>(M, ryo_lint::MemoryBytes, I) -> impl ryo_cross_file::domain::budget::interface::RuleBudget
+pub fn ryo_lint::outbound::memory::factory::sysinfo<I: instrumentation::Instruments>(ryo_lint::MemoryBudget, I) -> impl ryo_lint::MemoryPort
+pub fn ryo_lint::outbound::session_report::factory::off<I: instrumentation::Instruments>(I) -> impl ryo_lint::SessionReportPort
+pub fn ryo_lint::outbound::session_report::factory::check_session_line<I: instrumentation::Instruments>(I) -> ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
+pub struct ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I: instrumentation::Instruments> { .. }  [derives: Clone, Debug]
+impl<I: instrumentation::Instruments> ryo_lint::SessionReportPort for ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter<I>
+pub fn ryo_lint::outbound::session_report::adapters::check_session_line::adapter::CheckSessionLineAdapter::write(&self, &mut dyn std::io::Write) -> std::io::Result<()> where I: instrumentation::Instruments
+pub fn ryo_lint::outbound::session_report::factory::node_counters_event<I: instrumentation::Instruments>(I) -> impl ryo_lint::SessionReportPort
+pub fn ryo_lint::outbound::kept_run::factory::off<I: instrumentation::Instruments>(I) -> impl ryo_lint::KeptRunPort
+pub fn ryo_lint::outbound::kept_run::factory::cached<C: ryo_cache::outbound::cache::interface::CachePort + 'static, I: instrumentation::Instruments>(C, I) -> impl ryo_lint::KeptRunPort
+pub fn ryo_lint::outbound::budget::factory::resident_memory<M: ryo_lint::MemoryPort + 'static, I: instrumentation::Instruments>(M, ryo_lint::MemoryBytes, I) -> impl ryo_cross_file::domain::budget::interface::RuleBudget
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub scope_languages: std::sync::Arc<[ryo_lint::ScopeLanguage]>, pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store, E::Instruments>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> E::DiskCorpus + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> E::GivenCorpus + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort<Compiled = E::Compiled>>, pub kept_run: std::sync::Arc<dyn ryo_lint::KeptRunPort>, pub session_report: std::sync::Arc<dyn ryo_lint::SessionReportPort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount, pub instruments: E::Instruments }
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv>
 pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
@@ -281,8 +281,8 @@ pub struct ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E: ryo_
 pub fn ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl::new(ryo_lint::inbound::use_cases::rows::use_case::RowsPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv
 impl<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> ryo_lint::inbound::use_cases::rows::interface::RowsUseCase for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>
 impl core::fmt::Debug for ryo_lint::inbound::use_cases::rows::use_case::RowsUseCaseImpl<E>  [hand-written]
-pub fn ryo_lint::outbound::load::factory::programs<L: ryo_programs::Load + 'static, I: ryo_measure::instruments::interface::Instruments>(L, I) -> impl ryo_lint::LoadPort
-pub fn ryo_lint::outbound::path_globs::factory::globset<I: ryo_measure::instruments::interface::Instruments>(I) -> impl ryo_lint::PathGlobsPort<Compiled = ryo_lint::PathGlobs>
+pub fn ryo_lint::outbound::load::factory::programs<L: ryo_programs::Load + 'static, I: instrumentation::Instruments>(L, I) -> impl ryo_lint::LoadPort
+pub fn ryo_lint::outbound::path_globs::factory::globset<I: instrumentation::Instruments>(I) -> impl ryo_lint::PathGlobsPort<Compiled = ryo_lint::PathGlobs>
 # #[non_exhaustive] on MemoryBudget permits future machine budget sources.
 pub enum ryo_lint::MemoryBudget  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_lint::MemoryBudget::Bytes(core::num::NonZeroU64)
@@ -353,7 +353,7 @@ pub enum ryo_lint::MemoryBudget::Machine
 #   so lint calls no `Profile`.
 
 # the kit's slot in the environment
-pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_lint::inbound::use_cases::lint::use_case::LintEnv::Instruments: instrumentation::Instruments
 
 # NO LONGER PUBLIC
 pub fn ryo_lint::RunError::from_lint(ryo_lint::LintError, ryo_lint::QueryPlurality) -> ryo_lint::RunError  -- crate-private: only lint emits its points or maps rows failures
@@ -379,7 +379,7 @@ pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::CrossFile  -- cra
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Keep  -- crate-private: only lint emits its points or maps rows failures
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::Decode  -- crate-private: only lint emits its points or maps rows failures
 pub enum ryo_lint::inbound::use_cases::lint::types::LintPoint::DecodeChunk  -- crate-private: only lint emits its points or maps rows failures
-impl core::convert::From<ryo_lint::inbound::use_cases::lint::types::LintPoint> for ryo_measure::instruments::types::PointName  -- crate-private: only lint emits its points or maps rows failures
+impl core::convert::From<ryo_lint::inbound::use_cases::lint::types::LintPoint> for instrumentation::PointName  -- crate-private: only lint emits its points or maps rows failures
 pub fn ryo_lint::print_measurement()  -- removed (spec.md section 9: the injected session-report adapter `check_session_line()` writes the same lines; no `bench-hooks`, no `MEASURED` static)
 pub struct ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv> { pub languages: std::sync::Arc<dyn ryo_language::LanguagePort>, pub load: std::sync::Arc<dyn ryo_lint::LoadPort>, pub population: std::sync::Arc<dyn ryo_cross_file::inbound::use_cases::project_population::interface::ProjectPopulationUseCase<<E::Scan as ryo_execute::inbound::use_cases::scan::interface::ScanWorkers>::Store>>, pub scan: E::Scan, pub receive: E::Receive, pub cross_file: E::CrossFile, pub disk_corpus: Box<dyn Fn(&ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub given_corpus: Box<dyn Fn(Vec<ryo_corpus::CorpusFile>) -> Box<dyn ryo_corpus::outbound::corpus::interface::CorpusPort> + Send + Sync>, pub globs: std::sync::Arc<dyn ryo_lint::PathGlobsPort>, pub cache: std::sync::Arc<dyn ryo_cache::outbound::cache::interface::CachePort>, pub refusal: std::sync::Arc<dyn ryo_lint::RefusalPort>, pub scheduler: std::sync::Arc<dyn ryo_scheduler::SchedulerPort>, pub spread: E::Spread, pub workers: ryo_scheduler::WorkerCount }  -- replaced by the generic form above, which takes the kit
 pub fn ryo_lint::inbound::use_cases::lint::use_case::LintUseCaseImpl::new(ryo_lint::inbound::use_cases::lint::use_case::LintPorts<E>) -> Self where E: ryo_lint::inbound::use_cases::lint::use_case::LintEnv  -- replaced by the generic form above, which takes the kit

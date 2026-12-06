@@ -50,7 +50,7 @@ languages and engine use one linked value.
 | file's own words | the reader's per-file `Dictionary` (`NumberedFile.fact_words`), cleared per file and lent with the file (mechanisms.md M13). |
 | fixed name | a word every file of a language has; its id is its place after the empty text in the file's own words (`Connection::fixed`). |
 | author library | the 14 concepts the nine languages call to build trees and read elements (`Builders`, `ElementReads`, `Keys`, `Shapes`, ...). |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
 ## 4. Context

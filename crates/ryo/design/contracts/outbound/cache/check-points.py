@@ -8,7 +8,7 @@ from pathlib import Path
 POINTS = ("cache.read", "cache.read.io", "cache.read.decode", "cache.keep", "cache.keep.encode", "cache.keep.io")
 FIELDS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "hardware": "calls cycles instructions cache_misses branch_misses",
     "run_counters": "calls cpu_ns",
@@ -37,6 +37,11 @@ def capture(path, expected):
         require(point in POINTS and tool in expected and pair not in rows, f"{path}: unexpected {pair}")
         values = dict(field.split("=", 1) for field in fields)
         require(len(values) == len(fields), f"{pair}: duplicate field")
+        if tool == "counts":
+            counters = {k for k in values if k != 'calls' and not k.startswith('outcome.')}
+            require(counters == ({"rows_in", "rows_out"} if point in {"cache.read", "cache.read.decode", "cache.keep", "cache.keep.encode"} else set()), f"{pair}: wrong named counters")
+            require(all(values[k].isascii() and values[k].isdigit() for k in counters),
+                    f"{pair}: invalid counter value")
         for key in FIELDS[tool].split():
             require(re.fullmatch("[0-9]+", values[key]), f"{pair}: invalid {key}")
         require(int(values["calls"]) > 0, f"{pair}: no calls")

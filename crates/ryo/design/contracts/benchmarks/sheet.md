@@ -423,8 +423,8 @@ benchmark.
 | `ryo_python::{linked, linked_with_settings, settings::{PythonParserSettings::new, PythonTargetVersion::{Py310, Py315}}}` [the Ruff bench (`composition/commands.rs:87, :187, :295`, `measure.rs:295`, `targets.rs:9`) names `ryo_python::settings::parser_settings::value::PythonParserSettings` and `ryo_python::settings::types::PythonTargetVersion`, the D2 paths], `ryo_rust::linked`, `ryo_typescript::linked`, the nine `linked()` | providers | Metadata readers use linked. Image and replay composition register into the shared bundle. Python uses register_with_settings for its configured target. | languages |
 | `ryo::languages::{ParseRequest, Symbols, SourcePath, FileId, ByteSlice, NoteRequest, FieldRequest, all}`, `parse_engine()` | go provider bench | `ryo_language` walk (`linked.walk`, `WalkRequest`), port | language, languages |
 | `ryo::languages::{NodeTable, FilledColumns, Wanted, FactAnswer, CellWord, Count, ...}`, `ryo_python::walk`, `fixtures::{grown, walking}` | python `fillers` (unregistered) | `FileTree`, `TableFill`, `Demand`, local test setup, port | language, languages, store (G11) |
-| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `ryo_measure::instruments::service::off` | scheduler |
-| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `ryo_measure::instruments::service::off`), `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt; the corpus brief's strace line is the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK | corpus |
+| `ryo_core::outbound::scheduler::{rayon, rayon_over, sequential, SchedulerPort, JobCount, JobNumber, WorkerCount}` | core `scheduler` bench | same names in `ryo_scheduler`, the factories taking the kit: `rayon(WorkerCount, I)`, `rayon_over(P, I)`, `sequential(I)`; the bench passes `instrumentation::Off` | scheduler |
+| `ryo_core::outbound::corpus::{factory::ignore, CorpusPort, SkippedDirectories}`, `ryo_values::files::{CorpusFile, CorpusInput, CorpusListing, FileBytes}` | core `corpus` bench | `ryo_corpus`; `ignore(root, beside, skipped, I)`, `memory(files, inventory, I)` (the bench passes `instrumentation::Off`), `inventory(listing)`, `FileVersion.bytes: FileBytes`, adapt; the corpus brief's strace line is the price.py strace command over fastapi, hono and ripgrep; the `tm` image runs the pinned old SDK | corpus |
 | `ryo_cli::{edge::Edge, resources::edge_at, output::Format::Quiet, outcome::Outcome::Success, six command::run}` | cli `commands` bench | **not carried**: removed on main by the owner (cli spec 0.13.0) | cli (decision of record) |
 | `ryo_executor::{request_input, check_session::{replay, linked::Linked}}`, `Language::{parse_engine, walk_engine, project}` | linter benches, `tm` image | `serde_json`; decision 1 | none needed |
 | `ryo_values` three constants | harness | the harness's literals (decision 3) | none needed |
@@ -555,7 +555,7 @@ and reading operations. Contract bounds include the complete trait an implementa
 | ProfileUseCase | profile | Caller, f4ae3bd802:crates/ryo/languages/python/benchmarks/linters/ruff/composition/profile.rs:15 |
 | ProfileToolsPort | threads, prepare, dumps, write, heap_total, heap_report, cpu_invocation, cpu_report, receipt | Implementation/bound, f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/use_case.rs:28 |
 
-A whole-word scan of other api.txt and fit.rs files and checks/dataflow_paths.py found no occurrence of these names.
+A whole-word scan of other api.txt and tests/fit.rs files and checks/dataflow_paths.py found no occurrence of these names.
 
 LoadReadings, LoadReading, LoadAverage, Deadline, AnswerCapture, WorkspacePrefix, OutputAgreement, ProviderTarget,
 ProviderSetting, ProviderError, SortedFindings, observe_before, AllocationCount, RequestedBytes, ResidentBytes,
@@ -1364,7 +1364,7 @@ This is the inventory sheet; every other sheet's part 8 points here. Where a she
 
 ## 9. Checks
 
-IMPORTS: sdk, python, typescript, rust, go, html, css, markdown, json, toml, measure, profile
+IMPORTS: sdk, python, typescript, rust, go, html, css, markdown, json, toml, instrumentation, profile
 
 The lint image takes the measure bound; the diagnostic binaries select profile. Replay uses the SDK and nine
 languages. Per-package allowlists are in section 10.

@@ -15,7 +15,7 @@ default make great decisions" (D6).
 Every real measuring tool, each one an adapter of `Instruments`, plus `InstrumentsOnAdapter` (hardware, trace, counts,
 run counters and clock). An edge measures by passing one to `new`; no default build links this crate.
 
-It does not own when the tools run: the product and every gate image compose `ryo_measure::InstrumentsOff` and never
+It does not own when the tools run: the product and every gate image compose `instrumentation::Off` and never
 link this crate (profiling.md O9). A caller opts in: an SDK user depends on this crate and passes an adapter to
 `ryo::linter::Linter::instrumented`; the profiler package's `ryo-profile` passes `factory::on(trace_file)` or the one
 factory `--tool <name>` names, and its `ryo-profile-alloc` passes one of the two dhat adapters; the `*_metered` images'
@@ -25,7 +25,7 @@ The design:
 
 - The crate is one outbound port, placed as nu-hex 0.4.1 places every outbound crate (the scheduler is the model;
   tm-entries.md 10d). The port `instruments` (`src/outbound/instruments/`): `interface.rs` `InstrumentsPort:
-  ryo_measure::Instruments` with `lines() -> MeterLines` and `finish()`, and `RunClocksPort: InstrumentsPort` with one
+  instrumentation::Instruments` with `lines() -> MeterLines` and `finish()`, and `RunClocksPort: InstrumentsPort` with one
   method, `clocks() -> ClocksLine`; `types.rs` `MeterLines`, `MeterLine` (moved from ryo_measure), `ClocksLine`,
   `TraceFile`, `PerfControl`, `InstructionControl`; `factory.rs`, one function per adapter, named for its directory;
   `adapters/<dir>/adapter.rs` for each of the nine real tools: `clock/InstrumentsClockAdapter`,
@@ -84,7 +84,7 @@ their own package in the repository's tools, so the `ryo` package compiles none 
 
 ## 5. The drafted public interface        (explains every line of api.txt; all new)
 
-- PORTS: `InstrumentsPort` (supertrait `ryo_measure::Instruments`, `lines` and `finish`), `RunClocksPort` (supertrait
+- PORTS: `InstrumentsPort` (supertrait `instrumentation::Instruments`, `lines` and `finish`), `RunClocksPort` (supertrait
   `InstrumentsPort`, one method `clocks`), `MeterLines`, `MeterLine` and `ClocksLine` (the port's types.rs; derive
   `Clone`, `Debug`, `PartialEq`, `Eq`: plain-port-types).
 - FACTORIES: `TraceFile` and the shared controls `PerfControl` and `InstructionControl`; ten factories, `clock()`,
@@ -97,7 +97,7 @@ their own package in the repository's tools, so the `ryo` package compiles none 
   The two dhat adapters run in dedicated allocator integration tests.
 - Every `Start` is `Unmeasured`: an adapter keeps its per-point state per thread inside itself (a per-thread stack
   pushed at `enter`, popped at `leave`), so the start value carries nothing and no adapter type leaks into the engine
-  crates' signatures. fit.rs proves a run-counters adapter of this shape in safe Rust (`Clone + Send + Sync + 'static`,
+  crates' signatures. tests/fit.rs proves a run-counters adapter of this shape in safe Rust (`Clone + Send + Sync + 'static`,
   the owner and nesting rules, the clock line), and a depth switch shared by threads.
 - `factory::on(TraceFile)` reads nothing but its file; it runs the five in-process tools. The instructions and samples
   tools are passed alone in a run under Callgrind or perf started with collection off; the allocations and heap
@@ -224,7 +224,7 @@ the measuring).
 
 ## 9. Checks
 
-IMPORTS: measure (the one trait `Instruments` its ten adapters implement, and `Unmeasured`)
+IMPORTS: instrumentation (the one trait `Instruments` its ten adapters implement, and `Unmeasured`)
 CROSSED: per point (each adapter's `enter`/`leave`, in a measuring composition only)
 
 - **Directions.** outbound imports domain: measure only. Inside the crate: one layer, outbound; the adapters import the

@@ -7,21 +7,20 @@ nothing when every check holds (exit 1 on a failure, 0 when clean, 2 when an inp
 
 static (default: every crate folder that is not DROPPED) prints `<FOLDER> <N-line> <what>`:
   N56 the work order's `<n>. PROFILE` item, its labels and its DONE WHEN commands, each with an expected result;
-  N49 engine crates: every `..Service::new` / `..Impl::new` FACTORIES line takes the kit (`ryo_measure::..Instruments`, or
+  N49 engine crates: every `..Service::new` / `..Impl::new` FACTORIES line takes the kit (`instrumentation::Instruments`, or
       `E::Instruments` with the environment's `Instruments` slot), never `dyn`;
   N50 engine crates with points: the `<Crate>Point` enum in a `types` module and its `From<<Crate>Point> for PointName`; no
       `PointName(` outside a `types` line;
   N55 each `(per step)` point has its landing-gate line;
   N42 engine crates with points: tests.tsv has `<crate>_enters_every_point`;
-  N57 every crate that takes the kit names `measure` in IMPORTS and MAY IMPORT; a language reaches it through `ryo_language`'s
+  N57 every crate that takes the kit names `instrumentation` in IMPORTS and MAY IMPORT; a language reaches it through `ryo_language`'s
       re-export (RECHECK-SHARED 29 Nov: the rule as REVIEW-CHECKLIST N57 states it);
   N53 engine crates: no `profile_tools`, `idiomatic-sh-profile-tools`, `ryo_profile`, `ThreadCpuClock`, `GateKit` or `Kit::all_on` on the listing, the moves or the
       brief's MAY IMPORT;
   N58 every crate: no item of the withdrawn designs (the `Profile` ledger, `LedgerLines`, `LintRound`, `#[metered]`,
       `#[unmetered`, `ryo_measure::Meter`, `Timed<`, an Env `::Profile` slot) on the listing;
   N12 lint, sdk, cli: the `PRICE_BY_CRATE=1` command;
-  measure: pure (no other `ryo_` library, IMPORTS none), and (SIMPLER 29 Nov, owner: "simplify it") the one trait `Instruments`
-      with its one Off, `InstrumentsOff`, and no per-tool trait (`every-tool-has-off` is retired: one Off for the trait).
+  The independent measurement utility has its own signed API, source-isolation and exact Off cost gates.
 outputs DIR reads DIR/by-crate.json (and DIR/meter.txt, the METER rows of a metered run, when present) and prints
   `MISSING <measure> <lib>`, `MISSING METER <lib> <tool>`, `MISSING KEY <point> <tool> <key>`, `NONZERO <P29|P30> <lib>`.
 plant (or --plant) runs every failure class once over planted inputs, in memory, and prints the classes it did not catch.
@@ -33,6 +32,7 @@ included) run the collector, build-profile, and the benchmark matrix join. A DON
 form, each command with its expected result, so briefs not yet converted stay green."""
 from collections import Counter, defaultdict
 from pathlib import Path
+import tempfile
 import gzip, json, math, os, re, subprocess, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -44,7 +44,6 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LAYERS = ("domain", "application", "outbound", "inbound", "edges")
 COMPOSERS = {"edges/sdk", "edges/cli"}
 TOOLS_FOLDER = "benchmarks"
-MEASURE = "domain/measure"
 # OPT-IN 29 Nov (owner: "they can turn it on if they want sure but the default must not be that"): every real tool lives in the
 # published crate idiomatic-sh-ryo-profile (outbound/profile); like measure it is not an engine crate for N49/N50/N42/N53
 PROFILE = "outbound/profile"
@@ -201,7 +200,7 @@ def may_import(brief):
 def check_static(folder, files, out):
     sheet, api, brief = files.get("sheet.md", ""), files.get("api.txt", ""), files.get("brief.md", "")
     tests, moves = files.get("tests.tsv", ""), files.get("moves.tsv", "")
-    engine = folder not in COMPOSERS | {TOOLS_FOLDER, MEASURE, PROFILE}
+    engine = folder not in COMPOSERS | {TOOLS_FOLDER, PROFILE}
     items = listing(api)
     say = lambda n, what: out.append(f"{folder} {n} {what}")
     body = profile_item(brief)
@@ -252,12 +251,12 @@ def check_static(folder, files, out):
     if folder in {"edges/cli", "edges/sdk"}:
         before = api.partition("# NO LONGER PUBLIC")[0]
         composition = r"Linter::new`? composes" if folder.endswith("sdk") else r"main`? passes"
-        factory = r"ryo_measure::instruments::service::off\(\)"
+        factory = r"instrumentation::Off\b(?!\s*\()"
         if not re.search(composition + r" `?" + factory, before):
-            say("N53", "default entry lacks its ryo_measure::instruments::service::off() composition")
+            say("N53", "default entry lacks its instrumentation::Off composition")
         if folder.endswith("sdk"):
             signature = next((line for _, line in items if "Linter::instrumented<" in line), "")
-            kits = re.findall(r"(\w+): ryo_measure::(?:instruments::interface::)?Instruments\b", signature)
+            kits = re.findall(r"(\w+): instrumentation::Instruments\b", signature)
             reports = re.findall(r"(\w+): ryo_lint::SessionReportPort\b", signature)
             if not any(re.search(r", " + k + r", " + r + r"\) -> Self", signature) for k in kits for r in reports):
                 say("N53", "instrumented must take its Instruments and SessionReportPort parameters")
@@ -270,7 +269,7 @@ def check_static(folder, files, out):
             if section == "FACTORIES" and m:
                 exempt_by_scope = m.group(1) in (label_text(body or [], "NOT MEASURED AT A POINT:") or "")  # settlement 3: named under NOT MEASURED AT A POINT (per element)
                 envs_here = {e.group(1) for _, x in items for e in [re.match(r"^pub type \S*::(\w+Env)::Instruments:", x)] if e}
-                kit = r"(?:ryo_measure::(?:instruments::interface::)?|ryo_language::)Instruments\b"
+                kit = r"(?:instrumentation::|ryo_language::)Instruments\b"
                 args = line.partition("::new(")[2].partition(")")[0]
                 # Form B passes a port record, sometimes through a closure that constructs another port record.
                 record_params = args
@@ -299,7 +298,7 @@ def check_static(folder, files, out):
                     say("N49", f"constructor does not take the kit: {line[:120]}")
         envs = {m.group(1) for _, l in items for m in [re.match(r"^pub trait \S*::(\w+Env)\b", l)] if m}
         for env in sorted(envs):
-            if not any(re.match(rf"^pub type \S*::{env}::Instruments:\s*ryo_measure::(?:instruments::interface::)?Instruments\b", l) for _, l in items):
+            if not any(re.match(rf"^pub type \S*::{env}::Instruments:\s*instrumentation::Instruments\b", l) for _, l in items):
                 say("N49", f"`{env}` has no `Instruments` slot bounded by the kit")
         if has_points:
             whole = [re.split(r"  \[", l, maxsplit=1)[0] for l in api.split("\n") if not l.startswith("#")]
@@ -315,10 +314,10 @@ def check_static(folder, files, out):
             if folder == "languages":
                 for lib in COLUMNS["L9"]:
                     point = lib + "::" + lib[4:].capitalize() + "Point"
-                    if not any(l == f"impl core::convert::From<{point}> for ryo_language::PointName" for _, l in items):
+                    if not any(line.partition("  -- SURFACE private:")[0] == f"impl core::convert::From<{point}> for ryo_language::PointName" for line in whole):
                         say("N50", f"missing {point} conversion to ryo_language::PointName")
-            elif not any(re.match(r"^impl core::convert::From<\S+Point> for ryo_measure::instruments::types::PointName", l) for l in whole):
-                say("N50", "no `impl From<<Crate>Point> for ryo_measure::instruments::types::PointName` on the listing")
+            elif not any(re.match(r"^impl core::convert::From<\S+Point> for instrumentation::PointName", l) for l in whole):
+                say("N50", "no `impl From<<Crate>Point> for instrumentation::PointName` on the listing")
             if not any(r.split("\t")[2:3] and r.split("\t")[2].endswith("_enters_every_point") for r in tests.split("\n")):
                 say("N42", "tests.tsv has no `<crate>_enters_every_point` row")
         for _, l in items:
@@ -333,37 +332,18 @@ def check_static(folder, files, out):
         for h in hits:
             say("N53", f"names a real tool: {h[:100]}")
     takes_kit = body is not None and not (label_text(body, "TAKES INSTRUMENTS:") or "").lower().startswith("none:") or folder in COMPOSERS
-    # N57 (RECHECK-SHARED 29 Nov): every crate that takes the kit names `measure`; a language reaches it through `ryo_language`'s
+    # N57 (RECHECK-SHARED 29 Nov): every crate that takes the kit names `instrumentation`; a language reaches it through `ryo_language`'s
     # re-export (`ryo_language::Instruments`; languages decision 8), so its IMPORTS line is `language`
-    if folder not in (MEASURE, TOOLS_FOLDER, PROFILE, "languages") and takes_kit:
-        if "measure" not in re.sub(r"\(.*?\)", "", imports_line(sheet)).replace("`", ""):
-            say("N57", "the sheet's IMPORTS line does not name `measure`")
-        if "measure" not in may_import(brief):
-            say("N57", "the brief's MAY IMPORT does not name `measure`")
+    if folder not in (TOOLS_FOLDER, PROFILE, "languages") and takes_kit:
+        if not re.search(r"\binstrumentation\b", re.sub(r"\(.*?\)", "", imports_line(sheet))):
+            say("N57", "the sheet's IMPORTS line does not name `instrumentation`")
+        if not re.search(r"\binstrumentation\b", untagged(may_import(brief))):
+            say("N57", "the brief's MAY IMPORT does not name `instrumentation`")
     for _, l in items:
         if WITHDRAWN.search(l):
             say("N58", f"an item of a withdrawn design: {l[:100]}")
     if folder in LINT_PATH and "PRICE_BY_CRATE=1" not in brief:
         say("N12", "the brief carries no `PRICE_BY_CRATE=1` command")
-    if folder == MEASURE:
-        for _, l in items:
-            m = re.search(r"\bryo_(?!measure\b)[a-z_]+::", l)
-            if m:
-                say("N53", f"measure names another crate: {l[:100]}")
-        if not re.match(r"\s*none\b", imports_line(sheet)):
-            say("N53", "measure's IMPORTS line is not `none`")
-        # SIMPLER 29 Nov (owner: "simplify it"): one trait, one Off; `every-tool-has-off` retired (was: each tool trait has its Off and slot)
-        if not any(x.startswith("pub trait ryo_measure::instruments::interface::Instruments:") for _, x in items):
-            say("one-off", "measure lists no `Instruments` trait")
-        service = "ryo_measure::instruments::service::InstrumentsService"
-        declarations = {line for _, line in items}
-        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff"):
-            if required not in declarations:
-                say("one-off", f"measure lacks `{required}`")
-        for _, l in items:
-            m = re.match(r"^pub trait ryo_measure::(\w+)::interface::(\w+)\b", l)
-            if m and m.group(2) != "Instruments":
-                say("one-off", f"a per-tool trait is back: `{m.group(2)}`")
 
 
 def static(root, wanted):
@@ -386,8 +366,8 @@ COLUMNS = {"tab": ["ryo_table"], "tree": ["ryo_tree"], "sym": ["ryo_symbols"], "
            "store": ["ryo_store"], "cache": ["ryo_cache"], "corp": ["ryo_corpus"], "sched": ["ryo_scheduler"],
            "L9": ["ryo_python", "ryo_typescript", "ryo_rust", "ryo_go", "ryo_html", "ryo_css", "ryo_markdown", "ryo_json",
                   "ryo_toml"],
-           "lint": ["ryo_lint"], "val": ["ryo_validate"], "sdk": ["ryo"], "cli": ["ryo_cli"], "prof": ["ryo_profile"],
-           "bm": ["benchmark", "benchmark_contracts", "profile_tools"], "meas": ["ryo_measure"]}
+           "lint": ["ryo_lint"], "val": ["ryo_validate"], "sdk": ["ryo"], "cli": ["ryo_cli"], "prof": ["ryo_profile", "ryo_profiler"],
+           "bm": ["benchmark", "benchmark_contracts", "profile_tools", "ryo_replay"], "inst": ["instrumentation"]}
 PER_CRATE = ["P1", "P2", "P6", "P11", "P12", "P13", "P14", "P15", "P16", "P17", "P18", "P19", "P20", "P21", "P22", "P26", "P27",
              "P28", "P29", "P30", "P39", "P40"]
 # Names spelled out by the checklist and benchmark matrix writer.
@@ -407,17 +387,17 @@ COMPONENTS = {
     "P26": ("minor", "major"), "P27": ("voluntary", "involuntary"), "P30": ("read", "written"),
 }
 NO_SYSCALLS = {"ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs",
-         "ryo_screen", "ryo_execute", "ryo_cross_file", "ryo_measure"}
+         "ryo_screen", "ryo_execute", "ryo_cross_file", "instrumentation"}
 NO_FILE_BYTES = NO_SYSCALLS | {"ryo_store", "ryo_scheduler", "ryo_validate"}
 ZERO_LIBS = {"P29": NO_SYSCALLS, "P30": NO_FILE_BYTES}
 KEYS = {"clock": ["calls", "cpu_ns", "self_cpu_ns", "wall_ns", "off_cpu_ns", "p50_ns", "p90_ns", "p99_ns", "max_ns"],
-        "allocations": ["calls", "allocs", "alloc_bytes"], "counts": ["calls", "rows_in", "rows_out"],
+        "allocations": ["calls", "allocs", "alloc_bytes"], "counts": ["calls"],
         "trace": ["calls"], "instructions": ["calls"], "samples": ["calls"],
         "heap": ["calls", "live_bytes", "live_blocks", "peak_bytes", "peak_growth_bytes"],
         "hardware": ["calls", "cycles", "instructions", "cache_misses", "branch_misses"],
         "run_counters": ["calls", "cpu_ns"]}
-POINT_FREE = {"ryo_table", "ryo_relations", "ryo_symbols", "ryo_measure", "ryo_profile", "ryo_cli",
-              "benchmark", "benchmark_contracts", "profile_tools"}
+POINT_FREE = {"ryo_relations", "ryo_symbols", "instrumentation", "ryo_profile", "ryo_cli",
+              "benchmark", "benchmark_contracts", "profile_tools", "ryo_replay", "ryo_profiler"}
 TWIN_TOOLS = {"clock", "counts", "trace", "hardware", "run_counters"}
 
 
@@ -498,7 +478,7 @@ def check_outputs(data, meter, cells, only, out, meter_hardware=None):
     if meter is not None and target in {"image:vec", "image:vec_ts", "image:vec_rust", "image:tm", "image:ryo"}:
         out.append(f"UNEXPECTED METER {target}")
     kinds = data["kinds"]
-    libs = [only] if only else sorted({lib for _, lib in cells} | {"ryo_measure"})
+    libs = [only] if only else sorted({lib for _, lib in cells})
     for p in PER_CRATE:
         kind = KIND[p]
         for lib in libs:
@@ -588,8 +568,10 @@ def check_outputs(data, meter, cells, only, out, meter_hardware=None):
                 values[key] = value
             if twin and tool == "counts" and point in oracle.get(lib, {}):
                 expected_counts = oracle[lib][point]
-                if not isinstance(expected_counts, dict) or any(
-                        type(n) is not int or n < 0 or values.get(key) != str(n) for key, n in expected_counts.items()):
+                if (not isinstance(expected_counts, dict) or "calls" not in expected_counts
+                        or set(values) != set(expected_counts)
+                        or any(type(n) is not int or n < 0 or values.get(key) != str(n)
+                               for key, n in expected_counts.items())):
                     out.append(f"INVALID fixture counts {lib} {point}")
             for key in KEYS.get(tool, []):
                 if key not in values:
@@ -606,7 +588,9 @@ def check_outputs(data, meter, cells, only, out, meter_hardware=None):
                 if call_counts.setdefault(point, calls) != calls:
                     out.append(f"INCONSISTENT CALLS {point} {tool}")
             for key, value in values.items():
-                if key.startswith("outcome.") and (not value.isascii() or not value.isdigit()):
+                if tool == "counts" and (not value.isascii() or not value.isdigit()):
+                    out.append(f"INVALID COUNTER {point} {key}")
+                elif key.startswith("outcome.") and (not value.isascii() or not value.isdigit()):
                     out.append(f"INVALID OUTCOME {point} {key}")
             if tool == "clock" and all(values.get(k, "").isdigit() for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")):
                 times = [int(values[k]) for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")]
@@ -694,6 +678,15 @@ def callgrind_methods(path, components):
             raise ValueError(f"Callgrind incoming calls/Ir differ for {method}")
 
 
+def perf_stacks(path):
+    """Read perf-script frames or decode an original perf.data capture."""
+    with path.open("rb") as stream:
+        binary = stream.read(8) in (b"PERFILE2", b"2ELIFREP")
+    if not binary:
+        return path.read_text()
+    return subprocess.check_output(["perf", "script", "-i", str(path)], text=True)
+
+
 def check_artifact(directory, measure, lib, row):
     """Read the collector's original observer file, relative to its capture directory."""
     artifact = row.get("artifact")
@@ -747,20 +740,11 @@ def check_artifact(directory, measure, lib, row):
             raise ValueError(f"attributed syscall kinds differ for {lib}")
     if measure == "P14":
         callgrind_methods(path, row["components"])
-    if measure == "P6" and lib == "ryo_measure":
+    if measure == "P6" and lib == "instrumentation":
         # The emitter-free crate must still have a sampled frame on the exercising workload.
-        with path.open("rb") as stream:
-            binary = stream.read(8) in (b"PERFILE2", b"2ELIFREP")
-        if binary:
-            perf = subprocess.run(["perf", "script", "-i", str(path)], capture_output=True, text=True)
-            if perf.returncode:
-                raise ValueError("perf could not decode the sampling artifact")
-            attributed = re.search(r"(?m)^\s*[0-9a-fA-F]+\s+.*\bryo_measure::", perf.stdout)
-        else:
-            with path.open(errors="replace") as stream:
-                attributed = any(re.search(r"^\s*[0-9a-fA-F]+\s+.*\bryo_measure::", line) for line in stream)
+        attributed = re.search(r"(?m)^\s*[0-9a-fA-F]+\s+.*\binstrumentation::recording::", perf_stacks(path))
         if not attributed:
-            raise ValueError("no attributable ryo_measure frame in the original perf samples")
+            raise ValueError("no attributable instrumentation::recording frame in the original perf samples")
     if measure == "P17":
         fields = row.get("components", {})
         unavailable = [event for event in COMPONENTS[measure] if fields.get(event) == "unsupported"]
@@ -824,7 +808,7 @@ def plant(root):
     full = {"target": "crate:ryo_table", "kinds": {}}
     for p in PER_CRATE:
         entries = {}
-        for lib in {lib for _, lib in cells} | {"ryo_measure"}:
+        for lib in {lib for _, lib in cells}:
             value = 0 if lib in ZERO_LIBS.get(p, ()) else 8
             entries[lib] = {"value": value, "unit": UNITS[p],
                             "components": {key: value for key in COMPONENTS.get(p, ())}}
@@ -891,19 +875,27 @@ def plant(root):
             rows.append("\t".join(["METER", point, lib, tool, *(key + "=1" for key in KEYS[tool])]))
     fixture = {"ryo": {"sdk.linter.new": {"calls": 1}, "sdk.linter.lint": {"calls": 1}},
                "ryo_python": {"python.walk.finished": {"calls": 1}}}
+    for index, row in enumerate(rows):
+        if row.startswith("METER\tsdk.linter.lint\tryo\tcounts\t"):
+            rows[index] += "\tfiles_scanned=17\tfiles_skipped=0"
+    fixture["ryo"]["sdk.linter.lint"].update(files_scanned=17, files_skipped=0)
     twin = dict(full, target="image:vec_metered", expected_points=fixture)
     def measure_errors(records):
         errors = []
-        check_outputs(twin, "\n".join(records), cells, "ryo_measure", errors)
+        check_outputs(twin, "\n".join(records), cells, "instrumentation", errors)
         return errors
     if measure_errors(rows):
-        missed.append("complete emitter rows while checking the point-free measure library")
+        missed.append("complete emitter rows while checking the point-free recording library")
     for name, records in (
         ("unexercised point", rows + [row.replace("sdk.linter.new", "sdk.linter.extra")
                                        for row in rows if "sdk.linter.new" in row]),
         ("wrong fixture calls", [row.replace("calls=1", "calls=2") for row in rows]),
+        ("missing named counter", [r.replace("\tfiles_skipped=0", "") for r in rows]),
+        ("changed named counter", [r.replace("files_scanned=17", "files_scanned=18") for r in rows]),
+        ("unexpected named counter", [r.replace("files_skipped=0", "files_skipped=0\tunknown=0") for r in rows]),
+        ("noninteger named counter", [r.replace("files_scanned=17", "files_scanned=text") for r in rows]),
         ("missing provider", [row for row in rows if "ryo_python" not in row]),
-        ("false measure emitter", rows + [rows[0].replace("\tryo\t", "\tryo_measure\t")]),
+        ("false instrumentation emitter", rows + [rows[0].replace("\tryo\t", "\tinstrumentation\t")]),
         ("unsupported measured counter", [r.replace("cycles=1", "cycles=unsupported") for r in rows]),
     ):
         if not measure_errors(records):
@@ -913,9 +905,23 @@ def plant(root):
     check_outputs(full, None, cells, None, out)
     if out != ["MISSING P13 ryo_table"]:
         missed.append("a crate removed from one kind")
-    base = {n: read(os.path.join(root, "domain/measure", n)) for n in ("sheet.md", "api.txt", "brief.md", "tests.tsv", "moves.tsv")}
+    # Rendered perf frames are acceptable when they identify the feature that actually did work.
+    with tempfile.TemporaryDirectory() as tmp:
+        frame = Path(tmp) / "perf.script"
+        for symbol, valid in (("instrumentation::recording::Recorder::snapshot", True),
+                              ("ryo_table::row_lookup::service::from_keys", False),
+                              ("ryo_measure::instruments::service::enter", False)):
+            frame.write_text(f"    800ab {symbol} (vec_metered)\\n")
+            try:
+                check_artifact(tmp, "P6", "instrumentation", {"artifact": frame.name})
+                observed = True
+            except ValueError:
+                observed = False
+            if observed != valid:
+                missed.append(f"P6 attributes {symbol} incorrectly")
+    base = {n: read(os.path.join(root, "domain/table", n)) for n in ("sheet.md", "api.txt", "brief.md", "tests.tsv", "moves.tsv")}
     out = []
-    check_static("domain/measure", dict(base, **{"brief.md": base["brief.md"].replace(". PROFILE", ". PROFILES")}), out)
+    check_static("domain/table", dict(base, **{"brief.md": base["brief.md"].replace(". PROFILE", ". PROFILES")}), out)
     if not any(" N56 " in l for l in out):
         missed.append("a brief without its PROFILE item (N56)")
     # TABLE FORM 30 Nov: the template filled with a sample names I3, I4; each fault below must print an N56 line
@@ -945,7 +951,7 @@ def plant(root):
     }.items():
         if not n56(brief):
             missed.append(what)
-    eng = {"sheet.md": "IMPORTS: measure\n", "brief.md": "", "tests.tsv": "", "moves.tsv": "",
+    eng = {"sheet.md": "IMPORTS: instrumentation\n", "brief.md": "", "tests.tsv": "", "moves.tsv": "",
            "api.txt": "# FACTORIES\npub fn ryo_x::y::service::YService::new() -> Self  [new]\n"}
     out = []
     check_static("domain/x", eng, out)
@@ -958,12 +964,12 @@ def plant(root):
         missed.append("a `LintRound` line (N58)")
     # a wrapped IMPORTS line (sheet_lines.py): `measure` on its second line is read; without it, N57 fires
     eng["api.txt"] = ""
-    for imports, want in (("IMPORTS: table,\n  lint\n", True), ("IMPORTS: table,\n  measure\n", False)):
+    for imports, want in (("IMPORTS: table,\n  lint\n", True), ("IMPORTS: table,\n  instrumentation\n", False)):
         eng["sheet.md"] = imports
         out = []
         check_static("edges/cli", eng, out)
-        if any("sheet's IMPORTS line does not name `measure`" in l for l in out) != want:
-            missed.append("a wrapped IMPORTS line " + ("without `measure` (N57)" if want else "naming `measure` on its second line, read as absent (N57)"))
+        if any("sheet's IMPORTS line does not name `instrumentation`" in l for l in out) != want:
+            missed.append("a wrapped IMPORTS line " + ("without `instrumentation` (N57)" if want else "naming `instrumentation` on its second line, read as absent (N57)"))
     return [f"plant not caught: {m}" for m in missed] + sheet_lines.plant()
 
 

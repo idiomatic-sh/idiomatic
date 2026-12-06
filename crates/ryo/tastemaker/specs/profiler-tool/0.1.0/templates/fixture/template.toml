@@ -1,0 +1,13 @@
+description = "The profiler usage and metric scope guide."
+why = "The guide identifies the current fixture and explains its timing scope."
+content = ""
+[given]
+file = "README.md"
+[[scenarios]]
+id = "present"
+scenario = "The guide is present."
+given.files.'README.md' = "content"
+[[scenarios]]
+id = "absent"
+scenario = "A missing required artifact invalidates the proof."
+then.findings = [{rule="#count",path="."}]

@@ -1,7 +1,7 @@
 # Build domain/table
 
 BEAD: ryo-fmx3.1.13.23.5.4            WORKTREE: /workspaces/ryo-build/table
-BRANCH: claude/ryo-tree-table            PR BASE: claude/ryo-tree-measure
+BRANCH: claude/ryo-tree-table            PR BASE: claude/ryo-consumer-contracts
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table      (package idiomatic-sh-ryo-table, library ryo_table)
 
 The package owns the exact role and suite-helper paths in [the first tree](spec.md#table-crate-directory-structure).
@@ -85,7 +85,7 @@ Orientation only (the gate re-measures build 139): fastapi 2.19 CPU-s, dagster 1
 ## 3. Steps
 
 1. CREATE THE CRATE
-   Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: idiomatic-sh-ryo-measure, rustc-hash
+   Cargo.toml: package idiomatic-sh-ryo-table, lib ryo_table. `[dependencies]`: idiomatic-instrumentation, rustc-hash
    =2.1.3, zerocopy =0.8.63, thiserror =2.0.20 and strum =0.27.2. `[dev-dependencies]`:
    the shared replay runner, dhat =0.3.3 and divan =0.1.21. The manifest declares no features.
    `[[bench]] name = "performance", harness = false`. As its own workspace root in your worktree: an empty `[workspace]`
@@ -248,7 +248,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
       Check the Django index build and lookup results, the nine N/4N growth cases and the four/five-cell heap proof.
    LANDING GATE: balanced `table.row_lookup.build` around the real index build, with input keys and indexed rows.
       Verify the point and row count in the metered workload and isolated replay. Price Off under G1.
-   MAY IMPORT: measure. Other normal dependencies are rustc-hash, zerocopy, strum and thiserror. The runner, Divan and DHAT enter through dev dependencies.
+   MAY IMPORT: instrumentation. Other normal dependencies are rustc-hash, zerocopy, strum and thiserror. The runner, Divan and DHAT enter through dev dependencies.
    DONE WHEN: I10, I11, I12, I13
 
 7. HOLD THE PERFORMANCE
@@ -293,10 +293,10 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `table::service::{word_map, own, run_word}`, `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `table::service::{word_map, own, run_word}`, `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
    | Django row-index replay | correct posting lists and comparable cost for the same real input | spec.md §9.1 | equal expected rows and matching build point and counts | Builder, Integrator |
    | the store's bench through `Stores` | every contract call (`tables/*`, `store_factory/worker`) | outbound/store's brief | as that brief | Integrator |
-   | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-table` | passes | Builder (stub-free), Integrator |
+   | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-table` | passes | Builder (stub-free), Integrator |
    | price-line instructions by crate | G1 for ryo_table and the total; variant C's -0.294% on dagster | item 9 price-root-split.py loop | no BREACH line (gate-nocopy.md:87, :175-179) | Integrator |
    | allocator calls | G3; no column copies | item 9 price-malloc-calls.py loop | no BREACH line (gate-nocopy.md:89, :209) | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md section 3 step 4) | identical on all 12 | Integrator (bead .26) |
@@ -312,7 +312,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    |---|---|
    | `crate-table` | the crate entry (`idiomatic.arch/crate`, tm-entries.md:25) |
    | `domain-table` | the domain spec placement, `contracts = ["tables", "store_factory"]` (`idiomatic.arch/domain`, tm-entries.md:26) |
-   | `idiomatic.arch/internal-package-allowlist` | table declares measure as its normal Ryo dependency and replay support as dev tooling |
+   | `idiomatic.arch/internal-package-allowlist` | table declares instrumentation as its normal shared dependency and replay support as dev tooling |
    | `no-default-trait-methods` | workspace rule; includes table (tm-entries.md:297) |
    | `static-domain-interfaces` | workspace rule; `dyn` allowed only for `ryo_table::TableFill` (tm-entries.md:328) |
    | Cargo features | the table manifest declares none |
@@ -347,7 +347,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    | D2 | files are concept dir + primitive | `python3 checks/check-files.py` prints nothing for table; tree equals item 1 | Builder |
    | D3 | one trait per concept, no I/O | contract concepts declare their ports in interface.rs | Builder |
    | D4 | no long file, no catch-all name | sheet.md 5t tree | Builder |
-   | D5 | imports only what directions allow | sheet IMPORTS measure equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
+   | D5 | imports only what directions allow | sheet IMPORTS instrumentation equals MAY IMPORT; `python3 checks/check-graph.py` | Builder |
    | E1 | no open tm-entries.md section 5.15 row | every table row FIXED | Integrator |
    | E2 | `crate-table`, `domain-table` exist | tm-entries.md:25-26 | Integrator |
    | E3 | old-path rules re-listed | n/a: no rule hard-codes an old table path | - |
@@ -373,7 +373,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    | K1 | dataflow.dot matches | StoreFactory, Tables, StoredRead, TableRead, ColumnRead, TableWrite, AnswerWrite, TableFill and CarryNumbers; project implements the private mapper (dataflow.dot:444,453–460; private cross_file body → CarryNumbers at :588) | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
-   | K4 | fit of the moved code | compile fit.rs with the locked stub; run its behavioral cases on the real crate | Builder |
+   | K4 | fit of the moved code | compile tests/fit.rs with the locked stub; run its behavioral cases on the real crate | Builder |
    | L1 | no language concept | `python3 checks/leaks.py` | Builder |
    | L2 | no rule or linter concept | leaks.py | Builder |
    | L3 | engine names nothing a language declares | names no relation or kind | Builder |
@@ -432,7 +432,7 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
    | N54 | zero cost off | composes nothing; G1 and G4–G6 in gate-nocopy.md §§8.1–8.6; I14 checks the receipts | Integrator |
    | N55 | per-step landing-gate line | record balanced index builds on the metered workload and price the Off path | Integrator |
    | N56 | PROFILE item complete | `python3 checks/profiling.py static domain/table` prints nothing | Builder |
-   | N57 | IMPORTS names measure | sheet and normal dependency graph both name measure | Builder |
+   | N57 | IMPORTS names instrumentation | sheet and normal dependency graph both name instrumentation | Builder |
    | N58 | no withdrawn profiling design | profiling.py static | Builder |
    | N59 | appears in every per-crate measure | I11/I12 join build, bench, workload and zero-file receipts for ryo_table; reconcile raw evidence per §7 of REVIEW-CHECKLIST.md | Integrator |
 
@@ -459,8 +459,8 @@ OUTDIR is the judged image directory and PRICE_COMPARE_TAG the paired price-line
 benchmark REFERENCE_MANIFEST from profiling.md §9.4.
 Run I11/I12 in one shell.
 
-When migrating the index-build signature, update the consumers in `domain/table/fit.rs` and
-`domain/tree/fit.rs` to pass the caller's kit to both public construction functions. Compile and
+When migrating the index-build signature, update the consumers in `domain/table/tests/fit.rs` and
+`domain/tree/tests/fit.rs` to pass the caller's kit to both public construction functions. Compile and
 exercise the probes with the matching table listing during implementation.
 
 ### Builder checks on the actual crate PR head
@@ -494,7 +494,7 @@ tail -n +3 $C/domain/table/tests.tsv | awk -F'\t' '$4 ~ /idiomatic-sh-ryo-table/
 |---|---|---|---|
 | I1 | every tests.tsv test passes against the real crates | `cargo nextest run --manifest-path "$T" -p idiomatic-sh-ryo-table` | exits 0 |
 | I2 | the doc tests pass | `cargo test --manifest-path "$T" --doc -p idiomatic-sh-ryo-table` | passes (the compile_fail doctests included) |
-| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists idiomatic-sh-ryo-measure, rustc-hash 2.1.3, zerocopy 0.8.63, strum 0.27.2 and thiserror 2.0.20 |
+| I3 | the crate depends on exactly the listed crates | `cargo tree --manifest-path "$T" -p idiomatic-sh-ryo-table -e normal --depth 1` | lists idiomatic-instrumentation, rustc-hash 2.1.3, zerocopy 0.8.63, strum 0.27.2 and thiserror 2.0.20 |
 | I4 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | with the tree-built tm: no finding under crates/domain/idiomatic-sh-ryo-table |
 | I5 | no old name or forbidden word remains in the crate tree | see I5 below | prints nothing |
 | I6 | the command's check holds | see I6 below | prints 0 four times (G4; OUTDIR is the image folder the gate's `price-line-run.py REV OUTDIR ..` built, gate-nocopy.md step 1) |

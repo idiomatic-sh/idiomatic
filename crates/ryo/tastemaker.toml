@@ -1,7 +1,8 @@
 tastemaker = "0.1.4"
 # The Rust, Go, Python and TypeScript parser conformance suites own the malformed manifests listed below.
 workspace = { name = "ryo", members = ["crates/domain/*", "crates/application/*", "crates/outbound/*", "crates/inbound/*", "crates/edges/*", "crates/languages/*"], rules-exclude = ["crates/languages/*/tests/fixtures/relations/*/input.*", "crates/languages/idiomatic-sh-ryo-go/tests/fixtures/manifests/workspace/skip/**", "crates/languages/*/tests/fixtures/manifests/invalid-*/**", "languages/go/tests/fixtures/manifests/invalid-module/go.mod", "languages/go/tests/fixtures/manifests/workspace/skip/go.mod", "languages/python/tests/fixtures/manifests/invalid-project/pyproject.toml", "languages/rust/tests/fixtures/manifests/invalid-manifest/Cargo.toml", "languages/typescript/tests/fixtures/manifests/invalid-manifest/package.json"], dependencies = [{ package = "idiomatic.arch", path = "../../tastemaker" }, { package = "idiomatic.ryo", path = "tastemaker" }] }
-variables = { internal-packages = ["idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-measure", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_measure", "ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], domain-packages = ["idiomatic-sh-ryo-measure", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
+variables = { internal-packages = ["idiomatic-instrumentation", "idiomatic-sh-benchmark", "idiomatic-sh-benchmark-contracts", "idiomatic-sh-profile-tools", "idiomatic-sh-ryo", "idiomatic-sh-ryo-cache", "idiomatic-sh-ryo-corpus", "idiomatic-sh-ryo-cross_file", "idiomatic-sh-ryo-css", "idiomatic-sh-ryo-execute", "idiomatic-sh-ryo-go", "idiomatic-sh-ryo-html", "idiomatic-sh-ryo-json", "idiomatic-sh-ryo-language", "idiomatic-sh-ryo-lint", "idiomatic-sh-ryo-markdown", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-profile", "idiomatic-sh-ryo-profiler", "idiomatic-sh-ryo-programs", "idiomatic-sh-ryo-replay", "idiomatic-sh-ryo-python", "idiomatic-sh-ryo-python-ruff-benchmark", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-rust", "idiomatic-sh-ryo-rust-clippy-benchmark", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-scheduler", "idiomatic-sh-ryo-screen", "idiomatic-sh-ryo-sdk", "idiomatic-sh-ryo-store", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-table", "idiomatic-sh-ryo-toml", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-typescript", "idiomatic-sh-ryo-typescript-oxlint-benchmark", "idiomatic-sh-ryo-validate", "ryo-lint-images", "tm-project-session"], confined-derived-names = ["FileInputs", "FileResources"], domain-libraries = ["ryo_table", "ryo_tree", "ryo_symbols", "ryo_relations", "ryo_operators", "ryo_ryoql", "ryo_plan", "ryo_programs"], domain-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-operators", "idiomatic-sh-ryo-ryoql", "idiomatic-sh-ryo-plan", "idiomatic-sh-ryo-programs"] }
+
 [[specs]]
 alias = "crate-table"
 spec = "idiomatic.arch/crate"
@@ -23,7 +24,8 @@ spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
 [specs.params]
 collections = []
-domain-packages = { variable = "domain-packages" }
+normal-packages = ["idiomatic-instrumentation"]
+dev-packages = ["idiomatic-sh-ryo-replay"]
 internal-packages = { variable = "internal-packages" }
 
 [[specs]]
@@ -491,7 +493,7 @@ reexports = [
   { resource = "linter", path = "ryo_corpus::FileSize", as = "FileSize" },
   { resource = "linter", path = "ryo_cache::CacheError", as = "CacheError" },
   { resource = "linter", path = "ryo_language::FixedNamesError", as = "FixedNamesError" },
-  { resource = "linter", path = "ryo_measure::InstrumentsOff", as = "InstrumentsOff" },
+  { resource = "linter", path = "instrumentation::Off", as = "InstrumentsOff" },
   { resource = "linter", path = "ryo_relations::HostColumnName", as = "HostColumnName" },
   { resource = "linter", path = "ryo_relations::HostKind", as = "HostKind" },
   { resource = "linter", path = "ryo_relations::HostRelationName", as = "HostRelationName" },
@@ -586,16 +588,6 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
-alias = "crate-measure"
-spec = "idiomatic.arch/crate"
-include = ["crates/domain/idiomatic-sh-ryo-measure"]
-[specs.params]
-package = "idiomatic-sh-ryo-measure"
-library = "ryo_measure"
-binary = "absent"
-distribution = "absent"
-
-[[specs]]
 alias = "package-css"
 spec = "idiomatic.arch/provider-package"
 include = ["crates/languages/idiomatic-sh-ryo-css"]
@@ -686,15 +678,6 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
-alias = "domain-measure"
-spec = "idiomatic.arch/domain"
-include = ["crates/domain/idiomatic-sh-ryo-measure"]
-[specs.params]
-collections = []
-domain-packages = { variable = "domain-packages" }
-internal-packages = { variable = "internal-packages" }
-
-[[specs]]
 alias = "nu-hex-profile"
 spec = "idiomatic.arch/nu-hex"
 include = ["crates/outbound/idiomatic-sh-ryo-profile"]
@@ -725,7 +708,7 @@ native-suite-modules = [
 ]
 internal-crates = []
 test-contracts = [
-  { path = "ryo_measure::instruments::service::off" },
+  { path = "instrumentation::Off" },
   { path = "ryo_replay::Capture" },
   { path = "ryo_replay::Capture::load" },
   { path = "ryo_replay::Capture::manifest" },
@@ -768,15 +751,17 @@ test-contracts = [
 ]
 apart = "crates/languages"
 allowed-paths = [
-  # These named dev boundaries decode OS arguments and external artifact/Divan formats, or render errors.
-  "crates/benchmark/replay-core/src/arguments.rs",
-  # The public artifact view exchanges file names, byte slices and counts with package-owned fixture decoders.
-  "crates/benchmark/replay-core/src/capture.rs",
-  # A capture's external operation name also appears in the bench command line and its report records.
-  "crates/benchmark/replay-core/src/operation.rs",
-  "crates/benchmark/replay-core/src/outbound/capture/adapters/toml/schemas.rs",
-  "crates/benchmark/replay-core/src/report.rs",
-  "crates/benchmark/replay-core/src/error.rs",
+  "tools/benchmark/src/arguments.rs",
+  # Command-line diagnostics and the externally consumed profiler report.
+  "tools/profiler/src/main.rs",
+  "tools/benchmark/src/capture.rs",
+  "tools/benchmark/src/operation.rs",
+  # Ryo owns the immutable spelling of its captured operation, point and counter names.
+  "tools/benchmark/src/index_span.rs",
+  "tools/benchmark/src/outbound/capture/adapters/toml/schemas.rs",
+  "tools/benchmark/src/report.rs",
+  "tools/benchmark/src/error.rs",
+
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -816,7 +801,7 @@ rule = "idiomatic.arch/internal-package-allowlist"
 include = ["crates/domain/idiomatic-sh-ryo-table/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
-allowed-packages = ["idiomatic-sh-ryo-measure"]
+allowed-packages = ["idiomatic-instrumentation"]
 dev-packages = ["idiomatic-sh-ryo-replay"]
 
 [[rules]]
@@ -826,7 +811,7 @@ include = ["crates/domain/idiomatic-sh-ryo-tree/Cargo.toml"]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
   "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -873,7 +858,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-tree",
   "idiomatic-sh-ryo-symbols",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -910,7 +895,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-table",
   "idiomatic-sh-ryo-relations",
   "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -925,7 +910,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-relations",
   "idiomatic-sh-ryo-operators",
   "idiomatic-sh-ryo-ryoql",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
   "idiomatic-sh-ryo-tree",
 ]
 dev-packages = []
@@ -942,7 +927,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-operators",
   "idiomatic-sh-ryo-ryoql",
   "idiomatic-sh-ryo-plan",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -960,7 +945,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-plan",
   "idiomatic-sh-ryo-programs",
   "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -980,7 +965,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-screen",
   "idiomatic-sh-ryo-language",
   "idiomatic-sh-ryo-corpus",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1001,7 +986,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-language",
   "idiomatic-sh-ryo-scheduler",
   "idiomatic-sh-ryo-corpus",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1016,7 +1001,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-symbols",
   "idiomatic-sh-ryo-relations",
   "idiomatic-sh-ryo-operators",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1027,7 +1012,7 @@ include = ["crates/outbound/idiomatic-sh-ryo-store/Cargo.toml"]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
   "idiomatic-sh-ryo-table",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1037,7 +1022,7 @@ include = ["crates/outbound/idiomatic-sh-ryo-cache/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1048,7 +1033,7 @@ include = ["crates/outbound/idiomatic-sh-ryo-corpus/Cargo.toml"]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
   "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1058,7 +1043,7 @@ include = ["crates/outbound/idiomatic-sh-ryo-scheduler/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1083,7 +1068,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-corpus",
   "idiomatic-sh-ryo-cache",
   "idiomatic-sh-ryo-scheduler",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1099,7 +1084,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-ryoql",
   "idiomatic-sh-ryo-plan",
   "idiomatic-sh-ryo-language",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1126,7 +1111,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-corpus",
   "idiomatic-sh-ryo-scheduler",
   "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1162,7 +1147,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-toml",
   "idiomatic-sh-ryo-typescript",
   "idiomatic-sh-ryo-tree",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = [
   "idiomatic-sh-ryo-sdk",
@@ -1286,7 +1271,7 @@ allowed-packages = [
   "idiomatic-sh-ryo-python",
   "idiomatic-sh-ryo-typescript",
   "idiomatic-sh-ryo-rust",
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
   "idiomatic-sh-ryo-profile",
 ]
 dev-packages = []
@@ -1297,7 +1282,7 @@ include = ["crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml"]
 [rules.params]
 internal-packages = { variable = "internal-packages" }
 allowed-packages = [
-  "idiomatic-sh-ryo-measure",
+  "idiomatic-instrumentation",
 ]
 dev-packages = []
 
@@ -1347,14 +1332,6 @@ include = ["crates/edges/idiomatic-sh-ryo-sdk/src/**/*.rs"]
 exclude = ["**/*_test.rs"]
 
 [[rules]]
-rule = "idiomatic.arch/internal-package-allowlist"
-include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"]
-[rules.params]
-internal-packages = { variable = "internal-packages" }
-allowed-packages = []
-dev-packages = []
-
-[[rules]]
 alias = "service-takes-instruments"
 rule = "idiomatic.ryo/service-takes-instruments"
 include = ["crates/application/idiomatic-sh-ryo-cross_file/src/domain/spread/service.rs", "crates/application/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/cross_file/use_case.rs", "crates/application/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/project_population/use_case.rs", "crates/application/idiomatic-sh-ryo-cross_file/src/inbound/use_cases/receive/use_case.rs", "crates/application/idiomatic-sh-ryo-execute/src/domain/screening_pass/service.rs", "crates/application/idiomatic-sh-ryo-execute/src/inbound/use_cases/scan/use_case.rs", "crates/application/idiomatic-sh-ryo-screen/src/domain/clauses/service.rs", "crates/application/idiomatic-sh-ryo-screen/src/domain/price/service.rs", "crates/application/idiomatic-sh-ryo-screen/src/domain/witness_run/service.rs", "crates/application/idiomatic-sh-ryo-screen/src/inbound/use_cases/prepare_screens/use_case.rs", "crates/application/idiomatic-sh-ryo-screen/src/inbound/use_cases/screen/use_case.rs", "crates/domain/idiomatic-sh-ryo-operators/src/compare/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/kernels/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/prepare/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/run/service.rs", "crates/domain/idiomatic-sh-ryo-operators/src/stops/service.rs", "crates/domain/idiomatic-sh-ryo-plan/src/lower/service.rs", "crates/domain/idiomatic-sh-ryo-plan/src/partition/service.rs", "crates/domain/idiomatic-sh-ryo-plan/src/passes/service.rs", "crates/domain/idiomatic-sh-ryo-programs/src/bind/service.rs", "crates/domain/idiomatic-sh-ryo-programs/src/load/service.rs", "crates/domain/idiomatic-sh-ryo-ryoql/src/check/service.rs", "crates/domain/idiomatic-sh-ryo-ryoql/src/parse/service.rs", "crates/domain/idiomatic-sh-ryo-ryoql/src/syntax/service.rs", "crates/domain/idiomatic-sh-ryo-tree/src/locate/service.rs", "crates/inbound/idiomatic-sh-ryo-lint/src/inbound/use_cases/lint/use_case.rs", "crates/inbound/idiomatic-sh-ryo-validate/src/inbound/use_cases/validate/use_case.rs", "crates/outbound/idiomatic-sh-ryo-scheduler/src/inbound/use_cases/spread/use_case.rs", "crates/outbound/idiomatic-sh-ryo-scheduler/src/inbound/use_cases/workers_to_start/use_case.rs", "crates/outbound/idiomatic-sh-ryo-store/src/domain/tables/stores/value.rs"]
@@ -1382,12 +1359,6 @@ real-tools = [
 ]
 
 [[rules]]
-alias = "measure-is-pure"
-rule = "idiomatic.ryo/no-normal-dependencies"
-include = ["crates/domain/idiomatic-sh-ryo-measure/Cargo.toml"]
-[rules.params]
-
-[[rules]]
 alias = "crate-layers"
 rule = "idiomatic.arch/layer-order"
 include = ["**/Cargo.toml"]
@@ -1408,7 +1379,7 @@ layers = [
   ["idiomatic-sh-ryo-relations"],
   ["idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-tree"],
   ["idiomatic-sh-ryo-table"],
-  ["idiomatic-sh-ryo-measure"],
+  ["idiomatic-instrumentation"],
 ]
 
 [[rules]]
@@ -1563,11 +1534,11 @@ field = [
 
 [[rules]]
 rule = "idiomatic.ryo/no-path-to"
-include = ["crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
+include = ["tools/**/*.rs", "crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
 [rules.params]
 owned = [
-  { file = "crates/benchmark/replay-core/src/collector.rs", target = "std::time::Instant" },
-  { file = "crates/benchmark/replay-core/src/collector.rs", target = "cpu_time::ThreadTime" },
+  { file = "tools/benchmark/src/collector.rs", target = "std::time::Instant" },
+  { file = "tools/benchmark/src/collector.rs", target = "cpu_time::ThreadTime" },
 ]
 bans = [
   { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" },
@@ -1576,7 +1547,7 @@ bans = [
   { scope = "crates/application/**/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
   { scope = "crates/languages/idiomatic-sh-ryo-rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs", exclude = "__no_file__", forbidden = "{*ThreadPoolBuilder*,*build_global,rayon::ThreadPool::new}" },
   { scope = "crates/**/*.rs", exclude = "{crates/outbound/idiomatic-sh-ryo-scheduler/src/outbound/scheduler/adapters/{rayon,rayon_over}/**,crates/languages/idiomatic-sh-ryo-rust/src/outbound/job_scheduling/adapters/rayon/adapter.rs}", forbidden = "{rayon::*,rayon}" },
-  { scope = "{crates/**/*.rs,benchmarks/lint_images/bin/*.rs}", exclude = "crates/outbound/idiomatic-sh-ryo-profile/**", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
+  { scope = "{crates/**/*.rs,tools/**/*.rs,benchmarks/lint_images/bin/*.rs}", exclude = "crates/outbound/idiomatic-sh-ryo-profile/**", forbidden = "{std::time::Instant,std::time::SystemTime,cpu_time::*,tracing::span,tracing::info_span,crabgrind::*,perf_event::*,std::time::Instant::*,std::time::SystemTime::*}" },
 ]
 
 [[templates]]
@@ -1621,11 +1592,6 @@ file = "crates/outbound/idiomatic-sh-ryo-language/tests/ui/pass_{accepted}.rs"
 description = "A use of the contract the compiler accepts: every relation answered, and a reader that writes the rows of its own."
 [templates.params]
 case = "{accepted}"
-
-[[templates]]
-template = "idiomatic.ryo/rustdoc-listing-probe"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py"
-description = "Walk the built rustdoc index from measure's public API test."
 
 [[templates]]
 template = "idiomatic.arch/local-test-support"
@@ -1679,18 +1645,6 @@ file = "Cargo.lock"
 description = "The product's Cargo.lock, committed so every build resolves the same dependencies."
 
 [[templates]]
-template = "idiomatic.ryo/joined-workspace"
-file = "joined/Cargo.toml"
-description = "The refactored crates integrated so far, including their development tooling."
-[templates.params]
-version = "0.2.0"
-
-[[templates]]
-template = "idiomatic.arch/cargo-lock"
-file = "joined/Cargo.lock"
-description = "The offline dependency resolution for the joined refactor crates."
-
-[[templates]]
 template = "idiomatic.arch/unchecked"
 file = "release-plz.toml"
 description = "The release pull request's configuration: release-plz opens it, every crate at the workspace's new version and the changelog, and nothing else."
@@ -1742,8 +1696,48 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1504
+count = 1501
 description = "The reviewed design contracts, build ledgers, and the checks and capture tools that reproduce the crate evidence. The two archived workspace manifests remain source listings."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/api.txt"
+description = "The archived measure api.txt before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/brief.md"
+description = "The archived measure brief.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/fit.rs"
+description = "The archived measure fit.rs before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/moves.tsv"
+description = "The archived measure moves.tsv before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/qa.md"
+description = "The archived measure qa.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/sheet.md"
+description = "The archived measure sheet.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/spec.md"
+description = "The archived measure spec.md before shared instrumentation moved to its own package."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "design/snapshots/pre-tooling/domain/measure/tests.tsv"
+description = "The archived measure tests.tsv before shared instrumentation moved to its own package."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
@@ -1775,7 +1769,6 @@ template = "idiomatic.arch/doc-page"
 file = "docs/{*page}"
 count = { min = 0 }
 description = "A page of the product's docs."
-
 
 [[rules]]
 rule = "idiomatic.ryo/foreign-fixtures"
@@ -1883,49 +1876,6 @@ template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/django-index.bin"
 description = "The replay payload declared by the sibling case manifest."
 
-[[specs]]
-alias = "measure-benchmarks"
-spec = "idiomatic.ryo/domain-benchmarks"
-include = ["crates/domain/idiomatic-sh-ryo-measure"]
-
-[[rules]]
-alias = "domain-measure-files"
-rule = "idiomatic.ryo/domain-package-files"
-include = ["crates/domain/idiomatic-sh-ryo-measure/**"]
-[rules.params]
-links = []
-inventory = [
-  { path = "crates/domain/idiomatic-sh-ryo-measure/Cargo.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/README.md" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/performance.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/cases.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/constants.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/interface.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service_test.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types_test.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/lib.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
-]
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml"
-description = "The production span records declared by the sibling capture manifest."
-
 [[rules]]
 rule = "idiomatic.ryo/must-use-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
@@ -1958,11 +1908,6 @@ description = "Measured packed transfer and worker population."
 template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/projection.rs"
 description = "Measured column projection and repeat construction."
-
-[[specs]]
-spec = "idiomatic.ryo/replay-runner"
-include = ["crates/benchmark/replay"]
-description = "Shared development-only replay runner, capture source, sample collector and their executable proofs."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
@@ -2053,48 +1998,31 @@ include = [
   "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs",
   "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs",
 ]
+
+[[templates]]
+template = "idiomatic.ryo/joined-workspace"
+file = "tmp/Cargo.toml"
+description = "The refactored crates integrated so far, including their development tooling."
+[templates.params]
+version = "0.2.0"
+
+[[templates]]
+template = "idiomatic.arch/doc-page"
+file = "tmp/README.md"
+params = { page = "README" }
+description = "How to use and retire the tracked refactor workspace."
+
+[[templates]]
+template = "idiomatic.arch/cargo-lock"
+file = "tmp/Cargo.lock"
+description = "The offline dependency resolution for the joined refactor crates."
+
 [[specs]]
-spec = "idiomatic.ryo/replay-core"
-include = ["crates/benchmark/replay-core"]
-description = "Instrument-independent capture verification, sample collection and report format."
+spec = "idiomatic.ryo/replay-runner"
+include = ["tools/benchmark"]
+description = "Ryo's development runner, validated capture source, Ryo observations and executable proofs."
 
-[[rules]]
-rule = "idiomatic.ryo/replay-core-owner"
-include = ["**/Cargo.toml"]
-description = "All package replays use the typed facade except measure's bootstrap bench."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs"
-description = "External Rust declarations for the native measure target."
-
-[[rules]]
-alias = "domain-measure-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs",
-]
+[[specs]]
+spec = "idiomatic.ryo/profiler-tool"
+include = ["tools/profiler"]
+description = "Ryo profiler composition, its command, and evidence for the real captured integration call."

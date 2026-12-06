@@ -369,7 +369,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | Entry | What it holds |
    |---|---|
    | `crate-symbols` | the crate entry, package idiomatic-sh-ryo-symbols, library ryo_symbols (`idiomatic.arch/crate`, tm-entries.md:99) |
-   | `domain-symbols` | the domain spec placement, `collections = []` (`idiomatic.arch/domain@0.2.0`, tm-entries.md:100) |
+   | `domain-symbols` | the domain spec placement, `collections = []` (`idiomatic.arch/domain@0.2.2`, tm-entries.md:100) |
    | `internal-package-allowlist` | for symbols' Cargo.toml, `allowed-packages = []` for normal dependencies and the shared runner in the dev graph |
    | `static-domain-interfaces`, `no-cell-copies` | workspace rules that hold this crate |
    | `instruments-composed-at-edge`, `no-local-timing`, `service-takes-instruments` | profiling rules; `service-takes-instruments` holds with nothing to check (tm-entries.md:679) |
@@ -397,7 +397,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
    | C6 | only edges name concrete implementations | names no concrete collaborator (no Ryo dependency) | Builder |
    | C7 | a fixture can implement each use case in a few lines; a test drives the crate | generic_dictionary_contract drives LocalWords and Dictionary through both traits, recording poll/emit order | Builder |
-   | D1 | spec matches namespace (`domain`) | tm-entries.md:100 `idiomatic.arch/domain@0.2.0` | Integrator (`tm check`) |
+   | D1 | spec matches namespace (`domain`) | tm-entries.md:100 `idiomatic.arch/domain@0.2.2` | Integrator (`tm check`) |
    | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
    | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | src/lookup and src/intern each hold interface.rs + service.rs; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
    | D4 | no file over the length rule, no catch-all names | Integrator's `tm check` prints no finding under the crate | Integrator |
@@ -427,7 +427,7 @@ and a local recording sink, checking duplicate IDs, emission order and the assig
    | K1 | dataflow.dot nodes match the listing | dataflow.dot cluster_ryo_symbols: trace Dictionary → Intern and Lookup, FrozenDictionary → Lookup (three implements edges) | Builder (read) |
    | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for symbols | Integrator |
    | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings (stub-workspace.py) | Integrator |
-   | K4 | moved code fits the contract | compile fit.rs, including layered lookup and seeded interning, with all warnings denied | Builder |
+   | K4 | moved code fits the contract | compile tests/fit.rs, including layered lookup and seeded interning, with all warnings denied | Builder |
    | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for symbols; no language name in src | Builder |
    | L2 | no linter or rule concept | same `leaks.py` run | Builder |
    | L3 | every relation, kind, word named comes from a language | the crate names no word (texts of any family intern alike) | Builder |

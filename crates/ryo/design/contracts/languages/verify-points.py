@@ -21,7 +21,7 @@ def check(library, oracle, directory):
     require(set(expected) == points, f"{library}: incomplete fixture point counts")
     tools = {
         "clock": "calls wall_ns cpu_ns self_cpu_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
-        "counts": "calls rows_in rows_out", "hardware": "calls cycles instructions cache_misses branch_misses",
+        "counts": "calls", "hardware": "calls cycles instructions cache_misses branch_misses",
         "trace": "calls", "run_counters": "calls cpu_ns", "allocations": "calls allocs alloc_bytes",
         "heap": "calls peak_bytes live_bytes live_blocks peak_growth_bytes", "instructions": "calls", "samples": "calls",
     }
@@ -49,7 +49,7 @@ def check(library, oracle, directory):
                 quantiles = [int(values[k]) for k in ("p50_ns", "p90_ns", "p99_ns", "max_ns")]
                 require(quantiles == sorted(quantiles), f"{key}: unordered latency distribution")
             if tool == "counts":
-                actual = {k: int(v) for k, v in values.items() if k.startswith("outcome.") or k in tools[tool].split()}
+                actual = {k: int(v) for k, v in values.items()}
                 require(actual == expected[point], f"{key}: counts differ")
             require("unsupported" not in values.values(), f"{key}: unusable capture")
         require(seen == {(p, t) for p in points for t in required}, f"{library}/{name}: missing point/tool")

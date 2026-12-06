@@ -115,10 +115,24 @@ def is_store(t, params):
     return t != "STORE_PARAM" and STORE.match(t) is not None
 
 
+def service_constructors(lines):
+    """A service may open the worker record declared by its own concept."""
+    result = set()
+    for line in lines:
+        if line.startswith("# NO LONGER PUBLIC"):
+            break
+        record = re.match(r"^pub struct (\w+)::((?:\w+::)+)types::(\w+)<\w+: (?:\w+::)*Tables>", line)
+        if record:
+            crate, concept, name = record.groups()
+            result.add((f"{crate}::{concept}service::open", f"{crate}::{name}"))
+    return result
+
+
 def check(path, rel, out):
     section = None
     lines = open(path).read().split("\n")
     bound = store_params(lines)
+    constructors = service_constructors(lines)
     values = {m[1] for line in lines if (m := re.match(r"^pub struct (?:\w+::)*(\w+)", line))}
     for n, line in enumerate(lines, 1):
         if line.startswith("# "):
@@ -140,6 +154,13 @@ def check(path, rel, out):
         # the owner's own `Tables`-bound parameters, else the listing's (lines of a value or trait not declared here)
         params_s = bound.get(owner, bound["*"]) | set(re.findall(r"\b([A-Z][A-Za-z0-9]*)\s*:\s*(?:[A-Za-z_:]+::)?Tables\b", generics))
         value_constructor = owner in values and method == "open" and ret == "Self"
+        if owner == "service" and method == "open":
+            function = re.match(r"^pub fn ([\w:]+)", body)
+            returned = re.fullmatch(r"([\w:]+)<(\w+)>", ret)
+            if function and returned:
+                bound_store = rf"\b{returned[2]}:\s*(?:\w+::)*Tables\b"
+                value_constructor = ((function[1], returned[1]) in constructors
+                                     and re.search(bound_store, generics + " " + where) is not None)
         if not receiver and (method == "new" or value_constructor or (section == "FACTORIES" and owner[:1].islower())):
             for p in params:
                 if is_store(p, params_s) and not FACTORY.search(p):
