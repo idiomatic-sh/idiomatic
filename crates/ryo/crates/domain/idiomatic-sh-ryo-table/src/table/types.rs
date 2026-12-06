@@ -24,24 +24,6 @@ use std::rc::Rc;
 )]
 pub struct CellWord(pub(super) u64);
 
-// A borrowed [CellWord] must hash identically to the reference engine's [u64],
-// including the hasher call boundaries for empty and multiword slices.
-impl std::hash::Hash for CellWord {
-    fn hash<H>(&self, state: &mut H)
-    where
-        H: std::hash::Hasher,
-    {
-        self.0.hash(state);
-    }
-    fn hash_slice<H>(words: &[Self], state: &mut H)
-    where
-        H: std::hash::Hasher,
-    {
-        use zerocopy::IntoBytes as _;
-        state.write(words.as_bytes());
-    }
-}
-
 impl From<u64> for CellWord {
     fn from(value: u64) -> Self {
         Self(value)

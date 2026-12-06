@@ -9,6 +9,24 @@ use super::types::{
 };
 use std::rc::Rc;
 
+// A borrowed [CellWord] must hash identically to the reference engine's [u64],
+// including the hasher call boundaries for empty and multiword slices.
+impl std::hash::Hash for CellWord {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        self.0.hash(state);
+    }
+    fn hash_slice<H>(data: &[Self], state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        use zerocopy::IntoBytes as _;
+        state.write(data.as_bytes());
+    }
+}
+
 /// Copies the compact base dictionary into this snapshot.
 #[must_use]
 pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {

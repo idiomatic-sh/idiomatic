@@ -5,15 +5,8 @@ use rustc_hash::FxHashMap;
 
 /// One complete posting build over a filled key list.
 pub(super) enum TablePoint {
+    /// Build ordered postings from one key for each row.
     BuildIndex,
-}
-
-impl From<TablePoint> for ryo_measure::PointName {
-    fn from(point: TablePoint) -> Self {
-        match point {
-            TablePoint::BuildIndex => Self::from("table.row_lookup.build"),
-        }
-    }
 }
 
 /// The word identifying an index posting.

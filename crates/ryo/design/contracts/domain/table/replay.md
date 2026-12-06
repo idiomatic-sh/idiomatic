@@ -2,6 +2,19 @@
 
 The reference binary was build 139's native aarch64 `vec` image. The original Ruff gate request selected 413 rules. The capture selected one real Django file, `django/db/models/query.py`, and pinned the process to one CPU. The engine read and parsed one file, evaluated 109 rule/source pairs and reported seven productive pairs. The first index was reached through `lit_rows_into → fact_list → build_column → Index::from_keys`. All seven observed probes were hits. The package correctness test checks a missing key separately.
 
+## Run the table package
+
+From `crates/ryo`, the following commands build only the table package and its dependencies.
+
+```sh
+cargo test --locked -p idiomatic-sh-ryo-table
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --list
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --case table.row_lookup.build --samples 9
+cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+```
+
+The default bench runs four independently verified Django replays and the nine existing Divan N/4N growth cases. Each allocation test runs DHAT in an isolated child process. Use `cargo test -p idiomatic-sh-ryo-table --test allocations -- allocation_at_the_inline_boundary --nocapture` to see the inline-key allocation counts and bytes.
+
 ## Reproduce the capture
 
 Use the restored gate inputs and its matching pack. `price.inputs("django", ...)` in the evidence repository's `next/build/one-engine/scripts/price.py` prepares the Ruff request with its imported rule sources. From the Ryo workspace root, run the following with the resulting request and the original reference image. The observer validates the image and source SHA-256 before reading the pinned image's aarch64 ABI in GDB.

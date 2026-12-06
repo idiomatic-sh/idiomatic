@@ -8,6 +8,14 @@ use crate::table::types::{CellWord, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 use ryo_measure::{Instruments, RowsIn, RowsOut};
 
+impl From<TablePoint> for ryo_measure::PointName {
+    fn from(point: TablePoint) -> Self {
+        match point {
+            TablePoint::BuildIndex => Self::from("table.row_lookup.build"),
+        }
+    }
+}
+
 /// Reads each row's key once and builds its postings.
 ///
 /// # Panics
