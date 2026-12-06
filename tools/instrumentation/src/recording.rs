@@ -69,7 +69,8 @@ pub enum RecordingError {
     WrongThread,
     /// The outer span closed before the innermost one.
     OutOfOrder,
-    /// At least one span has not yet closed. The caller can retry after workers finish.
+    /// A span is still open. Retry only if its worker can still close it.
+    /// Dropping a start without closing it leaves this recording incomplete permanently.
     OpenSpans,
 }
 
@@ -131,6 +132,7 @@ impl Recorder {
     ///
     /// A span is still open, or an earlier observation invalidated the recording.
     /// An invalid recording retains its first error and exposes no partial snapshot.
+    /// If a worker abandoned its start (for example during unwinding), discard the incomplete recording.
     pub fn snapshot(&self) -> Result<Snapshot, RecordingError> {
         let state = self.state();
         if let Some(error) = state.error {
