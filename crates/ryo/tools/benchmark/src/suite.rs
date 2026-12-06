@@ -98,10 +98,9 @@ impl<W: Write> ReplaySuite<W> {
                 expected,
             } = C::prepare(&capture, kit.clone())?;
             kit.begin_sample();
-            let start = collector::start();
-            let actual = std::hint::black_box(C::run(&mut prepared));
-            let elapsed = collector::elapsed(&start);
-            C::verify(&expected, actual)?;
+            let observed_run = collector::sample(|| std::hint::black_box(C::run(&mut prepared)));
+            let elapsed = observed_run.elapsed;
+            C::verify(&expected, observed_run.output)?;
             let observed = kit.observations()?;
             observed.verify(&capture, C::OPERATION)?;
             if let Some(count) = capture.reference().declared_count(C::OPERATION) {

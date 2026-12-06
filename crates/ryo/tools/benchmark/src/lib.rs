@@ -23,6 +23,7 @@ mod suite_test;
 
 pub use capture::Capture;
 pub use case::{Preparation, ReplayCase};
+pub use collector::{Elapsed, Timed, sample};
 pub use error::ReplayError;
 pub use operation::OperationId;
 pub use recording::{RecordingKit, RecordingStart, verify_snapshot};

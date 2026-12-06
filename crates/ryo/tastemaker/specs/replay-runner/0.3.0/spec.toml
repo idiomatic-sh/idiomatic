@@ -8,7 +8,7 @@ templates = [
   { alias = "artifacts", file = "src/artifacts.rs", template = "role", description = "Represent verified captures and independently recorded counts.", params = { declaration = "pub(crate) struct RecordedOperation(pub String);" } },
   { alias = "capture", template = "role", file = "src/capture.rs", description = "Read-only handle to the verified capture.", params = { declaration = "pub struct Capture(Artifacts);" } },
   { alias = "protocol", template = "role", file = "src/case.rs", description = "Every released domain replay contract requires the actual measurement trait.", params = { declaration = "pub trait ReplayCase<I: Instruments> {}" } },
-  { alias = "clock", template = "role", file = "src/collector.rs", description = "Monotonic wall and current-thread CPU intervals.", params = { declaration = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }" } },
+  { alias = "clock", template = "role", file = "src/collector.rs", description = "Monotonic wall and current-thread CPU intervals.", params = { declaration = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }" } },
   { alias = "clock-proof", template = "role", file = "src/collector_test.rs", description = "Executes real work and samples both clocks.", params = { declaration = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}" } },
   { alias = "composition", template = "role", file = "src/composition.rs", description = "Chooses the TOML input adapter at the public capture loading boundary.", params = { declaration = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}" } },
   { alias = "error", template = "role", file = "src/error.rs", description = "Replay configuration, capture and verification failures.", params = { declaration = "pub struct ReplayError(String);" } },
@@ -44,7 +44,7 @@ given.files."runner/src/arguments.rs" = "pub(crate) fn parse(args: impl IntoIter
 given.files."runner/src/artifacts.rs" = "pub(crate) struct RecordedOperation(pub String);"
 given.files."runner/src/capture.rs" = "pub struct Capture(Artifacts);"
 given.files."runner/src/case.rs" = "pub trait ReplayCase<I: Instruments> {}"
-given.files."runner/src/collector.rs" = "pub(crate) struct Elapsed { pub wall: Duration, pub cpu: Duration }"
+given.files."runner/src/collector.rs" = "pub struct Elapsed { pub wall: Duration, pub cpu: Duration }"
 given.files."runner/src/collector_test.rs" = "#[test] fn a_busy_interval_accumulates_wall_and_thread_cpu_time() {}"
 given.files."runner/src/composition.rs" = "pub(crate) fn load(path: &Path) -> Result<Artifacts, ReplayError> {}"
 given.files."runner/src/error.rs" = "pub struct ReplayError(String);"
