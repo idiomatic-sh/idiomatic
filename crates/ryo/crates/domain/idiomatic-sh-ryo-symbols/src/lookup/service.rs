@@ -1,8 +1,9 @@
 //! Dictionary reads and frozen-body identity.
 use super::interface::Lookup;
 use super::types::{
-    BodyMatch, FrozenDictionary, PackedSpellings, RunIndex, SpellingEnd, SpellingHash, SymbolPart,
-    SymbolPartNumber, SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
+    BodyMatch, EncodedTextCount, FrozenDictionary, PackedSpellings, RunIndex, SpellingEnd,
+    SpellingHash, SymbolPart, SymbolPartNumber, SymbolSlots, SymbolSnapshot, TextBytes, TextCount,
+    TextId, TextLookup,
 };
 use crate::intern::types::Dictionary;
 use core::hash::BuildHasher as _;
@@ -10,7 +11,7 @@ use std::sync::Arc;
 
 /// Read the exclusive word count from its portable encoding.
 #[must_use = "use the decoded count as the exclusive upper bound on word IDs"]
-pub const fn count_from_le_bytes(bytes: [u8; 8]) -> TextCount {
+pub const fn count_from_le_bytes(bytes: EncodedTextCount) -> TextCount {
     TextCount(u64::from_le_bytes(bytes))
 }
 
