@@ -70,10 +70,10 @@ pub const fn outcome_literal<const N: usize>(
 
 /// Decodes a static measurement name in const contexts.
 const fn name_literal<const N: usize>(bytes: &'static MeasurementNameBytes<N>) -> StaticNameText {
-    let (name, valid) = match str::from_utf8(bytes) {
-        Ok(name) => (name, true),
-        Err(_) => (EMPTY_NAME, false),
-    };
-    assert!(valid, "measurement names must be UTF-8");
-    name
+    let decoded = str::from_utf8(bytes);
+    assert!(decoded.is_ok(), "measurement names must be UTF-8");
+    match decoded {
+        Ok(name) => name,
+        Err(_) => EMPTY_NAME,
+    }
 }
