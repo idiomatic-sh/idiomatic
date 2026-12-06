@@ -69,6 +69,21 @@ timeout-seconds = 3600
 inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker", ".", "../tastemaker"]
 
 [[tools]]
+id = "domain-layout"
+group = "check"
+run = ["python3", "design/contracts/checks/check-domain-layout.py"]
+timeout-seconds = 300
+inputs = ["."]
+
+[[tools]]
+id = "domain-suites"
+group = "check"
+# Compare Cargo discovery and passing results with joined domain work orders, one process per allocation case.
+run = ["python3", "scripts/verify-domain-suites.py"]
+timeout-seconds = 3600
+inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
+
+[[tools]]
 id = "test-cli"
 group = "check"
 # The command line's tests: it links every crate of the product, so the product is its input.

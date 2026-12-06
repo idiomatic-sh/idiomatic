@@ -125,6 +125,16 @@ the destination columns and command consumers when implementing the migration.
    When validating an individual invocation, use the exact libtest name and require one test to pass.
    Keep the existing checks on measured blocks, bytes, growth and final product performance.
 
+The Ryo CI `check` group runs `domain-layout` and `domain-suites`. To reproduce the runtime
+check from this workspace, run `python3 scripts/verify-domain-suites.py`; add
+`--package idiomatic-sh-ryo-table` for one joined crate. It reads the package’s independent
+`tests.tsv`, checks Cargo discovery and verifies passing case names, including the subject and
+role in each native module path. Each allocation case gets a fresh process. Ordinary unit tests,
+named rows of a case table, compile-fail doctests, BDD scenarios and UI diagnostics retain their
+respective runners. For a restated unit predicate whose source name differs, record its Cargo
+name in the inventory’s `cargo_case` column. The fixture check compares the work-order paths,
+manifest roles and SHA-256 digests before running a suite.
+
 From the Ryo workspace, the table owner runs both integration targets and the performance target.
 
 ```bash
