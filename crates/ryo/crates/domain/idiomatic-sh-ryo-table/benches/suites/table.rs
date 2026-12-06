@@ -132,7 +132,9 @@ impl<I: Instruments> ReplayCase<I> for ColumnNumberReplay {
         ];
         let mut inputs = Vec::new();
         let mut expected = Vec::new();
-        for (names, types, asked, result) in crate::fixture::<Fixture>(capture)?.columns {
+        let columns = crate::fixture::<Fixture>(capture)?.columns;
+        crate::check_count(capture, <Self as ReplayCase<I>>::OPERATION, columns.len())?;
+        for (names, types, asked, result) in columns {
             if names.len() != types.len() {
                 return Err(ReplayError::new("reference schema length mismatch"));
             }

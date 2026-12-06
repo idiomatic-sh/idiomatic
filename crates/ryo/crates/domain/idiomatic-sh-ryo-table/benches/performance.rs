@@ -34,6 +34,21 @@ where
     serde_json::from_slice(bytes).map_err(|e| ReplayError::new(e.to_string()))
 }
 
+/// Reject a truncated or extended capture before timing the advertised batch.
+fn check_count(
+    capture: &Capture,
+    operation: ryo_replay::OperationId,
+    actual: usize,
+) -> Result<(), ReplayError> {
+    let expected = capture.operation_count(operation)?;
+    if usize::try_from(expected) != Ok(actual) {
+        return Err(ReplayError::new(format!(
+            "expected {expected} operations, capture contains {actual}"
+        )));
+    }
+    Ok(())
+}
+
 fn replay() -> Result<(), ReplayError> {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/row_lookup/django-index/case.toml");

@@ -84,6 +84,13 @@ timeout-seconds = 3600
 inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
+id = "table-measure-capture"
+group = "check"
+run = ["python3", "design/contracts/domain/table/check_measure_trace.py"]
+timeout-seconds = 60
+inputs = ["design/contracts/domain/table/check_measure_trace.py", "crates/domain/idiomatic-sh-ryo-table/tests/fixtures", "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures"]
+
+[[tools]]
 id = "test-cli"
 group = "check"
 # The command line's tests: it links every crate of the product, so the product is its input.

@@ -18,7 +18,8 @@ use super::types::{
 /// fn expose<S: Tables>(table: &S::Table) { let _ = &table.cols; }
 /// ```
 ///
-/// A reader that owns a vector cannot satisfy the copy bound.
+/// The public reader and cursor bounds guarantee copies through a generic store.
+/// This example illustrates why a reader that owns a vector cannot satisfy those bounds.
 ///
 /// ```compile_fail,E0204
 /// use ryo_table::CellWord;

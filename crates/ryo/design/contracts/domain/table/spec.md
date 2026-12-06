@@ -465,24 +465,22 @@ pub struct WorkerShare(pub Count);
 /// The run's reserved words: the run word of each reserved or declared word and the absent word (build 139's
 /// `public_word_ids` and `absent_word`). Built once per worker run by execute; a clone is a reference count.
 pub struct ReservedWords { /* private: an `Rc` of the map, as build 139's, and the absent word */ }
-impl ReservedWords {
-    /// No reserved word yet, and the run's absent word.
-    pub fn new(absent: CellWord) -> Self;
-    /// Records one reserved word's run word.
-    pub fn reserve(&mut self, file_word: CellWord, run_word: CellWord);
-}
+// Implemented by table::service.
+/// No reserved word yet, and the run's absent word.
+pub fn reserved_words(absent: CellWord) -> ReservedWords;
+/// Records one reserved word's run word.
+pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: CellWord);
 
 /// How a filled Symbol column's file words become the run's (build 139's word cache inputs, `fact_view.rs:38-41`).
 /// At the first nonempty symbolic bind per slot, snapshot compact base and own run ids after provider return.
 pub struct WordMap { /* private: base plus own as Vec<u32>, the shared reserved map and absent u32 */ }
-impl WordMap {
-    /// The base words' run numbers (indexed by base word, copied into the slot snapshot) and the run's reserved words.
-    pub fn new(base: WordRenumbering<'_>, reserved: ReservedWords) -> Self;
-    /// Records one own word's run number; own words follow the base words in number.
-    pub fn own(&mut self, file_word: CellWord, run_word: CellWord);
-    /// A file word's run word: base or own by number, else its reserved run word, else the absent word.
-    pub fn run_word(&self, file_word: CellWord) -> CellWord;
-}
+// Implemented by table::service.
+/// The base words' run numbers (indexed by base word, copied into the slot snapshot) and the run's reserved words.
+pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap;
+/// Records one own word's run number; own words follow the base words in number.
+pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord);
+/// A file word's run word: base or own by number, else its reserved run word, else the absent word.
+pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord;
 
 /// One or several columns' rows by key, built once per table and column set, borrowed by key (build 139's `Index`,
 /// finish.rs:3787-3912): dense offsets when the keys are small, else a flat hash of each key's run of rows.
@@ -503,21 +501,19 @@ pub fn key_of(cells: impl Iterator<Item = CellWord>) -> IndexKey;
 /// The buffers of given-back indexes and the build scratch, held per worker by the index's holder (build 139's
 /// thread-locals `IX_SCRATCH` and `IX_KEPT`, finish.rs:3794-3798); defined in `row_lookup/types.rs`.
 pub struct IndexSpare { /* private */ }
-impl IndexSpare {
-    /// The scratch key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
-    /// 139's `IX_SCRATCH.with(take)`, finish.rs:3848), reused if retained capacity fits (keys/order <= 1 << 16).
-    pub fn keys(&mut self) -> Vec<IndexKey>;
-}
+// Implemented by row_lookup::service.
+/// The scratch key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
+/// 139's `IX_SCRATCH.with(take)`, finish.rs:3848), reused if retained capacity fits (keys/order <= 1 << 16).
+pub fn take_keys(spare: &mut IndexSpare) -> Vec<IndexKey>;
 /// The key an index hashes: one column's cell word, or `ryo_table::row_lookup::service::key_of` several.
 pub struct IndexKey(u64);
 
 /// A row's cells as a set or map key, inline up to four cells (build 139's `inline_key::Key`); it compares and hashes
 /// as its cells, so a set keyed by it holds and iterates its entries as build 139's.
 pub struct InlineKey { /* private: inline cells or a `Vec` */ }
-impl InlineKey {
-    /// The key of a row's cells.
-    pub fn of(cells: &[CellWord]) -> Self;
-}
+// Implemented by row_key::service.
+/// The key of a row's cells.
+pub fn from_cells(cells: &[CellWord]) -> InlineKey;
 
 /// Why a table call refuses; every other call never fails. `Display` prints build 139's text, named per variant; the
 /// execute attaches the relation to fill faults before discarding the fill (packet.rs:236,239).

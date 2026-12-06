@@ -25,6 +25,8 @@ fn django_index_returns_captured_rows() {
     let index = serde_json::from_slice::<Recording>(bytes)
         .expect("decode capture")
         .index;
+    assert_eq!(index.keys.len(), 1_043, "source rows in the pinned index");
+    assert_eq!(index.probes.len(), 7, "all observed probes before release");
     let keys: Vec<_> = index.keys.into_iter().map(IndexKey::from).collect();
     let built = service::from_keys(
         keys.len().into(),
@@ -32,7 +34,6 @@ fn django_index_returns_captured_rows() {
         &mut IndexSpare::default(),
         &ryo_measure::instruments::service::off(),
     );
-    assert_ne!(index.probes, [] as [(u64, std::vec::Vec<u32>); 0]);
     for (key, expected) in index.probes {
         assert_eq!(
             service::get(&built, key.into()).0,

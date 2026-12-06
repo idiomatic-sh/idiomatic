@@ -26,6 +26,8 @@ cmp /tmp/django-index.bin crates/domain/idiomatic-sh-ryo-table/tests/fixtures/ro
 
 A second independent invocation reproduced the artifact byte for byte. The asset SHA-256 is `100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f`. Both the input and the expected return values were read from the reference process. The first index contained 1,043 source ordinals, six distinct keys and seven subsequent real probes before destruction. The two remaining service captures each preserve the first 32 calls and their returns.
 
+In the joined workspace, run `python3 design/contracts/domain/table/check_measure_trace.py` to verify the associated adapter trace against this exact binary digest, point name, reference revision, number of keys and number of ordered postings. Each crate still runs its own package tests in isolation.
+
 ## Compare to the previous table implementation
 
 From the Ryo workspace root, add a clean worktree at the parent implementation. The reference driver overlays development dependencies, the fixture and the same bench files. A bench-only shim surrounds the old three-argument index constructor with the same recording kit. The old production sources stay byte-identical. Use separate Cargo target directories to keep the two binaries independent.
