@@ -16,7 +16,8 @@ templates = [
   { template = "idiomatic.arch/asymptote-workspace", file = "asymptote.toml", description = "The workspace: the products as members, and the tools no product owns." },
   { template = "idiomatic.arch/tastemaker-lock", file = "tastemaker.lock", description = "This file's lock: the definition versions the root resolved." },
   { template = "idiomatic.arch/cargo-config", file = ".cargo/config.toml", description = "The Cargo configuration every workspace of the repository builds with: the linker, the debug info, the aliases (coverage with no threshold)." },
-  { template = "idiomatic.arch/unchecked", file = "tools/{*tools}", description = "The pinned command-line tools and their installer." },
+  { template = "idiomatic.arch/unchecked", file = "tools/install.py", description = "The repository tool installer." },
+  { template = "idiomatic.arch/unchecked", file = "tools/lints/{*tools}", description = "The repository Rust lint plugin." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig", description = "The editor settings every text file is held to." },
   { template = "idiomatic.arch/unchecked", file = ".editorconfig-checker.json", description = "The editorconfig checker's settings." },
   { template = "idiomatic.arch/unchecked", file = ".github/actionlint.yaml", description = "The workflow linter's settings: the hosted runner labels newer than it knows." },
@@ -37,6 +38,7 @@ templates = [
   { template = "idiomatic.arch/unchecked", file = "taplo.toml", description = "The TOML formatter's settings." },
 ]
 specs = [
+  { spec = "idiomatic.arch/global-instrumentation", include = ["tools/instrumentation"], description = "The standalone shared instrumentation utility and its proofs." },
   { spec = "idiomatic.arch/ci", include = ["ci"], description = "The release job, the workflows' test and the scripts under ci/, each placed." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, each a thin edge over one `asymptote check` call." },
 ]
