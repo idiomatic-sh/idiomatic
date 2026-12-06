@@ -2,6 +2,7 @@
 //! spelling and absent text as File::elem_text. A symbol maps directly to its plan-bound slot.
 use super::{E, File, Run, cold_word::Test};
 use rustc_hash::FxHashMap;
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Default)]
@@ -63,8 +64,10 @@ impl Plan {
     }
 }
 
-mod literal_postings;
-pub use literal_postings::LiteralPostings as Dictionary;
+#[derive(Default)]
+pub struct Dictionary {
+    pub postings: RefCell<Vec<Vec<u32>>>,
+}
 
 pub struct Predicate {
     pub test: super::Bound<Test>,
