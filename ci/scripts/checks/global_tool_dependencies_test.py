@@ -100,3 +100,33 @@ def test_source_replacement_requires_registered_identity(tmp_path):
     config.write_text('[source.crates-io]\nreplace-with="vendor"\n[source.vendor]\ndirectory="vendor"\n')
     with pytest.raises(ValueError, match="unregistered Cargo source replacement"):
         audit.check_configuration(tmp_path, tool)
+
+
+def test_published_map_tracks_nested_joined_and_product_tool_workspaces(tmp_path):
+    (tmp_path / "asymptote.toml").write_text('members=["crates/*"]')
+    product = tmp_path / "crates/first"
+    package(product, "shipped")
+    package(product / "joined", "joined-package")
+    package(product / "tools/checker", "project-checker")
+    for manifest in sorted(product.rglob("Cargo.toml")):
+        graph(tmp_path, manifest)
+    owned = audit.published_products(tmp_path)
+    assert {"shipped", "joined-package", "project-checker"} <= owned.keys()
+    assert "idiomatic-sh-ryo-derived" in owned
+
+
+def test_historical_product_is_identified_without_its_repository_hint(tmp_path):
+    import json
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    manifest = package(tmp_path / "crates/retired/custom/fixture", "unusual-history")
+    subprocess.run(["git", "-C", tmp_path, "add", "."], check=True)
+    subprocess.run(["git", "-C", tmp_path, "-c", "user.name=test", "-c", "user.email=test@example.com",
+                    "commit", "-qm", "record exact product source"], check=True)
+    revision = audit.command(tmp_path, "git", "rev-parse", "HEAD").strip()
+    archive = package(tmp_path / "registry/unusual-history-0.1.0", "unusual-history")
+    archive.with_name(".cargo_vcs_info.json").write_text(json.dumps({
+        "git": {"sha1": revision}, "path_in_vcs": str(manifest.parent.relative_to(tmp_path))
+    }))
+    pkg = dict(name="unusual-history", version="0.1.0", source=audit.CRATES_IO, manifest_path=str(archive))
+    with pytest.raises(ValueError, match="crates.io product unusual-history"):
+        audit.check_source(tmp_path, pkg, {}, {}, {})

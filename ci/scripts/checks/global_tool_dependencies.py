@@ -15,6 +15,14 @@ CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 FIRST_PARTY_GIT = {"github.com/idiomatic-sh/idiomatic"}
 # Additional Git remotes and registries require explicit provenance review.
 EXTERNAL_GIT = {"github.com/rust-lang/rust-clippy"}
+# Published crates.io identities retired from the current product workspace. The tag retains
+# the original release-plz package registration, independent of any fetched crate's own hints.
+HISTORICAL_PRODUCTS = {
+    "idiomatic-sh-ryo-derived": "idiomatic-sh-tastemaker-v0.1.4:crates/ryo/release-plz.toml",
+    "idiomatic-sh-ryo-execution-runtime": "idiomatic-sh-tastemaker-v0.1.4:crates/ryo/release-plz.toml",
+    "idiomatic-sh-ryo-operators": "idiomatic-sh-tastemaker-v0.1.4:crates/ryo/release-plz.toml",
+    "idiomatic-sh-ryo-javascript": "idiomatic-sh-tastemaker-v0.1.3:crates/ryo/release-plz.toml",
+}
 
 
 def git_url(source):
@@ -26,7 +34,8 @@ def git_url(source):
     url = urlsplit(value)
     if url.scheme not in {"https", "ssh", "git"} or not url.hostname or url.port is not None:
         raise ValueError(f"unregistered Git source {source}")
-    return url.hostname.lower() + "/" + url.path.strip("/").removesuffix(".git")
+    path = url.path.strip("/").removesuffix(".git")
+    return url.hostname.lower() + "/" + (path.lower() if url.hostname.lower() == "github.com" else path)
 
 
 def command(root, *argv):
@@ -69,8 +78,18 @@ def published_products(root):
             manifest = product / "Cargo.toml"
             if manifest.is_file():
                 paths.add(manifest)
-    names = {}
+            joined = product / "joined/Cargo.toml"
+            if joined.is_file():
+                paths.add(joined)
+            tools = product / "tools"
+            if tools.is_dir():
+                paths.update(tools.glob("*/Cargo.toml"))
+    names = dict(HISTORICAL_PRODUCTS)
     for manifest in sorted(paths):
+        release = manifest.with_name("release-plz.toml")
+        if release.exists():
+            for entry in tomllib.loads(release.read_text()).get("package", []):
+                names[entry["name"]] = str(release.relative_to(root))
         graph = metadata(root, manifest, members_only=True)
         members = set(graph["workspace_members"])
         for package in graph["packages"]:
@@ -98,6 +117,25 @@ def tool_manifests(root):
     return sorted(found)
 
 
+def archive_product(root, manifest, name):
+    """Attribute an archived package to any product location proven by this repository's history."""
+    stamp = manifest.with_name(".cargo_vcs_info.json")
+    if not stamp.is_file():
+        return None
+    info = json.loads(stamp.read_text())
+    revision = info.get("git", {}).get("sha1", "")
+    if len(revision) != 40 or any(c not in "0123456789abcdef" for c in revision):
+        return None
+    path = Path(info.get("path_in_vcs", "")) / "Cargo.toml"
+    if path.is_absolute() or ".." in path.parts or not path.is_relative_to("crates"):
+        return None
+    result = subprocess.run(["git", "show", f"{revision}:{path}"], cwd=root,
+                            text=True, capture_output=True)
+    if result.returncode == 0 and tomllib.loads(result.stdout).get("package", {}).get("name") == name:
+        return f"{revision}:{path}"
+    return None
+
+
 def check_source(root, pkg, checksums, products, global_packages):
     name, version, source = pkg["name"], pkg["version"], pkg["source"]
     manifest = Path(pkg["manifest_path"]).resolve(strict=True)
@@ -106,8 +144,9 @@ def check_source(root, pkg, checksums, products, global_packages):
             raise ValueError(f"local package resolves outside tools: {manifest}")
         return str(manifest.relative_to(root))
     if source == CRATES_IO:
-        if name in products:
-            raise ValueError(f"crates.io product {name} ({products[name]})")
+        origin = products.get(name) or archive_product(root, manifest, name)
+        if origin:
+            raise ValueError(f"crates.io product {name} ({origin})")
         checksum = checksums.get((name, version, source))
         if not checksum or len(checksum) != 64 or any(c not in "0123456789abcdef" for c in checksum):
             raise ValueError(f"no locked checksum for {name} {version} from {source}")
@@ -138,10 +177,10 @@ def check_source(root, pkg, checksums, products, global_packages):
     raise ValueError(f"unregistered package source {source} for {name}")
 
 
-def validate_graph(root, graph, products):
+def validate_graph(root, graph, products, global_packages=None):
     packages = {p["id"]: p for p in graph["packages"]}
     nodes = {n["id"]: n for n in graph["resolve"]["nodes"]}
-    global_packages = {}
+    global_packages = dict(global_packages or {})
     roots = []
     for package_id in graph["workspace_members"]:
         p = packages[package_id]
@@ -176,18 +215,22 @@ def validate_graph(root, graph, products):
 
 def audit(root, fetch=False):
     products = published_products(root)
-    checked = set()
+    workspaces = {}
+    global_packages = {}
     for manifest in tool_manifests(root):
         check_configuration(root, manifest)
-        workspace = metadata(root, manifest, members_only=True)["workspace_root"]
-        if workspace in checked:
-            continue
-        checked.add(workspace)
+        inventory = metadata(root, manifest, members_only=True)
+        workspaces.setdefault(inventory["workspace_root"], manifest)
+        for p in inventory["packages"]:
+            path = Path(p["manifest_path"]).resolve(strict=True)
+            if path.is_relative_to(root / "tools"):
+                global_packages[p["name"]] = path.relative_to(root)
+    for manifest in workspaces.values():
         if fetch:
             # Acquire locked archives for a cold CI machine before the offline ownership check.
             subprocess.run(["cargo", "fetch", "--locked", "--manifest-path", str(manifest)], cwd=root, check=True)
         graph = metadata(root, manifest)
-        for line in validate_graph(root, graph, products):
+        for line in validate_graph(root, graph, products, global_packages):
             print(f"{manifest.relative_to(root)}: {line}")
 
 
