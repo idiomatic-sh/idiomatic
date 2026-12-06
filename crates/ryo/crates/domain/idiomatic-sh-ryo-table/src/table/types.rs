@@ -12,6 +12,19 @@ pub(super) type EncodedCount = [u8; size_of::<usize>()];
 /// Fixed-width little-endian table position.
 pub(super) type EncodedPosition = [u8; 4];
 
+/// Unsigned storage of one table cell word.
+pub(super) type CellWordStorage = u64;
+/// Machine-width item count stored in a table.
+pub(super) type CountStorage = usize;
+/// Wire ordinal carried by a file position.
+pub(super) type PositionStorage = u32;
+/// Wire ordinal carried by a byte offset.
+pub(super) type OffsetStorage = u32;
+/// Text borrowed from an already validated column name.
+pub(super) type BorrowedColumnSpelling<'a> = &'a str;
+/// Owned storage retained by a column name.
+pub(super) type OwnedColumnSpelling = Box<str>;
+
 /// One cell word interpreted according to its column kind.
 ///
 /// ```
@@ -31,10 +44,10 @@ pub(super) type EncodedPosition = [u8; 4];
     zerocopy::IntoBytes,
     zerocopy::Immutable,
 )]
-pub struct CellWord(u64);
+pub struct CellWord(CellWordStorage);
 
 /// Wrap the storage used by the cell word.
-pub(super) const fn wrap_cell_word(value: u64) -> CellWord {
+pub(super) const fn wrap_cell_word(value: CellWordStorage) -> CellWord {
     CellWord(value)
 }
 
@@ -68,10 +81,10 @@ impl From<Half> for u32 {
 
 /// A count of logical items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Count(usize);
+pub struct Count(CountStorage);
 
 /// Wrap the storage used by the count.
-pub(super) const fn wrap_count(value: usize) -> Count {
+pub(super) const fn wrap_count(value: CountStorage) -> Count {
     Count(value)
 }
 
@@ -89,10 +102,10 @@ impl From<Count> for usize {
 
 /// The position of an element in a file tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Position(u32);
+pub struct Position(PositionStorage);
 
 /// Wrap the storage used by the position.
-pub(super) const fn wrap_position(value: u32) -> Position {
+pub(super) const fn wrap_position(value: PositionStorage) -> Position {
     Position(value)
 }
 
@@ -110,10 +123,10 @@ impl From<Position> for u32 {
 
 /// A byte offset in a file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Offset(u32);
+pub struct Offset(OffsetStorage);
 
 /// Wrap the storage used by the offset.
-pub(super) const fn wrap_offset(value: u32) -> Offset {
+pub(super) const fn wrap_offset(value: OffsetStorage) -> Offset {
     Offset(value)
 }
 
@@ -179,10 +192,10 @@ impl From<RowNumber> for u32 {
 
 /// The borrowed text of a name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NameText<'a>(&'a str);
+pub struct NameText<'a>(BorrowedColumnSpelling<'a>);
 
 /// Borrow a column spelling for a checked name.
-pub(super) const fn wrap_name(text: &str) -> NameText<'_> {
+pub(super) const fn wrap_name(text: BorrowedColumnSpelling<'_>) -> NameText<'_> {
     NameText(text)
 }
 
@@ -200,15 +213,15 @@ impl<'a> From<NameText<'a>> for &'a str {
 
 /// The owned spelling of a column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ColumnName(Box<str>);
+pub struct ColumnName(OwnedColumnSpelling);
 
 /// Wrap the storage used by the column name.
-pub(super) const fn wrap_column_name(value: Box<str>) -> ColumnName {
+pub(super) const fn wrap_column_name(value: OwnedColumnSpelling) -> ColumnName {
     ColumnName(value)
 }
 
 /// Move the existing owned spelling out of its column name.
-pub(super) fn into_spelling(value: ColumnName) -> Box<str> {
+pub(super) fn into_spelling(value: ColumnName) -> OwnedColumnSpelling {
     value.0
 }
 
