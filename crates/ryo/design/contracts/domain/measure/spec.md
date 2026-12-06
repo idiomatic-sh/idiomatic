@@ -27,7 +27,7 @@ idiomatic-sh-ryo-measure/
     │   └── instruments/
     │       └── django-index-build/
     │           ├── case.toml
-    │           └── spans.tsv
+    │           └── span.toml
     ├── suites/
     │   └── instruments/
     │       ├── check_paths.py

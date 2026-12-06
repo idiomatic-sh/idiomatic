@@ -14,7 +14,7 @@ pub use InstrumentsService as InstrumentsOff;
 ///
 /// # Examples
 ///
-/// ```rust
+/// ```
 /// use ryo_measure::instruments::service::{off, point_literal};
 /// use ryo_measure::{Instruments, PointName, RowsIn, RowsOut};
 ///

@@ -40,6 +40,7 @@ pub struct Capture {
     points: Vec<Expectation>,
     pub(crate) operations: BTreeMap<String, u64>,
     files: BTreeMap<String, Vec<u8>>,
+    input_files: Vec<String>,
     pub(crate) digest: String,
 }
 
@@ -66,7 +67,7 @@ impl Capture {
         {
             return Err(fail(&"missing pinned revision"));
         }
-        let mut inputs = false;
+        let mut input_files = Vec::new();
         let mut answers = false;
         let mut files = BTreeMap::new();
         let parent = path
@@ -84,17 +85,20 @@ impl Capture {
             if format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
                 return Err(fail(&format!("digest mismatch for {}", artifact.path)));
             }
-            inputs |= artifact.roles.iter().any(|r| r == "input");
+            if artifact.roles.iter().any(|r| r == "input") {
+                input_files.push(artifact.path.clone());
+            }
             answers |= artifact.roles.iter().any(|r| r == "expected");
             if files.insert(artifact.path, bytes).is_some() {
                 return Err(fail(&"duplicate artifact"));
             }
         }
-        if !inputs || !answers {
+        if input_files.is_empty() || !answers {
             return Err(fail(&"capture requires input and expected artifacts"));
         }
         Ok(Self {
             files,
+            input_files,
             digest,
             points: manifest.points,
             operations: manifest.operations,
@@ -139,6 +143,18 @@ impl Capture {
             .get(operation.0)
             .copied()
             .ok_or_else(|| ReplayError::new(format!("missing capture count for {}", operation.0)))
+    }
+
+    /// Read the input when a case declares exactly one input artifact.
+    ///
+    /// # Errors
+    ///
+    /// Reports a case whose input must instead be selected by name.
+    pub fn only_input(&self) -> Result<&[u8], ReplayError> {
+        let [name] = self.input_files.as_slice() else {
+            return Err(ReplayError::new("expected a single input artifact"));
+        };
+        self.file(name)
     }
 
     /// Borrow a verified, named artifact in this capture.

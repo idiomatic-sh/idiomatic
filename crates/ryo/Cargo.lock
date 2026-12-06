@@ -1534,6 +1534,8 @@ version = "0.2.0"
 dependencies = [
  "divan",
  "idiomatic-sh-ryo-replay",
+ "serde",
+ "toml 1.1.4+spec-1.1.0",
 ]
 
 [[package]]

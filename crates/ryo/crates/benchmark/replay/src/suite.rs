@@ -231,6 +231,7 @@ mod tests {
             kit.leave(start, 2.into(), 1.into());
             kit.verify_points(capture, OperationId::new("reference.read"))?;
             assert!(capture.operation_count(OperationId::new("absent")).is_err());
+            assert_eq!(capture.only_input()?, b"abc");
             assert_eq!(capture.file("input.txt")?, b"abc");
             Ok(((), capture.operation_count(Self::OPERATION)?))
         }
