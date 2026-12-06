@@ -895,8 +895,8 @@ See the [table crate directory structure](#table-crate-directory-structure) for 
    production `from_keys` with the runner's kit. Its `verify` compares lookup results against the
    captured row IDs in order. `GetReplay` prepares the index first and measures just the captured
    probe sequence. Both preserve empty answers for missing keys.
-3. From a clean checkout, run `cargo bench -p idiomatic-sh-ryo-table --bench performance` from
-   the Ryo workspace. The runner performs setup and verification outside measurement. Compare the
+3. From a clean checkout, run `cargo bench --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --bench performance` from
+   `crates/ryo`. The runner performs setup and verification outside measurement. Compare the
    reference and candidate for the same selected case, fixture digest and collector settings.
    Retain the N/4N growth checks and the four/five-cell DHAT allocation check as separate proofs.
 4. At integration, verify findings on the metered Django workload and check the expected table
@@ -905,7 +905,7 @@ See the [table crate directory structure](#table-crate-directory-structure) for 
 
 The existing synthetic Divan suite runs `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get` and `inline_key/of`
-at N and 4N for growth. Run `cargo test -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
+at N and 4N for growth. Run `cargo test --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
 for the isolated table and four/five-cell row-key allocation proofs. The store continues to measure its concrete table,
 writer, fill and factory operations through `Stores` in its own crate.
 

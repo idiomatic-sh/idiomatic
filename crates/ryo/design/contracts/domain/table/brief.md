@@ -293,10 +293,10 @@ Each `src/<concept>/service.rs` requires `benches/suites/<concept>.rs`. It holds
 
    | Benchmark | What it proves for this crate | Command | Pass | Who |
    |---|---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `table::service::{word_map, own, run_word}`, `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/table`) | `Shape` (`from`, `columns`, `clone`), `table::service::{word_map, own, run_word}`, `ColumnIndex` (`build`, `get`) and `ryo_table::row_key::service::from_cells` cost per column, word or row, flat from N to 4N | `cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-table --bench performance -- --sample-count 3` | exits 0, three growth measures per bench | Integrator |
    | Django row-index replay | correct posting lists and comparable cost for the same real input | spec.md §9.1 | equal expected rows and matching build point and counts | Builder, Integrator |
    | the store's bench through `Stores` | every contract call (`tables/*`, `store_factory/worker`) | outbound/store's brief | as that brief | Integrator |
-   | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run -p idiomatic-sh-ryo-table` | passes | Builder (stub-free), Integrator |
+   | allocation tests | reads allocate nothing; set calls allocate per set; fills reuse their spare | `cargo nextest run --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-table` | passes | Builder (stub-free), Integrator |
    | price-line instructions by crate | G1 for ryo_table and the total; variant C's -0.294% on dagster | item 9 price-root-split.py loop | no BREACH line (gate-nocopy.md:87, :175-179) | Integrator |
    | allocator calls | G3; no column copies | item 9 price-malloc-calls.py loop | no BREACH line (gate-nocopy.md:89, :209) | Integrator |
    | 12-workload findings check | findings identical to build 139 | `bash /workspaces/ryo-poc-evidence/next/build/ports/short-check.sh` (BUILD.md section 3 step 4) | identical on all 12 | Integrator (bead .26) |

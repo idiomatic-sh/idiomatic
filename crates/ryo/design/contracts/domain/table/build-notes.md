@@ -1,13 +1,38 @@
 # Building domain/table
 
-The Ryo workspace and release-plz group include `idiomatic-sh-ryo-table`
-as a library published with the product. At the initial build its sole normal dependency was
+The refactor builds `idiomatic-sh-ryo-table` as a release-group library in `crates/ryo/joined`.
+The release cutover and whole-engine measurements belong to the integration work order. At the initial build its sole normal dependency was
 `rustc-hash 2.1.3`. The release group still uses the workspace version.
 This branch adds one crate above measure at `00721d23d8`.
 
+## Verification in the joined workspace
+
+From `crates/ryo`, select `--manifest-path joined/Cargo.toml` for table Cargo commands.
+The all-target, all-feature compiler and Clippy checks pass with warnings denied. The signed
+nightly public API listing matches. All 21 unit cases, 21 public contracts, 16 independent
+allocation tests, and the doctests pass. The complete package Tastemaker check reports zero
+findings and zero suppressions. Cargo loads the declared native modules from the closed
+package tree. Replacing a subject's registration with another one's path failed the native
+suite check. Naming an unregistered file failed both the suite and path checks.
+
+The independent baseline uses the work order's original production `src/` at `3f2ad67894`.
+Both release binaries checked the same capture, including seven true probes and the span
+containing 1,043 input and output rows. With CPU 4 and ten alternating batches of nine
+samples per arm, median thread CPU times in nanoseconds per complete case were:
+
+| Case | Original | Refactor |
+| --- | ---: | ---: |
+| Build the row lookup index | 4,709 | 4,667 |
+| Retrieve the seven postings | 209 | 208 |
+| Construct all recorded row keys | 292 | 292 |
+| Look up the captured columns | 458 | 458 |
+
+All nine synthetic N/4N pairs ran independently of these replay samples.
+The [capture and paired comparison instructions](replay.md) rebuild both arms.
+
 ## Django replay implementation
 
-The current package passes 14 unit cases, 21 public contract cases, 16 independent allocation cases and three doctests. The shared runner passes the paired/invalid report regression. The four real-data cases and nine existing N/4N growth pairs run through the standard performance target. See the [capture and paired package measurements](replay.md) for exact commands, digests and date-independent reproduction.
+At the initial replay implementation the package passed 14 unit cases, 21 public contract cases, 16 independent allocation cases and three doctests. The shared runner passes the paired/invalid report regression. The four real-data cases and nine existing N/4N growth pairs run through the standard performance target. See the [capture and paired package measurements](replay.md) for exact commands, digests and date-independent reproduction.
 
 The primitive slice hash failure recorded in the earlier receipts below is resolved. The transparent `CellWord` uses `zerocopy` for safe allocation-free access to the whole byte slice, preserving the primitive slice's single write to the hasher, including the empty input. The concrete full-engine callers and all required collector readings are integration proofs. The package results establish the component boundary.
 

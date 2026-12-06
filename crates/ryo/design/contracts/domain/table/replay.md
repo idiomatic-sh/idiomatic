@@ -7,13 +7,13 @@ The reference binary was build 139's native aarch64 `vec` image. The original Ru
 From `crates/ryo`, the following commands build only the table package and its dependencies.
 
 ```sh
-cargo test --locked -p idiomatic-sh-ryo-table
-cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --list
-cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --case table.row_lookup.build --samples 9
-cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
+cargo test --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-table
+cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-table --bench performance -- --list
+cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-table --bench performance -- --case table.row_lookup.build --samples 9
+cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-table --bench performance
 ```
 
-The default bench runs four independently verified Django replays and the nine existing Divan N/4N growth cases. Each allocation test runs DHAT in an isolated child process. Use `cargo test -p idiomatic-sh-ryo-table --test allocations -- allocation_at_the_inline_boundary --nocapture` to see the inline-key allocation counts and bytes.
+The default bench runs four independently verified Django replays and the nine existing Divan N/4N growth cases. Each allocation test runs DHAT in an isolated child process. Use `cargo test --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --test allocations -- allocation_at_the_inline_boundary --nocapture` to see the inline-key allocation counts and bytes.
 
 ## Reproduce the capture
 
@@ -30,14 +30,14 @@ In the joined workspace, run `python3 design/contracts/domain/table/check_measur
 
 ## Compare to the previous table implementation
 
-From the Ryo workspace root, add a clean worktree at the parent implementation. The reference driver overlays development dependencies, the fixture and the same bench files. A bench-only shim surrounds the old three-argument index constructor with the same recording kit. The old production sources stay byte-identical. Use separate Cargo target directories to keep the two binaries independent.
+From the Ryo workspace root, add a clean worktree at the parent implementation. The reference driver copies the candidate’s joined manifest and lockfile, its measurement and replay dependencies, and the same table fixtures and bench files. A bench-only shim surrounds the old three-argument index constructor with the same recording kit. The old production sources stay byte-identical. Use separate Cargo target directories to keep the two binaries independent.
 
 ```sh
 reference=$(mktemp -d)/reference
 git worktree add --detach "$reference" 3f2ad67894218319cd068d90a570316ebc9529f8
 python3 design/contracts/domain/table/reference_driver.py "$reference"
 for arm in "$reference/crates/ryo" "$PWD"; do
-  (cd "$arm" && CARGO_TARGET_DIR="$arm/target-replay" taskset -c 4 cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --samples 9)
+  (cd "$arm" && CARGO_TARGET_DIR="$arm/target-replay" taskset -c 4 cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-table --bench performance -- --samples 9)
 done
 ```
 

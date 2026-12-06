@@ -168,10 +168,12 @@ of 6.1.
 
 ### 6.2 Domain roles and operation ownership
 
-New and migrated domain crates use `idiomatic.arch/domain@0.2.0`. A concept
+New and migrated domain crates use `idiomatic.arch/domain@0.2.1`. A concept
 has a module file and a directory. Put named data and derived comparisons in
 `types.rs`. Handwritten `From`, `Into`, `AsRef` and `AsMut` implementations belong
 there when their bodies directly wrap, unwrap or borrow the representation.
+A parent-visible free function in the same file may directly wrap one argument in a
+private tuple representation (a const function), or directly project its field.
 Keep manual comparisons, hashing and conversions that call other operations in
 the role that owns that behavior. Put a data
 contract describing structure in `schema.rs`, domain failures

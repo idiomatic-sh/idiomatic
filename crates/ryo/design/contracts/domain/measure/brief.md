@@ -24,7 +24,7 @@ in `ryo_profile` (outbound/profile), passed in by an edge. The crate holds no al
 (allocation tests count with `dhat`, as build 139) and no `unsafe`. It imports nothing, not even an outside crate. It
 has no points of its own.
 
-Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
+Set C to the absolute path of crates/ryo/design/contracts in this checkout.
 
 | File | What it gives you |
 |---|---|
@@ -40,10 +40,9 @@ Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contr
 |---|---|
 | Ryo crates imported | none |
 | Outside crates | none (Tastemaker `measure-is-pure`) |
-| Dev | divan =0.1.21 (build 139's workspace version) |
+| Dev | Divan, Serde, TOML and the independent replay core for the package-local capture and performance runner |
 
-The crate is its own workspace root in your worktree: an empty `[workspace]` table and build 139's lock beside it
-(BUILD.md step 3). Measure has no Ryo dependencies of either kind.
+The package inherits its lock and settings from `crates/ryo/joined/Cargo.toml`. Measure has zero normal dependencies. Only its development targets depend on the independent replay core.
 
 Decisions in force (spec.md section 10): the tools are injected through every measuring service's `new`; the injected
 thing is one adapter of the one trait `Instruments`, picked by the edge; there is no kit and no feature flag; the trait
@@ -155,7 +154,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
 5. WRITE THE TESTS (tests.tsv, 8 rows): carried 0, restated 0, new 8. No build 139 test exists for this crate.
 
-   The two Off rows are named CASES entries in one succeeds runner calling run with Word::Succeeds.
+   The three service cases are named CASES entries in one succeeds runner calling run with Word::Succeeds.
    src/instruments/types_test.rs runs the four named round-trip tests in tests.tsv.
 
    | Test | Proves | carried / restated / new |
@@ -336,7 +335,7 @@ one-trait design.
 ### Builder checks on the actual crate PR head
 
 Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
-affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
+affected migrated consumers before stacking dependent work. Run the following builder commands from `crates/ryo/joined/` with `C` set as above. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
@@ -346,18 +345,18 @@ affected migrated consumers before stacking dependent work. Keep generated-inter
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
-cargo public-api -p idiomatic-sh-ryo-measure -sss > /tmp/ryo_measure.api && \
+cargo +nightly-2026-08-01 public-api -p idiomatic-sh-ryo-measure --all-features -sss > /tmp/ryo_measure.api && \
   python3 $C/checks/listing-diff.py ryo_measure /tmp/ryo_measure.api && \
   cargo test -p idiomatic-sh-ryo-measure --test contracts
 ```
 
-In listing.rs, pass I from a generic witness bounded only by I: Instruments to a Clone + Send + Sync + 'static
+In `tests/suites/instruments/contract.rs`, pass I from a generic witness bounded only by I: Instruments to a Clone + Send + Sync + 'static
 requirement. Exercise this witness on Off and the local mock. Compile each explicitly listed path to the constructors
 and values. Assert
-`I: Instruments<Start = Unmeasured>` for both service aliases, `Start = PointName` for the local mock, and each
+`I: Instruments<Start = Unmeasured>` for the public InstrumentsOff and its underlying InstrumentsService, `Start = PointName` for the local mock, and each
 listed Clone, Copy, Debug, Default, PartialEq, Eq and Hash bound on its specified type. Use const declarations
 for service::off and the two name literals. Check conversion round trips with real bodies.
-For export coverage listing.rs runs cargo +nightly rustdoc in the crate with --lib and --offline
+For export coverage the contract runs `cargo +nightly-2026-08-01 rustdoc` in the crate with --lib and --offline
 and --target-dir pointing to a fresh temporary directory. Pass -Z unstable-options and --output-format json after
 the argument separator. Require exit zero and read doc/ryo_measure.json in that target. Follow public modules and
 re-exports from the root. Compare both path sets including explicit aliases, flat exports and public module
@@ -384,14 +383,14 @@ and all P29 syscall counts attributed to measure to equal zero.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure` | the 8 rows of tests.tsv pass, none ignored |
+| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure` | the 8 rows of tests.tsv pass, none ignored |
 | I2 | the crate depends on nothing | see I2 below | prints 0 |
-| I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | exit 0 with zero findings on measure |
+| I3 | Tastemaker passes on the crate | `tm --root crates/ryo check crates/domain/idiomatic-sh-ryo-measure` | exit 0 with zero findings on measure |
 | I4 | no test-only code and no real tool in a release image (G4, G5) | see I4 below | exits 0 with no matches |
 | I5 | the price-line traces exist for the gate workloads | see I5 below | exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32) |
 | I6 | instructions within +0.2% of build 139 with `InstrumentsOff` composed (G1) | see I6 below | TOTAL and each non-std crate at or above 1% within +0.2% of build 139 and no BREACH line |
 | I7 | allocator calls within +0.5% of build 139 (G3) | see I7 below | no BREACH line |
-| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0, verifies the captured span, prints three replay samples and positive ns-per-element at N and 4N and their growth-percent for each operation |
+| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0, verifies the captured span, prints three replay samples and positive ns-per-element at N and 4N and their growth-percent for each operation |
 | I9 | collect four source profiles | see I9 below | exit 0 and four nonempty by-crate.json files |
 | I10 | the PROFILE item holds and no per-crate measure is missing | see I10 below | exits 0 without diagnostics; original raw files match every applicable row |
 | I11 | the Off costs what nothing costs (S10, REQ-MEASURE-2) | see I11 below | both isolated Ir totals exist, are positive and equal |
@@ -400,7 +399,7 @@ and all P29 syscall counts attributed to measure to equal zero.
 
 ```bash
 # I2: count the crate's normal dependencies (measure-is-pure: none).
-cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --edges normal --depth 1 > /tmp/ryo_measure.tree || exit 1
+cargo tree --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --edges normal --depth 1 > /tmp/ryo_measure.tree || exit 1
 awk 'NR > 1 { n++ } END { print n+0; exit (NR != 1) }' /tmp/ryo_measure.tree
 # I4: no real tool or test-only type in the release images (OUTDIR is the image directory of
 # `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26).
@@ -466,7 +465,7 @@ python3 "$C/benchmarks/verify.py" matrix-set "$CAP/build" "$CAP/bench" "$CAP/wor
 # I11: select a fixed-work entry before starting Divan; collect only inside its named probe function.
 bash -eu <<'MEASURE_IR'
 work=$(mktemp -d)
-cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance --no-run --message-format=json > "$work/build"
+cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance --no-run --message-format=json > "$work/build"
 bench=$(python3 -c 'import json,sys
 print(next(x["executable"] for x in map(json.loads,sys.stdin)
            if x.get("executable") and x["target"]["name"]=="performance"))' < "$work/build")

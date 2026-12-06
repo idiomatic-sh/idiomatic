@@ -85,9 +85,8 @@ inputs = [".", "../../rustfmt.toml", "../../rust-toolchain.toml", "../../.cargo"
 id = "joined-build"
 group = "check"
 run = ["bash", "-c", '''set -euo pipefail
-cd joined
-RUSTFLAGS=-Dwarnings cargo check --workspace --all-targets --all-features --locked --offline
-cargo test --workspace --all-features --no-fail-fast --locked --offline
+RUSTFLAGS=-Dwarnings cargo check --manifest-path joined/Cargo.toml --workspace --all-targets --all-features --locked --offline
+cargo test --manifest-path joined/Cargo.toml --workspace --all-features --no-fail-fast --locked --offline
 ''']
 timeout-seconds = 3600
 inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
