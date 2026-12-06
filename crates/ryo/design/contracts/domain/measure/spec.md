@@ -6,33 +6,38 @@
 idiomatic-sh-ryo-measure/
 ├── Cargo.toml
 ├── README.md
-├── src/
-│   ├── cases.rs
-│   ├── instruments/
-│   │   ├── constants.rs
-│   │   ├── interface.rs
-│   │   ├── service.rs
-│   │   ├── service_test.rs
-│   │   ├── types.rs
-│   │   └── types_test.rs
-│   ├── instruments.rs
-│   └── lib.rs
 ├── benches/
 │   ├── performance.rs
+│   ├── suites.rs
 │   └── suites/
 │       └── instruments.rs
+├── src/
+│   ├── cases.rs
+│   ├── instruments.rs
+│   ├── lib.rs
+│   └── instruments/
+│       ├── constants.rs
+│       ├── interface.rs
+│       ├── service.rs
+│       ├── service_test.rs
+│       ├── types.rs
+│       └── types_test.rs
 └── tests/
     ├── contracts.rs
+    ├── suites.rs
+    ├── support.rs
     ├── fixtures/
     │   └── instruments/
     │       └── django-index-build/
     │           ├── case.toml
     │           └── span.toml
     ├── suites/
+    │   ├── instruments.rs
     │   └── instruments/
     │       ├── check_paths.py
     │       └── contract.rs
     └── support/
+        ├── instruments.rs
         └── instruments/
             └── recorder.rs
 ```

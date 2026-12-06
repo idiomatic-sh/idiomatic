@@ -206,6 +206,13 @@ def check_package(package, workspace):
     # A required suite file without a named test in the independent dossier cannot prove anything.
     for file in (root / "tests/suites").glob("*/*.rs"):
         role = file.stem
+        if role in {"contracts_suite", "allocations_suite"}:
+            # A role registry is the external declaration of the neighboring case file.
+            role = "contract" if role == "contracts_suite" else "allocations"
+            rust = [line.strip() for line in file.read_text().splitlines()
+                    if line.strip() and not line.lstrip().startswith("//")]
+            if rust != [f"mod {role};"] or not file.with_name(f"{role}.rs").is_file():
+                raise ValueError(f"{file}: invalid native suite module declaration")
         target = "contracts" if role == "contract" else role
         subject = file.parent.name
         if not any(case.startswith(f"suites::{subject}::{role}::") for case in expected[target]):
