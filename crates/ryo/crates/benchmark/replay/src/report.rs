@@ -3,19 +3,6 @@
 use std::collections::BTreeMap;
 use std::io;
 
-/// The measurement operations present in a complete run.
-const OPERATIONS: [&str; 9] = [
-    "shape/from",
-    "shape/columns",
-    "shape/clone",
-    "word_map/new",
-    "word_map/own",
-    "word_map/run_word",
-    "column_index/build",
-    "column_index/get",
-    "inline_key/of",
-];
-
 /// Converts a finite positive Divan duration to nanoseconds.
 fn nanoseconds(cell: &str) -> io::Result<f64> {
     let mut parts = cell.split_whitespace();
@@ -35,7 +22,16 @@ fn nanoseconds(cell: &str) -> io::Result<f64> {
 }
 
 /// Writes one result for each operation after validating both sizes for every operation.
-pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> {
+///
+/// # Errors
+///
+/// Reports missing, malformed or duplicate observations and output write errors.
+pub fn write(
+    required: &[&str],
+    table: &str,
+    size: u32,
+    output: &mut impl io::Write,
+) -> io::Result<()> {
     let mut operations = BTreeMap::new();
     let mut current = None;
     for line in table.lines().filter(|line| !line.trim().is_empty()) {
@@ -46,7 +42,7 @@ pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::
         if first == "performance" {
             continue;
         }
-        if OPERATIONS.contains(&label) {
+        if required.contains(&label) {
             if operations.insert(label, [None; 2]).is_some() {
                 return Err(io::Error::other(format!(
                     "duplicate Divan operation {label}"
@@ -78,7 +74,7 @@ pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::
         }
     }
     let mut summary = Vec::new();
-    for name in OPERATIONS {
+    for &name in required {
         let Some([Some(small), Some(large)]) = operations.get(name) else {
             return Err(io::Error::other(format!(
                 "missing Divan measures for {name}"
@@ -98,33 +94,51 @@ pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::
     output.write_all(&summary)
 }
 
-#[test]
-fn paired_and_invalid_measurements() {
-    use std::fmt::Write as _;
+#[cfg(test)]
+mod tests {
+    use super::write;
+    /// The measurement operations present in a complete run.
+    const OPERATIONS: [&str; 9] = [
+        "shape/from",
+        "shape/columns",
+        "shape/clone",
+        "word_map/new",
+        "word_map/own",
+        "word_map/run_word",
+        "column_index/build",
+        "column_index/get",
+        "inline_key/of",
+    ];
 
-    let mut table = String::new();
-    let mut expected = String::new();
-    for name in OPERATIONS {
-        writeln!(table, "├─ {name} │ │ │\n│  ├─ 256 4 µs │ 5 µs │ 256 ns │ 4 µs\n│  ╰─ 1024 16 µs │ 17 µs │ 1.024 µs │ 16 µs").expect("sample rows");
-        writeln!(
-            expected,
-            "{name} ns-per-element=1.000000 ns-per-element-4n=1.000000 growth-percent=0.000000"
-        )
-        .expect("scaled row");
-    }
-    let mut output = Vec::new();
-    write(&table, 256, &mut output).expect("complete paired medians");
-    assert_eq!(output, expected.as_bytes());
-    for broken in [
-        table.lines().skip(3).collect::<Vec<_>>().join("\n"),
-        table.replacen("shape/from", "shape/columns", 1),
-        table.replacen("1024", "256", 1),
-        table.replacen("1024", "512", 1),
-        table.replacen("256 ns", "NaN ns", 1),
-        table.replacen("256 ns", "0 ns", 1),
-    ] {
-        let mut partial = Vec::new();
-        let error = write(&broken, 256, &mut partial).expect_err("invalid benchmark table");
-        assert!(partial.is_empty(), "partial summary after {error}");
+    #[test]
+    fn paired_and_invalid_measurements() {
+        use std::fmt::Write as _;
+
+        let mut table = String::new();
+        let mut expected = String::new();
+        for name in OPERATIONS {
+            writeln!(table, "├─ {name} │ │ │\n│  ├─ 256 4 µs │ 5 µs │ 256 ns │ 4 µs\n│  ╰─ 1024 16 µs │ 17 µs │ 1.024 µs │ 16 µs").expect("sample rows");
+            writeln!(
+                expected,
+                "{name} ns-per-element=1.000000 ns-per-element-4n=1.000000 growth-percent=0.000000"
+            )
+            .expect("scaled row");
+        }
+        let mut output = Vec::new();
+        write(&OPERATIONS, &table, 256, &mut output).expect("complete paired medians");
+        assert_eq!(output, expected.as_bytes());
+        for broken in [
+            table.lines().skip(3).collect::<Vec<_>>().join("\n"),
+            table.replacen("shape/from", "shape/columns", 1),
+            table.replacen("1024", "256", 1),
+            table.replacen("1024", "512", 1),
+            table.replacen("256 ns", "NaN ns", 1),
+            table.replacen("256 ns", "0 ns", 1),
+        ] {
+            let mut partial = Vec::new();
+            let error = write(&OPERATIONS, &broken, 256, &mut partial)
+                .expect_err("invalid benchmark table");
+            assert!(partial.is_empty(), "partial summary after {error}");
+        }
     }
 }

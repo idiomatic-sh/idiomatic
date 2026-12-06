@@ -1,0 +1,38 @@
+# Table replay evidence
+
+The reference binary was build 139's native aarch64 `vec` image. The original Ruff gate request selected 413 rules. The capture selected one real Django file, `django/db/models/query.py`, and pinned the process to one CPU. The engine read and parsed one file, evaluated 109 rule/source pairs and reported seven productive pairs. The first index was reached through `lit_rows_into → fact_list → build_column → Index::from_keys`. All seven observed probes were hits. The package correctness test checks a missing key separately.
+
+## Reproduce the capture
+
+Use the restored gate inputs and its matching pack. `price.inputs("django", ...)` in the evidence repository's `next/build/one-engine/scripts/price.py` prepares the Ruff request with its imported rule sources. From the Ryo workspace root, run the following with the resulting request and the original reference image. The observer validates the image and source SHA-256 before reading the pinned image's aarch64 ABI in GDB.
+
+```sh
+python3 design/contracts/domain/table/capture.py "$VEC" languages/python/benchmarks/linters/ruff "$DJANGO_REQUEST" /tmp/django-index.bin --cpu 4
+cmp /tmp/django-index.bin crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/django-index.bin
+```
+
+A second independent invocation reproduced the artifact byte for byte. The asset SHA-256 is `100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f`. Both the input and the expected return values were read from the reference process. The first index contained 1,043 source ordinals, six distinct keys and seven subsequent real probes before destruction. The two remaining service captures each preserve the first 32 calls and their returns.
+
+## Compare to the previous table implementation
+
+From the Ryo workspace root, add a clean worktree at the parent implementation. The reference driver overlays development dependencies, the fixture and the same bench files. A bench-only shim surrounds the old three-argument index constructor with the same recording kit. The old production sources stay byte-identical. Use separate Cargo target directories to keep the two binaries independent.
+
+```sh
+reference=$(mktemp -d)/reference
+git worktree add --detach "$reference" 3f2ad67894218319cd068d90a570316ebc9529f8
+python3 design/contracts/domain/table/reference_driver.py "$reference"
+for arm in "$reference/crates/ryo" "$PWD"; do
+  (cd "$arm" && CARGO_TARGET_DIR="$arm/target-replay" taskset -c 4 cargo bench --locked -p idiomatic-sh-ryo-table --bench performance -- --samples 9)
+done
+```
+
+The observed comparison alternated the order of the two binaries across ten pairs, nine samples each. Both arms verified every expected answer and used the same case-manifest SHA-256, `c9f5f2ee1dba2f5ba6f6b00af642b191de921ca5e8d2042de56139d14417f492`. Medians below show nanoseconds per captured sequence. The short cases are close to timer resolution.
+
+| Case | Operations per sample | Reference wall | Candidate wall | Reference thread CPU | Candidate thread CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Index build | 1 | 4,750 | 4,667 | 4,917 | 4,875 |
+| All recorded index probes | 7 | 42 | 42 | 250 | 250 |
+| Row-key construction | 32 | 125 | 125 | 292 | 292 |
+| Schema column lookup | 32 | 292 | 291 | 500 | 459 |
+
+The full release performance targets apply to the integrated executable on the pinned projects. At integration the actual store and execution callers must forward the root kit into this build, preserve findings, and provide the applicable collector outputs from the shared profiling contract. [Profiling contract](../../profiling.md)

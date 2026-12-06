@@ -1,21 +1,21 @@
 //! Count allocations and bytes while constructing one retained row key.
 
-mod workload;
-
 use ryo_table::CellWord;
 use ryo_table::row_key::service::from_cells;
 use std::borrow::Borrow as _;
 use std::hint::black_box;
 use std::io::{self, Write as _};
 
-/// Only this isolated Cargo test binary instruments its global allocator.
-#[global_allocator]
-static ALLOC: dhat::Alloc = dhat::Alloc;
-
 #[test]
 fn allocation_at_the_inline_boundary() -> io::Result<()> {
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::allocation_at_the_inline_boundary"
+    )) {
+        return Ok(());
+    }
     let _profile = dhat::Profiler::builder().testing().build();
-    let row = workload::cells([0, 1, 2, 3, 4]);
+    let row = [0, 1, 2, 3, 4].map(CellWord::from);
     for (width, expected_blocks, expected_bytes) in [(4, 0, 0), (5, 1, size_of_val(&row))] {
         let cells = &row[..width];
         let before = dhat::HeapStats::get();

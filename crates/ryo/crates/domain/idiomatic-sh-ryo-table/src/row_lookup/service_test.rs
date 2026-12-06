@@ -17,9 +17,15 @@ fn an_index_answers_each_keys_rows_in_row_order() {
                     .expect("valid row")
             },
             &mut spare,
+            &ryo_measure::instruments::service::off(),
         );
         assert_eq!(*seen.get_mut(), keys.len(), "visits each input once");
-        let provided = row_lookup::from_keys(keys.len().into(), keys.to_vec(), &mut spare);
+        let provided = row_lookup::from_keys(
+            keys.len().into(),
+            keys.to_vec(),
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        );
         for index in [&built, &provided] {
             assert_eq!(
                 row_lookup::get(index, (base + 1).into()).0,
@@ -75,7 +81,12 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         let mut keys = Vec::with_capacity(128);
         keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
         let address = keys.as_ptr();
-        let index = row_lookup::from_keys(keys.len().into(), keys, &mut spare);
+        let index = row_lookup::from_keys(
+            keys.len().into(),
+            keys,
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        );
         let postings = row_lookup::get(&index, base.into()).0.as_ptr();
         row_lookup::give_back(index, &mut spare);
         // For dense keys 0..=62, the 64 offsets and 64 rows fit either buffer.
@@ -93,7 +104,12 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         assert_eq!(next.as_ptr(), address, "fitting keys reused");
         next.clear();
         next.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
-        let reused = row_lookup::from_keys(next.len().into(), next, &mut spare);
+        let reused = row_lookup::from_keys(
+            next.len().into(),
+            next,
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        );
         if let Some(addresses) = dense_buffers {
             assert_eq!(
                 take_buffer(&mut spare).capacity(),
@@ -123,7 +139,12 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
     let mut spare = IndexSpare::default();
     let keys = vec![IndexKey::from(0); 65_537];
     row_lookup::give_back(
-        row_lookup::from_keys(keys.len().into(), keys, &mut spare),
+        row_lookup::from_keys(
+            keys.len().into(),
+            keys,
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        ),
         &mut spare,
     );
     assert_eq!(
@@ -177,12 +198,60 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     assert_eq!(take_map(&mut held, 0).capacity(), 0, "excess map discarded");
     take_order(&mut held).reserve(65_537);
     row_lookup::give_back(
-        row_lookup::build(1.into(), |_| u64::MAX.into(), &mut held),
+        row_lookup::build(
+            1.into(),
+            |_| u64::MAX.into(),
+            &mut held,
+            &ryo_measure::instruments::service::off(),
+        ),
         &mut held,
     );
     assert_eq!(
         take_order(&mut held).capacity(),
         0,
         "oversized sorted scratch discarded"
+    );
+}
+
+#[test]
+fn table_enters_every_point() {
+    use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+    use std::sync::{Arc, Mutex};
+    #[derive(Clone, Default)]
+    struct Recorder(Arc<Mutex<Vec<(&'static str, Option<(u64, u64)>)>>>);
+    impl Instruments for Recorder {
+        type Start = PointName;
+        fn enter(&self, point: PointName) -> PointName {
+            self.0
+                .lock()
+                .expect("event list")
+                .push((point.into(), None));
+            point
+        }
+        fn leave(&self, point: PointName, inputs: RowsIn, outputs: RowsOut) {
+            self.0
+                .lock()
+                .expect("event list")
+                .push((point.into(), Some((inputs.into(), outputs.into()))));
+        }
+        fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
+            panic!("table emitted an unexpected outcome");
+        }
+    }
+    let kit = Recorder::default();
+    let mut spare = IndexSpare::default();
+    let built = row_lookup::build(2.into(), |_| 11.into(), &mut spare, &kit);
+    assert_eq!(row_lookup::get(&built, 11.into()).0.len(), 2);
+    let empty = row_lookup::from_keys(0.into(), Vec::new(), &mut spare, &kit);
+    assert_eq!(row_lookup::get(&empty, 11.into()).0, []);
+    let point = "table.row_lookup.build";
+    assert_eq!(
+        kit.0.lock().expect("events").as_slice(),
+        &[
+            (point, None),
+            (point, Some((2, 2))),
+            (point, None),
+            (point, Some((0, 0)))
+        ]
     );
 }

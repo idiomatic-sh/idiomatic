@@ -1,11 +1,50 @@
 //! Register the table benchmarks at their public Divan paths and run paired reports.
 
-mod report;
+#[path = "suites/row_key.rs"]
 mod row_key;
+#[path = "suites/row_lookup.rs"]
 mod row_lookup;
+#[path = "suites/table.rs"]
 mod table;
 
+/// The measurement operations present in a complete run.
+const OPERATIONS: [&str; 9] = [
+    "shape/from",
+    "shape/columns",
+    "shape/clone",
+    "word_map/new",
+    "word_map/own",
+    "word_map/run_word",
+    "column_index/build",
+    "column_index/get",
+    "inline_key/of",
+];
+
 use divan::Bencher;
+use ryo_replay::{Capture, ReplayError, Suite};
+
+fn fixture<T>(capture: &Capture) -> Result<T, ReplayError>
+where
+    T: serde::de::DeserializeOwned,
+{
+    let bytes = capture
+        .file("django-index.bin")?
+        .strip_prefix(b"RYOREPL1")
+        .ok_or_else(|| ReplayError::new("unknown Django capture version"))?;
+    serde_json::from_slice(bytes).map_err(|e| ReplayError::new(e.to_string()))
+}
+
+fn replay() -> Result<(), ReplayError> {
+    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/row_lookup/django-index/case.toml");
+    let mut suite = Suite::from_env()?;
+    suite.run::<row_lookup::FromKeysReplay>(&manifest)?;
+    suite.run::<row_lookup::GetReplay>(&manifest)?;
+    suite.run::<row_key::FromCellsReplay>(&manifest)?;
+    suite.run::<table::ColumnNumberReplay>(&manifest)?;
+    suite.finish()
+}
+
 use std::io::{self, Write as _};
 use std::process::{Command, Stdio};
 
@@ -79,7 +118,7 @@ fn measure(samples: u32) -> io::Result<()> {
         return Err(io::Error::other(child.status.to_string()));
     }
     let table = str::from_utf8(&child.stdout).map_err(io::Error::other)?;
-    report::write(table, SIZE, &mut output)
+    ryo_replay::report::write(&OPERATIONS, table, SIZE, &mut output)
 }
 
 /// Run the paired report by default and leave Divan’s other options available.
@@ -96,7 +135,13 @@ fn main() -> io::Result<()> {
         [flag, count] if flag == "--sample-count" => {
             measure(count.parse::<u32>().map_err(io::Error::other)?)?;
         }
-        [] => measure(3)?,
+        [] => {
+            replay().map_err(io::Error::other)?;
+            measure(3)?;
+        }
+        [f, ..] if matches!(f.as_str(), "--case" | "--list" | "--samples") => {
+            replay().map_err(io::Error::other)?;
+        }
         _ => divan::main(),
     }
     Ok(())

@@ -3,6 +3,19 @@
 use crate::table::types::{Half, RowNumber};
 use rustc_hash::FxHashMap;
 
+/// One complete posting build over a filled key list.
+pub(super) enum TablePoint {
+    BuildIndex,
+}
+
+impl From<TablePoint> for ryo_measure::PointName {
+    fn from(point: TablePoint) -> Self {
+        match point {
+            TablePoint::BuildIndex => Self::from("table.row_lookup.build"),
+        }
+    }
+}
+
 /// The word identifying an index posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IndexKey(u64);

@@ -3,25 +3,30 @@
 use super::constants::{
     DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
 };
-use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, Posting};
+use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, Posting, TablePoint};
 use crate::table::types::{CellWord, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
+use ryo_measure::{Instruments, RowsIn, RowsOut};
 
 /// Reads each row's key once and builds its postings.
 ///
 /// # Panics
 ///
 /// The row count must fit the index's 32-bit posting offsets.
-pub fn build(
+pub fn build<I>(
     rows: RowCount,
     key: impl Fn(RowNumber) -> IndexKey,
     spare: &mut IndexSpare,
-) -> ColumnIndex {
+    kit: &I,
+) -> ColumnIndex
+where
+    I: Instruments,
+{
     let count = u32::try_from(usize::from(rows));
     assert!(count.is_ok(), "posting offsets exceed the row number range");
     let mut keys = take_keys(spare);
     keys.extend((0..count.unwrap_or_default()).map(|row| key(RowNumber::from(row))));
-    from_keys(rows, keys, spare)
+    from_keys(rows, keys, spare, kit)
 }
 
 /// Builds postings from one key per row, recycling the caller's key vector.
@@ -29,7 +34,15 @@ pub fn build(
 /// # Panics
 ///
 /// Rows must fit 32-bit posting offsets and each row must have one key.
-pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) -> ColumnIndex {
+pub fn from_keys<I>(
+    rows: RowCount,
+    keys: Vec<IndexKey>,
+    spare: &mut IndexSpare,
+    kit: &I,
+) -> ColumnIndex
+where
+    I: Instruments,
+{
     let count = usize::from(rows);
     assert_eq!(count, keys.len(), "an index needs one key per row");
     let length = u32::try_from(count);
@@ -37,6 +50,7 @@ pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) ->
         length.is_ok(),
         "posting offsets exceed the row number range"
     );
+    let start = kit.enter(TablePoint::BuildIndex.into());
     let maximum = keys.iter().copied().max().map_or(0, u64::from);
     let dense_limit = (DENSE_FACTOR * u64::from(length.unwrap_or_default())).max(DENSE_MIN);
     let index = if count > 0
@@ -48,6 +62,8 @@ pub fn from_keys(rows: RowCount, keys: Vec<IndexKey>, spare: &mut IndexSpare) ->
         sparse(&keys, spare)
     };
     return_scratch(spare, keys);
+    let indexed = u64::from(length.unwrap_or_default());
+    kit.leave(start, RowsIn::from(indexed), RowsOut::from(indexed));
     index
 }
 

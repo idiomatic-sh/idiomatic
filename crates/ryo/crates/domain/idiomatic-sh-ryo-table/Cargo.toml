@@ -15,9 +15,15 @@ autotests = false
 name = "ryo_table"
 
 [dependencies]
+ryo_measure = { package = "idiomatic-sh-ryo-measure", path = "../idiomatic-sh-ryo-measure", version = "0.2.0" }
 rustc-hash.workspace = true
+zerocopy = { version = "=0.8.63", features = ["derive"] }
 
 [dev-dependencies]
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
+serde.workspace = true
+serde_json.workspace = true
+smallvec.workspace = true
 dhat.workspace = true
 divan.workspace = true
 
@@ -27,16 +33,12 @@ path = "benches/performance.rs"
 harness = false
 
 [[test]]
-name = "bench_report"
-path = "benches/report.rs"
+name = "contracts"
+path = "tests/contracts.rs"
 
 [[test]]
 name = "allocations"
 path = "tests/allocations.rs"
-
-[[test]]
-name = "row_key_heap"
-path = "benches/row_key/heap.rs"
 
 [lints]
 workspace = true

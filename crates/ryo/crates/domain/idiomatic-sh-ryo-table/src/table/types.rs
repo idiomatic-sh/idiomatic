@@ -9,8 +9,38 @@ use std::rc::Rc;
 /// use ryo_table::CellWord;
 /// assert!(CellWord::from(1) < CellWord::from(2));
 /// ```
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[repr(transparent)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    zerocopy::IntoBytes,
+    zerocopy::Immutable,
+)]
 pub struct CellWord(pub(super) u64);
+
+// A borrowed [CellWord] must hash identically to the reference engine's [u64],
+// including the hasher call boundaries for empty and multiword slices.
+impl std::hash::Hash for CellWord {
+    fn hash<H>(&self, state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        self.0.hash(state);
+    }
+    fn hash_slice<H>(words: &[Self], state: &mut H)
+    where
+        H: std::hash::Hasher,
+    {
+        use zerocopy::IntoBytes as _;
+        state.write(words.as_bytes());
+    }
+}
 
 impl From<u64> for CellWord {
     fn from(value: u64) -> Self {
