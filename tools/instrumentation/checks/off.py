@@ -62,4 +62,5 @@ def run_proof():
 
 
 if __name__ == "__main__":
+    output("cargo", "fetch", "--locked")
     run_proof()
