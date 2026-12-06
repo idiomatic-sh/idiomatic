@@ -1,4 +1,5 @@
 [package]
+workspace = "../../../joined"
 name = "idiomatic-sh-ryo-symbols"
 version.workspace = true
 edition.workspace = true

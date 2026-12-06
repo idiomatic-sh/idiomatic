@@ -1524,16 +1524,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-measure"
-version = "0.2.0"
-dependencies = [
- "divan",
- "idiomatic-sh-ryo-replay",
- "serde",
- "toml 1.1.4+spec-1.1.0",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-python"
 version = "0.2.0"
 dependencies = [
@@ -1602,17 +1592,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "idiomatic-sh-ryo-replay"
-version = "0.2.0"
-dependencies = [
- "cpu-time",
- "idiomatic-sh-ryo-measure",
- "serde",
- "sha2",
- "toml 1.1.4+spec-1.1.0",
-]
-
-[[package]]
 name = "idiomatic-sh-ryo-rust"
 version = "0.2.0"
 dependencies = [
@@ -1673,33 +1652,6 @@ dependencies = [
  "thiserror 2.0.20",
  "tracing",
  "trybuild",
-]
-
-[[package]]
-name = "idiomatic-sh-ryo-symbols"
-version = "0.2.0"
-dependencies = [
- "dhat",
- "divan",
- "hashbrown 0.17.1",
- "idiomatic-sh-ryo-replay",
- "rustc-hash 2.1.3",
-]
-
-[[package]]
-name = "idiomatic-sh-ryo-table"
-version = "0.2.0"
-dependencies = [
- "dhat",
- "divan",
- "idiomatic-sh-ryo-measure",
- "idiomatic-sh-ryo-replay",
- "rustc-hash 2.1.3",
- "serde",
- "serde_json",
- "strum",
- "thiserror 2.0.20",
- "zerocopy",
 ]
 
 [[package]]
