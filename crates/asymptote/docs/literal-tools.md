@@ -9,7 +9,7 @@
 | `asymptote check --hook pre-commit` | Match staged paths against the tools in the hook’s configured groups. |
 | `asymptote check --groups local` | Select every tool in the group. |
 
-A tool without `target` stays eligible on every run of its group. After selection, `inputs` determines whether a cached result is valid. A shared dependency listed only in `inputs` invalidates a selected tool’s cached result. Changing it alone does not match a crate-only `target`. Keep full CI gates eligible for those shared edits.
+**Selection and execution.** There is no `inputs` key in 0.2.0. Asymptote rejects that field. Every selected check executes, including on a repeated run. Cargo and other tools can still use their usual build caches. The optional `target` controls selection alone. Without one, the tool runs every time its group is selected; keep shared and cross-product CI checks in this form.
 
 ### Example on the refactor branch
 
@@ -21,148 +21,231 @@ id = "test/table"
 group = "local"
 target = "crates/domain/idiomatic-sh-ryo-table/**"
 run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-table/Cargo.toml", "--locked", "--offline"]
-inputs = ["crates/domain/idiomatic-sh-ryo-table", "tmp/Cargo.toml", "tmp/Cargo.lock", "tools/benchmark", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
 
 [[tools]]
 id = "test/symbols"
 group = "local"
 target = "crates/domain/idiomatic-sh-ryo-symbols/**"
 run = ["cargo", "test", "--manifest-path", "crates/domain/idiomatic-sh-ryo-symbols/Cargo.toml", "--locked", "--offline"]
-inputs = ["crates/domain/idiomatic-sh-ryo-symbols", "tmp/Cargo.toml", "tmp/Cargo.lock", "tools/benchmark", "../../tools/instrumentation", "../../rust-toolchain.toml", "../../.cargo"]
 ```
 
-**Cold cache, table-only PR.** If only `crates/domain/idiomatic-sh-ryo-table/src/lib.rs` changes, the table glob selects `test/table`. With `--groups local --since <base>`, Asymptote selects only table. An empty cache executes its full package test command once; a valid warm result can be reused. Under 0.1.3, `--since` selects the findings baseline only. The refactor example is separate from the four manifests below.
+**Cold cache, table-only PR.** If only `crates/domain/idiomatic-sh-ryo-table/src/lib.rs` changes, the table glob selects `test/table`. With `--groups local --since <base>`, Asymptote selects only table. Its full package test command executes once, on both a cold and a warm checkout. The symbols command never launches for that diff. Under 0.1.3, `--since` selects the findings baseline only. The refactor example is separate from the four manifests below.
 
 ## Public repository manifests before and after
 
-The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. Lines outside a diff keep their existing values. The current manifests declare 96 effective tool IDs after expansion. The examples retain those 96 and add two local values tests.
+The proposed diffs below apply to all four tracked Asymptote manifests at [public main f4ae3bd802](https://github.com/idiomatic-sh/idiomatic/tree/f4ae3bd802f030ef4a65e593c979723a1962d564). Each links to the complete original. The patches use zero context and can be applied with `git apply --unidiff-zero` to that revision. Every proposed manifest omits `inputs`. The current manifests declare 96 effective tool IDs after expansion. The examples retain those 96 and add two local values tests.
 
 | Manifest | Tool entries on main | Proposed entries | Change |
 | --- | ---: | ---: | --- |
-| Repository root | 12 | 12 | Pin 0.2.0 and target the existing workflow linter at its declared `.github` input. |
-| Asymptote | 20 | 21 | Keep all full gates. Add an optional local Rust unit-test command for the values crate. |
-| Tastemaker | 20 | 21 | Keep all full gates. Add the equivalent optional local check in its own workspace. |
-| Ryo | 30 | 44 | Spell out 18 previously expanded tool IDs in place of four input patterns. Keep the other 26 exact. |
+| [Repository root](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/asymptote.toml) | 12 | 12 | Pin 0.2.0 and target the existing workflow linter to workflow and configuration edits under `.github/`. |
+| [Asymptote](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/asymptote/asymptote.toml) | 20 | 21 | Keep all full gates. Add an optional local Rust unit-test command for the values crate. |
+| [Tastemaker](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/tastemaker/asymptote.toml) | 20 | 21 | Keep all full gates. Add the equivalent optional local check in its own workspace. |
+| [Ryo](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/ryo/asymptote.toml) | 30 | 44 | Spell out 18 previously expanded tool IDs in place of four input patterns. Preserve the commands and IDs of the other 26. |
 
-Run the local group from the owning product directory. A values-only target is appropriate for quick feedback on those source files. Existing workspace tests, formatting, Clippy and full CI retain their original inputs and scope, including shared toolchain configuration and cross-product dependencies.
+Run the local group from the owning product directory. A values-only target is appropriate for quick feedback on those source files. Broad workspace tests and lints omit `target` and run even for edits to a shared toolchain or cross-product dependency.
 
-**Version bootstrap.** The repository installer reads the CLI version from the [root pin](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/tools/install.py). Make the 0.2.0 binary available before activating 0.2.0 manifests. The root pin and the Asymptote Cargo workspace version are both 0.1.3 at this revision. The 0.1.3 reader rejects the new `target` field. The proposed 0.2.0 reader executes literal entries and does not expand old argument placeholders.
-
-<details>
-<summary>asymptote.toml — runner pin and workflow linter</summary>
-
-[Current asymptote.toml](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/asymptote.toml)
-
-```diff
---- a/asymptote.toml
-+++ b/asymptote.toml
-@@ -1,4 +1,4 @@
- # The asymptote this repository needs: every run of another stops, and `tools/install.py` installs this one.
--asymptote = "0.1.3"
-+asymptote = "0.2.0"
-
- # The repository root is the asymptote workspace: its members are the products, each with an asymptote.toml and a lock of its own,
-@@ -69,4 +69,5 @@
- [[tools]]
- id = "actionlint"
-+target = ".github/**"
- group = "repository"
- # GitHub's own schema and expressions in the workflows.
-```
-
-</details>
-
-<details>
-<summary>crates/asymptote/asymptote.toml — optional local values tests</summary>
-
-[Current crates/asymptote/asymptote.toml](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/asymptote/asymptote.toml)
-
-```diff
---- a/crates/asymptote/asymptote.toml
-+++ b/crates/asymptote/asymptote.toml
-@@ -164,2 +164,9 @@
- timeout-seconds = 7200
- inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
-+
-+[[tools]]
-+id = "test/values"
-+group = "local"
-+target = "crates/values/**"
-+run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
-+inputs = ["crates/values", "Cargo.toml", "Cargo.lock", "../../rust-toolchain.toml", "../../.cargo"]
-```
-
-</details>
-
-<details>
-<summary>crates/tastemaker/asymptote.toml — optional local values tests</summary>
-
-[Current crates/tastemaker/asymptote.toml](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/tastemaker/asymptote.toml)
-
-```diff
---- a/crates/tastemaker/asymptote.toml
-+++ b/crates/tastemaker/asymptote.toml
-@@ -178,2 +178,9 @@
- timeout-seconds = 7200
- inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../.."]
-+
-+[[tools]]
-+id = "test/values"
-+group = "local"
-+target = "crates/values/**"
-+run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
-+inputs = ["crates/values", "Cargo.toml", "Cargo.lock", "../../rust-toolchain.toml", "../../.cargo"]
-```
-
-</details>
+**Version bootstrap.** The repository installer reads the CLI version from the [root pin](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/tools/install.py). Make the 0.2.0 binary available before activating 0.2.0 manifests. The root pin and the Asymptote Cargo workspace version are both 0.1.3 at this revision. The 0.1.3 reader rejects the new `target` field. The 0.2.0 reader rejects the former `inputs` field and runs literal commands.
 
 ### Ryo’s existing tool IDs
 
 Public main contains nine provider directories with Cargo packages: css, go, html, json, markdown, python, rust, toml, typescript. The three linter benchmark packages are python/ruff, rust/clippy, typescript/oxlint. The prior runner discovers directories, so the inventory was checked against both the tracked directory tree and its Cargo manifests. The four entries being replaced are `test-language` (nine IDs), `test-bench`, `bench` and `bench-timing` (three IDs each). The published main manifest has no `profile` capture.
 
-The Ryo entries below retain their original groups, inputs, timeouts, nextest filters, affinity, collector arguments, BMF output and tolerances. They intentionally stay eligible on shared-code edits: for instance, each language job builds the whole workspace and its conformance tests read the CLI defaults.
+The Ryo entries below retain their original groups, timeouts, nextest filters, affinity, collector arguments, BMF output and tolerances. They intentionally stay eligible on shared-code edits: for instance, each language job builds the whole workspace and its conformance tests read the CLI defaults.
 
-<details>
-<summary>crates/ryo/asymptote.toml — all four capture entries replaced by explicit TOML</summary>
-
-[Current crates/ryo/asymptote.toml](https://github.com/idiomatic-sh/idiomatic/blob/f4ae3bd802f030ef4a65e593c979723a1962d564/crates/ryo/asymptote.toml)
+<details><summary>View the four proposed TOML diffs</summary>
 
 ```diff
+--- a/asymptote.toml
++++ b/asymptote.toml
+@@ -2 +2 @@
+-asymptote = "0.1.3"
++asymptote = "0.2.0"
+@@ -21 +20,0 @@
+-inputs = ["."]
+@@ -70,0 +70 @@
++target = ".github/**"
+@@ -75 +74,0 @@
+-inputs = [".github"]
+@@ -86 +84,0 @@
+-inputs = ["cz.toml", "ci/scripts/checks/commitizen.py"]
+@@ -114 +111,0 @@
+-inputs = ["."]
+--- a/crates/asymptote/asymptote.toml
++++ b/crates/asymptote/asymptote.toml
+@@ -7 +6,0 @@
+-inputs = [".", "../../rustfmt.toml", "../../rust-toolchain.toml"]
+@@ -17 +15,0 @@
+-inputs = [".", "../../tastemaker", "../.."]
+@@ -39 +36,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -47 +43,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+@@ -53 +49 @@
+-# beyond the workspace (ci/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
++# beyond the workspace (ci/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
+@@ -57 +52,0 @@
+-inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", ".", "../tastemaker", "../.."]
+@@ -65 +59,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -73 +66,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -80 +72,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -88 +79,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -97 +87,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -106 +95,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -114 +102,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -121 +108,0 @@
+-inputs = [".", "../../tools/lints", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -129 +115,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -137 +122,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -146 +130,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
+@@ -155 +138,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -165 +148,6 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../.."]
++
++[[tools]]
++id = "test/values"
++group = "local"
++target = "crates/values/**"
++run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
+--- a/crates/tastemaker/asymptote.toml
++++ b/crates/tastemaker/asymptote.toml
+@@ -8 +7,0 @@
+-inputs = [".", "../ryo", "../../rustfmt.toml", "../../rust-toolchain.toml"]
+@@ -18 +16,0 @@
+-inputs = [".", "../../tastemaker", "../.."]
+@@ -26 +23,0 @@
+-inputs = [".", "../ryo"]
+@@ -36 +32,0 @@
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -44 +39,0 @@
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+@@ -50 +45 @@
+-# beyond the workspace (ci/workflows_test.py RUN_TIME_READS), so its inputs name all of that. The BDD runners and the doctests,
++# beyond the workspace (ci/workflows_test.py RUN_TIME_READS). The BDD runners and the doctests,
+@@ -54 +48,0 @@
+-inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../ryo/Cargo.toml", "../ryo/crates", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -62 +55,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -70 +62,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -79 +70,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -87 +77,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -96 +85,0 @@
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -105 +93,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -113 +100,0 @@
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -120 +106,0 @@
+-inputs = [".", "../ryo", "../../tools/lints", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -128 +113,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -136 +120,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -145 +128,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../.."]
+@@ -154 +136,0 @@
+-inputs = [".", "../ryo", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -169 +150,0 @@
+-inputs = [".", "../ryo/crates", "../ryo/languages", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker/benchmarks"]
+@@ -179 +160,6 @@
+-inputs = [".", "../ryo", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../.."]
++
++[[tools]]
++id = "test/values"
++group = "local"
++target = "crates/values/**"
++run = ["cargo", "test", "--manifest-path", "crates/values/Cargo.toml", "--lib", "--locked", "--offline"]
 --- a/crates/ryo/asymptote.toml
 +++ b/crates/ryo/asymptote.toml
-@@ -121,10 +121,23 @@
-
- [[tools]]
+@@ -7 +6,0 @@
+-inputs = [".", "../../rustfmt.toml", "../../rust-toolchain.toml"]
+@@ -17 +15,0 @@
+-inputs = [".", "../../tastemaker", "../.."]
+@@ -43 +40,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -51 +47,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks"]
+@@ -56,3 +52 @@
+-# The tests of every package under crates/, every feature on. `--workspace` builds every member whatever the filter names, so
+-# the inputs are the whole workspace (`.`), with what ryo's tests read beyond it (../tastemaker, ../../tastemaker) and the
+-# template's entries first. Every test tool of ryo names the same: inputs are coarse and safe. The BDD runners and the doctests,
++# Check the package filter with all workspace features. The BDD runners and the doctests,
+@@ -62 +55,0 @@
+-inputs = ["Cargo.toml", "Cargo.lock", ".config", "crates", "../../rust-toolchain.toml", "../../.cargo", "../../tastemaker", ".", "../tastemaker"]
+@@ -70 +62,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -78 +69,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -87 +77,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -95 +84,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -103 +91,0 @@
+-inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -111 +98,0 @@
+-inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -120,9 +107,18 @@
+-inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+-
+-[[tools]]
 -id = "test-bench"
 -group = "check"
 -# Each linter bench package's own tests (tests.rs), one tool per bench.
 -run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-{lang}-{linter}-benchmark)"]
 -timeout-seconds = 3600
 -inputs = ["languages/{lang}", "languages/{lang}/benchmarks/linters/{linter}", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
++
++[[tools]]
 +id = "test-bench/python/ruff"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-python-ruff-benchmark)"]
 +timeout-seconds = 3600
-+inputs = ["languages/python", "languages/python/benchmarks/linters/ruff", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-bench/rust/clippy"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-rust-clippy-benchmark)"]
 +timeout-seconds = 3600
-+inputs = ["languages/rust", "languages/rust/benchmarks/linters/clippy", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-bench/typescript/oxlint"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "--no-tests=fail", "-E", "package(=idiomatic-sh-ryo-typescript-oxlint-benchmark)"]
 +timeout-seconds = 3600
-+inputs = ["languages/typescript", "languages/typescript/benchmarks/linters/oxlint", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
-
- [[tools]]
-@@ -209,12 +222,65 @@
-
- [[tools]]
+@@ -140 +135,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -149 +143,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../../ci/scripts/checks/cargo_diagnostics.py"]
+@@ -158 +151,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -166 +158,0 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -173 +164,0 @@
+-inputs = [".", "../../tools/lints", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -181 +171,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -189 +178,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -198 +186,0 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker"]
+@@ -207,12 +195,55 @@
+-inputs = [".", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+-
+-
+-[[tools]]
 -id = "test-language"
 -group = "check"
 -# Each language's tests, one tool per directory of `languages` (the capture), each reported on its own. `--workspace` builds
@@ -171,75 +254,74 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 -run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-{lang})"]
 -timeout-seconds = 3600
 -inputs = ["languages/{lang}", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
++
++
++[[tools]]
 +id = "test-language/css"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-css)"]
 +timeout-seconds = 3600
-+inputs = ["languages/css", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/go"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-go)"]
 +timeout-seconds = 3600
-+inputs = ["languages/go", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/html"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-html)"]
 +timeout-seconds = 3600
-+inputs = ["languages/html", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/json"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-json)"]
 +timeout-seconds = 3600
-+inputs = ["languages/json", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/markdown"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-markdown)"]
 +timeout-seconds = 3600
-+inputs = ["languages/markdown", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/python"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-python)"]
 +timeout-seconds = 3600
-+inputs = ["languages/python", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/rust"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-rust)"]
 +timeout-seconds = 3600
-+inputs = ["languages/rust", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/toml"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-toml)"]
 +timeout-seconds = 3600
-+inputs = ["languages/toml", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "test-language/typescript"
 +group = "check"
 +run = ["cargo", "nextest", "run", "--workspace", "--locked", "--all-features", "-E", "package(=idiomatic-sh-ryo-typescript)"]
 +timeout-seconds = 3600
-+inputs = ["languages/typescript", ".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
-
- [[tools]]
-@@ -251,29 +317,54 @@
-
- [[tools]]
+@@ -228 +258,0 @@
+-inputs = [".", "../tastemaker", "../../tastemaker", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -241 +270,0 @@
+-inputs = [".", "../../rust-toolchain.toml", "../../.cargo"]
+@@ -250,4 +279,3 @@
+-inputs = [".", "../../clippy.toml", "../../rust-toolchain.toml", "../../.cargo", "../tastemaker", "../../tastemaker"]
+-
+-[[tools]]
 -id = "bench"
++
++[[tools]]
 +id = "bench/python/ruff"
- group = "bench"
+@@ -255,7 +283 @@
 -# Each linter bench over every project of its language: every default verified against its cases, then ryo and the pinned
 -# reference over each project, any difference a failure, and the run's deterministic measures as one BMF document: what the
 -# cold run leaves in its store (`store-bytes`, `store-files`, held exactly) and the peak memory of each run. The pull request's
@@ -248,14 +330,11 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 -# processor count but four. benchmarks.yml's hand-run bench-seed job seeds the lock on the runner that judges it.
 -run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench", "languages/{lang}/benchmarks/linters/{linter}"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench", "languages/python/benchmarks/linters/ruff"]
- output = "bmf"
- tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
- timeout-seconds = 21600
+@@ -265,4 +287,19 @@
 -inputs = ["languages/{lang}", "languages/{lang}/benchmarks/linters/{linter}", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 -
 -[[tools]]
 -id = "bench-timing"
-+inputs = ["languages/python", "languages/python/benchmarks/linters/ruff", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "bench/rust/clippy"
@@ -264,7 +343,6 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 +output = "bmf"
 +tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
 +timeout-seconds = 21600
-+inputs = ["languages/rust", "languages/rust/benchmarks/linters/clippy", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "bench/typescript/oxlint"
@@ -273,11 +351,10 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 +output = "bmf"
 +tolerance-percent = { peak-rss-bytes = 5, warm-peak-rss-bytes = 5, edited-peak-rss-bytes = 5, store-bytes = 1 }
 +timeout-seconds = 21600
-+inputs = ["languages/typescript", "languages/typescript/benchmarks/linters/oxlint", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "bench-timing/python/ruff"
- group = "bench-timing"
+@@ -270,6 +307 @@
 -# The same run as `bench`, publishing its timing measures alone: the cold, warm and edited runs' CPU and wall seconds, each
 -# rule's verification times and each shape's growth. A shared runner moves them from run to run, so no pull request is judged
 -# by them. It repeats the whole bench, so no workflow runs it (no job runs the bench twice): a developer runs it alone to
@@ -285,11 +362,8 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 -# RAYON_NUM_THREADS=4.
 -run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench-timing", "languages/{lang}/benchmarks/linters/{linter}"]
 +run = ["taskset", "-c", "0-3", "env", "RAYON_NUM_THREADS=4", "cargo", "run", "--locked", "--release", "-p", "idiomatic-sh-ryo-benchmark", "--bin", "ryo-benchmark-collector", "--", "bench-timing", "languages/python/benchmarks/linters/ruff"]
- output = "bmf"
- tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
- timeout-seconds = 21600
+@@ -279 +311,16 @@
 -inputs = ["languages/{lang}", "languages/{lang}/benchmarks/linters/{linter}", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
-+inputs = ["languages/python", "languages/python/benchmarks/linters/ruff", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "bench-timing/rust/clippy"
@@ -298,7 +372,6 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 +output = "bmf"
 +tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
 +timeout-seconds = 21600
-+inputs = ["languages/rust", "languages/rust/benchmarks/linters/clippy", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 +
 +[[tools]]
 +id = "bench-timing/typescript/oxlint"
@@ -307,7 +380,6 @@ The Ryo entries below retain their original groups, inputs, timeouts, nextest fi
 +output = "bmf"
 +tolerance-percent = { cpu-s = 10, wall-s = 15, warm-cpu-s = 10, edited-cpu-s = 10, total-ms = 10, max-case-ms = 10, compile-ms = 10, doubling-ratio = 10, larger-ms = 10 }
 +timeout-seconds = 21600
-+inputs = ["languages/typescript", "languages/typescript/benchmarks/linters/oxlint", ".", "../../tools/install.py", "../../rust-toolchain.toml", "../../.cargo"]
 ```
 
 </details>
