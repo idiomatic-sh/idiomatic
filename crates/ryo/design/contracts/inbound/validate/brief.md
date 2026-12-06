@@ -35,7 +35,7 @@ Paths used below:
 | moves.tsv | every file or range to move, from where, and how it changes (37 rows) |
 | tests.tsv | every test that must pass (15 rows) |
 | sheet.md | the evidence: 5b types, 5c what the implementation does (kinds, check, judge, map each answer), 5d how it is built, 5t Files, 6 proof, 9 checks, Profiling |
-| fit.rs | the compile probes: the moved body, the located diagnostic, the fakes and adapters over the listed ports |
+| tests/fit.rs | the compile probes: the moved body, the located diagnostic, the fakes and adapters over the listed ports |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3):
@@ -368,7 +368,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes match | validate cluster, ports and adapter edges in dataflow.dot against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 C/checks/dataflow.py C` 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace | Builder |
-| K4 | moved body, error mapping and factories type-check | compile fit.rs with warnings denied (B1) | Builder |
+| K4 | moved body, error mapping and factories type-check | compile tests/fit.rs with warnings denied (B1) | Builder |
 | L1 | no language concept | `python3 C/checks/leaks.py C` 0 leaks | Builder |
 | L2 | no linter or rule concept | same | Builder |
 | L3 | relations declared by languages | checks catalog, named, hosted and observation declarations | Builder |

@@ -322,7 +322,7 @@ from pathlib import Path
 
 # Both generated compositions compile the same registration implementation as the SDK fit witness.
 def registration_probe():
-    fit = (Path(__file__).resolve().parents[1] / "edges/sdk/fit.rs").read_text()
+    fit = (Path(__file__).resolve().parents[1] / "edges/sdk/tests/fit.rs").read_text()
     start = fit.index("pub mod registration {")
     end = fit.index("// End typed provider registration.", start)
     return fit[start:end]

@@ -174,7 +174,7 @@ These domain test checks are separate from the three replay checks.
 
 No crate exports test code or consumes another crate’s test code or test inputs. Each crate’s tests and probes cover
 only itself. An implementer exercises its own implementation and mocks foreign interfaces locally.
-Each `fit.rs` checks that its own crate’s listing composes with those mocks.
+Each `tests/fit.rs` checks that its own crate’s listing composes with those mocks.
 
 The section 2 inventory uses the following checks. This includes all nine language providers
 and the benchmark libraries. Production call sites establish external uses. Each placement uses its

@@ -407,7 +407,7 @@ Companions, not primitives:
 | `src/lib.rs` | The concept `mod` lines and the flat `pub use` of what the listing names |
 
 Each crate's tests and compile probes cover only that crate. Use local mocks for other crates' traits and create
-test inputs locally. An implementer tests its own implementation. Its fit.rs checks that its own listing composes
+test inputs locally. An implementer tests its own implementation. Its tests/fit.rs checks that its own listing composes
 and makes no assertions about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
 including `fixtures`. No crate uses another crate's test code or test inputs.
 

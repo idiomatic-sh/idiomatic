@@ -402,7 +402,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | api.txt section headings | Builder |
 | A2 | one trait per concept, each method covered by local service tests | `Lower` (lower, logical, judge); `Passes`, `Partition` named for their dirs (api.txt, USE CASES) | Builder |
 | A3 | each port declared by the crate that uses it | plan owns both consumed seams in USE CASES; PORTS is empty | Builder |
-| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `partition::service::partitioned_rule` (spec.md 5.2; fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
+| A4 | an implementer has everything public | `Steps`, `PartitionedRule` public (api.txt, USE CASES); an outside pass reads calls and replaces a mark; an outside partition reads readers and shape and returns a cut through `partition::service::partitioned_rule` (spec.md 5.2; tests/fit.rs `TallyPasses`, `FixedCut`); the real ones are this crate's services | Builder |
 | A5 | everything else private, with a reason | NO LONGER PUBLIC items are `pub(crate)` or gone (item 3) | Builder |
 | A6 | one factory per adapter; only edges call factories | one `new` per service (api.txt, FACTORIES) | Builder |
 | A7 | built API equals api.txt | `cargo public-api` + `listing-diff.py ryo_plan` prints nothing | Builder |
@@ -435,7 +435,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | G2 | stderr keys and tracing events still produced | n/a: no stderr key or event of its own (sheet 8) | n/a |
 | H1 | Owns is one thing | one value, the plan (sheet section 1) | Builder |
 | H2 | each lever changeable inside the crate | L4, L5, L16, L29(b), L36 ONE-CRATE (levers.md:49-50, 61, 74, 81); L16 and L36 through the seams | Builder |
-| H3 | featureless manifest; private service tests and local doubles | inspect imports, dev dependencies, fit.rs and the own-package all-target build | Builder |
+| H3 | featureless manifest; private service tests and local doubles | inspect imports, dev dependencies, tests/fit.rs and the own-package all-target build | Builder |
 | H4 | public surface has a consumer or belongs to its signature | sheet 5t consumer inventory, B2 normalized listing and private service tests | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 C/checks/check-workorders.py C` | Builder |
 | I2 | moves.tsv covers every file | `coverage.py`; 160 rows accounted for in item 2 | Builder |
@@ -448,7 +448,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | K1 | dataflow.dot nodes and edges match | `LowerService::new`, `PartitionService::new`, `PassesService::new` in ryo_plan::{lower,partition,passes}::service respectively each built by the edges | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
 | K3 | composition probe type-checks | locked workspace and composition probe, BUILD.md step 3.3 | Builder |
-| K4 | adapter fit | compile fit.rs with B1; run its corresponding behavior cases with I1 | Builder and integrator |
+| K4 | adapter fit | compile tests/fit.rs with B1; run its corresponding behavior cases with I1 | Builder and integrator |
 | L1 | no language concept | `leaks.py`; the kinded relations are the catalog's (checks/leaks.py) | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py`; the fixtures' passes cited by neutral names (checks/leaks.py) | Builder |
 | L3 | relations and words come from a language | kinds through `KindVocabularies`, relations through `LowerEnv::Catalog` | Builder |

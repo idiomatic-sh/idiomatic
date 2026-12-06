@@ -1090,7 +1090,7 @@ CROSSED: per call
    from a process-wide counter; released by `Drop for LintUseCaseImpl` through `SchedulerPort::on_owner`;
    `LintUseCaseImpl<E: LintEnv>` and `RowsUseCaseImpl<E: LintEnv>` carry the bound so the `Drop` can be written. Made, a
    reading of the code: build 139's `NEXT_SESSION` (executor.rs:19-20) and `impl Drop for Linter` (entry.rs:82-88); the
-   bound is the compiler's (fit.rs `closes`).
+   bound is the compiler's (tests/fit.rs `closes`).
 12. **What a store failure does to a call.** `KeptRunPort::lookup` answers `Result<Box<dyn KeptCall + '_>,
 CacheError>`: a store
    that cannot be read refuses the request with `Execution` and the store's text; `keep` is infallible: the `cached`

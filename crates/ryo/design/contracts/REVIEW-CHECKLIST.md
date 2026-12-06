@@ -16,7 +16,7 @@ requires, and whether a script or a reader decides it.
 
 ## 2. Scope
 
-Review api.txt, sheet.md, spec.md and the work order (brief.md, moves.tsv, tests.tsv and fit.rs) for every crate.
+Review api.txt, sheet.md, spec.md and the work order (brief.md, moves.tsv, tests.tsv and tests/fit.rs) for every crate.
 Use fresh results. checks/review-prechecks.md is a precheck snapshot. The joined gate is specified in
 gate-outcome.md and gate-nocopy.md.
 
@@ -387,7 +387,7 @@ after following I1's references.
 | J2 | Fate for each ledger trait | Before: checks/check-ledger.py. |
 | J3 | Accurate summary | Before: read summary against api.txt. |
 
-**J1.** Enumerate signature quotes in spec.md, brief.md, api.txt, sheet.md and fit.rs. Compare the complete
+**J1.** Enumerate signature quotes in spec.md, brief.md, api.txt, sheet.md and tests/fit.rs. Compare the complete
 declaration including multiline parameters and bounds at the named revision. Cite the full source for each manual
 check. The script checks annotated prefixes in the listing and sheet.
 
@@ -418,12 +418,12 @@ write. Trace every path step on the listings.
 `checks/dataflow_paths.py`, cold with `-D warnings`, 0 errors 0 warnings. A failure is fixed in the sheets, never in
 the probe.
 
-**K4.** The crate's `fit.rs` checks that its own listing composes, using local inputs and mocks. It asserts nothing
+**K4.** The crate's `tests/fit.rs` checks that its own listing composes, using local inputs and mocks. It asserts nothing
 about another crate's behaviour. It compiles with its stub: probes that use the listing as the moved code must, naming
 only
 the crate, its `IMPORTS:` crates, `std` and the stub's external crates, each with a `///` line naming the finding it
 proves and the build 139 line it mirrors. A reviewer reads it as evidence, and a finding a compiler can prove is
-proven there. Retain fit.rs for each of the 24 folders. Apply BUILD.md's mechanism test to every difference: a
+proven there. Require tests/fit.rs for every active package dossier, including the benchmark consumer. The nine language packages use the provider dossier. Apply BUILD.md's mechanism test to every difference: a
 non-REVERT mechanisms.md fate, an Accepted, Settled or Measured decision, or cited owner words or measurement. A
 Made row can
 record structure or the code's way. Use upgrades.md for the winning mechanism. Verify the behavior cases below in I3
@@ -854,7 +854,7 @@ For I5, K3 and K4 use BUILD.md step 3.3 and checks/stub-workspace.py's locked pr
 the reviewed listings and build 139's crates/ryo/Cargo.lock. In a fresh target directory compile every generated
 package and the composition probe offline with all targets, all features and warnings denied. Include all nine
 language stubs and inspect the copied fit probes. For benchmarks, follow benchmarks/brief.md's stub procedure.
-Register benchmark-consumer using benchmarks/probe-workspace.py and compile its copy of benchmarks/fit.rs.
+Register benchmark-consumer using benchmarks/probe-workspace.py and compile its copy of benchmarks/tests/fit.rs.
 Record the input revision, package list and clean compiler result. Fix a broken contract in the sheets. A build of a
 stub does not exercise an implementation.
 

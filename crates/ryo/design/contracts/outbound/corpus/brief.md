@@ -448,7 +448,7 @@ gives `n` for corpus.
 | K1 | dataflow.dot nodes match listing | factories, port, `implements`/`calls` in dataflow.dot | Builder |
 | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-| K4 | fit witnesses exercise the moved code | fit.rs compiles with warnings denied; I1 runs its behavioral counterparts | Builder |
+| K4 | fit witnesses exercise the moved code | tests/fit.rs compiles with warnings denied; I1 runs its behavioral counterparts | Builder |
 | L1 | no language concept | `python3 $C/checks/leaks.py` 0 leaks | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py | Builder |
 | L3 | engine names no hard-coded relation or word | none named | Builder |

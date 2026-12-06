@@ -48,13 +48,13 @@ Acceptance requires every generated product fit and the composition probe to com
 The instrumentation package is a separately checked dependency.
 Test modules are private and compiled with cfg(test). No crate declares a test-only Cargo feature.
 Tests and probes exercise their own crate with local inputs and mocks.
-PROBES (bead ryo-fmx3.1.13.23.4.175.2): a crate folder's `fit.rs` (write_fit) is that crate's compile probes: plain
+PROBES (bead ryo-fmx3.1.13.23.4.175.2): a crate folder's `tests/fit.rs` (write_fit) is that crate's compile probes: plain
 Rust that uses the listed interface the way the moved code must. It is written as the stub package's integration test
 `tests/fit.rs`, so it sees the crate only through its public interface and may name only the crate, its `IMPORTS:`
 crates, `std` and the stub's external crates (anything else is not a dependency, so the compiler refuses it). The
 generator checks both inputs and outputs for suppressions. A probe file holding `#[allow]` or `#[expect]`
-is refused here. The languages folder's one `fit.rs` goes into each of the nine language stubs, its crate named through
-the alias `lang` (`extern crate ryo_css as lang;`). A folder with no `fit.rs` compiles as before. A probe is checked by the same `cargo check -p <package>
+is refused here. The languages folder's one `tests/fit.rs` goes into each of the nine language stubs, its crate named through
+the alias `lang` (`extern crate ryo_css as lang;`). A probe is checked by the same `cargo check -p <package>
 --all-targets`.
 UNIT (bead ryo-fmx3.1.13.23.4.175.2): a struct line ending `;` (`pub struct instrumentation::Unmeasured;`
 as `cargo public-api` prints a unit struct) is written as a unit struct, so any crate makes its value; a struct line
@@ -90,7 +90,7 @@ EXTERNAL = {"zerocopy": '{ version = "=0.8.63", features = ["derive"] }', "strum
             "tracing-subscriber": '{ version = "=0.3.23", default-features = false, features = ["fmt", "registry", "std"] }',
             "sysinfo": '{ version = "=0.39.6", default-features = false, features = ["system"] }'}
 # Compile dispatch and capture probes against the real independent instrumentation package.
-instrumentation_package = Path(ROOT).resolve().parents[3] / "tools/instrumentation"
+instrumentation_package = Path(schemas.REPO) / "tools/instrumentation"
 EXTERNAL["instrumentation"] = '{ package = "idiomatic-instrumentation", path = ' + json.dumps(str(instrumentation_package)) + ' }'
 RELATIONS = [(module, entry[0]) for module, entry in schemas.declarations().items()]
 NOTATION = [(r"\balloc::boxed::Box\b", "Box"), (r"\balloc::vec::Vec\b", "Vec"), (r"\balloc::string::String\b", "String"),
@@ -1317,25 +1317,29 @@ def write(crates):
             path = os.path.join(cdir, "src", *m[:-1], (m[-1] + ".rs") if m else "lib.rs")
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "w").write("\n".join(text) + "\n")
-        if fit: write_fit(c, cdir, fit)
+        write_fit(c, cdir, fit)
     members.append(write_probe(crates))
     open(os.path.join(OUT, "Cargo.toml"), "w").write(
         '[workspace]\nresolver = "3"\nmembers = [\n' + "".join(f'    "{m}",\n' for m in members) + "]\n")
     if LOCK: shutil.copy(LOCK, os.path.join(OUT, "Cargo.lock"))
 
 
-def fit_text(c):
-    """the crate folder's `fit.rs` (PROBES), or "" when the folder has none"""
-    f = os.path.join(ROOT, c.folder, "fit.rs")
-    if not os.path.exists(f): return ""
-    body = open(f).read()
-    if re.search(r"#!?\[\s*(allow|expect)\b", body): sys.exit(f"{c.folder}/fit.rs: a probe writes no #[allow]")
+def fit_text(c, contracts=ROOT):
+    """the required Cargo integration test source from the owning dossier"""
+    source = Path(contracts, c.folder, "tests", "fit.rs")
+    if not source.is_file():
+        sys.exit(f"missing required fit probe: {source}")
+    body = source.read_text()
+    if not body.strip():
+        sys.exit(f"empty fit probe: {source}")
+    if re.search(r"#!?\[\s*(allow|expect)\b", body):
+        sys.exit(f"{source}: a probe writes no #[allow]")
     return body
 
 def write_fit(c, cdir, body):
-    """PROBES: the crate's `fit.rs` as its integration test `tests/fit.rs`: the crate seen through its public interface;
-    its top-level declarations form the public interface of the compile witness"""
-    head = [f"//! {c.pkg}: {c.folder}/fit.rs, the crate's compile probes against its stub (never run); throwaway.",
+    """Emit the dossier's fit probe as a Cargo integration test. Its public interface consists of
+    the top-level declarations witnessing the package's public contract."""
+    head = [f"//! {c.pkg}: {c.folder}/tests/fit.rs, the crate's compile probes against its stub (never run); throwaway.",
             ]
     body = re.sub(r"^(fn|const fn|struct|enum|type|trait|const|mod) (?!_\b)", r"pub \1 ", body, flags=re.M)
     if c.folder == "languages":

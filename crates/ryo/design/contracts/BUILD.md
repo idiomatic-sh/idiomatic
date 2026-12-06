@@ -180,7 +180,7 @@ STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scr
 Require 31 workspace members including the probe, all fit targets, SDK test composition, no errors or warnings.
 Benchmark process/tool probes run separately as benchmarks/brief.md specifies. In the isolated builder harness
 use absolute paths to generated dependencies, the pinned lock, build-139 toolchain and inherited Rust/Clippy lints.
-D8: Each crate's tests and fit.rs probes cover only that crate, using local mocks of other crates' production traits.
+D8: Each crate's tests and tests/fit.rs probes cover only that crate, using local mocks of other crates' production traits.
 A fit probe checks the crate's own listing composes. No crate exports test code or has a Cargo feature for tests,
 including fixtures. No crate consumes another crate's test code or test inputs. Keep cases, fakes and helpers private.
 One coordinator releases the next wave only after the integrator's wave gate passes. No builder negotiates changes

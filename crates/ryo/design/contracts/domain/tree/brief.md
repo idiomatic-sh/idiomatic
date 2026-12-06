@@ -415,7 +415,7 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
    | K1 | dataflow.dot matches | tree trait and implementation edges in dataflow.dot | Integrator |
    | K2 | dataflow.py passes | `python3 checks/dataflow.py` | Integrator |
    | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
-   | K4 | moved behavior compiles | fit.rs exercises the visible prefix, decoded reads, bitmap clauses and local implementation tests | Builder |
+   | K4 | moved behavior compiles | tests/fit.rs exercises the visible prefix, decoded reads, bitmap clauses and local implementation tests | Builder |
    | L1 | no language concept | `python3 checks/leaks.py` | Builder |
    | L2 | no rule or linter concept | leaks.py | Builder |
    | L3 | engine names nothing a language declares | names no relation | Builder |

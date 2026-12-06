@@ -596,7 +596,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/operators/api.txt` shows the four section boundaries in order | Builder |
 | A2 | one trait per concept, named for its directory | `Prepare`, `Run`, `OperatorCatalog`, `Compare`, `Kernels` (with its handle `KernelPrepare`), `Stops` in their interface.rs | Builder |
 | A3 | each port declared by its user | `PlanInputs<S>`, `Resources` declared here because `Run` uses them | Builder (read) |
-| A4 | everything to implement a port is public | listing-diff clean; fit.rs implements both ports locally | Builder |
+| A4 | everything to implement a port is public | listing-diff clean; tests/fit.rs implements both ports locally | Builder |
 | A5 | everything else private, with a reason | the three item collections and `FileBuffers::store` are `pub(crate)` | Builder |
 | A6 | one factory per adapter, only edges call factories | one `new` per service; `with` is the kernels adapter's swap builder; Integrator's `tm check` (`factory-calls`) | Builder; Integrator |
 | A7 | built public API equals api.txt line for line | section 5 B2 prints nothing | Builder |
@@ -749,7 +749,7 @@ affected migrated consumers before stacking dependent work. Keep generated-inter
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets --all-features --offline` | exits 0 with no warning |
-| B2 | normalized item inventory agrees; B1, fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B2 | normalized item inventory agrees; B1, tests/fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy is clean | `cargo clippy --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets -- -D warnings` | passes |
 | B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |

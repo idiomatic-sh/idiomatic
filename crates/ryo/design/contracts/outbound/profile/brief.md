@@ -45,7 +45,7 @@ evidence repository). "Script" lines are run from $C.
 | moves.tsv | every file to write (65 rows: the crate, its build 139 inputs, the profiler package) |
 | tests.tsv | every test that must pass (18 rows) |
 | sheet.md | the evidence: section 1 (the design), section 5 (each listed item), section 5t (the file tree), section 9 (directions) |
-| fit.rs | compile probes: a run-counters adapter and a depth switch of the shapes below, written in safe Rust against the listing |
+| tests/fit.rs | compile probes: a run-counters adapter and a depth switch of the shapes below, written in safe Rust against the listing |
 | ../../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack; outbound/scheduler's crate is the model of a port with adapters and a factory |
 
 Your dependencies are the generated stubs (BUILD.md section 3 step 3); the crate is its own workspace root in your
@@ -404,7 +404,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | C4 | injected types generic | n/a: nothing is injected into this crate; no type parameter anywhere | - |
 | C5 | `dyn` only where crossed once | static tool calls: `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | engine crates never name it (`instruments-composed-at-edge`) | Integrator |
-| C7 | a fixture can implement the trait; a test drives fakes | fit.rs implements both ports locally and drives its local run-counters implementation from the owner and a joined worker | Builder |
+| C7 | a fixture can implement the trait; a test drives fakes | tests/fit.rs implements both ports locally and drives its local run-counters implementation from the owner and a joined worker | Builder |
 | D1 | spec matches namespace | outbound: `nu-hex` 0.4.1 with port 0.3.5 (`nu-hex-profile`, tm-entries.md 10d) | Integrator |
 | D2 | files are concept dir + primitive | `python3 checks/check-files.py C` prints nothing for profile; tree equals section 3 item 1 | Builder |
 | D3 | one trait per concept, implemented in service.rs | the port's traits `InstrumentsPort` and its extension `RunClocksPort` in interface.rs, implemented in each `adapter.rs` and the local test | Builder |
@@ -428,7 +428,7 @@ workload attributes exactly zero Ir to ryo_profile. Profile the tools on their o
 | I2 | moves.tsv covers every file | `python3 checks/coverage.py` 0 failures | Builder |
 | I3 | tests carried or explained; contract tests per adapter | the README default-on test covers the moved trace path; one direct test per adapter and a joined-clone output test | Builder |
 | I4 | DONE WHEN commands run as written | section 5 | Builder |
-| I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0, `fit.rs` included | Builder |
+| I5 | contracts compile together | `python3 checks/stub-workspace.py` + cargo check 0/0, `tests/fit.rs` included | Builder |
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
 | J2 | ledger has no trait without a fate | `python3 checks/check-ledger.py` | Builder |
 | J3 | spec matches the listing | spec.md section 5 against api.txt | Builder |

@@ -560,7 +560,7 @@ C = the contracts folder (`$SHEETS`).
 | K1 | dataflow.dot matches the listing | SDK and CLI build their four selected units; each unit implements its interface | Builder (read) |
 | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for relations | Integrator |
 | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
-| K4 | every moved fit operation compiles and its behavior runs | fit.rs against the listing, B3/B4/B5 and I1/I2 exercise the local implementations | Builder and Integrator |
+| K4 | every moved fit operation compiles and its behavior runs | tests/fit.rs against the listing, B3/B4/B5 and I1/I2 exercise the local implementations | Builder and Integrator |
 | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; the two one-language items of moves.tsv rows 243-246 and 279-282 absent | Builder |
 | L2 | no linter or rule concept | same `leaks.py` run | Builder |
 | L3 | every relation, kind, word named comes from a language | one-language relations left for their languages; `tree_reading` replaces name matches (sheet.md 5L) | Builder |

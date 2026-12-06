@@ -43,7 +43,7 @@ One paragraph: what the crate owns, and why it exists as its own crate.
 |---|---|---|---|
 | Copy sheet IMPORTS, including none | Exact manifest versions | Named listing callers | Actual cadence |
 
-Each crate's tests and fit.rs probe cover only itself. Create test inputs locally and mock other crates' traits
+Each crate's tests and tests/fit.rs probe cover only itself. Create test inputs locally and mock other crates' traits
 locally. Test each implementation in its own crate. The probe checks that the crate's own listing composes and
 asserts nothing about another crate's behaviour. No crate exports test code or has a Cargo feature for tests,
 including `fixtures`. No crate uses another crate's test code or test inputs.

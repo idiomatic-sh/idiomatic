@@ -555,7 +555,7 @@ and reading operations. Contract bounds include the complete trait an implementa
 | ProfileUseCase | profile | Caller, f4ae3bd802:crates/ryo/languages/python/benchmarks/linters/ruff/composition/profile.rs:15 |
 | ProfileToolsPort | threads, prepare, dumps, write, heap_total, heap_report, cpu_invocation, cpu_report, receipt | Implementation/bound, f4ae3bd802:crates/ryo/crates/benchmark/src/inbound/use_cases/profile/use_case.rs:28 |
 
-A whole-word scan of other api.txt and fit.rs files and checks/dataflow_paths.py found no occurrence of these names.
+A whole-word scan of other api.txt and tests/fit.rs files and checks/dataflow_paths.py found no occurrence of these names.
 
 LoadReadings, LoadReading, LoadAverage, Deadline, AnswerCapture, WorkspacePrefix, OutputAgreement, ProviderTarget,
 ProviderSetting, ProviderError, SortedFindings, observe_before, AllocationCount, RequestedBytes, ResidentBytes,

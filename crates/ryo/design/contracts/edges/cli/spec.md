@@ -368,6 +368,6 @@ Places with deliberately no point: one cell rendered (per cell).
 | Item | Owner | Why it is open |
 |---|---|---|
 | whether `RowsUseCase::rows`'s table matches the 45 frozen recorded(steady(result)) snapshots byte for byte | builder of inbound/lint, integrator | not run until the crates compile together (lint sheet section 11) |
-| whether `ryo_store::Stores` implements what `LintPorts` needs at run time | builder of outbound/store | the composition type-checks in this crate's `fit.rs` against the stubs; the table spike proves the bodies |
+| whether `ryo_store::Stores` implements what `LintPorts` needs at run time | builder of outbound/store | the composition type-checks in this crate's `tests/fit.rs` against the stubs; the table spike proves the bodies |
 | whether Tastemaker passes on the new tree (`edges-apart`, cli 0.14.1, allowlist) | integrator | `tm check` runs at integration (brief section 5) |
 | Frozen scan on TypeScript, Rust and cross-file rules | integrator | Ten-worker cells must hold build 139; prototype cross-file evidence covers only the vec driver. Layered dictionaries and shared constant tables are outside section 4. |

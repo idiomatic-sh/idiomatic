@@ -246,7 +246,7 @@ calls. `new(LanguageRegistrations, WorkerPool, C: cache::KeptRun)` takes the cal
 `Cache` enum
 (spec.md section 9); `instrumented(.., C, K: Instruments, R: SessionReportPort)` is `new` with the caller's kit and
 session report (the metered images and the harness; `new` passes `InstrumentsOff` and `report::off()`; owner D6). `K`
-needs no bound of its own: `Instruments` is `'static` (ledger L1), so `Box<dyn LintUseCase>` over it compiles (fit.rs,
+needs no bound of its own: `Instruments` is `'static` (ledger L1), so `Box<dyn LintUseCase>` over it compiles (tests/fit.rs,
 `instrumented`). `Linter` holds one private field, `Box<dyn ryo_lint::LintUseCase>`, over the private `Measured<U, K> {
 inner: U, kit: K }` (`src/domain/wiring/types.rs`): its `lint` answers an empty list before any work, as build 139:
 
@@ -522,7 +522,7 @@ are moved, not redesigned.
 ### 5r. The composition
 
 This is the composition `checks/dataflow_paths.py` `compose_ports` writes and the composition probe type-checks, spelled
-with the SDK's own marker names, each generic over the kit; `edges/sdk/fit.rs` compiles it as written here (`compose`,
+with the SDK's own marker names, each generic over the kit; `edges/sdk/tests/fit.rs` compiles it as written here (`compose`,
 `instrumented`, `rows`), 0 errors, 0 warnings. Every line is build 139's wiring moved, not a new mechanism; every
 constructor is its listing's.
 
@@ -932,7 +932,7 @@ Applied to this crate from the other crates' "Needs other crates" lists; the lin
   `LanguageRegistrations` from its caller. IMPORTS names `tree` (`LocateService`). The store is `Arc<dyn
   ryo_lint::KeptRunPort>` in
   `LintPorts.kept_run`. The ledger's constructor shapes (L24, L29, L39, L47, L51, L66) are written in 5r and compiled by
-  `edges/sdk/fit.rs` and the composition probe.
+  `edges/sdk/tests/fit.rs` and the composition probe.
   edges/sdk/tests.tsv owns `validate_accepts_each_operator_example`. tm-entries.md: the SDK spec's `reexports` example
   names `ryo_lint::PathGlobsError`, `test-contracts` lists 5r's paths, `the-sdk-picks-nothing-below` is placed.
   check-files.py admits the sdk spec's `resource` template. DECIDED 20.8, 20.9.

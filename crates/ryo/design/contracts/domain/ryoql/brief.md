@@ -81,7 +81,7 @@ Your dependencies are the generated stubs (BUILD.md section 3 step 3):
    [[test]] bdd, harness = false        [[bench]] performance, path benches/performance.rs, harness = false
    ```
 
-   Local tests and fit.rs mock Instruments, Catalog and OperatorCatalog. Test all three RyoQL services directly using
+   Local tests and tests/fit.rs mock Instruments, Catalog and OperatorCatalog. Test all three RyoQL services directly using
    private cases.
    No Cargo features. No regex-automata, regex-syntax, ryo_language, ryo_matching, ryo_values (they leave with the older
    lowering): not ryo_language (RenderContext goes with rendering), not matching (names_kind is operators' Compare), not

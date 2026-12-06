@@ -570,7 +570,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes match listing | dataflow.dot:22-38 against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 "$C"/checks/dataflow.py "$C"` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, 0 errors 0 warnings | Builder |
-| K4 | moved calls fit their public types | lock and compile fit.rs with all features, targets and warnings denied; I1 runs the behavior cases | Builder |
+| K4 | moved calls fit their public types | lock and compile tests/fit.rs with all features, targets and warnings denied; I1 runs the behavior cases | Builder |
 | L1 | no language concept | `python3 "$C"/checks/leaks.py "$C"` 0 leaks | Builder |
 | L2 | no linter or rule concept | same | Builder |
 | L3 | relations declared by languages | host relations declared by the host (`HostRelation.declaration`), never named by lint | Builder |

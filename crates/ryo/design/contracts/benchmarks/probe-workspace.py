@@ -135,7 +135,7 @@ def register(out):
 """
     (directory / "src/lib.rs").write_text(private + "".join(f"pub use {name};\n" for name in packages))
     crate = SimpleNamespace(pkg=PACKAGE, folder="benchmarks")
-    generator["write_fit"](crate, str(directory), (HERE / "fit.rs").read_text())
+    generator["write_fit"](crate, str(directory), generator["fit_text"](crate, HERE.parent))
 
 
 if __name__ == "__main__":

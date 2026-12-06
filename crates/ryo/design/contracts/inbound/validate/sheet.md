@@ -502,7 +502,7 @@ CROSSED: per request
   three.
 - `OperatorName::Join` (decision 4) and operators' `StepCount (u64)` (review B3) are on their listings. Needs
   edges/cli: `query validate` composes `new(ValidatePorts { check: factory::ryoql(check, kit.clone()), judge:
-  factory::plan(lower, kit.clone()), language, instruments })` (the cli sheet composes it so; `fit.rs` `composed`
+  factory::plan(lower, kit.clone()), language, instruments })` (the cli sheet composes it so; `tests/fit.rs` `composed`
   compiles
   it).
 - On success only, summary walks the linked steps in first-use order. Include catalog and language-named reads;
