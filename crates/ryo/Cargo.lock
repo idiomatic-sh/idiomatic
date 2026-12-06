@@ -1330,7 +1330,6 @@ dependencies = [
  "idiomatic-sh-ryo",
  "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-css",
- "idiomatic-sh-ryo-execution",
  "idiomatic-sh-ryo-go",
  "idiomatic-sh-ryo-html",
  "idiomatic-sh-ryo-json",
@@ -1372,7 +1371,6 @@ dependencies = [
  "idiomatic-sh-ryo-core",
  "idiomatic-sh-ryo-execution",
  "idiomatic-sh-ryo-language",
- "idiomatic-sh-ryo-matching",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
@@ -1402,12 +1400,10 @@ version = "0.2.0"
 dependencies = [
  "idiomatic-sh-ryo-execution",
  "idiomatic-sh-ryo-execution-domain",
- "idiomatic-sh-ryo-language",
  "idiomatic-sh-ryo-matching",
  "idiomatic-sh-ryo-query_language",
  "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-values",
- "thiserror 2.0.20",
 ]
 
 [[package]]
@@ -1486,7 +1482,6 @@ dependencies = [
  "idiomatic-sh-ryo-json",
  "idiomatic-sh-ryo-sdk",
  "jsonc-parser",
- "serde_json",
  "strum",
 ]
 
@@ -1544,7 +1539,6 @@ version = "0.2.0"
 dependencies = [
  "divan",
  "idiomatic-sh-ryo-python",
- "idiomatic-sh-ryo-relations",
  "idiomatic-sh-ryo-sdk",
  "num-bigint 0.4.8",
  "object 0.37.3",
