@@ -40,3 +40,8 @@ specs = [
   { spec = "idiomatic.arch/ci", include = ["ci"], description = "The release job, the workflows' test and the scripts under ci/, each placed." },
   { spec = "idiomatic.arch/workflows", include = [".github/workflows"], description = "The workflows, each a thin edge over one `asymptote check` call." },
 ]
+
+[[rules]]
+rule = "idiomatic.arch/global-tool-dependencies"
+include = ["tools/**/Cargo.toml"]
+description = "A repository-wide tool may import external packages and other global tools. Product-owned crates, including their tools and fixtures, stay downstream."

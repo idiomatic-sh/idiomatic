@@ -6,6 +6,9 @@ dependencies = ["idiomatic.arch", "idiomatic.benchmarks"]
 [packages."idiomatic.arch"]
 path = "tastemaker"
 
+[packages."idiomatic.arch".rules]
+global-tool-dependencies = "0.1.0"
+
 [packages."idiomatic.arch".specs]
 ci = "0.2.0"
 workflows = "0.2.0"
