@@ -35,6 +35,7 @@ def check_archive():
     """Runs inside the mount/network namespace, where no checkout or existing build is mounted."""
     if Path("/workspaces").exists() or os.environ.get("RUSTFLAGS") or shutil.which("ryo"):
         raise ValueError("isolated environment contains a product or caller configuration")
+    run("cargo", "fmt", "--all", "--", "--check", cwd=PACKAGE)
     features = tomllib.loads((PACKAGE / "Cargo.toml").read_text())["features"]
     modes = [([], "api.txt"), *((["--features", feature], f"api-{feature}.txt") for feature in features if feature != "default")]
     if len(modes) > 1:
@@ -82,7 +83,7 @@ def archive(output_parent, api_tool):
         mounts += ["--ro-bind", "/etc/alternatives", "/etc/alternatives"]
     if Path("/lib64").exists():
         mounts += ["--ro-bind", "/lib64", "/lib64"]
-    for tool in ["cargo", "rustc", "rustdoc", "cargo-clippy", "clippy-driver"]:
+    for tool in ["cargo", "rustc", "rustdoc", "cargo-clippy", "clippy-driver", "cargo-fmt", "rustfmt"]:
         mounts += ["--symlink", "rustup", "/cargo/bin/" + tool]
     target = output_parent / "empty-target"
     target.mkdir()
