@@ -23,6 +23,9 @@ impl From<TextId> for u32 {
     }
 }
 
+/// Eight bytes of an encoded exclusive symbol count.
+pub(super) type EncodedTextCount = [u8; 8];
+
 /// Exclusive end of the addressable slots, including reserved entries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TextCount(pub(crate) u64);
