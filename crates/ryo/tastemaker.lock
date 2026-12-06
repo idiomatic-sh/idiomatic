@@ -253,7 +253,7 @@ domain-benchmarks = "0.2.0"
 language = "0.5.4"
 legacy-domain = "0.1.0"
 provider-imports = "0.2.0"
-replay-runner = "0.1.0"
+replay-runner = "0.1.1"
 
 [packages."idiomatic.ryo".templates]
 rustdoc-listing-probe = "0.1.0"

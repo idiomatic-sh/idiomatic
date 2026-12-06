@@ -1,5 +1,6 @@
 //! Verified artifacts and point counts read from one capture.
-use std::{collections::BTreeMap, path::PathBuf};
+use ryo_measure::{RowsIn, RowsOut};
+use std::{borrow::Borrow, collections::BTreeMap, fmt, path::PathBuf};
 
 #[derive(Debug)]
 /// Verified bytes, identities and independent expectations for one capture.
@@ -7,22 +8,22 @@ pub(crate) struct Artifacts {
     /// Point expectations in manifest order.
     pub points: Vec<RecordedPoint>,
     /// Logical operation counts keyed by case identity.
-    pub operations: BTreeMap<String, u64>,
+    pub operations: BTreeMap<RecordedOperation, Calls>,
     /// Verified artifact bytes keyed by their relative paths.
-    pub files: BTreeMap<PathBuf, Vec<u8>>,
-    /// Total input rows.
+    pub files: BTreeMap<PathBuf, VerifiedArtifactBytes>,
+    /// Input paths in manifest order.
     pub inputs: Vec<PathBuf>,
     /// SHA-256 of the manifest bytes.
-    pub digest: String,
+    pub digest: CaptureManifestDigest,
 }
 
 #[derive(Debug)]
 /// The independent reference observation for a named point.
 pub(crate) struct RecordedPoint {
     /// Case that should emit this point.
-    pub operation: String,
+    pub operation: RecordedOperation,
     /// Stable point name in the production program.
-    pub name: String,
+    pub name: RecordedName,
     /// The observed call, input and output counts.
     pub counts: PointCounts,
 }
@@ -31,9 +32,63 @@ pub(crate) struct RecordedPoint {
 /// Counts reported at a single instrumentation point.
 pub(crate) struct PointCounts {
     /// Number of completed calls.
-    pub calls: u64,
+    pub calls: Calls,
     /// Total input rows.
-    pub inputs: u64,
+    pub inputs: RowsIn,
     /// Total output rows.
-    pub outputs: u64,
+    pub outputs: RowsOut,
+}
+
+/// Stable case identity read from a capture manifest.
+#[derive(Debug, Ord, PartialOrd, Eq, PartialEq)]
+pub(crate) struct RecordedOperation(pub String);
+
+impl Borrow<str> for RecordedOperation {
+    fn borrow(&self) -> &str {
+        &self.0
+    }
+}
+
+/// Recorded point identity, borrowed from instrumentation or owned by a loaded capture.
+#[derive(Clone, Debug, Ord, PartialOrd, Eq, PartialEq)]
+pub(crate) struct RecordedName(pub std::borrow::Cow<'static, str>);
+
+impl fmt::Display for RecordedName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+/// Number of observed calls or logical operations.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Calls(pub u64);
+
+impl fmt::Display for Calls {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(&self.0, f)
+    }
+}
+
+/// Bytes that passed the digest check for a declared artifact.
+#[derive(Debug)]
+pub(crate) struct VerifiedArtifactBytes(pub Vec<u8>);
+
+/// Hexadecimal SHA-256 of the capture manifest.
+#[derive(Debug)]
+pub(crate) struct CaptureManifestDigest(pub String);
+
+impl fmt::Display for CaptureManifestDigest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl Default for PointCounts {
+    fn default() -> Self {
+        Self {
+            calls: Calls::default(),
+            inputs: 0.into(),
+            outputs: 0.into(),
+        }
+    }
 }

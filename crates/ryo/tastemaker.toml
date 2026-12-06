@@ -742,6 +742,11 @@ test-contracts = [
 ]
 apart = "crates/languages"
 allowed-paths = [
+  # These named dev boundaries decode OS arguments and external artifact/Divan formats, or render errors.
+  "crates/benchmark/replay/src/arguments.rs",
+  "crates/benchmark/replay/src/outbound/capture/adapters/toml/schemas.rs",
+  "crates/benchmark/replay/src/report.rs",
+  "crates/benchmark/replay/src/error.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
