@@ -1848,3 +1848,7 @@ inventory = [
 template = "idiomatic.arch/unchecked"
 file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/spans.tsv"
 description = "The production span records declared by the sibling capture manifest."
+
+[[rules]]
+rule = "idiomatic.ryo/must-use-reason"
+include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]

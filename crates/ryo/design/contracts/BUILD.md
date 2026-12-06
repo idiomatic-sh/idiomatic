@@ -160,6 +160,15 @@ real-data replays and compare the checked answers and costs on the same capture.
 check scoped to the package and all other applicable lints from section 5. Record commands, revision,
 results and remaining findings.
 
+When a Rust declaration uses `#[must_use]`, put the reason at the declaration, for example
+`#[must_use = "Dropping the guard releases the lock."]`. The compiler shows this message to
+the caller. Tastemaker's `idiomatic.ryo/must-use-reason` checks the built-in attribute on
+all Ryo package source and test targets, including attributes inside `cfg_attr`. It requires a
+string literal containing a non-whitespace character after Rust decodes it. A raw string is
+valid. Macro expressions such as `concat!(…)` and `include_str!(…)` must be replaced by the
+literal reason. Tastemaker checks written attributes before macro expansion. Review checks that
+the reason explains the consequence of ignoring this particular result.
+
 When a public contract changes, compile every already migrated consumer affected by that contract
 against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
 the new revision. A package passes when all applicable checks pass and findings are resolved.
