@@ -19,9 +19,8 @@ fn table_ports_compose_on_one_worker() {
     assert_eq!(cursor.at(0.into()), cells[0]);
 }
 
-mod support {
-    include!("../../tests/support/mod.rs");
-}
+#[path = "../../tests/support/ports.rs"]
+mod support;
 
 use crate::{CellKind, StoreFactory as _, StoredRead as _, TableRead as _, Tables as _};
 use support::store_factory::fake::Factory;

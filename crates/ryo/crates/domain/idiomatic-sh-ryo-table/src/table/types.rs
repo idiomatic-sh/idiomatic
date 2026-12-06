@@ -31,7 +31,12 @@ pub(super) type EncodedPosition = [u8; 4];
     zerocopy::IntoBytes,
     zerocopy::Immutable,
 )]
-pub struct CellWord(pub(super) u64);
+pub struct CellWord(u64);
+
+/// Wrap the storage used by the cell word.
+pub(super) const fn wrap_cell_word(value: u64) -> CellWord {
+    CellWord(value)
+}
 
 impl From<u64> for CellWord {
     fn from(value: u64) -> Self {
@@ -63,7 +68,12 @@ impl From<Half> for u32 {
 
 /// A count of logical items.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Count(pub(super) usize);
+pub struct Count(usize);
+
+/// Wrap the storage used by the count.
+pub(super) const fn wrap_count(value: usize) -> Count {
+    Count(value)
+}
 
 impl From<usize> for Count {
     fn from(value: usize) -> Self {
@@ -79,7 +89,12 @@ impl From<Count> for usize {
 
 /// The position of an element in a file tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Position(pub(super) u32);
+pub struct Position(u32);
+
+/// Wrap the storage used by the position.
+pub(super) const fn wrap_position(value: u32) -> Position {
+    Position(value)
+}
 
 impl From<u32> for Position {
     fn from(value: u32) -> Self {
@@ -95,7 +110,12 @@ impl From<Position> for u32 {
 
 /// A byte offset in a file.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Offset(pub(super) u32);
+pub struct Offset(u32);
+
+/// Wrap the storage used by the offset.
+pub(super) const fn wrap_offset(value: u32) -> Offset {
+    Offset(value)
+}
 
 impl From<u32> for Offset {
     fn from(value: u32) -> Self {
@@ -159,7 +179,12 @@ impl From<RowNumber> for u32 {
 
 /// The borrowed text of a name.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct NameText<'a>(pub(super) &'a str);
+pub struct NameText<'a>(&'a str);
+
+/// Borrow a column spelling for a checked name.
+pub(super) const fn wrap_name(text: &str) -> NameText<'_> {
+    NameText(text)
+}
 
 impl<'a> From<&'a str> for NameText<'a> {
     fn from(value: &'a str) -> Self {
@@ -175,7 +200,17 @@ impl<'a> From<NameText<'a>> for &'a str {
 
 /// The owned spelling of a column.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ColumnName(pub(super) Box<str>);
+pub struct ColumnName(Box<str>);
+
+/// Wrap the storage used by the column name.
+pub(super) const fn wrap_column_name(value: Box<str>) -> ColumnName {
+    ColumnName(value)
+}
+
+/// Move the existing owned spelling out of its column name.
+pub(super) fn into_spelling(value: ColumnName) -> Box<str> {
+    value.0
+}
 
 impl AsRef<str> for ColumnName {
     fn as_ref(&self) -> &str {

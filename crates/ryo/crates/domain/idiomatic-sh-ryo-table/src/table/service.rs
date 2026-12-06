@@ -8,7 +8,10 @@ use super::types::{
     ShapeColumn, WordMap, WordRenumbering,
 };
 use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
-use super::types::{FileDictionary, ReservedDictionary};
+use super::types::{
+    FileDictionary, ReservedDictionary, into_spelling, wrap_cell_word, wrap_column_name,
+    wrap_count, wrap_name, wrap_position,
+};
 use std::rc::Rc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -18,7 +21,7 @@ impl std::hash::Hash for CellWord {
     where
         H: std::hash::Hasher,
     {
-        self.0.hash(state);
+        u64::from(*self).hash(state);
     }
     fn hash_slice<H>(data: &[Self], state: &mut H)
     where
@@ -128,37 +131,37 @@ pub const fn name_literal<const N: usize>(bytes: &EncodedColumnName<N>) -> NameT
         Err(_) => (EMPTY_NAME, false),
     };
     assert!(valid, "names must be UTF-8");
-    NameText(name)
+    wrap_name(name)
 }
 
 impl From<String> for ColumnName {
     fn from(value: String) -> Self {
-        Self(value.into_boxed_str())
+        wrap_column_name(value.into_boxed_str())
     }
 }
 
 impl From<ColumnName> for String {
     fn from(value: ColumnName) -> Self {
-        value.0.into_string()
+        into_spelling(value).into_string()
     }
 }
 
 /// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded word as the table cell value"]
 pub const fn cell_word_from_le_bytes(bytes: EncodedCellWord) -> CellWord {
-    CellWord(u64::from_le_bytes(bytes))
+    wrap_cell_word(u64::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded count when specifying the number of items"]
 pub const fn count_from_le_bytes(bytes: EncodedCount) -> Count {
-    Count(usize::from_le_bytes(bytes))
+    wrap_count(usize::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
 #[must_use = "use the decoded position to identify a node in the file tree"]
 pub const fn position_from_le_bytes(bytes: EncodedPosition) -> Position {
-    Position(u32::from_le_bytes(bytes))
+    wrap_position(u32::from_le_bytes(bytes))
 }
 
 /// The columns in declaration order.

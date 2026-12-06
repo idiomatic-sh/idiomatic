@@ -1,11 +1,7 @@
 //! Register the table benchmarks at their public Divan paths and run paired reports.
 
 /// Replay cases and growth inputs for each table service.
-mod suites {
-    pub(crate) mod row_key;
-    pub(crate) mod row_lookup;
-    pub(crate) mod table;
-}
+mod suites;
 use suites::{row_key, row_lookup, table};
 
 /// The measurement operations present in a complete run.

@@ -1,9 +1,7 @@
 //! Benchmarks for a bare operation and the default adapter.
 
 /// Registered package replay suites.
-mod suites {
-    pub(crate) mod instruments;
-}
+mod suites;
 
 /// Named Divan comparisons required in the completed report.
 const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];

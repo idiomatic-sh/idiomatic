@@ -713,6 +713,17 @@ native-suite-modules = [
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"lookup/contracts_suite.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
   { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs", arguments = '"intern/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"row_lookup/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"store_factory/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs", arguments = '"table/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"row_key/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs", arguments = '"table/allocations_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"support/ports.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs", arguments = '"support/row_lookup/builder.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/tests/allocations.rs", arguments = '"support/ports.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-table/src/table/interface_test.rs", arguments = '"../../tests/support/ports.rs"' },
 ]
 internal-crates = []
 test-contracts = [
@@ -1781,6 +1792,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-table/LICENSE" },
   { path = "crates/domain/idiomatic-sh-ryo-table/README.md" },
   { path = "crates/domain/idiomatic-sh-ryo-table/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_key.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/row_lookup.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/benches/suites/table.rs" },
@@ -1816,22 +1828,34 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/case.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/fixtures/row_lookup/django-index/django-index.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contracts_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contracts_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/fill.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/handoff.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations/projection.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/crossing.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contract/population.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/mod.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/ports.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/row_lookup/builder.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write/fake.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/builder.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/fake.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables/recorder.rs" },
@@ -1857,6 +1881,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-measure/Cargo.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/README.md" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/src/cases.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments.rs" },
@@ -1870,8 +1895,12 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
 ]
 
@@ -1941,11 +1970,6 @@ include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/
 [[rules]]
 rule = "idiomatic.ryo/nonblank-ignore-reason"
 include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-table/tests/support/mod.rs"
-description = "Native module wiring for the test-only table ports."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
@@ -2029,4 +2053,130 @@ include = [
   "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs",
   "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs",
   "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs",
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/benches/suites.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations_suite.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contracts_suite.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contracts_suite.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations_suite.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contracts_suite.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/ports.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs"
+description = "External Rust declarations for the native table target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs"
+description = "External Rust declarations for the native table target."
+
+[[rules]]
+alias = "domain-table-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-table/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_key/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/row_lookup/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/store_factory/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/suites/table/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/ports.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/store_factory.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/stored_read.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/table_read.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/table_write.rs",
+  "crates/domain/idiomatic-sh-ryo-table/tests/support/tables.rs",
+]
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs"
+description = "External Rust declarations for the native measure target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs"
+description = "External Rust declarations for the native measure target."
+
+[[rules]]
+alias = "domain-measure-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs",
+  "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs",
 ]

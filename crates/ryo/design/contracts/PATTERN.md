@@ -250,11 +250,16 @@ and pass in its assigned suite. `ReplayCase` applies to benchmarks. Domain tests
 | `tests/fixtures/<subject>/<case>/case.toml` | Identify the case and its crate-owned input and expected-output files. |
 | `benches/suites/<subject>.rs` | Implement `ReplayCase` for the covered domain service. `benches/performance.rs` drives it. |
 
-Keep the Cargo roots thin. Register each subject and its role through native Rust child modules.
-For example, the `contracts` target can declare
-`mod suites { mod instruments { mod contract; } }`. Identify a passing case by its Cargo target
-and exact libtest name, including nested modules. Here that pair can be `contracts` and
-`suites::instruments::contract::programs_enters_every_point`. Native UI, BDD and doctest proofs keep their native case IDs.
+Cargo loads the target, suite registry, subject and test role through external Rust modules. Every
+registry file appears in the owning package tree and contains only module declarations. A single
+contract target uses `tests/suites.rs` and `tests/suites/<subject>.rs`. When a package has both
+targets, `tests/contracts.rs` selects `tests/suites/contracts.rs` and `tests/allocations.rs` selects
+`tests/suites/allocations.rs`. Each registry loads its subject's `contracts_suite.rs` or
+`allocations_suite.rs`, which declares the neighboring `contract.rs` or `allocations.rs`.
+Tastemaker checks each explicit module path against the owning file recorded for it. Cargo lists
+and runs the cases using their full native names, such as
+`suites::instruments::contract::programs_enters_every_point` in the `contracts` target.
+Native UI, BDD and doctest proofs keep their native case IDs.
 For a table of named cases, CI runs its exact owning test in a separate process. The harness writes
 a row receipt after its assertion succeeds. CI requires one passing test and every prescribed row
 in that process's output.
