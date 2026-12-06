@@ -45,6 +45,6 @@ fn run(
     Ok(())
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<(), Box<dyn Error>> {
     run(std::env::args_os().skip(1), &mut std::io::stdout().lock())
 }

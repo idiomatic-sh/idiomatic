@@ -37,7 +37,9 @@ fn rejects_a_wrong_observation_and_changed_payload_before_displaying_metrics() {
     let rewritten = manifest.replace("rows_out = 1043", "rows_out = 1044");
     assert_ne!(rewritten, manifest);
     fs::write(directory.join("case.toml"), rewritten).expect("write incorrect expectation");
-    fs::copy(original.join("span.toml"), directory.join("span.toml")).expect("copy authentic span");
+    let copied = fs::copy(original.join("span.toml"), directory.join("span.toml"))
+        .expect("copy authentic span");
+    assert!(copied > 0);
     let run = || {
         Command::new(env!("CARGO_BIN_EXE_ryo-profile"))
             .arg(&directory)
@@ -47,11 +49,11 @@ fn rejects_a_wrong_observation_and_changed_payload_before_displaying_metrics() {
     let mismatch = run();
     assert!(!mismatch.status.success());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected points"));
-    assert!(mismatch.stdout.is_empty());
+    assert_eq!(mismatch.stdout, b"");
     fs::write(directory.join("span.toml"), "changed").expect("modify input");
     let corrupt = run();
     assert!(!corrupt.status.success());
     assert!(String::from_utf8_lossy(&corrupt.stderr).contains("digest mismatch"));
-    assert!(corrupt.stdout.is_empty());
+    assert_eq!(corrupt.stdout, b"");
     fs::remove_dir_all(directory).expect("remove test capture");
 }
