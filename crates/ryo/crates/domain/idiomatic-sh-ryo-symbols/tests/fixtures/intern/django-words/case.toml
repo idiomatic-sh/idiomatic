@@ -1,0 +1,24 @@
+corpus_revision = "36b5f39d9372147f0e758f590e35ee2b2bc317dd"
+engine_revision = "2a207464cebad3f30235abc5c9276de4bc6a1e9e"
+project = "django/django"
+file = "django/db/models/query.py"
+file_sha256 = "3a3a1b115c2ce3d5f9d0dd3fc9fe8c5d08ca68d061c9c7eefa6fee74b4120b0c"
+selected_rules = 413
+workers = 1
+reference_image = "vec"
+reference_image_sha256 = "e7917459c05f1139e24f6b251d19e8ba34502f97b1773db91922484c0361d97d"
+reference_findings_sha256 = "1858fb82ef872d808bd25673c55cf01d1a457624b37c0c0a3bf91667a4bce45b"
+workload = "Cold file scan. Build-139 Python Ruff pack, certified Django request restricted to the named file, pack-default modules, CPU 4."
+producer = "GDB observation of the first FileWords instance at facts::service::intern. Read ordered base and own slots at entry. Record byte arguments and returned ordinary IDs for intern and direct calls to added on the same store; count delegated calls once."
+schema = "RYS1 followed by five u32 LE counts (base, own, calls, lookup_start, lookup_count), length-prefixed base and own bytes, then returned u32 LE ID and length-prefixed input for each call."
+base_count = 306
+initial_own_count = 1170
+call_count = 11075
+lookup_start = 9347
+lookup_count = 1218
+lookup_selection = "Longest consecutive interval of ordinary hits from this trace, ties resolved by first occurrence. Restore earlier inserts before measuring find. The returned IDs are reference observations."
+
+[[files]]
+path = "words.bin"
+roles = ["input", "expected"]
+sha256 = "7ad1a6c965f019d0cbdb2c91ac0e5064b87516c0fc2d5351cbce5d1bc6083171"

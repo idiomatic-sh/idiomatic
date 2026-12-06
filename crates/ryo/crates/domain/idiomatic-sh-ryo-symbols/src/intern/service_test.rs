@@ -1,0 +1,179 @@
+//! Numbering and layer lifetime tests.
+
+use super::interface::Intern as _;
+use super::service::{base, checked_id, clear, freeze, layer, seeded, share};
+use crate::Dictionary;
+use crate::lookup::interface::Lookup as _;
+use crate::lookup::service::same;
+use crate::lookup::types::{BodyMatch, FrozenDictionary, TextBytes, TextLookup};
+
+/// Spellings shared by two independent file layers.
+fn vocabulary() -> FrozenDictionary {
+    let mut words = layer(&FrozenDictionary::default());
+    for text in [
+        b"".as_slice(),
+        b"next-token",
+        b"matching-delimiter",
+        b"print",
+        b"eval",
+        b"print",
+    ] {
+        let _id = words.intern(text.into());
+    }
+    freeze(words)
+}
+
+#[test]
+fn a_base_text_keeps_its_base_code() {
+    let mut file = layer(&vocabulary());
+    assert_eq!(file.intern(b"eval".as_slice().into()), 4.into());
+    assert_eq!(file.intern(b"".as_slice().into()), 0.into());
+}
+
+#[test]
+fn a_file_text_is_coded_after_the_base_words_once() {
+    let mut file = layer(&vocabulary());
+    let text = b"new".as_slice().into();
+    assert_eq!(file.intern(text), 5.into());
+    assert_eq!(file.intern(text), 5.into());
+}
+
+#[test]
+fn the_last_file_words_are_forgotten() {
+    let mut file = layer(&vocabulary());
+    let spelling = b"first".as_slice().into();
+    let _id = file.intern(spelling);
+    clear(&mut file);
+    assert_eq!(file.find(spelling), TextLookup::Missing);
+    assert_eq!(file.count(), 5.into());
+}
+
+#[test]
+fn word_zero_is_the_empty_text() {
+    let mut file = layer(&vocabulary());
+    let empty = b"".as_slice().into();
+    assert_eq!(file.text(0.into()), empty);
+    assert_eq!(file.intern(empty), 0.into());
+}
+
+#[test]
+fn the_base_texts_follow_the_fixed_names() {
+    let mut file = layer(&vocabulary());
+    assert_eq!(file.intern(b"print".as_slice().into()), 3.into());
+    assert_eq!(file.intern(b"eval".as_slice().into()), 4.into());
+}
+
+#[test]
+fn reserved_empty_text_differs_from_interned_empty_text() {
+    let mut file = layer(&FrozenDictionary::default());
+    let empty = TextBytes::from(b"".as_slice());
+    let first = file.reserve(empty);
+    let id = file.intern(empty);
+    assert_ne!(id, first);
+    assert_eq!(file.text(first), file.text(id));
+    assert_eq!(file.find(empty), TextLookup::Found(id));
+}
+
+#[test]
+fn numbers_below_the_frozen_count_are_the_same_in_every_layer() {
+    let frozen = vocabulary();
+    for mut file in [layer(&frozen), layer(&frozen)] {
+        assert_eq!(same(base(&file), &frozen), BodyMatch::Shared);
+        assert_eq!(file.intern(b"print".as_slice().into()), 3.into());
+    }
+}
+
+/// Verify visibility for equal ordinary and reserved slots after a snapshot.
+fn snapshot_contract(snapshot: impl FnOnce(Dictionary) -> Dictionary) {
+    let mut root = layer(&vocabulary());
+    let reserved_text = b"reserved".as_slice().into();
+    let reserved = root.reserve(reserved_text);
+    let mut file = layer(&freeze(root));
+    let additional = file.reserve(reserved_text);
+    let new_text = b"ordinary".as_slice().into();
+    let new = file.intern(new_text);
+    let mut restored = snapshot(file);
+    assert_eq!(restored.find(reserved_text), TextLookup::Missing);
+    assert_eq!(restored.text(reserved), reserved_text);
+    assert_eq!(restored.text(additional), reserved_text);
+    assert_eq!(restored.find(new_text), TextLookup::Found(new));
+    let ordinary = restored.intern(reserved_text);
+    assert_ne!(ordinary, reserved);
+    assert_ne!(ordinary, additional);
+}
+
+#[test]
+fn a_reserved_word_stays_reserved_across_freeze_and_layer() {
+    snapshot_contract(|words| layer(&freeze(words)));
+}
+
+#[test]
+fn a_reserved_word_stays_reserved_across_share_and_seeded() {
+    snapshot_contract(|words| {
+        let copy = seeded(&share(&words));
+        assert_eq!(u64::from(base(&copy).count()), 0);
+        assert_eq!(copy.count(), words.count());
+        copy
+    });
+}
+
+#[test]
+fn two_layers_give_one_id_to_different_own_texts() {
+    let frozen = vocabulary();
+    let mut first = layer(&frozen);
+    let mut second = layer(&frozen);
+    let id = first.intern(b"a".as_slice().into());
+    assert_eq!(second.intern(b"b".as_slice().into()), id);
+    assert_ne!(first.text(id), second.text(id));
+}
+
+#[test]
+fn clear_gives_a_voided_id_to_another_text() {
+    let mut file = layer(&vocabulary());
+    let first = file.intern(b"old".as_slice().into());
+    clear(&mut file);
+    let id = file.intern(b"new".as_slice().into());
+    assert_eq!(id, first);
+    assert_eq!(file.text(id), b"new".as_slice().into());
+}
+
+#[test]
+fn capacity_checked_before_append() {
+    let max = u64::from(u32::MAX);
+    for message in ["word ID", "word id"] {
+        assert_eq!(checked_id(max - 7, 6, message), u32::MAX - 1);
+        assert_eq!(checked_id(max - 7, 7, message), u32::MAX);
+        let panic = std::panic::catch_unwind(|| checked_id(max - 7, 8, message)).unwrap_err();
+        let text = panic.downcast_ref::<String>().unwrap();
+        assert!(text.starts_with(message));
+    }
+}
+
+#[test]
+fn stream_keeps_prefix_on_error() {
+    use core::cell::RefCell;
+    let mut words = layer(&FrozenDictionary::default());
+    let events = RefCell::new(Vec::new());
+    let stream = [
+        Ok(b"a".as_slice()),
+        Ok(b"a".as_slice()),
+        Err(3_u8),
+        Ok(b"tail".as_slice()),
+    ];
+    let input = stream
+        .into_iter()
+        .inspect(|_| events.borrow_mut().push("poll"));
+    let mut ids = Vec::new();
+    let result = words.intern_all(input, |id| {
+        events.borrow_mut().push("emit");
+        ids.push(u32::from(id));
+    });
+    assert_eq!(result, Err(3));
+    assert_eq!(ids, [0, 0]);
+    assert_eq!(*events.borrow(), ["poll", "emit", "poll", "emit", "poll"]);
+    let mut empty = Vec::new();
+    words
+        .intern_all(Vec::<Result<Vec<u8>, u8>>::new(), |id| empty.push(id))
+        .unwrap();
+    assert_eq!(empty, []);
+}
