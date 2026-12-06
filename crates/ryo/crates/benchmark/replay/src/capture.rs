@@ -1,3 +1,4 @@
+//! Read-only access to verified inputs and reference observations.
 use super::{
     artifacts::{Artifacts, PointCounts},
     error::ReplayError,
@@ -19,22 +20,39 @@ impl Capture {
         case_dir.join("case.toml")
     }
 
+    /// Verify the manifest and all artifact digests before exposing their bytes.
+    ///
+    /// # Errors
+    ///
+    /// Reports unreadable files, invalid provenance, an incorrect digest or missing capture roles.
+    pub fn load(path: &Path) -> Result<Self, ReplayError> {
+        crate::composition::load(path)
+    }
+
+    /// Return the manifest identity printed with each sample.
     pub(crate) fn digest(&self) -> &str {
         &self.0.digest
     }
 
+    /// Look up the operation count when this capture includes one.
     pub(crate) fn declared_count(&self, operation: OperationId) -> Option<u64> {
         self.0.operations.get(<&str>::from(operation)).copied()
     }
 
+    /// Compare the complete observed point inventory with the reference.
     pub(crate) fn check_points(
         &self,
         operation: OperationId,
-        actual: BTreeMap<&str, PointCounts>,
+        actual: &BTreeMap<&str, PointCounts>,
     ) -> Result<(), ReplayError> {
         let operation: &str = operation.into();
         let mut expected = BTreeMap::new();
-        for record in self.0.points.iter().filter(|r| r.operation == operation) {
+        for record in self
+            .0
+            .points
+            .iter()
+            .filter(|point| point.operation == operation)
+        {
             if expected
                 .insert(record.name.as_str(), record.counts)
                 .is_some()
@@ -45,7 +63,7 @@ impl Capture {
                 )));
             }
         }
-        if actual != expected {
+        if *actual != expected {
             return Err(ReplayError::new(format!(
                 "{operation}: expected points {expected:?}, observed {actual:?}"
             )));
@@ -85,6 +103,7 @@ impl Capture {
         self.artifact(Path::new(name))
     }
 
+    /// Borrow the checked bytes for a manifest-relative path.
     fn artifact(&self, name: &Path) -> Result<&[u8], ReplayError> {
         self.0
             .files

@@ -1,3 +1,4 @@
+//! Select workloads, measure their production path and verify independent answers.
 use super::{
     artifacts::PointCounts, capture::Capture, case::ReplayCase, collector, error::ReplayError,
     operation::OperationId,
@@ -13,16 +14,25 @@ use std::{
 };
 
 #[derive(Debug, Default)]
+/// Inclusive observations accumulated at one named point.
 struct Totals {
+    /// Completed calls.
     calls: u64,
+    /// Rows supplied across calls.
     inputs: u64,
+    /// Rows produced across calls.
     outputs: u64,
+    /// Total current-thread CPU duration.
     cpu: Duration,
+    /// Total elapsed wall duration.
     wall: Duration,
 }
 #[derive(Debug, Default)]
+/// Complete observation inventory for one replay sample.
 struct Observed {
+    /// Aggregated calls and rows per point.
     points: BTreeMap<&'static str, Totals>,
+    /// Number of occurrences of each named outcome at its point.
     outcomes: BTreeMap<(&'static str, &'static str), u64>,
 }
 
@@ -36,7 +46,8 @@ impl Instruments for RecordingKit {
         let (wall, cpu) = collector::start();
         (point, wall, cpu)
     }
-    fn leave(&self, (point, wall, cpu): Self::Start, inputs: RowsIn, outputs: RowsOut) {
+    fn leave(&self, start: Self::Start, rows_in: RowsIn, rows_out: RowsOut) {
+        let (point, wall, cpu) = start;
         let elapsed = collector::elapsed((wall, cpu));
         let mut observed = self
             .0
@@ -44,8 +55,8 @@ impl Instruments for RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let total = observed.points.entry(point.into()).or_default();
         total.calls += 1;
-        total.inputs += u64::from(inputs);
-        total.outputs += u64::from(outputs);
+        total.inputs += u64::from(rows_in);
+        total.outputs += u64::from(rows_out);
         total.cpu += elapsed.cpu;
         total.wall += elapsed.wall;
     }
@@ -77,16 +88,16 @@ impl RecordingKit {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         capture.check_points(
             operation,
-            observed
+            &observed
                 .points
                 .iter()
-                .map(|(&point, t)| {
+                .map(|(&point, totals)| {
                     (
                         point,
                         PointCounts {
-                            calls: t.calls,
-                            inputs: t.inputs,
-                            outputs: t.outputs,
+                            calls: totals.calls,
+                            inputs: totals.inputs,
+                            outputs: totals.outputs,
                         },
                     )
                 })
@@ -96,24 +107,35 @@ impl RecordingKit {
 }
 
 #[derive(Debug)]
+/// Whether to list cases or measure their execution.
 enum OutputMode {
+    /// Print selected case names.
     List,
+    /// Execute and verify selected cases.
     Sample,
 }
 
 #[derive(Debug)]
+/// Whether any registered case matched the requested selection.
 enum Selection {
+    /// No matching case encountered yet.
     Unmatched,
+    /// At least one matching case was encountered.
     Matched,
 }
 
 /// Case selection and collection for one package bench target.
 #[derive(Debug)]
 pub struct ReplaySuite<W = io::Stdout> {
+    /// Destination of list entries and completed samples.
     output: W,
+    /// Optional case name requested on the command line.
     selected: Option<String>,
+    /// Number of independently prepared samples for each case.
     samples: NonZeroUsize,
+    /// Records whether the command matched a registered workload.
     selection: Selection,
+    /// List or execute selected workloads.
     mode: OutputMode,
 }
 
@@ -136,7 +158,7 @@ impl<W: Write> ReplaySuite<W> {
         args: impl IntoIterator<Item = String>,
         output: W,
     ) -> Result<Self, ReplayError> {
-        let mut args = args.into_iter().filter(|s| s != "--bench");
+        let mut args = args.into_iter().filter(|argument| argument != "--bench");
         let mut suite = Self {
             output,
             selected: None,
@@ -176,7 +198,11 @@ impl<W: Write> ReplaySuite<W> {
         C: ReplayCase<RecordingKit>,
     {
         let operation: &str = C::OPERATION.into();
-        if self.selected.as_ref().is_some_and(|s| s != operation) {
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|selected| selected != operation)
+        {
             return Ok(());
         }
         self.selection = Selection::Matched;
@@ -212,15 +238,15 @@ impl<W: Write> ReplaySuite<W> {
                 elapsed.wall.as_nanos(),
                 elapsed.cpu.as_nanos()
             )?;
-            for (point, t) in &observed.points {
+            for (point, totals) in &observed.points {
                 writeln!(
                     self.output,
                     "POINT\t{point}\tcalls={}\trows_in={}\trows_out={}\twall_ns={}\tthread_cpu_ns={}",
-                    t.calls,
-                    t.inputs,
-                    t.outputs,
-                    t.wall.as_nanos(),
-                    t.cpu.as_nanos()
+                    totals.calls,
+                    totals.inputs,
+                    totals.outputs,
+                    totals.wall.as_nanos(),
+                    totals.cpu.as_nanos()
                 )?;
             }
             for ((point, name), count) in &observed.outcomes {

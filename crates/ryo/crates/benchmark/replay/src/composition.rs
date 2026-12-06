@@ -2,13 +2,7 @@
 use crate::{capture::Capture, error::ReplayError, outbound::capture::adapters::toml::adapter};
 use std::path::Path;
 
-impl Capture {
-    /// Verify the manifest and all artifact digests before exposing their bytes.
-    ///
-    /// # Errors
-    ///
-    /// Reports unreadable files, invalid provenance, an incorrect digest or missing capture roles.
-    pub fn load(path: &Path) -> Result<Self, ReplayError> {
-        adapter::read(path).map(Capture::from)
-    }
+/// Load the selected TOML representation into the public verified capture.
+pub(crate) fn load(path: &Path) -> Result<Capture, ReplayError> {
+    adapter::read(path).map(Capture::from)
 }

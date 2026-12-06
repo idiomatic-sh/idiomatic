@@ -9,11 +9,12 @@ use std::{
     path::{Component, Path},
 };
 
+/// Decode the manifest, check its declarations and verify every artifact digest.
 pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
     let fail =
         |error: &dyn std::fmt::Display| ReplayError::new(format!("{}: {error}", path.display()));
-    let text = fs::read_to_string(path).map_err(|e| fail(&e))?;
-    let manifest: schemas::Manifest = toml::from_str(&text).map_err(|e| fail(&e))?;
+    let text = fs::read_to_string(path).map_err(|error| fail(&error))?;
+    let manifest: schemas::Manifest = toml::from_str(&text).map_err(|error| fail(&error))?;
     let digest = format!("{:x}", Sha256::digest(text.as_bytes()));
     if manifest.corpus_revision.trim().is_empty() || manifest.engine_revision.trim().is_empty() {
         return Err(fail(&"missing pinned revision"));
@@ -32,7 +33,7 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         {
             return Err(fail(&"artifact path must be relative to its case"));
         }
-        let bytes = fs::read(parent.join(relative)).map_err(|e| fail(&e))?;
+        let bytes = fs::read(parent.join(relative)).map_err(|error| fail(&error))?;
         if format!("{:x}", Sha256::digest(&bytes)) != artifact.sha256 {
             return Err(fail(&format!(
                 "digest mismatch for {}",
@@ -57,13 +58,13 @@ pub(crate) fn read(path: &Path) -> Result<Artifacts, ReplayError> {
         points: manifest
             .points
             .into_iter()
-            .map(|p| RecordedPoint {
-                operation: p.operation,
-                name: p.point,
+            .map(|point| RecordedPoint {
+                operation: point.operation,
+                name: point.point,
                 counts: PointCounts {
-                    calls: p.calls,
-                    inputs: p.rows_in,
-                    outputs: p.rows_out,
+                    calls: point.calls,
+                    inputs: point.rows_in,
+                    outputs: point.rows_out,
                 },
             })
             .collect(),

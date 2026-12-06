@@ -1,7 +1,7 @@
 //! Public replay-runner contract checks.
 use crate::OperationId;
 use crate::{Capture, RecordingKit, ReplayCase, ReplayError, Suite};
-use ryo_measure::{Instruments, PointName};
+use ryo_measure::{Instruments as _, PointName};
 
 struct VerifyCapture;
 
@@ -16,7 +16,10 @@ impl ReplayCase<RecordingKit> for VerifyCapture {
         let start = kit.enter(point);
         kit.leave(start, 2.into(), 1.into());
         kit.verify_points(capture, OperationId::new("reference.read"))?;
-        assert!(capture.operation_count(OperationId::new("absent")).is_err());
+        let missing_count = capture
+            .operation_count(OperationId::new("absent"))
+            .expect_err("the reference has no count for this operation");
+        assert!(missing_count.to_string().contains("absent"));
         assert_eq!(capture.only_input()?, b"abc");
         assert_eq!(capture.file("input.txt")?, b"abc");
         Ok(((), capture.operation_count(Self::OPERATION)?))
