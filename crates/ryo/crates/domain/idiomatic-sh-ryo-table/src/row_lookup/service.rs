@@ -143,7 +143,7 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
 }
 
 /// Borrows the ordered posting for a key, empty for an absent key.
-#[must_use]
+#[must_use = "read the returned posting list to find the rows matching this key"]
 pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
     let range = if index.offsets.is_empty() {
         index.spans.get(&key).map(|posting| {

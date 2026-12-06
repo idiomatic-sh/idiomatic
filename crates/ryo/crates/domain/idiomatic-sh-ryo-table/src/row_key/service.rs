@@ -9,7 +9,7 @@ use core::{
 };
 
 /// Copies a key, allocating only for rows wider than the inline capacity.
-#[must_use]
+#[must_use = "retain the row key to compare, hash or look up these cells"]
 pub fn from_cells(cells: &[CellWord]) -> InlineKey {
     let mut inline = [CellWord::default(); INLINE];
     if let Some(prefix) = inline.get_mut(..cells.len()) {

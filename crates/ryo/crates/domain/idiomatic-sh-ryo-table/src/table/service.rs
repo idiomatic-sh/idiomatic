@@ -28,7 +28,7 @@ impl std::hash::Hash for CellWord {
 }
 
 /// Copies the compact base dictionary into this snapshot.
-#[must_use]
+#[must_use = "keep the map to translate file-local words into run words"]
 pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {
     WordMap {
         prefix: base.0.iter().copied().map(u32::from).collect(),
@@ -53,7 +53,7 @@ pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord) {
 }
 
 /// Looks up a prefix entry, a reserved word, or the run's absent word.
-#[must_use]
+#[must_use = "use the translated run word when reading the file-local cell"]
 pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
     let raw = u64::from(file_word);
     let number = map
@@ -69,7 +69,7 @@ pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
 /// # Panics
 ///
 /// The absent word must be a compact run identifier.
-#[must_use]
+#[must_use = "keep the reserved dictionary to bind special words and resolve absent entries"]
 pub fn reserved_words(absent: CellWord) -> ReservedWords {
     let number = u32::try_from(u64::from(absent));
     assert!(number.is_ok(), "absent word exceeds a run identifier");
@@ -114,7 +114,7 @@ fn lookup(reserved: &ReservedWords, word: u64) -> u32 {
 /// # Panics
 ///
 /// Panics if the bytes are invalid UTF-8.
-#[must_use]
+#[must_use = "use the decoded name to identify a table column"]
 pub const fn name_literal<const N: usize>(bytes: &[u8; N]) -> NameText<'_> {
     let (name, valid) = match str::from_utf8(bytes) {
         Ok(name) => (name, true),
@@ -137,31 +137,31 @@ impl From<ColumnName> for String {
 }
 
 /// Constructs the value from its little-endian encoding.
-#[must_use]
+#[must_use = "use the decoded word as the table cell value"]
 pub const fn cell_word_from_le_bytes(bytes: [u8; 8]) -> CellWord {
     CellWord(u64::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
-#[must_use]
+#[must_use = "use the decoded count when specifying the number of items"]
 pub const fn count_from_le_bytes(bytes: [u8; size_of::<usize>()]) -> Count {
     Count(usize::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
-#[must_use]
+#[must_use = "use the decoded byte offset when constructing the span"]
 pub(super) const fn offset_from_le_bytes(bytes: [u8; 4]) -> Offset {
     Offset(u32::from_le_bytes(bytes))
 }
 
 /// Constructs the value from its little-endian encoding.
-#[must_use]
+#[must_use = "use the decoded position to identify a node in the file tree"]
 pub const fn position_from_le_bytes(bytes: [u8; 4]) -> Position {
     Position(u32::from_le_bytes(bytes))
 }
 
 /// The columns in declaration order.
-#[must_use]
+#[must_use = "read the returned slice to inspect the columns in declaration order"]
 pub fn columns(shape: &Shape) -> &[ShapeColumn] {
     &shape.0
 }
