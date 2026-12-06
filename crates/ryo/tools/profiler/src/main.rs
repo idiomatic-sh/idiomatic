@@ -19,18 +19,22 @@ fn run(
     index_span::dispatch(&input, &Off);
     let measured = profile(|kit| index_span::dispatch(&input, kit))?;
     verify_snapshot(&capture, index_span::REFERENCE, &measured.observations)?;
-    writeln!(
-        output,
-        "PROFILE\twall_ns={}\tcaller_thread_cpu_ns={}",
-        measured.elapsed.wall.as_nanos(),
-        measured.elapsed.cpu.as_nanos()
-    )?;
+    // This historical input ran on one thread. Reject a different attribution before publishing the report.
+    if measured.observations.threads.len() != 1 {
+        return Err("the reference profile requires exactly one recording thread".into());
+    }
     let current = std::thread::current().id();
     let local = measured
         .observations
         .threads
         .get(&current)
         .ok_or("the fixture produced no observations on its calling thread")?;
+    writeln!(
+        output,
+        "PROFILE\twall_ns={}\tcaller_thread_cpu_ns={}",
+        measured.elapsed.wall.as_nanos(),
+        measured.elapsed.cpu.as_nanos()
+    )?;
     for (point, observation) in &local.points {
         write!(
             output,

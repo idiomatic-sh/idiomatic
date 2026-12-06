@@ -47,13 +47,28 @@ fn rejects_a_wrong_observation_and_changed_payload_before_displaying_metrics() {
             .expect("run candidate")
     };
     let mismatch = run();
+    fs::write(directory.join("span.toml"), "changed").expect("modify input");
+    let corrupt = run();
+    fs::remove_dir_all(directory).expect("remove test capture");
     assert!(!mismatch.status.success());
     assert!(String::from_utf8_lossy(&mismatch.stderr).contains("expected points"));
     assert_eq!(mismatch.stdout, b"");
-    fs::write(directory.join("span.toml"), "changed").expect("modify input");
-    let corrupt = run();
     assert!(!corrupt.status.success());
     assert!(String::from_utf8_lossy(&corrupt.stderr).contains("digest mismatch"));
     assert_eq!(corrupt.stdout, b"");
-    fs::remove_dir_all(directory).expect("remove test capture");
+}
+
+#[test]
+fn requires_one_capture_directory() {
+    for arguments in [Vec::new(), vec!["one", "two"]] {
+        let process = Command::new(env!("CARGO_BIN_EXE_ryo-profile"))
+            .args(arguments)
+            .output()
+            .expect("run profiler command");
+        assert!(!process.status.success());
+        assert!(
+            String::from_utf8_lossy(&process.stderr).contains("usage: ryo-profile CASE_DIRECTORY")
+        );
+        assert_eq!(process.stdout, b"");
+    }
 }
