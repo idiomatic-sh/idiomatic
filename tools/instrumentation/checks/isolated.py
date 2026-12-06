@@ -36,6 +36,15 @@ def check_archive():
     """Runs inside the mount/network namespace, where no checkout or existing build is mounted."""
     if Path("/workspaces").exists() or os.environ.get("RUSTFLAGS") or shutil.which("ryo"):
         raise ValueError("isolated environment contains a product or caller configuration")
+    lock = tomllib.loads((PACKAGE / "Cargo.lock").read_text())
+    locked = {(p["name"], p["version"]) for p in lock["package"] if "source" in p}
+    mounted = set()
+    for manifest in Path("/locked").glob("*/Cargo.toml"):
+        package = tomllib.loads(manifest.read_text())["package"]
+        mounted.add((package["name"], package["version"]))
+    if locked != mounted or Path("/cargo/registry/src").exists():
+        raise ValueError(f"mounted external sources differ from Cargo.lock: {locked ^ mounted}")
+    print(f"isolated archive: exactly {len(mounted)} locked external sources", flush=True)
     run("cargo", "fmt", "--all", "--", "--check", cwd=PACKAGE)
     features = tomllib.loads((PACKAGE / "Cargo.toml").read_text())["features"]
     modes = [([], "api.txt"), *((["--features", feature], f"api-{feature}.txt") for feature in features if feature != "default")]
@@ -59,11 +68,15 @@ def check_archive():
     inputs.mkdir()
     (inputs / "one").write_text("1")
     (inputs / "two").write_text("2")
+    (inputs / "subdirectory").mkdir()
     run("cargo", "generate-lockfile", "--offline", cwd=client)
     scanned = output("cargo", "run", "--locked", "--offline", "--quiet", "--", inputs, cwd=client).strip()
     if scanned != "2":
-        raise ValueError(f"file scanner reported {scanned!r}, expected two files and zero skips")
-    print("standalone Cargo file-scanner: 2 files")
+        raise ValueError(f"file scanner reported {scanned!r}, expected two regular files")
+    observed = output("cargo", "run", "--locked", "--offline", "--quiet", "--", inputs, "--counts", cwd=client)
+    if sorted(observed.splitlines()) != ["2", "files_scanned=2", "files_skipped=1"]:
+        raise ValueError(f"external observer reported {observed!r}")
+    print("standalone Cargo file-scanner: 2 files, files_scanned=2, files_skipped=1")
     (client / "src/main.rs").write_text("""
 use instrumentation::{Instruments as _, MeasurementCount, recording::Recorder};
 fn main() {
@@ -92,14 +105,21 @@ def archive(output_parent, api_tool):
     name = f"{package_doc['name']}-{package_doc['version']}"
     with tarfile.open(output_parent / "package" / f"{name}.crate") as source:
         source.extractall(output_parent, filter="data")
-    cargo_home = Path(os.environ.get("CARGO_HOME", Path.home() / ".cargo")).resolve()
-    rustup = Path(shutil.which("rustup")).resolve()
+    # Expose only archives selected by this package's lock. A shared host index can contain product sources.
+    vendor = output_parent / "locked-sources"
+    vendor_config = output_parent / "config.toml"
+    run("cargo", "vendor", "--locked", "--offline", vendor, cwd=PACKAGE, stdout=subprocess.DEVNULL)
+    vendor_config.write_text('[source.crates-io]\nreplace-with="locked"\n[source.locked]\ndirectory="/locked"\n')
+    rustup_exe = shutil.which("rustup")
+    if not rustup_exe:
+        raise ValueError("rustup is required to build the archive with its pinned toolchains")
+    rustup = Path(rustup_exe).resolve()
     rust_home = Path(output("rustup", "show", "home").strip())
     mounts = ["--ro-bind", "/usr", "/usr", "--tmpfs", "/usr/local", "--symlink", "usr/bin", "/bin",
               "--symlink", "usr/lib", "/lib", "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
               "--dir", "/tmp/home", "--dir", "/cargo/bin", "--ro-bind", str(rustup), "/cargo/bin/rustup",
               "--ro-bind", str(rust_home), "/rustup", "--ro-bind", str(api_tool), "/cargo/bin/cargo-public-api",
-              "--ro-bind", str(cargo_home / "registry"), "/cargo/registry"]
+              "--ro-bind", str(vendor), "/locked", "--ro-bind", str(vendor_config), "/cargo/config.toml"]
     if Path("/etc/alternatives").exists():
         mounts += ["--ro-bind", "/etc/alternatives", "/etc/alternatives"]
     if Path("/lib64").exists():
@@ -124,6 +144,14 @@ def main():
     if args.inside:
         check_archive()
         return
+    # Bootstrap both pinned toolchains on the host. No product's installer is required.
+    for version, components in ((STABLE, ("clippy", "rustfmt")), (NIGHTLY, ())):
+        installed = subprocess.run(["rustup", "component", "list", "--toolchain", version, "--installed"],
+                                   capture_output=True, text=True)
+        if installed.returncode or any(not any(line.startswith(name + "-") for line in installed.stdout.splitlines())
+                                       for name in components):
+            args = [arg for name in components for arg in ("--component", name)]
+            run("rustup", "toolchain", "install", version, "--profile", "minimal", *args)
     with tempfile.TemporaryDirectory(prefix="instrumentation-archive-") as temporary:
         work = Path(temporary)
         api_tool = shutil.which("cargo-public-api")

@@ -88,7 +88,11 @@ fn duplicate_invalidates_the_recording_including_future_reads() {
         count: "files_scanned",
     });
     assert_eq!(kit.snapshot(), expected);
-    kit.leave(kit.enter(WALK), &[]);
+    let outer = kit.enter(WALK);
+    let inner = kit.enter(FILE);
+    kit.leave(outer, &[]);
+    kit.leave(inner, &[]);
+    kit.outcome(FILE, outcome_literal(b"after_error"));
     assert_eq!(kit.snapshot(), expected);
 }
 
@@ -140,4 +144,27 @@ fn a_span_cannot_move_to_another_worker_or_recorder() {
     other.leave(producer.enter(FILE), &[]);
     assert_eq!(other.snapshot(), Err(RecordingError::WrongRecorder));
     assert_eq!(producer.snapshot(), Err(RecordingError::OpenSpans));
+}
+
+#[test]
+fn a_joined_worker_that_abandoned_its_span_cannot_produce_complete_totals() {
+    let kit = Recorder::default();
+    let worker = kit.clone();
+    thread::spawn(move || drop(worker.enter(FILE)))
+        .join()
+        .unwrap();
+    assert_eq!(kit.snapshot(), Err(RecordingError::OpenSpans));
+    kit.leave(kit.enter(WALK), &[]);
+    assert_eq!(kit.snapshot(), Err(RecordingError::OpenSpans));
+}
+
+#[test]
+fn an_outcome_can_be_recorded_without_a_span() {
+    let kit = Recorder::default();
+    kit.outcome(FILE, outcome_literal(b"skipped"));
+    let snapshot = kit.snapshot().unwrap();
+    let point = &snapshot.threads[&thread::current().id()].points["scan.file"];
+    assert_eq!(point.calls, 0);
+    assert!(point.counts.is_empty());
+    assert_eq!(point.outcomes, BTreeMap::from([("skipped", 1)]));
 }
