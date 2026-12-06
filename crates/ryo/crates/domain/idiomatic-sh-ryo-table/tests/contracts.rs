@@ -1,4 +1,5 @@
 //! Public table behavior exercised as an external caller.
+#![cfg(test)]
 use ryo_table as subject;
 // Executable table contracts.
 mod suites {

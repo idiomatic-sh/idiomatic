@@ -205,7 +205,7 @@ impl Tables for CountingStore {
         let reader = self.read(table);
         CountingPacked::capture(
             usize::from(reader.rows()),
-            |r, c| reader.word(r, c),
+            |row, column| reader.word(row, column),
             &table.shape,
             home,
             read,

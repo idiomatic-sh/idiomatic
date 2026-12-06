@@ -71,10 +71,16 @@ fn a_key_reads_only_its_files_pieces() {
 /// Require the reader and projection to be copyable.
 #[test]
 fn a_reader_and_a_cursor_are_copy() {
-    fn copied<T: Copy>(value: T) -> T {
+    fn copied<T>(value: T) -> T
+    where
+        T: Copy,
+    {
         value
     }
-    fn check_port<S: ryo_table::Tables>(store: &S, table: &S::Table) {
+    fn check_port<S>(store: &S, table: &S::Table)
+    where
+        S: ryo_table::Tables,
+    {
         let reader = store.read(table);
         let cursor = reader.column(0.into());
         assert_eq!(

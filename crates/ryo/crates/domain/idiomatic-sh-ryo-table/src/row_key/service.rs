@@ -1,7 +1,7 @@
 //! Build and borrow row keys for ordered grouping.
 
 use super::constants::INLINE;
-use super::types::{InlineKey, Storage};
+use super::types::{InlineKey, InlineLength, Storage};
 use crate::table::types::CellWord;
 use core::{
     borrow::Borrow,
@@ -14,19 +14,19 @@ pub fn from_cells(cells: &[CellWord]) -> InlineKey {
     let mut inline = [CellWord::default(); INLINE];
     if let Some(prefix) = inline.get_mut(..cells.len()) {
         prefix.copy_from_slice(cells);
-        InlineKey(Storage::Inline(
-            u8::try_from(cells.len()).unwrap_or_default(),
+        InlineKey::from(Storage::Inline(
+            InlineLength(u8::try_from(cells.len()).unwrap_or_default()),
             inline,
         ))
     } else {
-        InlineKey(Storage::Heap(cells.to_vec()))
+        InlineKey::from(Storage::Heap(cells.to_vec()))
     }
 }
 
 impl Borrow<[CellWord]> for InlineKey {
     fn borrow(&self) -> &[CellWord] {
-        match &self.0 {
-            Storage::Inline(len, words) => words.get(..usize::from(*len)).unwrap_or_default(),
+        match self.as_ref() {
+            Storage::Inline(len, words) => words.get(..usize::from(len.0)).unwrap_or_default(),
             Storage::Heap(words) => words,
         }
     }
@@ -46,5 +46,11 @@ impl Hash for InlineKey {
         H: Hasher,
     {
         <Self as Borrow<[CellWord]>>::borrow(self).hash(state);
+    }
+}
+
+impl core::fmt::Debug for InlineLength {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        core::fmt::Debug::fmt(&self.0, f)
     }
 }

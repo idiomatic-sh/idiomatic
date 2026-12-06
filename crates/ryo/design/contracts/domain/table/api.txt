@@ -148,14 +148,16 @@ pub trait ryo_table::store_factory::interface::StoreFactory: Sync
 pub type ryo_table::store_factory::interface::StoreFactory::Store: ryo_table::Tables
 pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_table::WorkerShare) -> Self::Store
 pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)  [derives: Clone, Copy, Debug, PartialEq, Eq]
-pub struct ryo_table::row_lookup::types::ColumnIndex  [derives: Debug]
+pub struct ryo_table::row_lookup::types::ColumnIndex
+impl core::fmt::Debug for ryo_table::row_lookup::types::ColumnIndex  [hand-written]
 pub fn ryo_table::row_lookup::service::build<I: ryo_measure::Instruments>(ryo_table::RowCount, impl Fn(ryo_table::RowNumber) -> ryo_table::IndexKey, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
 # Upgrade 6 moves the existing dense/sparse builder (finish.rs:3854); price its calls after upgrades 1 and 2.
 pub fn ryo_table::row_lookup::service::from_keys<I: ryo_measure::Instruments>(ryo_table::RowCount, Vec<ryo_table::IndexKey>, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
 pub fn ryo_table::row_lookup::service::get(&ryo_table::ColumnIndex, ryo_table::IndexKey) -> ryo_table::MatchedRows<'_>
 pub fn ryo_table::row_lookup::service::give_back(ryo_table::ColumnIndex, &mut ryo_table::IndexSpare)
 pub fn ryo_table::row_lookup::service::key_of(impl Iterator<Item = ryo_table::CellWord>) -> ryo_table::IndexKey
-pub struct ryo_table::row_lookup::types::IndexSpare  [derives: Default, Debug]
+pub struct ryo_table::row_lookup::types::IndexSpare  [derives: Default]
+impl core::fmt::Debug for ryo_table::row_lookup::types::IndexSpare  [hand-written]
 # `keys`: the spare's key list, cleared, for a caller that fills the keys itself and hands them to `from_keys` (build
 # 139's `IX_SCRATCH.with(take)`, finish.rs:3848), so a fitting warm build reuses retained capacity within the pool caps.
 pub fn ryo_table::row_lookup::service::take_keys(&mut ryo_table::IndexSpare) -> Vec<ryo_table::IndexKey>
@@ -169,12 +171,14 @@ impl core::cmp::Eq for ryo_table::row_key::types::InlineKey  [hand-written]
 impl core::hash::Hash for ryo_table::row_key::types::InlineKey  [hand-written]
 impl core::borrow::Borrow<[ryo_table::CellWord]> for ryo_table::row_key::types::InlineKey  [hand-written]
 pub fn ryo_table::row_key::types::InlineKey::borrow(&self) -> &[ryo_table::CellWord]
-pub struct ryo_table::table::types::WordMap  [derives: Clone, Debug]
+pub struct ryo_table::table::types::WordMap  [derives: Clone]
+impl core::fmt::Debug for ryo_table::table::types::WordMap  [hand-written]
 pub fn ryo_table::table::service::word_map(ryo_table::WordRenumbering<'_>, ryo_table::ReservedWords) -> ryo_table::WordMap
 pub fn ryo_table::table::service::own(&mut ryo_table::WordMap, ryo_table::CellWord, ryo_table::CellWord)
 # Look up captured prefix first, representable reserved identity second, then absent.
 pub fn ryo_table::table::service::run_word(&ryo_table::WordMap, ryo_table::CellWord) -> ryo_table::CellWord
-pub struct ryo_table::table::types::ReservedWords  [derives: Clone, Debug]
+pub struct ryo_table::table::types::ReservedWords  [derives: Clone]
+impl core::fmt::Debug for ryo_table::table::types::ReservedWords  [hand-written]
 pub fn ryo_table::table::service::reserved_words(ryo_table::CellWord) -> ryo_table::ReservedWords
 pub fn ryo_table::table::service::reserve(&mut ryo_table::ReservedWords, ryo_table::CellWord, ryo_table::CellWord)
 pub struct ryo_table::table::schema::Shape  [derives: Clone, Debug, PartialEq, Eq]

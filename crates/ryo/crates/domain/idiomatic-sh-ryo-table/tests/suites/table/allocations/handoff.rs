@@ -7,12 +7,12 @@ use ryo_table::{
 };
 
 pub(super) fn a_packed_table_reads_as_its_table() {
-    let _profile = dhat::Profiler::builder().testing().build();
     fn send_sync_static<T>(_: &T)
     where
         T: Send + Sync + 'static,
     {
     }
+    let _profile = dhat::Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[
         CellKind::File,
@@ -114,9 +114,9 @@ pub(crate) struct NamedNumbers<'a> {
     /// Source symbol spellings in local ordinal order.
     spellings: &'a [&'static str],
     /// Paths already admitted in destination order.
-    pub(crate) files: &'a mut Vec<&'static str>,
+    files: &'a mut Vec<&'static str>,
     /// Symbols already admitted in destination order.
-    pub(crate) words: &'a mut Vec<&'static str>,
+    words: &'a mut Vec<&'static str>,
 }
 
 impl NamedNumbers<'_> {

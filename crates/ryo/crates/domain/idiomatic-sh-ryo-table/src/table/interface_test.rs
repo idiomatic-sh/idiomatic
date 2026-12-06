@@ -76,9 +76,9 @@ fn renumbered_file_pieces_are_read_through_the_receiving_worker() {
     let schema = shape(&[CellKind::File, CellKind::Number]);
     let sent = piece(&mut sender, &schema, 0, &[&[0, 37]]);
     let files = [0, 1, 9].map(Half::from);
-    let received = receiver.renumber(sent, FileRenumbering(&files), WordRenumbering(&[]));
+    let renumbered = receiver.renumber(sent, FileRenumbering(&files), WordRenumbering(&[]));
     let table = receiver
-        .population(&schema, &[&received])
+        .population(&schema, &[&renumbered])
         .expect("one compatible piece");
     assert_rows(&receiver.read(&table), &[&[9, 37]]);
     assert_eq!(receiver.same_rows(&table, &table), PopulationEquality::Same);
