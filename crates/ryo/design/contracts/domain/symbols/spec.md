@@ -7,41 +7,49 @@ idiomatic-sh-ryo-symbols/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── benches/
+│   ├── performance.rs
+│   ├── suites.rs
+│   └── suites/
+│       ├── intern.rs
+│       └── lookup.rs
 ├── src/
 │   ├── intern.rs
+│   ├── lib.rs
+│   ├── lookup.rs
 │   ├── intern/
 │   │   ├── interface.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── lib.rs
-│   ├── lookup.rs
 │   └── lookup/
 │       ├── interface.rs
 │       ├── service.rs
 │       ├── service_test.rs
 │       ├── types.rs
 │       └── types_test.rs
-├── benches/
-│   ├── performance.rs
-│   └── suites/
-│       ├── intern.rs
-│       └── lookup.rs
 └── tests/
     ├── allocations.rs
     ├── contracts.rs
+    ├── support.rs
     ├── fixtures/
     │   └── intern/
     │       └── django-words/
     │           ├── case.toml
     │           └── words.bin
     ├── suites/
+    │   ├── allocations.rs
+    │   ├── contracts.rs
     │   ├── intern/
     │   │   ├── allocations.rs
-    │   │   └── contract.rs
+    │   │   ├── allocations_suite.rs
+    │   │   ├── contract.rs
+    │   │   └── contracts_suite.rs
     │   └── lookup/
-    │       └── contract.rs
+    │       ├── contract.rs
+    │       └── contracts_suite.rs
     └── support/
+        ├── intern.rs
         └── intern/
             ├── builder.rs
             └── fake.rs

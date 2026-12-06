@@ -1,13 +1,6 @@
 //! Run the selected production dictionary workload.
-#![expect(
-    clippy::inline_modules,
-    reason = "native modules connect the package's prescribed Cargo suite and support paths"
-)]
 /// Register each service subject under its native benchmark module.
-mod suites {
-    pub(crate) mod intern;
-    pub(crate) mod lookup;
-}
+mod suites;
 use suites::{intern, lookup};
 
 use ryo_replay::Suite;

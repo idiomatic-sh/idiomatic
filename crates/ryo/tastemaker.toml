@@ -707,7 +707,13 @@ domain-libraries = { variable = "domain-libraries" }
 spec = "idiomatic.arch/idiomatic-rust"
 include = ["."]
 [specs.params]
-native-suite-modules = []
+native-suite-modules = [
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs", arguments = '"suites/contracts.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"intern/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs", arguments = '"lookup/contracts_suite.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/allocations.rs", arguments = '"suites/allocations.rs"' },
+  { file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs", arguments = '"intern/allocations_suite.rs"' },
+]
 internal-crates = []
 test-contracts = [
   { path = "ryo::linter::CaseSource" },
@@ -1885,6 +1891,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-symbols/LICENSE" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/README.md" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/performance.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/intern.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites/lookup.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/src/intern.rs" },
@@ -1903,9 +1910,16 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/case.toml" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/fixtures/intern/django-words/words.bin" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contracts_suite.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contract.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/builder.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern/fake.rs" },
 ]
@@ -1962,3 +1976,57 @@ description = "Measured column projection and repeat construction."
 spec = "idiomatic.ryo/replay-runner"
 include = ["crates/benchmark/replay"]
 description = "Shared development-only replay runner, capture source, sample collector and their executable proofs."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/benches/suites.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations_suite.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contracts_suite.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[templates]]
+template = "idiomatic.arch/unchecked"
+file = "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs"
+description = "External Rust declarations for the native symbols target."
+
+[[rules]]
+alias = "domain-symbols-native-module-declarations"
+rule = "idiomatic.ryo/native-module-declarations"
+include = [
+  "crates/domain/idiomatic-sh-ryo-symbols/benches/suites.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/allocations.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/contracts.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/allocations_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/intern/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/suites/lookup/contracts_suite.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/support.rs",
+  "crates/domain/idiomatic-sh-ryo-symbols/tests/support/intern.rs",
+]
