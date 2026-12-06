@@ -61,11 +61,16 @@ rows_out = 1
 "#;
     std::fs::write(directory.join("input.txt"), b"abc").expect("write test input");
     std::fs::write(&manifest, source).expect("write test manifest");
-    let mut suite = Suite::from_args(["--samples".into(), "1".into()]).expect("one sample");
+    let mut output = Vec::new();
+    let mut suite =
+        Suite::with_output(["--samples".into(), "1".into()], &mut output).expect("one sample");
     suite
         .run::<VerifyCapture>(manifest)
         .expect("collect one capture");
     suite.finish().expect("one matching case");
+    let report = str::from_utf8(&output).expect("text report");
+    assert!(report.contains("OPERATIONS\treader.decode\tcount=1"));
+    assert!(report.contains("REPLAY\treader.decode\tsample=1"));
     std::fs::remove_dir_all(directory).expect("remove test capture");
     // The public parser must also return an actionable error for libtest's own switches.
     if let Err(error) = Suite::from_env() {

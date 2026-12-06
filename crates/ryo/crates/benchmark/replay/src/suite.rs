@@ -1,6 +1,7 @@
 use super::{Capture, ReplayCase, ReplayError};
 use cpu_time::ThreadTime;
 use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use std::io::{self, Write};
 use std::num::NonZeroUsize;
 use std::{
     collections::BTreeMap,
@@ -97,7 +98,8 @@ enum Selection {
 
 /// Case selection and collection for one package bench target.
 #[derive(Debug)]
-pub struct Suite {
+pub struct Suite<W = io::Stdout> {
+    output: W,
     selected: Option<String>,
     samples: NonZeroUsize,
     selection: Selection,
@@ -120,8 +122,23 @@ impl Suite {
     ///
     /// Reports unknown options, missing values or an invalid sample count.
     pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ReplayError> {
+        Self::with_output(args, io::stdout())
+    }
+}
+
+impl<W: Write> Suite<W> {
+    /// Collect the report into the destination selected by the caller.
+    ///
+    /// # Errors
+    ///
+    /// Reports invalid command-line options.
+    pub fn with_output(
+        args: impl IntoIterator<Item = String>,
+        output: W,
+    ) -> Result<Self, ReplayError> {
         let mut args = args.into_iter().filter(|s| s != "--bench");
         let mut suite = Self {
+            output,
             selected: None,
             samples: NonZeroUsize::MIN.saturating_add(2),
             selection: Selection::Unmatched,
@@ -164,7 +181,7 @@ impl Suite {
         }
         self.selection = Selection::Matched;
         if matches!(self.mode, OutputMode::List) {
-            println!("{operation}");
+            writeln!(self.output, "{operation}")?;
             return Ok(());
         }
         let capture = Capture::load(manifest.as_ref())?;
@@ -188,26 +205,28 @@ impl Suite {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             if let Some(count) = capture.operations.get(operation) {
-                println!("OPERATIONS\t{operation}\tcount={count}");
+                writeln!(self.output, "OPERATIONS\t{operation}\tcount={count}")?;
             }
-            println!(
+            writeln!(
+                self.output,
                 "REPLAY\t{operation}\tsample={sample}\tcapture={}\twall_ns={}\tthread_cpu_ns={}",
                 capture.digest,
                 wall.as_nanos(),
                 cpu.as_nanos()
-            );
+            )?;
             for (point, t) in &observed.points {
-                println!(
+                writeln!(
+                    self.output,
                     "POINT\t{point}\tcalls={}\trows_in={}\trows_out={}\twall_ns={}\tthread_cpu_ns={}",
                     t.calls,
                     t.inputs,
                     t.outputs,
                     t.wall.as_nanos(),
                     t.cpu.as_nanos()
-                );
+                )?;
             }
             for ((point, name), count) in &observed.outcomes {
-                println!("OUTCOME\t{point}\t{name}\tcount={count}");
+                writeln!(self.output, "OUTCOME\t{point}\t{name}\tcount={count}")?;
             }
         }
         Ok(())
