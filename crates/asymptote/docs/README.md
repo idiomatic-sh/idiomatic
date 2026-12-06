@@ -205,7 +205,7 @@ crates/core/src/new.rs:12:9: cargo-clippy/clippy::unwrap_used: used `unwrap()` o
 
 Each invocation of `check` runs its selected commands. It stores their findings, measurements and failures in
 `.asymptote/cache/check.store`. The directory ignores itself in Git. `up` and `down` read this report and verify the
-commit, manifest and files on which the judgement rests. A changed file or a failed tool prevents applying a stale
+commit, manifest, files listed in the product by Git, and any additional paths named by findings and accepted records. An edit to a recorded source file or a failed tool prevents applying a stale
 judgement. Run `check` again after a repair to obtain fresh results.
 
 ## Design decisions

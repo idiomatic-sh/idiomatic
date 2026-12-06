@@ -39,3 +39,4 @@ Feature: up
         | raise        | 1 perf recorded; then Pass; best 120; operations 2 |
         | many         | 13 perf recorded; then Pass; best -; operations 1 |
         | other-tool   | 0 perf recorded; then Changed; best -; operations 0 |
+        | source-edited | 1 file(s) changed since the last check, `library.rs` among them; best -; operations 0 |
