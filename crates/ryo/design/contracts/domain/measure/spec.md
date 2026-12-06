@@ -20,8 +20,8 @@ its `new` and calls it at its own named points. Each real tool is another adapte
 so they pay
 for no tool. The crate exposes only production items. Each crate counts allocations
 with dhat in its own test. It has no normal dependencies.
-Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no
-normal dependency on measure. Measure has no Ryo dev-dependencies. Each test owns its mock.
+Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure for its
+index-build point. Symbols keeps its caller-owned measurement. Measure has no Ryo dev-dependencies. Each test owns its mock.
 
 ## 2. Scope
 
@@ -208,7 +208,7 @@ Upgrades sections 1–7 assign their implementations to other crates. Measure su
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `Instrumentsservice::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, every crate's bench and tests |
+| `Instrumentsservice::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, ordinary unit tests and benchmarks measuring Off overhead |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -234,7 +234,7 @@ own). It is measured by its own bench and out of process by crate like every oth
 |---|---|---|---|---|
 | 1 | How the tools reach a crate: a wrapper at the edge (design A) or ports in every service's `new` (design B)? | B: the tools are injected through every measuring service's `new`, Off in the product | Accepted | each crate sees inside itself (a kernel, a stage) and the Off compiles away; owner: "B" |
 | 2 | One kit holding every tool, or one port per tool? | One injected thing; decision 8 makes it one adapter of one trait | Accepted | owner: "we should have a data structure which holds all of our tools and we inject that" |
-| 3 | Who imports measure? | Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no normal dependency on measure. | Made | The import graph places real tools in outbound/profile. |
+| 3 | Who imports measure? | Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure for its index-build point. Symbols keeps its existing caller-owned measurement. | Made | The import graph places real tools in outbound/profile. |
 | 4 | Where allocation counts come from? | `dhat`, as build 139: each allocation test's binary declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks`; this crate holds no allocator | Made | the code's way: 2a207464c:crates/ryo/Cargo.toml:80-81 (`unsafe_code = "forbid"`) and core/src/outbound/scheduler/fixtures/fake.rs:53-55 (`dhat` is build 139's counter) |
 | 5 | A separate family of metered images, the bar images untouched? | Yes: `*_metered` images compose real tools; the bar images stay byte for byte `InstrumentsOff` | Made | the bar is measured with no tool in it |
 | 6 | Drop the dormant step ledger instead of moving it? | Yes: runs, CPU and self CPU, rows in and rows out per point come back as the clock's and the counts' METER rows; the ledger's per-program split, cached-read exclusion and same-node nesting rule are not kept | Made | its `configure` is called nowhere, so it never runs (mechanisms.md M46) |

@@ -535,7 +535,7 @@ instruments and report (profiling.md section 5.3).
 
 | Id | Requirement | Verified by |
 |---|---|---|
-| REQ-PAT-19 | Measurable services MUST take a generic kit through new. | service-takes-instruments |
+| REQ-PAT-19 | Measurable services MUST take the generic kit through new. A measured domain free function borrows the caller's kit. | service-takes-instruments |
 | REQ-PAT-20 | Map each approved point enum variant to a stable PointName. | Source review and local test recorder |
 | REQ-PAT-21 | Place points only outside cell, row, element and token loops. | Review, profiling declarations and gate |
 | REQ-PAT-22 | Product and gate mains, including Linter::new, MUST compose InstrumentsOff, run clocks off. | G4–G6 |
@@ -545,7 +545,8 @@ instruments and report (profiling.md section 5.3).
 | REQ-PAT-26 | Product and gate images MUST meet the applicable G1–G6 lines in section 8. | gate-nocopy.md |
 
 Services and use cases crossed per file, step, worker or request keep I: Instruments or the environment's associated
-kit. Children receive theirs from the composition root. A unit service crossed per element takes none. For crates
+kit. Each caller forwards the root-selected kit to its measured children, including domain free functions.
+A unit service crossed per element takes none. For crates
 with approved points, define one `<Crate>Point` enum in types.rs. Use the typed conversion at each site, with no
 string literal. Pair enter and leave, including early returns. Record each inner-loop exclusion on the sheet.
 For each per-step point the brief gives its name and this landing line:
@@ -561,6 +562,12 @@ Engine crates never import ryo_profile or read clocks, allocator counters, traci
 Run clocks come from the adapter at the owning points. List each injected kernel collection, check set, phase, stage,
 pool, parse or fill strategy in spec section 9. Only per-cell, row, element or token parts stay private. The sheet
 names each such place.
+
+For a whole-program profile the metered root passes its kit through the real collaborators. For a package
+replay the shared dev runner supplies the kit and captured inputs to the same production operation. The
+runner verifies the recorded result after measurement. Apply the three file and type checks to the Ryo
+domain and nu-hex placements. The [replay contract](profiling.md#replaycase-and-the-shared-runner)
+defines the trait, case selection, collector passes and acceptance evidence.
 
 Pass row counts already held at leave. For symbols and measure, record POINTS: none. Use out-of-process crate
 profiling for their inner operations (their briefs, PROFILE). Source review verifies actual placement outside loops.

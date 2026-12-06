@@ -54,7 +54,8 @@ declaration (renamed, workspace-inherited and target-specific) and a dev-only co
 Each Ryo package has an identity allowlist. The language spec owns each provider's Cargo.toml, README, crate root
 and case harness. Provider-package 0.1.1 retains the closed crate layout, package rules, integration tests and benches.
 Cargo-workspace 0.13.1 includes the crate and language placements in the member list.
-Table has no internal dependencies. Relations imports table and tree. Operators imports relations, table, tree,
+Table takes its injected kit from measure for bulk index construction. Relations imports table and tree.
+Operators imports relations, table, tree,
 symbols and measure. Plan imports tree as well as table, symbols, relations, operators, ryoql and measure.
 Tree has four public concepts: tree_read, tree_text, tree_write and locate; numbering is private.
 The SDK's reexports parameter contains one resource, path and as table for each live pub use in
@@ -289,6 +290,7 @@ Measure supplies Instruments and InstrumentsOff. Consumers keep their recording 
 
 Classify constructors by the measured crossings listed in the sheets and their TAKES INSTRUMENTS inventory.
 The service rule receives the classified source files, including environment constructors taking E::Instruments.
+Check that measured children receive the inherited kit. A domain free function takes it for a bulk operation.
 Pure per-element services have no measurement constructor. Source and type-bound review covers the injected factories.
 No engine role reads a local clock. No-local-timing includes adapters, tests, fixtures and edge compositions.
 
@@ -305,6 +307,34 @@ The library-only condition recognizes a public outbound root with no inbound mod
 tools/<tool>.rs and tools/<tool>/service.rs beside adapters. The FIFO belongs to instruments/tools/samples/service.rs.
 G6 and the metered process test belong to the build.
 
+#### 10e. Component replays
+
+Apply the Ryo replay placement to domain and nu-hex packages. Use the component and implementation file
+roles supplied by their architecture placements, including private implementations. The prefix of a case
+type and the names of operations come from the owning crate.
+
+| Covered implementation in the package | Required path in the same package |
+|---|---|
+| Domain service in `src/<concept>/service.rs` | `benches/<concept>.rs` |
+| Nu-hex inbound use case in `src/inbound/use_cases/<name>/use_case.rs` | `benches/inbound/use_cases/<name>.rs` |
+| Nu-hex application service in `src/application/<name>/service.rs` | `benches/application/<name>.rs` |
+| Nu-hex domain service in `src/domain/<concept>/service.rs` | `benches/domain/<concept>.rs` |
+| Nu-hex outbound concrete adapter | For a port with one adapter use `benches/outbound/<port>.rs`. For multiple adapters use `benches/outbound/<port>/<adapter>.rs` per implementation. |
+
+The replay placement has three checks.
+
+1. Each covered source file has its corresponding bench file.
+2. Each corresponding bench file contains at least one implementation of the shared `ReplayCase` trait.
+3. Every type implementing that trait in the corresponding file has a name ending in `Replay`.
+
+Run each refusal independently against a passing fixture in each placement. Remove a required bench file,
+remove its trait implementation while keeping the file, then rename a valid implementing type to drop the suffix.
+Require a finding at the affected component each time and a clean result after restoration. A bench file may
+contain several implementations. Schemas, port declarations and the Cargo runner are outside the source-role mapping.
+
+Production kit injection and forwarding use the separate measurement rules in §5.13 10b–10c. The
+[shared runner](profiling.md#replaycase-and-the-shared-runner) and CI exercise and verify the implementations.
+
 ### 5.14 Rules that reach Ryo
 
 The root and Ryo lock inventories identify the selected rules and nested specs. Validate their positive and
@@ -319,7 +349,7 @@ versioned rule with positive and negative scenarios. A design decision grants no
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
 | domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
-| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. It pairs each `src/<concept>/service.rs` with `benches/<concept>/workload.rs` and requires each benchmark subject directory to have a matching service in the same crate. |
+| domain/table | V10, V55, V60 | `domain-table` places `idiomatic.arch/domain@0.2.0` on `crates/domain/idiomatic-sh-ryo-table`, with `collections = []` and the workspace package lists. Its `table`, `row_key`, `row_lookup` and `store_factory` directories group files by role. The package also selects the local `domain-benchmarks` spec. Implement the three component replay checks in §5.13 10e for each service role, with its fixture-backed replay in `benches/<concept>.rs`. |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
 | domain/relations | V7 | Corrected listing |

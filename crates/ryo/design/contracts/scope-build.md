@@ -69,6 +69,11 @@ inbound/lint/api.txt respectively. SDK signatures are in edges/sdk/api.txt. Cach
 
 ## 3. Delivery and evidence
 
+Use the [ordered PR table and replay checkpoints](BUILD.md#pull-requests-one-per-work-order-stacked)
+for each of the 29 work orders. The shared [replay contract](profiling.md#replaycase-and-the-shared-runner)
+defines the crate-only, real-input run and its matching whole-program profile. Record the isolated proof with
+the owning PR and the integrated proof with .26.
+
 1. Prep .1 and .29 merge pinned main into claude/ryo-tree, prove the full product pin and deliver the released
    placements and contract CI, and open draft PR 0. The steward supplies fresh merged versions, roles fixtures and
    the three profile template changes first. Validate both complete manifests and record actual totals and individual

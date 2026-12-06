@@ -820,6 +820,8 @@ enclosing points. Replays measure sequences of these calls in batches.
 
 ### 9.1 Domain replay example
 
+The shared trait and execution order are defined in [ReplayCase and the shared runner](../../profiling.md#replaycase-and-the-shared-runner).
+
 Each `src/<concept>/service.rs` requires `benches/<concept>.rs`. The bench file contains at least
 one implementation of the shared dev-tooling trait `ReplayCase`. Each implementing type ends in
 `Replay`. Tastemaker checks those three properties. The crate chooses case names and operations.

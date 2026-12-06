@@ -1,7 +1,7 @@
 # Building domain/table
 
 The Ryo workspace and release-plz group include `idiomatic-sh-ryo-table`
-as a library published with the product. Its sole normal dependency is
+as a library published with the product. At the initial build its sole normal dependency was
 `rustc-hash 2.1.3`. The release group still uses the workspace version.
 This branch adds one crate above measure at `00721d23d8`.
 
@@ -168,13 +168,15 @@ profile reachability findings remain open for the later integrated work.
 
 ## Service workload coverage
 
-The owner selected service files as the benchmark coverage boundary. Each
-`src/<concept>/service.rs` requires `benches/<concept>/workload.rs`, and
-each benchmark subject directory requires that service in the same crate.
-The rule derives subjects from paths. The three table services own nine
-paired elapsed-time benchmarks. An independent heap test records allocation
-count and bytes for four- and five-cell row keys. The store factory declares
-an interface, and its implementation owns the cost of fulfilling that contract.
+The first build used per-concept modules for nine synthetic N/4N measurements and an isolated
+four/five-cell allocation test. The replay refactor adds a normal dependency on `ryo_measure` and
+passes the caller's kit through the production index builder. Package-owned replay and production
+use the same point, `table.row_lookup.build`.
+
+The target bench layout and fixture belong to [table spec §9.1](spec.md#91-domain-replay-example).
+Each production service has a flat bench file implementing the shared trait. Review the Django
+capture, local correctness and timing comparison, and matching metered engine evidence separately
+from the existing synthetic growth and heap receipts.
 
 `table::schema::Shape` holds shared column data. The public operations
 `table::service::{columns,column_number}` access it through a field visible to

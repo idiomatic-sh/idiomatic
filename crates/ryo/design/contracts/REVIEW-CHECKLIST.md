@@ -299,6 +299,14 @@ Why: keep the benchmarks we wrote.
 | G1 | Bench builds and measures equivalent work | Before: trace callers. Build: joined benchmarks. |
 | G2 | Stderr keys and tracing events | Before: read process contracts. Build: smoke tests and N31/N48. |
 
+For a domain or nu-hex package, check [the three TM replay rules](tm-entries.md#10e-component-replays)
+using its real source layout. Verify that a clean checkout runs the crate target with the pinned capture,
+calls the production implementation, and reproduces the expected outputs. Check that the comparison uses the
+same capture digest and collector settings on both arms. File placement establishes the static layout.
+N49 and N53 cover production forwarding and root composition. N59 requires actual tool evidence from the
+exercised whole-program path. Use the [delivery checkpoints](BUILD.md#isolated-replay-and-the-whole-program-run)
+to attribute the isolated and integrated results.
+
 **G1.** Trace every baseline caller in benchmarks/sheet.md sections 5 and 8 to its current listing signature and
 specify the reference request, answer, receipt and metric meaning. Build the named targets and compare the same
 workloads, replay receipts, pricing, locks and installed-command smoke tests on the joined images

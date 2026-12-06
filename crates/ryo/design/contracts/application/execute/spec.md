@@ -1156,6 +1156,8 @@ component directly. These are all seven covered implementation files in [the mov
 | `src/domain/completeness/service.rs` | `benches/domain/completeness.rs` |
 | `src/domain/file_relations/service.rs` | `benches/domain/file_relations.rs` |
 
+The shared trait and execution order are defined in [ReplayCase and the shared runner](../../profiling.md#replaycase-and-the-shared-runner).
+
 Tastemaker enforces three rules on this layout.
 
 1. Each covered source file has its matching bench file.

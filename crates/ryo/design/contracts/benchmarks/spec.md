@@ -248,6 +248,13 @@ The replay process test compares the benchmark’s receipt order, refusal record
 | REQ-BENCHMARKS-6 | Rewrite I001 over general relations from the start. Keep cases, Ruff parity and 587 byte-equal fastapi findings. | 413 M finishing Ir, 0.22 s isolated fastapi, fastapi and dagster CPU1 better beyond NF (i001_fastapi); record remainder under upgrades section 7.6. |
 | REQ-BENCHMARKS-5 | The reference findings, pinned images and frozen pack MUST be checked by digest before any comparison, and the gate MUST fail, never warn, on a changed answer or a cell worse than build 139 beyond its noise floor. | scenarios `Mutated workload loses certification`, `Certified workload changed`; tests `gate_G2_planted_failure`, `gate_G13_planted_failure` |
 
+For component replays, the collector records the selected case, capture digest, revisions, tool settings,
+checked result and measured work. Compare reference and candidate only after both pass verification on that
+same capture. For the metered executable, validate the independent workload expectations and retain raw tool
+outputs. Use the expected production point, input identity and workload settings to relate the two runs.
+The [shared runner contract](../profiling.md#replaycase-and-the-shared-runner) defines the sample boundary.
+The existing SDK replay identity, N/4N growth and release-bar measurements keep their own receipts.
+
 ## 7. Behaviour
 
 ```gherkin

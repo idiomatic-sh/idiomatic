@@ -529,18 +529,18 @@ src/
     └── types_test.rs
 ```
 
-**Benchmark inventory.** Source service modules and benchmark workloads correspond
-by concept in both directions. Tastemaker discovers `src/<concept>/service.rs` and
-`benches/<concept>/workload.rs` within the current crate. A directory of measurements
-needs a source service. A concept containing only data, schema or interface declarations
-does not need a workload. Root `performance.rs` registers the Divan workloads and `report.rs` validates the paired medians.
-The three root module files load the measured concepts.
+**Benchmark inventory.** The package target is `benches/performance.rs`. Each
+`src/<concept>/service.rs` requires a flat `benches/<concept>.rs` with at least one
+`ReplayCase` implementation. Each implementing type ends in `Replay`.
 
-| Benchmark directory | Evidence |
+| Bench file | Production work |
 |---|---|
-| `table/` | `workload.rs` and `elapsed.rs` exercise schema construction, access and clone, and word-map construction, update and lookup. |
-| `row_lookup/` | `workload.rs` and `elapsed.rs` exercise posting-index construction and lookup. |
-| `row_key/` | `workload.rs` and `elapsed.rs` exercise constructing and hashing a key. `heap.rs` measures allocations and allocated bytes across the inline capacity boundary. |
+| `benches/table.rs` | Table service operations on shapes and word translations. |
+| `benches/row_lookup.rs` | Build postings from the captured keys and replay the lookup sequence separately. |
+| `benches/row_key.rs` | Construct grouping keys from captured rows. |
+
+Use the inputs and independent expected answers described by [table spec §9.1](spec.md#91-domain-replay-example).
+The synthetic N/4N Divan cases and separate four/five-cell DHAT test retain their growth and allocation checks.
 
 Opening a worker store is a responsibility of the concrete store that implements
 `StoreFactory`. The allocation target in `tests/allocations.rs` continues to use the counting store in `tests/support/`.
@@ -907,7 +907,7 @@ a quiet window; the spike needs its own quiet window.
 
 ## 9. Checks
 
-IMPORTS: none
+IMPORTS: measure
 CROSSED: per cell
 A worker prepares once per step. Open, finish, release and deduplicate once per table. Append and gather cross
 per batch; column writes and cursor opens cross per column. TableFill takes and submits once each per written column.
@@ -1159,7 +1159,7 @@ Added by this pass:
   `check-types.py` and `check-graph.py` exist under `contracts/checks/` and were run over the folder for this revision.
   `check-quotes.py` checks only quotes written `text  @rev:path:line` on one line; the older quotes in this sheet that
   put the code and its `@rev` on two lines (sections 5 and 6) were verified by hand with `git show`, not by the script.
-  `check-graph.py` passes the `IMPORTS: none` line; `check-types.py` finds no type of this listing defined twice.
+  Re-run `check-graph.py` for `IMPORTS: measure` and `check-types.py` for duplicate definitions on the target listing.
 - The pool items in api.txt's `# NO LONGER PUBLIC` (`POOL_CELLS`, `CLASSES`, `take_col`, `PoolBudget`) are the
   store's to retire (store sheet section 11); they stay listed here only as what the tip's table concept exposed.
 - Store decision 4 asks this listing for further lines ((b) a prepared shape with the row hint, (c) opening and closing
@@ -1196,10 +1196,9 @@ Applied to this crate from the other crates' "Needs other crates" lists:
 
 **Measuring** (spec.md section 9; PATTERN.md section 9).
 
-Takes no kit (one line, settlement 2): **takes no `I: Instruments`.** The value methods execute inside measured caller
-boundaries. Every point of the table contract is placed by its implementer, inside
-`ryo_store`'s code, named by `StorePoint` (bead .13). This file classifies each contract call so the store's points and
-the callers' "no point here" lines agree.
+Store and operators pass `&I` (`I: Instruments`) to `row_lookup::service::{build,from_keys}`.
+The former forwards its kit. The latter records `table.row_lookup.build` once around index construction,
+with the input keys and indexed rows as counts. The concrete store retains its own `StorePoint` boundaries.
 
 No point here (one line per place: per cell, per row, per element or per token; measured out of process by crate):
 
@@ -1223,5 +1222,5 @@ Swappable parts injected through `new`: swap the store as a whole (columnar, pac
 The Divan target (N35, N36, N53) reports elapsed time for the crate's own operations, `shape/from`,
 `shape/columns`, `shape/clone`, `word_map/new`, `word_map/own`, `word_map/run_word`, `column_index/build`,
 `column_index/get`, `inline_key/of`, at N and 4N; the contract's calls are timed by the store's bench through `Stores`.
-`ryo_table::row_lookup::service::build` and `from_keys` run once per table and column set and are timed at their caller's point. The
-allocation binary counts through `dhat` (ledger L2), a dev-dependency; `[dependencies]` holds rustc-hash only.
+The Django replay calls the same measured function and checks the captured postings. The allocation
+binary counts through `dhat` as a dev-dependency (ledger L2). Normal dependencies are `ryo_measure` and `rustc-hash`.

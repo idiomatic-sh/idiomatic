@@ -948,6 +948,14 @@ PUBLIC_API
 cargo test --manifest-path crates/tastemaker/benchmarks/project/live/Cargo.toml --test replay_probe
 ```
 
+For PR 24, exercise the dev runner introduced before the table PR. Select the same captured case on both
+revisions, verify its results, collect the applicable tools and compare with the recorded settings. As a
+negative control, supply a different fixture digest and require the comparison to refuse the pair. At final
+join run the metered Django workload, verify findings and match the table build in its production caller
+to the pinned index capture. Keep the raw tool outputs at their declared scope, including the isolated
+allocation and heap runs. See the [build checkpoints](../BUILD.md#isolated-replay-and-the-whole-program-run)
+and the [shared runner contract](../profiling.md#replaycase-and-the-shared-runner).
+
 ### Integrator checks (bead .26, when the crate joins the integration branch; not yours)
 
 | ID | Proves | Command | Passes when |
