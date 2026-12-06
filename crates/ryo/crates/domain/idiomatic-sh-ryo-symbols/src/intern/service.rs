@@ -1,6 +1,6 @@
 //! Allocate and preserve text IDs across file layers and worker snapshots.
 use super::interface::Intern;
-use super::types::{Dictionary, SlotOperation};
+use super::types::{Dictionary, PrefixOrigin, SlotOperation};
 use crate::lookup::interface::Lookup as _;
 use crate::lookup::service::{find_in_layer, hash, span_bytes, spelling};
 use crate::lookup::types::{
@@ -17,7 +17,7 @@ pub fn layer(base: &FrozenDictionary) -> Dictionary {
         base: base.clone(),
         prefix: base.clone(),
         own: Arc::default(),
-        at_seed: true,
+        origin: PrefixOrigin::WorkerSeed,
         snapshot: std::sync::OnceLock::new(),
     }
 }
@@ -32,7 +32,7 @@ pub const fn base(dictionary: &Dictionary) -> &FrozenDictionary {
 pub fn clear(dictionary: &mut Dictionary) {
     drop(dictionary.snapshot.take());
     dictionary.prefix.clone_from(&dictionary.base);
-    dictionary.at_seed = true;
+    dictionary.origin = PrefixOrigin::WorkerSeed;
     if let Some(slots) = Arc::get_mut(&mut dictionary.own) {
         slots.ordinary.clear();
         slots.ends.clear();
@@ -49,7 +49,7 @@ pub fn seeded(words: &FrozenDictionary) -> Dictionary {
         base: FrozenDictionary::default(),
         prefix: words.clone(),
         own: Arc::default(),
-        at_seed: true,
+        origin: PrefixOrigin::WorkerSeed,
         snapshot: std::sync::OnceLock::new(),
     }
 }
@@ -66,7 +66,7 @@ pub fn share(dictionary: &Dictionary) -> FrozenDictionary {
             snapshot(
                 &dictionary.prefix,
                 Arc::clone(&dictionary.own),
-                dictionary.at_seed,
+                dictionary.origin,
             )
         })
         .clone()
@@ -78,12 +78,16 @@ pub fn freeze(dictionary: Dictionary) -> FrozenDictionary {
     dictionary
         .snapshot
         .into_inner()
-        .unwrap_or_else(|| snapshot(&dictionary.prefix, dictionary.own, dictionary.at_seed))
+        .unwrap_or_else(|| snapshot(&dictionary.prefix, dictionary.own, dictionary.origin))
 }
 
 /// Keep the newest suffix packed. The first share of a populated worker over one packed seed
 /// retains both indexes directly; it never scans either one's entries.
-fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>, at_seed: bool) -> FrozenDictionary {
+fn snapshot(
+    prefix: &FrozenDictionary,
+    own: Arc<SymbolSlots>,
+    origin: PrefixOrigin,
+) -> FrozenDictionary {
     if own.ends.is_empty() {
         return prefix.clone();
     }
@@ -95,7 +99,7 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>, at_seed: bool) -> 
                 count: prefix.count(),
                 index: RunIndex::Packed(Arc::clone(slots)),
             };
-            if at_seed {
+            if matches!(origin, PrefixOrigin::WorkerSeed) {
                 (Some(run), Vec::new())
             } else {
                 (None, vec![run])
@@ -108,7 +112,7 @@ fn snapshot(prefix: &FrozenDictionary, own: Arc<SymbolSlots>, at_seed: bool) -> 
             tail,
             count,
         } => {
-            if at_seed {
+            if matches!(origin, PrefixOrigin::WorkerSeed) {
                 let common =
                     seed_index.get_or_init(|| seal_seed(seed.as_ref(), runs, tail, *count));
                 (Some(common.clone()), Vec::new())
@@ -239,7 +243,7 @@ fn add_run(postings: &mut RunPostings, run: SymbolRun) {
 fn resume(dictionary: &mut Dictionary) {
     if let Some(snapshot) = dictionary.snapshot.take() {
         dictionary.prefix = snapshot;
-        dictionary.at_seed = false;
+        dictionary.origin = PrefixOrigin::LocalSnapshot;
         dictionary.own = Arc::default();
     }
 }

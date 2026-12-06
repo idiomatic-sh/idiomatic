@@ -26,7 +26,7 @@ pub struct Dictionary {
     /// Writable suffix.
     pub(crate) own: std::sync::Arc<SymbolSlots>,
     /// A new worker protects the supplied seed from its own size-class consolidations.
-    pub(crate) at_seed: bool,
+    pub(super) origin: PrefixOrigin,
     /// Most recent immutable view, promoted to the read prefix before a subsequent write.
     pub(crate) snapshot: std::sync::OnceLock<FrozenDictionary>,
     /// Read prefix until clear (includes worker seeds that the public base excludes).
@@ -40,4 +40,13 @@ pub(super) enum SlotOperation {
     Intern,
     /// An unindexed reservation.
     Reserve,
+}
+
+/// A worker's initial seed stays outside subsequent private index consolidation.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum PrefixOrigin {
+    /// Supplied by layer or seeded, or reinstated by clear.
+    WorkerSeed,
+    /// Promoted after this worker published its own edits.
+    LocalSnapshot,
 }

@@ -252,7 +252,7 @@ pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
             (service::freeze(worker), Vec::with_capacity(WORKERS * EDITS))
         })
         .bench_local_refs(|(seed, results)| {
-            for calls in edits.chunks_exact(EDITS) {
+            for calls in edits.as_chunks::<EDITS>().0 {
                 let mut worker = service::layer(seed);
                 for call in calls {
                     let _id = black_box(worker.intern(call.as_ref().into()));
