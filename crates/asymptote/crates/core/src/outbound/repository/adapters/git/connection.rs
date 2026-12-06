@@ -8,11 +8,24 @@ use asymptote_values::domain::manifest::types::ProductRoot;
 
 use crate::outbound::repository::errors::RepositoryError;
 
-use crate::outbound::repository::types::StagedSnapshot;
+/// Owns a temporary checkout until the last selected tool exits.
+#[derive(Debug)]
+pub struct StagedConnection {
+    /// Temporary checkout; dropping the connection removes its files and writable Git metadata.
+    checkout: tempfile::TempDir,
+    /// Real repository root used only to map product names for display.
+    source: std::path::PathBuf,
+    /// The requested starting directory in the staged checkout.
+    start: ProductRoot,
+}
 
-impl StagedSnapshot {
-    /// Materialize the effective index without checking out, refreshing or locking the developer's index.
-    pub(crate) fn open(start: &ProductRoot) -> Result<Self, RepositoryError> {
+impl StagedConnection {
+    /// Materialize a private checkout of the effective staged index.
+    ///
+    /// # Errors
+    ///
+    /// Returns the Git or filesystem error when a consistent snapshot cannot be prepared.
+    pub fn open(start: &ProductRoot) -> Result<Self, RepositoryError> {
         let here = Path::new(&*start.0).canonicalize().map_err(failed)?;
         let source = super::schemas::index_path(&run(git(&here).args(TOP_LEVEL))?.stdout)?
             .canonicalize()
@@ -22,44 +35,35 @@ impl StagedSnapshot {
         let checkout = tempfile::tempdir().map_err(failed)?;
         let snapshot = checkout.path();
         drop(run(git(&source)
-            .args([
-                "clone",
-                "--quiet",
-                "--local",
-                "--shared",
-                "--no-checkout",
-                "--",
-            ])
+            .args(super::constants::SHARED_CLONE)
             .arg(&source)
             .arg(snapshot))?);
         // Copy the real index before asking Git to write its tree. Git may otherwise update the index's cache-tree
         // extension even though the staged files themselves are unchanged.
-        let private_index = snapshot.join(".git/asymptote-source-index");
+        let private_index = snapshot.join(super::constants::COPIED_INDEX);
         match std::fs::copy(index, &private_index) {
             Ok(_) => {}
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(failed(error)),
         }
         let tree = run(git(&source)
-            .arg("write-tree")
-            .env("GIT_INDEX_FILE", &private_index)
-            .env("GIT_OBJECT_DIRECTORY", snapshot.join(".git/objects")))?;
+            .arg(super::constants::WRITE_TREE)
+            .env(super::constants::INDEX_FILE, &private_index)
+            .env(
+                super::constants::OBJECT_DIRECTORY,
+                snapshot.join(super::constants::CLONE_OBJECTS),
+            ))?;
         let tree = std::str::from_utf8(&tree.stdout)
             .map_err(failed)?
             .trim_end();
-        drop(run(git(snapshot).args([
-            "read-tree",
-            "--reset",
-            "-u",
-            tree,
-        ]))?);
+        drop(run(git(snapshot)
+            .args(super::constants::CHECKOUT_TREE)
+            .arg(tree))?);
         // The private repository has its own native index and HEAD. Tools cannot accidentally push to the
         // developer checkout as origin. Git objects are shared read-only through the clone's alternates.
-        drop(run(git(snapshot).args([
-            "config",
-            "--unset",
-            "remote.origin.url",
-        ]))?);
+        drop(run(
+            git(snapshot).args(super::constants::UNSET_SOURCE_REMOTE)
+        )?);
         let staged_start = ProductRoot(snapshot.join(relative).to_string_lossy().into());
         Ok(Self {
             checkout,
