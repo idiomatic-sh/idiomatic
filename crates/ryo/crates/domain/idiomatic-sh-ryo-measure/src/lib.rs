@@ -2,7 +2,7 @@
 #![cfg_attr(not(doc), doc = env!("CARGO_PKG_DESCRIPTION"))]
 
 #[cfg(test)]
-mod cases;
+pub mod cases;
 pub mod instruments;
 
 pub use instruments::interface::Instruments;
