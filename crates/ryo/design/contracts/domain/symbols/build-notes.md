@@ -33,13 +33,15 @@ Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
 `--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
-In a diagnostic comparison, both builds used optimized code, one worker on CPU 4, the same fixture and
-the same runner. Ten alternating pairs produced these median thread CPU readings per complete batch.
+On AArch64, each optimized binary ran on CPU 4 with the same fixture. Ten rotating,
+interleaved samples per binary produced these median thread CPU times per complete batch.
+The previous PR version was `015f035ce6`. The candidate was `90f673a0e`, built with
+Rust 1.100.0 in a separate target directory.
 
-| Operation | Build 139 | Refactored symbols |
-|---|---:|---:|
-| Intern 11,075 captured spellings | 240.19 µs | 219.27 µs |
-| Look up 1,218 existing spellings | 21.63 µs | 20.35 µs |
+| Operation | Build 139 | Previous PR | Candidate |
+|---|---:|---:|---:|
+| Intern 11,075 captured spellings | 236.31 µs | 216.33 µs | 213.19 µs |
+| Look up 1,218 existing spellings | 20.90 µs | 19.60 µs | 20.17 µs |
 
 The reference used the build-139 `facts::service::intern` and `FileWords`. For the read-only comparison its
 intern-hit path returns the existing ID without changing the dictionary. This is a package comparison.
@@ -69,3 +71,16 @@ alternating `layer` and `seeded`, retain byte identity and never trigger seed no
 A different seed with multiple children can incur a separate normalization. A repeatedly branching
 lineage can therefore pay once per distinct branching ancestor. The `share` case prices one uncached
 share over a packed seed and a writable suffix.
+
+Five Divan samples per size measured these batch times, in microseconds. Both builds used the
+same benchmark source. The single-share case takes one snapshot at each size. The shared-seed
+case uses N−1 seed slots and performs 128 private publications at both sizes. The single-child
+case starts with the same 256-slot seed and adds N generations. Preparation and retained
+snapshot destruction run outside the interval.
+
+| Workload | Previous, N=256 | Candidate, N=256 | Previous, 4N=1,024 | Candidate, 4N=1,024 |
+|---|---:|---:|---:|---:|
+| One uncached share | 1.145 | 0.032 | 3.208 | 0.024 |
+| Retain every snapshot in one worker | 136.300 | 79.120 | 4,282.000 | 339.200 |
+| 16 workers sharing one seed | 276.000 | 41.080 | 1,193.000 | 71.830 |
+| One child per worker generation | 897.100 | 87.910 | 9,978.000 | 360.000 |
