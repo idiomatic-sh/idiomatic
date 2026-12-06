@@ -49,7 +49,7 @@ caller without the other, and inbound/lint needs one seam for the whole phase.
 | packed | the store's thread-crossing form of a table (`S::Packed`); no pool or unpacked table leaves its thread. |
 | large cohort | Group by loaded program and canonical host schema. Durable publication supplies capacity one, memory/off the configured count. Spread only with capacity > 1, registered_work >= 128 and multiple nonempty program groups. Use min(capacity, groups) interleaved shards. Serial uses accepted_files(files, skipped), workers their job files. |
 | shard | one of `WorkerCount` cross-file jobs of a large cohort: rule groups `skip(shard).step_by(count)`, one store and one dictionary per shard. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | main | release 0.2.0, commit f4ae3bd802, whose designed contract and tests are restated here. |
 
@@ -165,7 +165,7 @@ pub trait CrossFileEnv: Send + Sync {
     /// The per-rule budget: `UnboundedBudget` at the lint edge, lint's resident-memory budget at the rows edge.
     type Budget: RuleBudget;
     /// The measuring kit; `InstrumentsOff` in the product and gate images.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 impl<E: CrossFileEnv> CrossFileUseCaseImpl<E> {
     /// Builds the cross-file use case from the language port (crossed once per project, for the closed read) and the
@@ -181,7 +181,7 @@ pub trait ProjectPopulationEnv: Send + Sync {
     /// Separates precollected relations from those that need live notes.
     type Description: ryo_relations::Description + Send + Sync;
     /// Measures layout construction and stays with the layout for later visits.
-    type Instruments: ryo_measure::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 impl<E: ProjectPopulationEnv> ProjectPopulationUseCaseImpl<E> {
     /// Builds the per-file project read from the language port, the store factory, catalog, description and kit.

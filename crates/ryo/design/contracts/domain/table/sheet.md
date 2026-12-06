@@ -908,7 +908,7 @@ a quiet window; the spike needs its own quiet window.
 
 ## 9. Checks
 
-IMPORTS: measure
+IMPORTS: instrumentation
 CROSSED: per cell
 A worker prepares once per step. Open, finish, release and deduplicate once per table. Append and gather cross
 per batch; column writes and cursor opens cross per column. TableFill takes and submits once each per written column.
@@ -1160,7 +1160,7 @@ Added by this pass:
   `check-types.py` and `check-graph.py` exist under `contracts/checks/` and were run over the folder for this revision.
   `check-quotes.py` checks only quotes written `text  @rev:path:line` on one line; the older quotes in this sheet that
   put the code and its `@rev` on two lines (sections 5 and 6) were verified by hand with `git show`, not by the script.
-  Re-run `check-graph.py` for `IMPORTS: measure` and `check-types.py` for duplicate definitions on the target listing.
+  Re-run `check-graph.py` for `IMPORTS: instrumentation` and `check-types.py` for duplicate definitions on the target listing.
 - The pool items in api.txt's `# NO LONGER PUBLIC` (`POOL_CELLS`, `CLASSES`, `take_col`, `PoolBudget`) are the
   store's to retire (store sheet section 11); they stay listed here only as what the tip's table concept exposed.
 - Store decision 4 asks this listing for further lines ((b) a prepared shape with the row hint, (c) opening and closing

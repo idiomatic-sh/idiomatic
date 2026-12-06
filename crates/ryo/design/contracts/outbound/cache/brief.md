@@ -319,8 +319,8 @@ Record missing expected improvements as OWED on the cache performance bead.
 
 6. PROFILE
    TAKES INSTRUMENTS: `factory::discard`, `factory::file`, `factory::memory`, each `I:
-      ryo_measure::instruments::interface::Instruments`
-      (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+      instrumentation::Instruments`
+      (generic, never dyn); the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate
          images)
    POINTS: `cache.read` (`Read`); `cache.read.io` (`ReadIo`); `cache.read.decode` (`ReadDecode`); `cache.keep` (`Keep`);
       `cache.keep.encode` (`KeepEncode`); `cache.keep.io` (`KeepIo`). No `cache.keeps` point (`keeps` removed, F4).
@@ -338,13 +338,13 @@ Record missing expected improvements as OWED on the cache performance bead.
    OWNS: P5 `warm_cpu warm_wall edit_cpu edit_wall` (window-warm.py; Asymptote `warm-cpu-s`, `edited-cpu-s`); P31 the
       `store`
       cell (gate-window.py; Asymptote `store-bytes`, `store-files` seeded); each unchanged from build 139
-   BENCH: benches/performance.rs uses bench-local public key and record builders and ryo_measure::instruments::service::off().
+   BENCH: benches/performance.rs uses bench-local public key and record builders and instrumentation::Off.
       Exercise file, memory and discard through cache/read, cache/keep, cache/keep_unchanged and cache/keep_and_read.
       Keep one retained scope fixed and vary equal-size file records at N and 4N (ns per record). For discard
       vary actual calls N and 4N (ns per operation). Compare identical combined keep/read work and workers on both
       arms. Record ns-per-element, ns-per-element-4n and growth-percent against each benchmark/measure lock.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: measure (idiomatic-sh-ryo-measure); external dev dependencies: divan and dhat.
+   MAY IMPORT: instrumentation (idiomatic-instrumentation); external dev dependencies: divan and dhat.
    DONE WHEN: I11, I12, I13, I14
 
 7. HOLD THE PERFORMANCE
@@ -425,7 +425,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; the tree of item 1 | Builder |
 | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | `records/interface.rs` + `service.rs`; I/O only in `adapters/file` | Builder |
 | D4 | no file over the length rule, no catch-all names | file sizes; names in item 1 | Integrator (`tm check`) |
-| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; Cargo.toml has measure alone | Builder |
+| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; Cargo.toml has instrumentation alone | Builder |
 | E1 | no open tm-entries.md section 5.15 row | tm-entries.md section 5.15 cache row reads present | Builder |
 | E2 | `crate-cache` and spec entry exist at the new path | step 8 entries; `tm check crates/ryo` | Integrator |
 | E3 | rules hard-coding old paths have new versions | step 8 names the SDK constructors and KeptRun; P3.25 supplies the SDK path rule | Builder |
@@ -451,7 +451,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | K1 | dataflow.dot nodes match listing | lint holds KeptRunPort; only cached calls CachePort in dataflow.dot | Builder |
 | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-| K4 | fit probes mirror merged updates and ordered persistence | fit.rs ordered_updates; I1 runs equivalent adapter cases | Builder, Integrator |
+| K4 | fit probes mirror merged updates and ordered persistence | tests/fit.rs ordered_updates; I1 runs equivalent adapter cases | Builder, Integrator |
 | L1 | no language concept | `python3 $C/checks/leaks.py` 0 leaks | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py | Builder |
 | L3 | engine names no hard-coded relation or word | the listing names none | Builder |
@@ -517,7 +517,7 @@ measure (Integrator). Lines marked n/a: profiling.md section 3 gives `n` for cac
 | N54 | zero cost off: product and gate pass `InstrumentsOff` | I9 and I15; plain and diagnostic artifacts | Integrator |
 | N55 | per-step points have landing-gate lines | none: no per-step point | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static outbound/cache` prints nothing | Builder |
-| N57 | IMPORTS names measure | sheet IMPORTS `measure` = MAY IMPORT | Builder |
+| N57 | IMPORTS names instrumentation | sheet IMPORTS `instrumentation` = MAY IMPORT | Builder |
 | N58 | no withdrawn profiling design | profiling.py static | Builder |
 | N59 | crate in every per-crate measure's output | I13 matrix-set plus I14 raw point artifacts | Integrator |
 

@@ -460,7 +460,7 @@ tree's indexes does not reopen the table contract variant C measured, which is w
 
 ## 9. Checks
 
-IMPORTS: table, measure
+IMPORTS: table, instrumentation
 CROSSED: per cell; `Locate` per finding row with per-file initialization (`next_file`, the line-start fill)
 
 Outside crates: memchr (`locate/`'s line starts, as core's today); dev: dhat =0.3.3 (the allocation tests, build 139's

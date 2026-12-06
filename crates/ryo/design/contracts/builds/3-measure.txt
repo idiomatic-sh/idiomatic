@@ -1,10 +1,9 @@
-BEAD: ryo-fmx3.1.13.23.5.3
-WORKTREE: /workspaces/ryo-build/measure
-SCOPE=crates/ryo/design/contracts/scope-build.md
-Build one crate: domain/measure. Read crates/ryo/design/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
-Your work order: crates/ryo/design/contracts/domain/measure/brief.md; with it crates/ryo/design/contracts/domain/measure/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
-Branch claude/ryo-tree-measure from the tested PR BASE in this crate’s brief and BUILD.md stack table.
-Dependencies: link migrated packages from this PR base. Use generated stubs of pending interfaces only for the separate fit check.
-Before stacking a dependent implementation, run BUILD.md §2.2 and §5 on this PR head: format, warning-clean all-target/all-feature check and Clippy, package tests, applicable native suites, actual data replays and every applicable TM rule. Compile affected already migrated consumers and run their contract tests. Record the exact SHA and results. Open findings or unrun applicable checks keep the gate open.
-A wrong work order: stop on that item, write the exact fix in crates/ryo/design/contracts/domain/measure/build-notes.md, carry on.
-PR: record the candidate in the stack. Advance dependent work after the crate gate passes. The integrator reruns affected real checks at each joined wave and owns the final cross-engine grade in BUILD.md.
+BEAD: ryo-fmx3.1.13.23.5.3 (original identifier); tooling-ownership.md records the reviewed replacement.
+FOUNDATIONS: #78 source ownership, #73 shared interface and Off, #80 optional recording, #81 Ryo benchmark tool, #82 Ryo profiler. Their feature and dependency boundaries are prerequisites for table (#75) and symbols (#76).
+At the repository root run:
+  python3 ci/scripts/checks/global_tool_dependencies.py --fetch
+  python3 tools/instrumentation/checks/isolated.py
+  python3 tools/instrumentation/checks/off.py
+  cargo test --locked --manifest-path crates/ryo/tmp/Cargo.toml -p idiomatic-sh-ryo-replay -p idiomatic-sh-ryo-profiler --all-targets --all-features
+The first three commands cover all dependency kinds, both signed interfaces, an independent scanner, default and opt-in recording cases, exact Off instruction parity and allocation controls. Ryo owns the frozen Django fixture and verifies its named observations, output, timing and attribution using its two development tools. For the complete gates see tooling-ownership.md, the tools' READMEs and BUILD.md.
+The formerly proposed role, target tree and fixtures of domain/measure are preserved in crates/ryo/design/snapshots/pre-tooling/domain/measure/. The product's final observer and release budgets remain in BUILD.md and profiling.md.

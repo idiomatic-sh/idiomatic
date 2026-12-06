@@ -268,13 +268,13 @@ pub use ryo_tree::locate::types::PlaceBytes
 pub use ryo_tree::locate::interface::Locate
 
 # PORTS
-# no local port: LocateService receives ryo_measure::Instruments (`NodeColumn` is a word, under USE CASES)
+# no local port: LocateService receives instrumentation::Instruments (`NodeColumn` is a word, under USE CASES)
 
 # FACTORIES (not a contract)
 # `LocateService`, the measured service implementing `Locate`; execute and project hold one each (dataflow.md D14). `FileTree` and `FileTreeWriter` are values, made by `FileTree::default`/`writer` (USE CASES), no factory.
 pub struct ryo_tree::locate::service::LocateService<I>  [derives: Clone]
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
-pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+impl<I: instrumentation::Instruments> ryo_tree::locate::interface::Locate for ryo_tree::locate::service::LocateService<I>
+pub fn ryo_tree::locate::service::LocateService::new(I) -> Self where I: instrumentation::Instruments
 pub use ryo_tree::locate::service::LocateService
 
 # None, so no `errors.rs` in either concept. Missing span is zero-width at zero; missing subtree end is the saturating successor. node_property_fmt returns fmt::Result.
@@ -288,7 +288,7 @@ pub const fn ryo_tree::tree_read::types::Flags::from_le_bytes([u8; 2]) -> Self  
 pub enum ryo_tree::locate::types::TreePoint  -- SURFACE private: LocateService owns both point names
 pub enum ryo_tree::locate::types::TreePoint::NextFile  -- SURFACE private: LocateService owns both point names
 pub enum ryo_tree::locate::types::TreePoint::LineStarts  -- SURFACE private: LocateService owns both point names
-impl core::convert::From<ryo_tree::locate::types::TreePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: LocateService owns both point names
+impl core::convert::From<ryo_tree::locate::types::TreePoint> for instrumentation::PointName  -- SURFACE private: LocateService owns both point names
 pub use ryo_tree::locate::types::TreePoint  -- SURFACE private: LocateService owns both point names
 impl core::default::Default for ryo_tree::locate::service::LocateService  -- not built: `LocateService::new(I)` takes the kit through `new` in its place
 # Items of build 139 that are not public here, and what each becomes:

@@ -2,7 +2,7 @@
 
 use super::row_lookup::{check_count, fixture};
 use divan::Bencher;
-use ryo_measure::Instruments;
+use instrumentation::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::table::service as table;
 use ryo_table::{

@@ -18,7 +18,7 @@ CASES = {
 }
 FIELDS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "hardware": "calls cycles instructions cache_misses branch_misses",
     "run_counters": "calls cpu_ns",
     "trace": "calls",
@@ -68,7 +68,8 @@ def check_meter(path, verdict, tools, pmu):
             else:
                 require(re.fullmatch("[0-9]+", value), f"{path}: invalid {k}")
         if tool == "counts":
-            require(values["rows_in"] == values["rows_out"] == "0", f"{path}: query reported data rows")
+            require(all(key == "calls" or key.startswith("outcome.") for key in values),
+                    f"{path}: query supplied unexpected counters")
             outcomes = {k: v for k, v in values.items() if k.startswith("outcome.")}
             require(outcomes == ({"outcome." + verdict: "1"} if point == ROOT else {}), f"{path}: outcomes")
         if tool == "clock":

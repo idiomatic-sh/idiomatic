@@ -8,7 +8,7 @@ from pathlib import Path
 KEYS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
     "allocations": "calls allocs alloc_bytes",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "instructions": "calls",
     "samples": "calls",
@@ -111,7 +111,7 @@ def main(oracle, root):
     require(answer.strip(), "empty fixture receipt")
     for point, fields in expected.items():
         observed = rows[point, "counts"]
-        require({"calls", "rows_in", "rows_out"} <= fields.keys(), f"{point}: incomplete counts oracle")
+        require("calls" in fields and fields.keys() == observed.keys(), f"{point}: incomplete counts oracle")
         require(all(int(observed[key]) == value for key, value in fields.items()), f"{point}: incorrect counts")
         require({k for k in fields if k.startswith("outcome.")} ==
                 {k for k in observed if k.startswith("outcome.")}, f"{point}: unexpected outcome")

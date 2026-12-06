@@ -541,7 +541,7 @@ No other listing names a replaced line; plan's `NodeDemand` names `NodeExtent`, 
 ### 5g. Domain pattern
 
 Applied from the domain pattern and `PATTERN.md`; enforced by the `domain-relations` entry
-(`idiomatic.arch/domain@0.2.0`,
+(`idiomatic.arch/domain@0.2.2`,
 `contracts = ["row_writer"]`, `item-trait = []`; tm-entries.md section 5). Every type on the listing is kept; nothing is
 renamed.
 

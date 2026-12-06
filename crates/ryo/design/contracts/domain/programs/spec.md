@@ -122,7 +122,7 @@ file-local plan before execution. Project reads individual plans for closed work
 | `BindLanguage` | `Claimed(&LinkedLanguage)` for files a language claims, `Unclaimed` for files no language claims. |
 | `LinkedLanguage` | a language's load facts as data: its kind vocabulary, what it supplies per relation, the relations it declares. |
 | refusal | `RuleRefusal`: why one rule is refused; `load` and `bind` never fail as a whole. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | form B | PATTERN.md section 7: a service holding other crates' services takes one environment trait (`LoadEnv`, `BindEnv`). |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
@@ -179,7 +179,7 @@ pub trait LoadEnv: Send + Sync {
     /// Operators' prepare, which prepares each rule's own plan once at load (build 139's `Program.plan`).
     type Prepare: ryo_operators::Prepare + Send + Sync;
     /// The measuring adapter; `InstrumentsOff` in the product and gate images.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
     /// The declared terms used to seed ordinary public words.
     type Terms: ryo_relations::Terms + Send + Sync;
 }
@@ -198,7 +198,7 @@ pub trait BindEnv: Send + Sync {
     /// Supplies ordinary relation scope, fact form and tree reading during binding.
     type Catalog: ryo_relations::Catalog + Send + Sync;
     /// The measuring adapter; `InstrumentsOff` in the product and gate images.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 impl<E: BindEnv> BindService<E> {
     /// Builds the bind service once, at an edge; execute holds it. In: the lowering, the prepare, the catalog and the kit. Out: the
@@ -738,7 +738,7 @@ Load calls the edge-supplied Terms::declared_terms to seed ordinary terms.
 
 Measure the vocabulary seed walk inside LoadAssemble. Emit one Instruments::outcome per emitting rule there
 and one per attempted binding at BindRule after mapping partial faults. Use typed OutcomeName constants
-ryo_measure::instruments::service::outcome_literal(b"accepted") and ryo_measure::instruments::service::outcome_literal(b"refused"). Counts of rows keep their stated units.
+instrumentation::outcome_literal(b"accepted") and instrumentation::outcome_literal(b"refused"). Counts of rows keep their stated units.
 
 Places with deliberately no point: a literal alternative interned while binding (per token). Build 139 recorded each
 rule's text in a step ledger at load; the ledger is dropped and no point replaces it. No point is crossed per step, so

@@ -150,9 +150,9 @@ pub fn ryo_table::store_factory::interface::StoreFactory::worker(&self, ryo_tabl
 pub struct ryo_table::store_factory::types::WorkerShare(pub ryo_table::Count)  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub struct ryo_table::row_lookup::types::ColumnIndex
 impl core::fmt::Debug for ryo_table::row_lookup::types::ColumnIndex  [hand-written]
-pub fn ryo_table::row_lookup::service::build<I: ryo_measure::Instruments>(ryo_table::RowCount, impl Fn(ryo_table::RowNumber) -> ryo_table::IndexKey, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
+pub fn ryo_table::row_lookup::service::build<I: instrumentation::Instruments>(ryo_table::RowCount, impl Fn(ryo_table::RowNumber) -> ryo_table::IndexKey, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
 # Upgrade 6 moves the existing dense/sparse builder (finish.rs:3854); price its calls after upgrades 1 and 2.
-pub fn ryo_table::row_lookup::service::from_keys<I: ryo_measure::Instruments>(ryo_table::RowCount, Vec<ryo_table::IndexKey>, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
+pub fn ryo_table::row_lookup::service::from_keys<I: instrumentation::Instruments>(ryo_table::RowCount, Vec<ryo_table::IndexKey>, &mut ryo_table::IndexSpare, &I) -> ryo_table::ColumnIndex
 pub fn ryo_table::row_lookup::service::get(&ryo_table::ColumnIndex, ryo_table::IndexKey) -> ryo_table::MatchedRows<'_>
 pub fn ryo_table::row_lookup::service::give_back(ryo_table::ColumnIndex, &mut ryo_table::IndexSpare)
 pub fn ryo_table::row_lookup::service::key_of(impl Iterator<Item = ryo_table::CellWord>) -> ryo_table::IndexKey
@@ -216,7 +216,6 @@ pub struct ryo_table::table::types::CellWord  [derives: Clone, Copy, Debug, Defa
 impl core::hash::Hash for ryo_table::table::types::CellWord  [hand-written]
 impl zerocopy::Immutable for ryo_table::table::types::CellWord where u64: zerocopy::Immutable
 impl zerocopy::IntoBytes for ryo_table::table::types::CellWord where u64: zerocopy::IntoBytes
-impl core::hash::Hash for ryo_table::table::types::CellWord
 impl core::convert::From<u64> for ryo_table::table::types::CellWord
 impl core::convert::From<ryo_table::table::types::CellWord> for u64
 pub const fn ryo_table::table::service::cell_word_from_le_bytes([u8; 8]) -> ryo_table::CellWord
@@ -287,7 +286,7 @@ pub use ryo_table::row_key::types::InlineKey
 # NO LONGER PUBLIC
 pub enum ryo_table::row_lookup::types::TablePoint  -- SURFACE private: table owns the index-build point
 pub enum ryo_table::row_lookup::types::TablePoint::BuildIndex  -- SURFACE private: table owns the index-build point
-impl core::convert::From<ryo_table::row_lookup::types::TablePoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: table owns the index-build point
+impl core::convert::From<ryo_table::row_lookup::types::TablePoint> for instrumentation::PointName  -- SURFACE private: table owns the index-build point
 pub const fn ryo_table::table::types::Offset::from_le_bytes([u8; 4]) -> Self  -- SURFACE private: only the crate-local NO_SPAN initializer needs const construction.
 pub const fn ryo_table::table::types::ColumnNumber::from_le_bytes([u8; 4]) -> Self  -- moved readers resolve ordinals at runtime through From.
 pub const fn ryo_table::table::types::Half::from_le_bytes([u8; 4]) -> Self  -- read and renumber at runtime through From.

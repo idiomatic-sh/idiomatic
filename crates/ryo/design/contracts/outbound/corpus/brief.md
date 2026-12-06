@@ -1,7 +1,7 @@
 # Build outbound/corpus
 
 BEAD: ryo-fmx3.1.13.23.5.18            WORKTREE: /workspaces/ryo-build/corpus
-BRANCH: claude/ryo-tree-corpus            PR BASE: claude/ryo-tree-plan
+BRANCH: claude/ryo-tree-corpus            PR BASE: claude/ryo-tree-language
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-corpus  (library ryo_corpus)
 
 ## 0. Beads
@@ -297,9 +297,9 @@ Bar cells the read path answers for (gate-outcome.md:311-362; build 139 = nf139 
    | `corpus workload (divan: inventory_and_read, stat, executable, root, missing_contribution, observe_entry, observed over Ignore and Memory)` | the bench | restated |
 
 6. PROFILE
-   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`, each `I: ryo_measure::instruments::interface::Instruments`
+   TAKES INSTRUMENTS: `factory::ignore`, `factory::memory`, each `I: instrumentation::Instruments`
       (generic,
-      never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      never dyn); the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `corpus.missing_contribution` (`MissingContribution`); `corpus.inventory` (`Inventory`);
       `corpus.inventory.walk` (`InventoryWalk`); `corpus.read` (`Read`) (per
       step); `corpus.root` (`Root`);
@@ -337,7 +337,7 @@ Bar cells the read path answers for (gate-outcome.md:311-362; build 139 = nf139 
       `corpus.stat` (per live metadata check): +0.2% instructions or less against build 139 on fastapi and
          dagster,
          with InstrumentsOff; the warm cells (P5) hold.
-   MAY IMPORT: language (idiomatic-sh-ryo-language), measure (idiomatic-sh-ryo-measure); dev: tempfile, divan, dhat
+   MAY IMPORT: language (idiomatic-sh-ryo-language), instrumentation (idiomatic-instrumentation); dev: tempfile, divan, dhat
    DONE WHEN: B5, I8, I10, I11, I12, I13, I14
 
 7. HOLD THE PERFORMANCE
@@ -422,7 +422,7 @@ gives `n` for corpus.
 | D2 | every file a concept dir plus primitive name | `python3 $C/checks/check-files.py $C` prints nothing; the tree of section 3 item 1 | Builder |
 | D3 | behaviour one trait in interface.rs, impl in service.rs, no I/O in domain | a port and its adapters; no domain concept | Builder |
 | D4 | no file over the length rule, no catch-all names | ignore/adapter.rs under 400 lines (`stamp_of` and one `From` in ignore/types.rs) | Integrator (`tm check`) |
-| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language, measure` = MAY IMPORT | Builder |
+| D5 | imports only what directions allow | `python3 $C/checks/check-graph.py`; IMPORTS `language, instrumentation` = MAY IMPORT | Builder |
 | E1 | no open tm-entries.md section 5.15 row | V13, V26, V41, V63, V64, V75 FIXED | Builder |
 | E2 | `crate-corpus` and spec entry exist at the new path | section 3 item 8 entries; `(cd crates/ryo && tm check)` | Integrator |
 | E3 | rules hard-coding old paths have new versions | none; `io-at-boundary` reads `**/adapters/**` | Builder |
@@ -448,7 +448,7 @@ gives `n` for corpus.
 | K1 | dataflow.dot nodes match listing | factories, port, `implements`/`calls` in dataflow.dot | Builder |
 | K2 | dataflow.py passes | `python3 $C/checks/dataflow.py` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace with `-D warnings` | Builder |
-| K4 | fit witnesses exercise the moved code | fit.rs compiles with warnings denied; I1 runs its behavioral counterparts | Builder |
+| K4 | fit witnesses exercise the moved code | tests/fit.rs compiles with warnings denied; I1 runs its behavioral counterparts | Builder |
 | L1 | no language concept | `python3 $C/checks/leaks.py` 0 leaks | Builder |
 | L2 | no linter or benchmark rule concept | leaks.py | Builder |
 | L3 | engine names no hard-coded relation or word | none named | Builder |
@@ -514,7 +514,7 @@ gives `n` for corpus.
 | N54 | zero cost off: product and gate pass `InstrumentsOff` | G1 loop of section 5; edges compose | Integrator |
 | N55 | per-step points have landing-gate lines | LANDING GATE lines for `read`, `stat`, `observe_entry` | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static outbound/corpus` prints nothing | Builder |
-| N57 | IMPORTS names measure | sheet IMPORTS `language, measure` = MAY IMPORT | Builder |
+| N57 | IMPORTS names instrumentation | sheet IMPORTS `language, instrumentation` = MAY IMPORT | Builder |
 | N58 | no withdrawn profiling design | profiling.py static | Builder |
 | N59 | crate in every per-crate measure's output | I11/I12/I13 verify original workload, build and benchmark receipts and actual point/tool artifacts | Integrator |
 

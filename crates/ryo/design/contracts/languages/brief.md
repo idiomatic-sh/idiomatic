@@ -40,7 +40,7 @@ price-line-run.py tag. Set artifacts to the integration artifact directory used 
 | moves.tsv | every file to move, from where, and how it changes (1,597 rows, all 10,761 tip files under crates/ryo/languages) |
 | tests.tsv | every test that must pass (404 rows) |
 | sheet.md | the evidence: 5 the drafted interface, 5t files and Tastemaker, 5v call sites of the author library's named answers and provider-local fixture data, 5w enum variants, 5L the move of `indent-region` and `mention`, 5x every lint silencer of the moved code, 5r notes for other crates, 7 perf, 8 benchmarks, 9 checks, Profiling |
-| fit.rs | provider entry points compiled with a local kit and registrar in each of the nine stubs |
+| tests/fit.rs | provider entry points compiled with a local kit and registrar in each of the nine stubs |
 | outbound/language/api.txt | the words a language writes |
 | ../BUILD.md | the shared rules, the stubs (section 3 step 3), the lint settings, the PR stack |
 | ../upgrades.md | The speed upgrades this crate carries are in `upgrades.md` §5 (namespace). §§2, 4 set binding ownership and §7 sets I001 parity. |
@@ -409,7 +409,7 @@ go, html, css, markdown, json and toml have no bar cell: their files run only in
       `ryo_markdown::linked`,
       `ryo_python::linked`, `ryo_rust::linked`, `ryo_toml::linked`, `ryo_typescript::linked`, each `I:
          ryo_language::Instruments`
-      (generic, never dyn); the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate
+      (generic, never dyn); the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate
          images)
    POINTS: each library converts its own measurement points to ryo_language::PointName in types.rs.
       The benchmark packs use the Python, Rust and TypeScript enums. The other six are private.
@@ -649,7 +649,7 @@ Lines marked n/a: profiling.md section 3 gives `n` for the nine (L9).
 | N54 | zero cost off: product and gate pass `InstrumentsOff` | I10 with metered controls and G6 | Integrator |
 | N55 | per-step points have landing-gate lines | LANDING GATE lines, each per-file point | Builder |
 | N56 | PROFILE item complete | `python3 $C/checks/profiling.py static languages` prints nothing | Builder |
-| N57 | IMPORTS names measure (a language: `language`) | sheet IMPORTS `language` = MAY IMPORT | Builder |
+| N57 | IMPORTS names instrumentation (a language: `language`) | sheet IMPORTS `language` = MAY IMPORT | Builder |
 | N58 | no withdrawn profiling design | profiling.py static | Builder |
 | N59 | each crate in every per-crate measure's output | outputs prints no `MISSING` line for any of the nine | Integrator |
 | K4 | fit probes exercise the moved calls | B1 compiles both configured Python factories with a module-level Py310 setting and each public provider point conversion | Builder |

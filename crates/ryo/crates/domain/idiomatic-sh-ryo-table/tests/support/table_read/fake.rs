@@ -195,7 +195,7 @@ impl TableRead for CountingReader<'_> {
                 self.rows(),
                 |row| u64::from(self.word(slot(u32::from(row)), column)).into(),
                 &mut IndexSpare::default(),
-                &ryo_measure::instruments::service::off(),
+                &instrumentation::Off,
             )
         };
         let index = match self.source {

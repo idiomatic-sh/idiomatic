@@ -49,7 +49,7 @@
 # ryo_table::row_lookup::service::from_keys unchanged (§6). Neither upgrade adds a store signature.
 # USE CASES
 # none: this crate offers no use case of its own
-# StorePoint converts through ryo_measure::instruments::service::point_literal. Counts and cell words use From in both directions.
+# StorePoint converts through instrumentation::point_literal. Counts and cell words use From in both directions.
 pub enum ryo_store::domain::tables::types::StorePoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_store::domain::tables::types::StorePoint::FactoryWorker
 pub enum ryo_store::domain::tables::types::StorePoint::TablesPrepare
@@ -77,13 +77,13 @@ pub enum ryo_store::domain::tables::types::StorePoint::PoolShare
 pub enum ryo_store::domain::tables::types::StorePoint::PoolList
 pub enum ryo_store::domain::tables::types::StorePoint::PoolGive
 pub enum ryo_store::domain::tables::types::StorePoint::TablesFilled
-impl core::convert::From<ryo_store::domain::tables::types::StorePoint> for ryo_measure::instruments::types::PointName
+impl core::convert::From<ryo_store::domain::tables::types::StorePoint> for instrumentation::PointName
 # PORTS
 pub struct ryo_store::Stores<P, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::StoreFactory for ryo_store::Stores<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::StoreFactory for ryo_store::Stores<P, I>
 pub type ryo_store::Stores::Store = ryo_store::Store<P, I>
 pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store<P, I>
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::clone::Clone for ryo_store::Stores<P, I>  [hand-written]
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::Stores<P, I>  [hand-written]
 pub fn ryo_store::Stores::clone(&self) -> ryo_store::Stores<P, I>
 pub trait ryo_store::domain::column_pool::interface::ColumnPool: core::clone::Clone + core::marker::Send + core::marker::Sync
 pub type ryo_store::domain::column_pool::interface::ColumnPool::Share
@@ -95,14 +95,14 @@ pub struct ryo_store::domain::column_pool::types::PoolColumns  [derives: Debug, 
 pub fn ryo_store::domain::column_pool::types::PoolColumns::with_capacity(ryo_table::Count) -> Self
 pub fn ryo_store::domain::column_pool::types::PoolColumns::take_from(&mut self, &mut Self, ryo_table::RowCount, ryo_table::Count)
 pub struct ryo_store::Store<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::Tables for ryo_store::Store<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::Tables for ryo_store::Store<P, I>
 pub type ryo_store::Store::Table = ryo_store::WorkerTable<P, I>
 pub type ryo_store::Store::Prepared = ryo_store::PreparedShape
 pub type ryo_store::Store::Reader<'t> = ryo_store::WorkerReader<'t, P, I> where Self: 't
 pub type ryo_store::Store::Writer = ryo_store::WorkerWriter<P, I>
 pub type ryo_store::Store::Filler = ryo_store::WorkerFiller<P, I>
 pub struct ryo_store::ValidatedFill<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::clone::Clone for ryo_store::ValidatedFill<P, I>  [hand-written]
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::ValidatedFill<P, I>  [hand-written]
 pub type ryo_store::Store::Validated = ryo_store::ValidatedFill<P, I>
 pub fn ryo_store::Store::distinct(&mut self, ryo_store::WorkerTable<P, I>) -> ryo_store::WorkerTable<P, I>
 pub fn ryo_store::Store::prepare(&mut self, &ryo_table::Shape) -> ryo_store::PreparedShape
@@ -137,7 +137,7 @@ pub type ryo_store::Store::Pieces<'t> = ryo_store::WorkerPieces<'t, P, I> where 
 pub fn ryo_store::Store::pieces<'t>(&self, &'t ryo_store::WorkerTable<P, I>, ryo_table::ColumnNumber, ryo_table::CellWord) -> ryo_store::WorkerPieces<'t, P, I> where Self: 't
 pub fn ryo_store::Store::reach(&self, &ryo_store::WorkerTable<P, I>, ryo_table::ColumnNumber) -> ryo_table::KeyReach
 pub struct ryo_store::WorkerPieces<'t, P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<'t, P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::iter::Iterator for ryo_store::WorkerPieces<'t, P, I>
+impl<'t, P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::iter::Iterator for ryo_store::WorkerPieces<'t, P, I>
 pub type ryo_store::WorkerPieces::Item = ryo_store::WorkerReader<'t, P, I>
 pub struct ryo_store::AnswerRowsWriter  [derives: Debug]
 impl ryo_table::TableWrite for ryo_store::AnswerRowsWriter
@@ -151,15 +151,15 @@ pub fn ryo_store::AnswerRows::width(&self) -> ryo_table::Count
 impl ryo_table::StoredRead for ryo_store::PackedTable
 pub fn ryo_store::PackedTable::width(&self) -> ryo_table::Count
 pub struct ryo_store::WorkerTable<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::clone::Clone for ryo_store::WorkerTable<P, I>  [hand-written]
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::WorkerTable<P, I>  [hand-written]
 pub fn ryo_store::WorkerTable::clone(&self) -> ryo_store::WorkerTable<P, I>
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I> core::ops::drop::Drop for ryo_store::WorkerTable<P, I>
 pub fn ryo_store::WorkerTable::drop(&mut self)
 pub struct ryo_store::WorkerReader<'t, P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::clone::Clone for ryo_store::WorkerReader<'_, P, I>  [hand-written]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::StoredRead for ryo_store::WorkerReader<'_, P, I>
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::TableRead for ryo_store::WorkerReader<'_, P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::clone::Clone for ryo_store::WorkerReader<'_, P, I>  [hand-written]
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> core::marker::Copy for ryo_store::WorkerReader<'_, P, I>  [hand-written]
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::StoredRead for ryo_store::WorkerReader<'_, P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableRead for ryo_store::WorkerReader<'_, P, I>
 pub type ryo_store::WorkerReader::Cursor<'c> = ryo_store::WorkerColumn<'c> where Self: 'c
 pub fn ryo_store::WorkerReader::width(&self) -> ryo_table::Count
 pub fn ryo_store::WorkerReader::cell(&self, ryo_table::RowNumber, ryo_table::ColumnNumber) -> ryo_table::CellWord
@@ -175,36 +175,36 @@ pub fn ryo_store::WorkerColumn::at(&self, ryo_table::RowNumber) -> ryo_table::Ce
 pub struct ryo_store::WorkerWriter<P: ryo_store::domain::column_pool::interface::ColumnPool, I>  [derives: Debug]
 impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I> core::ops::drop::Drop for ryo_store::WorkerWriter<P, I>
 pub fn ryo_store::WorkerWriter::drop(&mut self)
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::TableWrite for ryo_store::WorkerWriter<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableWrite for ryo_store::WorkerWriter<P, I>
 pub type ryo_store::WorkerWriter::Table = ryo_store::WorkerTable<P, I>
 pub fn ryo_store::WorkerWriter::append(&mut self, &impl ryo_table::TableRead)
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_store::WorkerWriter::finish(self) -> ryo_store::WorkerTable<P, I>
 pub fn ryo_store::WorkerWriter::gather(&mut self, &impl ryo_table::TableRead, &[ryo_table::RowNumber], &[ryo_table::ColumnNumber])
 pub fn ryo_store::WorkerWriter::row(&mut self, &[ryo_table::CellWord])
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::TableFill for ryo_store::WorkerWriter<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableFill for ryo_store::WorkerWriter<P, I>
 pub fn ryo_store::WorkerWriter::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_store::WorkerWriter::take(&mut self) -> Vec<ryo_table::CellWord>
 pub struct ryo_store::WorkerFiller<P, I>  [derives: Debug]
-impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments> ryo_table::TableFill for ryo_store::WorkerFiller<P, I>
+impl<P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments> ryo_table::TableFill for ryo_store::WorkerFiller<P, I>
 pub fn ryo_store::WorkerFiller::column(&mut self, Vec<ryo_table::CellWord>)
 pub fn ryo_store::WorkerFiller::take(&mut self) -> Vec<ryo_table::CellWord>
 # FACTORIES (not a contract)
 pub struct ryo_store::domain::column_pool::service::ColumnPoolService<I>  [derives: Clone, Debug]
-pub fn ryo_store::domain::column_pool::service::ColumnPoolService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_store::domain::column_pool::interface::ColumnPool for ryo_store::domain::column_pool::service::ColumnPoolService<I>
+pub fn ryo_store::domain::column_pool::service::ColumnPoolService::new(I) -> Self where I: instrumentation::Instruments
+impl<I: instrumentation::Instruments> ryo_store::domain::column_pool::interface::ColumnPool for ryo_store::domain::column_pool::service::ColumnPoolService<I>
 pub type ryo_store::domain::column_pool::service::ColumnPoolService::Share = ryo_store::domain::column_pool::service::PoolShare
 pub struct ryo_store::domain::column_pool::service::PoolShare  [derives: Debug]
 impl core::ops::drop::Drop for ryo_store::domain::column_pool::service::PoolShare
 pub fn ryo_store::domain::column_pool::service::PoolShare::drop(&mut self)
 pub use ryo_store::domain::column_pool::service::ColumnPoolService
-pub fn ryo_store::Stores::new(P, I) -> ryo_store::Stores<P, I> where P: ryo_store::domain::column_pool::interface::ColumnPool, I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_store::Stores::new(P, I) -> ryo_store::Stores<P, I> where P: ryo_store::domain::column_pool::interface::ColumnPool, I: instrumentation::Instruments
 # NO LONGER PUBLIC
 pub use ryo_store::domain::tables::types::StorePoint  -- use the canonical domain path; neither edge consumes this root alias
 pub fn ryo_store::domain::column_pool::types::PoolColumns::recycle_into(self, &mut Self)  -- private pool implementation; callers return the owned batch through give
 pub use ryo_store::domain::column_pool::interface::ColumnPool  -- use the canonical domain path; neither edge consumes this root alias
 pub use ryo_store::domain::column_pool::types::PoolColumns  -- use the canonical domain path; neither edge consumes this root alias
-pub fn ryo_store::Stores::new(I) -> ryo_store::Stores<I> where I: ryo_measure::instruments::interface::Instruments  -- public in the form that takes the pool and the measuring adapter
+pub fn ryo_store::Stores::new(I) -> ryo_store::Stores<I> where I: instrumentation::Instruments  -- public in the form that takes the pool and the measuring adapter
 pub struct ryo_store::Stores  -- public in the form that takes the pool and the measuring adapter
 pub type ryo_store::Stores::Store = ryo_store::Store  -- public in the form that takes the pool and the measuring adapter
 pub fn ryo_store::Stores::worker(&self, ryo_table::WorkerShare) -> ryo_store::Store  -- public in the form that takes the pool and the measuring adapter

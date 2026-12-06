@@ -2,8 +2,8 @@
 
 use super::row_lookup::{check_count, fixture};
 use divan::Bencher;
+use instrumentation::Instruments;
 use rustc_hash::FxHasher;
-use ryo_measure::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::row_key::service as row_key;
 use ryo_table::{CellWord, InlineKey};

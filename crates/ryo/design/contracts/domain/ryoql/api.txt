@@ -398,10 +398,10 @@ impl<E: ryo_ryoql::syntax::service::SyntaxEnv> ryo_ryoql::Syntax for ryo_ryoql::
 #   - The fixture and instrumented parser implement the same Send + Sync contract.
 pub struct ryo_ryoql::parse::service::ParseService<S, I>
 #   - no bound on the struct (form A)
-pub fn ryo_ryoql::parse::service::ParseService::new(S, I) -> Self where S: ryo_ryoql::Syntax, I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_ryoql::parse::service::ParseService::new(S, I) -> Self where S: ryo_ryoql::Syntax, I: instrumentation::Instruments
 #   - the bounds written on the line
 #   - enters `ryoql.parse.modules`, `ryoql.parse.rules`
-impl<S: ryo_ryoql::Syntax, I: ryo_measure::instruments::interface::Instruments> ryo_ryoql::Parse for ryo_ryoql::parse::service::ParseService<S, I>
+impl<S: ryo_ryoql::Syntax, I: instrumentation::Instruments> ryo_ryoql::Parse for ryo_ryoql::parse::service::ParseService<S, I>
 pub struct ryo_ryoql::check::service::CheckService<E: ryo_ryoql::check::service::CheckEnv>
 #   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (the parser, relations' catalog and operators' catalog)
 #   - the catalog is read through relations' interface, so `CatalogPort`, its adapter and `Relations` go
@@ -421,8 +421,8 @@ pub type ryo_ryoql::check::service::CheckEnv::Operators: ryo_operators::Operator
 #   - the front checks' operator catalog (`shape_named` -> UnknownOperation, `operator_named`, `operators_used`); the parser looks no operator up
 
 # The measuring kit each environment carries
-pub type ryo_ryoql::syntax::service::SyntaxEnv::Instruments: ryo_measure::instruments::interface::Instruments
-pub type ryo_ryoql::check::service::CheckEnv::Instruments: ryo_measure::instruments::interface::Instruments
+pub type ryo_ryoql::syntax::service::SyntaxEnv::Instruments: instrumentation::Instruments
+pub type ryo_ryoql::check::service::CheckEnv::Instruments: instrumentation::Instruments
 
 
 # NO LONGER PUBLIC
@@ -447,7 +447,7 @@ pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckInputs  -- SURFACE private: o
 pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckValidate  -- SURFACE private: only the measured services use this point vocabulary
 pub enum ryo_ryoql::parse::types::RyoqlPoint::Locate  -- SURFACE private: only the measured services use this point vocabulary
 pub enum ryo_ryoql::parse::types::RyoqlPoint::CheckSummary  -- SURFACE private: only the measured services use this point vocabulary
-impl core::convert::From<ryo_ryoql::parse::types::RyoqlPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: only the measured services use this point vocabulary
+impl core::convert::From<ryo_ryoql::parse::types::RyoqlPoint> for instrumentation::PointName  -- SURFACE private: only the measured services use this point vocabulary
 pub use ryo_ryoql::syntax::types::CatalogMatch  -- SURFACE private: callers key the backing by identity()
 pub struct ryo_ryoql::syntax::service::SyntaxService<E>  -- replaced by the line that takes the kit
 #   - form B (PATTERN.md section 7): the service holds other crates' services, so its collaborators are one environment (operators' catalog)

@@ -1,7 +1,7 @@
 # Build outbound/store
 
 BEAD: ryo-fmx3.1.13.23.5.16            WORKTREE: /workspaces/ryo-build/store
-BRANCH: claude/ryo-tree-store            PR BASE: claude/ryo-tree-tree
+BRANCH: claude/ryo-tree-store            PR BASE: claude/ryo-tree-programs
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-store  (library ryo_store)
 
 C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
@@ -49,7 +49,7 @@ scratch=$(mktemp -d)
 git -C /workspaces/idiomatic-public-benchmark show "2a207464c:crates/ryo/Cargo.lock" > "$scratch/Cargo.lock"
 # Exit 0 and write the pinned workspace lock.
 STUB_LOCK="$scratch/Cargo.lock" python3 "$C/checks/stub-workspace.py" "$C" "$scratch/out"
-# Exit 0 and generate the locked workspace with fit.rs under the store package.
+# Exit 0 and generate the locked workspace with tests/fit.rs under the store package.
 (cd "$scratch/out" && RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-store -p idiomatic-sh-ryo-table \
   -p idiomatic-sh-ryo-measure --all-targets --all-features --offline --target-dir "$scratch/target")
 # Exit 0 with no errors or warnings for the public adapter and both imported domain crates.
@@ -262,7 +262,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `Stores::<P, I>::new(P, I)` | the column pool (`P: ColumnPool`, `ColumnPoolService` the one implementation the edges pass), the adapter `I: ryo_measure::Instruments` | the two edges (sdk, cli), once; `Stores` is then the `StoreFactory` handed to execute's, cross_file's and operators' `new` |
+   | `Stores::<P, I>::new(P, I)` | the column pool (`P: ColumnPool`, `ColumnPoolService` the one implementation the edges pass), the adapter `I: instrumentation::Instruments` | the two edges (sdk, cli), once; `Stores` is then the `StoreFactory` handed to execute's, cross_file's and operators' `new` |
    | `ColumnPoolService::new(kit.clone())` | the same kit used by Stores | the two edges |
    | `StoreFactory::worker(WorkerShare) -> Store` | the job's share (`ryo_table::WorkerShare`: the workers active in a file-scan job; cross-file jobs and the coordinator pass `WorkerShare(Count::from(1))`) | execute's `ScanWorkers::open`, cross_file's jobs |
 
@@ -384,8 +384,8 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 
 6. PROFILE
    TAKES INSTRUMENTS: ColumnPoolService::new and `Stores::new` (with the injected pool `P: ColumnPool`)   each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter
-      (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn); the edge hands a clone of its adapter
+      (`instrumentation::Off` in the product and gate images)
    POINTS: `store.factory.worker` (`FactoryWorker`); `store.tables.prepare` (`TablesPrepare`) (per step);
       `store.tables.write` (`TablesWrite`); `store.tables.write_retained` (`TablesWriteRetained`);
       `store.tables.write_filled` (`TablesWriteFilled`); `store.tables.distinct` (`TablesDistinct`);
@@ -417,8 +417,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          become a second `ColumnPool`, not a second store
    OWNS: none
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with a bench-local zero-sized
-   Instruments mock
-      and store-local inputs: main's `facts` restored over `Stores` (`read_keep_and_finish`), plus `tables/*`,
+      Instruments mock and store-local inputs: main's `facts` restored over `Stores` (`read_keep_and_finish`), plus `tables/*`,
       `store_factory/worker`, each at N and 4N printing ns-per-element, ns-per-element-4n, growth-percent
       performance/store maps store_factory/worker to share and worker creation; tables/write to write, write_prefix,
       write_retained, row, append, gather, take, column and finish; tables/fill to write_filled, filled, raw,
@@ -435,7 +434,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
          column or population), `store.writer.*` (per set, per table), `store.fill.take`, `store.fill.column` (per
          filled column), `store.pool.take` (once per batch of columns taken),
          store.pool.share/list/give and store.tables.filled (once per call)
-   MAY IMPORT: table, measure (idiomatic-sh-ryo-measure); dev: dhat (allocation counts), divan
+   MAY IMPORT: table, instrumentation (idiomatic-instrumentation); dev: dhat (allocation counts), divan
    DONE WHEN: I11, I12, I13, I14
 
 7. HOLD THE PERFORMANCE
@@ -558,7 +557,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | K1 | the crate's nodes and edges in dataflow.dot match its listing | dataflow.dot: the store's adapters and its factory `Stores::new` | Builder |
 | K2 | checks/dataflow.py passes | `python3 $C/checks/dataflow.py "$C"` prints nothing for outbound/store | Builder |
 | K3 | the composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, `-D warnings`: 0 errors 0 warnings | Integrator |
-| K4 | the moved code fits | Compile fit.rs via B1 with all targets and warnings denied; I1 exercises the real slot, transfer, iterator and pool cases | Builder and integrator |
+| K4 | the moved code fits | Compile tests/fit.rs via B1 with all targets and warnings denied; I1 exercises the real slot, transfer, iterator and pool cases | Builder and integrator |
 | L1 | no language concept outside languages/ | `python3 $C/checks/leaks.py "$C"` prints nothing for outbound/store | Builder |
 | L2 | no linter or benchmark rule concept | `python3 $C/checks/leaks.py "$C"` prints nothing for outbound/store | Builder |
 | L3 | every relation, kind and word is declared by a language | no relation, kind or word named (api.txt header); `python3 $C/checks/leaks.py "$C"` prints nothing | Builder |
@@ -624,7 +623,7 @@ Ryo crates you import (2): idiomatic-sh-ryo-table, idiomatic-sh-ryo-measure. Not
 | N54 | zero cost off: G1, G4, G5 | section 5 Integrator checks: I9 verifies each image and all six gate receipts; the G1 loop within +0.2% | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | B6 and I11–I14: static passes; each referenced command produces its stated receipts | Integrator |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 $C/checks/profiling.py static outbound/store` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I12–I14: join original run, bench, zero-file and build by workload and check raw point evidence | Integrator |
 

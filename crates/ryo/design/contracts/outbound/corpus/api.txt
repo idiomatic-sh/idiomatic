@@ -109,8 +109,8 @@ impl core::convert::From<ryo_language::Bytes> for ryo_corpus::FileBytes
 # FACTORIES (not a contract)
 pub struct ryo_corpus::CorpusFile { pub executable: ryo_corpus::ExecutablePermission, pub path: ryo_language::FilePath, pub bytes: ryo_corpus::FileBytes }
 pub struct ryo_corpus::SkippedDirectories(pub Vec<ryo_language::FilePath>)  [derives: Clone, Debug]
-pub fn ryo_corpus::outbound::corpus::factory::ignore<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories, I) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort
-pub fn ryo_corpus::outbound::corpus::factory::memory<I: ryo_measure::instruments::interface::Instruments>(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory, I) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort
+pub fn ryo_corpus::outbound::corpus::factory::ignore<I: instrumentation::Instruments>(ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories, I) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort
+pub fn ryo_corpus::outbound::corpus::factory::memory<I: instrumentation::Instruments>(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory, I) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort
 
 # NOTES on the lines above:
 # - `CorpusPoint` lives in src/outbound/corpus/types.rs; its variants' stable names are `corpus.inventory`,
@@ -156,7 +156,7 @@ pub enum ryo_corpus::CorpusPoint::Stat  -- "corpus.stat"
 pub enum ryo_corpus::CorpusPoint::ObserveEntry  -- "corpus.observe_entry"
 pub enum ryo_corpus::CorpusPoint::Observed  -- "corpus.observed"
 pub enum ryo_corpus::CorpusPoint::MissingContribution  -- "corpus.missing_contribution"
-impl core::convert::From<ryo_corpus::CorpusPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: converts internal points at emission.
+impl core::convert::From<ryo_corpus::CorpusPoint> for instrumentation::PointName  -- SURFACE private: converts internal points at emission.
 pub struct ryo_corpus::outbound::corpus::fixtures::fake::CorpusFake  -- private test-only implementation; its unit cases own it.
 pub fn ryo_corpus::outbound::corpus::factory::ignore(ryo_language::RootPath, Vec<ryo_corpus::CorpusFile>, ryo_corpus::SkippedDirectories) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort  -- replaced by the line above that takes the kit
 pub fn ryo_corpus::outbound::corpus::factory::memory(Vec<ryo_corpus::CorpusFile>, ryo_language::GivenProjectInventory) -> impl ryo_corpus::outbound::corpus::interface::CorpusPort  -- replaced by the line above that takes the kit

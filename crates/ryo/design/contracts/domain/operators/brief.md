@@ -390,7 +390,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | `StopsService::new(I)` | `I: Instruments` | the edges; handed to `RunService::new` |
 
    Every collaborator is a generic parameter, never `dyn` (only `&mut dyn TableFill`, the fill sink, is allowed). The
-   default compositions pass `ryo_measure::InstrumentsOff`.
+   default compositions pass `instrumentation::Off`.
    b) This crate never builds or reaches for: a store (the store is opened in `FileBuffers` from the injected factory;
       `FileBuffers::store` is `pub(crate)`), the kernel set, the comparisons, the stops, a clock, a scheduler, another
       crate's service, a global or `static` mutable, a `OnceLock`, a file. `PrepareService` and `RunService` never build
@@ -438,9 +438,9 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 
 6. PROFILE
    TAKES INSTRUMENTS: `PrepareService::new`, `RunService::new`, `OperatorCatalogService::new`, `CompareService::new`,
-      `KernelsService::new`, `StopsService::new`   each `I: ryo_measure::instruments::interface::Instruments` (generic,
+      `KernelsService::new`, `StopsService::new`   each `I: instrumentation::Instruments` (generic,
       never dyn), or `E::Instruments` of its environment; the edge hands a clone of its kit
-      (`ryo_measure::InstrumentsOff` in the product and gate images)
+      (`instrumentation::Off` in the product and gate images)
    POINTS: `operators.prepare` (`Prepare`); `operators.prepare.<word>` (`PrepareStep`) (per prepared step);
       `operators.compare.bind.<function>` (`Bind`); `operators.catalog.shape` (`Shape`); `operators.run` (`Run`) (per
       step); `operators.stop` (`Stop`) (per step); `operators.fill` (`Fill`) (per step); `operators.kernel.<word>`
@@ -507,7 +507,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
          fastapi and dagster, with InstrumentsOff.
       `operators.render` (per render-syntax run): +0.2% instructions or less against build 139 on fastapi and dagster,
          with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, measure; dev: divan and dhat.
+   MAY IMPORT: table, tree, symbols, relations, instrumentation; dev: divan and dhat.
    DONE WHEN: B7, I13, I14, I15, I16
 
 7. HOLD THE PERFORMANCE
@@ -581,7 +581,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
    | Entry | What it holds |
    |---|---|
    | `crate-operators` | `idiomatic.arch/crate`, package idiomatic-sh-ryo-operators, library ryo_operators; tm-entries.md:116 |
-   | `domain-operators` | `idiomatic.arch/domain@0.2.0`; tm-entries.md:117 |
+   | `domain-operators` | `idiomatic.arch/domain@0.2.2`; tm-entries.md:117 |
    | `internal-package-allowlist` | for operators' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-symbols", "idiomatic-sh-ryo-relations", "idiomatic-sh-ryo-measure"]` (tm-entries.md:60) |
    | `operator-meaning-once` | re-point of line 69: calls `OperatorCall::*`; tm-entries.md:61 |
    | `item-fixtures` | re-point of line 62 |
@@ -596,7 +596,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 | A1 | api.txt has USE CASES, PORTS, FACTORIES, then NO LONGER PUBLIC | `grep -n '^# \(USE CASES\|PORTS\|FACTORIES\|NO LONGER PUBLIC\)' $SHEETS/domain/operators/api.txt` shows the four section boundaries in order | Builder |
 | A2 | one trait per concept, named for its directory | `Prepare`, `Run`, `OperatorCatalog`, `Compare`, `Kernels` (with its handle `KernelPrepare`), `Stops` in their interface.rs | Builder |
 | A3 | each port declared by its user | `PlanInputs<S>`, `Resources` declared here because `Run` uses them | Builder (read) |
-| A4 | everything to implement a port is public | listing-diff clean; fit.rs implements both ports locally | Builder |
+| A4 | everything to implement a port is public | listing-diff clean; tests/fit.rs implements both ports locally | Builder |
 | A5 | everything else private, with a reason | the three item collections and `FileBuffers::store` are `pub(crate)` | Builder |
 | A6 | one factory per adapter, only edges call factories | one `new` per service; `with` is the kernels adapter's swap builder; Integrator's `tm check` (`factory-calls`) | Builder; Integrator |
 | A7 | built public API equals api.txt line for line | section 5 B2 prints nothing | Builder |
@@ -616,7 +616,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals step 1's tree; kernels/ and stops/ present, no profile/ | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | six concepts each interface.rs + service.rs; `grep -rn 'std::fs' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | 34 item directories; Integrator's `tm check` | Integrator |
-| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `[dependencies]`: table, tree, symbols, relations, measure and the listed outside crates; sheet IMPORTS: table, tree, symbols, relations, measure | Builder; Integrator `cargo tree` |
+| D5 | imports only what the directions allow; IMPORTS equals MAY IMPORT | `[dependencies]`: table, tree, symbols, relations, instrumentation and the listed outside crates; sheet IMPORTS: table, tree, symbols, relations, instrumentation | Builder; Integrator `cargo tree` |
 | E1 | no open row in tm-entries.md section 5.15 | V4, V18, V29, V34, V35, V62, V80 FIXED | Builder (read) |
 | E2 | `crate-operators` and its spec entry exist at the new path | tm-entries.md:116-117 | Builder (read) |
 | E3 | any rule hard-coding an old path has its new version | `operator-meaning-once` (line 69) and `item-fixtures` (line 62) re-pointed | Builder (read) |
@@ -708,7 +708,7 @@ See the complete [package directory tree](spec.md#operators-crate-directory-stru
 | N54 | zero cost off | I8/I11 complete G4–G6 and Off with zero METER | Integrator |
 | N55 | per-step point landing-gate line | LANDING GATE lines in step 6 | Builder (read); Integrator measures |
 | N56 | brief has its PROFILE item with every label and DONE WHEN | B7 and check-workorders.py plus I13–I16; all commands exit 0 with specified evidence | Builder |
-| N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | sheet IMPORTS and step 6 MAY IMPORT name measure | Builder |
+| N57 | a crate taking the kit names `instrumentation` in IMPORTS and MAY IMPORT | sheet IMPORTS and step 6 MAY IMPORT name instrumentation | Builder |
 | N58 | no withdrawn profiling design | no `Profile` ledger on the listing; `profiling.py static` silent | Builder |
 | N59 | the crate appears in every per-crate measure | I14–I16; exact workload, library, unit, components and raw artifacts per profiling.md §9.2 | Integrator |
 
@@ -749,7 +749,7 @@ affected migrated consumers before stacking dependent work. Keep generated-inter
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets --all-features --offline` | exits 0 with no warning |
-| B2 | normalized item inventory agrees; B1, fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
+| B2 | normalized item inventory agrees; B1, tests/fit.rs and integrated callers check full signatures and bounds | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy is clean | `cargo clippy --manifest-path crates/ryo/crates/domain/idiomatic-sh-ryo-operators/Cargo.toml -p idiomatic-sh-ryo-operators --all-targets -- -D warnings` | passes |
 | B5 | one item directory per operator | `find crates/ryo/crates/domain/idiomatic-sh-ryo-operators/src/operator_catalog/collections/operators -name item.rs \| wc -l` | prints 34 |

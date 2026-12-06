@@ -159,7 +159,7 @@ redesigning them (mechanisms.md M9, M11).
 | typed refusal | a refusal that needs an input's columns (section 7), answered by `judge` as ryoql's located `CheckError` through `From<LocatedFault> for CheckError`, so validate and `query run` print the same bytes. |
 | judge | the plan half of `query validate` and `query run`: lower one checked query and answer `JudgedQuery` or `PlanError`. |
 | `Observed` | `RuleRole::Observed`: a rule lowered only because another rule observes it; never reported, left out of the marks. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | form B | PATTERN.md section 7: a service holding several other crates' services takes one environment trait (`LowerEnv`). |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 
@@ -384,7 +384,7 @@ pub trait LowerEnv: Send + Sync {
     /// The cut; build 139's is `PartitionService`.
     type Partition: Partition;
     /// The measuring adapter; `InstrumentsOff` in the product and gate images.
-    type Instruments: ryo_measure::instruments::interface::Instruments;
+    type Instruments: instrumentation::Instruments;
 }
 impl<E: LowerEnv> LowerService<E> {
     /// Builds the plan service once, at an edge. In: the eight collaborators. Out: the service; never fails.
@@ -1089,8 +1089,8 @@ Record the 64 ms observer and 19 ms empty-epoch removals, the remaining part of 
 | `plan.logical` (`Logical`) | `Lower::logical` | yes: rules / nodes |
 | `plan.judge` (`Judge`) | `Lower::judge` | typed count in JudgedQuery; accepted/refused outcome |
 
-In lower/types.rs define `const ACCEPTED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"accepted")` and
-`const REFUSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused")`. Call Instruments::outcome once at Judge per
+In lower/types.rs define `const ACCEPTED: OutcomeName = instrumentation::outcome_literal(b"accepted")` and
+`const REFUSED: OutcomeName = instrumentation::outcome_literal(b"refused")`. Call Instruments::outcome once at Judge per
 judgment and once at Lower per emitting rule’s final decision, including accepted zero-step judgments.
 Record step quantities separately from these counts.
 

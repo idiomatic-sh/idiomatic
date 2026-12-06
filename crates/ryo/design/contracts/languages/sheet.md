@@ -1376,9 +1376,9 @@ and record the remainder. A run-lived dotted-path memo is open (upgrades §5).
 | Benchmark | What it calls in a language today | Afterwards |
 |---|---|---|
 | Ruff | Eight calls in composition/commands.rs, composition/measure.rs and four engine_test files (moves.tsv) | Pass settings by value and a clone of the selected kit; propagate link failure through the helper and case boundary. |
-| Clippy (`LG/rust/benchmarks/linters/clippy`) | `let languages = ryo::linter::Languages(vec![ryo_rust::linked()]);`  `@2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:66` | `ryo_rust::linked(ryo::linter::ryo_measure::instruments::service::off())?` (ledger L53) |
-| Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked(ryo::linter::ryo_measure::instruments::service::off())?` (ledger L53) |
-| lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | `provider::linked(ryo_measure::instruments::service::off())`, the `Result` handled by the image (ledger L53; benchmarks work order) |
+| Clippy (`LG/rust/benchmarks/linters/clippy`) | `let languages = ryo::linter::Languages(vec![ryo_rust::linked()]);`  `@2a207464c:crates/ryo/languages/rust/benchmarks/linters/clippy/composition/commands.rs:66` | `ryo_rust::linked(ryo::linter::instrumentation::Off)?` (ledger L53) |
+| Oxlint (`LG/typescript/benchmarks/linters/oxlint`) | `let languages = ryo::linter::Languages(vec![ryo_typescript::linked()]);`  `@2a207464c:crates/ryo/languages/typescript/benchmarks/linters/oxlint/composition/commands.rs:66` | `ryo_typescript::linked(ryo::linter::instrumentation::Off)?` (ledger L53) |
+| lint images `vec`, `vec_ts`, `vec_rust` | `provider::linked()` | `provider::linked(instrumentation::Off)`, the `Result` handled by the image (ledger L53; benchmarks work order) |
 | Tastemaker benchmark project and `tm` | `ryo_<language>::linked()` | `ryo_<language>::linked(instruments)?`, the edge building `Languages` and handling the `Result` (ledger L53) |
 | go provider bench | numbered visit | linked.walk().open(); consume the numbered file’s fact_words in the visitor. The request carries path, file, bytes, naming, notes and fields. |
 | Python fillers and manifest readers | walk, fill and project the selected fixture | The provider bench owns the fixture walk and LocalColumns, fills each demand and reads submitted columns in place. Project each manifest through its linked reader into a local row sink. |
@@ -1412,7 +1412,7 @@ CROSSED: per file
   language` true. The rule at tip line 22 gets a new version naming `idiomatic-sh-ryo-language`; `provider-imports`
   (185) a new version allowing `ryo_language::*`. Python's unused `ryo_relations` dependency goes (section 3), and the
   language listing re-exports what the fixtures, tests and benches name (`FrozenDictionary`, `ColumnSet`,
-  `ColumnNumber`, `RenderReason`, `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn`; ledger L52, L59; `Presence`,
+  `ColumnNumber`, `RenderReason`, `MeasurementCount`, `CountName`, `NameRef`, `Line`, `LineColumn`; ledger L52, L59; `Presence`,
   ledger L11). Each provider’s fit target calls its public factories with a local kit and registrar.
 - **No layout word in a signature.** The product surface names only `LanguageConnection` and python's settings. Python's
   walk fixtures name the tree as `domain/tree`'s opaque type.

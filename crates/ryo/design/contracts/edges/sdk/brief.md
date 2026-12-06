@@ -46,7 +46,7 @@ Paths used below:
   `WorkerPool`, `Workers`), 5c (re-exports), 5d (`RunError`), 5t (Files), 5r (the composition, field by field), 7
   (perf),
   8 (benchmarks), 10 (decisions 10 to 17), the reconcile and profiling sections, and the flags paragraph at the top;
-  `BUILD.md` section 3 step 3. `edges/sdk/fit.rs` (`compose`, `instrumented`, `rows`, `SdkRefusal`, `Measured`, the
+  `BUILD.md` section 3 step 3. `edges/sdk/tests/fit.rs` (`compose`, `instrumented`, `rows`, `SdkRefusal`, `Measured`, the
   three stores) is the reference spelling of the composition, compiled against the stubs; `checks/dataflow_paths.py`
   `compose_ports` writes the same wiring for the composition probe.
 - Your dependencies are the generated stubs (BUILD.md section 3 step 3): `git -C
@@ -186,7 +186,7 @@ in this build. The shipped checker keeps its release pin. I4 compares the produc
    `query/describe`, no `query/run/errors.rs` (`RunError` is lint's). `ryo::linter::cache::{off, memory, at, KeptRun}`
    and `ryo::linter::report::{off, check_session_line, node_counters_event, check_session_line_with,
    node_counters_event_with}`: `src/resources/linter/{cache,report}.rs`
-   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(ryo_measure::instruments::service::off())`; `cache::memory()`
+   over `{cache,report}/composition.rs`. `cache::off()` wraps lint's `kept_run::factory::off(instrumentation::Off)`; `cache::memory()`
    wraps `kept_run::factory::cached(ryo_cache::outbound::cache::factory::memory(kit.clone()), kit)`;
    cache/composition.rs exposes its injected constructor to its parent with pub(super).
    Production supplies running_build as the lookup. Tests supply Unidentified.
@@ -266,11 +266,11 @@ Build ScopeConfiguration with From<String> from the provider identity and frame 
 
    What `Linter::new` and `instrumented` build, once: the private `compose(..)` in
    `src/resources/linter/lint/composition.rs`, written in sheet 5r step by step and compiled as written in
-   `edges/sdk/fit.rs` (`compose`, `instrumented`):
+   `edges/sdk/tests/fit.rs` (`compose`, `instrumented`):
 
    1. `skips` from `metadata.skipped()` first, then `port = Arc::new(ryo_language::outbound::language::factory::linked(
       languages, kit.clone()))`.
-   2. `kit = ryo_measure::instruments::service::off()` (in `instrumented`, the caller's `K`); a clone to every service's
+   2. `kit = instrumentation::Off` (in `instrumented`, the caller's `K`); a clone to every service's
       `new`.
    3. The production wrapper supplies the disk factory and `stores =
    ryo_store::Stores::new(ColumnPoolService::new(kit.clone()), kit.clone())` once (row 54); clones to the scan and
@@ -363,7 +363,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(ryo_measure::instruments::service::off()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(instrumentation::Off).word(name) in validate/composition.rs.
 
 5. WRITE THE TESTS (tests.tsv, 125 rows)
 
@@ -391,20 +391,20 @@ Exercise the SDK’s registration and scope mapping with local walks. Inject loc
    No allocation test of its own: the SDK holds no hot code (sheet 7); inbound/lint's allocation test covers the path.
 
 6. PROFILE
-   MAY IMPORT: measure, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
+   MAY IMPORT: instrumentation, lint, validate, programs, ryoql, plan, operators, relations, table, tree, screen, execute,
       project, language, store, cache, corpus, scheduler; test instruments and the counting scheduler are local
-   TAKES INSTRUMENTS: supplies `ryo_measure::instruments::service::off()` in `Linter::new`, `query::run`,
+   TAKES INSTRUMENTS: supplies `instrumentation::Off` in `Linter::new`, `query::run`,
       `query::validate` (plain calls), a clone to every service's `new`; `Linter::instrumented(.., K,
       R)` takes a caller's adapter (the `*_metered` images, the tools)
    POINTS: `SdkPoint::LinterNew` = `sdk.linter.new` (around `Linter::new`'s and `Linter::instrumented`'s composition);
       `SdkPoint::LinterLint` = `sdk.linter.lint` (rows in = requests, rows out = reports), entered by the private
       `Measured<U, K>` that `Linter` holds as `Box<dyn LintUseCase>`, around `inner.lint(requests)`, not for an empty
       round. `SdkPoint` is private (`pub(crate)`, `src/domain/wiring/types.rs`, with `From<SdkPoint> for
-      ryo_measure::PointName`), so it is not on the listing
+      instrumentation::PointName`), so it is not on the listing
    NOT MEASURED AT A POINT: each place below is per cell, per row, per element or per token (or has no work of its own);
       measured out of process by crate
       none
-   SWAPPABLE PARTS: the adapter the SDK composes -> `ryo_measure::Instruments` (`InstrumentsOff` in `new`, `K` in
+   SWAPPABLE PARTS: the adapter the SDK composes -> `instrumentation::Instruments` (`InstrumentsOff` in `new`, `K` in
       `instrumented`); the session report -> `ryo_lint::SessionReportPort` (`report::off()` in `new`, `R` in
       `instrumented`); the store -> `ryo::linter::cache::KeptRun` (`cache::off()`, `cache::memory()`,
       `cache::at(path)`); `SdkRefusal` ->
@@ -493,7 +493,7 @@ Verify every line before you say done.
 | A1 | sections in order | api.txt: USE CASES, PORTS (`cache::KeptRun`), FACTORIES (none), NO LONGER PUBLIC, in that order | Builder |
 | A2 | use cases are the edge's entry functions | `Linter::new`, `Linter::instrumented`, `Linter::lint`, `query::run`, `query::validate`; the rest are re-exports of reachable types | Builder |
 | A3 | ports declared by their user | `cache::KeptRun` is declared by the SDK, whose `Linter::new` needs it | Builder |
-| A4 | an implementer has everything public | `KeptRun` names lint's `KeptRunPort`, language's `RootPath`, corpus' `SkippedDirectories`; fit.rs implements it for a caller's store | Builder |
+| A4 | an implementer has everything public | `KeptRun` names lint's `KeptRunPort`, language's `RootPath`, corpus' `SkippedDirectories`; tests/fit.rs implements it for a caller's store | Builder |
 | A5 | everything else private | the 73 NO LONGER PUBLIC lines absent or `pub(crate)` | Builder |
 | A6 | factories called only by edges | the SDK is an edge; only `composition.rs` files name a factory | Builder |
 | A7 | built API equals api.txt | `listing-diff.py ryo` and the `diff` against the regenerated api.txt (item 9) | Builder |
@@ -539,7 +539,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes | dataflow.dot:4-11 (the entries incl. `Linter::instrumented`) | Builder |
 | K2 | `dataflow.py` passes | 0 failures | Builder |
 | K3 | probe type-checks | `cargo check -p idiomatic-sh-ryo-probe`, 0/0 | Builder |
-| K4 | moved operations fit | compile fit.rs under B1 | Builder |
+| K4 | moved operations fit | compile tests/fit.rs under B1 | Builder |
 | L1 | no language concept | `leaks.py` 0 leaks (SDK tests use a local provider) | Builder |
 | L2 | no rule concept | same | Builder |
 | L3 | relations declared by languages | the edge names no relation | Builder |
@@ -605,7 +605,7 @@ Verify every line before you say done.
 | N54 | zero cost off | `Linter::new` passes `InstrumentsOff`; G4, G5 (item 9) | Integrator |
 | N55 | per-step landing-gate line | n/a: no per-step point | n/a |
 | N56 | PROFILE item complete | item 6; `profiling.py static edges/sdk` prints nothing | Builder |
-| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT name `measure` | Builder |
+| N57 | IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT name `instrumentation` | Builder |
 | N58 | no withdrawn design | no `Linter::ledger`, `LedgerLines`, `Profile` on the listing | Builder |
 | N59 | crate in every measure | I7 matrix-set plus I8 point evidence and Off control | Integrator |
 

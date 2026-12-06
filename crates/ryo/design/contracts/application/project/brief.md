@@ -357,7 +357,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `CrossFileUseCaseImpl::<E: CrossFileEnv>::new(Arc<dyn LanguagePort>, E::Stores, E::Run, E::Locate, E::Spread, E::Budget, E::Instruments)` | the language port (`ryo_language::LanguagePort`, crossed once per project), the store factory (`ryo_table::StoreFactory`), operators' run (`ryo_operators::Run<Store>`, generic: build 139's `finish::Exec` per cross-file program), tree's locate (`ryo_tree::Locate + Clone + Send + Sync`, one clone per file id), the spread (`CrossFileSpread<Store>`), the rule budget (`RuleBudget`), the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
+   | `CrossFileUseCaseImpl::<E: CrossFileEnv>::new(Arc<dyn LanguagePort>, E::Stores, E::Run, E::Locate, E::Spread, E::Budget, E::Instruments)` | the language port (`ryo_language::LanguagePort`, crossed once per project), the store factory (`ryo_table::StoreFactory`), operators' run (`ryo_operators::Run<Store>`, generic: build 139's `finish::Exec` per cross-file program), tree's locate (`ryo_tree::Locate + Clone + Send + Sync`, one clone per file id), the spread (`CrossFileSpread<Store>`), the rule budget (`RuleBudget`), the adapter `I: instrumentation::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
    | `ProjectPopulationUseCaseImpl::<E>::new(port, stores, catalog, description, kit)` | the language port, store factory, catalog, description and adapter | the same edges |
    | `ReceiveUseCaseImpl::<I>::new(I)` | the adapter | the same edges |
    | `SpreadService::<I>::new(Arc<dyn SchedulerPort>, WorkerCount, I)` | the scheduler port (`ryo_scheduler::SchedulerPort`, crossed once per job batch), the effective worker capacity the cohort rule and the shards read (one for durable publication, configured capacity for memory/off), the adapter | the same edges, as `E::Spread` |
@@ -579,9 +579,9 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
    `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`' readings at
       this crate's points, printed by that adapter under build 139's names.
    TAKES INSTRUMENTS: `CrossFileUseCaseImpl::new`, `ProjectPopulationUseCaseImpl::new`, `ReceiveUseCaseImpl::new`,
-      `SpreadService::new`, `UnboundedBudget::new` each `I: ryo_measure::instruments::interface::Instruments` (generic,
+      `SpreadService::new`, `UnboundedBudget::new` each `I: instrumentation::Instruments` (generic,
       never dyn), or
-      `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the
+      `E::Instruments` of its environment; the edge hands a clone of its adapter (`instrumentation::Off` in the
       product and gate images)
    POINTS: `cross_file.project_population` (`ProjectPopulation`); `cross_file.population.files` (`PopulationFiles`);
       `cross_file.population.entries` (`PopulationEntries`); `cross_file.population.observe` (`PopulationObserve`);
@@ -623,7 +623,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
       project tables
       `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's
       visit counts it, check_session.rs:1405)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `ryo_measure::instruments::service::off()`
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `instrumentation::Off`
       and local benchmark inputs: `project_population/project_population`, `receive/receive`, `cross_file/cross_file`,
       `spread/spread`, `budget/check`, over the local language mock, each at N and 4N printing ns-per-element,
       ns-per-element-4n,
@@ -644,7 +644,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
          against build 139 on fastapi and dagster, with InstrumentsOff.
       The injected `CrossFileSpread::spread` seam (per call, generic, never `dyn`): +0.2% instructions or less against
          build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, measure
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, execute, language, scheduler, corpus, instrumentation
       (idiomatic-sh-ryo-measure); dev dependencies are dhat and divan.
       PointLog and the publication lookup are private to the tests.
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
@@ -840,7 +840,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: the `PRICE_BY_CRATE=1` loop prints `CRATE ryo_cross_file` within +0.2% at >=1% reference share, no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 "$C"/checks/profiling.py static application/project` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | B9 and I7-I9 require exact benchmark, profile and point results. | Builder |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 "$C"/checks/profiling.py static application/project` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 "$C"/checks/profiling.py static application/project` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 "$C"/checks/profiling.py static application/project` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I9 joins four separate source profiles and checks original point artifacts, components and positive samples. | Integrator |
 

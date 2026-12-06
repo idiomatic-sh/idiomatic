@@ -99,3 +99,17 @@ def test_unit_table_receipts_belong_to_the_exact_test(tmp_path):
     suites.libtest([str(launcher)], [], tmp_path, required, subcases={"first": {"first_row"}, "second": {"second_row"}})
     with pytest.raises(ValueError, match="first: missing second_row"):
         suites.libtest([str(launcher)], [], tmp_path, required, subcases={"first": {"second_row"}})
+
+
+def test_joined_graph_admits_only_the_canonical_global_instrumentation(tmp_path):
+    owner = tmp_path / "crates/ryo/domain"
+    shared = tmp_path / "tools/instrumentation"
+    joined = {owner}
+    suites.check_local_dependency(owner, {"name": "idiomatic-instrumentation", "path": shared}, joined, shared)
+    for name, path in (
+        ("idiomatic-instrumentation", tmp_path / "crates/other/instrumentation"),
+        ("unrelated", shared),
+        ("legacy", tmp_path / "crates/ryo/private"),
+    ):
+        with pytest.raises(ValueError, match="outside the joined graph"):
+            suites.check_local_dependency(owner, {"name": name, "path": path}, joined, shared)

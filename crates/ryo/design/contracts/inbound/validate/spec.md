@@ -40,7 +40,7 @@ Under D3 lint runs a rule that lowers, including a missing-column rule that vali
 | `Attribution` | ryoql's place of a refusal: `Located(QueryOrigin)` or `Unlocated`. |
 | step count | `StepCount`, the typed count for observed input or runnable count otherwise (`ryo_operators::StepCount (u64)`). |
 | oracle | the 31 recorded answers of build 139's `query::validate` (29 refusals, 2 accepted reports): 30 rows of one test and the one refusal of a second, external integration evidence owned by benchmarks. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in the product. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in the product. |
 | build 139 | the perf branch tip, commit 2a207464c, the reference the gate compares against. |
 | form B | The environment selects four concrete collaborators through associated types. |
 
@@ -113,7 +113,7 @@ pub trait ValidateEnv: Send + Sync {
     /// Borrows the injected language for this request.
     fn language(&self) -> &Self::Language;
     /// Measurement kit selected by the edge.
-    type Instruments: ryo_measure::Instruments;
+    type Instruments: instrumentation::Instruments;
     /// Borrows the injected instruments for this request.
     fn instruments(&self) -> &Self::Instruments;
 }
@@ -340,7 +340,7 @@ Feature: validate one query
 | `validate.validate.locate` (`Locate`) | `CheckPort::locate`, on an unknown kind only | no |
 | `validate.validate.summary` (Summary) | check adapter, on success only | zero |
 
-The four private OutcomeName constants use ryo_measure::instruments::service::outcome_literal in validate/constants.rs. Select them in types.rs.
+The four private OutcomeName constants use instrumentation::outcome_literal in validate/constants.rs. Select them in types.rs.
 
 Places with deliberately no point: tokens and grammar inside the check (per token; ryoql measures its own).
 

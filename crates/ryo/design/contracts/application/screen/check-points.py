@@ -20,10 +20,22 @@ POINTS = (
     "screen.checks.witness",
     "screen.checks.exact",
 )
+COUNTERS = {
+    "screen.prepare_screens": {"rows_in", "rows_out"},
+    "screen.prepare.live": {"rows_in"},
+    "screen.prepare.proof": {"rows_out"},
+    "screen.prepare.rows_and_skips": {"rows_out"},
+    "screen.prepare.bind_clauses": {"rows_in"},
+    "screen.screen.contents": {"rows_in", "rows_out"},
+    "screen.screen.checks": {"rows_in", "rows_out"},
+    "screen.checks.row_guards": {"rows_in"},
+    "screen.checks.witness": {"rows_out"},
+    "screen.checks.exact": {"rows_out"},
+}
 KEYS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
     "allocations": "calls allocs alloc_bytes",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "instructions": "calls",
     "samples": "calls",
@@ -51,6 +63,11 @@ def read_capture(path, tools):
         require(point in POINTS and tool in tools and key not in rows, f"{path}: unexpected or duplicate {key}")
         values = dict(field.split("=", 1) for field in fields)
         require(len(values) == len(fields), f"{key}: duplicate fields")
+        if tool == "counts":
+            counters = {k for k in values if k != 'calls' and not k.startswith('outcome.')}
+            require(counters == COUNTERS.get(point, set()), f"{key}: wrong named counters")
+            require(all(values[k].isascii() and values[k].isdigit() for k in counters),
+                    f"{key}: invalid counter value")
         for name in KEYS[tool].split():
             raw = values[name]
             if tool == "hardware" and raw == "unsupported" and name != "calls":

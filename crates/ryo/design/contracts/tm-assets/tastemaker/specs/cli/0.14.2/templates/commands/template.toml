@@ -72,7 +72,7 @@ pub(crate) fn edge_at(
 }
 
 /// Runs the command with the adapter and arguments supplied by its binary.
-pub fn run<I: ryo_measure::instruments::interface::Instruments>(
+pub fn run<I: instrumentation::Instruments>(
     here: ryo_language::RootPath,
     machine: ryo_scheduler::WorkerCount,
     arguments: CommandLine,
@@ -88,7 +88,7 @@ pub fn run<I: ryo_measure::instruments::interface::Instruments>(
 }
 
 /// Dispatches the parsed command after composing the run's render and language connections.
-fn run_from<I: ryo_measure::instruments::interface::Instruments>(
+fn run_from<I: instrumentation::Instruments>(
     arguments: CommandLine,
     here: ryo_language::RootPath,
     machine: ryo_scheduler::WorkerCount,
@@ -1634,7 +1634,7 @@ pub(crate) fn edge_at(
 }
 
 /// Runs the command with the adapter and arguments supplied by its binary.
-pub fn run<I: ryo_measure::instruments::interface::Instruments>(
+pub fn run<I: instrumentation::Instruments>(
     here: ryo_language::RootPath,
     machine: ryo_scheduler::WorkerCount,
     arguments: CommandLine,
@@ -1650,7 +1650,7 @@ pub fn run<I: ryo_measure::instruments::interface::Instruments>(
 }
 
 /// Dispatches the parsed command after composing the run's render and language connections.
-fn run_from<I: ryo_measure::instruments::interface::Instruments>(
+fn run_from<I: instrumentation::Instruments>(
     arguments: CommandLine,
     here: ryo_language::RootPath,
     machine: ryo_scheduler::WorkerCount,

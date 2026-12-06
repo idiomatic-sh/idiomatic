@@ -8,7 +8,7 @@ FOLDERS = ["domain/table", "domain/tree", "domain/symbols", "domain/relations", 
            "outbound/language", "outbound/store", "outbound/cache", "outbound/corpus", "outbound/scheduler",
            "inbound/lint", "inbound/validate", "inbound/describe", "edges/sdk", "edges/cli", "languages", "benchmarks",
            "domain/measure", "outbound/profile"]
-ACTIVE = tuple(folder for folder in FOLDERS if folder != "inbound/describe")
+ACTIVE = tuple(folder for folder in FOLDERS if folder not in {"inbound/describe", "domain/measure"})
 
 
 BRANCH = re.compile(r"^((?:│   |    )*)[├└]── ([^#]+?)(?:\s+#.*)?$")

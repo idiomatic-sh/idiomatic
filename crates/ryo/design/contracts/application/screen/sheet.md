@@ -807,9 +807,9 @@ from execute's port).
 
 ## 9. Checks
 
-IMPORTS: table, tree, symbols, relations, operators, plan, programs, language, measure
+IMPORTS: table, tree, symbols, relations, operators, plan, programs, language, instrumentation
 `measure` is imported because the crate's services take the injected kit `I:
-ryo_measure::instruments::interface::Instruments` (PATTERN.md section 9).
+instrumentation::Instruments` (PATTERN.md section 9).
 CROSSED: per file
 
 - Directions: application may import domain and outbound. `table`, `tree` (`TreeRead`), `symbols`, `relations`,

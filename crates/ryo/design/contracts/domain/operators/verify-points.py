@@ -8,7 +8,7 @@ from pathlib import Path
 KEYS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
     "allocations": "calls allocs alloc_bytes",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "instructions": "calls",
     "samples": "calls",
@@ -24,6 +24,14 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def counter_names(point):
+    if point in {"operators.run", "operators.fill"}:
+        return {"rows_out"}
+    if point == "operators.prepare" or (point.startswith("operators.kernel.") and point.count(".") == 2):
+        return {"rows_in", "rows_out"}
+    return set()
+
+
 def read_capture(path, tools, points):
     rows = {}
     for line in path.read_text().splitlines():
@@ -36,6 +44,11 @@ def read_capture(path, tools, points):
         require(point in points and tool in tools and key not in rows, f"{path}: unexpected or duplicate {key}")
         values = dict(field.split("=", 1) for field in fields)
         require(len(values) == len(fields), f"{key}: duplicate fields")
+        if tool == "counts":
+            counters = {k for k in values if k != 'calls' and not k.startswith('outcome.')}
+            require(counters == counter_names(point), f"{key}: wrong named counters")
+            require(all(values[k].isascii() and values[k].isdigit() for k in counters),
+                    f"{key}: invalid counter value")
         for name in KEYS[tool].split():
             raw = values[name]
             if tool == "hardware" and raw == "unsupported" and name != "calls":

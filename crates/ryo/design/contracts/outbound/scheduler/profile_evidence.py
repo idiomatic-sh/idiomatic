@@ -12,7 +12,7 @@ POINTS = {"scheduler." + name for name in ("job", "off_owner_job", "run", "sprea
 FIELDS = {
     "clock": "calls cpu_ns self_cpu_ns wall_ns off_cpu_ns p50_ns p90_ns p99_ns max_ns",
     "allocations": "calls allocs alloc_bytes",
-    "counts": "calls rows_in rows_out",
+    "counts": "calls",
     "trace": "calls",
     "samples": "calls",
     "instructions": "calls",
@@ -27,6 +27,13 @@ def require(condition, detail):
         raise SystemExit(str(detail))
 
 
+COUNTERS = {
+    "scheduler.run": {"rows_in", "rows_out"},
+    "scheduler.off_owner_job": {"rows_in", "rows_out"},
+    "scheduler.workers_to_start": {"rows_out"},
+}
+
+
 def rows(path, tools, pmu=None):
     seen = {}
     for line in path.read_text().splitlines():
@@ -38,6 +45,11 @@ def rows(path, tools, pmu=None):
         key = point, tool
         require(point in POINTS and tool in tools and key not in seen, key)
         data = dict(field.split("=", 1) for field in fields)
+        if tool == "counts":
+            counters = {k for k in data if k != 'calls' and not k.startswith('outcome.')}
+            require(counters == COUNTERS.get(point, set()), f"{key}: wrong named counters")
+            require(all(data[k].isascii() and data[k].isdigit() for k in counters),
+                    f"{key}: invalid counter value")
         for field in FIELDS[tool].split():
             value = data[field]
             if tool == "hardware" and value == "unsupported":

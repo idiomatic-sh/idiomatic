@@ -27,13 +27,18 @@ intern hits in the reference capture. Each replay verifies all returned IDs outs
 
 ## Local proof
 
-The joined symbols package passes the strict compiler and Clippy checks for all targets and features,
+The package benchmarks use the Ryo runner at `crates/ryo/tools/benchmark` through the symbols manifest's dev dependency.
+The shipped library has only the hashbrown and rustc-hash dependencies. Intern and lookup run on each symbol; their
+isolated cases time one block of genuine operations. The caller enclosing those operations owns the whole-program
+instrumentation span. The package's frozen payload and signed public interface survive this tooling migration unchanged. The external fit probe calls the public functions in `intern::service` and `lookup::service`; the earlier probe still referred to inherent dictionary methods already absent from the signed API.
+
+The symbols package passes the strict compiler and Clippy checks for all targets and features,
 the pinned public API comparison, 24 unit cases, four contract cases, the allocation case and both
 doctests. Full scoped Tastemaker reports zero findings and zero suppressions. Its external Rust
 module registries keep contract and allocator cases in distinct native executables.
 
-From `crates/ryo`, run `cargo test --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
-cases with `cargo bench --manifest-path joined/Cargo.toml --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
+From `crates/ryo`, run `cargo test --manifest-path tmp/Cargo.toml --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
+cases with `cargo bench --manifest-path tmp/Cargo.toml --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
 Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
 `--sample-count 3` mode runs 16 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
@@ -89,3 +94,18 @@ snapshot destruction run outside the interval.
 | Retain every snapshot in one worker | 136.300 | 79.120 | 4,282.000 | 339.200 |
 | 16 workers sharing one seed | 276.000 | 41.080 | 1,193.000 | 71.830 |
 | One child per worker generation | 897.100 | 87.910 | 9,978.000 | 360.000 |
+
+## Tooling migration replay comparison
+
+The original symbols PR at `7eb67d82f6` and the migrated candidate at `ff8f3ac7df` each ran 42 samples per operation.
+Both release binaries used the same toolchain, one pinned CPU and the same Django manifest
+(`bbbd499dde5b7f88634c9ea84b818a3cdc5a2a363254ee9bad2a8b037b1de92b`). Two batches of 21 samples ran in
+baseline, candidate, candidate, baseline order. Each sample restored the captured initial state and verified all returned IDs.
+
+| Operation | Historical runner median thread CPU | Migrated runner median thread CPU |
+| --- | ---: | ---: |
+| 11,075 intern calls | 196,375 ns | 194,437.5 ns |
+| 1,218 lookups | 18,520.5 ns | 17,834 ns |
+
+These numbers describe the two isolated workloads on this machine. The shipped dictionary implementation was
+byte-identical. The linked application retains its own whole-program performance contract.

@@ -21,7 +21,7 @@
 Every crate is measured every way, as a first-class part of the architecture, and measuring costs nothing in the
 product. Owner: "every single crate needs to have profiling for every type of profiling set on it"; "it must be a first
 class thing"; "we noop them when we dont want to measure ... we're just not paying the price to run the tooling". This
-page defines the one measuring contract (`ryo_measure::Instruments`), how every crate reports through it, which binary
+page defines the one measuring contract (`instrumentation::Instruments`), how every crate reports through it, which binary
 or image composes each tool, the 39 active measures (P10 retired), coverage per crate and the
 mechanisms that close the gaps, and the checks that hold every crate to it.
 
@@ -30,7 +30,7 @@ mechanisms that close the gaps, and the checks that hold every crate to it.
 <table>
 <tr><th>In</th><th>Out</th></tr>
 <tr>
-<td>The <code>Instruments</code> contract (domain/measure) and its real adapters (outbound/profile)</td>
+<td>The <code>Instruments</code> contract (<code>tools/instrumentation</code>) and its real adapters (outbound/profile)</td>
 <td>Each crate's own points, swappable parts and constructors (locked per crate in each crate's spec.md section 9)</td>
 </tr>
 <tr>
@@ -47,11 +47,11 @@ mechanisms that close the gaps, and the checks that hold every crate to it.
 <tr><th>Term</th><th>Meaning</th></tr>
 <tr>
 <td>Instruments</td>
-<td>The one measuring trait, <code>ryo_measure::Instruments</code>: <code>enter</code>, <code>leave</code>,
+<td>The one measuring trait, <code>instrumentation::Instruments</code>: <code>enter</code>, <code>leave</code>,
 <code>outcome</code>.</td>
 </tr>
 <tr>
-<td><code>InstrumentsOff</code></td>
+<td><code>Off</code></td>
 <td>The one Off adapter: zero-sized, inline enter returns Unmeasured, inline leave/outcome return unit; every default
 composition passes it.</td>
 </tr>
@@ -96,7 +96,7 @@ bar cell.</td>
 <table>
 <tr><th>Imports (Ryo crates)</th><th>Outside crates</th><th>Called by</th><th>Crossed per</th></tr>
 <tr>
-<td>Measure imports no other crate. Providers use only language's re-exports.</td>
+<td>Instrumentation has no normal dependencies. Its tests and optional recording feature are product-independent. Providers use only language's re-exports.</td>
 <td>Real tools live in profile and the collector.</td>
 <td>Measured services and edges</td>
 <td>Point</td>
@@ -104,7 +104,7 @@ bar cell.</td>
 </table>
 
 Require the full Instruments bound or environment-associated equivalent at measured services. Point-free crates use
-their own brief's dependency set. Table imports measure for its index-build point. Symbols uses enclosing
+their own brief's dependency set. Table imports `instrumentation` for its index-build point. Symbols uses enclosing
 points for token work. SDK points remain private.
 
 ## 5. Contract
@@ -113,18 +113,17 @@ points for token work. SDK points remain private.
 
 ```rust
 /// A measured component receives the kit from its caller and calls it at its typed points.
-pub trait ryo_measure::instruments::interface::Instruments: Clone + Send + Sync + 'static {
+pub trait instrumentation::Instruments: Clone + Send + Sync + 'static {
     /// What `enter` hands back to `leave` (a start time, a counter snapshot, or `Unmeasured` when Off).
     type Start;
     /// Marks entry into a point; called before the work the point covers.
-    fn enter(&self, point: ryo_measure::instruments::types::PointName) -> Self::Start;
+    fn enter(&self, point: instrumentation::PointName) -> Self::Start;
     /// Close each span once on its originating thread, innermost first, including refusals and early returns.
-    /// Marks the end of the point's work, with the rows it read and made.
-    fn leave(&self, start: Self::Start, rows_in: ryo_measure::instruments::types::RowsIn, rows_out:
-        ryo_measure::instruments::types::RowsOut);
+    /// Reports the caller’s named counts. An empty slice and a named zero are distinct.
+    fn leave(&self, start: Self::Start, counts: &[instrumentation::MeasurementCount]);
     /// Records how a point answered (ok, refused, found, missing), for outcome rates.
-    fn outcome(&self, point: ryo_measure::instruments::types::PointName, outcome:
-        ryo_measure::instruments::types::OutcomeName);
+    fn outcome(&self, point: instrumentation::PointName, outcome:
+        instrumentation::OutcomeName);
 }
 ```
 
@@ -135,7 +134,7 @@ The real tools are adapters of the port in `ryo_profile` (outbound/profile), whi
 ```rust
 /// A real measuring tool: an `Instruments` adapter that can also print what it measured.
 pub trait ryo_profile::outbound::instruments::interface::InstrumentsPort:
-        ryo_measure::instruments::interface::Instruments {
+        instrumentation::Instruments {
     /// The METER rows of this run, printed by `ryo-profile` or a metered image after the run.
     fn lines(&self) -> ryo_profile::outbound::instruments::types::MeterLines;
     /// Finalize all instance writers after joins so the caller may exit. Repeated calls are harmless.
@@ -153,7 +152,7 @@ pub trait ryo_profile::outbound::instruments::interface::RunClocksPort: Instrume
 
 ```rust
 /// The Off adapter every default and gate composition passes; its `Start` is `Unmeasured` and every call is empty.
-pub const fn ryo_measure::instruments::service::off() -> Self;
+pub struct instrumentation::Off;
 /// Thread CPU, wall, self CPU, off-CPU and latency histogram per point (`ryo_profile::outbound::instruments::factory`).
 pub fn clock() -> impl InstrumentsPort;
 /// dhat's allocated blocks and bytes per point with one worker, in a binary whose global allocator is `dhat::Alloc`.
@@ -182,7 +181,7 @@ pub fn on(file: TraceFile) -> impl RunClocksPort;
 <tr>
 <td>The product: the SDK's <code>Linter::new</code>, the <code>ryo</code> binary, the <code>tm</code>, <code>vec</code>,
 <code>vec_ts</code>, <code>vec_rust</code> images</td>
-<td><code>ryo_measure::instruments::service::off()</code></td>
+<td><code>instrumentation::Off</code></td>
 </tr>
 <tr>
 <td><code>ryo-profile</code> (the profiler package <code>idiomatic-sh-ryo-profiler</code> in
@@ -201,7 +200,7 @@ pub fn on(file: TraceFile) -> impl RunClocksPort;
 </table>
 
 Use benchmarks/spec.md §9’s composition at each image: off for one-call cold, at_with(root, kit.clone()) for retained,
-memory_with(kit.clone()) for reusable replay/harness. Plain images use the SDK's InstrumentsOff and
+memory_with(kit.clone()) for reusable replay/harness. Plain images use the SDK's Off and
 check_session_line().
 Each metered twin passes check_session_line_with(kit.clone()) so its session report measures through the same kit.
 Keep node_counters_event in the harness.
@@ -210,15 +209,16 @@ Keep node_counters_event in the harness.
 
 ```rust
 /// A point's stable name (two or more dotted components), mapped from each crate's `<Crate>Point` enum.
-pub struct ryo_measure::instruments::types::PointName(&'static str);
-/// The rows a point read, so a tool can report rows in per point.
-pub struct ryo_measure::instruments::types::RowsIn(u64);
-/// The rows a point made, so a tool can report rows out per point.
-pub struct ryo_measure::instruments::types::RowsOut(u64);
+pub struct instrumentation::PointName(&'static str);
+/// A name and full-width amount supplied by the caller.
+pub struct instrumentation::MeasurementCount {
+    pub name: instrumentation::CountName,
+    pub value: instrumentation::CountAmount,
+}
 /// How a point answered, for outcome rates.
-pub struct ryo_measure::instruments::types::OutcomeName(&'static str);
+pub struct instrumentation::OutcomeName(&'static str);
 /// The Off adapter's `Start`: nothing was measured.
-pub struct ryo_measure::instruments::types::Unmeasured;
+pub struct instrumentation::Unmeasured;
 ```
 
 ### ReplayCase and the shared runner
@@ -263,10 +263,8 @@ pub trait ReplayCase<I: Instruments> {
 `run` and its `expected` field to `verify` after stopping the clocks.
 
 Product package benches import the typed `ryo_replay` facade. Its `RecordingKit` implements
-`ryo_measure::Instruments`, and registration requires the case to accept that concrete kit.
-The facade delegates to `ryo_replay_core`, which owns capture validation, timing and row verification.
-Measure's own bench supplies a local `Instruments` implementation to the same core to avoid depending
-on its own consumer. The `replay-core-owner` rule checks both dependency kind and package identity.
+`instrumentation::Instruments`, and registration requires the case to accept that concrete kit.
+Ryo’s bench-only package at `crates/ryo/tools/benchmark` owns capture validation, timing, observation verification and the typed runner. The replay kit composes the shared recorder with Ryo’s clock. The independent library tests without a product capture or product dependency. The Ryo benchmark tool retains the frozen adapter trace. [Tool ownership](tooling-ownership.md)
 
 `Capture` contains the immutable input, starting state and independently recorded answers. `OperationId`
 identifies the selected case's production operation. Its capture records the typed production point that
@@ -286,8 +284,7 @@ accounts for that work. `Output<'a>` lets the result borrow prepared storage thr
    Otherwise retain the result through verification and dispose of it outside the sample.
    The shared runner's TOML adapter checks artifact bytes against the manifest before exposing a capture.
    Its public capture view returns verified bytes and counts to case decoders. Its argument parser and Divan
-   report reader own their text formats. Internal collection compares typed row counts and operation identities.
-   TM places the two dev packages with `idiomatic.ryo/replay-core` and `idiomatic.ryo/replay-runner`.
+   report reader own their text formats. Internal collection compares every named count, its value and operation identity. TM places the Ryo benchmark and profiler packages separately. The repository root places the independent instrumentation package.
    The dev runner's `src/collector.rs` reads the monotonic wall clock and current-thread CPU clock for each
    interval. Package cases and shipped engine operations receive instruments through their existing contracts.
    Each use case, service and concrete adapter can be exercised in isolation.
@@ -361,7 +358,7 @@ profiler itself.</td>
 </tr>
 <tr>
 <td>REQ-PROF-05</td>
-<td>Only edges MUST pick tools, and every default composition MUST pass <code>InstrumentsOff</code>.</td>
+<td>Only edges MUST pick tools, and every default composition MUST pass <code>Off</code>.</td>
 <td>Tastemaker <code>instruments-composed-at-edge</code>; gate-nocopy.md G5, G6</td>
 </tr>
 <tr>
@@ -404,7 +401,7 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
 
 - Crates: the folders of check-graph.py's tree (`domain/*`, `application/*`, `outbound/*`, `inbound/*`, `edges/*`,
   `languages`) plus `benchmarks`, less a folder whose sheet.md starts `DROPPED` (inbound/describe). Engine crates: every
-  one but `domain/measure` (it defines the contract), `edges/sdk`, `edges/cli` (they compose it), `outbound/profile`
+  one but `edges/sdk`, `edges/cli` (they compose it), `outbound/profile`
   (the real tools)
   and `benchmarks` (the images).
 - `static` prints one line per failure, `<FOLDER> <N-line> <what>`, and checks:
@@ -418,11 +415,11 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
      exercise private edge points through their callers.
   4. (N55) every POINTS entry marked `(per step)` has a LANDING GATE line naming it with "+0.2% instructions or less
      against
-     build 139 on fastapi and dagster, with InstrumentsOff".
+     build 139 on fastapi and dagster, with Off".
   5. (N42) engine crates whose POINTS line is not `none`: tests.tsv has a row named `<crate>_enters_every_point`.
-  6. (N57) every crate that takes the instruments: the sheet's IMPORTS line names `measure`, and the brief's MAY IMPORT
+  6. (N57) every crate that takes the instruments: the sheet's IMPORTS line names `instrumentation`, and the brief's MAY IMPORT
      item
-     names `measure`; a language reaches it through `ryo_language`'s re-export, so its IMPORTS line is `language`.
+     names `instrumentation`; a language reaches it through `ryo_language`'s re-export, so its IMPORTS line is `language`.
   7. (N53) engine crates: no api.txt item line, moves.tsv destination or note, or brief MAY IMPORT names
      `profile_tools`,
      `idiomatic-sh-profile-tools`, `ryo_profile`, `idiomatic-sh-ryo-profile`, `Kit::all_on`, or a real tool type
@@ -432,7 +429,7 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
      `profile::interface::Profile`, `LedgerLines`, `LintRound`, `#[metered]`, `#[unmetered`, `ryo_measure::Meter`,
      `Timed<`, or an Env `::Profile` slot.
   9. (N12) lint-path briefs (lint, sdk, cli) carry the `PRICE_BY_CRATE=1` command.
-  10. domain/measure: api.txt names no other `ryo_` library and its sheet's IMPORTS line is `none`.
+  10. The standalone utility passes its signed-API, locked-source, exact instruction-parity and allocation gates. Repository Cargo ownership checks cover every dependency kind and feature.
 - Table's index build emits its own point. Both point validation and the output checker must require
   its clock, counts and trace records when exercised. A capture missing table's row must fail.
 - The listing and tests.tsv row checks cannot drive methods or prove fixture or source contents. Run the point
@@ -451,7 +448,7 @@ usage: profiling.py static [FOLDER ...]         (default: every crate folder of 
 Feature: Measuring through the injected instruments
 
   Scenario: The product measures nothing
-    Given the SDK's Linter::new composes InstrumentsOff
+    Given the SDK's Linter::new composes Off
     When a lint call runs
     Then every enter and leave is an empty inline call
     And the release binary holds no ryo_profile symbol (gate-nocopy.md G5)
@@ -468,7 +465,7 @@ Feature: Measuring through the injected instruments
     Then local assertions verify that every declared point enters and balances its leaves
 
   Scenario: A service constructor without instruments
-    Given an api.txt FACTORIES line `pub fn ..Service::new(..)` that names no ryo_measure bound
+    Given an api.txt FACTORIES line `pub fn ..Service::new(..)` that names no instrumentation bound
     When profiling.py static runs
     Then it prints an N49 line for that crate
 ```
@@ -490,7 +487,7 @@ Require one passing test. It checks the profiler’s status, golden stdout and c
 
 <table>
 <tr><th>Reading</th><th>Image</th><th>Why</th></tr>
-<tr><td>Timed gate</td><td>Plain binaries use InstrumentsOff.</td><td>No tool readings enter timing cells.</td></tr>
+<tr><td>Timed gate</td><td>Plain binaries use Off.</td><td>No tool readings enter timing cells.</td></tr>
 <tr>
 <td>Metered twins</td>
 <td>vec_metered, vec_ts_metered, vec_rust_metered</td>
@@ -894,7 +891,7 @@ rows_in, rows_out)</code>), and the provider bench's elements</td>
 <td>count, ratio</td>
 <td>partial</td>
 <td>crate</td>
-<td>ryo_measure (M1 outcomes)</td>
+<td>The emitting product’s declared outcome owner (M1)</td>
 </tr>
 <tr>
 <td>P36</td>
@@ -959,11 +956,22 @@ identity step); output bytes (a correctness check in `window-warm.py`).
 
 D means a drafted verification obligation from that folder's N row. It includes a runner or tool obligation where
 the folder owns collection; use the emitting crate to attribute a point. n means inapplicable. N1–N9 map directly
-to P1–P9, N10–N39 to P11–P40. L9 expands to each provider. The checker must map meas to ryo_measure, proj to
-ryo_cross_file, sdk to ryo, bm to benchmark, benchmark_contracts and profile_tools. Require every column once and
+to P1–P9, N10–N39 to P11–P40. L9 expands to each provider. The checker must map inst to instrumentation, proj to
+ryo_cross_file, sdk to ryo, bm to benchmark, benchmark_contracts, profile_tools and ryo_replay, and prof to ryo_profile and ryo_profiler. Require every column once and
 every active P row before checking data. Reject unknown columns, missing libraries and wrong row widths.
 
-| Id | tab |tree|sym|rel|ops|rql|plan|prog|scr|exe|proj|lang|store|cache|corp|sched|L9|lint|val|sdk|cli|bm|prof|meas|
+The `inst` column follows the independent utility when Ryo exercises it. P6 on a recording-enabled workload requires a positive native stack sample in `instrumentation::recording`. Ryo’s plain zero-file P12 uses the actual linked executable: reconcile the positive whole-program Ir to its complete exclusive costs, require zero instrumentation Ir and retain a same-revision metered twin with positive cost in the recorder. Record matching zero-file arguments and write its `artifact`, `target`, `revision` and `workload` into the P12 row’s `recording_control` object. All other positive startup gates and the integrated performance budgets still apply. The separate archive, API and exact bare/Off instruction-parity gates exercise the utility in isolation.
+
+A focused aarch64 check ran 10,000 verified `table.row_lookup.build` operations on the frozen Django input (SHA-256 `100f5384bbb8149ed27939e8ce8e23b1866792d8cd341d3bc11a3e55809a204f`) from [table PR #75](https://github.com/idiomatic-sh/idiomatic/pull/75). An independent gperftools 2.16-1 on-CPU timer captured 382 native stack samples; source-attributed frames include span close and snapshot in `tools/instrumentation/src/recording.rs` at lines 178 and 141 of the measured candidate. The raw profile SHA-256 was `a03302e9cd6a94e29676a38afecf66fab40e46b4ec426e2c458f476f776e4659`. A machine with access to Linux perf must also produce the integrated P6 collector receipt. The focused check can be repeated on a release benchmark with debug information:
+
+```sh
+capture_dir=$(mktemp -d)
+CPUPROFILE="$capture_dir/table-recording.prof" CPUPROFILE_FREQUENCY=1000 LD_PRELOAD="$LIBPROFILER" \
+  "$TABLE_BENCH" --case table.row_lookup.build --samples 10000 > "$capture_dir/table-recording.tsv"
+google-pprof --text --lines --cum "$TABLE_BENCH" "$capture_dir/table-recording.prof"
+```
+
+| Id | tab |tree|sym|rel|ops|rql|plan|prog|scr|exe|proj|lang|store|cache|corp|sched|L9|lint|val|sdk|cli|bm|prof|inst|
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
 | P1 |D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|
 | P2 |D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|D|
@@ -1024,17 +1032,17 @@ G3 judges each workload total. The landing requires three matched trace passes p
 <tr><th>#</th><th>Mechanism</th><th>Closes</th><th>Cost when off</th><th>Owner crate</th><th>Built from</th></tr>
 <tr>
 <td>M1</td>
-<td>The injected instruments (domain/measure): a measured service receives the kit through <code>new</code>
+<td>The injected instruments (<code>tools/instrumentation</code>): a measured service receives the kit through <code>new</code>
 and a measured domain free function borrows the caller's kit. Each component owns its points
 and calls <code>enter</code>/<code>leave</code> at its typed points; the edges compose
-<code>ryo_measure::instruments::service::off()</code> (product, gate, every default build) or the real tools of ryo_profile (metered
+<code>instrumentation::Off</code> (product, gate, every default build) or the real tools of ryo_profile (metered
 images, tools/profiler, an SDK user's <code>Linter::instrumented</code>); edge prints the METER rows from lines()</td>
 <td>P7, P8, P9, P34, P35, and P11's per-worker part (points in the scheduler's job sets), P12's in-process part; at a
 point also P6 (samples markers), P13 (Callgrind collection), P17 (hardware); P15/P16 are external Cachegrind
 simulations. The dedicated adapters supply P19 (heap snapshots), P21/P22 (allocations)</td>
 <td>zero: the zero-sized Off returns Unmeasured or unit inline; G1 bounds measured instructions and G5 checks
 symbols</td>
-<td>ryo_measure (contracts and Offs); ryo_profile (outbound/profile: every real tool,
+<td>instrumentation (contract, Off and opt-in recorder); ryo_profile (outbound/profile: every real tool,
 <code>InstrumentsRunCountersAdapter</code> included); each crate (its points)</td>
 <td>the dormant ledger's 46 enter/leave call sites (the first points) and its columns; M18's <code>cpu-time</code> clock
 (a ryo_profile adapter)</td>
@@ -1126,7 +1134,7 @@ engine points use their own crate prefix. No point names a rule; every public it
 counters (the other four)</td>
 <td>the caller's kit in the service constructor or domain free function, one <code>&lt;Crate&gt;Point</code> enum;
 <code>enter</code>/<code>leave</code> at each point</td>
-<td>the product and gate compose <code>InstrumentsOff</code>: zero-sized service, inline enter returns Unmeasured,
+<td>the product and gate compose <code>Off</code>: zero-sized service, inline enter returns Unmeasured,
 inline leave/outcome return unit</td>
 </tr>
 <tr>
@@ -1322,7 +1330,7 @@ Require G1 total and qualifying shares for every workload; propagate any breach.
 <tr>
 <td>O1</td>
 <td>Profiling as its own crate</td>
-<td><code>ryo_measure</code> at the bottom of the graph; measured services use it, languages through the language
+<td><code>instrumentation</code> outside the product graph; measured services use it, languages through the language
 re-export</td>
 <td>Made</td>
 <td>table uses measure for the index build. Symbols' per-token work stays under the caller's point.</td>
@@ -1362,7 +1370,7 @@ where a PMU host exists</td>
 <td>O6</td>
 <td>A metered image family</td>
 <td><code>*_metered</code> images for the in-process measures, never used for a bar cell; bar images stay
-<code>InstrumentsOff</code></td>
+<code>Off</code></td>
 <td>Made</td>
 <td>the gate measures the product as shipped</td>
 </tr>
@@ -1376,7 +1384,7 @@ where a PMU host exists</td>
 <tr>
 <td>O9</td>
 <td>The product's instruments</td>
-<td><code>InstrumentsOff</code> in the product and every gate image, run counters included</td>
+<td><code>Off</code> in the product and every gate image, run counters included</td>
 <td>Settled</td>
 <td>owner: &quot;we noop them when we dont want to measure&quot;</td>
 </tr>
@@ -1407,7 +1415,7 @@ views map to adapters (<code>tree</code> to <code>--tool clock</code>, <code>chr
   so a
   per-step point costs more than a per-file one. It changes only the metered images.
 - G1 bounds workload instructions and G5 checks plain-image symbols. Exact Off instruction equality is measured
-  by the isolated probe in domain/measure/brief.md I11.
+  by the standalone package’s `tools/instrumentation/checks/off.py`.
 - Whether the build-139 images carry line tables good enough for P6/P20-P22 attribution: Callgrind's `fl=` lines work
   today (P13); perf and heaptrack symbolization through the same tables was not tried.
 - `ryo::node_counters` is absent from the build-139 `vec` image (present in `tm`); the harness reads it in process, so

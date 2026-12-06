@@ -84,7 +84,7 @@ impl SortedFindings {
 }
 /// Links before opening output, runs one batch, flushes sorted findings and completes the kit after join.
 /// Registers the typed worker in the image's bundle and returns the language name used by its lint request.
-pub fn run<K: ryo_measure::Instruments>(
+pub fn run<K: instrumentation::Instruments>(
     _: impl for<'a> FnOnce(ProviderTarget<'a>, K, &mut ryo::linter::LanguageRegistrations<K>)
         -> Result<ryo::linter::LanguageName, ProviderError>,
     _: impl FnOnce(&mut SortedFindings), _: K, _: impl FnOnce(&K),

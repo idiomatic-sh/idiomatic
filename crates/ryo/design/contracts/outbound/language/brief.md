@@ -1,7 +1,7 @@
 # Build outbound/language
 
 BEAD: ryo-fmx3.1.13.23.5.15            WORKTREE: /workspaces/ryo-build/language
-BRANCH: claude/ryo-tree-language            PR BASE: claude/ryo-tree-ryoql
+BRANCH: claude/ryo-tree-language            PR BASE: claude/ryo-tree-profile
 CRATE: crates/ryo/crates/outbound/idiomatic-sh-ryo-language  (package idiomatic-sh-ryo-language, library ryo_language)
 
 **What you are building.** ryo_language owns the language contract: what a language crate implements so the engine can
@@ -347,7 +347,7 @@ per-element reader fails.
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `outbound::language::factory::linked(Languages, I)` | the linked languages (`Languages`), the adapter `I: ryo_measure::Instruments` | the edges (sdk, cli); one adapter, one factory |
+   | `outbound::language::factory::linked(Languages, I)` | the linked languages (`Languages`), the adapter `I: instrumentation::Instruments` | the edges (sdk, cli); one adapter, one factory |
    | `LanguageConnection::new(LanguageName, LanguageBuild, W, P)` | the language's name and build, the two engines by value (`W: WalkEngine`, `P: ProjectEngine`), shared inside the connection | `link!` alone (in each language crate) |
    | `NumberedWalk::<W, I>::new(W, I)` | the language's `WalkUseCase`, the adapter; answers `Result<Self, FixedNamesError>` | `link!` |
    | `Connection::file_source(file, &I)` (a call, once per file) | the language's `Fillers::File`, the kit its walk holds | each language's walk |
@@ -602,8 +602,8 @@ per-element reader fails.
 6. PROFILE (locked spec: spec.md section 9; read by checks/profiling.py)
    Product composition passes `InstrumentsOff`. Crate tests supply local instruments. The probe uses PointLog.
    TAKES INSTRUMENTS: `factory::linked`, `NumberedWalk::new`, `LinkedProject::new` (api.txt FACTORIES; `link!` hands the
-      adapter to the last two)   each `I: ryo_measure::instruments::interface::Instruments` (generic, never dyn), or
-      `E::Instruments` of its environment; the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the
+      adapter to the last two)   each `I: instrumentation::Instruments` (generic, never dyn), or
+      `E::Instruments` of its environment; the edge hands a clone of its adapter (`instrumentation::Off` in the
       product and gate images); the per-file call `Connection::file_source(file, &I)` takes the kit the walk holds, and
       the neutral fixture enters `language.walk.{syntax,tree,model,recognize,finished}` and
       `language.project.{context,manifest,spread}` through that kit. Each real provider uses its own prefix (P3.20).
@@ -679,7 +679,7 @@ per-element reader fails.
          instructions or less against build 139 on fastapi and dagster, with InstrumentsOff.
       `language.project.file_rows`, `language.project.file_entries` (per project file): +0.2% instructions or less
          against build 139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, measure; dev: external test dependencies only
+   MAY IMPORT: table, tree, symbols, relations, operators, instrumentation; dev: external test dependencies only
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop
    DONE WHEN: I12, I13, I14
@@ -866,7 +866,7 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 | N54 | zero cost off: G1, G4, G5 | item 9 INTEGRATOR: benchmarks I9 exits 0 after inspecting all five images; G1 loop within +0.2% | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 C/checks/profiling.py static outbound/language` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I13–I14: matching profile, exact keys, units and original artifacts | Integrator |
 

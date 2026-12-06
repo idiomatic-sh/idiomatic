@@ -1,7 +1,7 @@
 # Build domain/relations
 
 BEAD: ryo-fmx3.1.13.23.5.7            WORKTREE: /workspaces/ryo-build/relations
-BRANCH: claude/ryo-tree-relations            PR BASE: claude/ryo-tree-profile
+BRANCH: claude/ryo-tree-relations            PR BASE: claude/ryo-tree-tree
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-relations  (library ryo_relations)
 
 At this crate's migration, the [package spec and path crosswalk](spec.md) and
@@ -434,7 +434,7 @@ measures its own traversal. A kit held by a `Copy + Default` unit service that
       exercise each Catalog, Description, Terms and Cells method and report ns-per-element, ns-per-element-4n
       and growth-percent. Compare each keyed performance/relations lock entry.
    LANDING GATE: none (no per-step point)
-   MAY IMPORT: table, tree (no measure in [dependencies]); dev only: dhat =0.3.3 (the allocation test, build 139's
+   MAY IMPORT: table, tree (no instrumentation in [dependencies]); dev only: dhat =0.3.3 (the allocation test, build 139's
       counter)
    DONE WHEN: B9, I7, I8, I9
 
@@ -496,7 +496,7 @@ BoundPrograms. D1 keeps other worker-local records at first ask.
    | Entry | What it holds |
    |---|---|
    | `crate-relations` | (`idiomatic.arch/crate`, package idiomatic-sh-ryo-relations, library ryo_relations; tm-entries.md:49) |
-   | `domain-relations` | (`idiomatic.arch/domain@0.2.0`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
+   | `domain-relations` | (`idiomatic.arch/domain@0.2.2`, `contracts = ["row_writer"]`; names the crate-private `form/`; tm-entries.md:50); it replaces `nu-hex-relations` |
    | `internal-package-allowlist` for relations' Cargo.toml, `allowed-packages = ["idiomatic-sh-ryo-table", "idiomatic-sh-ryo-tree", "idiomatic-sh-ryo-measure"]` | (tm-entries.md:51) |
    | `catalog-lists-every-item` | (re-point of line 72: collection `catalog/collections/relations.rs`, catalog `catalog/service.rs`, except `interface`; tm-entries.md:52) |
    | `grammar-lists-every-parser` | (relations words at `catalog/constants.rs`; line 73) |
@@ -530,7 +530,7 @@ C = the contracts folder (`$SHEETS`).
 | C5 | `dyn` only where crossed once per call or file, never on a domain trait | `grep -rn 'dyn ' src` prints nothing | Builder |
 | C6 | only edges name concrete implementations | names no concrete collaborator | Builder |
 | C7 | a fixture can implement each use case in a few lines; a test drives the crate | local sinks and the private blanket-implementation test in tests.tsv | Builder |
-| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.0` | Integrator (`tm check`) |
+| D1 | spec matches namespace (`domain`) | tm-entries.md:50 `idiomatic.arch/domain@0.2.2` | Integrator (`tm check`) |
 | D2 | every file a concept directory plus a primitive name | `find src -name '*.rs'` equals item 1's tree | Builder |
 | D3 | each concept one trait in interface.rs, implemented in service.rs, no I/O | catalog, description, terms, cells each interface.rs + service.rs; form/ crate-private; `grep -rn 'std::fs\|std::io' src` prints nothing | Builder |
 | D4 | no file over the length rule, no catch-all names | `wc -l src/catalog/service.rs src/catalog/types.rs src/form/service.rs` each under 400; Integrator's `tm check` | Builder; Integrator |
@@ -560,7 +560,7 @@ C = the contracts folder (`$SHEETS`).
 | K1 | dataflow.dot matches the listing | SDK and CLI build their four selected units; each unit implements its interface | Builder (read) |
 | K2 | dataflow.py passes | `python3 $SHEETS/checks/dataflow.py $SHEETS` prints no line for relations | Integrator |
 | K3 | the composition probe type-checks | `idiomatic-sh-ryo-probe` cold check, 0 errors 0 warnings | Integrator |
-| K4 | every moved fit operation compiles and its behavior runs | fit.rs against the listing, B3/B4/B5 and I1/I2 exercise the local implementations | Builder and Integrator |
+| K4 | every moved fit operation compiles and its behavior runs | tests/fit.rs against the listing, B3/B4/B5 and I1/I2 exercise the local implementations | Builder and Integrator |
 | L1 | no language concept | `python3 $SHEETS/checks/leaks.py $SHEETS` prints no line for relations; the two one-language items of moves.tsv rows 243-246 and 279-282 absent | Builder |
 | L2 | no linter or rule concept | same `leaks.py` run | Builder |
 | L3 | every relation, kind, word named comes from a language | one-language relations left for their languages; `tree_reading` replaces name matches (sheet.md 5L) | Builder |
@@ -626,7 +626,7 @@ C = the contracts folder (`$SHEETS`).
 | N54 | zero cost off | I5 and builds/27-gate.txt require G1, G4/G5 symbol checks with metered controls and G6 install/dependency receipts | Integrator, gate |
 | N55 | per-step point landing-gate line | n/a: no per-step point | - |
 | N56 | brief has its PROFILE item with every label and DONE WHEN | `python3 $SHEETS/checks/profiling.py static domain/relations` prints nothing | Builder |
-| N57 | a crate taking the kit names `measure` in IMPORTS and MAY IMPORT | n/a: takes no kit; no measure dependency | - |
+| N57 | a crate taking the kit names `instrumentation` in IMPORTS and MAY IMPORT | n/a: takes no kit; no instrumentation dependency | - |
 | N58 | no withdrawn profiling design | `profiling.py static` silent | Builder |
 | N59 | the crate appears in every per-crate measure | I8/I9 match original raw artifacts, targets, units and components | Integrator |
 

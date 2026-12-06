@@ -197,7 +197,7 @@ layer never import the store, and a second store can swap in at the edge with no
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| measure (the injected Instruments trait) | rustc-hash =2.1.3 (build 139's `FxHashMap`), zerocopy =0.8.63 (allocation-free bulk slice hashing), strum =0.27.2 (the stable emitted point name), thiserror =2.0.20 (messages attached to refusal variants); dev: the shared replay runner, serde, serde_json, dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
+| instrumentation (the shared Instruments trait) | rustc-hash =2.1.3 (build 139's `FxHashMap`), zerocopy =0.8.63 (allocation-free bulk slice hashing), strum =0.27.2 (the stable emitted point name), thiserror =2.0.20 (messages attached to refusal variants); dev: the shared replay runner, serde, serde_json, dhat =0.3.3 (the allocation binary's counter, build 139's), divan =0.1.21 | the store (implements), operators, plan, programs, ryoql, the screen, execute, project, lint, relations, tree, the language crates, the SDK, the command line | one table open per set, one cursor per column, take and submit per filled column, probe per key, predicate per candidate, row write per row, cell/at per accessed cell |
 
 ## 5. Contract
 
@@ -651,7 +651,7 @@ The full listing is `api.txt`.
 | REQ-TABLE-06 | The store MUST be injected, never passed: a service is handed a `StoreFactory` at `new` and opens each worker's store in that worker's scratch; no call of another crate takes a store or is generic over one. | test `worker_handles_keep_separate_tables`; `checks/check-di.py` |
 | REQ-TABLE-07 | `Shape::clone` MUST allocate nothing; `Tables::prepare` MUST keep a clone of the `Shape` and copy no column name or kind. | tests `a_cloned_shape_shares_its_columns`, `prepare_allocates_the_same_for_two_and_two_hundred_columns` |
 | REQ-TABLE-08 | A filled Symbol cell MUST read as its run word through the map installed by `bind_words`, and a fill of the wrong shape MUST be refused. | tests `a_filled_symbol_cell_reads_as_its_run_word`, `a_fill_of_the_wrong_shape_is_refused`, `a_word_map_answers_base_own_reserved_and_absent_words`, `a_filled_node_or_symbol_column_is_translated_once` |
-| REQ-TABLE-09 | A keyed read MUST copy no row list: `rows_of` borrows the table's index and `find` stops at the first hit; only `matching` fills the caller's list. | tests `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit`, `matching_lists_the_rows_of_one_key`; fit.rs `select_by_key`, `contains_keys` |
+| REQ-TABLE-09 | A keyed read MUST copy no row list: `rows_of` borrows the table's index and `find` stops at the first hit; only `matching` fills the caller's list. | tests `rows_of_borrows_the_rows_of_one_key`, `find_stops_at_the_first_hit`, `matching_lists_the_rows_of_one_key`; tests/fit.rs `select_by_key`, `contains_keys` |
 | REQ-TABLE-10 | `population` MUST take the step's prepared shape and refuse a piece of another shape; `pieces` MUST read every piece for the absent key. | tests `a_population_reads_its_pieces_in_file_order`, `a_key_reads_only_its_files_pieces` |
 | REQ-TABLE-11 | Upgrade 6 MUST preserve the from_keys body and caps; price fastapi calls and instructions after upgrades 1 and 2. `ColumnIndex` and `InlineKey` MUST be the one index and the one row key the store and operators use, answering as build 139's; each `TableError` MUST print build 139's text. | tests `an_index_answers_each_keys_rows_in_row_order`, `a_given_back_index_lends_its_buffers_to_the_next`, `an_inline_key_compares_and_hashes_as_its_cells`, `each_refusal_prints_its_text` |
 
@@ -874,9 +874,16 @@ Feature: One store per worker
 
 The store and operators pass their injected kit. A metered Django run records the table point under
 the calling operation. For each completed build, require one balanced enter/leave pair and equal
-input and indexed-row counts. The default product passes the Off implementation from its root.
+the two named counters owned by row lookup. `rows_in` counts supplied keys and `rows_out` counts
+postings in the constructed index. Pass both as a borrowed `&[MeasurementCount]` to `leave`,
+including when both values are zero. The Django replay requires exactly one call and both
+labels at 1,043, with the count names and values checked against the frozen capture.
+The default product passes the Off implementation from its root.
 Keep per-key probes, per-row key construction, cell reads and per-token translations inside their
 enclosing points. Replays measure sequences of these calls in batches.
+
+The downstream tree fit executes against the built table crate. From the Ryo workspace run
+`python3 design/contracts/domain/table/check_tree_fit.py`. Two queries of the same lazy offset index return source ordinals 0 and 2. The inherited instrument observes one index-build call and both named counts equal three.
 
 ### 9.1 Domain replay example
 
@@ -895,7 +902,7 @@ See the [table crate directory structure](#table-crate-directory-structure) for 
    production `from_keys` with the runner's kit. Its `verify` compares lookup results against the
    captured row IDs in order. `GetReplay` prepares the index first and measures just the captured
    probe sequence. Both preserve empty answers for missing keys.
-3. From a clean checkout, run `cargo bench --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --bench performance` from
+3. From a clean checkout, run `cargo bench --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-table --bench performance` from
    `crates/ryo`. The runner performs setup and verification outside measurement. Compare the
    reference and candidate for the same selected case, fixture digest and collector settings.
    Retain the N/4N growth checks and the four/five-cell DHAT allocation check as separate proofs.
@@ -905,7 +912,7 @@ See the [table crate directory structure](#table-crate-directory-structure) for 
 
 The existing synthetic Divan suite runs `shape/from`, `shape/columns`, `shape/clone`, `word_map/new`,
 `word_map/own`, `word_map/run_word`, `column_index/build`, `column_index/get` and `inline_key/of`
-at N and 4N for growth. Run `cargo test --manifest-path joined/Cargo.toml -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
+at N and 4N for growth. Run `cargo test --manifest-path tmp/Cargo.toml -p idiomatic-sh-ryo-table --test allocations -- --test-threads=1`
 for the isolated table and four/five-cell row-key allocation proofs. The store continues to measure its concrete table,
 writer, fill and factory operations through `Stores` in its own crate.
 

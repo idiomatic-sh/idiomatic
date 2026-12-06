@@ -649,7 +649,7 @@ pub fn ryo_operators::kernels::interface::KernelPrepare::prepare(&self, &ryo_ope
 pub trait ryo_operators::kernels::interface::Kernels<S: ryo_table::Tables>: ryo_operators::kernels::interface::KernelPrepare
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-pub fn ryo_operators::kernels::interface::Kernels::kernel<N: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, M: ryo_measure::instruments::interface::Instruments, P: ryo_operators::PlanInputs<S>, R: ryo_operators::Resources>(&self, &ryo_operators::kernels::types::PreparedStep, &mut ryo_operators::kernels::types::KernelRun<'_, ryo_operators::run::service::RunService<N, T, M>, S, P, R>) -> Result<(), ryo_operators::OperatorFault>
+pub fn ryo_operators::kernels::interface::Kernels::kernel<N: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, M: instrumentation::Instruments, P: ryo_operators::PlanInputs<S>, R: ryo_operators::Resources>(&self, &ryo_operators::kernels::types::PreparedStep, &mut ryo_operators::kernels::types::KernelRun<'_, ryo_operators::run::service::RunService<N, T, M>, S, P, R>) -> Result<(), ryo_operators::OperatorFault>
 #   - CROSSED: per step (step 7 of `Run::run`); never per row. The run is the driver itself (`RunService<N, T, M>`, build 139's `Exec`; `N`, `T`, `M` the driver's kernel set, stops and kit), so a kernel pulls a producer it reads through `KernelRun`'s crate-private calls on that driver, as build 139's kernels call `ex.eval`, `ex.res`, `ex.probe`, `ex.lazy` (M7); the driver's recursion runs the same injected `N` and `T` for every node it makes
 #   - a kernel answers `OperatorFault::WrongOperation` for a `PreparedStep` another operator's prepare made (a kernel set whose prepare and kernel disagree on an operator)
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
@@ -799,29 +799,29 @@ pub struct ryo_operators::run::types::RenderRequest<'a> { pub node: ryo_table::P
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::prepare::service::PrepareService<K, I>  [derives: Clone]
 #   - retains the same configured kernels as RunService and prepares the shareable recipes before publication.
-pub fn ryo_operators::prepare::service::PrepareService::new(K, I) -> Self where K: ryo_operators::KernelPrepare, I: ryo_measure::Instruments
+pub fn ryo_operators::prepare::service::PrepareService::new(K, I) -> Self where K: ryo_operators::KernelPrepare, I: instrumentation::Instruments
 #   - the instruments are called at `operators.prepare`
-impl<K: ryo_operators::KernelPrepare, I: ryo_measure::Instruments> ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService<K, I>
+impl<K: ryo_operators::KernelPrepare, I: instrumentation::Instruments> ryo_operators::Prepare for ryo_operators::prepare::service::PrepareService<K, I>
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::run::service::RunService<K, T, I>  [derives: Clone]
 #   - holds the kernels, the early stops and the instruments
-pub fn ryo_operators::run::service::RunService::new(K, T, I) -> Self where K: ryo_operators::kernels::interface::KernelPrepare, T: Send + Sync, I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_operators::run::service::RunService::new(K, T, I) -> Self where K: ryo_operators::kernels::interface::KernelPrepare, T: Send + Sync, I: instrumentation::Instruments
 #   - the instruments are called at `operators.run`, `operators.prepare.<word>` (a node's bound record made at its first ask through `KernelPrepare::prepare`, decision 18), `operators.kernel.<word>`, `operators.fill`
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, I: ryo_measure::instruments::interface::Instruments> ryo_operators::Run<S> for ryo_operators::run::service::RunService<K, T, I>
+impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, T: ryo_operators::stops::interface::Stops<S>, I: instrumentation::Instruments> ryo_operators::Run<S> for ryo_operators::run::service::RunService<K, T, I>
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::operator_catalog::service::OperatorCatalogService<I>  [derives: Clone]
-pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_operators::operator_catalog::service::OperatorCatalogService::new(I) -> Self where I: instrumentation::Instruments
 #   - called at `operators.catalog.shape` only (`find`, `word` are per token)
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService<I>
+impl<I: instrumentation::Instruments> ryo_operators::OperatorCatalog for ryo_operators::operator_catalog::service::OperatorCatalogService<I>
 # -- how it is built: an edge calls these, once --
 pub struct ryo_operators::compare::service::CompareService<I>  [derives: Clone]
-pub fn ryo_operators::compare::service::CompareService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_operators::compare::service::CompareService::new(I) -> Self where I: instrumentation::Instruments
 #   - called at `operators.compare.bind.<function>`
-impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare for ryo_operators::compare::service::CompareService<I>
+impl<I: instrumentation::Instruments> ryo_operators::Compare for ryo_operators::compare::service::CompareService<I>
 # -- how it is built: an edge calls these, once --
 
 # pub(crate) trait OperatorsItem   src/operator_catalog/collections/operators/interface.rs; one item directory per operator,
@@ -860,14 +860,14 @@ impl<I: ryo_measure::instruments::interface::Instruments> ryo_operators::Compare
 # The constructors that take the kit and the injected parts
 pub struct ryo_operators::kernels::service::KernelsService<C, I>  [derives: Clone]
 #   - the standard 34 kernels (the one generated `match` over `OperatorCall`, replacing `Exec::step`); holds the comparisons each item's `prepare` binds its tests with and the instruments for the in-kernel points
-pub fn ryo_operators::kernels::service::KernelsService::new(C, I) -> Self where C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_operators::kernels::service::KernelsService::new(C, I) -> Self where C: ryo_operators::Compare + Clone + Send + Sync, I: instrumentation::Instruments
 #   - the standard set over `C` (the edge's `CompareService`), handed to `RunService::new`, whose driver calls `KernelPrepare::prepare` at a node's first ask (decision 18); its kit is handed to each item's `kernel`, which enters `operators.kernel.antijoin.probe`, `operators.kernel.select.band`, `operators.kernel.closure.adjacency`, `operators.render` with it
 pub fn ryo_operators::kernels::service::KernelsService::with<X: ryo_operators::kernels::interface::KernelPrepare>(self, ryo_operators::OperatorName, X) -> ryo_operators::kernels::types::Swapped<Self, X>
 #   - swaps one operator's kernel and prepare for X's; every other operator stays the standard one; X is a set this crate makes (its tests' sets), since no outside crate can write a kernel (decision 13); a keyed read of that operator still runs the standard item (decision 13)
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::service::KernelsService<C, I>
+impl<C: ryo_operators::Compare + Clone + Send + Sync, I: instrumentation::Instruments> ryo_operators::kernels::interface::KernelPrepare for ryo_operators::kernels::service::KernelsService<C, I>
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
-impl<S: ryo_table::Tables, C: ryo_operators::Compare + Clone + Send + Sync, I: ryo_measure::instruments::interface::Instruments> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::service::KernelsService<C, I>
+impl<S: ryo_table::Tables, C: ryo_operators::Compare + Clone + Send + Sync, I: instrumentation::Instruments> ryo_operators::kernels::interface::Kernels<S> for ryo_operators::kernels::service::KernelsService<C, I>
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub struct ryo_operators::kernels::types::Swapped<K, X>  [derives: Clone]
@@ -882,9 +882,9 @@ impl<S: ryo_table::Tables, K: ryo_operators::kernels::interface::Kernels<S>, X: 
 #   - now the root is `Kernels<S>` (the run half, store-generic at the trait as `Run<S>` is, C2) and the prepare half is its handle `KernelPrepare`, named by `Kernels<S>` as its supertrait; same methods, same impls
 pub struct ryo_operators::stops::service::StopsService<I>  [derives: Clone]
 #   - build 139's file-decided stop over `PreparedProgram::empty_when` (known.rs, emptyprop.rs, filter_order.rs), moved
-pub fn ryo_operators::stops::service::StopsService::new(I) -> Self where I: ryo_measure::instruments::interface::Instruments
+pub fn ryo_operators::stops::service::StopsService::new(I) -> Self where I: instrumentation::Instruments
 #   - called at `operators.stop`
-impl<S: ryo_table::Tables, I: ryo_measure::instruments::interface::Instruments> ryo_operators::stops::interface::Stops<S> for ryo_operators::stops::service::StopsService<I>
+impl<S: ryo_table::Tables, I: instrumentation::Instruments> ryo_operators::stops::interface::Stops<S> for ryo_operators::stops::service::StopsService<I>
 #   - check-di C2: no method declares a store type parameter, so the run half `Kernels<S>` and `Stops<S>` are generic over the store at the trait, as `Run<S>` is
 
 
@@ -920,7 +920,7 @@ pub enum ryo_operators::run::types::OperatorsPoint::Probe  -- SURFACE private: i
 pub enum ryo_operators::run::types::OperatorsPoint::Band  -- SURFACE private: internal conversion of operator instrumentation points
 pub enum ryo_operators::run::types::OperatorsPoint::Adjacency  -- SURFACE private: internal conversion of operator instrumentation points
 pub enum ryo_operators::run::types::OperatorsPoint::Render  -- SURFACE private: internal conversion of operator instrumentation points
-impl core::convert::From<ryo_operators::run::types::OperatorsPoint> for ryo_measure::instruments::types::PointName  -- SURFACE private: internal conversion of operator instrumentation points
+impl core::convert::From<ryo_operators::run::types::OperatorsPoint> for instrumentation::PointName  -- SURFACE private: internal conversion of operator instrumentation points
 pub struct ryo_operators::prepare::service::PrepareService  -- replaced by the line that takes the kit
 #   - the concept's `<Dir>Service` in `prepare/service.rs`
 pub fn ryo_operators::prepare::service::PrepareService::new() -> Self  -- replaced by the line that takes the kit

@@ -457,7 +457,7 @@ ARCHIVES["heaptrack"] = {
 ARCHIVES["valgrind"] = {
     "version": "3.24.0",
     "unavailable": _PROFILE_UNAVAILABLE,
-    "commands": ("valgrind", "cg_annotate"),
+    "commands": ("valgrind", "cg_annotate", "callgrind_annotate"),
     "packages": {
         "aarch64-unknown-linux-gnu": (
             (

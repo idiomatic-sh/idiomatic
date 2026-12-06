@@ -11,6 +11,17 @@ pub(super) enum TablePoint {
     BuildIndex,
 }
 
+/// Logical counts produced by a completed index build.
+#[derive(strum::IntoStaticStr)]
+pub(super) enum IndexCounter {
+    /// Number of keys supplied to the build.
+    #[strum(serialize = "rows_in")]
+    InputKeys,
+    /// Number of row postings actually written to the index.
+    #[strum(serialize = "rows_out")]
+    Postings,
+}
+
 /// The word identifying an index posting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct IndexKey(u64);

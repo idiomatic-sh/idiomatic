@@ -13,4 +13,4 @@ Create a concept directory when its responsibilities have a domain name. Give it
 
 Run the placed Tastemaker checks for file roles, conversion bodies and inherent methods. During review, follow the call sites to judge whether the operation belongs here and whether its visibility matches those callers. A clean structure check cannot decide who owns a join.
 
-[Domain roles and operation ownership](../../../crates/ryo/design/contracts/PATTERN.md#62-domain-roles-and-operation-ownership) · [Domain checks](../../../tastemaker/specs/domain/0.2.1/spec.toml) · [Concept file roles](../../../tastemaker/specs/concept/0.3.0/spec.toml)
+[Domain roles and operation ownership](../../../crates/ryo/design/contracts/PATTERN.md#62-domain-roles-and-operation-ownership) · [Domain checks](../../../tastemaker/specs/domain/0.2.2/spec.toml) · [Concept file roles](../../../tastemaker/specs/concept/0.3.0/spec.toml)

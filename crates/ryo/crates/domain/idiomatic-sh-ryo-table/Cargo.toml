@@ -1,5 +1,5 @@
 [package]
-workspace = "../../../joined"
+workspace = "../../../tmp"
 name = "idiomatic-sh-ryo-table"
 version.workspace = true
 edition.workspace = true
@@ -18,12 +18,12 @@ name = "ryo_table"
 [dependencies]
 strum.workspace = true
 thiserror.workspace = true
-ryo_measure = { package = "idiomatic-sh-ryo-measure", path = "../idiomatic-sh-ryo-measure", version = "0.2.0" }
+instrumentation = { package = "idiomatic-instrumentation", path = "../../../../../tools/instrumentation", version = "0.1.0" }
 rustc-hash.workspace = true
 zerocopy = { version = "=0.8.63", features = ["derive"] }
 
 [dev-dependencies]
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../tools/benchmark" }
 serde.workspace = true
 serde_json.workspace = true
 dhat.workspace = true

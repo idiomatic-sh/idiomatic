@@ -4,7 +4,7 @@ Two commands remain, `query run` and `query validate`: `ryo operator list|descri
 dropped (owner: "crate? delete both."), with their benches (`benches/performance/{operator,relation}`), tests, the two
 describe remedy tests and the four describe `Remedy` impls; `describe` is not in IMPORTS. There is no `query describe`
 command at the tip. Sections below that name them are evidence of build 139, not the build. The compositions (section
-5r) are written from the listings as they are and compile in this crate's `fit.rs`: private markers generic over
+5r) are written from the listings as they are and compile in this crate's `tests/fit.rs`: private markers generic over
 the kit, lint's `RowsUseCase`, scheduler's `WorkersToStartUseCase`, one shared scheduler and one `Stores`. `query run`
 prints lint’s finished report. Lowering MissingParameter and UnknownKind return directly; for other lowering failures
 lint asks CliRefusal once. The mapping in section 5r preserves the original span and root-attribution rules;
@@ -503,7 +503,7 @@ are moved, not redesigned.
 
 This section is build 139's wiring moved (the tip's `query run` through the SDK's entry, main's `composition.rs` shape),
 written against the listings as they are (ledger L24, L29, L39, L45, L47, L51, L55, L66, L76) and compiled in this
-crate's `fit.rs` (`rows_ports`, `validate`, `CliRefusal`, `connections`, `run_query`). It is the same `LintPorts` the
+crate's `tests/fit.rs` (`rows_ports`, `validate`, `CliRefusal`, `connections`, `run_query`). It is the same `LintPorts` the
 SDK's rows composition builds (`checks/dataflow_paths.py`), with this crate's own marker names and its own language
 list (decision 1: the two edges share nothing).
 
@@ -756,10 +756,10 @@ and cross-file evidence. G1 and G3 also price root. G1 judges every total and ea
 ## 9. Checks
 
 IMPORTS: lint, validate, language, corpus, cache, scheduler, store, programs, ryoql, plan, operators, tree, screen,
-  execute, project, relations, table, languages, measure
+  execute, project, relations, table, languages, instrumentation
 
 No profile: the package has no dependency on idiomatic-sh-ryo-profile (owner D5). Measure: `ryo`'s `main` passes
-`ryo_measure::InstrumentsOff`, and the composition hands a clone of whatever kit `run<I>` was given to every service's
+`instrumentation::Off`, and the composition hands a clone of whatever kit `run<I>` was given to every service's
 `new`.
 
 CROSSED: per request
@@ -902,7 +902,7 @@ what
   no Ryo crate).
 - tests.tsv identifies every omitted CLI replay case and its D8 rationale.
 - Whether `ryo_store::Stores` does at run time what `LintPorts` needs: the composition type-checks in this crate's
-  `fit.rs` against the stubs (`Stores<ColumnPoolService<I>, I>` as both environments' `StoreFactory`); the bodies are
+  `tests/fit.rs` against the stubs (`Stores<ColumnPoolService<I>, I>` as both environments' `StoreFactory`); the bodies are
   proved by the table spike.
 - The build gate compares recorded(steady(result)) for all 45 fixtures.
 - Line counts exclude `benches/` and `tests/`; the plan's 3,344 for the tip differs from my 3,319 by method (not

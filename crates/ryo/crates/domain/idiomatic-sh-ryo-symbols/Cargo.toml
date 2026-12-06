@@ -1,5 +1,5 @@
 [package]
-workspace = "../../../joined"
+workspace = "../../../tmp"
 name = "idiomatic-sh-ryo-symbols"
 version.workspace = true
 edition.workspace = true
@@ -22,7 +22,7 @@ rustc-hash.workspace = true
 [dev-dependencies]
 dhat.workspace = true
 divan.workspace = true
-ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../benchmark/replay" }
+ryo_replay = { package = "idiomatic-sh-ryo-replay", path = "../../../tools/benchmark" }
 
 [[bench]]
 name = "performance"

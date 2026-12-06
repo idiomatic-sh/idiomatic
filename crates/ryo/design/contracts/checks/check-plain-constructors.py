@@ -22,8 +22,12 @@ impl core::convert::From<{types}Label> for &'static str
 word = f"pub const fn {service}word_from_le_bytes([u8; 4]) -> demo::Word"
 name = f"pub const fn {service}name_literal<const N: usize>(&[u8; N]) -> {types}Name<'_>"
 label = f"pub const fn {service}label_literal<const N: usize>(&'static [u8; N]) -> {types}Label"
-accepted = [word, name, label]
+borrowed = f"pub const fn {service}name_literal<'x, const N: usize>(&'x [u8; N]) -> {types}Name<'x>"
+accepted = [word, name, label, borrowed]
 rejected = [
+    borrowed.replace("Name<'x>", "Name<'static>"),
+    borrowed.replace("&'x [", "&["),
+    borrowed.replace(service, "demo::other::service::"),
     word.replace("[u8; 4]", "[u8; 8]"),
     word.replace("demo::Word", "other::Word"),
     word.replace(service, "demo::other::service::"),

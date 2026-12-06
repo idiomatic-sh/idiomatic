@@ -714,8 +714,8 @@ corpus: sdk::Corpus::Listed(request.files.into_iter().map(sdk::RelativePath).col
 
 ## 9. Checks
 
-IMPORTS: language, measure
-The crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: language, instrumentation
+The crate's services take the injected kit `I: instrumentation::Instruments`
 (spec.md section 9; PATTERN.md section 9).
 CROSSED: per file
 
@@ -724,7 +724,7 @@ Dev dependencies are tempfile, divan and dhat. Corpus has no Cargo features and 
 The private unit-test CorpusFake implements the port. Tests needing instruments inject a local PointLog that records
 enter, leave, rows and outcomes. The joined-build diagnostic executable is a separate tooling package.
 
-The audit covers every other api.txt and fit.rs, checks/dataflow_paths.py and the build-139 source paths in the
+The audit covers every other api.txt and tests/fit.rs, checks/dataflow_paths.py and the build-139 source paths in the
 moves for lint, SDK, CLI, execute and project. Items without a direct name in the peer pages have these dispositions:
 
 | Items | Public-surface decision |
@@ -734,7 +734,7 @@ moves for lint, SDK, CLI, execute and project. Items without a direct name in th
 | DiskMode::{Posix, Unsupported}, FileOrigin::{Disk, Given}, CorpusError::{Missing, TooLarge, Unreadable, Unstable} | Alternatives of public results, including typed failure payloads. Display and Error preserve the failure text passed to callers. |
 | Stamp::{origin, size, executable}, StampedEntry::{path, stamp}, FileVersion::{bytes, stamp} | Retain the fields for projection and construction. Build 139 check_session.rs:780,783,789,791,799 uses the shared bytes, device/inode and permission mask. |
 | FileSize, Nanoseconds, DeviceNumber, InodeNumber and PermissionBits numeric conversions | Keep both directions for reading and constructing the opaque stamp data. InputReadFailure has the corresponding owned-string conversions and borrowed text view. |
-| FileBytes::bytes and From<Bytes> | Callers can access the method through field inference. Project fit.rs:54 borrows the version bytes; the SDK supplies shared bytes when constructing CorpusFile. |
+| FileBytes::bytes and From<Bytes> | Callers can access the method through field inference. Project tests/fit.rs:54 borrows the version bytes; the SDK supplies shared bytes when constructing CorpusFile. |
 | fixtures::contract::check | Removed. The crate tests its disk and memory implementations directly in interface_test.rs. |
 | ExecutablePermission::PosixExecutable and PosixNotExecutable | The moved SDK-to-engine conversion matches both at sdk/src/resources/linter/lint/session/entry.rs:496–497. The moved executor tests executable permission at executor/src/finish/host.rs:51. |
 

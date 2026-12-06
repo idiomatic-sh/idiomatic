@@ -312,6 +312,10 @@ def render_poly(p):
     if canonical and (re.fullmatch(r"ryo(?:_\w+)?", canonical[0]) or canonical[0] == LIB or canonical[-1] in {*PRELUDE_BOUNDS, "Iterator", "ExactSizeIterator"}):
         identity = "::".join(canonical)
         path = ITERATOR_PATHS.get(identity, identity)
+    # The private defining module is part of the signed package's source identity.
+    # Its public trait is re-exported at the root of the independent crate.
+    if canonical == ["instrumentation", "interface", "Instruments"]:
+        path = "instrumentation::Instruments"
     return binder + path.removeprefix("::") + render_args(tr.get("args"))
 
 

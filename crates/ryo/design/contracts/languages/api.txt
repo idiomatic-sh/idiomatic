@@ -12,7 +12,7 @@
 # section 4b; sheet decision 4). So IMPORTS is `language`.
 # Python's walk visitor captures the mutable per-file `Dictionary` and `walk_words` answers it. Every name the fixtures, tests and
 # benches write is a `ryo_language` re-export (its section 4b, ledger L52 and L59): `FrozenDictionary`, `ColumnSet`,
-# `ColumnNumber`, `RenderReason`, `RowsIn`, `RowsOut`, `NameRef`, `Line`, `LineColumn`, `Presence` (ledger L11); the tree
+# `ColumnNumber`, `RenderReason`, `MeasurementCount`, `CountName`, `NameRef`, `Line`, `LineColumn`, `Presence` (ledger L11); the tree
 # calls `ordinal_of`, `own_end`, `kinds_present` are domain/tree's.
 # `I: ryo_language::Instruments` carries `'static` in the trait itself (domain/measure, ledger L1), so a walk that holds a
 # clone of the kit goes into `LanguageConnection::new` and no line here writes a bound of its own.
@@ -94,23 +94,23 @@ pub enum ryo_typescript::TypescriptPoint  [derives: Clone, Copy, Debug, PartialE
 impl core::convert::From<ryo_typescript::TypescriptPoint> for ryo_language::PointName
 pub fn ryo_python::register_with_settings<I: ryo_language::Instruments, R: ryo_language::LanguageRegistration>(ryo_python::settings::parser_settings::value::PythonParserSettings, I, &mut R) -> Result<R::Registered, ryo_language::FixedNamesError>
 # ryo_css IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
-# ryo_css CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_css CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_go IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`
-# ryo_go CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_go CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_html IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
-# ryo_html CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_html CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_json IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
-# ryo_json CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_json CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_markdown IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
-# ryo_markdown CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_markdown CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_python IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::KeyedFillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
-# ryo_python CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_python CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_rust IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
-# ryo_rust CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_rust CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_toml IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`
-# ryo_toml CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_toml CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # ryo_typescript IMPLEMENTS `ryo_language::inbound::use_cases::walk::interface::WalkUseCase`, `ryo_language::Fillers`, `ryo_language::inbound::use_cases::project::interface::ProjectUseCase`, `ryo_language::FillItem`, `ryo_language::ManifestItem`, `ryo_language::declared::Manifest`, `ryo_language::IdentifierTest`
-# ryo_typescript CALLS `ryo_language::LanguageRegistration`, `ryo_measure::instruments::interface::Instruments`.
+# ryo_typescript CALLS `ryo_language::LanguageRegistration`, `instrumentation::Instruments`.
 # Classify the supplied NameText slice into its equal-length WordForm slice in one call.
 # Each language crate CALLS, privately, the language author library:
 #   `ryo_language::domain::builders::interface::Builders`, `ryo_language::domain::decoded::interface::Decoded`, `ryo_language::domain::element_reads::interface::ElementReads`,

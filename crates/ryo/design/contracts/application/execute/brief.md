@@ -341,7 +341,7 @@ transfer world once at shard end.
 
    | Constructor / factory | What it is handed | Who calls it |
    |---|---|---|
-   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Openers, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the relation catalog, term conversion, the ordinal opener registry, the adapter `I: ryo_measure::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
+   | `ScanUseCaseImpl::<E: ScanEnv>::new(E::ScreeningPass, E::Run, E::Stores, E::Bind, E::PrepareScreens, E::Locate, E::Catalog, E::Terms, E::Openers, E::Instruments)` | the screening pass (`ScreeningPass<Store>`), the operators' run (`ryo_operators::Run<Store>`), the store factory (`ryo_table::StoreFactory`), programs' binder (`ryo_programs::Bind`), screen's preparer (`PrepareScreensUseCase`), tree's locate (`ryo_tree::Locate + Clone`, cloned into each scratch), the relation catalog, term conversion, the ordinal opener registry, the adapter `I: instrumentation::Instruments` | the edges (`ryo_cli::resources::run`, `ryo::linter::Linter::new`, `ryo::query::run`), handed to inbound/lint |
    | `ScreeningPassService::<PassEnv>::new(PassEnv::Screen, PassEnv::Instruments)` | screen's `ScreenUseCase`, the adapter `I` (a clone of the edge's) | the same edges |
    | `ScanWorkers::share(inputs)` / `open(&shared, WorkerShare, JobRules)` | per call / per worker and job; `open` keeps the job's rules and makes the host buffers from the injected factory | inbound/lint (it computes each job's `JobRules` from the files it gave the job, and numbers each distinct selection into `EnabledRules.selection`) |
 
@@ -582,8 +582,8 @@ transfer world once at shard end.
       `ryo_profile::outbound::instruments::adapters::run_counters::adapter::InstrumentsRunCountersAdapter`'
    readings at this crate's points, printed by that adapter as one `CHECK_SESSION clocks` line under build 139's names.
    TAKES INSTRUMENTS: `ScanUseCaseImpl::new`, `ScreeningPassService::new`: each `I:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
-      the edge hands a clone of its adapter (`ryo_measure::InstrumentsOff` in the product and gate images)
+      instrumentation::Instruments` (generic, never dyn), or `E::Instruments` of its environment;
+      the edge hands a clone of its adapter (`instrumentation::Off` in the product and gate images)
    POINTS: `execute.open` (`Open`); `execute.open.host_tables` (`OpenHostTables`); `execute.share` (`Share`);
       `execute.scan` (`Scan`) (per file); `execute.scan.bind` (`ScanBind`); `execute.scan.demand` (`ScanDemand`); `execute.scan.read_parse`
       (`ScanReadParse`); `execute.scan.contents` (`ScanContents`); `execute.scan.fill` (`ScanFill`);
@@ -640,7 +640,7 @@ transfer world once at shard end.
          with InstrumentsOff.
       The injected `ScreeningPass::pass` seam (per file, generic, never `dyn`): +0.2% instructions or less against build
          139 on fastapi and dagster, with InstrumentsOff.
-   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, measure
+   MAY IMPORT: table, tree, symbols, relations, operators, plan, programs, screen, language, corpus, instrumentation
       (idiomatic-sh-ryo-measure); dev: dhat for allocation counts and divan for benchmarks
    DO NOT: time, count or trace anything outside the injected adapter; import ryo_profile; build an adapter or a tool
       inside the crate; put a point inside a per-cell, per-row, per-element or per-token loop; hand the adapter to a
@@ -838,7 +838,7 @@ transfer world once at shard end.
 | N54 | zero cost off: G1, G4–G6 | gate-nocopy.md §8 checks plain and planted symbols, clocks, and installation; I5 prints `CRATE ryo_execute` and TOTAL within +0.2% (individual only at >=1% reference share), no BREACH | Integrator |
 | N55 | each per-step point has its landing-gate line | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N56 | the PROFILE block with its labels and DONE WHEN | B8 and check-workorders.py resolve the profile commands; execute I6 through I10 at integration. | Integrator |
-| N57 | IMPORTS and MAY IMPORT name `measure` | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
+| N57 | IMPORTS and MAY IMPORT name `instrumentation` | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N58 | no withdrawn profiling design on the listing | `python3 "$C"/checks/profiling.py static application/execute` prints nothing | Builder |
 | N59 | the crate appears in every per-crate measure | I7 and I8 join the identified build, bench, exercising workload and zero-file evidence and check original raw artifacts. | Integrator |
 

@@ -17,14 +17,14 @@ fn an_index_answers_each_keys_rows_in_row_order() {
                     .expect("valid row")
             },
             &mut spare,
-            &ryo_measure::instruments::service::off(),
+            &instrumentation::Off,
         );
         assert_eq!(*seen.get_mut(), keys.len(), "visits each input once");
         let provided = row_lookup::from_keys(
             keys.len().into(),
             keys.to_vec(),
             &mut spare,
-            &ryo_measure::instruments::service::off(),
+            &instrumentation::Off,
         );
         for index in [&built, &provided] {
             assert_eq!(
@@ -81,12 +81,8 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         let mut keys = Vec::with_capacity(128);
         keys.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
         let address = keys.as_ptr();
-        let index = row_lookup::from_keys(
-            keys.len().into(),
-            keys,
-            &mut spare,
-            &ryo_measure::instruments::service::off(),
-        );
+        let index =
+            row_lookup::from_keys(keys.len().into(), keys, &mut spare, &instrumentation::Off);
         let postings = row_lookup::get(&index, base.into()).0.as_ptr();
         row_lookup::give_back(index, &mut spare);
         // For dense keys 0..=62, the 64 offsets and 64 rows fit either buffer.
@@ -104,12 +100,8 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
         assert_eq!(next.as_ptr(), address, "fitting keys reused");
         next.clear();
         next.extend((0_u64..64).map(|ordinal| IndexKey::from(base + ordinal % 63)));
-        let reused = row_lookup::from_keys(
-            next.len().into(),
-            next,
-            &mut spare,
-            &ryo_measure::instruments::service::off(),
-        );
+        let reused =
+            row_lookup::from_keys(next.len().into(), next, &mut spare, &instrumentation::Off);
         if let Some(addresses) = dense_buffers {
             assert_eq!(
                 take_buffer(&mut spare).capacity(),
@@ -139,12 +131,7 @@ fn a_given_back_index_lends_its_buffers_to_the_next() {
     let mut spare = IndexSpare::default();
     let keys = vec![IndexKey::from(0); 65_537];
     row_lookup::give_back(
-        row_lookup::from_keys(
-            keys.len().into(),
-            keys,
-            &mut spare,
-            &ryo_measure::instruments::service::off(),
-        ),
+        row_lookup::from_keys(keys.len().into(), keys, &mut spare, &instrumentation::Off),
         &mut spare,
     );
     assert_eq!(
@@ -206,7 +193,7 @@ fn retained_buffers_obey_each_source_capacity_bound() {
             1.into(),
             |_| u64::MAX.into(),
             &mut held,
-            &ryo_measure::instruments::service::off(),
+            &instrumentation::Off,
         ),
         &mut held,
     );
@@ -217,13 +204,13 @@ fn retained_buffers_obey_each_source_capacity_bound() {
     );
 }
 
-use ryo_measure::{Instruments, OutcomeName, PointName, RowsIn, RowsOut};
+use instrumentation::{Instruments, MeasurementCount, OutcomeName, PointName};
 use std::sync::{Arc, Mutex};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Event {
     Enter(PointName),
-    Leave(PointName, RowsIn, RowsOut),
+    Leave(PointName, Vec<(&'static str, u64)>),
 }
 
 #[derive(Clone, Default)]
@@ -235,11 +222,16 @@ impl Instruments for Recorder {
         self.0.lock().expect("event list").push(Event::Enter(point));
         point
     }
-    fn leave(&self, start: PointName, rows_in: RowsIn, rows_out: RowsOut) {
+    fn leave(&self, start: PointName, counts: &[MeasurementCount]) {
+        let mut observed: Vec<_> = counts
+            .iter()
+            .map(|count| (count.name.into(), u64::from(count.value)))
+            .collect();
+        observed.sort_unstable();
         self.0
             .lock()
             .expect("event list")
-            .push(Event::Leave(start, rows_in, rows_out));
+            .push(Event::Leave(start, observed));
     }
     fn outcome(&self, _point: PointName, _outcome: OutcomeName) {
         panic!("table emitted an unexpected outcome");
@@ -259,9 +251,9 @@ fn table_enters_every_point() {
         kit.0.lock().expect("events").as_slice(),
         &[
             Event::Enter(point),
-            Event::Leave(point, 2.into(), 2.into()),
+            Event::Leave(point, vec![("rows_in", 2), ("rows_out", 2)]),
             Event::Enter(point),
-            Event::Leave(point, 0.into(), 0.into()),
+            Event::Leave(point, vec![("rows_in", 0), ("rows_out", 0)]),
         ]
     );
 }

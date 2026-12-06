@@ -1,0 +1,20 @@
+description = "Private Cargo library for package-owned replay workloads."
+why = "The Ryo development tool composes the optional recorder around an application workload."
+content = '''
+[package]
+name = "idiomatic-sh-ryo-profiler"
+publish = false
+
+[lib]
+name = "ryo_profiler"
+'''
+[given]
+file = "Cargo.toml"
+[[scenarios]]
+id = "private-library"
+scenario = "Cargo declares the Ryo profiler composition."
+given.files.'Cargo.toml' = "[package]\nname = \"idiomatic-sh-ryo-profiler\"\npublish = false\n\n[lib]\nname = \"ryo_profiler\""
+[[scenarios]]
+id = "missing"
+scenario = "The profiler must have a manifest."
+then.findings = [{ rule = "#count", path = "." }]

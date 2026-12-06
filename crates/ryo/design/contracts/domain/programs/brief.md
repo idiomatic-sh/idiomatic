@@ -1,7 +1,7 @@
 # Build domain/programs
 
 BEAD: ryo-fmx3.1.13.23.5.11            WORKTREE: /workspaces/ryo-build/programs
-BRANCH: claude/ryo-tree-programs            PR BASE: claude/ryo-tree-languages
+BRANCH: claude/ryo-tree-programs            PR BASE: claude/ryo-tree-plan
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-programs  (library ryo_programs)
 
 At this crate's migration, the [package spec and path crosswalk](spec.md) and
@@ -159,7 +159,7 @@ See the complete [package directory tree](spec.md#programs-crate-directory-struc
    | Use cases | `Load` (load), `Bind` (bind), each `Send + Sync` |
    | Load's types | LoadEntry, AdmittedRule, LoadRequest, PackSource, RuleSource, Parameter, LinkedLanguage, RelationSupply, Supply, LoadedRules, RefusedRule, RuleRefusal, Admission, ProgramBase, RuleCoverage, HostFiles, HostSlicing, InventoryNeed, LayoutUse, `Programs` and its reads (`cut`, `emit`, `symbols`, `absent_word`, `plan`, `bases`, `hosted`, `admission`, `coverage`) |
    | Bind's types | BindEntry, BoundRule, BindRequest, BindLanguage, BoundPrograms and its reads (`plan`, `cut`, `node`, `emit`, `reads`, `input`, `crossings`, `bindings`), RuleReads, FilledRead, InputSource, TreeNeed, BoundCrossing, BoundKey, BoundEmit |
-   | Points | `ProgramsPoint` (6 variants, load/types.rs) and `impl From<ProgramsPoint> for ryo_measure::instruments::types::PointName` |
+   | Points | `ProgramsPoint` (6 variants, load/types.rs) and `impl From<ProgramsPoint> for instrumentation::PointName` |
    | Ports | none |
    | Factories (not a contract) | `LoadService<E>` + `new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments)`, `LoadEnv`; `BindService<E>` + `new(E::Lower, E::Prepare, E::Catalog, E::Instruments)`, `BindEnv` |
    | Must not be public (NO LONGER PUBLIC gives each reason) | LoadError, build 139's `check_session::{Program, Schedule, bind, Bound}`, `from_typed`, `prepare_rules`, `prepared_rule` |
@@ -259,7 +259,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `LoadService::<E>::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); operators' `Prepare` (`ryo_operators::Prepare + Send + Sync`); relations' `Terms` (`ryo_relations::Terms + Send + Sync`); the adapter (`ryo_measure::instruments::interface::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
+   | `LoadService::<E>::new(E::Parse, E::Lower, E::Prepare, E::Terms, E::Instruments)` where `E: LoadEnv` | ryoql's `Parse` (`ryo_ryoql::Parse`); plan's `Lower` (`ryo_plan::Lower`); operators' `Prepare` (`ryo_operators::Prepare + Send + Sync`); relations' `Terms` (`ryo_relations::Terms + Send + Sync`); the adapter (`instrumentation::Instruments`) | edges/sdk and edges/cli compositions; handed to inbound/lint |
    | `BindService::<E>::new(E::Lower, E::Prepare, E::Catalog, E::Instruments)` where `E: BindEnv` | plan's `Lower`; operators' `Prepare` (`ryo_operators::Prepare + Send`); Catalog; the adapter | the same edges; handed to application/execute (called during owner preparation before spread) |
 
    The downstream bench imports load::service::LoadEnv, bind::service::BindEnv and load::types::ProgramsPoint.
@@ -302,10 +302,10 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    The load and bind contracts cross once per compatible group and language, outside file loops.
 
 6. PROFILE
-   MAY IMPORT: table, symbols, relations, operators, ryoql, plan, measure.
-   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`: each `I: ryo_measure::instruments::interface::Instruments`
+   MAY IMPORT: table, symbols, relations, operators, ryoql, plan, instrumentation.
+   TAKES INSTRUMENTS: `LoadService::new`, `BindService::new`: each `I: instrumentation::Instruments`
       (generic, never dyn), or `E::Instruments` of its environment; the edge hands a clone of its adapter
-      (`ryo_measure::InstrumentsOff` in the product and gate images)
+      (`instrumentation::Off` in the product and gate images)
    POINTS: `programs.load` (`Load`, Load::load); `programs.load.parse` (`LoadParse`, around the injected Parse);
       `programs.load.lower` (`LoadLower`, around the injected Lower; plan's points nest inside);
       `programs.load.assemble`
@@ -313,7 +313,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
       `programs.bind.rule` (`BindRule`, one
       rule bound)
    At LoadAssemble once per emitting rule and BindRule once per attempt after partial refusal mapping, call
-   Instruments::outcome with typed ryo_measure::instruments::service::outcome_literal(b"accepted") or ryo_measure::instruments::service::outcome_literal(b"refused").
+   Instruments::outcome with typed instrumentation::outcome_literal(b"accepted") or instrumentation::outcome_literal(b"refused").
    NOT MEASURED AT A POINT: each place below is per token or has no work of its own; measured out of process by crate
       Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point
          replaces it, because no point is per rule text in this crate
@@ -325,7 +325,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors.
       A local BenchEnv implements LoadEnv and BindEnv. It supplies ParseService,
       `LowerService`, `PrepareService`, `CatalogService` and `TermsService` composed as the SDK edge composes them,
-      every adapter set to `ryo_measure::instruments::service::off()`. The microbench_loader probe checks the constructor
+      every adapter set to `instrumentation::Off`. The microbench_loader probe checks the constructor
       `LoadService::<BenchEnv>::new(parse, lower, prepare, terms, kit)`.
       N = 64 and 4N = 256 generated `select` rules (`rule_<k>`, no pack read); `load/rules`, `bind/rules`, each at N and
       4N printing ns-per-element, ns-per-element-4n, growth-percent. load/rules calls loader.load(request);
@@ -446,7 +446,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | J3 | spec matches the listing | spec.md 5.3: the adapter in both `new`s, `Prepare` in both environments; 5.4: `ProgramsPoint`, `RuleRefusal::Module`, `Programs::{plan, bases, hosted, admission}`, `Admission`, `bind::service::node` | Builder |
 | K1 | dataflow.dot nodes and edges match | Bind, BindEnv, BindService(::new), Load, LoadEnv, LoadService(::new) (dataflow.dot cluster_ryo_programs); each service implements its trait | Builder |
 | K2 | dataflow.py passes | `python3 C/checks/dataflow.py` | Builder |
-| K4 | fit probes exercise moved calls | Compile fit.rs with warnings denied; run the corresponding tests.tsv cases at I1 | Builder, Integrator |
+| K4 | fit probes exercise moved calls | Compile tests/fit.rs with warnings denied; run the corresponding tests.tsv cases at I1 | Builder, Integrator |
 | K3 | composition probe type-checks | stub workspace with the probe, 0/0 | Builder |
 | L1 | no language concept | `leaks.py`; the kind tests use a fake language (checks/leaks.py) | Builder |
 | L2 | no linter or benchmark rule concept | `leaks.py` | Builder |
@@ -492,7 +492,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | N33 | rows in and out | counts rows carry rules in and out at `programs.load` | Integrator |
 | N34 | outcomes | LoadAssemble and BindRule each emit typed accepted/refused outcomes; exact mixed counts in tests.tsv | Integrator |
 | N35 | growth at N and 4N | BENCH line of item 6 | Integrator |
-| N36 | micro-bench of every use case through public `new` with `ryo_measure::instruments::service::off()` | `load/rules`, `bind/rules` | Integrator |
+| N36 | micro-bench of every use case through public `new` with `instrumentation::Off` | `load/rules`, `bind/rules` | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 7) | Integrator |
 | N38 | binary size by crate | P39-binary-bytes from build profile for every image linking ryo_programs | Integrator |
 | N39 | compile time by crate | P40-compile-s in build profile for the actual programs Cargo compilation unit | Integrator |
@@ -513,7 +513,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | N54 | zero cost off | gate images compose `InstrumentsOff`; G1 and G5 at the gate | Integrator |
 | N55 | per-step points have a landing gate | n/a: no per-step point | n/a |
 | N56 | brief has its PROFILE item | item 6; `profiling.py static domain/programs` prints nothing | Builder |
-| N57 | IMPORTS and MAY IMPORT name measure | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
+| N57 | IMPORTS and MAY IMPORT name instrumentation | sheet.md section 9 IMPORTS; item 6 MAY IMPORT | Builder |
 | N58 | no withdrawn design on the listing | `profiling.py static` (no ledger, no `Timed<T>`) | Builder |
 | N59 | complete profiles and raw receipts | I11 and I12; every applicable source, unit, component and entered point verified | Integrator |
 

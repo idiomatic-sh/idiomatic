@@ -37,13 +37,13 @@
 # stub generator writes each as `pub(crate)`).
 
 # USE CASES
-# `run` is generic over the instruments adapter its caller passes: `ryo`'s `main` passes `ryo_measure::instruments::service::off()` and
+# `run` is generic over the instruments adapter its caller passes: `ryo`'s `main` passes `instrumentation::Off` and
 # `CommandLine(std::env::args_os().collect())`; the tools package's `ryo-profile` passes a `ryo_profile` adapter and the
 # arguments less its own `--tool <name>` (owner D5, ledger L48 and L77). `run` parses the `CommandLine` it is handed and
 # reads no `std::env::args_os()` of its own.
 pub mod ryo_cli::resources
 pub fn ryo_cli::resources::command() -> clap::Command
-pub fn ryo_cli::resources::run<I: ryo_measure::instruments::interface::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, ryo_cli::resources::CommandLine, I) -> std::process::ExitCode
+pub fn ryo_cli::resources::run<I: instrumentation::Instruments>(ryo_language::RootPath, ryo_scheduler::WorkerCount, ryo_cli::resources::CommandLine, I) -> std::process::ExitCode
 pub struct ryo_cli::resources::CommandLine(pub Vec<std::ffi::OsString>)  [derives: Clone, Debug, PartialEq, Eq]
 
 # PORTS
@@ -52,7 +52,7 @@ pub struct ryo_cli::resources::CommandLine(pub Vec<std::ffi::OsString>)  [derive
 # FACTORIES (not a contract)
 # None. All tests and mocks are private. No features or test exports.
 
-# What the private compositions name, with the crate that owns each (sheet section 5r; the probe is fit.rs):
+# What the private compositions name, with the crate that owns each (sheet section 5r; the probe is tests/fit.rs):
 # ryo_language::{RootPath, Languages, LanguagePort, FixedNamesError, outbound::language::factory::linked(languages, kit)}   outbound/language
 # ryo_corpus::{SkippedDirectories, CorpusFile, outbound::corpus::factory::{ignore(root, given, skipped, kit), memory(given, inventory, kit)}}   outbound/corpus
 # ryo_scheduler::{WorkerCount, WorkersAsked, SchedulerPort, outbound::scheduler::factory::rayon(workers, kit)}   outbound/scheduler (one pool, `Arc<dyn SchedulerPort>`)
@@ -106,10 +106,10 @@ pub struct ryo_cli::resources::CommandLine(pub Vec<std::ffi::OsString>)  [derive
 # At the leaf BlankText prints the query text is empty and pass the query with `--text`, exit 1.
 # CliBind::Catalog = CatalogService; CliLint::Compiled = PathGlobs.
 # Lowering MissingParameter and UnknownKind bypass the refusal adapter. Both commands check texts after startup.
-# Measuring: no package features. The package ships one `[[bin]] ryo` (src/main.rs: passes `ryo_measure::instruments::service::off()`
+# Measuring: no package features. The package ships one `[[bin]] ryo` (src/main.rs: passes `instrumentation::Off`
 #   to `resources::run`; never names ryo_profile, so no profile code is linked: G6). `ryo-profile` is not in this package: it is the
 #   tools package `tools/profiler`, which calls `resources::run` with a `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of
-#   ryo"; ledger L48, L77). The library names only `ryo_measure::instruments::interface::Instruments`, as the bound of `run` and of
+#   ryo"; ledger L48, L77). The library names only `instrumentation::Instruments`, as the bound of `run` and of
 #   the services it composes, each handed a clone of the adapter through `new`.
 # The `ryo` binary has no `--timings`: `ryo_cli::timings`, its `TimingsView` adapters, `TimingsTree`, `EventName`, every `Instant` read
 #   and `tracing` span of timings are removed (below); `ryo` prints no timings. The progress line's subscriber is installed by the private
@@ -150,7 +150,7 @@ impl ryo_cli::outcome::remedy::Remedy for ryo_describe::{ListRelationsError, Des
 # Private, still in the crate (`pub(crate)`). Each line keeps its signature; `  -- SURFACE private:` gives the reason.
 pub fn ryo_cli::resources::edge_at(ryo_language::RootPath, ryo_scheduler::WorkerCount, &ryo_language::Languages, Box<dyn ryo_cli::output::render::interface::Render>) -> ryo_cli::edge::Edge  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub mod ryo_cli::edge  -- SURFACE private: a module of private items only
-pub struct ryo_cli::languages::Registered<I: ryo_measure::Instruments>  -- SURFACE private: paired language metadata and scan openers
+pub struct ryo_cli::languages::Registered<I: instrumentation::Instruments>  -- SURFACE private: paired language metadata and scan openers
 pub struct ryo_cli::edge::Edge { pub start: ryo_language::RootPath, pub skipped: ryo_corpus::SkippedDirectories, pub render: Box<dyn ryo_cli::output::render::interface::Render>, pub machine: ryo_scheduler::WorkerCount }  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub mod ryo_cli::resources::query  -- SURFACE private: a module of private items only
 pub mod ryo_cli::resources::query::run  -- SURFACE private: a module of private items only
@@ -160,11 +160,11 @@ pub mod ryo_cli::resources::query::validate::command  -- SURFACE private: a modu
 pub enum ryo_cli::resources::query::QueryCommand  -- SURFACE private: named by no use-case, port or factory signature: an inner type
 pub ryo_cli::resources::query::QueryCommand::Run(ryo_cli::resources::query::run::command::RunArguments)  -- SURFACE private: with its QueryCommand
 pub ryo_cli::resources::query::QueryCommand::Validate(ryo_cli::resources::query::validate::command::ValidateArguments)  -- SURFACE private: with its QueryCommand
-pub fn ryo_cli::resources::query::run<I: ryo_measure::Instruments>(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge, ryo_cli::languages::Registered<I>, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::run<I: instrumentation::Instruments>(ryo_cli::resources::query::QueryCommand, &ryo_cli::edge::Edge, ryo_cli::languages::Registered<I>, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub struct ryo_cli::resources::query::run::command::RunArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub fn ryo_cli::resources::query::run::command::run<I: ryo_measure::Instruments>(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge, ryo_cli::languages::Registered<I>, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::run::command::run<I: instrumentation::Instruments>(ryo_cli::resources::query::run::command::RunArguments, &ryo_cli::edge::Edge, ryo_cli::languages::Registered<I>, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub struct ryo_cli::resources::query::validate::command::ValidateArguments  -- SURFACE private: named by no use-case, port or factory signature: an inner type
-pub fn ryo_cli::resources::query::validate::command::run<I: ryo_measure::Instruments>(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge, ryo_language::Languages, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
+pub fn ryo_cli::resources::query::validate::command::run<I: instrumentation::Instruments>(ryo_cli::resources::query::validate::command::ValidateArguments, &ryo_cli::edge::Edge, ryo_language::Languages, I) -> ryo_cli::outcome::Outcome  -- SURFACE private: a helper: neither a use case, a port nor a factory
 pub mod ryo_cli::outcome  -- SURFACE private: a module of private items only
 pub mod ryo_cli::outcome::remedy  -- SURFACE private: a module of private items only
 pub enum ryo_cli::outcome::Outcome  -- SURFACE private: named by no use-case, port or factory signature: an inner type

@@ -22,8 +22,12 @@ def register(out):
     manifest = ['[package]', f'name = "{PACKAGE}"', 'version = "0.0.0"', 'edition = "2024"', '[dependencies]']
     from sheet_lines import line_value
     imports = line_value((HERE / "sheet.md").read_text(), "IMPORTS")
-    for item in imports.split(","):
-        name = "idiomatic-sh-ryo-" + item.strip()
+    neutral_dependency = "instrumentation = " + generator["EXTERNAL"]["instrumentation"]
+    for item in map(str.strip, imports.split(",")):
+        if item == "instrumentation":
+            manifest.append(neutral_dependency)
+            continue
+        name = "idiomatic-sh-ryo-" + item
         manifest.append(f'{name} = {{ path = "../{name}" }}')
     listing = (HERE / "api.txt").read_text().splitlines()
     # The listing uses the same opaque-type and body-free conventions as the product listings.
@@ -96,9 +100,8 @@ def register(out):
         if name == "profile_tools":
             prelude.append("use std::{ffi::OsString, io, path::Path, time::Duration};")
         elif name == "ryo_lint_images":
-            for suffix in ["sdk", "measure"]:
-                dep = "idiomatic-sh-ryo-" + suffix
-                header.append(f'{dep} = {{ path = "../../{dep}" }}')
+            header.extend(['idiomatic-sh-ryo-sdk = { path = "../../idiomatic-sh-ryo-sdk" }',
+                           neutral_dependency])
         elif name == "benchmark_contracts":
             prelude.extend(["use std::time::Duration;", "#[derive(Clone, Debug)] pub struct ResourceObservation;",
                             "#[derive(Clone, Debug)] pub struct RunReport;"])
@@ -135,7 +138,7 @@ def register(out):
 """
     (directory / "src/lib.rs").write_text(private + "".join(f"pub use {name};\n" for name in packages))
     crate = SimpleNamespace(pkg=PACKAGE, folder="benchmarks")
-    generator["write_fit"](crate, str(directory), (HERE / "fit.rs").read_text())
+    generator["write_fit"](crate, str(directory), generator["fit_text"](crate, HERE.parent))
 
 
 if __name__ == "__main__":

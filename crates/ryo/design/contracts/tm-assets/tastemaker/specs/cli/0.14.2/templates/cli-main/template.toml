@@ -37,7 +37,7 @@ fn main() -> std::process::ExitCode {
         ryo_language::RootPath(start.into_boxed_str()),
         ryo_scheduler::WorkerCount::from(machine),
         ryo_cli::resources::CommandLine(std::env::args_os().collect()),
-        ryo_measure::InstrumentsOff::new(),
+        instrumentation::Off,
     )
 {% else -%}
     {{ product | snake }}::resources::run(&start, env!("cargo-pkg-version"))

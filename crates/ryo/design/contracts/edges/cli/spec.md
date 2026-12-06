@@ -42,7 +42,7 @@ it; the one caller outside the package is the tools package `tools/profiler`, wh
 | progress line | the terminal progress bar on stderr: `ProgressLine::Drawn(layer)` or `ProgressLine::Silent`. |
 | remedy | the next step an error prints: `Next::Fix(RemedyText)`, or `Next::Report`. |
 | the 45 frozen answers | `src/resources/query/run/command_test/frozen/00.txt` to `44.txt` and `index.txt`: build 139's `query run` output, the byte gate. |
-| the kit | the injected measuring adapter `I: ryo_measure::instruments::interface::Instruments`; `InstrumentsOff` in `ryo`, a `ryo_profile` adapter in the tools package's `ryo-profile`. |
+| the kit | the injected measuring adapter `I: instrumentation::Instruments`; `InstrumentsOff` in `ryo`, a `ryo_profile` adapter in the tools package's `ryo-profile`. |
 | the command line | `CommandLine`: the arguments `run` parses, the program's name first; `ryo`'s `main` hands `std::env::args_os()`. |
 | marker types | the private environment types that fill the environment traits of the services `query run` composes, each generic over the kit `I` (and the cross-file's per-rule budget `B`). |
 | progress slot | `ProgressSlot`: the run's one progress line, made by `run`, drawn by the progress layer and taken down by the render. |
@@ -76,7 +76,7 @@ pub fn command() -> clap::Command;
 /// directory it was started in, the machine's worker count, the command line and the measuring adapter its caller
 /// picked (`ryo`: `InstrumentsOff`; the tools package's `ryo-profile`: a `ryo_profile` adapter); returns the process
 /// exit code (0 success, 1 failure, 2 error), never panics on bad input.
-pub fn run<I: ryo_measure::instruments::interface::Instruments>(here: ryo_language::RootPath, machine: ryo_scheduler::WorkerCount, arguments: CommandLine, instruments: I) -> std::process::ExitCode;
+pub fn run<I: instrumentation::Instruments>(here: ryo_language::RootPath, machine: ryo_scheduler::WorkerCount, arguments: CommandLine, instruments: I) -> std::process::ExitCode;
 
 /// The arguments `run` parses, the program's name first: `ryo` hands `std::env::args_os()`, `ryo-profile` the same less
 /// its own `--tool <name>`. A named type, so no caller hands a bare vector.
@@ -315,7 +315,7 @@ Feature: measuring adapters, not flags
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `resources::run` | `RootPath`, `WorkerCount`, `CommandLine`, `I: ryo_measure::instruments::interface::Instruments` | `src/main.rs` (`ryo_measure::instruments::service::off()`, `args_os()`); outside the package, the tools package `tools/profiler` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
+| `resources::run` | `RootPath`, `WorkerCount`, `CommandLine`, `I: instrumentation::Instruments` | `src/main.rs` (`instrumentation::Off`, `args_os()`); outside the package, the tools package `tools/profiler` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
 | `query run` composition | `pool(edge, kit)`: `WorkersToStartUseCaseImpl::new(edge.machine, kit)`, one `Arc<dyn SchedulerPort>` = `rayon(workers, kit)`; `build(edge, registered, memory, pool, kit) -> Box<dyn RowsUseCase>`: the language port `linked(languages, kit)`, one `Stores`, `LintPorts<CliLint<I, B, D, G>>` (`kept_run: off(kit.clone())`, `session_report: off(kit.clone())`, `refusal: CliRefusal(validate)`, `spread`, the cross-file budget `resident_memory(sysinfo(memory, kit.clone()), bytes, kit.clone())`), `RowsUseCaseImpl` (sheet 5r) | `query run`'s `command.rs` |
 | `query validate` composition | `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>`, the same `validate(port, kit)` `CliRefusal` holds | `query validate`'s `command.rs` |
 
@@ -368,6 +368,6 @@ Places with deliberately no point: one cell rendered (per cell).
 | Item | Owner | Why it is open |
 |---|---|---|
 | whether `RowsUseCase::rows`'s table matches the 45 frozen recorded(steady(result)) snapshots byte for byte | builder of inbound/lint, integrator | not run until the crates compile together (lint sheet section 11) |
-| whether `ryo_store::Stores` implements what `LintPorts` needs at run time | builder of outbound/store | the composition type-checks in this crate's `fit.rs` against the stubs; the table spike proves the bodies |
+| whether `ryo_store::Stores` implements what `LintPorts` needs at run time | builder of outbound/store | the composition type-checks in this crate's `tests/fit.rs` against the stubs; the table spike proves the bodies |
 | whether Tastemaker passes on the new tree (`edges-apart`, cli 0.14.1, allowlist) | integrator | `tm check` runs at integration (brief section 5) |
 | Frozen scan on TypeScript, Rust and cross-file rules | integrator | Ten-worker cells must hold build 139; prototype cross-file evidence covers only the vec driver. Layered dictionaries and shared constant tables are outside section 4. |

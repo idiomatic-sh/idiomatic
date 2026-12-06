@@ -716,8 +716,8 @@ evaluation counter (5e).
 
 ## 9. Checks
 
-IMPORTS: measure
-IMPORTS + measure: the crate's services take the injected kit `I: ryo_measure::instruments::interface::Instruments`
+IMPORTS: instrumentation
+IMPORTS + instrumentation: the crate's services take the injected kit `I: instrumentation::Instruments`
 (each crate's spec.md section 9; PATTERN.md section 9)
 CROSSED: per call (one snapshot lookup per linked runnable batch; scope per request; port.keep consumes the call)
 
@@ -857,7 +857,7 @@ on an
     decision 4 a record is bytes lint writes. Made, structure: this crate's form (moves.tsv, schemas.rs row), not K's
     bytes; another form reads empty, as another build's does.
 14. **`Kept`'s derives.** Made, structure: Clone, Debug, Default, PartialEq, Eq (ledger L45; `Default` so a fake
-    outside the crate answers an empty store, `fit.rs`).
+    outside the crate answers an empty store, `tests/fit.rs`).
 15. **Identity refusal.** Made, reading of entry.rs:51-52,297. The composed file store retains the identity Result;
     after linking, a read failure refuses only runnable slots before admission, using the original reason.
 

@@ -445,7 +445,7 @@ and bound_proofs with current session totals; distinct_pairs is exact_inputs[0].
 and bulk files at bulk selection. Add OpenCounters once per open and ScanCounters once per file including late
 refusals. Count visit_projects once per distinct successful layout. Publish RoundTally once and emit
 `instruments.outcome(LintPoint::Lint.into(), EPOCH_COMPLETE)`. The lint types module includes constants.rs,
-which defines its private EPOCH_COMPLETE with ryo_measure::instruments::service::outcome_literal(b"epoch_complete"). Post charged for decode_chunk
+which defines its private EPOCH_COMPLETE with instrumentation::outcome_literal(b"epoch_complete"). Post charged for decode_chunk
 on owner after successful join (:755).
 Post charged for decode before leaving at :818. Receipt and part failures (:739,744) discard staged deltas.
 Delivery has no completed-call clone window. CheckSessionLineAdapter writes live, reason and epoch records with zero
@@ -945,7 +945,7 @@ keys (cache and corpus), row 6's one load (programs), row 53 (cache, and the pla
 ## 9. Checks
 
 ```text
-IMPORTS: table,tree,symbols,relations,operators,ryoql,plan,programs,screen,execute,project,language,corpus,cache,scheduler,measure
+IMPORTS: table,tree,symbols,relations,operators,ryoql,plan,programs,screen,execute,project,language,corpus,cache,scheduler,instrumentation
 
 CROSSED: per call
 ```
@@ -1090,7 +1090,7 @@ CROSSED: per call
    from a process-wide counter; released by `Drop for LintUseCaseImpl` through `SchedulerPort::on_owner`;
    `LintUseCaseImpl<E: LintEnv>` and `RowsUseCaseImpl<E: LintEnv>` carry the bound so the `Drop` can be written. Made, a
    reading of the code: build 139's `NEXT_SESSION` (executor.rs:19-20) and `impl Drop for Linter` (entry.rs:82-88); the
-   bound is the compiler's (fit.rs `closes`).
+   bound is the compiler's (tests/fit.rs `closes`).
 12. **What a store failure does to a call.** `KeptRunPort::lookup` answers `Result<Box<dyn KeptCall + '_>,
 CacheError>`: a store
    that cannot be read refuses the request with `Execution` and the store's text; `keep` is infallible: the `cached`

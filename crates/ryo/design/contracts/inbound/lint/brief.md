@@ -393,12 +393,12 @@ cross-file run; 14 `RunError` lives here; 15 (owner D3) a lint load only lowers,
    | bench (N36) | benches/performance/lint/bench.rs (1) | lint/lint, rows/rows |
 
 6. PROFILE
-   MAY IMPORT: measure, table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project,
+   MAY IMPORT: instrumentation, table, tree, symbols, relations, operators, ryoql, plan, programs, screen, execute, project,
       language, corpus, cache, scheduler; dev: the same imports. LocalInstruments records events.
       Allocation tests count under a `dhat` profiler (ledger L2)
    TAKES INSTRUMENTS: `LintUseCaseImpl::new`, `RowsUseCaseImpl::new`, each through `E::Instruments:
-      ryo_measure::instruments::interface::Instruments` (generic, never dyn); the edge hands a clone of its adapter,
-      `ryo_measure::InstrumentsOff` in the product and every gate image
+      instrumentation::Instruments` (generic, never dyn); the edge hands a clone of its adapter,
+      `instrumentation::Off` in the product and every gate image
    POINTS: `lint.lint.versions` (`Versions`); `lint.lint` (`Lint`); `lint.rows` (`Rows`); `lint.rows.memory`
    (`Memory`); `lint.lint.admit` (`Admit`);
       `lint.lint.admit_chunk` (`AdmitChunk`); `lint.lint.register` (`Register`); `lint.lint.globs` (`Globs`);
@@ -570,7 +570,7 @@ Verify every line before you say done.
 | K1 | dataflow nodes match listing | dataflow.dot:22-38 against api.txt | Builder |
 | K2 | `dataflow.py` passes | `python3 "$C"/checks/dataflow.py "$C"` 0 failures | Builder |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` in the stub workspace, 0 errors 0 warnings | Builder |
-| K4 | moved calls fit their public types | lock and compile fit.rs with all features, targets and warnings denied; I1 runs the behavior cases | Builder |
+| K4 | moved calls fit their public types | lock and compile tests/fit.rs with all features, targets and warnings denied; I1 runs the behavior cases | Builder |
 | L1 | no language concept | `python3 "$C"/checks/leaks.py "$C"` 0 leaks | Builder |
 | L2 | no linter or rule concept | same | Builder |
 | L3 | relations declared by languages | host relations declared by the host (`HostRelation.declaration`), never named by lint | Builder |
@@ -636,7 +636,7 @@ Verify every line before you say done.
 | N54 | zero cost off | product and gate images pass `InstrumentsOff`; `lint_with_all_off_answers_as_before`; G1, G4, G5 and G6, including the separately installed CLI and profiler positive control | Integrator |
 | N55 | per-step landing-gate line | `lint.lint.read` LANDING GATE line in item 6 | Builder |
 | N56 | PROFILE item complete | item 6; `profiling.py static inbound/lint` prints nothing | Builder |
-| N57 | IMPORTS name measure | sheet IMPORTS and MAY IMPORT both name `measure` | Builder |
+| N57 | IMPORTS name instrumentation | sheet IMPORTS and MAY IMPORT both name `instrumentation` | Builder |
 | N58 | no withdrawn profiling design | no `Profile` ledger, `LintRound`, `LintEnv::Profile` on the listing | Builder |
 | N59 | crate in every per-crate measure | I10–I11 four-profile joins, exact components, original meter and raw artifact checks pass | Integrator |
 

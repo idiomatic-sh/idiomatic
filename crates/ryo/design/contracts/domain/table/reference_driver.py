@@ -29,10 +29,12 @@ old = reference / "crates/ryo"
 pkg = Path("crates/domain/idiomatic-sh-ryo-table")
 # The reference uses the candidate's real Cargo graph, collector and verification code.
 # The table implementation under comparison stays exactly as recorded by Git.
-joined = Path("joined")
+joined = Path("tmp")
 (old / joined).mkdir(exist_ok=True)
 for name in ("Cargo.toml", "Cargo.lock"):
     shutil.copy2(new / joined / name, old / joined / name)
+shutil.copytree(new.parents[1] / "tools/instrumentation", reference / "tools/instrumentation",
+                ignore=shutil.ignore_patterns("target"), dirs_exist_ok=True)
 members = tomllib.loads((new / joined / "Cargo.toml").read_text())["workspace"]["members"]
 for member in members:
     current = (new / joined / member).resolve()
@@ -54,7 +56,8 @@ s = s.replace(binding, "use self::baseline as index;")
 s += """
 mod baseline {
     pub(super) use ryo_table::row_lookup::service::{get, give_back, key_of, take_keys};
-    use ryo_measure::Instruments;
+    use instrumentation::{Instruments, MeasurementCount};
+    use instrumentation::count_literal;
     use ryo_table::{ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber, row_lookup::service};
 
     pub(super) fn build<I: Instruments>(
@@ -72,15 +75,25 @@ mod baseline {
         spare: &mut IndexSpare,
         kit: &I,
     ) -> ColumnIndex {
-        let start = kit.enter(ryo_measure::instruments::service::point_literal(b"table.row_lookup.build"));
+        let start = kit.enter(instrumentation::point_literal(b"table.row_lookup.build"));
         let count = u64::try_from(usize::from(rows)).expect("reference row count");
         let index = service::from_keys(rows, keys, spare);
-        kit.leave(start, count.into(), count.into());
+        kit.leave(start, &[
+            MeasurementCount { name: count_literal(b"rows_in"), value: count.into() },
+            MeasurementCount { name: count_literal(b"rows_out"), value: count.into() },
+        ]);
         index
     }
 }
 """
 p.write_text(s)
 source = (old / pkg / "src").relative_to(reference)
-if git("status", "--porcelain", "--untracked-files=all", "--", str(source)):
-    raise SystemExit("reference sources changed")
+tracked = set(git("ls-tree", "-r", "--name-only", revision, "--", str(source)).splitlines())
+materialized = {str(p.relative_to(reference)) for p in (reference / source).rglob("*") if p.is_file()}
+if materialized != tracked:
+    raise SystemExit(f"reference source inventory changed: {sorted(materialized ^ tracked)}")
+for name in sorted(tracked):
+    original = subprocess.check_output(["git", "-C", str(reference), "show", f"{revision}:{name}"])
+    if (reference / name).read_bytes() != original:
+        raise SystemExit(f"reference source bytes changed: {name}")
+print(f"Verified {len(tracked)} frozen table source files, Git tree {git('rev-parse', f'{revision}:{source}')}")
