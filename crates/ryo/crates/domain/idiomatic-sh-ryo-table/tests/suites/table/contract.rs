@@ -1,13 +1,15 @@
 //! table contract checks.
-use crate::support::tables::fake::input::*;
+use crate::support::tables::builder::*;
 use crate::support::tables::fake::{CountingStore, charge};
 use ryo_table::{
-    AnswerLocation, AnswerWrite as _, CellKind, CellWord, ColumnNumber, ColumnRead as _,
-    FileRenumbering, Half, KeyReach, PopulationEquality, RowHit, RowNumber, StoredRead as _,
-    TableError, TableFill, TableRead as _, TableWrite, Tables as _, WordRenumbering,
+    CellKind, CellWord, ColumnNumber, ColumnRead as _, FileRenumbering, Half, RowHit, RowNumber,
+    StoredRead as _, TableError, TableFill, TableRead as _, TableWrite, Tables as _,
+    WordRenumbering,
 };
 use std::rc::Rc;
 
+mod crossing;
+mod population;
 /// Check dimension errors before installing a snapshot.
 #[test]
 fn a_fill_of_the_wrong_shape_is_refused() {
@@ -63,52 +65,7 @@ fn a_filled_symbol_cell_reads_as_its_run_word() {
 /// File reach selects matching pieces in order, including disjoint repeated homes.
 #[test]
 fn a_key_reads_only_its_files_pieces() {
-    let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Node, CellKind::Number]);
-    let first = piece(&mut store, &schema, 0, &[&[1, 11]]);
-    let second = piece(&mut store, &schema, 1, &[&[2, 22]]);
-    let column = piece(&mut store, &schema, 0, &[&[3, 33]]);
-    let pop = store
-        .population(&schema, &[&first, &second, &column])
-        .expect("three pieces");
-    let markers = |col, key| {
-        store
-            .pieces(&pop, col, key)
-            .map(|reader| u64::from(reader.cell(0.into(), 1.into())))
-            .collect::<Vec<_>>()
-    };
-    assert_eq!(
-        store.reach(&pop, 0.into()),
-        KeyReach::FilePieces,
-        "node file reach"
-    );
-    assert_eq!(
-        markers(0.into(), (2_u64 << 32_i32).into()),
-        [11, 33],
-        "ordered homes"
-    );
-    assert!(
-        markers(0.into(), (8_u64 << 32_i32).into()).is_empty(),
-        "missing home"
-    );
-    assert_eq!(
-        markers(0.into(), u64::MAX.into()),
-        [11, 22, 33],
-        "absent reads all"
-    );
-    assert_eq!(markers(1.into(), 8.into()), [11, 22, 33], "every piece");
-    let empty = store.population(&schema, &[]).expect("empty population");
-    assert_eq!(
-        store.pieces(&empty, 0.into(), 0.into()).count(),
-        0,
-        "zero pieces"
-    );
-    let local = written(&mut store, &schema, 1);
-    assert_eq!(
-        store.pieces(&local, 0.into(), 0.into()).count(),
-        1,
-        "ordinary table"
-    );
+    population::a_key_reads_only_its_files_pieces();
 }
 
 /// Require the reader and projection to be copyable.
@@ -180,48 +137,7 @@ fn a_writer_carries_columns_then_takes_whole_columns() {
 /// A boxed answer owns both payload and typed coordinates.
 #[test]
 fn answers_read_as_the_located_table() {
-    fn sendable<T>(_: &T)
-    where
-        T: Send + Sync + 'static,
-    {
-    }
-    let mut store = CountingStore::default();
-    let kinds = [
-        CellKind::Node,
-        CellKind::Symbol,
-        CellKind::File,
-        CellKind::Span,
-        CellKind::Number,
-        CellKind::Flag,
-    ];
-    let schema = shape(&kinds);
-    let mut writer = store.write_answers(&schema, 3.into());
-    for (line, column) in [(17, 3), (8, 29), (0, 0)] {
-        writer.answer(
-            numbers(&[1, 2, 3, 4, 5, 1]).into_boxed_slice(),
-            AnswerLocation {
-                line: line.into(),
-                column: column.into(),
-            },
-        );
-    }
-    let answers = writer.finish();
-    sendable(&answers);
-    assert_rows(
-        &answers,
-        &[
-            &[1, 2, 3, 4, 5, 1, 17, 3],
-            &[1, 2, 3, 4, 5, 1, 8, 29],
-            &[1, 2, 3, 4, 5, 1, 0, 0],
-        ],
-    );
-    for (index, key) in kinds.into_iter().chain([CellKind::Number; 2]).enumerate() {
-        assert_eq!(
-            answers.kind(ord(index).into()),
-            key,
-            "kind at logical ordinal"
-        );
-    }
+    crossing::answers_read_as_the_located_table();
 }
 
 /// Append reads only cursor cells.
@@ -240,38 +156,7 @@ fn append_adds_every_row_of_a_reader() {
 /// Calibrate all four disjoint counters using actual reads.
 #[test]
 fn crossings_count_each_call_once() {
-    let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Number]);
-    let raw = fill(&mut store, &schema, &[numbers(&[7])]).expect("valid fill");
-    let owned = written(&mut store, &schema, 1);
-    let fact = store.read(&raw);
-    let normal = store.read(&owned);
-    let column = 0.into();
-    let row = 0.into();
-    let before = store.snapshot();
-    assert_eq!(fact.cell(row, column), 7.into(), "fact scalar");
-    for _ in 0_i32..2_i32 {
-        assert_eq!(fact.column(column).at(row), 7.into(), "fact cursor");
-    }
-    for _ in 0_i32..3_i32 {
-        assert_eq!(normal.cell(row, column), 0.into(), "owned scalar");
-    }
-    for _ in 0_i32..4_i32 {
-        assert_eq!(normal.column(column).at(row), 0.into(), "owned cursor");
-    }
-    let after = store.snapshot();
-    let deltas: [usize; 6] = std::array::from_fn(|index| after[index] - before[index]);
-    assert_eq!(
-        deltas,
-        [1, 2, 3, 4, 0, 0],
-        "reads and independent set counters"
-    );
-    let [fact_cell, fact_at, owned_cell, owned_at, _, _] = deltas;
-    assert_eq!(
-        (fact_cell + owned_cell, fact_at + owned_at),
-        (4, 6),
-        "totals"
-    );
+    crossing::crossings_count_each_call_once();
 }
 
 /// Fact reads never cross the owned boundary.
@@ -301,36 +186,7 @@ fn fact_reads_stay_borrowed() {
 /// Rows and cursor words agree with written values after namespace translation.
 #[test]
 fn file_columns_match_owned_cells_in_the_executor_namespace() {
-    let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Node, CellKind::Symbol]);
-    let fact = fill(
-        &mut store,
-        &schema,
-        &[
-            numbers(&[(3_u64 << 32_i32) | 5, u64::MAX]),
-            numbers(&[3, u64::from(u32::MAX)]),
-        ],
-    )
-    .expect("valid fact");
-    store.bind_words(&fact, dictionary);
-    let owned = rows(&mut store, &schema, &[&[5, 77], &[u64::MAX, 999]]);
-    let fact = store.bound(&fact);
-    let first = store.read(&owned);
-    let second = store.read(&fact);
-    for row in [0, 1].map(RowNumber::from) {
-        for column in [0, 1].map(ColumnNumber::from) {
-            assert_eq!(
-                first.cell(row, column),
-                second.cell(row, column),
-                "scalar equivalence"
-            );
-            assert_eq!(
-                first.column(column).at(row),
-                second.column(column).at(row),
-                "cursor equivalence"
-            );
-        }
-    }
+    crossing::file_columns_match_owned_cells_in_the_executor_namespace();
 }
 
 /// Find short circuits only after the secondary predicate hits.
@@ -391,40 +247,7 @@ fn matching_lists_the_rows_of_one_key() {
 /// Equality compares boundaries, values, shape and original home.
 #[test]
 fn population_equality_compares_piece_content() {
-    let mut store = CountingStore::default();
-    let schema = shape(&[CellKind::Number]);
-    let first = piece(&mut store, &schema, 0, &[&[4], &[9]]);
-    let pop = store.population(&schema, &[&first]).expect("population");
-    for (home, rows, expected) in [
-        (0, &[&[4][..], &[9]][..], PopulationEquality::Same),
-        (1, &[&[4][..], &[9]], PopulationEquality::Different),
-        (0, &[&[5][..], &[9]], PopulationEquality::Different),
-        (0, &[&[4][..]], PopulationEquality::Different),
-    ] {
-        let second = piece(&mut store, &schema, home, rows);
-        let other = store.population(&schema, &[&second]).expect("population");
-        assert_eq!(store.same_rows(&pop, &other), expected, "home and content");
-    }
-    let leading = piece(&mut store, &schema, 0, &[&[4]]);
-    let trailing = piece(&mut store, &schema, 0, &[&[9]]);
-    let split = store
-        .population(&schema, &[&leading, &trailing])
-        .expect("split");
-    assert_eq!(
-        store.same_rows(&pop, &split),
-        PopulationEquality::Different,
-        "piece boundaries"
-    );
-    let empty = store.population(&schema, &[]).expect("empty");
-    let zero = piece(&mut store, &schema, 0, &[]);
-    let declared = store
-        .population(&schema, &[&zero])
-        .expect("empty with provider");
-    assert_eq!(
-        store.same_rows(&empty, &declared),
-        PopulationEquality::Different,
-        "schema presence"
-    );
+    population::population_equality_compares_piece_content();
 }
 
 /// Remap only identifier-bearing words on receipt.

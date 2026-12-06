@@ -4,6 +4,11 @@ BEAD: ryo-fmx3.1.13.23.5.4            WORKTREE: /workspaces/ryo-build/table
 BRANCH: claude/ryo-tree-table            PR BASE: claude/ryo-tree-measure
 CRATE: crates/ryo/crates/domain/idiomatic-sh-ryo-table      (package idiomatic-sh-ryo-table, library ryo_table)
 
+The package owns the exact role and suite-helper paths in [the first tree](spec.md#table-crate-directory-structure).
+Read each helper through its named `#[test]` in the corresponding contract or allocation entry point. These keep
+their `tests.tsv` path and libtest ID. The allocator starts a fresh child for each case before it calls its helper.
+The shared fixture builders, fakes and recorder have no independent test cases.
+
 ## 0. Beads
 
 | Bead | What it tracks | State |

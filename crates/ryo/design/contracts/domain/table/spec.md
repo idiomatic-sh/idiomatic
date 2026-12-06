@@ -7,26 +7,32 @@ idiomatic-sh-ryo-table/
 ├── Cargo.toml
 ├── LICENSE
 ├── README.md
+├── benches/
+│   ├── performance.rs
+│   └── suites/
+│       ├── row_key.rs
+│       ├── row_lookup.rs
+│       └── table.rs
 ├── src/
 │   ├── lib.rs
 │   ├── row_key.rs
+│   ├── row_lookup.rs
+│   ├── store_factory.rs
+│   ├── table.rs
 │   ├── row_key/
 │   │   ├── constants.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   └── types.rs
-│   ├── row_lookup.rs
 │   ├── row_lookup/
 │   │   ├── constants.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
 │   │   ├── types.rs
 │   │   └── types_test.rs
-│   ├── store_factory.rs
 │   ├── store_factory/
 │   │   ├── interface.rs
 │   │   └── types.rs
-│   ├── table.rs
 │   └── table/
 │       ├── constants.rs
 │       ├── errors.rs
@@ -39,15 +45,14 @@ idiomatic-sh-ryo-table/
 │       ├── service_test.rs
 │       ├── types.rs
 │       └── types_test.rs
-├── benches/
-│   ├── performance.rs
-│   └── suites/
-│       ├── row_key.rs
-│       ├── row_lookup.rs
-│       └── table.rs
 └── tests/
-    ├── contracts.rs
     ├── allocations.rs
+    ├── contracts.rs
+    ├── fixtures/
+    │   └── row_lookup/
+    │       └── django-index/
+    │           ├── case.toml
+    │           └── django-index.bin
     ├── suites/
     │   ├── row_key/
     │   │   └── allocations.rs
@@ -56,19 +61,38 @@ idiomatic-sh-ryo-table/
     │   ├── store_factory/
     │   │   └── contract.rs
     │   └── table/
+    │       ├── allocations.rs
     │       ├── contract.rs
-    │       └── allocations.rs
-    ├── support/
-    │   ├── store_factory/
-    │   │   └── fake.rs
-    │   └── tables/
-    │       └── fake.rs
-    └── fixtures/
-        └── row_lookup/
-            └── django-index/
-                ├── case.toml
-                └── django-index.bin
+    │       ├── allocations/
+    │       │   ├── fill.rs
+    │       │   ├── handoff.rs
+    │       │   └── projection.rs
+    │       └── contract/
+    │           ├── crossing.rs
+    │           └── population.rs
+    └── support/
+        ├── mod.rs
+        ├── row_lookup/
+        │   └── builder.rs
+        ├── store_factory/
+        │   └── fake.rs
+        ├── stored_read/
+        │   └── fake.rs
+        ├── table_read/
+        │   └── fake.rs
+        ├── table_write/
+        │   └── fake.rs
+        └── tables/
+            ├── builder.rs
+            ├── fake.rs
+            └── recorder.rs
 ```
+
+The native contract and allocation entry points retain every work-order test name. The five modules under their
+matching suite own assertions about crossings, population, fills, handoff and projection. The allocations entry point
+isolates each DHAT test in its own one-thread process. The support wiring is shared with source-local port tests.
+Builders construct fixture rows and decode the recorded Django index. The reader, writer and stored-reader fakes
+implement their named port; the tables recorder counts observed calls.
 
 ### Source role ownership
 

@@ -16,14 +16,15 @@ fn django_index_returns_captured_rows() {
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/row_lookup/django-index"),
     ))
     .expect("digest checked capture");
-    let bytes = capture
-        .file("django-index.bin")
-        .expect("fixture")
-        .strip_prefix(b"RYOREPL1")
-        .expect("recording format");
-    let index = serde_json::from_slice::<Recording>(bytes)
+    let index = crate::support::row_lookup::builder::fixture::<Recording>(&capture)
         .expect("decode capture")
         .index;
+    crate::support::row_lookup::builder::check_count(
+        &capture,
+        ryo_replay::OperationId::new("table.row_lookup.get"),
+        index.probes.len(),
+    )
+    .expect("all captured get operations");
     assert_eq!(index.keys.len(), 1_043, "source rows in the pinned index");
     assert_eq!(index.probes.len(), 7, "all observed probes before release");
     let keys: Vec<_> = index.keys.into_iter().map(IndexKey::from).collect();
