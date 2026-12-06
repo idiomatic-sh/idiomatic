@@ -2,8 +2,8 @@
 
 use super::constants::{ABSENT, RACY};
 use super::types::{
-    Digest, FileDigest, FileRecord, FileState, Keeping, NamedInput, Observed, Recorded, Report,
-    Scanned, Stamped, Stats,
+    Digest, FileDigest, FileRecord, FileState, Keeping, Observed, Recorded, Report, Scanned,
+    Stamped, Stats,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -143,8 +143,6 @@ pub fn completed(
     violations: Vec<Violation>,
     inventory: Inventory,
     measurements: Vec<Measurement>,
-    stamp: Stamped,
-    inputs: Vec<NamedInput>,
 ) -> Scanned {
     Scanned {
         failure_output: crate::domain::reports::types::FailureOutput::Unavailable,
@@ -158,8 +156,8 @@ pub fn completed(
                 .collect(),
         },
         violations,
-        stamp,
-        inputs,
+        stamp: Stamped::Unstamped,
+        inputs: Vec::new(),
         measurements,
         keeping: Keeping::Current,
     }
@@ -186,9 +184,7 @@ pub fn measured(scanned: &[Scanned]) -> Vec<Measured> {
         .collect()
 }
 
-/// The two ends of the git range `word` writes (`a..b`, `a...b`), when both are written as revisions and not as paths that
-
-/// The runs of the check that kept `previous` that the next one keeps beside its own: a completed, stamped run of a
+/// The runs of the check that kept `previous` that the next one keeps beside its own: a completed run of a
 /// tool in `configured` that is not in `selected`, so a check of some groups forgets nothing of the others.
 #[must_use]
 pub fn retained(previous: &[Scanned], configured: &[ToolId], selected: &[ToolId]) -> Vec<Scanned> {

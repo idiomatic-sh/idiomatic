@@ -14,7 +14,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         name: CaseName("a_written_tool_preserves_each_group_membership"),
         word: Word::Succeeds,
         input: || "[[tools]]\nid = 'unit'\nrun = ['cargo', 'test']\ngroups = ['local', 'test']",
-        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:1")),
+        expect: Expect::Value(std::borrow::Cow::Borrowed("unit:ExitStatus:local,test:2")),
     },
     Case {
         name: CaseName("a_tool_with_an_empty_group_array_is_refused"),

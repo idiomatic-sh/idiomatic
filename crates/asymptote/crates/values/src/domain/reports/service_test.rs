@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - the concept spec places one service_test.rs per concept: its case table proves every rule of the reports service (moves, reuse, retention, the stamp of a range, which files a record vouches for), each row over the same few fixtures.
 //! Whether a kept report and its runs still hold, and what a judgement rests on.
 
 use std::collections::BTreeSet;

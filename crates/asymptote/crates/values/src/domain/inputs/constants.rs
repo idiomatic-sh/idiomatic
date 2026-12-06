@@ -12,5 +12,3 @@ pub const PARENT: &str = crate::domain::violations::constants::PARENT;
 pub const ANY: char = '*';
 /// The wildcard that matches any one character.
 pub const ONE: char = '?';
-/// The path of the repository's top, and the stamp of a file with none.
-pub const TOP: &str = "";

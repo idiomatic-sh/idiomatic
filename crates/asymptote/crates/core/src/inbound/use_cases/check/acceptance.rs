@@ -198,14 +198,17 @@ fn literal(world: &mut Behavior) -> Result<(), Box<dyn std::error::Error>> {
     let root = product.path();
     let asked = CheckRequest {
         start: ProductRoot(root.display().to_string().into()),
+        fixing: Fixing::Fix,
         ..request()
     };
-    for _ in 0..2 {
+    for _ in 0..2_u8 {
         let report = real_check(root).check(asked.clone())?;
-        assert_eq!(report.runs.len(), 1);
-        assert_eq!(&*report.runs[0].run.tool.0, "unit");
+        assert!(
+            matches!(report.runs.as_slice(), [run] if &*run.run.tool.0 == "unit"),
+            "one literal id is reported after each invocation"
+        );
     }
-    world.answer = std::fs::read_to_string(root.join("calls"))?
+    world.answer = std::fs::read_to_string(root.join(".git/calls"))?
         .lines()
         .collect::<Vec<_>>()
         .join("+");

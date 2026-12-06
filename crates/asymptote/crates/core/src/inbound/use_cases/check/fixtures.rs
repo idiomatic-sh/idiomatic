@@ -565,7 +565,8 @@ pub fn literal_product() -> std::io::Result<tempfile::TempDir> {
         r#"[[tools]]
 id = "unit"
 groups = ["check"]
-run = ["sh", "-c", 'echo "$1" >> calls', "literal", "{area}"]
+run = ["sh", "-c", 'echo "$1" >> .git/calls', "literal", "{area}"]
+fix = ["sh", "-c", 'echo "$1" >> .git/calls', "literal", "{fix}"]
 "#,
     )?;
     let git = std::process::Command::new("git")

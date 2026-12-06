@@ -65,7 +65,7 @@ Feature: check
     @succeeds
     Scenario: two checks of an unchanged product each pass the literal argument through
       When the literal product is checked twice
-      Then check answers "{area}+{area}"
+      Then check answers "{fix}+{area}+{fix}+{area}"
 
   Rule: a perf tool is judged against the lock's best for each measure
 

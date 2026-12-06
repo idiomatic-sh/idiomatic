@@ -14,7 +14,7 @@ The git hook scripts `init` writes, and how it knows a script is its own.
 
 ### inputs
 
-The Merkle tree over a check's input files, and the digest each tool's pathspecs come to.
+Resolve product-relative pathspecs against a Git file listing.
 
 ### judgement
 

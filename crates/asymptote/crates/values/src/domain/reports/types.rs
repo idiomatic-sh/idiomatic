@@ -81,11 +81,7 @@ pub struct Stats {
     pub taken: Moment,
 }
 
-/// The byte strings a digest is taken over, in order: a tool's stamp, or what a pathspec names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HashParts<'a>(pub Vec<&'a [u8]>);
-
-/// Whether a run's inputs could be stamped.
+/// Historical report field. Fresh checks always write `Unstamped`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stamped {
     /// They were: the digest of the tool's command line and of what each of its pathspecs names.

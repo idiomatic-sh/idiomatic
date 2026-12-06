@@ -171,14 +171,7 @@ impl CheckUseCaseImpl {
             }
             Output::ExitStatus | Output::Sarif | Output::Bmf => return failed(exited),
         };
-        completed(
-            &tool.id,
-            violations,
-            inventory,
-            measurements,
-            Stamped::Unstamped,
-            Vec::new(),
-        )
+        completed(&tool.id, violations, inventory, measurements)
     }
 
     /// Select the requested comparison and ask the accepted-state operation to prepare it.
@@ -326,15 +319,13 @@ impl CheckUseCase for CheckUseCaseImpl {
         let outcome = compare(&violations, &accepted, &runs);
         let perf = self.perf(&scanned, &runs, &excluded, &manifest.tools, &request)?;
         let verdict = with_perf(verdict(&runs, &outcome), &perf);
-        // A failed tool's run is kept, so `up` and `down` see the failure; the run it replaces is kept beside it, so the
-        // answer of the last completed run is still reusable.
+        // Current failures and completions determine which records a later up or down may change.
         let kept = super::service::keeping(&stored.report, &manifest.tools, &tools, scanned);
         stored.report = KeptReport::Kept(std::sync::Arc::new(Report {
             head,
             scanned: kept,
         }));
-        // A store that cannot be written, a read-only cache among them, costs the next check its reuse, never this one its
-        // answer.
+        // Reporting this verdict is possible even when persisting it fails.
         let _: Option<()> = self.ports.store.keep(&stored).ok(); // ignore: idiomatic.arch/no-ok-on-result - a check whose store cannot be saved still answers; the next one runs every tool
         Ok(CheckReport {
             root,
