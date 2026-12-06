@@ -85,8 +85,10 @@ pub(crate) fn dictionary() -> WordMap {
 /// A source mapper with independently assigned destination ids.
 #[derive(Default)]
 pub(crate) struct Numbers {
-    pub(crate) files: usize,
-    pub(crate) words: usize,
+    /// File ordinals presented to the mapper.
+    pub files: usize,
+    /// Symbol ordinals presented to the mapper.
+    pub words: usize,
 }
 impl CarryNumbers for Numbers {
     fn file(&mut self, file: CellWord) -> Result<CellWord, TableError> {

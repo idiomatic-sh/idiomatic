@@ -1783,6 +1783,7 @@ inventory = [
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/service_test.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/types.rs" },
+  { path = "crates/domain/idiomatic-sh-ryo-table/src/row_key/types_test.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/constants.rs" },
   { path = "crates/domain/idiomatic-sh-ryo-table/src/row_lookup/service.rs" },

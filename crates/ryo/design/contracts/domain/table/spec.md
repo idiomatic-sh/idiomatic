@@ -23,7 +23,8 @@ idiomatic-sh-ryo-table/
 │   │   ├── constants.rs
 │   │   ├── service.rs
 │   │   ├── service_test.rs
-│   │   └── types.rs
+│   │   ├── types.rs
+│   │   └── types_test.rs
 │   ├── row_lookup/
 │   │   ├── constants.rs
 │   │   ├── service.rs

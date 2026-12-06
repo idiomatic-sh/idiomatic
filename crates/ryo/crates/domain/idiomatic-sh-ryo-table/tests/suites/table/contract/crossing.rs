@@ -3,7 +3,7 @@ use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::{
     AnswerLocation, AnswerWrite as _, CellKind, ColumnNumber, ColumnRead as _, RowNumber,
-    StoredRead as _, TableRead as _, TableWrite, Tables as _,
+    StoredRead as _, TableRead as _, TableWrite as _, Tables as _,
 };
 
 pub(super) fn answers_read_as_the_located_table() {

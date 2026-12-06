@@ -1,102 +1,97 @@
 //! Replay and synthetic growth cases for `row_lookup`.
-pub(super) mod capture {
-    include!("../../tests/support/row_lookup/builder.rs");
-}
-mod workload {
-    //! Keys supplied to each index build.
 
-    use ryo_table::row_lookup::service::key_of;
-    use ryo_table::{CellWord, IndexKey, RowNumber};
-
-    /// Dense, one-cell key equal to the source row ordinal.
-    pub(super) fn ordinal_key(row: RowNumber) -> IndexKey {
-        u64::from(u32::from(row)).into()
-    }
-
-    /// Two adjacent cell words form an ordered composite key.
-    pub(super) fn adjacent_key(ordinal: u32) -> IndexKey {
-        key_of(
-            [ordinal, ordinal + 1]
-                .map(|value| CellWord::from(u64::from(value)))
-                .into_iter(),
-        )
-    }
-}
-pub(crate) mod elapsed {
-    //! Time index construction, borrowed lookups, and buffer return with Divan.
-
-    use super::workload;
-    use divan::Bencher;
-    use ryo_table::row_lookup::service as row_lookup;
-    use ryo_table::{IndexKey, IndexSpare, RowCount};
-    use std::hint::black_box;
-
-    /// Build from a row callback and from a prepared batch of keys in the holder's spare.
-    pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
-        let mut spare = IndexSpare::default();
-        let rows = RowCount::from((0..count).len());
-        bencher.bench_local(|| {
-            let index = row_lookup::build(
-                rows,
-                workload::ordinal_key,
-                &mut spare,
-                &ryo_measure::instruments::service::off(),
-            );
-            row_lookup::give_back(black_box(index), &mut spare);
-            let mut keys = row_lookup::take_keys(&mut spare);
-            keys.extend((0..count).map(workload::adjacent_key));
-            let batched = row_lookup::from_keys(
-                rows,
-                keys,
-                &mut spare,
-                &ryo_measure::instruments::service::off(),
-            );
-            row_lookup::give_back(black_box(batched), &mut spare);
-        });
-    }
-
-    /// Borrow each matching posting; Divan releases the input index after the timed closure.
-    pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-        bencher
-            .with_inputs(|| {
-                let mut spare = IndexSpare::default();
-                let index = row_lookup::build(
-                    RowCount::from((0..count).len()),
-                    workload::ordinal_key,
-                    &mut spare,
-                    &ryo_measure::instruments::service::off(),
-                );
-                index
-            })
-            .bench_local_refs(|index| {
-                for ordinal in 0..count {
-                    let _observed =
-                        black_box(row_lookup::get(index, IndexKey::from(u64::from(ordinal))));
-                }
-            });
-    }
-}
+use crate::{check_count, fixture};
+use divan::Bencher;
 use ryo_measure::Instruments;
 use ryo_replay::{Capture, OperationId, Preparation, ReplayCase, ReplayError};
 use ryo_table::row_lookup::service as index;
-use ryo_table::{ColumnIndex, IndexKey, IndexSpare, RowNumber};
+use ryo_table::{CellWord, ColumnIndex, IndexKey, IndexSpare, RowCount, RowNumber};
 use std::collections::BTreeMap;
+use std::hint::black_box;
 
+/// Dense, one-cell key equal to the source row ordinal.
+fn ordinal_key(row: RowNumber) -> IndexKey {
+    u64::from(u32::from(row)).into()
+}
+
+/// Two adjacent cell words form an ordered composite key.
+fn adjacent_key(ordinal: u32) -> IndexKey {
+    index::key_of(
+        [ordinal, ordinal + 1]
+            .map(|value| CellWord::from(u64::from(value)))
+            .into_iter(),
+    )
+}
+
+/// Build from a row callback and from a prepared batch of keys in the holder's spare.
+pub(crate) fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
+    let mut spare = IndexSpare::default();
+    let rows = RowCount::from((0..count).len());
+    bencher.bench_local(|| {
+        let index = index::build(
+            rows,
+            ordinal_key,
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        );
+        index::give_back(black_box(index), &mut spare);
+        let mut keys = index::take_keys(&mut spare);
+        keys.extend((0..count).map(adjacent_key));
+        let batched = index::from_keys(
+            rows,
+            keys,
+            &mut spare,
+            &ryo_measure::instruments::service::off(),
+        );
+        index::give_back(black_box(batched), &mut spare);
+    });
+}
+
+/// Borrow each matching posting; Divan releases the input index after the timed closure.
+pub(crate) fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
+    bencher
+        .with_inputs(|| {
+            let mut spare = IndexSpare::default();
+            index::build(
+                RowCount::from((0..count).len()),
+                ordinal_key,
+                &mut spare,
+                &ryo_measure::instruments::service::off(),
+            )
+        })
+        .bench_local_refs(|index| {
+            for ordinal in 0..count {
+                let _observed = black_box(index::get(index, IndexKey::from(u64::from(ordinal))));
+            }
+        });
+}
+
+/// Captured index construction and queries from the Django run.
 #[derive(serde::Deserialize)]
 struct Fixture {
+    /// The indexed call and the lookups made against it.
     index: CapturedIndex,
 }
+
+/// Inputs, scratch capacities, and answers observed at the index boundary.
 #[derive(serde::Deserialize)]
 struct CapturedIndex {
+    /// Keys passed to the index builder in input order.
     keys: Vec<u64>,
+    /// Capacity of the input key vector at the captured build.
     keys_capacity: usize,
+    /// Capacity of the worker’s fill buffer before the build.
     fill_capacity: usize,
+    /// Capacity of the worker’s order buffer before the build.
     order_capacity: usize,
+    /// Row ordinals returned for the recorded key groups.
     rows: Vec<usize>,
+    /// Query keys and the posting lists the reference returned.
     probes: Vec<(u64, Vec<u32>)>,
 }
 
 impl CapturedIndex {
+    /// Restore the recorded key vector and check that the worker scratch was cold.
     fn inputs(&self) -> Result<(Vec<IndexKey>, IndexSpare), ReplayError> {
         if self.fill_capacity != 0
             || self.order_capacity != 0
@@ -122,8 +117,8 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = capture::fixture::<Fixture>(capture)?.index;
-        capture::check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
+        let data = fixture::<Fixture>(capture)?.index;
+        check_count(capture, <Self as ReplayCase<I>>::OPERATION, 1)?;
         let (keys, spare) = data.inputs()?;
         let mut expected = BTreeMap::<IndexKey, Vec<RowNumber>>::new();
         if data.rows.len() != keys.len() {
@@ -135,7 +130,7 @@ impl<I: Instruments> ReplayCase<I> for FromKeysReplay {
                 .ok_or_else(|| ReplayError::new("reference posting out of range"))?;
             expected.entry(key).or_default().push(
                 u32::try_from(row)
-                    .map_err(|e| ReplayError::new(e.to_string()))?
+                    .map_err(|error| ReplayError::new(error.to_string()))?
                     .into(),
             );
         }
@@ -175,8 +170,8 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
         capture: &Capture,
         kit: I,
     ) -> Result<Preparation<Self::Prepared, Self::Expected>, ReplayError> {
-        let data = capture::fixture::<Fixture>(capture)?.index;
-        capture::check_count(
+        let data = fixture::<Fixture>(capture)?.index;
+        check_count(
             capture,
             <Self as ReplayCase<I>>::OPERATION,
             data.probes.len(),
@@ -186,9 +181,9 @@ impl<I: Instruments> ReplayCase<I> for GetReplay {
         let (probes, expected): (Vec<_>, Vec<_>) = data
             .probes
             .into_iter()
-            .map(|(k, rows)| {
+            .map(|(key, rows)| {
                 (
-                    IndexKey::from(k),
+                    IndexKey::from(key),
                     rows.into_iter().map(RowNumber::from).collect::<Vec<_>>(),
                 )
             })

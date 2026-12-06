@@ -4,8 +4,8 @@ use crate::support::tables::builder::*;
 use crate::support::tables::fake::CountingStore;
 use ryo_table::table::service as table;
 use ryo_table::{
-    CellKind, CellWord, ColumnRead as _, RowNumber, StoredRead as _, TableRead as _, TableWrite,
-    Tables as _,
+    CellKind, CellWord, ColumnRead as _, RowNumber, StoredRead as _, TableRead as _,
+    TableWrite as _, Tables as _,
 };
 use std::rc::Rc;
 
@@ -137,14 +137,6 @@ fn constant_extend_reuses_room() {
 /// A recursive consumer owns its iterator while mutating the store.
 #[test]
 fn keys_survive_one_batched_probe() {
-    if !crate::isolated(concat!(
-        module_path!(),
-        "::",
-        stringify!(keys_survive_one_batched_probe)
-    )) {
-        return;
-    }
-    let _profile = dhat::Profiler::builder().testing().build();
     fn probe(
         store: &mut CountingStore,
         mut keys: impl Iterator<Item = CellWord>,
@@ -157,6 +149,14 @@ fn keys_survive_one_batched_probe() {
             probe(store, keys, result);
         }
     }
+    if !crate::isolated(concat!(
+        module_path!(),
+        "::",
+        stringify!(keys_survive_one_batched_probe)
+    )) {
+        return;
+    }
+    let _profile = dhat::Profiler::builder().testing().build();
     let mut store = CountingStore::default();
     let schema = shape(&[CellKind::Number; 2]);
     for data in [

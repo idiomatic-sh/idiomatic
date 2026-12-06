@@ -1,6 +1,6 @@
 //! Index keys and posting records.
 
-use crate::table::types::{Half, RowNumber};
+use crate::table::types::{Count, Half, RowNumber};
 use rustc_hash::FxHashMap;
 
 /// One complete posting build over a filled key list.
@@ -46,29 +46,66 @@ pub(super) struct PostingRange {
 }
 
 /// The ordered rows for each key, in one array of row ordinals.
+pub struct ColumnIndex(PostingStorage);
+
+/// Internal representation of the column index buffers.
 #[derive(Debug)]
-pub struct ColumnIndex {
+pub(super) struct PostingStorage {
     /// Dense indexes delimit each posting with two adjacent offsets.
-    pub(super) offsets: Vec<RowNumber>,
+    pub offsets: Vec<RowNumber>,
     /// Sparse indexes store each posting's starting ordinal and length.
-    pub(super) spans: FxHashMap<IndexKey, PostingRange>,
+    pub spans: FxHashMap<IndexKey, PostingRange>,
     /// Row ordinals in key order, stable within each posting.
-    pub(super) rows: Vec<RowNumber>,
+    pub rows: Vec<RowNumber>,
+}
+
+impl From<PostingStorage> for ColumnIndex {
+    fn from(storage: PostingStorage) -> Self {
+        Self(storage)
+    }
+}
+
+impl From<ColumnIndex> for PostingStorage {
+    fn from(value: ColumnIndex) -> Self {
+        value.0
+    }
+}
+
+impl AsRef<PostingStorage> for ColumnIndex {
+    fn as_ref(&self) -> &PostingStorage {
+        &self.0
+    }
 }
 
 /// Working memory shared across index builds by one worker.
+#[derive(Default)]
+pub struct IndexSpare(PostingBuffers);
+
+/// Internal representation of the reusable index buffers.
 #[derive(Default, Debug)]
-pub struct IndexSpare {
+pub(super) struct PostingBuffers {
     /// Input keys retained after a fitting build.
-    pub(super) keys: Vec<IndexKey>,
+    pub keys: Vec<IndexKey>,
     /// Dense scatter cursor for every key.
-    pub(super) fill: Vec<u32>,
+    pub fill: Vec<RowNumber>,
     /// Sparse sorted key and source ordinal pairs.
-    pub(super) order: Vec<KeyedRow>,
+    pub order: Vec<KeyedRow>,
     /// Free row and offset buffers sharing one capacity budget.
-    pub(super) buffers: Vec<Vec<RowNumber>>,
+    pub buffers: Vec<Vec<RowNumber>>,
     /// Empty maps from earlier sparse indexes.
-    pub(super) maps: Vec<FxHashMap<IndexKey, PostingRange>>,
+    pub maps: Vec<FxHashMap<IndexKey, PostingRange>>,
     /// Total capacity in free row and offset buffers.
-    pub(super) cells: usize,
+    pub cells: Count,
+}
+
+impl AsMut<PostingBuffers> for IndexSpare {
+    fn as_mut(&mut self) -> &mut PostingBuffers {
+        &mut self.0
+    }
+}
+
+impl AsRef<PostingBuffers> for IndexSpare {
+    fn as_ref(&self) -> &PostingBuffers {
+        &self.0
+    }
 }

@@ -1,5 +1,6 @@
 //! Register the table benchmarks at their public Divan paths and run paired reports.
 
+/// Replay cases and growth inputs for each table service.
 mod suites {
     pub(crate) mod row_key;
     pub(crate) mod row_lookup;
@@ -21,8 +22,12 @@ const OPERATIONS: [&str; 9] = [
 ];
 
 use divan::Bencher;
-use ryo_replay::{Capture, ReplayError, Suite};
+use ryo_replay::Suite;
 
+// The four replay cases share the same decoder as the table contract tests.
+include!("../tests/support/row_lookup/builder.rs");
+
+/// Replay each table service against its recorded Django inputs.
 fn replay() -> Result<(), ReplayError> {
     let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/row_lookup/django-index");
@@ -44,55 +49,55 @@ const SIZE: u32 = 256;
 /// Transfer the prepared column list into the shared shape.
 #[divan::bench(name = "shape/from", args = [SIZE, 4 * SIZE])]
 fn shape_from(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::shape_from(bencher, count);
+    table::shape_from(bencher, count);
 }
 
 /// Read the columns and find the last name in a schema of this width.
 #[divan::bench(name = "shape/columns", args = [SIZE, 4 * SIZE])]
 fn shape_columns(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::shape_columns(bencher, count);
+    table::shape_columns(bencher, count);
 }
 
 /// Share a prepared schema once per consumer.
 #[divan::bench(name = "shape/clone", args = [SIZE, 4 * SIZE])]
 fn shape_clone(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::shape_clone(bencher, count);
+    table::shape_clone(bencher, count);
 }
 
 /// Reserve a mapping for each word and snapshot its prefix.
 #[divan::bench(name = "word_map/new", args = [SIZE, 4 * SIZE])]
 fn word_map_new(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::word_map_new(bencher, count);
+    table::word_map_new(bencher, count);
 }
 
 /// Add a contiguous file-owned suffix.
 #[divan::bench(name = "word_map/own", args = [SIZE, 4 * SIZE])]
 fn word_map_own(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::word_map_own(bencher, count);
+    table::word_map_own(bencher, count);
 }
 
 /// Translate each file id with its already prepared map.
 #[divan::bench(name = "word_map/run_word", args = [SIZE, 4 * SIZE])]
 fn word_map_run_word(bencher: Bencher<'_, '_>, count: u32) {
-    table::elapsed::word_map_run_word(bencher, count);
+    table::word_map_run_word(bencher, count);
 }
 
 /// Build from a row callback and from a prepared batch of keys in the holder's spare.
 #[divan::bench(name = "column_index/build", args = [SIZE, 4 * SIZE])]
 fn column_index_build(bencher: Bencher<'_, '_>, count: u32) {
-    row_lookup::elapsed::column_index_build(bencher, count);
+    row_lookup::column_index_build(bencher, count);
 }
 
 /// Borrow the matching rows for every key.
 #[divan::bench(name = "column_index/get", args = [SIZE, 4 * SIZE])]
 fn column_index_get(bencher: Bencher<'_, '_>, count: u32) {
-    row_lookup::elapsed::column_index_get(bencher, count);
+    row_lookup::column_index_get(bencher, count);
 }
 
 /// Make, borrow, compare and hash a key for each row.
 #[divan::bench(name = "inline_key/of", args = [SIZE, 4 * SIZE])]
 fn inline_key_of(bencher: Bencher<'_, '_>, count: u32) {
-    row_key::elapsed::inline_key_of(bencher, count);
+    row_key::inline_key_of(bencher, count);
 }
 
 /// Captures the standard Divan report without putting a second clock around the measured work.
@@ -129,7 +134,7 @@ fn main() -> io::Result<()> {
             replay().map_err(io::Error::other)?;
             measure(3)?;
         }
-        [f, ..] if matches!(f.as_str(), "--case" | "--list" | "--samples") => {
+        [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
             replay().map_err(io::Error::other)?;
         }
         _ => divan::main(),

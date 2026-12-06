@@ -8,6 +8,7 @@ use super::types::{
     ShapeColumn, WordMap, WordRenumbering,
 };
 use super::types::{EncodedCellWord, EncodedColumnName, EncodedCount, EncodedPosition};
+use super::types::{FileDictionary, ReservedDictionary};
 use std::rc::Rc;
 
 // A borrowed [CellWord] must hash identically to the reference engine's [u64],
@@ -31,10 +32,11 @@ impl std::hash::Hash for CellWord {
 /// Copies the compact base dictionary into this snapshot.
 #[must_use = "keep the map to translate file-local words into run words"]
 pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {
-    WordMap {
-        prefix: base.0.iter().copied().map(u32::from).collect(),
+    FileDictionary {
+        prefix: base.0.to_vec(),
         reserved,
     }
+    .into()
 }
 
 /// Appends the next own word to the file dictionary.
@@ -43,6 +45,7 @@ pub fn word_map(base: WordRenumbering<'_>, reserved: ReservedWords) -> WordMap {
 ///
 /// The file identifier must follow the prefix and the run identifier must fit in 32 bits.
 pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord) {
+    let map = map.as_mut();
     assert_eq!(
         usize::try_from(u64::from(file_word)),
         Ok(map.prefix.len()),
@@ -50,19 +53,20 @@ pub fn own(map: &mut WordMap, file_word: CellWord, run_word: CellWord) {
     );
     let run = u32::try_from(u64::from(run_word));
     assert!(run.is_ok(), "own word exceeds a run identifier");
-    map.prefix.push(run.unwrap_or_default());
+    map.prefix.push(Half::from(run.unwrap_or_default()));
 }
 
 /// Looks up a prefix entry, a reserved word, or the run's absent word.
 #[must_use = "use the translated run word when reading the file-local cell"]
 pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
+    let map = map.as_ref();
     let raw = u64::from(file_word);
     let number = map
         .prefix
         .get(usize::try_from(raw).unwrap_or(usize::MAX))
         .copied()
-        .unwrap_or_else(|| u32::from(lookup(&map.reserved, file_word)));
-    CellWord::from(u64::from(number))
+        .unwrap_or_else(|| lookup(&map.reserved, file_word));
+    CellWord::from(u64::from(u32::from(number)))
 }
 
 /// Creates the initially empty reserved dictionary.
@@ -74,10 +78,11 @@ pub fn run_word(map: &WordMap, file_word: CellWord) -> CellWord {
 pub fn reserved_words(absent: CellWord) -> ReservedWords {
     let number = u32::try_from(u64::from(absent));
     assert!(number.is_ok(), "absent word exceeds a run identifier");
-    ReservedWords {
-        absent: number.unwrap_or_default(),
+    ReservedDictionary {
+        absent: Half::from(number.unwrap_or_default()),
         words: Rc::default(),
     }
+    .into()
 }
 
 /// Records a reserved translation for subsequent snapshots.
@@ -92,22 +97,23 @@ pub fn reserve(reserved: &mut ReservedWords, file_word: CellWord, run_word: Cell
         file.is_ok() && run.is_ok(),
         "reserved word exceeds a dictionary identifier"
     );
-    let _previous = Rc::make_mut(&mut reserved.words).insert(
+    let _previous = Rc::make_mut(&mut reserved.as_mut().words).insert(
         Half::from(file.unwrap_or_default()),
-        run.unwrap_or_default(),
+        Half::from(run.unwrap_or_default()),
     );
 }
 
 /// Translates a word outside the prefix, including out-of-range input.
 fn lookup(reserved: &ReservedWords, word: CellWord) -> Half {
-    Half::from(match u32::try_from(u64::from(word)) {
+    let reserved = reserved.as_ref();
+    match u32::try_from(u64::from(word)) {
         Ok(key) => reserved
             .words
             .get(&Half::from(key))
             .copied()
             .unwrap_or(reserved.absent),
         Err(_) => reserved.absent,
-    })
+    }
 }
 
 /// Constructs a name from a static UTF-8 byte literal.
@@ -176,4 +182,41 @@ pub fn column_number(shape: &Shape, name: NameText<'_>) -> Result<ColumnNumber, 
             name: ColumnName::from(spelling.to_owned()),
             shape: shape.clone(),
         })
+}
+
+impl core::fmt::Debug for WordMap {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let dictionary = self.as_ref();
+        let identifiers = core::fmt::from_fn(|output| {
+            output
+                .debug_list()
+                .entries(dictionary.prefix.iter().copied().map(u32::from))
+                .finish()
+        });
+        f.debug_struct(stringify!(WordMap))
+            .field(stringify!(prefix), &identifiers)
+            .field(stringify!(reserved), &dictionary.reserved)
+            .finish()
+    }
+}
+
+impl core::fmt::Debug for ReservedWords {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let reserved = self.as_ref();
+        let words = core::fmt::from_fn(|output| {
+            output
+                .debug_map()
+                .entries(
+                    reserved
+                        .words
+                        .iter()
+                        .map(|(file, run)| (file, u32::from(*run))),
+                )
+                .finish()
+        });
+        f.debug_struct(stringify!(ReservedWords))
+            .field(stringify!(words), &words)
+            .field(stringify!(absent), &u32::from(reserved.absent))
+            .finish()
+    }
 }

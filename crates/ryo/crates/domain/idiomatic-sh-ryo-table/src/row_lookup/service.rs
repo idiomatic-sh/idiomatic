@@ -3,7 +3,9 @@
 use super::constants::{
     DENSE_FACTOR, DENSE_MIN, IX_CELLS, KEY_MULTIPLIER, MAP_CAPACITY, MAP_COUNT, SCRATCH_CAPACITY,
 };
-use super::types::{ColumnIndex, IndexKey, IndexSpare, KeyedRow, PostingRange, TablePoint};
+use super::types::{
+    ColumnIndex, IndexKey, IndexSpare, KeyedRow, PostingRange, PostingStorage, TablePoint,
+};
 use crate::table::types::{CellWord, Count, MatchedRows, RowCount, RowNumber};
 use rustc_hash::FxHashMap;
 use ryo_measure::{Instruments, RowsIn, RowsOut};
@@ -91,27 +93,23 @@ fn dense(keys: &[IndexKey], slots: Count, spare: &mut IndexSpare) -> ColumnIndex
     let mut rows = take_buffer(spare);
     rows.resize(keys.len(), RowNumber::from(0));
     let cursors = take_cursors(spare);
-    cursors.extend(
-        offsets
-            .iter()
-            .take(usize::from(slots) - 1)
-            .copied()
-            .map(u32::from),
-    );
+    cursors.extend(offsets.iter().take(usize::from(slots) - 1).copied());
     for (ordinal, key) in (0_u32..).zip(keys) {
         let index = usize::try_from(u64::from(*key)).unwrap_or_default();
         if let Some(cursor) = cursors.get_mut(index) {
-            if let Some(row) = rows.get_mut(usize::try_from(*cursor).unwrap_or_default()) {
+            if let Some(row) = rows.get_mut(usize::try_from(u32::from(*cursor)).unwrap_or_default())
+            {
                 *row = RowNumber::from(ordinal);
             }
-            *cursor += 1;
+            *cursor = RowNumber::from(u32::from(*cursor) + 1);
         }
     }
-    ColumnIndex {
+    PostingStorage {
         offsets,
         spans: FxHashMap::default(),
         rows,
     }
+    .into()
 }
 
 /// Sorts by key and source ordinal, then records each equal-key run once.
@@ -139,11 +137,12 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
         }
     }
     rows.extend(order.iter().map(|entry| entry.row));
-    ColumnIndex {
+    PostingStorage {
         offsets: Vec::new(),
         spans,
         rows,
     }
+    .into()
 }
 
 /// Borrows the zero-based row numbers that match a key, in their original input order.
@@ -164,6 +163,7 @@ fn sparse(keys: &[IndexKey], spare: &mut IndexSpare) -> ColumnIndex {
 /// ```
 #[must_use = "read the returned posting list to find the rows matching this key"]
 pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
+    let index = index.as_ref();
     let range = if index.offsets.is_empty() {
         index.spans.get(&key).map(|posting| {
             let start = u32::from(posting.start);
@@ -190,6 +190,7 @@ pub fn get(index: &ColumnIndex, key: IndexKey) -> MatchedRows<'_> {
 
 /// Returns the index's storage to the worker's bounded spare.
 pub fn give_back(index: ColumnIndex, spare: &mut IndexSpare) {
+    let index = PostingStorage::from(index);
     retain_buffer(spare, index.offsets);
     retain_buffer(spare, index.rows);
     retain_map(spare, index.spans);
@@ -213,25 +214,29 @@ pub fn key_of(mut cells: impl Iterator<Item = CellWord>) -> IndexKey {
 
 /// Takes the cleared key scratch for a new index build.
 pub fn take_keys(spare: &mut IndexSpare) -> Vec<IndexKey> {
+    let spare = spare.as_mut();
     let mut keys = core::mem::take(&mut spare.keys);
     keys.clear();
     keys
 }
 
 /// Reuses the scatter cursors for a dense build.
-fn take_cursors(spare: &mut IndexSpare) -> &mut Vec<u32> {
+fn take_cursors(spare: &mut IndexSpare) -> &mut Vec<RowNumber> {
+    let spare = spare.as_mut();
     spare.fill.clear();
     &mut spare.fill
 }
 
 /// Reuses the key/ordinal pairs for a sparse build.
 pub(super) fn take_order(spare: &mut IndexSpare) -> &mut Vec<KeyedRow> {
+    let spare = spare.as_mut();
     spare.order.clear();
     &mut spare.order
 }
 
 /// Returns all fitting scratch together; a large build frees the entire scratch set.
 fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
+    let spare = spare.as_mut();
     if keys.capacity() <= SCRATCH_CAPACITY && spare.order.capacity() <= SCRATCH_CAPACITY {
         spare.keys = keys;
     } else {
@@ -243,6 +248,7 @@ fn return_scratch(spare: &mut IndexSpare, keys: Vec<IndexKey>) {
 
 /// Takes a cleared sparse map, reserving up to the build limit for its input.
 pub(super) fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexKey, PostingRange> {
+    let spare = spare.as_mut();
     let mut map = spare.maps.pop().unwrap_or_default();
     map.reserve(usize::from(count).min(SCRATCH_CAPACITY));
     map
@@ -250,25 +256,59 @@ pub(super) fn take_map(spare: &mut IndexSpare, count: Count) -> FxHashMap<IndexK
 
 /// Withdraws a row or offset buffer and releases its retention budget.
 pub(super) fn take_buffer(spare: &mut IndexSpare) -> Vec<RowNumber> {
+    let spare = spare.as_mut();
     let buffer = spare.buffers.pop().unwrap_or_default();
-    spare.cells -= buffer.capacity();
+    spare.cells = Count::from(usize::from(spare.cells) - buffer.capacity());
     buffer
 }
 
 /// Returns a row or offset buffer if the worker has room to keep it.
 pub(super) fn retain_buffer(spare: &mut IndexSpare, mut buffer: Vec<RowNumber>) {
+    let spare = spare.as_mut();
     let room = buffer.capacity();
-    if room > 0 && room <= IX_CELLS - spare.cells {
+    if room > 0 && room <= IX_CELLS - usize::from(spare.cells) {
         buffer.clear();
-        spare.cells += room;
+        spare.cells = Count::from(usize::from(spare.cells) + room);
         spare.buffers.push(buffer);
     }
 }
 
 /// Keeps a fitting sparse map for a subsequent index.
 pub(super) fn retain_map(spare: &mut IndexSpare, mut map: FxHashMap<IndexKey, PostingRange>) {
+    let spare = spare.as_mut();
     if map.capacity() > 0 && map.capacity() <= MAP_CAPACITY && spare.maps.len() < MAP_COUNT {
         map.clear();
         spare.maps.push(map);
+    }
+}
+
+impl core::fmt::Debug for ColumnIndex {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let data = self.as_ref();
+        f.debug_struct(stringify!(ColumnIndex))
+            .field(stringify!(offsets), &data.offsets)
+            .field(stringify!(spans), &data.spans)
+            .field(stringify!(rows), &data.rows)
+            .finish()
+    }
+}
+
+impl core::fmt::Debug for IndexSpare {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let data = self.as_ref();
+        let cursors = core::fmt::from_fn(|output| {
+            output
+                .debug_list()
+                .entries(data.fill.iter().copied().map(u32::from))
+                .finish()
+        });
+        f.debug_struct(stringify!(IndexSpare))
+            .field(stringify!(keys), &data.keys)
+            .field(stringify!(fill), &cursors)
+            .field(stringify!(order), &data.order)
+            .field(stringify!(buffers), &data.buffers)
+            .field(stringify!(maps), &data.maps)
+            .field(stringify!(cells), &usize::from(data.cells))
+            .finish()
     }
 }

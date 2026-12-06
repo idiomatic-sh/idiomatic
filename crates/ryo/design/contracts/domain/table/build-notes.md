@@ -224,3 +224,21 @@ The strict all-target, all-feature compiler check, all 55 nextest cases, doctest
 replay pass. Full scoped Tastemaker reports 23 findings on this revision (15 duplicate type names,
 seven primitive integer representations and one empty text literal). Strict Clippy remains open
 on scoped fields and the Cargo target wiring rule.
+
+## Private storage and native tests
+
+The index owns its ordered postings. Its reusable scatter cursors hold row ordinals and its
+retained capacity counts table elements. Each file's dictionary stores run-word halves in the
+original compact width. The public records keep their existing display of field names, contents
+and ordering in both compact and pretty Debug output. A separately compiled caller compared
+385 lines from the old and new packages across inline and heap row keys, dense and sparse
+indexes, returned buffers and populated dictionaries. The outputs matched byte for byte.
+
+A private native test also exercises the wide-key allocation's move into storage.
+The package now runs 19 unit, 21 public contract and 16 isolated allocation tests, plus doctests.
+The pinned public listing and strict all-target compiler check pass. The table's full Tastemaker
+scan reports 15 duplicate-name findings and one empty UTF-8 fallback, with zero suppressed.
+The remaining library Clippy findings concern the scoped fields of the five public const wire or
+name types and the owned column spelling. The native tests retain their separately registered
+contracts and allocations. Their declaration-only wiring is still subject to Clippy's inline
+module policy.
