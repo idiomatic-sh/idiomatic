@@ -107,3 +107,14 @@ pub(super) const PATHSPEC_VARIABLES: [&str; 4] = [
 pub(super) const GIT_DIRECTORY: &str = "--git-dir";
 /// Git's directory or worktree pointer at the root of the working tree.
 pub(super) const GIT_METADATA: &str = ".git";
+
+/// Temporary selector index file inside a private directory.
+pub(super) const SCRATCH_INDEX: &str = "index";
+/// List matching names without reading the working tree.
+pub(super) const SELECT_FILES: [&str; 3] = ["ls-files", "--cached", "-z"];
+/// Hash the empty tree using the current repository's object format.
+pub(super) const EMPTY_TREE: [&str; 4] = ["hash-object", "-t", "tree", "--stdin"];
+/// Hash an empty blob without writing an object.
+pub(super) const EMPTY_BLOB: [&str; 2] = ["hash-object", "--stdin"];
+/// Read explicit filename records from stdin without writing any objects.
+pub(super) const LOAD_FILENAMES: [&str; 4] = ["update-index", "--info-only", "-z", "--index-info"];

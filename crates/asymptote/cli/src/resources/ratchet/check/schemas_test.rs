@@ -519,7 +519,8 @@ fn requested(
         writing,
     };
     super::request(
-        parsed.arguments.since,
+        parsed.arguments.paths,
+        parsed.arguments.hook.as_deref(),
         parsed.arguments.fix,
         parsed.arguments.groups,
         &edge,
@@ -577,7 +578,9 @@ fn subject(question: Input) -> Result<Value, Failure> {
             let request = requested(line, asymptote_core::domain::ratchet::types::Writing::Write)?;
             let against = match request.against {
                 Against::Since(_) => "since",
-                Against::Lock | Against::Staged => "lock",
+                Against::Lock | Against::Staged | Against::WorkingTree | Against::Files(_) => {
+                    "lock"
+                }
             };
             format!("{against} {:?}", request.groups)
         }

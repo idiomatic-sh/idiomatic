@@ -4,6 +4,7 @@ pub(crate) mod adapter;
 mod constants;
 mod schemas;
 pub(crate) mod settings;
+mod writer;
 
 #[cfg(test)]
 mod adapter_test;

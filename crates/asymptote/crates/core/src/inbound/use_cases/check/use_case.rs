@@ -9,7 +9,7 @@ use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fi
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
 use crate::outbound::repository::errors::RepositoryError;
-use crate::outbound::repository::types::{ChangedPaths, Difference};
+use crate::outbound::repository::types::{ChangedPaths, Targets};
 use crate::outbound::sarif::types::{Reported, SarifText};
 use crate::outbound::tools::types::{Completion, Ending, Invocation};
 use asymptote_values::domain::inputs::constants::ROOT;
@@ -191,7 +191,8 @@ impl CheckUseCaseImpl {
                 head: tip,
                 against,
             }) => Ok(self.ports.accepted.since(tip, against, merge_base)?),
-            Some(ChangedPaths::Staged) | None => Ok(self.ports.accepted.current(head)?),
+            Some(ChangedPaths::Staged | ChangedPaths::Files(_) | ChangedPaths::WorkingTree)
+            | None => Ok(self.ports.accepted.current(head)?),
         }
     }
 
@@ -282,6 +283,8 @@ impl CheckUseCase for CheckUseCaseImpl {
         let head = self.ports.repository.head()?;
         let changes = match (&request.against, &head) {
             (Against::Lock, _) => None,
+            (Against::Files(paths), _) => Some(ChangedPaths::Files(paths.clone())),
+            (Against::WorkingTree, _) => Some(ChangedPaths::WorkingTree),
             (Against::Staged, _) => Some(ChangedPaths::Staged),
             (Against::Since(revision), Head::Commit(tip)) => {
                 let against = self.ports.repository.commit(revision)?;
@@ -296,22 +299,33 @@ impl CheckUseCase for CheckUseCaseImpl {
         };
         let mut tools = Vec::new();
         let mut excluded = Vec::new();
-        let mut matched = BTreeMap::new();
+        let eligible = |tool: &Tool| selects(&request.groups, &tool.groups) == Running::Runs;
+        let matched = if let Some(diff) = &changes {
+            let targets = manifest
+                .tools
+                .iter()
+                .filter(|tool| eligible(tool))
+                .filter_map(|tool| {
+                    if let Target::Glob(target) = &tool.target {
+                        Some(target.clone())
+                    } else {
+                        None
+                    }
+                })
+                .collect();
+            self.ports
+                .repository
+                .matching_targets(diff, &Targets(targets))?
+        } else {
+            Targets::default()
+        };
         for tool in &manifest.tools {
-            let selected = match (
-                selects(&request.groups, &tool.groups),
-                &changes,
-                &tool.target,
-            ) {
-                (Running::Skips, _, _) => false,
-                (Running::Runs, Some(diff), Target::Glob(target)) => match matched.entry(target) {
-                    std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
-                    std::collections::btree_map::Entry::Vacant(entry) => *entry.insert(
-                        self.ports.repository.target_changed(diff, target)? == Difference::Changed,
-                    ),
-                },
-                (Running::Runs, _, _) => true,
-            };
+            let selected = eligible(tool)
+                && match (&changes, &tool.target) {
+                    (None, _) | (Some(ChangedPaths::Commits { .. }), Target::Always) => true,
+                    (Some(_), Target::Glob(target)) => matched.0.contains(target),
+                    (Some(_), Target::Always) => false,
+                };
             if selected {
                 tools.push(tool.clone());
             } else {

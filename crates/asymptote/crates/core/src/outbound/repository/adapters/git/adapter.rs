@@ -14,7 +14,7 @@ use super::settings::RepositoryGitSettings;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Difference, Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames,
+    Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames, Targets,
     TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::git::constants::{GIT, HOOK_VARIABLES, NOT_A_REPOSITORY, TOP_LEVEL};
@@ -147,6 +147,17 @@ fn completed(
     index: Option<&Path>,
     query: GitQuery,
 ) -> Result<std::process::Output, RepositoryError> {
+    completed_with_input(root, arguments, index, query, Stdio::null())
+}
+
+/// Runs a Git query with one explicit input stream.
+fn completed_with_input(
+    root: &ProductRoot,
+    arguments: &GitArguments<'_>,
+    index: Option<&Path>,
+    query: GitQuery,
+    input: Stdio,
+) -> Result<std::process::Output, RepositoryError> {
     // A hook's variables are removed before the index file is set, which is one of them.
     let literal =
         (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
@@ -160,7 +171,7 @@ fn completed(
         .filter(|variable| query != GitQuery::HookIndex || *variable != INDEX_FILE)
         .chain(super::constants::PATHSPEC_VARIABLES)
         .fold(
-            git.args(literal).args(&arguments.0).stdin(Stdio::null()),
+            git.args(literal).args(&arguments.0).stdin(input),
             |command, variable| command.env_remove(variable),
         )
         .envs(index.map(|index| (INDEX_FILE, index)))
@@ -204,6 +215,58 @@ fn known(root: &ProductRoot, revision: &Revision) -> Result<Revision, Repository
     })
 }
 
+/// Ask Git's pathspec engine about each distinct manifest glob.
+fn selected_targets(
+    root: &ProductRoot,
+    targets: &Targets,
+    prefix: &GitArguments<'_>,
+    index: Option<&Path>,
+    query: GitQuery,
+) -> Result<Targets, RepositoryError> {
+    let mut matched = Targets::default();
+    for target in &targets.0 {
+        let glob = format!(":(glob){}", target.0);
+        let args = prefix
+            .0
+            .iter()
+            .copied()
+            .chain([PATHS, glob.as_str()])
+            .collect();
+        let output = completed(root, &GitArguments(args), index, query)?;
+        if !output.stdout.is_empty() || !output.status.success() {
+            let _: bool = matched.0.insert(target.clone());
+        }
+    }
+    Ok(matched)
+}
+
+/// A one-use index contains exactly the paths the caller supplied, even for a deleted or ignored file.
+/// It stores names only; no file contents or objects are written to the repository.
+fn explicit_index(
+    top: &Path,
+    files: &[std::path::PathBuf],
+    index: &Path,
+) -> Result<(), RepositoryError> {
+    let at = ProductRoot(top.to_string_lossy().into_owned().into());
+    let object = git(&at, &GitArguments(super::constants::EMPTY_BLOB.to_vec()))?;
+    let records = super::writer::filenames(top, files, &object)?;
+    drop(completed_with_input(
+        &at,
+        &GitArguments(super::constants::LOAD_FILENAMES.to_vec()),
+        Some(index),
+        GitQuery::Command,
+        records.into(),
+    )?);
+    Ok(())
+}
+
+/// Wrap an I/O error from building the temporary selection index.
+fn io_failure(error: std::io::Error) -> RepositoryError {
+    RepositoryError::Failed {
+        reason: error.to_string(),
+    }
+}
+
 impl RepositoryPort for RepositoryGitAdapter {
     fn worktree(&self) -> Result<Worktree, RepositoryError> {
         listed(&self.settings.root)
@@ -236,41 +299,68 @@ impl RepositoryPort for RepositoryGitAdapter {
         }
     }
 
-    fn target_changed(
+    fn matching_targets(
         &self,
         changes: &crate::outbound::repository::types::ChangedPaths,
-        target: &Pathspec,
-    ) -> Result<Difference, RepositoryError> {
+        targets: &Targets,
+    ) -> Result<Targets, RepositoryError> {
         use crate::outbound::repository::types::ChangedPaths;
-        // Disable rename detection so both the removed and added names can independently select a tool.
-        let glob = format!(":(glob){}", target.0);
-        let mut args = DIFF_TARGET.to_vec();
+        let root = &self.settings.root;
+        // Local preparations are scoped to this request; each manifest glob is asked once.
+        let scratch;
+        let mut arguments = DIFF_TARGET.to_vec();
+        let empty;
         let index = match changes {
+            ChangedPaths::Files(files) => {
+                scratch = tempfile::tempdir().map_err(io_failure)?;
+                let index = scratch.path().join(super::constants::SCRATCH_INDEX);
+                let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
+                explicit_index(top, files, &index)?;
+                return selected_targets(
+                    root,
+                    targets,
+                    &GitArguments(super::constants::SELECT_FILES.to_vec()),
+                    Some(&index),
+                    GitQuery::TargetPaths,
+                );
+            }
+            ChangedPaths::WorkingTree => {
+                scratch = tempfile::tempdir().map_err(io_failure)?;
+                let index = scratch.path().join(super::constants::SCRATCH_INDEX);
+                let current = git(root, &GitArguments(INDEX.to_vec()))?;
+                let current = Path::new(current.0.trim_end());
+                if current.is_file() {
+                    let _: u64 = std::fs::copy(current, &index).map_err(io_failure)?;
+                }
+                let top = &self.settings.worktree.as_ref().map_err(Clone::clone)?.top;
+                let at = ProductRoot(top.to_string_lossy().into_owned().into());
+                applied(&at, &GitArguments(INTENT_TO_ADD.to_vec()), &index)?;
+                if let Some(revision) = commit(root, &Revision(HEAD.into()))? {
+                    empty = revision.0;
+                } else {
+                    empty = git(root, &GitArguments(super::constants::EMPTY_TREE.to_vec()))?.0;
+                }
+                arguments.push(empty.trim());
+                Some(index)
+            }
             ChangedPaths::Staged => {
-                args.push(CACHED);
-                Some(hook_index(&self.settings)?)
+                arguments.push(CACHED);
+                Some(hook_index(&self.settings)?.to_owned())
             }
             ChangedPaths::Commits {
-                merge_base: base,
-                head,
-                ..
+                merge_base, head, ..
             } => {
-                args.extend([&*base.0, &*head.0]);
+                arguments.extend([&*merge_base.0, &*head.0]);
                 None
             }
         };
-        args.extend([PATHS, &glob]);
-        let output = completed(
-            &self.settings.root,
-            &GitArguments(args),
-            index,
+        selected_targets(
+            root,
+            targets,
+            &GitArguments(arguments),
+            index.as_deref(),
             GitQuery::TargetDiff,
-        )?;
-        Ok(if output.status.success() {
-            Difference::Unchanged
-        } else {
-            Difference::Changed
-        })
+        )
     }
 
     fn renames_to_worktree(&self, from: &Revision) -> Result<Renames, RepositoryError> {

@@ -39,6 +39,11 @@ pub(crate) enum CheckSchemaError {
     /// `--fix` under `--dry-run`: a fix command rewrites files, which a dry run writes none of.
     #[error("`--fix` cannot be previewed with `--dry-run`: a tool's fix command rewrites files")]
     FixDryRun,
+    /// Pre-commit already supplies the staged path source and executes on an isolated snapshot.
+    #[error(
+        "pre-commit supplies --staged and cannot be combined with another path source or --fix"
+    )]
+    PreCommitPaths,
     /// A `--hook` names a hook the root's `[hooks]` does not map.
     #[error("`--hook {given}` is not mapped in the root asymptote.toml: {}", maps(.given, .mapped))]
     Hook {
@@ -88,6 +93,9 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
             Self::FixDryRun => crate::outcome::remedy::Next::Fix(
                 "run `asymptote check --fix` to apply the fixes, or `asymptote check --dry-run` to preview the check".to_owned(),
             ),
+            Self::PreCommitPaths => crate::outcome::remedy::Next::Fix(
+                "run `asymptote check --hook pre-commit` for the staged snapshot".to_owned(),
+            ),
             Self::Hook { given, mapped } if mapped.is_empty() => crate::outcome::remedy::Next::Fix(format!(
                 "map it in the root asymptote.toml: `[hooks] {given} = [\"<group>\"]`"
             )),
@@ -105,14 +113,32 @@ impl crate::outcome::remedy::Remedy for CheckSchemaError {
     }
 }
 
+/// Mutually exclusive path sources for `check`.
+#[derive(Debug, clap::Args)]
+pub(super) struct PathArgumentsSchema {
+    /// Select targeted tools by committed changes from the merge base to HEAD and judge against what REV accepted.
+    #[arg(long, value_name = "REV", group = "paths")]
+    since: Option<String>,
+    /// Select targeted tools matching any of these literal paths from the invoking directory.
+    #[arg(long, num_args = 1.., value_name = "PATH", group = "paths")]
+    files: Vec<std::path::PathBuf>,
+    /// Select targets whose files on disk differ from HEAD, including nonignored untracked files.
+    #[arg(long, group = "paths")]
+    working_tree: bool,
+    /// Select targets changed in the index and run checks on its contents.
+    #[arg(long, group = "paths", conflicts_with = "fix")]
+    staged: bool,
+}
+
 /// The arguments as the command line gives them, offered to the conversion.
 struct CheckArgumentsSchema<'a> {
-    /// Judge against what REV's branch accepted, so only what this branch introduced since REV is new; the lock is
-    /// never written.
-    since: Option<String>,
-    /// Run each tool's fix command first, saying on stderr each one that fails; the lock is never written.
+    /// Mutually exclusive path selectors parsed by clap.
+    paths: PathArgumentsSchema,
+    /// Optional hook supplying group selection.
+    hook: Option<&'a str>,
+    /// Whether the tools should apply fixes.
     fix: bool,
-    /// Run only the tools of these groups (the labels the tools carry), comma separated; with none, every tool runs.
+    /// Requested group labels.
     groups: Vec<String>,
     /// Where the command runs, and how.
     edge: &'a crate::edge::Edge,
@@ -123,6 +149,7 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
 
     fn try_from(schema: CheckArgumentsSchema<'_>) -> Result<Self, Self::Error> {
         let edge = schema.edge;
+        let arguments = schema.paths;
         let words: Vec<Group> = schema
             .groups
             .iter()
@@ -131,11 +158,25 @@ impl TryFrom<CheckArgumentsSchema<'_>> for CheckRequest {
         if schema.fix && edge.writing == asymptote_core::domain::ratchet::types::Writing::DryRun {
             return Err(CheckSchemaError::FixDryRun);
         }
-        let against = match schema.since {
+        let against = match arguments.since {
+            None if arguments.staged => Against::Staged,
+            None if arguments.working_tree => Against::WorkingTree,
+            None if !arguments.files.is_empty() => Against::Files(
+                arguments
+                    .files
+                    .into_iter()
+                    .map(|path| std::path::Path::new(edge.here.0.as_ref()).join(path))
+                    .collect(),
+            ),
             None => Against::Lock,
             Some(since) if since.trim().is_empty() => return Err(CheckSchemaError::EmptySince),
             Some(since) => Against::Since(Revision(since.into())),
         };
+        if schema.hook == Some(asymptote_values::domain::manifest::constants::DEFAULT_HOOK)
+            && (against != Against::Lock || schema.fix)
+        {
+            return Err(CheckSchemaError::PreCommitPaths);
+        }
         Ok(Self {
             start: edge.start.clone(),
             against,
@@ -226,13 +267,15 @@ pub(super) fn layout(layout: Layout, format: Format) -> Result<(), CheckSchemaEr
 ///
 /// `EmptySince` for a `--since` that names nothing; `FixDryRun` for a `--fix` under `--dry-run`.
 pub(super) fn request(
-    since: Option<String>,
+    paths: PathArgumentsSchema,
+    hook: Option<&str>,
     fix: bool,
     groups: Vec<String>,
     edge: &crate::edge::Edge,
 ) -> Result<CheckRequest, CheckSchemaError> {
     CheckArgumentsSchema {
-        since,
+        paths,
+        hook,
         fix,
         groups,
         edge,
@@ -597,7 +640,7 @@ fn printed(report: &CheckReport) -> CheckReportSchema {
         suppressed,
         unjudged: unjudged(judged),
         since: match &report.against {
-            Against::Lock | Against::Staged => None,
+            Against::Lock | Against::Staged | Against::WorkingTree | Against::Files(_) => None,
             Against::Since(revision) => Some(revision.0.to_string()),
         },
         summary: SummarySchema {

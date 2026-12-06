@@ -8,6 +8,10 @@ use asymptote_values::domain::violations::types::RepoPath;
 /// The Git endpoints whose changed names select a tool.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ChangedPaths {
+    /// The caller's literal file paths, made absolute at the CLI edge.
+    Files(Vec<std::path::PathBuf>),
+    /// All net on-disk changes relative to HEAD.
+    WorkingTree,
     /// The index compared with HEAD, or the empty tree on an unborn branch.
     Staged,
     /// A committed branch diff from its merge base to its tip.
@@ -21,14 +25,11 @@ pub enum ChangedPaths {
     },
 }
 
-/// Whether Git found a changed path matching a glob.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Difference {
-    /// The changed paths include a match.
-    Changed,
-    /// The changed paths contain no match.
-    Unchanged,
-}
+/// Distinct manifest-relative Git globs selected by a check.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Targets(
+    pub std::collections::BTreeSet<asymptote_values::domain::manifest::types::Pathspec>,
+);
 
 /// A file as a revision holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,6 +81,8 @@ pub(crate) enum GitQuery {
     Command,
     /// Match a Git glob; zero is unchanged, one is changed.
     TargetDiff,
+    /// List literal filenames matching a Git glob from the prepared index.
+    TargetPaths,
     /// Ask Git for its absolute index path in the caller's working directory.
     HookIndex,
 }
