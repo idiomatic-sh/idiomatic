@@ -20,6 +20,8 @@ Supply positional paths or a single `--diff` selector. Positional paths, `--diff
 
 Positional paths are relative to the invoking directory, even with `--root`. A directory selects its tracked and nonignored files. A literal filename, including a tracked name with brackets that was deleted, takes precedence over wildcard expansion. Quote globs to let Git expand them. Runs selected by paths or by `--diff` leave performance records unchanged. To compare a branch named `staged` or `working-tree`, use its full ref, such as `--diff refs/heads/staged`.
 
+The staged checkout costs time and disk proportional to the files in the index. Cargo commands in one staged check share a private target and build directory. The next staged invocation starts cold. Normal Cargo checks keep the caller’s build cache. A tool that explicitly writes to an absolute destination can still write outside the checkout.
+
 The temporary checkout honors committed attributes and Git's system and global settings. Repository-local EOL settings, filter drivers and `.git/info/attributes` are not copied, so tools that depend on those can observe different checkout bytes. Submodules retain their recorded Git links but their worktrees are empty. Sparse repositories need the objects for the full index. A checkout failure stops the run. Executable files need an executable temporary directory, and path-based tool trust must cover that directory. Untracked dependencies and sibling checkouts are outside the snapshot.
 
 ## Working-tree acceptance scenarios
