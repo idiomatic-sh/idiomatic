@@ -9,6 +9,7 @@ description = "Measurement points and the zero-sized default adapter for Ryo"
 keywords = ["static-analysis", "query", "ryo"]
 categories = ["development-tools"]
 autobenches = false
+autotests = false
 
 [lib]
 name = "ryo_measure"
@@ -23,6 +24,10 @@ ryo_replay_core = { package = "idiomatic-sh-ryo-replay-core", path = "../../benc
 name = "performance"
 path = "benches/performance.rs"
 harness = false
+
+[[test]]
+name = "contracts"
+path = "tests/contracts.rs"
 
 [lints]
 workspace = true
