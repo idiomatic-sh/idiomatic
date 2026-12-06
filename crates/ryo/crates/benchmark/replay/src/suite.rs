@@ -98,7 +98,16 @@ impl Suite {
     ///
     /// Reports unknown options, missing values or an invalid sample count.
     pub fn from_env() -> Result<Self, ReplayError> {
-        let mut args = std::env::args().skip(1).filter(|s| s != "--bench");
+        Self::from_args(std::env::args().skip(1))
+    }
+
+    /// Parse replay options supplied by a package bench.
+    ///
+    /// # Errors
+    ///
+    /// Reports unknown options, missing values or an invalid sample count.
+    pub fn from_args(args: impl IntoIterator<Item = String>) -> Result<Self, ReplayError> {
+        let mut args = args.into_iter().filter(|s| s != "--bench");
         let mut suite = Self {
             selected: None,
             samples: 3,

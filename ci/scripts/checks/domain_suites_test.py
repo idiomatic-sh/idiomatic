@@ -73,10 +73,10 @@ sha256 = "{digest}"
     with pytest.raises(ValueError, match="invalid fixture path"):
         suites.validate_fixture(manifest)
     manifest.write_text(text)
-    (tmp_path / "unlisted").touch()
-    with pytest.raises(ValueError, match="unlisted"):
+    (tmp_path / "observations-extra.bin").touch()
+    with pytest.raises(ValueError, match=r"unlisted fixture files: observations-extra\.bin"):
         suites.validate_fixture(manifest)
-    (tmp_path / "unlisted").unlink()
+    (tmp_path / "observations-extra.bin").unlink()
     artifact.write_bytes(b"candidate answers")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         suites.validate_fixture(manifest)
