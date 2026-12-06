@@ -1,11 +1,10 @@
 //! core's scheduler workload.
 //!
-//! The scheduler hex's factory functions back to back: sizing and building the invocation's pool, and running a few jobs on the rayon
-//! scheduler over one and on the sequential scheduler, so the faster is chosen by measurement.
+//! Compare pool construction and the same jobs on an owned, shared or single-worker Rayon pool.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use ryo_core::outbound::scheduler::factory::{rayon, rayon_over, sequential};
+use ryo_core::outbound::scheduler::factory::{rayon, rayon_over};
 use ryo_core::outbound::scheduler::interface::SchedulerPort;
 use ryo_core::outbound::scheduler::types::{JobCount, JobNumber, WorkerCount};
 
@@ -24,13 +23,13 @@ enum Variant {
     Rayon,
     /// The scheduler over a pool the caller already runs.
     Shared,
-    /// The scheduler on the calling thread.
-    Sequential,
+    /// The production scheduler with one pool thread and one worker draining the jobs.
+    SingleWorker,
 }
 
 impl Variant {
     /// Every function of the factory, run in turn.
-    const ALL: [Self; 4] = [Self::Pool, Self::Rayon, Self::Shared, Self::Sequential];
+    const ALL: [Self; 4] = [Self::Pool, Self::Rayon, Self::Shared, Self::SingleWorker];
 }
 
 /// One worker: each job sums a thousand numbers and adds the sum, and the job's number, to `total`.
@@ -42,11 +41,10 @@ fn job(total: &AtomicU64) -> Box<dyn FnMut(JobNumber) + Send + '_> {
 }
 
 /// Runs `JOBS` jobs on `scheduler`, each summing a thousand numbers, and answers their total.
-fn run_jobs(scheduler: &dyn SchedulerPort) -> u64 {
+fn run_jobs(scheduler: &dyn SchedulerPort, workers: WorkerCount) -> u64 {
     let total = AtomicU64::new(0);
-    let count = ASKED;
     let mut each = std::iter::repeat_with(|| job(&total))
-        .take(usize::try_from(count).unwrap_or(1))
+        .take(usize::try_from(workers.0).unwrap_or(1))
         .collect::<Vec<_>>();
     let result = scheduler.run(&mut each, JOBS);
     drop(each);
@@ -62,14 +60,17 @@ fn build_and_run(variant: Variant) -> u64 {
             drop(divan::black_box(rayon(asked)));
             u64::from(asked.0)
         }
-        Variant::Rayon => run_jobs(&rayon(asked)),
+        Variant::Rayon => run_jobs(&rayon(asked), asked),
         Variant::Shared => {
             let pool = rayon::ThreadPoolBuilder::new()
                 .num_threads(usize::try_from(ASKED).unwrap_or(1))
                 .build()
                 .map(std::sync::Arc::new);
-            pool.map_or(0, |pool| run_jobs(&rayon_over(pool)))
+            pool.map_or(0, |pool| run_jobs(&rayon_over(pool), asked))
         }
-        Variant::Sequential => run_jobs(&sequential()),
+        Variant::SingleWorker => {
+            let one = WorkerCount(1);
+            run_jobs(&rayon(one), one)
+        }
     }
 }
