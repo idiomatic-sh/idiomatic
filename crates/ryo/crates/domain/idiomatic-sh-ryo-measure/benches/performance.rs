@@ -1,11 +1,14 @@
 //! Benchmarks for a bare operation and the default adapter.
 
+/// Registered package replay suites.
 mod suites {
     pub(crate) mod instruments;
 }
 
+/// Named Divan comparisons required in the completed report.
 const OPERATIONS: [&str; 3] = ["bare_probe", "off_outcome", "off_probe"];
 
+/// Run and verify the real captured Off workload before printing timings.
 fn replay(options: Result<ryo_replay::Suite, ryo_replay::ReplayError>) -> io::Result<()> {
     let mut suite = options.map_err(io::Error::other)?;
     let case_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -128,7 +131,7 @@ fn main() -> io::Result<()> {
             measure(3)?;
         }
         [flag, ..] if matches!(flag.as_str(), "--case" | "--list" | "--samples") => {
-            replay(ryo_replay::Suite::from_env(io::stdout()))?
+            replay(ryo_replay::Suite::from_env(io::stdout()))?;
         }
         _ => divan::main(),
     }

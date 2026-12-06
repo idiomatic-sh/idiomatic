@@ -80,3 +80,22 @@ sha256 = "{digest}"
     artifact.write_bytes(b"candidate answers")
     with pytest.raises(ValueError, match="SHA-256 mismatch"):
         suites.validate_fixture(manifest)
+
+
+def test_unit_table_receipts_belong_to_the_exact_test(tmp_path):
+    source = tmp_path / "rows.rs"
+    source.write_text("""
+        use std::io::Write as _;
+        #[test] fn first() { writeln!(std::io::stdout().lock(), "case passed: first_row").unwrap(); }
+        #[test] fn second() { println!("case passed: second_row"); }
+        #[test] fn ordinary() {}
+        #[test] fn another() {}
+    """)
+    subprocess.run(["rustc", "--test", source, "-o", tmp_path / "suite"], check=True)
+    launcher = tmp_path / "run"
+    launcher.write_text('#!/bin/sh\nshift\nexec "$(dirname "$0")/suite" "$@"\n')
+    launcher.chmod(0o755)
+    required = {"first", "second", "ordinary", "another"}
+    suites.libtest([str(launcher)], [], tmp_path, required, subcases={"first": {"first_row"}, "second": {"second_row"}})
+    with pytest.raises(ValueError, match="first: missing second_row"):
+        suites.libtest([str(launcher)], [], tmp_path, required, subcases={"first": {"second_row"}})

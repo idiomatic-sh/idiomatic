@@ -61,16 +61,21 @@ def libtest(cargo, args, package, required, isolated=False, subcases=None):
     require_cases(f"{package.name} {' '.join(args)} discovery", required, discovered)
     if not discovered:
         raise ValueError(f"{package.name} {' '.join(args)}: empty libtest target")
+    # Each row receipt must come from the exact libtest case that owns it.
+    subcases = subcases or {}
+    require_cases(f"{package.name} row owners", set(subcases), discovered)
+    for test, names in sorted(subcases.items()):
+        output = command([*invoke, "--exact", test, "--test-threads=1", "--format", "terse", "--color", "never", "--nocapture"], package)
+        if SUMMARY.findall(output) != ["1"]:
+            raise ValueError(f"{package.name} {test}: expected one passing test\n{output}")
+        proved = set(re.findall(r"^case passed: (.+)$", output, re.M))
+        require_cases(f"{package.name} {test}", names, proved)
+    remaining = discovered - subcases.keys()
     # DHAT uses a process-global allocator. Even additional tests get their own process.
-    batches = [{name} for name in sorted(discovered)] if isolated else [discovered]
+    batches = [{name} for name in sorted(remaining)] if isolated else ([remaining] if remaining else [])
     for batch in batches:
-        flags = ["--exact", next(iter(batch))] if isolated else []
-        output = command([*invoke, *flags, "--test-threads=1", "--format", "pretty", "--color", "never", "--show-output"], package)
-        if subcases:
-            for test, names in subcases.items():
-                section = re.search(rf"^---- {re.escape(test)} stdout ----\n(.*?)(?=^---- |^successes:|\Z)", output, re.M | re.S)
-                proved = set(re.findall(r"^case passed: (.+)$", section[1], re.M)) if section else set()
-                require_cases(f"{package.name} {test}", names, proved)
+        flags = ["--exact", *sorted(batch)] if isolated or subcases else []
+        output = command([*invoke, *flags, "--test-threads=1", "--format", "pretty", "--color", "never"], package)
         passed = {name for name, status in RESULT.findall(output) if status == "ok"}
         summary = SUMMARY.findall(output)
         if not summary or int(summary[-1]) != len(batch) or passed != batch:
