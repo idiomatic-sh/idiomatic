@@ -883,7 +883,7 @@ impl<P: ryo_language::inbound::use_cases::project::interface::ProjectUseCase, I:
 # the spec's `pub macro ryo_language::link!` line is the one already listed above (one definition)
 pub use ryo_measure::instruments::interface::Instruments
 pub use ryo_measure::instruments::kit::value::Kit  -- removed: no kit type; a language names `Instruments` and passes on what it is handed
-pub use ryo_measure::InstrumentsOff
+pub use ryo_measure::instruments::service::InstrumentsOff
 pub use ryo_tree::TreeText
 
 # NO LONGER PUBLIC

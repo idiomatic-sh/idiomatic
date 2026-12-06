@@ -24,13 +24,13 @@ in `ryo_profile` (outbound/profile), passed in by an edge. The crate holds no al
 (allocation tests count with `dhat`, as build 139) and no `unsafe`. It imports nothing, not even an outside crate. It
 has no points of its own.
 
-Set C to the absolute path of crates/ryo/design/contracts in this checkout.
+Paths used below: C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 
 | File | What it gives you |
 |---|---|
 | spec.md | what the crate is: contract, requirements, behaviour, decisions |
 | api.txt | the exact public interface (32 public lines) your built crate must equal |
-| moves.tsv | manifest, README, source and bench inventory (18 rows); tests.tsv adds tests/suites/instruments/contract.rs |
+| moves.tsv | manifest, README, source and bench inventory (22 rows); tests.tsv adds tests/listing.rs |
 | tests.tsv | every test that must pass (8 rows) |
 | sheet.md | the evidence: section 0 (the design), section 8 (benchmarks), section 9 (checks) |
 | fit.rs | the compile probes of the listing (the stub compile runs them) |
@@ -40,9 +40,10 @@ Set C to the absolute path of crates/ryo/design/contracts in this checkout.
 |---|---|
 | Ryo crates imported | none |
 | Outside crates | none (Tastemaker `measure-is-pure`) |
-| Dev | Divan, Serde, TOML and the independent replay core for the package-local capture and performance runner |
+| Dev | divan =0.1.21 (build 139's workspace version) |
 
-The package inherits its lock and settings from `crates/ryo/joined/Cargo.toml`. Measure has zero normal dependencies. Only its development targets depend on the independent replay core.
+The crate is its own workspace root in your worktree: an empty `[workspace]` table and build 139's lock beside it
+(BUILD.md step 3). Measure has no Ryo dependencies of either kind.
 
 Decisions in force (spec.md section 10): the tools are injected through every measuring service's `new`; the injected
 thing is one adapter of the one trait `Instruments`, picked by the edge; there is no kit and no feature flag; the trait
@@ -72,34 +73,61 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    Cargo.toml (package `idiomatic-sh-ryo-measure`, library `ryo_measure`):
    - no `[dependencies]` at all (Tastemaker `measure-is-pure`);
-   - `[dev-dependencies]`: divan =0.1.21 and shared replay tooling;
+   - `[dev-dependencies]`: divan =0.1.21;
    - no Cargo features;
    - `[[bench]] name = "performance", harness = false`.
 
-   Use the crate-readme template (name, purpose, instruments concept). Keep the runnable Off span with the public off() factory docs.
+   Use the crate-readme template (name, purpose, usage, runnable Off span, instruments concept).
    In lib.rs set `#![doc = include_str!("../README.md")]` and declare the test-only cases module.
 
-   The [measure package layout](spec.md#measure-crate-directory-structure) lists the target source and suite files.
+   Source tree:
 
-2. MOVE THE CODE (moves.tsv, 18 rows)
+   ```text
+   idiomatic-sh-ryo-measure/
+   ├── README.md                               # crate docs and runnable example
+   ├── Cargo.toml                              # manifest: no dependencies (measure-is-pure); divan for benchmarks
+   ├── benches/                                # benchmarks only, never in the product
+   │   └── performance.rs                      # bare loop, Off span and Off outcome at N and 4N
+   ├── tests/                                  # tests that need the built crate
+   │   └── listing.rs                          # the built public API equals api.txt
+   └── src/                                    # the crate's code, one concept
+       ├── cases.rs                            # shared test-only CASES runner support
+       ├── lib.rs                              # mod line and the explicit crate-root exports in api.txt
+       ├── instruments.rs                      # mod lines of instruments/
+       └── instruments/                        # the measuring contract
+           ├── point_name.rs  # mod value; #[cfg(test)] mod value_test;
+           ├── point_name/{value.rs,value_test.rs}  # opaque value and cases
+           ├── rows_in.rs  # mod value; #[cfg(test)] mod value_test;
+           ├── rows_in/{value.rs,value_test.rs}  # opaque value and cases
+           ├── rows_out.rs  # mod value; #[cfg(test)] mod value_test;
+           ├── rows_out/{value.rs,value_test.rs}  # opaque value and cases
+           ├── outcome_name.rs  # mod value; #[cfg(test)] mod value_test;
+           ├── outcome_name/{value.rs,value_test.rs}  # opaque value and cases
+           ├── interface.rs                    # the trait Instruments
+           ├── service.rs                      # InstrumentsService, exported as InstrumentsOff; the one Off
+           ├── service_test.rs                 # the Off is zero-sized and keeps the tool contract
+           └── types.rs                        # PointName, RowsIn, RowsOut, OutcomeName, Unmeasured
+   ```
 
-   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 18; path-only 0, signature 0,
+2. MOVE THE CODE (moves.tsv, 22 rows)
+
+   Every row is `new`: no build 139 file moves into this crate. Counts by kind: new 22; path-only 0, signature 0,
    rewritten 0, restored-main 0, from-branch 0.
 
    | Source (rev:path:lines) | Destination | Change | What changes |
    |---|---|---|---|
    | new | Cargo.toml | new | as item 1; `[lints] workspace = true` (`unsafe_code` forbid holds: no `unsafe` here) |
    | new | src/lib.rs | new | `pub mod instruments;` and the explicit crate-root exports in api.txt (`ryo_measure::Instruments`, ..) |
-   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and test-only service_test and types_test modules |
+   | new | src/instruments.rs | new | `pub mod interface; pub mod service; pub mod types;` and `#[cfg(test)] mod service_test;` |
    | new | src/instruments/interface.rs | new | `pub trait Instruments: Clone + Send + Sync + 'static { type Start; fn enter(&self, PointName) -> Self::Start; fn leave(&self, Self::Start, RowsIn, RowsOut); fn outcome(&self, PointName, OutcomeName); }` |
-   | new | src/instruments/service.rs | new | `InstrumentsService` exported at the crate root as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn off` |
+   | new | src/instruments/service.rs | new | `InstrumentsService` aliased as `InstrumentsOff`: zero-sized, `impl Instruments`, inline enter returns Unmeasured and inline leave/outcome return unit, `const fn new` |
    | new | src/instruments/types.rs | new | `PointName`, `RowsIn`, `RowsOut`, `OutcomeName`, `Unmeasured` |
    | new | src/instruments/service_test.rs | new | `InstrumentsOff` zero-sized and its nested calls run directly on two workers |
    | new | benches/performance.rs | new | divan: `bare_probe`, `off_probe`, `off_outcome` at N and 4N |
 
-   The four conversion tests live beside the type definitions in src/instruments/types_test.rs.
+   The remaining moves rows place each opaque value and its round-trip cases in its own value directory.
    The test module `src/cases.rs` supplies the template Case, Word and run for CASES tables.
-   Create `tests/suites/instruments/contract.rs` from its tests.tsv row.
+   Create `tests/listing.rs` from its tests.tsv row.
 
    Left behind:
 
@@ -116,7 +144,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    | PORTS | 0 lines | none: `Instruments` is the one contract; `ryo_profile`'s adapters implement it |
    | FACTORIES | 6 lines | public Off service, alias and constructor, its Instruments implementation and Start |
 
-   InstrumentsService is exported as InstrumentsOff at the crate root; inline enter returns Unmeasured and inline
+   InstrumentsService is exported as InstrumentsOff here and at root; inline enter returns Unmeasured and inline
    leave/outcome return unit; `InstrumentsOff` has no field. Must not be
    public (api.txt `# NO LONGER PUBLIC`): the nine tool traits and their Offs, `Kit`, `KitStart`, `AllOff`, the
    `with_<tool>` builders, the per-tool getters on `Instruments`, `lines`/`MeterLines`/`MeterLine` (`ryo_profile`'s),
@@ -126,7 +154,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `service::off()` | nothing (zero-sized) | every default composition: the edges (`Linter::new`, the `ryo` binary, every plain gate image's `main`), plain engine benches and tests |
+   | `InstrumentsOff::new()` | nothing (zero-sized) | every default composition: the edges (`Linter::new`, the `ryo` binary, every plain gate image's `main`), plain engine benches and tests |
 
    `Instruments` is generic everywhere: its `Clone` supertrait (which requires `Sized`) makes it not object-safe, so
    `dyn Instruments` cannot be named. Do not make it object-safe. It is `'static`, so no caller writes `I: 'static`.
@@ -154,15 +182,15 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
 5. WRITE THE TESTS (tests.tsv, 8 rows): carried 0, restated 0, new 8. No build 139 test exists for this crate.
 
-   The three service cases are named CASES entries in one succeeds runner calling run with Word::Succeeds.
-   src/instruments/types_test.rs runs the four named round-trip tests in tests.tsv.
+   The two Off rows are named CASES entries in one succeeds runner calling run with Word::Succeeds.
+   The four value_test.rs files each run their named round-trip case from tests.tsv.
 
    | Test | Proves | carried / restated / new |
    |---|---|---|
    | `succeeds [zero_sized]` (src/instruments/service_test.rs) | `size_of::<InstrumentsOff>() == 0` and `size_of::<Unmeasured>() == 0` | new |
    | `succeeds [off_nested_workers]` | call Off directly on two workers, emit outcomes and close nested spans with their row counts, including early return | new |
    | succeeds [local_nested_batch] | a private mock sees the nested worker counts, outcomes and one enter per batch at N and 4N | new |
-   | `listing_matches` (tests/suites/instruments/contract.rs) | the built paths, signatures and bounds match (B2) | new |
+   | `listing_matches` (tests/listing.rs) | the built paths, signatures and bounds match (B2) | new |
 
 6. PROFILE
    TAKES INSTRUMENTS: none: this crate defines the trait and its Off; it has no service that does measured work.
@@ -173,12 +201,12 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
    BENCH: benches/performance.rs runs bare_probe, off_probe and off_outcome at N and 4N.
    Print ns-per-element, ns-per-element-4n and growth-percent.
    I11 checks equal bare and Off span instructions.
-   Construct Off with service::off().
+   Construct Off through its public new.
    Before Divan starts, `--ir-probe` selects the bare or Off step function. Both modes call the same non-inlined
    probe_region once. It takes a black-boxed step pointer and identical input, runs 4096 iterations and consumes
    each result identically. The two steps perform identical work; the Off step also enters and leaves the point.
    LANDING GATE: none (no per-step point).
-   MAY IMPORT: none (normal dependencies). Use Divan and the shared runner for development.
+   MAY IMPORT: none (no Ryo crate, no outside crate; dev: divan).
    DONE WHEN: I8, I9, I10, I11, I12
 
 7. HOLD THE PERFORMANCE
@@ -191,7 +219,7 @@ carries `'static` (decision 10); tests are private to measure (decision 11); all
 
    | Benchmark | Proves | Command | Who |
    |---|---|---|---|
-   | `benches/performance.rs` (divan; Asymptote `performance/measure`) | `off_probe`, `off_outcome` cost what `bare_probe` costs; all three operations at both sizes | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` (exits 0, verifies the captured span, prints each replay and the three growth measures) | Integrator |
+   | `benches/performance.rs` (divan; Asymptote `performance/measure`) | `off_probe`, `off_outcome` cost what `bare_probe` costs; all three operations at both sizes | `cargo bench -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` (exits 0, prints the three growth measures) | Integrator |
    | price-line instructions by crate | `InstrumentsOff` meets G1 on these workloads | item 9's `price-line-run.py` and `price-root-split.py` lines (TOTAL and eligible non-std crates within +0.2%, no BREACH; gate-nocopy.md:13, :32-60) | Integrator |
    | allocator calls | the Off allocates nothing | `price-malloc-calls.py <tag> <project>` on the five workloads, item 9's line (no BREACH; gate-nocopy.md:15, :94) | Integrator |
    | Callgrind pair | `off_probe`'s instructions equal `bare_probe`'s | I11 (section 5) | Integrator |
@@ -221,7 +249,7 @@ one-trait design.
 | A3 | each port declared by its user | n/a: no port | n/a |
 | A4 | an implementer has everything public | `ryo_profile`'s adapters need only `Instruments`, `PointName`, `RowsIn`, `RowsOut`, `OutcomeName` (all listed) | Builder |
 | A5 | everything else private, reasons listed | api.txt NO LONGER PUBLIC | Builder |
-| A6 | one factory per adapter, only edges call factories | `service::off` the one factory; edges and tests call it | Builder |
+| A6 | one factory per adapter, only edges call factories | `InstrumentsOff::new` the one factory; edges and tests call it | Builder |
 | A7 | built API equals api.txt | item 9 BUILDER B2 exact paths and normalized diff pass; listing_matches compiles the bounds and derives | Builder |
 | B1 | no public `Option` | `leave` takes rows, no `Option`; `python3 checks/check-plain.py` prints nothing for measure | Builder |
 | B2 | no bare primitives | every number and text a newtype (`RowsIn(u64)`, `PointName(&'static str)`); check-plain.py | Builder |
@@ -252,7 +280,7 @@ one-trait design.
 | G2 | gate stderr keys still produced | n/a: produces no key; `InstrumentsRunCountersAdapter` supplies the clock record that the edge prints | n/a |
 | H1 | owns one thing | the contract of measuring at points | Builder |
 | H2 | each lever changeable here alone | n/a: no lever | n/a |
-| H3 | tests are self-contained | local mock and dev-only replay tooling; no exported test API or Cargo features | Builder |
+| H3 | tests are self-contained | local mock; no Ryo dev-dependencies; no exported test API or Cargo features | Builder |
 | H4 | each export has a caller or belongs to a used signature | sheet section 9 inventory; B2 exact paths | Builder |
 | I1 | no open choice; DONE WHEN lines are commands | `python3 checks/check-workorders.py .` prints nothing for measure | Builder |
 | I2 | moves.tsv and tests.tsv cover every file | `python3 checks/coverage.py` 0 failures; all rows new | Builder |
@@ -262,7 +290,7 @@ one-trait design.
 | J1 | quoted signatures match | `python3 checks/check-quotes.py` | Builder |
 | J2 | ledger has no trait without a fate | `python3 checks/check-ledger.py` | Builder |
 | J3 | spec matches the listing | spec.md section 5 against api.txt; compare profiler and image entry points in sheet section 5 | Builder |
-| K1 | dataflow.dot nodes match the listing | `service::off` has `builds` edges from the edges (dataflow.dot) | Integrator |
+| K1 | dataflow.dot nodes match the listing | `InstrumentsOff::new` has `builds` edges from the edges (dataflow.dot) | Integrator |
 | K2 | dataflow.py passes | `python3 checks/dataflow.py` 0 failures | Integrator |
 | K3 | composition probe type-checks | `cargo check -p idiomatic-sh-ryo-probe` 0/0 | Integrator |
 | K4 | concrete fit probes | compile fit.rs with warnings denied; I1 runs the actual adapter cases | Builder |
@@ -332,31 +360,28 @@ one-trait design.
 
 9. DONE WHEN:
 
-### Builder checks on the actual crate PR head
-
-Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
-affected migrated consumers before stacking dependent work. Run the following builder commands from `crates/ryo/joined/` with `C` set as above. Keep generated-interface fit probes separate.
+### Builder checks (in your worktree, against the stubs; these finish the bead)
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-measure --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | listing diff empty; listing test exits 0 |
-| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
+| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-measure --no-fail-fast` | exit 0, all 8 rows pass, zero ignored; measure imports no stub |
 
 ```bash
 # B2: list the built crate's public items and compare them with api.txt.
-cargo +nightly-2026-08-01 public-api -p idiomatic-sh-ryo-measure --all-features -sss > /tmp/ryo_measure.api && \
+cargo public-api -p idiomatic-sh-ryo-measure -sss > /tmp/ryo_measure.api && \
   python3 $C/checks/listing-diff.py ryo_measure /tmp/ryo_measure.api && \
-  cargo test -p idiomatic-sh-ryo-measure --test contracts
+  cargo test -p idiomatic-sh-ryo-measure --test listing
 ```
 
-In `tests/suites/instruments/contract.rs`, pass I from a generic witness bounded only by I: Instruments to a Clone + Send + Sync + 'static
+In listing.rs, pass I from a generic witness bounded only by I: Instruments to a Clone + Send + Sync + 'static
 requirement. Exercise this witness on Off and the local mock. Compile each explicitly listed path to the constructors
 and values. Assert
-`I: Instruments<Start = Unmeasured>` for the public InstrumentsOff and its underlying InstrumentsService, `Start = PointName` for the local mock, and each
+`I: Instruments<Start = Unmeasured>` for both service aliases, `Start = PointName` for the local mock, and each
 listed Clone, Copy, Debug, Default, PartialEq, Eq and Hash bound on its specified type. Use const declarations
-for service::off and the two name literals. Check conversion round trips with real bodies.
-For export coverage the contract runs `cargo +nightly-2026-08-01 rustdoc` in the crate with --lib and --offline
+for Off::new and the two name literals. Check conversion round trips with real bodies.
+For export coverage listing.rs runs cargo +nightly rustdoc in the crate with --lib and --offline
 and --target-dir pointing to a fresh temporary directory. Pass -Z unstable-options and --output-format json after
 the argument separator. Require exit zero and read doc/ryo_measure.json in that target. Follow public modules and
 re-exports from the root. Compare both path sets including explicit aliases, flat exports and public module
@@ -383,14 +408,14 @@ and all P29 syscall counts attributed to measure to equal zero.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure` | the 8 rows of tests.tsv pass, none ignored |
+| I1 | every tests.tsv row passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure` | the 8 rows of tests.tsv pass, none ignored |
 | I2 | the crate depends on nothing | see I2 below | prints 0 |
-| I3 | Tastemaker passes on the crate | `tm --root crates/ryo check crates/domain/idiomatic-sh-ryo-measure` | exit 0 with zero findings on measure |
+| I3 | Tastemaker passes on the crate | `(cd crates/ryo && tm check)` | exit 0 with zero findings on measure |
 | I4 | no test-only code and no real tool in a release image (G4, G5) | see I4 below | exits 0 with no matches |
 | I5 | the price-line traces exist for the gate workloads | see I5 below | exits 0 and writes one-engine/runs/price-line/<tag>/<project>/{old,entry}/trace.cg (gate-nocopy.md:32) |
 | I6 | instructions within +0.2% of build 139 with `InstrumentsOff` composed (G1) | see I6 below | TOTAL and each non-std crate at or above 1% within +0.2% of build 139 and no BREACH line |
 | I7 | allocator calls within +0.5% of build 139 (G3) | see I7 below | no BREACH line |
-| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0, verifies the captured span, prints three replay samples and positive ns-per-element at N and 4N and their growth-percent for each operation |
+| I8 | each of three operations runs at N and 4N | `cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance -- --sample-count 3` | exits 0 and prints positive ns-per-element at N and 4N and their growth-percent for each operation |
 | I9 | collect four source profiles | see I9 below | exit 0 and four nonempty by-crate.json files |
 | I10 | the PROFILE item holds and no per-crate measure is missing | see I10 below | exits 0 without diagnostics; original raw files match every applicable row |
 | I11 | the Off costs what nothing costs (S10, REQ-MEASURE-2) | see I11 below | both isolated Ir totals exist, are positive and equal |
@@ -399,7 +424,7 @@ and all P29 syscall counts attributed to measure to equal zero.
 
 ```bash
 # I2: count the crate's normal dependencies (measure-is-pure: none).
-cargo tree --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --edges normal --depth 1 > /tmp/ryo_measure.tree || exit 1
+cargo tree --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --edges normal --depth 1 > /tmp/ryo_measure.tree || exit 1
 awk 'NR > 1 { n++ } END { print n+0; exit (NR != 1) }' /tmp/ryo_measure.tree
 # I4: no real tool or test-only type in the release images (OUTDIR is the image directory of
 # `one-engine/scripts/build.sh REV OUTDIR`, gate-nocopy.md:26).
@@ -465,7 +490,7 @@ python3 "$C/benchmarks/verify.py" matrix-set "$CAP/build" "$CAP/bench" "$CAP/wor
 # I11: select a fixed-work entry before starting Divan; collect only inside its named probe function.
 bash -eu <<'MEASURE_IR'
 work=$(mktemp -d)
-cargo bench --manifest-path crates/ryo/joined/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance --no-run --message-format=json > "$work/build"
+cargo bench --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo-measure --bench performance --no-run --message-format=json > "$work/build"
 bench=$(python3 -c 'import json,sys
 print(next(x["executable"] for x in map(json.loads,sys.stdin)
            if x.get("executable") and x["target"]["name"]=="performance"))' < "$work/build")

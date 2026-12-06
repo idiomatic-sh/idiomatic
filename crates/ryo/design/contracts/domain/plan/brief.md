@@ -380,13 +380,13 @@ first-seen producer aliases. A single NotGiven retains the query wording.
       through `LowerEnv::Partition`; `PartitionService::new(I)` is build 139's cut
    OWNS: none. P38 covers plan. Benchmarks owns the per-rule compile and case times in bench-verify.
    BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with
-      `ryo_measure::instruments::service::off()` and bench-local inputs: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing
+      `InstrumentsOff::new()` and bench-local inputs: `lower/*`, `passes/*`, `partition/*`, each at N and 4N printing
       ns-per-element, ns-per-element-4n, growth-percent. Benchmark LowerService::lower(request),
       logical(plan, bindings, continuation) and judge(checked, kinds) on N and 4N rules or steps.
       PassesService::mark(&mut steps(n)) and PartitionService::cut(&steps(n), first_rule) exercise actual graph shapes.
       The bench target includes src/lib.rs at its root to use crate-private step construction in setup.
       Keep its chain builder private to benches/performance.rs. Give each timed mark a fresh chain.
-      Each uses the public constructor and ryo_measure::instruments::service::off(). Compare both sizes against their keyed locks.
+      Each uses the public constructor and InstrumentsOff::new(). Compare both sizes against their keyed locks.
    LANDING GATE: none (no per-step point)
    DONE WHEN: I11, I12, I13, I14, I16
 
@@ -552,7 +552,7 @@ first-seen producer aliases. A single NotGiven retains the query wording.
 | N33 | rows in and out | `plan.lower` rules in and out, `plan.expansion` steps out, `plan.logical` rules in, nodes out | Integrator |
 | N34 | outcomes | each emitting rule at Lower and each judgment at Judge calls Instruments::outcome with ACCEPTED or REFUSED; verify both exact counts in counts rows | Integrator |
 | N35 | growth at N and 4N | BENCH line of item 6 | Integrator |
-| N36 | micro-bench of every use case through public `new` with `ryo_measure::instruments::service::off()` | `lower/*`, `passes/*`, `partition/*` | Integrator |
+| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `lower/*`, `passes/*`, `partition/*` | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 7) | Integrator |
 | N38 | binary size by crate | `P39-binary-bytes` in build-profile for every linking image, with image identity | Integrator |
 | N39 | compile time by crate | `P40-compile-s` for the actual compilation unit in build-profile | Integrator |

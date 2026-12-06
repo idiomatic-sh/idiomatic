@@ -374,7 +374,7 @@ impl Instruments for LocalInstruments {
 
 /// Multi-column pool batch (finish.rs:231-235): record the point, verify its event and check one completed store pool crossing.
 fn recorded(shape: &Shape, row: &[CellWord]) {
-    const TAKE: ryo_measure::PointName = ryo_measure::instruments::service::point_literal(b"store.pool.take");
+    const TAKE: ryo_measure::PointName = ryo_measure::PointName::literal(b"store.pool.take");
     let kit = LocalInstruments::default();
     let factory = Stores::new(ColumnPoolService::new(kit.clone()), kit.clone());
     let mut store = factory.worker(WorkerShare(Count::from(1)));

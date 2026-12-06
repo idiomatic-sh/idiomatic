@@ -315,7 +315,7 @@ Feature: measuring adapters, not flags
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `resources::run` | `RootPath`, `WorkerCount`, `CommandLine`, `I: ryo_measure::instruments::interface::Instruments` | `src/main.rs` (`ryo_measure::instruments::service::off()`, `args_os()`); outside the package, the tools package `tools/profiler` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
+| `resources::run` | `RootPath`, `WorkerCount`, `CommandLine`, `I: ryo_measure::instruments::interface::Instruments` | `src/main.rs` (`InstrumentsOff::new()`, `args_os()`); outside the package, the tools package `tools/profiler` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
 | `query run` composition | `pool(edge, kit)`: `WorkersToStartUseCaseImpl::new(edge.machine, kit)`, one `Arc<dyn SchedulerPort>` = `rayon(workers, kit)`; `build(edge, registered, memory, pool, kit) -> Box<dyn RowsUseCase>`: the language port `linked(languages, kit)`, one `Stores`, `LintPorts<CliLint<I, B, D, G>>` (`kept_run: off(kit.clone())`, `session_report: off(kit.clone())`, `refusal: CliRefusal(validate)`, `spread`, the cross-file budget `resident_memory(sysinfo(memory, kit.clone()), bytes, kit.clone())`), `RowsUseCaseImpl` (sheet 5r) | `query run`'s `command.rs` |
 | `query validate` composition | `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>`, the same `validate(port, kit)` `CliRefusal` holds | `query validate`'s `command.rs` |
 

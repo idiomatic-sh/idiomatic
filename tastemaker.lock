@@ -6,13 +6,18 @@ dependencies = ["idiomatic.arch", "idiomatic.benchmarks"]
 [packages."idiomatic.arch"]
 path = "tastemaker"
 
+[packages."idiomatic.arch".rules]
+global-tool-dependencies = "0.1.0"
+
 [packages."idiomatic.arch".specs]
 ci = "0.2.0"
+global-instrumentation = "0.1.0"
 workflows = "0.2.0"
 
 [packages."idiomatic.arch".templates]
 asymptote-workspace = "0.2.0"
 cargo-config = "0.3.0"
+cargo-lock = "0.1.0"
 doc-page = "0.1.0"
 tastemaker-lock = "0.1.0"
 unchecked = "0.1.0"

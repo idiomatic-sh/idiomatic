@@ -652,8 +652,8 @@ For each lent Node or Symbol column share one saturating ask counter across view
 install once at asked × 8 >= rows for cell or asked × 4 >= rows for column. Before installation translate requested
 cells individually. Numeric storage stays lent.
 
-Use the measuring concept’s constants.rs for both names. Report one typed ryo_measure::instruments::service::outcome_literal(b"ok") or
-ryo_measure::instruments::service::outcome_literal(b"refused") at store.tables.filled, store.tables.pack and store.tables.population per completed
+Use the measuring concept’s constants.rs for both names. Report one typed OutcomeName::literal(b"ok") or
+OutcomeName::literal(b"refused") at store.tables.filled, store.tables.pack and store.tables.population per completed
 operation.
 
 ## 10. Decisions

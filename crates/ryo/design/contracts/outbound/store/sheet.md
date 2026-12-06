@@ -605,7 +605,7 @@ point type
 | `Tables::renumber` | build 139's `CarriedBlock::receive` (finish/population.rs:628-640) (M4) |
 | `Tables::population`, `pieces`, `reach`, `WorkerPieces` | build 139's `Population` (finish/population.rs:341-560), resolved once per reader (M5); `pieces` is `find`'s piece choice and `reach` is `can_probe` (:468-527), so the moved kernels read each piece in hand (`contains_keys`, `neighbors`, `probe`, :536-567); a whole read is `full()` (:415-428) |
 | `Tables::write_answers`, `Tables::Answers`, `AnswerRows`, `AnswerRowsWriter` | build 139's `Reported.rows` and its `Row.words` (finish/answer.rs:101-105, finish/answer/report.rs:5-9), each kept row written once as `typed` builds it (answer.rs:293-340); `typed`, `Layout` and `Words` are execute's (store decision 9) |
-| `StorePoint`, `From<StorePoint> for PointName` | new: the crate's points; convert with ryo_measure::instruments::service::point_literal |
+| `StorePoint`, `From<StorePoint> for PointName` | new: the crate's points; convert with PointName::literal |
 | `Stores::new(P, I)` | called once per run by the two edges (SDK `Linter::new`, the command line), which inject it at scan's and cross-file's `new`; the edges hand `InstrumentsOff` in the product and gate images, a real adapter in the measuring (`*_metered`) images |
 
 ## 6. Proof it brings

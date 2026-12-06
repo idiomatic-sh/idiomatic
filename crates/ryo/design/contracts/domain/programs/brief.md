@@ -336,7 +336,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
       `programs.bind.rule` (`BindRule`, one
       rule bound)
    At LoadAssemble once per emitting rule and BindRule once per attempt after partial refusal mapping, call
-   Instruments::outcome with typed ryo_measure::instruments::service::outcome_literal(b"accepted") or ryo_measure::instruments::service::outcome_literal(b"refused").
+   Instruments::outcome with typed OutcomeName::literal(b"accepted") or OutcomeName::literal(b"refused").
    NOT MEASURED AT A POINT: each place below is per token or has no work of its own; measured out of process by crate
       Each rule's text recorded in the step ledger: none: dropped with the ledger (dormant since d93a15aab4). No point
          replaces it, because no point is per rule text in this crate
@@ -348,7 +348,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
    BENCH: benches/performance.rs (divan, harness = false) through the public constructors.
       A local BenchEnv implements LoadEnv and BindEnv. It supplies ParseService,
       `LowerService`, `PrepareService`, `CatalogService` and `TermsService` composed as the SDK edge composes them,
-      every adapter set to `ryo_measure::instruments::service::off()`. The microbench_loader probe checks the constructor
+      every adapter set to `InstrumentsOff::new()`. The microbench_loader probe checks the constructor
       `LoadService::<BenchEnv>::new(parse, lower, prepare, terms, kit)`.
       N = 64 and 4N = 256 generated `select` rules (`rule_<k>`, no pack read); `load/rules`, `bind/rules`, each at N and
       4N printing ns-per-element, ns-per-element-4n, growth-percent. load/rules calls loader.load(request);
@@ -515,7 +515,7 @@ Use the seven Ryo production dependencies from IMPORTS. The only dev addition is
 | N33 | rows in and out | counts rows carry rules in and out at `programs.load` | Integrator |
 | N34 | outcomes | LoadAssemble and BindRule each emit typed accepted/refused outcomes; exact mixed counts in tests.tsv | Integrator |
 | N35 | growth at N and 4N | BENCH line of item 6 | Integrator |
-| N36 | micro-bench of every use case through public `new` with `ryo_measure::instruments::service::off()` | `load/rules`, `bind/rules` | Integrator |
+| N36 | micro-bench of every use case through public `new` with `InstrumentsOff::new()` | `load/rules`, `bind/rules` | Integrator |
 | N37 | per-rule compile and case times | `compile-ms`, `max-case-ms`, `total-ms` still run (item 7) | Integrator |
 | N38 | binary size by crate | P39-binary-bytes from build profile for every image linking ryo_programs | Integrator |
 | N39 | compile time by crate | P40-compile-s in build profile for the actual programs Cargo compilation unit | Integrator |

@@ -22,7 +22,7 @@ composes `query run` itself, as the released version did: lint's `RowsUseCaseImp
 `composition.rs`, with its own one language list (the nine languages, always linked) and no SDK dependency. Its public
 surface is the edge's entry: `resources`, `resources::command()`, `resources::run(RootPath, WorkerCount, CommandLine,
 I)` and the `CommandLine` it parses. The `ryo`
-binary's `main` passes `ryo_measure::instruments::service::off()` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
+binary's `main` passes `InstrumentsOff::new()` and `CommandLine(std::env::args_os().collect())` to `resources::run`.
 The package has ONE binary: `ryo-profile` is the tools package `tools/profiler`, which calls `resources::run` with a
 `ryo_profile` adapter (owner D5: "agreed shouldbnt be part of ryo"; ledger L48, L77); this package does not depend on
 idiomatic-sh-ryo-profile. The `ryo` binary has no `--timings` and prints no timings (spec.md section 9). The command line
@@ -203,7 +203,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
    | Destination concept | Source -> destination | Kind | What changes |
    |---|---|---|---|
    | crate root (4) | Cargo.toml, build.rs (rewritten); LICENSE (path-only), README.md (rewritten) | as kind | manifest of item 1; build.rs writes ONE language list (`connections<I>(I) -> Result<Languages, FixedNamesError>`, skips from each connection's `WalkEngine::skips`), from `../../languages/idiomatic-sh-ryo-<name>`, with no feature check |
-   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `ryo_measure::instruments::service::off()` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
+   | binary (1) | src/main.rs (rewritten: the jemalloc and Windows mimalloc statics stay, row 37; passes `InstrumentsOff::new()` and `CommandLine(args_os())`, names no ryo_profile item) | rewritten 1 | the one binary |
    | src/ top level (6) | lib.rs, edge.rs, cases.rs, resources.rs, languages_test.rs (signature); languages.rs (rewritten: generated registration, replacing `linked`, `linked_connections`, `linked_sdk`, `skipped`) | signature, rewritten | types to their owners (`RootPath`, `WorkerCount`, `CacheDirectory`); `run` takes `CommandLine`; 4 public lines |
    | outcome (4) | outcome.rs, remedy.rs and their tests | signature | Assert ExitStatus.0 and the reachable Fix and Report remedies. |
    | output (22) | output, progress, schemas, pager and their tests; core row sink becomes private writer | moves.tsv | Pass render through print helpers. Terminal write_with closes and waits. Restate the dry-run module test rows over the selected render and usage handling (M3.29). |
@@ -243,7 +243,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
 
    | Constructor | Takes | Composed by |
    |---|---|---|
-   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`ryo_measure::instruments::service::off()`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
+   | `resources::run(RootPath, WorkerCount, CommandLine, I: Instruments)` | the start directory, the workers, the arguments, the adapter | `src/main.rs` (`InstrumentsOff::new()`, `args_os()`); outside the package, the tools package's `ryo-profile` (a `ryo_profile` adapter, the arguments less `--tool <name>`) |
    | `query run` composition | Build the scheduler once. Pass the paired opener registry to the scan constructor before the kit. ScopeConfiguration owns the configuration spelling through From<String>. Implement sheet 5r’s captured-budget lint factory, headings adapter and injected scan. | run command |
    | `query validate` composition | the private `validate(port, kit)` `CliRefusal` holds: `ValidateUseCaseImpl::new(ValidatePorts { check, judge, language, instruments })` over `CliSyntax<I>`, `CliLower<I>`, `CliCheck<I>` (fit.rs `validate`) | `query validate`'s `command.rs` |
 
@@ -303,7 +303,7 @@ Build 139 median of the noise-floor copy, with its noise floor NF (gate-outcome.
       screen, execute, project, relations, table, tree, the nine languages; never profile (owner D5);
       tests implement local rows, validation, scheduler and measuring mocks.
    TAKES INSTRUMENTS: `run<I>` takes the adapter and hands a clone to every service's `new`; `ryo`'s main passes
-      `ryo_measure::instruments::service::off()` (the product and gate images); the tools package's `ryo-profile` passes a
+      `ryo_measure::InstrumentsOff::new()` (the product and gate images); the tools package's `ryo-profile` passes a
       `ryo_profile` adapter
    POINTS: none (no point of its own); its two commands are measured by tools/profiler calling resources::run
       with the selected kit. The metered lint images call the SDK. Profile product children externally by crate.

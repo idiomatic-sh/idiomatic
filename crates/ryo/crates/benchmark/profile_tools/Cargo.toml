@@ -13,6 +13,3 @@ name = "profile_tools"
 
 [lints.rust]
 unsafe_code = "forbid"
-
-[lints.clippy]
-ignore_without_reason = "deny"

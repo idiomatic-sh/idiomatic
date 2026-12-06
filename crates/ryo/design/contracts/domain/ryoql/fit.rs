@@ -396,7 +396,7 @@ fn points(valid_named_select: ryo_ryoql::QueryRequest) {
     let check = compose(kit.clone());
     assert!(ryo_ryoql::Check::check(&check, valid_named_select).is_ok());
     let point = ryo_measure::PointName::from("ryoql.check");
-    let accepted = ryo_measure::instruments::service::outcome_literal(b"accepted");
+    let accepted = ryo_measure::OutcomeName::literal(b"accepted");
     let events = kit.0.lock().unwrap();
     let at_check = events.iter().filter(|e| match e {
         Event::Enter(p) | Event::Leave(p, _, _) | Event::Outcome(p, _) => *p == point,

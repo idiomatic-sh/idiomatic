@@ -1513,7 +1513,7 @@ Measuring costs nothing on a gate image (profiling.md):
 
 | Composition | Passes | Gate image |
 |---|---|---|
-| The product, every gate image, `Linter::new`, the `ryo` binary | `ryo_measure::instruments::service::off()` (domain/measure) | yes |
+| The product, every gate image, `Linter::new`, the `ryo` binary | `InstrumentsOff::new()` (domain/measure) | yes |
 | `ryo-profile` | `InstrumentsOnAdapter`, or the one adapter `--tool <name>` names | no |
 | The `*_metered` images | a real `ryo_profile` adapter in their `main` | no: they never stand for a bar cell |
 

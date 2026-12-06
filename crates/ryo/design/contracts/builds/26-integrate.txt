@@ -7,14 +7,18 @@ Before rebasing, compare each branch diff with its moves.tsv plus BUILD.md's wor
 Reconcile each source range and its test coverage. Rebase onto the preceding PR (programs onto languages).
 Restack all dependents after a lower fix. Open/update one draft per work order. No builder changes another contract.
 
-Through the staged build use crates/ryo/joined/Cargo.toml for those members; the released workspace keeps its normal CLI and package gates.
-At final cutover transfer the joined member and dependency lists and lock to crates/ryo/Cargo.toml and Cargo.lock, remove the temporary package.workspace pointers and joined workspace, and verify the final release list before rebinding CI and release jobs.
 For each join build an explicit workspace of joined product members and their real dependencies. Drop old consumers
 from membership before changing their dependencies. Keep source paths until their last consumer and all staged moves
 are accounted for. Rewrite joined manifests to workspace inheritance, real Ryo path dependencies and inherited lints.
 Resolve the product lock offline and maintain the product release list. Join the three language linter bench members.
 Keep lint images standalone. Assemble the four tools members after CLI, benchmarks and profiler sources are available;
 keep tools/profiler out of the product and its release list. .25 supplies the root benchmark placements and lock.
+Before publishing a crate with a normal dependency on idiomatic-instrumentation, verify that its
+manifest specifies a registry version and that that exact compatible neutral package is available in
+the release registry. The independent tools/instrumentation foundation currently sets publish=false.
+If the package is still private or unavailable, stop the product release at the dry run. Its owner
+must authorize and complete the neutral package release before the dependent product can ship.
+Validate the packaged dependency graph and Cargo's registry resolution in a clean directory.
 Set workspace.metadata.api.listing to crates/edges/idiomatic-sh-ryo-sdk/api.txt. On the merged tree remove surviving
 ../ryo/languages inputs in Tastemaker asymptote.toml while retaining ../ryo/crates. Change release.yml's old CLI
 working-directory to crates/ryo/crates/edges/idiomatic-sh-ryo and update both directory and product expectations

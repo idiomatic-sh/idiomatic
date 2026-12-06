@@ -49,7 +49,7 @@
 # ColumnIndex::from_keys unchanged (§6). Neither upgrade adds a store signature.
 # USE CASES
 # none: this crate offers no use case of its own
-# StorePoint converts through ryo_measure::instruments::service::point_literal. Counts and cell words use From in both directions.
+# StorePoint converts through PointName::literal. Counts and cell words use From in both directions.
 pub enum ryo_store::domain::tables::types::StorePoint  [derives: Clone, Copy, Debug, PartialEq, Eq]
 pub enum ryo_store::domain::tables::types::StorePoint::FactoryWorker
 pub enum ryo_store::domain::tables::types::StorePoint::TablesPrepare

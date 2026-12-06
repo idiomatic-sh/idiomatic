@@ -29,17 +29,9 @@ impl Roots {
 /// The directory of `rule`'s rule.toml under `roots`: its one definition, which is a rule of the highest version of a spec
 /// (`package/specs/<spec>/<highest>/rules/<rule>`), a replay rule (`replay/<rule>`), or the highest version of a Tastemaker rule
 /// (`package/rules/<rule>`) or a benchmark rule (`package/benchmarks/rules/<rule>`). Panics when the name has no definition, or
-/// more than one. A `spec/rule` name explicitly selects the rule of that spec's highest version.
+/// more than one: a replay rule named like a spec, Tastemaker or benchmark rule, a rule two specs hold, or any other pair.
 pub(crate) fn resolve(rule: &str, roots: &Roots) -> PathBuf {
     let specs = roots.package.join("specs");
-    if let Some((owner, local)) = rule.split_once('/') {
-        let directory = latest_version(&specs.join(owner)).join("rules").join(local);
-        assert!(
-            directory.join("rule.toml").is_file(),
-            "missing spec rule `{rule}`"
-        );
-        return directory;
-    }
     let mut defined: Vec<PathBuf> = if specs.is_dir() {
         std::fs::read_dir(&specs)
             .expect("the specs of the package")

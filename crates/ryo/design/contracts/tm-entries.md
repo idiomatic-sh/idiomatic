@@ -318,7 +318,6 @@ versioned rule with positive and negative scenarios. A design decision grants no
 
 | Review folder | Finding IDs | Listing disposition |
 |---|---|---|
-| domain/measure | · | `domain-measure` places `idiomatic.arch/domain@0.2.0` on the measure package. The instruments concept has no collections. |
 | domain/table | V10, V55, V60 | Corrected listing |
 | domain/tree | V61, V84 | Corrected listing |
 | domain/symbols | V9, V22, V28, V39, V40, V53, V54, V83 | Corrected listing |
@@ -386,6 +385,6 @@ relations, profiler package and prepared set described here.
 ## 11. Open items and not checked
 
 The integration gate requires both resolved manifests, all new releases and their placement controls to pass.
-CLI 0.14.3 passes RootPath, WorkerCount, CommandLine and the result of ryo_measure::instruments::service::off() from main to run.
+CLI 0.14.2 passes RootPath, WorkerCount, CommandLine and instruments from main to run.
 See tm-assets/proof/landing.txt for placement evidence. Runtime crossings, installation,
 Root and replay measurements are the builders' gates.

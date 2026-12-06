@@ -1,73 +1,5 @@
 # domain/measure: Technical Requirements
 
-## Measure crate directory structure
-
-```text
-idiomatic-sh-ryo-measure/
-├── Cargo.toml
-├── README.md
-├── benches/
-│   ├── performance.rs
-│   ├── suites.rs
-│   └── suites/
-│       └── instruments.rs
-├── src/
-│   ├── cases.rs
-│   ├── instruments.rs
-│   ├── lib.rs
-│   └── instruments/
-│       ├── constants.rs
-│       ├── interface.rs
-│       ├── service.rs
-│       ├── service_test.rs
-│       ├── types.rs
-│       └── types_test.rs
-└── tests/
-    ├── contracts.rs
-    ├── suites.rs
-    ├── support.rs
-    ├── fixtures/
-    │   └── instruments/
-    │       └── django-index-build/
-    │           ├── case.toml
-    │           └── span.toml
-    ├── suites/
-    │   ├── instruments.rs
-    │   └── instruments/
-    │       ├── check_paths.py
-    │       └── contract.rs
-    └── support/
-        ├── instruments.rs
-        └── instruments/
-            └── recorder.rs
-```
-
-### Source role ownership
-
-| Concept | Data or contract | Operations and their owner |
-|---|---|---|
-| `instruments` | Timing and counter records describe observations. | Implement the measurement contract and scoped recording operations. |
-
-The first tree is the package inventory. Use the [domain role rules](../../PATTERN.md#62-domain-roles-and-operation-ownership)
-for each role. The destination columns in [moves.tsv](moves.tsv) and [tests.tsv](tests.tsv) locate implementation and proof.
-
-
-The source inventory is the shipped measure package on the table branch. The target keeps its eight
-listed tests, `src/cases.rs`, adjacent unit tests and existing public surface. `tests/contracts.rs`
-loads the public Instruments suite. Move `listing_matches` and its native rustdoc-path checker together.
-Retain the generic adapter witness, exact paths, associated start type, clone/thread bounds, Off behavior
-and test-local recorder. The shared runner takes the old report parser and its regression tests.
-
-`benches/suites/instruments.rs` replays a captured sequence of point, outcome and row-count events
-from a pinned Django run through the adapter contract. Check event order and counts against the capture
-using the recorder. Keep the bare-loop, Off-span and Off-outcome N/4N comparisons and the exact
-instruction equality gate. Measure declares no allocator suite or normal dependency on a profiler.
-
-Each `benches/suites/` file implements `ReplayCase` for its production service. Run public contract
-cases as ordinary `#[test]` functions under the contracts target. The
-[domain test suites](../../PATTERN.md#domain-test-suites) define the roles and isolation rules.
-Each capture manifest pins its actual input and expected answers. The paths above are the build target.
-
 ## 0. Beads
 
 | Bead | What it tracks | State |
@@ -88,8 +20,8 @@ its `new` and calls it at its own named points. Each real tool is another adapte
 so they pay
 for no tool. The crate exposes only production items. Each crate counts allocations
 with dhat in its own test. It has no normal dependencies.
-Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure for its
-index-build point. Symbols keeps its caller-owned measurement. The runner is dev-only. Each test owns its mock.
+Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no
+normal dependency on measure. Measure has no Ryo dev-dependencies. Each test owns its mock.
 
 ## 2. Scope
 
@@ -108,7 +40,7 @@ index-build point. Symbols keeps its caller-owned measurement. The runner is dev
 |---|---|
 | point | a named place in a crate's code where a service calls `enter` and later `leave`: a public method, or a phase, stage, kernel or function inside one. |
 | `PointName` | the stable dotted name of a point, `<crate>.<point>`, dotted, first segment the crate (for example `operators.run`, `operators.kernel.antijoin.probe`); the emitting library supplies its prefix, including language libraries; shared language-contract points use language.*. |
-| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); constants.rs holds the static names constructed by `service::point_literal`. |
+| `<Crate>Point` | a crate's own enum of its points, in its `types.rs`, mapped by `From<<Crate>Point> for PointName` (for example to `operators.kernel.select`); constants.rs holds the static names constructed by `PointName::literal`. |
 | adapter | one implementation of `Instruments`. `InstrumentsOff` is the Off; the real tools are `ryo_profile`'s adapters. |
 | Off | an adapter whose inline enter returns Unmeasured and whose inline leave/outcome return unit and whose `Start` is zero-sized, so it vanishes after monomorphisation. |
 | outcome | a counted answer at a point (for example `refused`, `found`, `missing`), passed as `OutcomeName`. |
@@ -121,7 +53,7 @@ index-build point. Symbols keeps its caller-owned measurement. The runner is dev
 
 | Imports (Ryo crates) | Outside crates | Called by | Crossed per |
 |---|---|---|---|
-| none | none (dev: divan =0.1.21) | every crate's measuring service; the edges compose `service::off()`; each crate tests with a local mock | point (per call, request, file, job or step; never per cell, row, element or token) |
+| none | none (dev: divan =0.1.21) | every crate's measuring service; the edges compose `InstrumentsOff::new()`; each crate tests with a local mock | point (per call, request, file, job or step; never per cell, row, element or token) |
 
 ## 5. Contract
 
@@ -165,8 +97,13 @@ outbound/profile/spec.md section 10 for the package and tools.
 /// every composition passes (the product, every plain gate image, `Linter::new`, the `ryo` binary). Derives Clone, Copy,
 /// Debug, Default.
 pub struct InstrumentsService;
+/// Product name for the zero-work service, also re-exported at the root.
+pub use InstrumentsService as InstrumentsOff;
 /// Constructs the default adapter for product compositions.
-pub const fn off() -> InstrumentsService { InstrumentsService }
+impl InstrumentsService {
+    /// Builds the Off; `const`, so a static can hold it. Takes nothing, never fails.
+    pub const fn new() -> Self { Self }
+}
 /// Makes point calls compile away in product compositions.
 impl Instruments for InstrumentsService {
     /// Carries no runtime state across a span.
@@ -199,11 +136,10 @@ names its `OutcomeName` values as `pub(crate) const` items of the concept's `con
 The enum lives in types.rs. Each caller
 counts each with `outcome(point, OUTCOME)`; no call site writes the literal.
 
-The instruments concept defines its four opaque scalars in `types.rs` and exercises their conversions in `types_test.rs`. Both From conversions preserve the value.
+Each opaque scalar lives in its own value directory. Both From conversions preserve the value.
 Static per-library points such as python.walk.syntax and typescript.walk.syntax retain their library prefixes.
 Shared language-contract points use language.*. The Instruments methods take the same PointName in both cases.
-Point and outcome names support constant construction. The public factories validate UTF-8 in the
-service and pass validated text to private, direct representation constructors in the owning types module. Row counts use their u64 conversions.
+Point and outcome names support constant construction. Row counts use their u64 conversions.
 The private service tests exercise Off directly on both workers.
 The two Off cases run through the succeeds runner and shared CASES support.
 
@@ -229,7 +165,7 @@ Feature: the Off costs nothing
     Then both are 0 bytes
 
   Scenario: the Off keeps the tool contract
-    Given service::off()
+    Given InstrumentsOff::new()
     When its own service test directly enters nested spans on two workers
     Then every enter is balanced by a leave, outcome is accepted anywhere, and nothing panics
 
@@ -271,20 +207,11 @@ the product).
 The benchmark measures the Off span and outcome calls against the bare loop at N and 4N.
 Upgrades sections 1–7 assign their implementations to other crates. Measure supplies the injected contract.
 
-The isolated `measure.instruments.span` replay times the shipped `InstrumentsOff` adapter's
-`enter` and `leave` on the captured Django arguments. The fixture records one completed
-`table.row_lookup.build` span, with 1,043 rows in and 1,043 out. Preparation drives the
-same calls through an independent recorder and compares the point name, call count and
-both row counts with the manifest. The timed adapter’s return type guarantees `Unmeasured`. This case times the production
-adapter. Only preparation observes dispatch events. I11 compares the Off and bare instruction
-probes to check elimination of instrumentation work. Table's own replay measures index
-construction and checks the resulting postings.
-
 ## 9. Dependency injection and measurement
 
 | Constructor | Takes (each collaborator and its trait) | Composed by |
 |---|---|---|
-| `service::off` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, ordinary unit tests and benchmarks measuring Off overhead |
+| `InstrumentsOff::new` | nothing (zero-sized) | every default composition: `Linter::new`, the `ryo` binary, every plain gate image's `main`, every crate's bench and tests |
 
 | Never builds or reaches for itself | Handed in instead |
 |---|---|
@@ -310,7 +237,7 @@ own). It is measured by its own bench and out of process by crate like every oth
 |---|---|---|---|---|
 | 1 | How the tools reach a crate: a wrapper at the edge (design A) or ports in every service's `new` (design B)? | B: the tools are injected through every measuring service's `new`, Off in the product | Accepted | each crate sees inside itself (a kernel, a stage) and the Off compiles away; owner: "B" |
 | 2 | One kit holding every tool, or one port per tool? | One injected thing; decision 8 makes it one adapter of one trait | Accepted | owner: "we should have a data structure which holds all of our tools and we inject that" |
-| 3 | Who imports measure? | Measured services receive Instruments. Languages import its language-contract re-export. Table imports measure for its index-build point. Symbols keeps its existing caller-owned measurement. | Made | The import graph places real tools in outbound/profile. |
+| 3 | Who imports measure? | Measured services receive Instruments. Languages import its language-contract re-export. Table and symbols have no normal dependency on measure. | Made | The import graph places real tools in outbound/profile. |
 | 4 | Where allocation counts come from? | `dhat`, as build 139: each allocation test's binary declares `#[global_allocator] static ALLOC: dhat::Alloc = dhat::Alloc;` and reads `dhat::HeapStats::get().total_blocks`; this crate holds no allocator | Made | the code's way: 2a207464c:crates/ryo/Cargo.toml:80-81 (`unsafe_code = "forbid"`) and core/src/outbound/scheduler/fixtures/fake.rs:53-55 (`dhat` is build 139's counter) |
 | 5 | A separate family of metered images, the bar images untouched? | Yes: `*_metered` images compose real tools; the bar images stay byte for byte `InstrumentsOff` | Made | the bar is measured with no tool in it |
 | 6 | Drop the dormant step ledger instead of moving it? | Yes: runs, CPU and self CPU, rows in and rows out per point come back as the clock's and the counts' METER rows; the ledger's per-program split, cached-read exclusion and same-node nesting rule are not kept | Made | its `configure` is called nowhere, so it never runs (mechanisms.md M46) |

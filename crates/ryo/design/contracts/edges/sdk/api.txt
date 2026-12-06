@@ -294,7 +294,7 @@ pub fn ryo::linter::cache::KeptRun::skipped(&self, &ryo_language::RootPath) -> r
 # The paired SDK registrar implements the typed provider callback before metadata erasure.
 # This crate IMPLEMENTS `ryo_language::LanguageRegistration`, `ryo_lint::QueryHeadingsPort`, `ryo_lint::RefusalPort`,
 #   `ryo_lint::inbound::use_cases::lint::interface::LintUseCase` and `ryo::linter::cache::KeptRun`.
-# Measuring: `Linter::new` composes `ryo_measure::instruments::service::off()` for plain callers; `Linter::instrumented` takes the
+# Measuring: `Linter::new` composes `InstrumentsOff::new()` for plain callers; `Linter::instrumented` takes the
 #   caller's kit (the metered images pass the real tools of `ryo_profile`); a clone goes to every service's `new`. The SDK CALLS
 #   `Instruments::enter` and `leave` at its two private points (`sdk.linter.new`, `sdk.linter.lint`) and never `lines`; the
 #   metered image that built the real kit writes its METER rows. Owner (D6): "we want maxium instrumentation so we can

@@ -13,7 +13,7 @@ _LINT_PARTS = [
     # (K1): the kit and every
     # part injects through `new` (operators' kernels and stops, plan's passes and partition, screen's price, clauses
     # and witness run, execute's screening pass, project's spread), which the probe already composes
-    "ryo_measure::instruments::service::off",  # (owner: "simplify it"): was `Kit::all_off`
+    "ryo_measure::instruments::service::InstrumentsService::new",  # (owner: "simplify it"): was `Kit::all_off`
     "ryo_operators::kernels::service::KernelsService::new",
     "ryo_operators::stops::service::StopsService::new",
     "ryo_plan::passes::service::PassesService::new",
@@ -338,11 +338,11 @@ use ryo_corpus::outbound::corpus::interface::CorpusPort;
 pub fn got<T, E>(r: Result<T, E>) -> T { match r { Ok(t) => t, Err(_) => todo!() } }
 
 // ---------------------------------------------------------------- the edges' marker types (sheets 5j)
-pub type Kit = ryo_measure::InstrumentsOff;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
+pub type Kit = ryo_measure::instruments::service::InstrumentsOff;  // SIMPLER 29 Nov (owner: "simplify it"): was `AllOff`; the alias keeps its local name
 /// PROFILING 29 Nov: the kit every service takes through `new`; PRODUCT-ALLOFF 29 Nov (owner, on O8: "wrong"): `AllOff` (SIMPLER 29 Nov: `InstrumentsOff`) in the
 /// product and every gate image, every slot Off, RunCounters included
 pub fn kit() -> Kit {
-    ryo_measure::instruments::service::off()
+    ryo_measure::instruments::service::InstrumentsOff::new()
 }
 pub type Ops = ryo_operators::operator_catalog::service::OperatorCatalogService<Kit>;
 pub type Cmp = ryo_operators::compare::service::CompareService<Kit>;

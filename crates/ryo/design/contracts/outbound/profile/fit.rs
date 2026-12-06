@@ -192,7 +192,7 @@ impl Instruments for RunClocks {
         entry.1 += spent;
     }
     fn outcome(&self, point: PointName, outcome: OutcomeName) {
-        const EPOCH_COMPLETE: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"epoch_complete");
+        const EPOCH_COMPLETE: OutcomeName = OutcomeName::literal(b"epoch_complete");
         if <&'static str>::from(point) == "lint.lint" && outcome == EPOCH_COMPLETE {
             self.publish_epoch();
             return;
@@ -310,7 +310,7 @@ fn printed_after_run<P: RunClocksPort>(adapter: P) -> (MeterLines, ClocksLine) {
 /// A measured service as every engine crate writes it: the adapter through `new`, a point around its work, a clone
 /// moved to a worker (mirrors `pub fn leave(start: ThreadTime, kind: &str, rows: usize, ran: bool) {` @2a207464c:crates/ryo/crates/values/src/profile.rs:113).
 fn service<I: Instruments>(instruments: I) {
-    const WALK: PointName = ryo_measure::instruments::service::point_literal(b"language.walk");
+    const WALK: PointName = PointName::literal(b"language.walk");
     let start = instruments.enter(WALK);
     let worker = instruments.clone();
     let joined = std::thread::spawn(move || {
@@ -587,8 +587,8 @@ fn refused_windows() {
 
 /// Exercise accepted/refused with zero output rows and independent per-point totals (entry.rs:319-336).
 fn supplied_outcomes() {
-    const ACCEPTED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"accepted");
-    const REFUSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused");
+    const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted");
+    const REFUSED: OutcomeName = OutcomeName::literal(b"refused");
     let kit = factory::counts();
     for name in ["alpha.judge", "beta.lower"] {
         let point = PointName::from(name);

@@ -340,7 +340,7 @@ Feature: validate one query
 | `validate.validate.locate` (`Locate`) | `CheckPort::locate`, on an unknown kind only | no |
 | `validate.validate.summary` (Summary) | check adapter, on success only | zero |
 
-The four private OutcomeName constants use ryo_measure::instruments::service::outcome_literal in validate/constants.rs. Select them in types.rs.
+The four private OutcomeName constants use OutcomeName::literal in validate/constants.rs. Select them in types.rs.
 
 Places with deliberately no point: tokens and grammar inside the check (per token; ryoql measures its own).
 

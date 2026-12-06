@@ -106,10 +106,6 @@ def resolve(lib, rest):
     c = bylib[lib]
     full = f"{lib}::{rest}"
     if full in c.defs: return c, c.defs[full]
-    for module, target, alias in c.uses:
-        exported = "::".join([lib, *module, alias or target.split("::")[-1]])
-        if exported == full and target in c.defs:
-            return c, c.defs[target]
     name = rest.split("::")[-1]
     if not name[:1].isupper(): return None
     tgt = sw.REEXPORT.get(lib, {}).get(name)

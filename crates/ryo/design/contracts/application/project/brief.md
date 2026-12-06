@@ -623,7 +623,7 @@ of shared frozen project tables outside vec open; keep the twelve answer cells a
       project tables
       `ProjectTables::file_tables` lends, counted by execute's scan in `ScanCounters.visit_projects`, as build 139's
       visit counts it, check_session.rs:1405)
-   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `ryo_measure::instruments::service::off()`
+   BENCH: benches/performance.rs (divan, harness = false) through the crate's public `new` with `InstrumentsOff::new()`
       and local benchmark inputs: `project_population/project_population`, `receive/receive`, `cross_file/cross_file`,
       `spread/spread`, `budget/check`, over the local language mock, each at N and 4N printing ns-per-element,
       ns-per-element-4n,

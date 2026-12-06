@@ -251,10 +251,10 @@ def check_static(folder, files, out):
                 say("N36", f"map public method {method} to its bench target and fixture invocation")
     if folder in {"edges/cli", "edges/sdk"}:
         before = api.partition("# NO LONGER PUBLIC")[0]
-        composition = r"Linter::new`? composes" if folder.endswith("sdk") else r"main`? passes"
-        factory = r"ryo_measure::instruments::service::off\(\)"
-        if not re.search(composition + r" `?" + factory, before):
-            say("N53", "default entry lacks its ryo_measure::instruments::service::off() composition")
+        product = r"Linter::new`? composes `?(?:ryo_measure::)?InstrumentsOff::new" if folder.endswith("sdk") else (
+            r"main`? passes `?(?:ryo_measure::)?InstrumentsOff::new")
+        if not re.search(product, before):
+            say("N53", "default entry lacks its InstrumentsOff composition")
         if folder.endswith("sdk"):
             signature = next((line for _, line in items if "Linter::instrumented<" in line), "")
             kits = re.findall(r"(\w+): ryo_measure::(?:instruments::interface::)?Instruments\b", signature)
@@ -357,7 +357,8 @@ def check_static(folder, files, out):
             say("one-off", "measure lists no `Instruments` trait")
         service = "ryo_measure::instruments::service::InstrumentsService"
         declarations = {line for _, line in items}
-        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff"):
+        for required in (f"pub struct {service}", f"pub use {service} as InstrumentsOff",
+                         f"pub use ryo_measure::instruments::service::InstrumentsOff = {service}"):
             if required not in declarations:
                 say("one-off", f"measure lacks `{required}`")
         for _, l in items:

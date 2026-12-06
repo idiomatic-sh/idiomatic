@@ -104,7 +104,7 @@ pub trait cache::KeptRun: ryo_lint::KeptRunPort {
 ### 5.3 Factories (how an edge builds it)
 
 ```rust
-/// The store that keeps nothing: lint's `kept_run::factory::off(ryo_measure::instruments::service::off())`, no key made, no read. A one-call process
+/// The store that keeps nothing: lint's `kept_run::factory::off(InstrumentsOff::new())`, no key made, no read. A one-call process
 /// passes it; `query::run` composes it.
 pub fn cache::off() -> impl cache::KeptRun;
 /// The store that reuses within the process: lint's `kept_run::factory::cached` over the cache's `memory`. A
@@ -208,7 +208,7 @@ physical receipt that cannot represent a native path declines replay. Registrati
 Images call Linter::instrumented with their kit and fifth report argument. Plain images pass InstrumentsOff.
 Each verification keeps one linter and its session accumulator across epochs. A fresh run constructs another linter.
 Use cache::memory_with for reuse, cache::at_with for warm/edit disk runs, and cache::off for one-call cold runs.
-query::operator_word calls OperatorCatalogService::new(ryo_measure::instruments::service::off()).word(name) in validate/composition.rs.
+query::operator_word calls OperatorCatalogService::new(InstrumentsOff::new()).word(name) in validate/composition.rs.
 
 The SDK passes the caller’s session report into lint. A local double verifies report forwarding.
 

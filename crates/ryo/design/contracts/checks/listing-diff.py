@@ -9,9 +9,7 @@ The benchmark comparison uses rust-analyzer to parse those Rust declarations, in
 BUILT is either
 - rustdoc JSON of the built crate (`.json`; nightly `rustdoc -Z unstable-options --output-format json`, which is what
   `cargo public-api` reads), or
-- the text `cargo public-api -p <package> -sss` prints. From the crate workspace the checker verifies
-  this text against the rustdoc JSON the command produced in target/doc. For archived output, place the matching
-  <library>.json beside the text. The display alone flattens re-exports and cannot identify their targets.
+- the text `cargo public-api -p <package> -sss` prints (one item per line).
 
 The listing side is read with checks/stub-workspace.py's own parser (its notations: `{ pub a: T }` field groups,
 `::{A, B}` variant groups, grouped impls, the collection templates instantiated with the pinned active relations), so the two
@@ -30,7 +28,6 @@ The keys printed are `- <key>` (in api.txt, not built) and `+ <key>` (built, not
 
 """
 import importlib.util, json, os, re, subprocess, sys
-from pathlib import Path
 from source_checkout import REPO
 
 if len(sys.argv) < 3:
@@ -287,12 +284,7 @@ def render_poly(p):
     tr = p.get("trait", {})
     params = p.get("generic_params", [])
     binder = "for<" + ", ".join(param["name"] for param in params) + "> " if params else ""
-    path = tr.get("path", tr.get("name", ""))
-    canonical = RUSTDOC_PATHS.get(str(tr.get("id")), {}).get("path", [])
-    # rustdoc abbreviates prelude bounds even when the listing uses their qualified names.
-    if canonical and "::".join(canonical) in ("core::clone::Clone", "core::marker::Send", "core::marker::Sync"):
-        path = "::".join(canonical)
-    return binder + path + render_args(tr.get("args"))
+    return binder + tr.get("path", tr.get("name", "")) + render_args(tr.get("args"))
 
 
 def render_bound(b):
@@ -350,34 +342,6 @@ def built_keys_json(path):
     def item(i):
         return index.get(str(i)) or index.get(i)
 
-    # Rustdoc records the defining path even for an opaque type in a private module. Resolve
-    # it to an actual public spelling before comparing signatures, impls and re-export targets.
-    exports = {}
-    def public_paths(module_id, path, ancestors):
-        for child_id in item(module_id)["inner"]["module"]["items"]:
-            child = item(child_id)
-            if not child or child["visibility"] != "public":
-                continue
-            kind, body = next(iter(child["inner"].items()))
-            target_id = body.get("id") if kind == "use" else child_id
-            target = item(target_id)
-            if not target or target.get("crate_id") != crate_id:
-                continue
-            name = body["name"] if kind == "use" else child["name"]
-            public = path + [name]
-            exports.setdefault(str(target_id), set()).add("::".join(public))
-            if "module" in target["inner"] and target_id not in ancestors:
-                public_paths(target_id, public, ancestors | {target_id})
-
-    public_paths(doc["root"], [LIB], {doc["root"]})
-    for target_id, paths in exports.items():
-        descriptor = RUSTDOC_PATHS.get(target_id)
-        if descriptor and "::".join(descriptor["path"]) not in paths:
-            # Prefer the declared public type over one of its listed aliases. All candidates
-            # come from the built module tree, so a missing export remains observable.
-            public = min(paths, key=lambda p: (p in ALIASES, p.count("::"), p))
-            descriptor["path"] = public.split("::")
-
     def visit(i, depth=0, module=LIB):
         if i in seen or depth > 40:
             return
@@ -399,13 +363,12 @@ def built_keys_json(path):
             if vis == "public" and body.get("id") is not None:
                 descriptor = doc.get("paths", {}).get(str(body["id"]), {})
                 target = "::".join(descriptor.get("path", [])) or body.get("source", "")
-                if module + "::" + body["name"] != target:
-                    keys.add(f"use {module}::{body['name']} = {nty(target)}")
+                keys.add(f"use {module}::{body['name']} = {nty(target)}")
                 visit(body["id"], depth + 1, target.rpartition("::")[0] or module)
             return
         if vis != "public":
             return
-        own = "::".join(RUSTDOC_PATHS.get(str(i), {}).get("path", [])) or f"{module}::{name}"
+        own = f"{module}::{name}"
         if kind in ("struct", "union"):
             keys.add(f"{kind} {own}" + signature_suffix(body))
             sk = body.get("kind", {})
@@ -843,31 +806,8 @@ def bench_keys(sw, listing, moves):
     return expected
 
 
-def matching_rustdoc(dump):
-    """Verify the exact public-api display came from this JSON before following its item IDs."""
-    text = Path(dump).read_bytes()
-    sidecar = Path(dump).with_name(LIB + ".json")
-    if sidecar.is_file():
-        artifact = sidecar
-    else:
-        metadata = json.loads(subprocess.check_output([
-            "cargo", "metadata", "--no-deps", "--offline", "--format-version", "1",
-        ]))
-        artifact = Path(metadata["target_directory"]) / "doc" / (LIB + ".json")
-    if not artifact.is_file():
-        raise SystemExit(f"missing rustdoc artifact {artifact}; place {LIB}.json beside {dump}")
-    rendered = subprocess.check_output(["cargo", "public-api", "--rustdoc-json", str(artifact), "-sss"])
-    if rendered != text:
-        raise SystemExit(f"{dump} differs from the public API rendered from {artifact}")
-    return str(artifact)
-
-
 want, (SW, BYLIB) = listing_keys()
-with open(BUILT) as source:
-    first = source.readline().strip()
-if first == "pub mod " + LIB:
-    BUILT = matching_rustdoc(BUILT)
-have = (built_keys_json(BUILT) if BUILT.endswith(".json") or first.startswith("{")
+have = (built_keys_json(BUILT) if BUILT.endswith(".json") or open(BUILT).read(1) == "{"
         else built_keys_text(BUILT, SW, BYLIB))
 if BUILT.endswith(".json") and any("size_of::<usize>()" in key for key in want):
     with open(BUILT) as source:

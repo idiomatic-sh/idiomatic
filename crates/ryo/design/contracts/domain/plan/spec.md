@@ -981,8 +981,8 @@ Record the 64 ms observer and 19 ms empty-epoch removals, the remaining part of 
 | `plan.logical` (`Logical`) | `Lower::logical` | yes: rules / nodes |
 | `plan.judge` (`Judge`) | `Lower::judge` | typed count in JudgedQuery; accepted/refused outcome |
 
-In lower/types.rs define `const ACCEPTED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"accepted")` and
-`const REFUSED: OutcomeName = ryo_measure::instruments::service::outcome_literal(b"refused")`. Call Instruments::outcome once at Judge per
+In lower/types.rs define `const ACCEPTED: OutcomeName = OutcomeName::literal(b"accepted")` and
+`const REFUSED: OutcomeName = OutcomeName::literal(b"refused")`. Call Instruments::outcome once at Judge per
 judgment and once at Lower per emitting rule’s final decision, including accepted zero-step judgments.
 Record step quantities separately from these counts.
 

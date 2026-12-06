@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use ryo_measure::instruments::service;
 use ryo_measure::{
     Instruments, InstrumentsOff, OutcomeName, PointName, RowsIn, RowsOut, Unmeasured,
 };
@@ -80,7 +79,7 @@ struct MeasuredWalk<I: Instruments> {
 
 impl<I: Instruments> WalkEngine for MeasuredWalk<I> {
     fn walk(&self, rows: RowsIn) -> RowsOut {
-        let start = self.instruments.enter(service::point_literal(b"language.walk"));
+        let start = self.instruments.enter(PointName::literal(b"language.walk"));
         let made = RowsOut::from(u64::from(rows));
         self.instruments.leave(start, rows, made);
         made
@@ -97,11 +96,11 @@ fn linked<I: Instruments>(instruments: I) -> Arc<dyn WalkEngine> {
 /// `'static` written by the caller (mirrors `pub fn enter(node: usize, input: usize) -> Option<ThreadTime> {`
 /// @2a207464c:crates/ryo/crates/values/src/profile.rs:83): the `Start` is moved across the work and handed back.
 fn operator_point<I: Instruments>(kit: &I, rows: &[u64]) -> usize {
-    let start = kit.enter(service::point_literal(b"operators.kernel.select"));
+    let start = kit.enter(PointName::literal(b"operators.kernel.select"));
     let kept = rows.iter().filter(|row| **row % 2 == 0).count();
     kit.leave(start, RowsIn::from(u64::try_from(rows.len()).unwrap_or(u64::MAX)), RowsOut::from(u64::try_from(kept).unwrap_or(u64::MAX)));
     let worker = kit.clone();
-    let joined = std::thread::spawn(move || worker.outcome(service::point_literal(b"operators.kernel.select"), service::outcome_literal(b"kept"))).join();
+    let joined = std::thread::spawn(move || worker.outcome(PointName::literal(b"operators.kernel.select"), OutcomeName::literal(b"kept"))).join();
     if joined.is_err() { 0 } else { kept }
 }
 
@@ -116,9 +115,10 @@ fn listed_adapters() -> usize {
     fn adapter<I: Instruments>(instruments: I) -> I {
         instruments
     }
-    let off: InstrumentsOff = adapter(service::off());
+    let off: InstrumentsOff = adapter(InstrumentsOff::new());
     let qualified: ryo_measure::instruments::service::InstrumentsService = off;
-    let start: Unmeasured = qualified.enter(service::point_literal(b"measure.probe"));
+    let alias: ryo_measure::instruments::service::InstrumentsOff = qualified;
+    let start: Unmeasured = alias.enter(PointName::literal(b"measure.probe"));
     off.leave(start, RowsIn::from(0), RowsOut::from(0));
     let ledger = StepLedger { steps: Arc::default() };
     witness(&off);
@@ -155,7 +155,7 @@ impl Instruments for CountsOnly {
 fn local_worker_cases() {
     let ledger = StepLedger { steps: Arc::default() };
     check_constants::<1>(&ledger);
-    worker_spans(service::off()).unwrap();
+    worker_spans(InstrumentsOff::new()).unwrap();
     worker_spans(ledger.clone()).unwrap();
     let leaves: usize = ledger.steps.lock().unwrap().values().map(|point| point.leaves).sum();
     assert_eq!(leaves, 5); // one local span and four spans in the local two-worker exercise
@@ -171,9 +171,9 @@ struct StaticInputs<const N: usize>;
 
 impl<const N: usize> StaticInputs<N> {
     /// The library owns the static spelling at declaration.
-    const WALK: PointName = service::point_literal(b"language.walk");
+    const WALK: PointName = PointName::literal(b"language.walk");
     /// Const outcome literals need no allocation.
-    const OK: OutcomeName = service::outcome_literal(b"ok");
+    const OK: OutcomeName = OutcomeName::literal(b"ok");
 
 }
 
@@ -181,9 +181,9 @@ impl<const N: usize> StaticInputs<N> {
 fn worker_spans<I: Instruments>(kit: I) -> std::thread::Result<()> {
     std::thread::scope(|scope| {
         let run = || {
-            let outer = kit.enter(service::point_literal(b"measure.outer"));
-            let inner = kit.enter(service::point_literal(b"measure.inner"));
-            kit.outcome(service::point_literal(b"measure.inner"), service::outcome_literal(b"refused"));
+            let outer = kit.enter(PointName::literal(b"measure.outer"));
+            let inner = kit.enter(PointName::literal(b"measure.inner"));
+            kit.outcome(PointName::literal(b"measure.inner"), OutcomeName::literal(b"refused"));
             kit.leave(inner, RowsIn::from(5), RowsOut::from(3));
             kit.leave(outer, RowsIn::from(17), RowsOut::from(11));
         };

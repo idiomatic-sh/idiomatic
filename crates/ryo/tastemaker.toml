@@ -682,10 +682,12 @@ distribution = "absent"
 
 [[specs]]
 alias = "domain-measure"
-spec = "idiomatic.arch/domain"
+spec = "idiomatic.ryo/legacy-domain"
 include = ["crates/domain/idiomatic-sh-ryo-measure"]
 [specs.params]
-collections = []
+local-contracts = ["instruments"]
+contracts = ["instruments"]
+item-trait = []
 domain-packages = { variable = "domain-packages" }
 internal-packages = { variable = "internal-packages" }
 
@@ -744,15 +746,6 @@ test-contracts = [
 ]
 apart = "crates/languages"
 allowed-paths = [
-  # These named dev boundaries decode OS arguments and external artifact/Divan formats, or render errors.
-  "crates/benchmark/replay-core/src/arguments.rs",
-  # The public artifact view exchanges file names, byte slices and counts with package-owned fixture decoders.
-  "crates/benchmark/replay-core/src/capture.rs",
-  # A capture's external operation name also appears in the bench command line and its report records.
-  "crates/benchmark/replay-core/src/operation.rs",
-  "crates/benchmark/replay-core/src/outbound/capture/adapters/toml/schemas.rs",
-  "crates/benchmark/replay-core/src/report.rs",
-  "crates/benchmark/replay-core/src/error.rs",
   "**/*_test.rs",
   "**/src/inbound/use_cases/*/acceptance.rs",
   "**/tests/**",
@@ -1541,10 +1534,6 @@ field = [
 rule = "idiomatic.ryo/no-path-to"
 include = ["crates/**/*.rs", "benchmarks/lint_images/bin/*.rs"]
 [rules.params]
-owned = [
-  { file = "crates/benchmark/replay-core/src/collector.rs", target = "std::time::Instant" },
-  { file = "crates/benchmark/replay-core/src/collector.rs", target = "cpu_time::ThreadTime" },
-]
 bans = [
   { scope = "crates/**/*.rs", exclude = "__no_file__", forbidden = "{ryo_*::fixtures::*,ryo_*::*::fixtures::*,ryo_*::cases::*,ryo_language::contract::*}" },
   { scope = "crates/inbound/idiomatic-sh-ryo-lint/src/**/*.rs", exclude = "{**/*_test.rs,**/fixtures.rs,**/fixtures/**}", forbidden = "{ryo_ryoql::*Check,ryo_ryoql::*CheckService,ryo_ryoql::*check,ryo_ryoql::*check_parsed}" },
@@ -1599,11 +1588,6 @@ description = "A use of the contract the compiler accepts: every relation answer
 case = "{accepted}"
 
 [[templates]]
-template = "idiomatic.ryo/rustdoc-listing-probe"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py"
-description = "Walk the built rustdoc index from measure's public API test."
-
-[[templates]]
 template = "idiomatic.arch/local-test-support"
 file = "crates/outbound/idiomatic-sh-ryo-language/tests/allocating/mod.rs"
 description = "The allocation target owns its language double, engines and allocation comparison."
@@ -1653,18 +1637,6 @@ version = "0.2.0"
 template = "idiomatic.arch/cargo-lock"
 file = "Cargo.lock"
 description = "The product's Cargo.lock, committed so every build resolves the same dependencies."
-
-[[templates]]
-template = "idiomatic.ryo/joined-workspace"
-file = "joined/Cargo.toml"
-description = "The refactored crates integrated so far, including their development tooling."
-[templates.params]
-version = "0.2.0"
-
-[[templates]]
-template = "idiomatic.arch/cargo-lock"
-file = "joined/Cargo.lock"
-description = "The offline dependency resolution for the joined refactor crates."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
@@ -1718,8 +1690,8 @@ description = "One of the lock files asymptote writes: the findings accepted for
 [[templates]]
 template = "idiomatic.arch/unchecked"
 file = "design/contracts/{*artifact}"
-count = 1499
-description = "The reviewed contract snapshot, measure build ledger and package layout checks, including source examples and two archived workspace manifest listings."
+count = 1496
+description = "The reviewed contract snapshot, including its source examples and the checks run by the design-contracts tool. The two archived workspace manifests remain source listings."
 
 [[templates]]
 template = "idiomatic.arch/unchecked"
@@ -1773,105 +1745,3 @@ template = "idiomatic.arch/doc-page"
 file = "crates/domain/AGENTS.md"
 params = { page = "AGENTS" }
 description = "Contributor instructions that route domain work to the shared ownership skill."
-
-[[specs]]
-alias = "measure-benchmarks"
-spec = "idiomatic.ryo/domain-benchmarks"
-include = ["crates/domain/idiomatic-sh-ryo-measure"]
-
-[[rules]]
-alias = "domain-measure-files"
-rule = "idiomatic.ryo/domain-package-files"
-include = ["crates/domain/idiomatic-sh-ryo-measure/**"]
-[rules.params]
-links = []
-inventory = [
-  { path = "crates/domain/idiomatic-sh-ryo-measure/Cargo.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/README.md" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/performance.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/benches/suites/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/cases.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/constants.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/interface.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/service_test.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/instruments/types_test.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/src/lib.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/contracts.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/case.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/check_paths.py" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments/contract.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs" },
-  { path = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments/recorder.rs" },
-]
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/fixtures/instruments/django-index-build/span.toml"
-description = "The production span records declared by the sibling capture manifest."
-
-[[rules]]
-rule = "idiomatic.ryo/must-use-reason"
-include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
-
-[[rules]]
-rule = "idiomatic.ryo/nonblank-ignore-reason"
-include = ["crates/**/*.rs", "cli/**/*.rs", "languages/**/*.rs", "benchmarks/**/*.rs"]
-
-[[specs]]
-spec = "idiomatic.ryo/replay-runner"
-include = ["crates/benchmark/replay"]
-description = "Shared development-only replay runner, capture source, sample collector and their executable proofs."
-
-[[specs]]
-spec = "idiomatic.ryo/replay-core"
-include = ["crates/benchmark/replay-core"]
-description = "Instrument-independent capture verification, sample collection and report format."
-
-[[rules]]
-rule = "idiomatic.ryo/replay-core-owner"
-include = ["**/Cargo.toml"]
-description = "All package replays use the typed facade except measure's bootstrap bench."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs"
-description = "External Rust declarations for the native measure target."
-
-[[templates]]
-template = "idiomatic.arch/unchecked"
-file = "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs"
-description = "External Rust declarations for the native measure target."
-
-[[rules]]
-alias = "domain-measure-native-module-declarations"
-rule = "idiomatic.ryo/native-module-declarations"
-include = [
-  "crates/domain/idiomatic-sh-ryo-measure/benches/suites.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/suites.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/suites/instruments.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/support.rs",
-  "crates/domain/idiomatic-sh-ryo-measure/tests/support/instruments.rs",
-]
