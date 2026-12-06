@@ -26,26 +26,45 @@ fn relative(top: &Path, path: &Path) -> Result<PathBuf, RepositoryError> {
     let relative = if let Ok(relative) = absolute.strip_prefix(top) {
         relative.to_path_buf()
     } else {
-        let actual_top = top
-            .canonicalize()
-            .map_err(|error| RepositoryError::Failed {
-                reason: error.to_string(),
-            })?;
-        absolute
-            .ancestors()
-            .skip(1)
-            .find_map(|ancestor| {
-                let resolved = ancestor.canonicalize().ok()?;
-                let local = resolved.strip_prefix(&actual_top).ok()?;
-                Some(local.join(absolute.strip_prefix(ancestor).ok()?))
-            })
-            .ok_or_else(|| RepositoryError::Failed {
-                reason: format!(
-                    "file '{}' is outside repository '{}'",
-                    path.display(),
-                    top.display()
-                ),
-            })?
+        let actual_top = dunce::canonicalize(top).map_err(|error| RepositoryError::Failed {
+            reason: error.to_string(),
+        })?;
+        let mut local_path = None;
+        for ancestor in absolute.ancestors().skip(1) {
+            let resolved = match dunce::canonicalize(ancestor) {
+                Ok(resolved) => resolved,
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                    ) =>
+                {
+                    continue;
+                }
+                Err(error) => {
+                    return Err(RepositoryError::Failed {
+                        reason: error.to_string(),
+                    });
+                }
+            };
+            if let Ok(local) = resolved.strip_prefix(&actual_top) {
+                let suffix =
+                    absolute
+                        .strip_prefix(ancestor)
+                        .map_err(|error| RepositoryError::Failed {
+                            reason: error.to_string(),
+                        })?;
+                local_path = Some(local.join(suffix));
+                break;
+            }
+        }
+        local_path.ok_or_else(|| RepositoryError::Failed {
+            reason: format!(
+                "file '{}' is outside repository '{}'",
+                path.display(),
+                top.display()
+            ),
+        })?
     };
     if relative.as_os_str().is_empty() {
         return Err(RepositoryError::Failed {
