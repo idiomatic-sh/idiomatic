@@ -67,7 +67,7 @@ enum Scene {
     FailedAfterWarm,
     /// Two tools checked, then a file only `docs` reads is edited and `docs` prints no SARIF log: a check, `up`, and
     /// a second check.
-    FailedBesideReused,
+    FailureBesideSuccess,
 }
 
 /// `new/accepted/resolved verdict runs`, the tools' runs counted.
@@ -184,13 +184,13 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         expect: Expect::Value(std::borrow::Cow::Borrowed("0/0/0 Undetermined ran 1")),
     },
     Case {
-        name: CaseName("a_check_whose_inputs_did_not_move_reads_no_input_contents"),
+        name: CaseName("an_unchanged_file_stat_reuses_only_its_freshness_digest"),
         word: Word::Succeeds,
         input: || Scene::Unread,
         expect: Expect::Value(std::borrow::Cow::Borrowed("ran; 0 contents read")),
     },
     Case {
-        name: CaseName("an_edit_runs_again_only_the_tools_whose_inputs_hold_it"),
+        name: CaseName("an_edit_still_runs_every_selected_tool"),
         word: Word::Succeeds,
         input: || Scene::OneInputEdited,
         expect: Expect::Value(std::borrow::Cow::Borrowed("lint ran, docs ran")),
@@ -218,7 +218,7 @@ const CASES: &[Case<Input, Value, Failure>] = &[
             "after_a_failing_check_up_reports_the_failed_tool_and_other_selected_tools_run_again",
         ),
         word: Word::Succeeds,
-        input: || Scene::FailedBesideReused,
+        input: || Scene::FailureBesideSuccess,
         expect: Expect::Value(std::borrow::Cow::Borrowed(
             "check: lint ran, docs failed; up: 1 tool(s) failed in the last check, `docs` among them; again: lint ran, docs failed; lint ran 2",
         )),
@@ -325,7 +325,7 @@ fn initial(scene: Input) -> Scenario {
             }
         }
         Scene::RangeKept | Scene::RangeMoved => reading_a_range(),
-        Scene::OneInputEdited | Scene::FailedBesideReused => two_tools(),
+        Scene::OneInputEdited | Scene::FailureBesideSuccess => two_tools(),
         Scene::ImprovedPlain | Scene::ImprovedFixing | Scene::ImprovedSince => improving(),
         Scene::First
         | Scene::Warm
@@ -452,8 +452,7 @@ fn save_refused(scenario: Scenario) -> Result<String, Failure> {
     })
 }
 
-/// A check whose tool fails, after an edit: the failure is kept, and once the edit is undone the tool's last completed
-/// run is reused.
+/// A failed result remains visible until a fresh check succeeds.
 fn failed_after_warm(scenario: Scenario) -> Result<String, Failure> {
     warm(&scenario)?;
     let completing = std::sync::Arc::clone(&scenario.sarif);
@@ -485,8 +484,8 @@ fn failed_after_warm(scenario: Scenario) -> Result<String, Failure> {
 
 /// Two tools checked, then a file only `docs` reads is edited and `docs` prints no SARIF log: what the check after
 /// the edit did with each tool, what `up` says after it, what a second check did with each tool, and how often `lint`
-/// ran across both. The failed run is recorded, so `up` names it; `lint`'s last completed run is reused, never re-run.
-fn failed_beside_reused(scenario: Scenario) -> Result<String, Failure> {
+/// ran across both. The failed run stays visible to `up` and the successful tool runs both times.
+fn failure_beside_success(scenario: Scenario) -> Result<String, Failure> {
     warm(&scenario)?;
     scenario.sources.write("docs/guide.md", "# Guide, edited\n");
     let failing = Scenario {
@@ -639,7 +638,7 @@ fn told(scene: Input) -> Result<String, Failure> {
         Scene::OneInputEdited => one_input_edited(&scenario),
         Scene::SaveRefused => save_refused(scenario),
         Scene::FailedAfterWarm => failed_after_warm(scenario),
-        Scene::FailedBesideReused => failed_beside_reused(scenario),
+        Scene::FailureBesideSuccess => failure_beside_success(scenario),
         Scene::ManyRuns => many_runs(&scenario),
         Scene::Edited => {
             warm(&scenario)?;

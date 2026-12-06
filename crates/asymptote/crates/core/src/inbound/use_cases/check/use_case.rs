@@ -1,4 +1,3 @@
-// ignore: idiomatic.arch/file-length - the check pipeline is one use case: it runs the selected tools, judges findings and perf against the lock, and keeps the runs of the groups it did not select, in the order the report holds them. Its judging rules already live in the domain; what is left is orchestration over the ports and the cache stored every step threads, which the architecture rules keep in the use case, and its two free helpers read outbound types the domain may not import.
 //! The `check` use case: run each selected tool, read the accepted state, carry it
 //! through git's renames, and judge the one against the other.
 
@@ -9,16 +8,21 @@ use super::interface::CheckUseCase;
 use super::types::{Against, CheckPorts, CheckReport, CheckRequest, FailedFix, Fixing, ReadFile};
 use crate::outbound::bmf::types::BmfText;
 use crate::outbound::check_store::types::KeptReport;
+use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::types::{ChangedPaths, Difference};
 use crate::outbound::sarif::types::{Reported, SarifText};
 use crate::outbound::tools::types::{Completion, Ending, Invocation};
+use asymptote_values::domain::inputs::constants::ROOT;
 use asymptote_values::domain::judgement::service::{compare, tail, verdict, with_perf};
 use asymptote_values::domain::judgement::types::{
     Code, Failure, Inventory, Problem, Run, Status, Tail,
 };
 use asymptote_values::domain::manifest::constants::MANIFEST;
 use asymptote_values::domain::manifest::service::selects;
-use asymptote_values::domain::manifest::types::{Fix, Output, ProductRoot, Running, Target, Tool};
+use asymptote_values::domain::manifest::types::{
+    Fix, Output, Pathspec, ProductRoot, Running, Target, Tool,
+};
+use asymptote_values::domain::operations::constants::LOCK_SEGMENT;
 use asymptote_values::domain::operations::types::{Operation, Record};
 use asymptote_values::domain::perf::service::{allowances, judge, rewritten};
 use asymptote_values::domain::perf::types::{Measurement, PerfOutcome, Rewriting};
@@ -329,16 +333,19 @@ impl CheckUseCase for CheckUseCaseImpl {
         let answered = super::service::answered(&scanned);
         let mut accepted = self.accepted(&head, changes.as_ref())?;
         accepted.retain(|record| !excluded.contains(&record.key.tool));
-        // The files the judgement rests on beyond the inputs, and the manifest, are recorded beside them, so `up` and
-        // `down` refuse when any moved.
-        let mut touched: Vec<RepoPath> = violations
-            .iter()
-            .map(|finding| finding.path.clone())
-            .chain(accepted.iter().map(|record| record.key.path.clone()))
-            .collect();
+        // Capture the files supporting the current judgement, including a perf result with no source locations.
+        // A future up or down verifies this snapshot before it writes the lock.
+        let mut touched = match self.ports.repository.files(&[Pathspec(ROOT.into())]) {
+            Ok(files) => files.0,
+            Err(RepositoryError::NotARepository { .. }) => Vec::new(),
+            Err(error) => return Err(error.into()),
+        };
+        touched.retain(|path| !path.0.split('/').any(|part| part == LOCK_SEGMENT));
+        touched.extend(violations.iter().map(|finding| finding.path.clone()));
+        touched.extend(accepted.iter().map(|record| record.key.path.clone()));
+        touched.push(RepoPath(MANIFEST.into()));
         touched.sort_unstable();
         touched.dedup();
-        touched.push(RepoPath(MANIFEST.into()));
         let stats = self.ports.sources.stats(&touched);
         let digested = self
             .ports

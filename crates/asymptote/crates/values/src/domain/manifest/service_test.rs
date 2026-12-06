@@ -1,6 +1,6 @@
 //! The groups a check selects, and the hooks that map to them.
 
-use super::service::{groups, hook, hooked, mapped, pinned, reach, repeated, selects};
+use super::service::{groups, hook, hooked, mapped, pinned, reach, selects};
 use super::types::{
     Argv, Fix, Group, Groups, Hook, HookName, HookWord, Output, ProductRoot, Running, Seconds,
     Tool, Version,
@@ -31,8 +31,6 @@ enum Question {
     Mapped,
     /// A hook that is not mapped.
     Unmapped,
-    /// Two tools of one id.
-    Twice,
     /// Exact, caret, partial and zero-major pins against 1.4.2.
     Pins,
     /// Pins with and without a pre-release against releases and pre-releases, each pin with an installed version.
@@ -143,12 +141,6 @@ const CASES: &[Case<Input, Value, Failure>] = &[
         }),
     },
     Case {
-        name: CaseName("the_first_id_two_tools_share_is_found"),
-        word: Word::Succeeds,
-        input: || Question::Twice,
-        expect: Expect::Value(std::borrow::Cow::Borrowed("Some(ToolId(\"t/a\")) None")),
-    },
-    Case {
         name: CaseName(
             "a_pre_release_pin_is_not_met_by_its_release_nor_a_release_pin_by_a_pre_release",
         ),
@@ -252,11 +244,6 @@ fn subject(question: Input) -> Result<Value, Failure> {
             hooked(&mapping(), &HookWord("pre-commit".into())).ok_or_else(String::new)?
         ),
         Question::Mapped => mapped(&mapping()).0.to_string(),
-        Question::Twice => format!(
-            "{:?} {:?}",
-            repeated(&[tool("t/a"), tool("t/b"), tool("t/a")]),
-            repeated(&[tool("t/a"), tool("t/b")])
-        ),
         Question::PreReleases => [
             ("0.1.0-rc1", "0.1.0"),
             ("0.1.0", "0.1.0-rc1"),
