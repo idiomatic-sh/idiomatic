@@ -1,0 +1,68 @@
+description = "Benchmarks for one Ryo domain crate, organized by its production concepts."
+why = "Each source service has a workload under the same concept in benches/. Metrics share the workload. A data-only or interface-only concept needs no benchmark directory. The crate spec owns the Cargo performance entry point."
+templates = [
+  { alias = "bench-module", template = "idiomatic.arch/part-module@0.1.0", file = "benches/{concept:dir}.rs", count = { min = 0 }, description = "Wire a concept's benchmark modules into the performance harness." },
+  { alias = "workload", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/{concept}/workload.rs", count = { min = 0 }, description = "Prepare inputs and exercise the production operation." },
+  { alias = "elapsed", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/{concept}/elapsed.rs", count = { min = 0 }, description = "Measure elapsed time for this concept's workload." },
+  { alias = "cpu", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/{concept}/cpu.rs", count = { min = 0 }, description = "Measure CPU use for this concept's workload." },
+  { alias = "heap", template = "idiomatic.arch/unchecked@0.1.0", file = "benches/{concept}/heap.rs", count = { min = 0 }, description = "Measure heap allocations for this concept's workload." },
+  { template = "idiomatic.ryo/paired-benchmark-report@0.1.0", file = "benches/report.rs", description = "Write paired observations and test the report's handling of incomplete measurements." },
+]
+rules = [
+  { rule = "service-workloads", include = ["Cargo.toml", "src/**", "benches/**"], description = "A source service has a workload, and every benchmark directory has the corresponding source service in this crate." },
+]
+
+[given]
+files.'tastemaker.toml' = '''
+workspace = { name = "fixture", dependencies = [{ package = "idiomatic.ryo", path = "../../.." }, { package = "idiomatic.arch", path = "../../../../../../tastemaker" }] }
+closed = false
+specs = [{ spec = "idiomatic.ryo/domain-benchmarks", include = ["engine"] }]
+templates = [
+  { alias = "manifest", template = "idiomatic.arch/unchecked", file = "engine/Cargo.toml" },
+  { alias = "lib", template = "idiomatic.arch/unchecked", file = "engine/src/lib.rs" },
+  { alias = "service", template = "idiomatic.arch/unchecked", file = "engine/src/{name}/service.rs", count = { min = 0 } },
+  { alias = "interface", template = "idiomatic.arch/unchecked", file = "engine/src/{name}/interface.rs", count = { min = 0 } },
+  { alias = "runner", template = "idiomatic.arch/unchecked", file = "engine/benches/performance.rs" },
+]
+'''
+files.'engine/Cargo.toml' = '''
+[package]
+name = "engine"
+version = "0.1.0"
+'''
+files.'engine/src/lib.rs' = 'mod alpha;'
+files.'engine/src/alpha/service.rs' = 'pub fn run() {}'
+files.'engine/benches/performance.rs' = 'fn main() {}'
+files.'engine/benches/report.rs' = '''
+pub(crate) fn write(table: &str, size: u32, output: &mut impl io::Write) -> io::Result<()> { todo!() }
+#[test]
+fn paired_and_invalid_measurements() {}
+'''
+files.'engine/benches/alpha/workload.rs' = 'pub fn exercise() {}'
+
+[[scenarios]]
+id = "benchmark-concepts"
+scenario = "The same new concept exists on both sides, with separate workload and metric files."
+given.files.'engine/benches/alpha.rs' = 'mod workload; mod elapsed; mod cpu; mod heap;'
+given.files.'engine/benches/alpha/elapsed.rs' = 'fn timed() {}'
+given.files.'engine/benches/alpha/cpu.rs' = 'fn cycles() {}'
+given.files.'engine/benches/alpha/heap.rs' = 'fn allocations() {}'
+
+[[scenarios]]
+id = "interface-only-concept"
+scenario = "A declaration without a source service creates no benchmark obligation."
+given.files.'engine/src/beta/interface.rs' = 'pub trait Beta {}'
+
+[[scenarios]]
+id = "source-gains-a-service"
+scenario = "Adding a service without a workload makes the placed policy fail on this crate."
+given.files.'engine/src/beta/service.rs' = 'pub fn process() {}'
+then.findings = [{ rule = "idiomatic.ryo/domain-benchmarks/service-workloads", path = "engine/Cargo.toml" }]
+
+[[scenarios]]
+id = "stray-benchmark-file"
+scenario = "A file with an unknown role in a matching benchmark concept is outside the declared benchmark placements."
+given.files.'engine/benches/alpha/helper.rs' = ''
+then.findings = [
+  { rule = "idiomatic.ryo/domain-benchmarks#closed", path = "engine/benches/alpha/helper.rs" },
+]

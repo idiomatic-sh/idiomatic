@@ -12,6 +12,11 @@ binary = "absent"
 distribution = "absent"
 
 [[specs]]
+alias = "table-benchmarks"
+spec = "idiomatic.ryo/domain-benchmarks"
+include = ["crates/domain/idiomatic-sh-ryo-table"]
+
+[[specs]]
 alias = "domain-table"
 spec = "idiomatic.arch/domain"
 include = ["crates/domain/idiomatic-sh-ryo-table"]
@@ -1621,11 +1626,6 @@ description = "One part of the private store for the table allocation tests."
 [[templates]]
 template = "idiomatic.ryo/paired-benchmark-report"
 file = "crates/domain/idiomatic-sh-ryo-measure/benches/report.rs"
-description = "The benchmark's table writer and the executable test for incomplete timing data."
-
-[[templates]]
-template = "idiomatic.ryo/paired-benchmark-report"
-file = "crates/domain/idiomatic-sh-ryo-table/benches/report.rs"
 description = "The benchmark's table writer and the executable test for incomplete timing data."
 
 [[templates]]
