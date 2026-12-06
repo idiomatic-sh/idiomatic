@@ -489,7 +489,10 @@ What you build: One file's syntax tree. The crate owns build 139's node table, r
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Run every builder command in this Bash session. The harness lives at the package path in the worktree.
 
@@ -504,8 +507,8 @@ per position and both windows. Assert each delta is at most its reference. Carry
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo nextest run -p idiomatic-sh-ryo-tree --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
-| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo nextest run -p idiomatic-sh-ryo-tree --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B4 | the doc tests pass | `cargo test --doc -p idiomatic-sh-ryo-tree --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-tree --all-targets -- -D warnings` | passes |
 | B7 | no file is over the 400-line budget | see B7 below | prints nothing (every file at most 400 lines) |

@@ -530,13 +530,16 @@ Run builder Cargo commands at the cache workspace root. Run integrator checks at
 crates/ryo/Cargo.toml for the joined Cargo workspace. I6 uses the image bundle
 built by BUILD.md step 4 at the path selected by gate-paths.sh. Use the verified replay configuration from that step.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-cache --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt (60 lines) | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-cache --no-fail-fast` | none ignored; each test that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B3 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-cache --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static outbound/cache` | prints nothing |
 
 ```bash

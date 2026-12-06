@@ -1,6 +1,7 @@
 BEAD: ryo-fmx3.1.13.23.5.28
 WORKTREE: /workspaces/ryo-build/profile
-SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
+SCOPE=crates/ryo/design/contracts/scope-build.md
+Before advancing the stack, apply BUILD.md §2.2 to the real profile package and affected migrated consumers. Validate the profiler binary as soon as its required packages have joined. Record both revisions and results.
 One builder owns the published outbound/profile library and the unpublished tools/profiler package containing
 ryo-profile and ryo-profile-alloc. Its tools/profiler/tests/profile.rs covers outbound/profile/tests.tsv rows 17-19.
 Use BUILD.md and the reviewed profile spec, sheet, listing, moves, tests and brief. Branch claude/ryo-tree-profile
@@ -8,7 +9,7 @@ off the tested prep head; begin after the measure wave passes. The library joins
 the isolated stubs before .26 assembles tools after CLI and benchmarks. Use the inherited lint tables for both.
 Run the following from the profile worktree repository root in Bash after creating the BUILD.md isolated manifests:
 set -euo pipefail
-C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts
+C=crates/ryo/design/contracts
 lib=crates/ryo/crates/outbound/idiomatic-sh-ryo-profile/Cargo.toml
 tool=tools/profiler/Cargo.toml
 scratch=$(mktemp -d)

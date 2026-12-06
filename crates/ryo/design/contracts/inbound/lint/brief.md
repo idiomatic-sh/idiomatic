@@ -646,7 +646,10 @@ Verify every line before you say done.
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Run Cargo from `$TREE/crates/ryo` and repository commands from `$TREE`. Set C and EVIDENCE as in B2.
 The two bench manifests identify the matched reference and candidate workspaces from profiling.md section 9.2.
@@ -656,7 +659,7 @@ The two bench manifests identify the matched reference and candidate workspaces 
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check -p idiomatic-sh-ryo-lint --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B3 | clippy is clean | `cargo clippy -p idiomatic-sh-ryo-lint --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B4 | every test that reaches no stub body passes | `cargo test -p idiomatic-sh-ryo-lint --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B4 | all applicable package tests pass | `cargo test -p idiomatic-sh-ryo-lint --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | no old crate, flag or global remains in the source | see B5 below | prints nothing |
 | B6 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static inbound/lint` | prints nothing |
 

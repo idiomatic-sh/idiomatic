@@ -145,18 +145,25 @@ cargo bench --locked -p idiomatic-sh-ryo-table --bench performance
 
 ### 2.2 Landing a crate PR
 
-Verify the exact PR head before landing each crate. From the Ryo Cargo workspace, run
-`cargo check --locked --all-targets -p <package>` and the package's Clippy command across
-the same targets. Run its unit, integration and applicable doc tests, including its native
-UI or BDD target and isolated allocation tests where specified. Run the package's real-data
-replays and compare their checked answers and costs using the same capture. Run its
-selected Tastemaker placements. Record the revision, commands, findings and outcomes.
+Verify the exact crate PR head before stacking a dependent implementation. From the Ryo Cargo
+workspace, run the package checks below with each work order’s applicable toolchain and lockfile.
 
-When a public contract changes, compile the already migrated consumers that use it against
-that revision. Run their affected contract tests. Apply any fixes and repeat the checks on
-the resulting stack head. A package passes this gate when all applicable checks pass and
-findings are resolved. A passing replay or an unchanged finding count supplies evidence for
-that check only.
+```sh
+cargo fmt -p "$pkg" -- --check
+RUSTFLAGS=-Dwarnings cargo check --locked --offline --all-targets --all-features -p "$pkg"
+cargo clippy --locked --offline --all-targets --all-features -p "$pkg" -- -D warnings
+cargo test --locked --offline --all-features --no-fail-fast -p "$pkg"
+```
+
+Run the applicable unit, integration, doc, native UI/BDD and isolated allocation tests. Run the package's
+real-data replays and compare the checked answers and costs on the same capture. Run the full Tastemaker
+check scoped to the package and all other applicable lints from section 5. Record commands, revision,
+results and remaining findings.
+
+When a public contract changes, compile every already migrated consumer affected by that contract
+against the same stack head. Run the affected contract tests. Apply fixes and repeat the gates on
+the new revision. A package passes when all applicable checks pass and findings are resolved.
+An unchanged baseline count or a passing replay accounts for only the check it measures.
 
 At the first stack head that links the whole engine, run the integrated program on the pinned
 real corpus. Verify its outputs and that the profiling kit reaches the declared component
@@ -195,7 +202,9 @@ builders at five. Start from .2's tested prep SHA in the worktree and branch nam
 upgrades in the first implementation. Require the S1 receipt (gate-outcome.md section 8.9) before releasing work
 whose listing names a ryo_table type. On failure return the exact interface and measurement to the coordinator.
 
-Generate the other crates from the frozen listings. From the builder checkout use a private scratch directory:
+Use the migrated dependencies on the actual PR base for package acceptance under [§2.2](#22-landing-a-crate-pr).
+Generate stubs of pending interfaces separately to verify that the frozen listings compose. From the builder
+checkout use a private scratch directory:
 
 ```bash
 # Generate 31 stub crates and the composition probe from this contracts revision.
@@ -244,7 +253,8 @@ One integrator runs builds/26-integrate.txt. Start the integration branch at pre
 each wave. In wave 5 stage outbound/language first for its consumers. Land it and all nine providers together
 at the wave gate after PR 15. Before rebasing, review the branch scope against its moves, applicable workspace rows
 and upgrade rows.
-Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
+At each wave join, repeat the [crate PR gates](#22-landing-a-crate-pr) for affected packages and compiled consumers
+on the joined revision. Restack dependent PRs after each lower fix. Explicitly enumerate only joined product members. Keep unconverted
 source available until every staged move is reconciled. Run available real-dependency tests, listing, BENCH and
 workspace checks at each wave. Track deferred IDs with their required artifact and producing join. Close the wave
 only when all currently runnable rows pass and later-input rows have an assigned checkpoint.
@@ -359,7 +369,7 @@ of the nine language packages to its own ryo_NAME. Benchmark tools and images us
 ```bash
 # Resolve the current package and its library target from Cargo metadata.
 set -euo pipefail
-C=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts
+C="$(git rev-parse --show-toplevel)/crates/ryo/design/contracts"
 manifest="$PWD/Cargo.toml"
 meta=$(cargo metadata --offline --no-deps --format-version 1)
 pkg=$(jq -er --arg m "$manifest" '.packages[] | select(.manifest_path==$m).name' <<< "$meta")
@@ -377,7 +387,7 @@ B1/B3 require zero warnings and successful exits. B2 requires an empty normalize
 public path, re-export, lifetime, generic parameter and bound against the listing. Retain listing-diff's documented
 derive/blanket exclusions. B4 requires every crate-local test to pass against its local mocks. At I1-I3 rerun the
 crate tests on the joined build and check production composition. Use crate-owned fixtures for benches and allocation
-checks. Run each brief's Tastemaker placements.
+checks. Run the full Tastemaker check scoped to each changed package, including both workspace and package-specific rules.
 Use the product toolchain (1.100.0, MSRV 1.97), build-139 rust-toolchain.toml and workspace.lints.rust and
 workspace.lints.clippy on every real member. Run cargo-machete, cargo-deny bans/licenses/sources, formatting, Clippy
 and the scoped product CI groups. Stage the workspace checks with their joined inputs.

@@ -686,12 +686,15 @@ The fake and parser use that same port. Traverse through the concrete Tee and re
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | each of the nine crates compiles with every warning as an error | see B1 below | prints no FAIL line and no warning |
-| B2 | every test that reaches no stub body passes | see B2 below | none ignored; each that panics at a stub's `todo!()` is listed by name as STUB-GAP in build-notes.md |
+| B2 | all applicable package tests pass | see B2 below | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B3 | each crate's public interface equals api.txt | see B3 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
 | B4 | no SDK path, old macro, `ParseContract`, `NodeTableBuilder`, `FileWords`, `dyn Rows` or lint silencer is left (outside the source fixtures the tests read and the Clippy rule cases, which are text) | see B4 below | prints nothing |
 | B5 | `walk()` is off the product surface | see B5 below | prints nothing |

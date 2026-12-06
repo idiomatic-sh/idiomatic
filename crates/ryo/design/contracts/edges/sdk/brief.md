@@ -627,7 +627,10 @@ export SDK=crates/ryo/crates/edges/idiomatic-sh-ryo-sdk/Cargo.toml
 export CARGO_TARGET_DIR="$(pwd)/target"
 ```
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
@@ -636,7 +639,7 @@ export CARGO_TARGET_DIR="$(pwd)/target"
 | B3 | the committed api.txt equals the built listing | see B3 below | prints nothing |
 | B4 | the flags F1 and F5 are gone from the public interface | see B4 below | prints 0 (F1, F5: `report::check_session_line` and `cache::{off, memory, at, memory_with, at_with}` stand in their place) |
 | B5 | clippy is clean | `cargo clippy --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B6 | every test that reaches no stub body passes | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | every test that reaches no stub body passes, none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B6 | all applicable package tests pass | `cargo test --manifest-path "$SDK" -p idiomatic-sh-ryo-sdk --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B7 | no old crate, flag or global remains in the source | see B7 below | prints nothing |
 | B8 | the PROFILE item and the listing agree | `python3 $C/checks/profiling.py static edges/sdk` | prints nothing |
 

@@ -481,7 +481,10 @@ N28-N29 (2), N30-N34 (5), N35-N36 (2), N38-N39 (2), N40-N47 (8), N50-N51 (2).
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Use the isolated manifests from BUILD.md section 3 step 3. Run B0–B6 in one Bash shell from the profile worktree
 repository root.
@@ -491,7 +494,7 @@ repository root.
 | B0 | both locks resolve | see B0 below | both fetches exit 0 |
 | B1 | library and profiler compile | see B1 below | both checks and both Clippy runs exit 0, zero warnings |
 | B2 | listing matches the build | see B2 below | empty diff, exact paths and bounds |
-| B3 | tests against stubs | see B3 below | none ignored; every failure is a named STUB-GAP at the exact generated stub body, recorded with path and test in build-notes.md |
+| B3 | tests against real dependencies | see B3 below | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | zero features | see B4 below | jq returns true; inspect source for zero tool, environment or mode switches |
 | B5 | profile work order | see B5 below | both commands exit zero without a profile diagnostic |
 | B6 | isolated profiler builds before tools assemble | see B6 below | both binary targets build without warnings |
@@ -532,7 +535,7 @@ Run the fenced blocks in the same shell to retain the artifact paths.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
-| I1 | all 18 tests against real dependencies | see I1 below | all pass, including all STUB-GAPs, zero ignored |
+| I1 | all 18 tests against real dependencies | see I1 below | all pass on the joined revision, zero ignored |
 | I2 | direct normal Ryo dependencies | see I2 below | measure alone |
 | I3 | default install and image isolation | see I3 below | one installed ryo; five clean plain tables, dependency and real output on each twin |
 | I4 | profile placements and rules | `tm check crates/ryo` | nu-hex 0.4.1 and port 0.3.5 selected, all three planted controls and actual placements pass |

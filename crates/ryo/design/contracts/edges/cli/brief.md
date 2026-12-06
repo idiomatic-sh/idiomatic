@@ -504,7 +504,10 @@ N40-N47, N50, N55).
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 Run from the integration repository root. Set C to the absolute contracts directory. Use Bash for the fenced commands.
 
@@ -513,7 +516,7 @@ Run from the integration repository root. Set C to the absolute contracts direct
 | B1 | the crate compiles with every warning as an error | `RUSTFLAGS=-Dwarnings cargo check --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline` | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing and exits 0 |
 | B3 | clippy is clean | `cargo clippy --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-targets --all-features --offline -- -D warnings` | exits 0 with no warning |
-| B4 | every test that reaches no stub body passes | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | none ignored; each failing test panics at a stub's `todo!()` and build-notes.md lists it as STUB-GAP |
+| B4 | all applicable package tests pass | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --all-features --lib --bins --tests --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | main's 3 smoke tests build (they run at release, decision 8) | `cargo test --manifest-path crates/ryo/Cargo.toml -p idiomatic-sh-ryo --test smoke --no-run` | exits 0 |
 | B6 | no SDK, old crate, flag, clock or timing span in the crate | see B6 below | prints nothing |
 | B7 | the package names no `ryo_profile` and depends on no idiomatic-sh-ryo-profile (owner D5) | see B7 below | prints nothing |

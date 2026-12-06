@@ -1,10 +1,10 @@
 BEAD: ryo-fmx3.1.13.23.5.7
 WORKTREE: /workspaces/ryo-build/relations
-SCOPE=/workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/scope-build.md
-Build one crate: domain/relations. Read /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
-Your work order: /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/relations/brief.md; with it /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/relations/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
-Branch claude/ryo-tree-relations off claude/ryo-tree (after beads .1 and .2), in the worktree above.
-Dependencies: the generated stubs of /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/checks/stub-workspace.py (BUILD.md section 3 step 3; what a builder may touch: section 7), never hand-written.
-Done when every command under the BUILDER half of the brief's DONE WHEN passes; the INTEGRATOR half is bead .26's (BUILD.md section 3 steps 3.8 and 4; checks in section 5).
-A wrong work order: stop on that item, write the exact fix in /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts/domain/relations/build-notes.md, carry on.
-PR: push your branch when the BUILDER half passes; bead .26 rebases it into the stack and opens your crate's PR (BUILD.md, "Pull requests: one per crate, stacked").
+SCOPE=crates/ryo/design/contracts/scope-build.md
+Build one crate: domain/relations. Read crates/ryo/design/contracts/BUILD.md first (branch, stubs, rules, what to do when the work order is wrong).
+Your work order: crates/ryo/design/contracts/domain/relations/brief.md; with it crates/ryo/design/contracts/domain/relations/moves.tsv, tests.tsv and api.txt (sheet.md explains them).
+Branch claude/ryo-tree-relations from the tested PR BASE in this crate’s brief and BUILD.md stack table.
+Dependencies: link migrated packages from this PR base. Use generated stubs of pending interfaces only for the separate fit check.
+Before stacking a dependent implementation, run BUILD.md §2.2 and §5 on this PR head: format, warning-clean all-target/all-feature check and Clippy, package tests, applicable native suites, actual data replays and every applicable TM rule. Compile affected already migrated consumers and run their contract tests. Record the exact SHA and results. Open findings or unrun applicable checks keep the gate open.
+A wrong work order: stop on that item, write the exact fix in crates/ryo/design/contracts/domain/relations/build-notes.md, carry on.
+PR: record the candidate in the stack. Advance dependent work after the crate gate passes. The integrator reruns affected real checks at each joined wave and owns the final cross-engine grade in BUILD.md.

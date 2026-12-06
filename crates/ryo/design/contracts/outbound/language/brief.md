@@ -85,7 +85,7 @@ settled: no store import.
 |---|---|---|---|---|---|
 | S1 | Compiles clean | `cargo check --all-targets --all-features` | 0 errors, 0 warnings | Builder (item 9) | in the worktree, against the stubs |
 | S2 | Normalized declarations match api.txt; downstream callers compile | `cargo public-api -sss` through `checks/listing-diff.py` | prints nothing; local author probe and downstream production libraries compile | Builder (item 9) | in the worktree |
-| S3 | Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-language` | the 104 rows of tests.tsv, bdd and compile_fail included; none ignored; stub failures listed as STUB-GAP at the Builder step | Builder; Integrator for the full run | worktree; bead .26 |
+| S3 | Every tests.tsv test passes | `cargo test -p idiomatic-sh-ryo-language` | the 104 rows of tests.tsv, bdd and compile_fail included; none ignored | Builder; Integrator for the full run | worktree; bead .26 |
 | S4 | Checklist A-N | section 4 | every line PASS or `n/a` with its reason | Builder and Integrator per row | before done |
 | S5 | Findings identical to build 139 | `price-line-run.py` on fastapi, dagster, hono, ripgrep, root; the twelve workloads (`short-check.sh`) | findings equal build 139's on all five or it stops; identical on all twelve | Integrator, gate | after the layer joins |
 | S6 | Instructions in this crate (G1) | Callgrind exclusive Ir of `ryo_language`, `price-root-split.py` with `PRICE_BY_CRATE=1` | no more than +0.2% individually at >=1% reference Ir share; always count in total on fastapi, dagster, hono, ripgrep, root (gate-nocopy.md REQ-NOCOPY-01) | Integrator | after G1 step 1 |
@@ -874,13 +874,16 @@ C = /workspaces/ryo-poc-evidence/next/build/ports/stage2/contracts.
 
 9. DONE WHEN:
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | normalized declarations match api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | the crate's tests pass | see B3 below | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP |
+| B3 | the crate's tests pass | see B3 below | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B4 | clippy passes with warnings as errors | see B4 below | exits 0 |
 | B5 | no withdrawn per-file twin, layout or word name is left | see B5 below | prints nothing |
 | B6 | the profiling contract holds in the sources | see B6 below | prints nothing |

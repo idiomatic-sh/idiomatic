@@ -457,14 +457,17 @@ When migrating the index-build signature, update the consumers in `domain/table/
 `domain/tree/fit.rs` to pass the caller's kit to both public construction functions. Compile and
 exercise the probes with the matching table listing during implementation.
 
-### Builder checks (in your worktree, against the stubs; these finish the bead)
+### Builder checks on the actual crate PR head
+
+Apply the [crate PR landing gate](../../BUILD.md#22-landing-a-crate-pr). Compile and test the real package and its
+affected migrated consumers before stacking dependent work. Keep generated-interface fit probes separate.
 
 | ID | Proves | Command | Passes when |
 |---|---|---|---|
 | B1 | the crate compiles with every warning as an error | see B1 below | exits 0 with no warning |
 | B2 | the public interface equals api.txt | see B2 below | prints nothing (rustdoc JSON of the crate may stand in for the text) |
-| B3 | every test that reaches no stub body passes | `cargo nextest run --manifest-path "$T" -p idiomatic-sh-ryo-table --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()` (a path under the stub workspace), and build-notes.md lists it by name as STUB-GAP. |
-| B4 | the doc tests pass | `cargo test --manifest-path "$T" --doc -p idiomatic-sh-ryo-table --no-fail-fast` | every test that reaches no generated stub body passes, none ignored; each test that fails panics at a stub's `todo!()`, and build-notes.md lists it by name as STUB-GAP |
+| B3 | all applicable package tests pass | `cargo nextest run --manifest-path "$T" -p idiomatic-sh-ryo-table --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
+| B4 | the doc tests pass | `cargo test --manifest-path "$T" --doc -p idiomatic-sh-ryo-table --no-fail-fast` | All applicable cases execute and pass on the PR head, with zero ignored or missing. |
 | B5 | every tests.tsv test name is in the crate | see B5 below | prints nothing |
 | B6 | clippy is clean | `cargo clippy --manifest-path "$T" -p idiomatic-sh-ryo-table --all-targets -- -D warnings` | exits 0 |
 
