@@ -301,7 +301,7 @@ fn pre_commit_uses_the_hooks_actual_index_even_before_the_first_commit() {
     git(repo, &["init", "-q"]);
     let config = "[hooks]\npre-commit = ['local']\n[[tools]]\nid = 'test'\ngroups = ['local']\ntarget = 'src/**'\nrun = ['sh','-c','echo test >> calls.log']\n";
     std::fs::write(repo.join("asymptote.toml"), config).expect("manifest");
-    std::fs::create_dir(repo.join("src")).expect("source dir");
+    std::fs::create_dir_all(repo.join("src")).expect("source dir");
     std::fs::write(repo.join("src/input"), "input").expect("source");
     let index = repo.join(".git/alternate-index");
     let staged = Command::new("git")
@@ -375,8 +375,43 @@ fn a_staged_fix_runs_only_the_targeted_command_and_preserves_the_other_performan
         said(&remaining)
     );
     assert!(
-        said(&remaining).contains("(symbols)"),
+        said(&remaining).contains("no longer reported by symbols"),
         "{}",
         said(&remaining)
     );
+}
+
+#[test]
+fn a_member_matches_its_shared_target_independently_of_local_git_settings() {
+    let scene = tempfile::tempdir().expect("scene");
+    let repo = scene.path();
+    let member = repo.join("member");
+    std::fs::create_dir_all(&member).expect("member");
+    std::fs::create_dir_all(repo.join("shared")).expect("shared");
+    std::fs::write(repo.join("shared/x.rs"), "shared change").expect("change");
+    std::fs::write(member.join("asymptote.toml"), "[hooks]\npre-commit = ['local']\n[[tools]]\nid = 'shared'\ngroups = ['local']\ntarget = '../shared/*.rs'\nrun = ['sh', '-c', 'echo shared >> calls.log']\n").expect("manifest");
+    git(repo, &["init", "-q"]);
+    git(repo, &["config", "diff.relative", "true"]);
+    git(repo, &["add", "shared/x.rs"]);
+    for variable in [
+        "GIT_LITERAL_PATHSPECS",
+        "GIT_GLOB_PATHSPECS",
+        "GIT_NOGLOB_PATHSPECS",
+        "GIT_ICASE_PATHSPECS",
+    ] {
+        let result = Command::new(env!("CARGO_BIN_EXE_asymptote"))
+            .args(["check", "--hook", "pre-commit"])
+            .current_dir(&member)
+            .env(variable, "1")
+            .output()
+            .expect("run hook under caller defaults");
+        assert!(result.status.success(), "{variable}: {}", said(&result));
+        let trace = member.join("calls.log");
+        assert_eq!(
+            std::fs::read_to_string(&trace).expect("read trace"),
+            "shared\n",
+            "{variable}: shared path matched"
+        );
+        std::fs::remove_file(trace).expect("reset trace");
+    }
 }

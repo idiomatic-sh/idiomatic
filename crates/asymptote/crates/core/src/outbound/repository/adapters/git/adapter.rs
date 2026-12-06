@@ -14,7 +14,7 @@ use super::settings::RepositoryGitSettings;
 use crate::outbound::repository::errors::RepositoryError;
 use crate::outbound::repository::interface::RepositoryPort;
 use crate::outbound::repository::types::{
-    Answers, Difference, Files, GitArguments, Introductions, Printed, RenameHistory, Renames,
+    Difference, Files, GitArguments, GitQuery, Introductions, Printed, RenameHistory, Renames,
     TrackedFile, TrackedFiles, Worktree,
 };
 use asymptote_values::domain::git::constants::{GIT, HOOK_VARIABLES, NOT_A_REPOSITORY, TOP_LEVEL};
@@ -96,7 +96,7 @@ fn git_over(
     arguments: &GitArguments<'_>,
     index: Option<&Path>,
 ) -> Result<Printed, RepositoryError> {
-    let output = completed(root, arguments, index, Answers::OnSuccess)?;
+    let output = completed(root, arguments, index, GitQuery::Command)?;
     Ok(Printed(String::from_utf8_lossy(&output.stdout).into()))
 }
 
@@ -107,7 +107,7 @@ fn applied(
     index: &Path,
 ) -> Result<(), RepositoryError> {
     // The run's output is std's record of it; only that it succeeded counts.
-    drop(completed(root, arguments, Some(index), Answers::OnSuccess)?);
+    drop(completed(root, arguments, Some(index), GitQuery::Command)?);
     Ok(())
 }
 
@@ -116,13 +116,17 @@ fn completed(
     root: &ProductRoot,
     arguments: &GitArguments<'_>,
     index: Option<&Path>,
-    answers: Answers,
+    query: GitQuery,
 ) -> Result<std::process::Output, RepositoryError> {
     // A hook's variables are removed before the index file is set, which is one of them.
+    let literal =
+        (index.is_some() && query == GitQuery::Command).then_some(super::constants::LITERAL);
     let output = HOOK_VARIABLES
         .iter()
+        .chain(&super::constants::PATHSPEC_VARIABLES)
         .fold(
             Command::new(GIT)
+                .args(literal)
                 .args(&arguments.0)
                 .current_dir(Path::new(&*root.0))
                 .stdin(Stdio::null()),
@@ -134,7 +138,7 @@ fn completed(
             reason: error.to_string(),
         })?;
     if output.status.success()
-        || (answers == Answers::OnZeroOrOne && output.status.code() == Some(NEGATIVE_ANSWER))
+        || (query == GitQuery::TargetDiff && output.status.code() == Some(NEGATIVE_ANSWER))
     {
         return Ok(output);
     }
@@ -236,7 +240,7 @@ impl RepositoryPort for RepositoryGitAdapter {
             &self.settings.root,
             &GitArguments(args),
             index.as_deref(),
-            Answers::OnZeroOrOne,
+            GitQuery::TargetDiff,
         )?;
         Ok(if output.status.success() {
             Difference::Unchanged

@@ -14,7 +14,13 @@ pub(super) const REV_PARSE: [&str; 4] =
 /// The merge base of two commits.
 pub(super) const MERGE_BASE: &str = "merge-base";
 /// Whether a manifest-relative pathspec changed, treating each side of a rename separately.
-pub(super) const DIFF_TARGET: [&str; 4] = ["diff", "--quiet", "--no-ext-diff", "--no-renames"];
+pub(super) const DIFF_TARGET: [&str; 5] = [
+    "diff",
+    "--quiet",
+    "--no-relative",
+    "--no-ext-diff",
+    "--no-renames",
+];
 /// Ask Git for staged changes.
 pub(super) const CACHED: &str = "--cached";
 /// The status git diff --quiet returns for a difference.
@@ -86,3 +92,13 @@ pub(super) const INDEX_FILE: &str = "GIT_INDEX_FILE";
 pub(super) const RANGE: &str = "..";
 /// What joins a revision and a path below the current directory, `<rev>:./<path>`.
 pub(super) const AT_PATH: &str = ":./";
+
+/// Read repository file paths literally for temporary-index rename projection.
+pub(super) const LITERAL: &str = "--literal-pathspecs";
+/// The adapter chooses its own pathspec mode for each Git command.
+pub(super) const PATHSPEC_VARIABLES: [&str; 4] = [
+    "GIT_LITERAL_PATHSPECS",
+    "GIT_ICASE_PATHSPECS",
+    "GIT_GLOB_PATHSPECS",
+    "GIT_NOGLOB_PATHSPECS",
+];

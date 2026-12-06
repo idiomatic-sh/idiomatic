@@ -32,7 +32,7 @@ output = "bmf"
 ### Tool keys
 
 A `[[tools]]` entry takes `id`, `run` and `groups` (required), and `fix`, `output` (`sarif` or `bmf`), `timeout-seconds`,
-and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
+an optional `target` Git glob for changed-path checks, and `tolerance-percent` (a `bmf` tool only). Asymptote passes each argument in `run` and `fix` literally. For example,
 `["grep", "-E", "^={7}$"]` passes the regular expression to grep. Each selected tool runs once on every check.
 
 `run` and `fix` name a bare command on the PATH: asymptote assumes nothing about how a tool is installed, and a

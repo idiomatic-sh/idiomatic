@@ -73,13 +73,13 @@ pub struct Files(pub Vec<RepoPath>);
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Printed(pub Box<str>);
 
-/// Which of git's exit statuses answer a question.
+/// Which Git operation interprets the pathspec and exit status.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Answers {
-    /// Success alone.
-    OnSuccess,
-    /// Zero and one both answer git diff --quiet.
-    OnZeroOrOne,
+pub(crate) enum GitQuery {
+    /// A repository command succeeds on zero and reads temporary-index paths literally.
+    Command,
+    /// Match a Git glob; zero is unchanged, one is changed.
+    TargetDiff,
 }
 
 /// A git command line, after `git`.
