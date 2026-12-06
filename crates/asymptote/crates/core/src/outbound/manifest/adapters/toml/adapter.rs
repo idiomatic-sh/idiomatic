@@ -12,14 +12,10 @@ use super::schemas::{manifest, written};
 use crate::outbound::manifest::errors::ManifestError;
 use crate::outbound::manifest::interface::ManifestPort;
 use crate::outbound::manifest::types::{HookTable, Products};
-use asymptote_values::domain::captures::service::{
-    bind, captured, instance, pieces, substitute, unbound,
-};
-use asymptote_values::domain::captures::types::{Captures, Written};
 use asymptote_values::domain::inputs::constants::SEPARATOR;
-use asymptote_values::domain::manifest::service::{pinned, repeated};
+use asymptote_values::domain::manifest::service::{pinned};
 use asymptote_values::domain::manifest::types::{
-    Group, Manifest, Member, Pathspec, Pin, ProductRoot, Satisfaction, Tool, Version,
+    Group, Manifest, Member,  Pin, ProductRoot, Satisfaction, Version,
 };
 
 /// The TOML manifest adapter.
@@ -76,146 +72,6 @@ fn expand(root: &Path, member: &Member) -> Result<Vec<PathBuf>, ManifestError> {
     Ok(found)
 }
 
-/// The captures that make `input`, relative to `root`, name an entry on disk, each beside `bound`: one segment at a
-/// time, a segment with a capture `bound` gives no value matched against each entry of the directories reached so
-/// far, sorted by name. `bound` alone when `input` writes no capture it lacks.
-fn matching(
-    root: &Path,
-    input: &Pathspec,
-    bound: &Captures,
-) -> Result<Vec<Captures>, ManifestError> {
-    if unbound(Written(&input.0), bound).is_empty() {
-        return Ok(vec![bound.clone()]);
-    }
-    let mut reached = vec![(root.to_path_buf(), bound.clone())];
-    for written in input
-        .0
-        .split('/')
-        .filter(|segment| !segment.is_empty() && *segment != CURRENT)
-    {
-        let mut next = Vec::new();
-        for (directory, captures) in reached {
-            if unbound(Written(written), &captures).is_empty() {
-                let segment = substitute(Written(written), &captures).0;
-                next.push((directory.join(segment), captures));
-                continue;
-            }
-            let entries = match std::fs::read_dir(&directory) {
-                Ok(entries) => entries,
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-                Err(error) => {
-                    return Err(ManifestError::Unreadable {
-                        path: directory.display().to_string(),
-                        reason: error.to_string(),
-                    });
-                }
-            };
-            // An entry the directory cannot list, or a name that is no text, is an error, never a capture fewer.
-            let mut names: Vec<String> = Vec::new();
-            for entry in entries {
-                let name = entry
-                    .map_err(|error| ManifestError::Unreadable {
-                        path: directory.display().to_string(),
-                        reason: error.to_string(),
-                    })?
-                    .file_name()
-                    .into_string()
-                    .map_err(|name| ManifestError::Unreadable {
-                        path: directory.display().to_string(),
-                        reason: format!("{NOT_TEXT}{}", name.to_string_lossy()),
-                    })?;
-                names.push(name);
-            }
-            names.sort();
-            let pattern = pieces(Written(written));
-            for name in names {
-                if let Some(more) = bind(&pattern, Written(&name), &captures) {
-                    next.push((directory.join(&name), more));
-                }
-            }
-        }
-        reached = next;
-    }
-    // Only an entry that is not there is absent: one whose metadata cannot be read is an error.
-    let mut found = Vec::with_capacity(reached.len());
-    for (path, captures) in reached {
-        match std::fs::metadata(&path) {
-            Ok(_) => found.push(captures),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                return Err(ManifestError::Unreadable {
-                    path: path.display().to_string(),
-                    reason: error.to_string(),
-                });
-            }
-        }
-    }
-    Ok(found)
-}
-
-/// Every set of values `inputs` capture on disk at `root`, in the order the inputs and their entries give them: each
-/// input that writes a capture the inputs before it did not extends each set they found by the entries it matches,
-/// a capture they bound taking its value; an input that writes no new capture keeps every set.
-fn bindings(root: &Path, inputs: &[Pathspec]) -> Result<Vec<Captures>, ManifestError> {
-    let mut found = vec![Captures::default()];
-    for input in inputs {
-        let mut next: Vec<Captures> = Vec::new();
-        for bound in &found {
-            for each in matching(root, input, bound)? {
-                if !next.contains(&each) {
-                    next.push(each);
-                }
-            }
-        }
-        found = next;
-    }
-    Ok(found)
-}
-
-/// `read`'s tools, each whose inputs write a capture expanded into one tool per set of values they capture on disk at
-/// `root`, in their place: a directory that appears is a tool more, and one that goes is a tool less.
-fn expanded(root: &Path, read: Manifest) -> Result<Manifest, ManifestError> {
-    // The manifest as the person reads it in a message: its directory and the file joined by `/` on every platform.
-    let shown = || format!("{}{SEPARATOR}{FILE}", root.display());
-    let mut tools: Vec<Tool> = Vec::with_capacity(read.tools.len());
-    for tool in read.tools {
-        let order = captured(&tool.inputs);
-        if order.is_empty() {
-            tools.push(tool);
-            continue;
-        }
-        let bound = bindings(root, &tool.inputs)?;
-        // A captured tool whose inputs match nothing on disk is refused, naming them: a mistyped input never drops it.
-        if bound.is_empty() {
-            return Err(ManifestError::Shape {
-                path: shown(),
-                reason: [
-                    UNBOUND,
-                    &*tool.id.0,
-                    UNBOUND_INPUTS,
-                    &tool
-                        .inputs
-                        .iter()
-                        .map(|input| &*input.0)
-                        .collect::<Vec<_>>()
-                        .join(INPUTS_JOIN),
-                ]
-                .concat(),
-            });
-        }
-        for captures in bound {
-            tools.push(instance(&tool, &order, &captures));
-        }
-    }
-    if let Some(twice) = repeated(&tools) {
-        return Err(ManifestError::Shape {
-            path: shown(),
-            reason: [TWICE, &*twice.0, TWICE_END].concat(),
-        });
-    }
-    Ok(Manifest { tools, ..read })
-}
-
 impl ManifestPort for ManifestTomlAdapter {
     fn find(&self, start: &ProductRoot) -> Result<ProductRoot, ManifestError> {
         let found = Path::new(&*start.0)
@@ -260,7 +116,7 @@ impl ManifestPort for ManifestTomlAdapter {
             path: shown(),
             reason,
         })?;
-        expanded(base, read)
+        Ok(read)
     }
 
     fn members(&self, root: &ProductRoot) -> Result<Products, ManifestError> {

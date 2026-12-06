@@ -227,58 +227,6 @@ fn range_of(word: &Revision) -> Option<[Revision; 2]> {
     .then(|| ends.map(|end| Revision(end.into())))
 }
 
-/// The revisions `tool`'s command line names as the ends of a git range, each once, in order: a tool that reads a range
-/// reads git's history, which is in none of its inputs, so the commits these name are part of its stamp.
-#[must_use]
-pub fn range_ends(tool: &Tool) -> Vec<Revision> {
-    let mut ends: Vec<Revision> = Vec::new();
-    for argument in &tool.run.0 {
-        let words = argument
-            .0
-            .split_whitespace()
-            .flat_map(|word| word.split(OPTION_VALUE))
-            .map(|word| Revision(word.trim_matches(SHELL_PUNCTUATION).into()));
-        for end in words.filter_map(|word| range_of(&word)).flatten() {
-            if !ends.contains(&end) {
-                ends.push(end);
-            }
-        }
-    }
-    ends
-}
-
-/// What `tool`'s stamp is made of: its command line, how its run is read, the commits of the git range it reads
-/// (`commits`, resolved by the caller), and each of its pathspecs with the digest of what it names in the input tree
-/// (`named`); none when one of its pathspecs could not be listed, so the run is never reused.
-#[must_use]
-pub fn stamp_parts<'a>(
-    tool: &'a Tool,
-    named: &'a BTreeMap<Pathspec, Option<Digest>>,
-    commits: &'a [Revision],
-) -> Option<HashParts<'a>> {
-    let mut inputs = Vec::with_capacity(tool.inputs.len());
-    for spec in &tool.inputs {
-        inputs.push((spec, named.get(spec)?.as_ref()?));
-    }
-    let mut parts: Vec<&[u8]> = tool
-        .run
-        .0
-        .iter()
-        .map(|argument| argument.0.as_bytes())
-        .collect();
-    parts.push(match tool.output {
-        Output::Sarif => SARIF,
-        Output::ExitStatus => EXIT_STATUS,
-        Output::Bmf => BMF,
-    });
-    parts.extend(commits.iter().map(|commit| commit.0.as_bytes()));
-    for (spec, digest) in inputs {
-        parts.push(spec.0.as_bytes());
-        parts.push(digest.0.as_bytes());
-    }
-    Some(HashParts(parts))
-}
-
 /// The runs of the check that kept `previous` that the next one keeps beside its own: a completed, stamped run of a
 /// tool in `configured` that is not in `selected`, so a check of some groups forgets nothing of the others.
 #[must_use]
@@ -290,7 +238,7 @@ pub fn retained(previous: &[Scanned], configured: &[ToolId], selected: &[ToolId]
             configured.contains(tool)
                 && !selected.contains(tool)
                 && scanned.run.status == Status::Completed
-                && matches!(scanned.stamp, Stamped::Digested(_))
+                
         })
         .map(|scanned| Scanned {
             keeping: Keeping::Retained,
@@ -308,7 +256,7 @@ pub fn replaced(previous: &[Scanned], failed: &[ToolId]) -> Vec<Scanned> {
         .filter(|scanned| {
             failed.contains(&scanned.run.tool)
                 && scanned.run.status == Status::Completed
-                && matches!(scanned.stamp, Stamped::Digested(_))
+                
         })
         .map(|scanned| Scanned {
             keeping: Keeping::Retained,

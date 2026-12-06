@@ -1,7 +1,6 @@
 //! The values the core and its adapters share, one module per concept: plain data, its constants and the pure
 //! functions that read and write it.
 
-pub mod captures;
 pub mod git;
 pub mod hooks;
 pub mod inputs;

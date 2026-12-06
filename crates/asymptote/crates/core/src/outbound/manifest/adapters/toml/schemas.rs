@@ -4,8 +4,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::constants::{BMF, FIX_KEY, HEADER, PRODUCT, RUN_KEY, SARIF, TIMEOUT};
-use asymptote_values::domain::captures::service::uncaptured;
-use asymptote_values::domain::captures::types::CommandKey;
 use asymptote_values::domain::manifest::service::{hook, known_hooks};
 use asymptote_values::domain::manifest::types::{
     Argument, Argv, Fix, Group, Hook, HookWord, Manifest, Member, Output, Pathspec, Percent, Pin,
@@ -52,9 +50,6 @@ struct ToolSchema {
     /// How long the tool may run before it is stopped.
     #[serde(default, rename = "timeout-seconds")]
     timeout_seconds: Option<u64>,
-    /// The paths whose contents decide whether an earlier run can be reused.
-    #[serde(default)]
-    inputs: Option<Vec<String>>,
     /// How many whole percent over its best each named measure of a `bmf` tool may be before the run fails.
     #[serde(default, rename = "tolerance-percent")]
     tolerance_percent: Option<BTreeMap<String, u32>>,
@@ -103,18 +98,7 @@ pub(super) enum ManifestSchemaError {
     /// A tool names no group, or an empty one.
     #[error("tool `{0}`: `group` is required: a label of your choosing, such as `lint`")]
     NoGroup(String),
-    /// A tool's command line writes a capture none of its inputs does, so no match gives it a value.
-    #[error(
-        "tool `{tool}`: `{key}` uses `{{{name}}}`, which no input captures: write it in one of its `inputs`, as in `<directory>/{{{name}}}`"
-    )]
-    Uncaptured {
-        /// The tool.
-        tool: String,
-        /// The command line, `run` or `fix`.
-        key: &'static str,
-        /// The capture.
-        name: String,
-    },
+
 }
 
 /// A written command line as the core's argument vector.
@@ -170,12 +154,6 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
         output,
         group,
         timeout: Seconds(tool.timeout_seconds.unwrap_or(TIMEOUT)),
-        inputs: tool
-            .inputs
-            .unwrap_or_else(|| vec![PRODUCT.to_owned()])
-            .into_iter()
-            .map(|input| Pathspec(input.into()))
-            .collect(),
         tolerance: tool
             .tolerance_percent
             .unwrap_or_default()
@@ -183,16 +161,6 @@ fn read_tool(tool: ToolSchema) -> Result<Tool, ManifestSchemaError> {
             .map(|(measure, percent)| (MeasureName(measure.into()), Percent(percent)))
             .collect(),
     };
-    if let Some(found) = uncaptured(&read) {
-        return Err(ManifestSchemaError::Uncaptured {
-            tool: read.id.0.into(),
-            key: match found.key {
-                CommandKey::Run => RUN_KEY,
-                CommandKey::Fix => FIX_KEY,
-            },
-            name: found.name.0.into(),
-        });
-    }
     Ok(read)
 }
 
@@ -270,8 +238,6 @@ pub(super) struct WrittenToolSchema {
     /// How long it may run.
     #[serde(rename = "timeout-seconds")]
     timeout: u64,
-    /// What it reads.
-    inputs: Vec<String>,
     /// How far over its best a measure may rise, when it may rise.
     #[serde(rename = "tolerance-percent", skip_serializing_if = "Option::is_none")]
     tolerance_percent: Option<BTreeMap<String, u32>>,
@@ -337,11 +303,6 @@ impl From<&Manifest> for WrittenSchema {
                         Output::ExitStatus => None,
                     },
                     timeout: tool.timeout.0,
-                    inputs: tool
-                        .inputs
-                        .iter()
-                        .map(|input| input.0.to_string())
-                        .collect(),
                     tolerance_percent: Some(
                         tool.tolerance
                             .iter()

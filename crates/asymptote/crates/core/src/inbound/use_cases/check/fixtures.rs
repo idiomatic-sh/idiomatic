@@ -463,18 +463,7 @@ pub fn reading_a_range() -> Scenario {
 /// printing the log of [`scenario`].
 #[must_use]
 pub fn two_tools() -> Scenario {
-    use asymptote_values::domain::manifest::types::Pathspec;
-    let mut fake = ManifestFake::of(ROOT, &["lint", "docs"]);
-    for tool in &mut fake.manifest.tools {
-        tool.inputs = vec![Pathspec(
-            if *tool.id.0 == *"lint" {
-                "src/"
-            } else {
-                "docs/"
-            }
-            .into(),
-        )];
-    }
+    let fake = ManifestFake::of(ROOT, &["lint", "docs"]);
     Scenario {
         manifest: Arc::new(fake),
         tools: Arc::new(
@@ -510,7 +499,7 @@ pub fn improving() -> Scenario {
         group: Group("perf".into()),
         timeout: Seconds(60),
         tolerance: std::collections::BTreeMap::new(),
-        inputs: vec![Pathspec(".".into())],
+
     });
     Scenario {
         manifest: Arc::new(fake),

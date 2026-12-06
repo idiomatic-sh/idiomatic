@@ -300,7 +300,7 @@ fn told(text: Input) -> Result<String, Failure> {
                 "{}:{:?}{group}:{}{tolerance}",
                 tool.id.0,
                 tool.output,
-                tool.inputs.len()
+                tool.run.0.len()
             )
         })
         .collect();
