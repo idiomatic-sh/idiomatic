@@ -30,7 +30,7 @@ intern hits in the reference capture. Each replay verifies all returned IDs outs
 From `crates/ryo`, run `cargo test --locked -p idiomatic-sh-ryo-symbols` and the two registered replay
 cases with `cargo bench --locked -p idiomatic-sh-ryo-symbols --bench performance -- --samples 3`.
 Use `--case symbols.intern` or `--case symbols.lookup` to run one. The separate
-`--sample-count 3` mode runs 13 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
+`--sample-count 3` mode runs 15 paired Divan growth checks at N=256 and 4N=1,024 using the captured spellings.
 The allocation test checks zero blocks and bytes at both sizes after warming and clearing a dictionary.
 
 In a diagnostic comparison, both builds used optimized code, one worker on CPU 4, the same fixture and
@@ -50,14 +50,18 @@ The integrated CPU, heap and instruction gates require the joined engine.
 
 `shared_spelling_bytes_survive_independent_workers` checks addresses in the original, seed and shared
 snapshot. The workers append different bytes under the same next ID, clear independently, and retain
-the original IDs and reserved slots through 32 further freezes. The public `Dictionary` keeps a read
-prefix and a writable packed suffix. A one-segment snapshot retains that buffer. Sharing a layered
-dictionary retains all backing byte buffers and builds a membership index over the segments. A later
-write to a still-shared writable suffix detaches it. Repeated shares alternating with writes can
-therefore copy and re-index successively larger suffixes. The production cross-file path shares once
-at worker close.
+the original IDs and reserved slots through 32 further freezes. A subsequent write starts a fresh
+packed suffix, and unchanged workers return their cached snapshots.
 
-The five-sample growth run split the first 256 and 1,024 recorded Django spellings between the
-seed and the writable suffix. A layered `share` took 4.555 and 3.051 ns per input spelling respectively
-(about 1.17 and 3.12 µs per complete share). This experiment prices one share of a populated worker.
-The two package comparisons above use the final snapshot implementation and the same pinned CPU.
+`retained_snapshot_runs_advance_by_size_class` keeps 1,024 versions alive and checks ordinary and
+reserved answers after later writes. The test counts 4,608 slots indexed across its nine size-class
+transitions. Unaffected indexes retain their original addresses. Comparing 256 and 1,024 retained
+versions measures the full append/share sequence with distinct spellings in original Django order.
+
+`workers_share_one_index_at_the_common_seed_boundary` takes a 1,023-slot seed built from
+one-slot snapshots. Sixteen independent workers each publish eight private edits. Every publication
+retains the same shared seed index and spelling addresses. One worker's additions stay invisible
+in the other workers. The `shared_seed_workers` growth case measures the first seed normalization
+and all 128 publications together, with seed construction outside the timed interval. A different
+fragmented seed incurs its own first-use normalization. The `share` case prices one uncached
+share over a packed seed and a writable suffix.

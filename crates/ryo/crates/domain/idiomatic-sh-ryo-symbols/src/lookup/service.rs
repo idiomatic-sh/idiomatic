@@ -1,7 +1,7 @@
 //! Dictionary reads and frozen-body identity.
 use super::interface::Lookup;
 use super::types::{
-    BodyMatch, FrozenDictionary, PackedSpellings, SpellingEnd, SpellingHash, SymbolPart,
+    BodyMatch, FrozenDictionary, PackedSpellings, RunIndex, SpellingEnd, SpellingHash, SymbolPart,
     SymbolPartNumber, SymbolSlots, SymbolSnapshot, TextBytes, TextCount, TextId, TextLookup,
 };
 use crate::intern::types::Dictionary;
@@ -77,13 +77,29 @@ fn find_frozen(
     match words.0.as_ref() {
         SymbolSnapshot::Empty => None,
         SymbolSnapshot::Packed(slots) => find_slot(slots, text, hash),
-        SymbolSnapshot::Joined {
-            parts, ordinary, ..
-        } => ordinary
-            .find(hash.0, |address| {
-                spelling(&addressed_part(parts, address.part).slots, address.slot) == text
+        SymbolSnapshot::Runs {
+            seed, runs, tail, ..
+        } => {
+            let prefix_match = seed.iter().chain(runs).find_map(|run| match &run.index {
+                RunIndex::Packed(slots) => {
+                    find_slot(slots, text, hash).map(|id| TextId(run.first.0 + id.0))
+                }
+                RunIndex::Merged(index) => index
+                    .ordinary
+                    .find(hash.0, |address| {
+                        spelling(
+                            &addressed_part(&index.parts, address.part).slots,
+                            address.slot,
+                        ) == text
+                    })
+                    .map(|address| {
+                        TextId(addressed_part(&index.parts, address.part).first.0 + address.slot.0)
+                    }),
+            });
+            prefix_match.or_else(|| {
+                find_slot(&tail.slots, text, hash).map(|slot| TextId(tail.first.0 + slot.0))
             })
-            .map(|address| TextId(addressed_part(parts, address.part).first.0 + address.slot.0)),
+        }
     }
 }
 
@@ -110,7 +126,7 @@ impl Lookup for FrozenDictionary {
             SymbolSnapshot::Packed(slots) => {
                 TextCount(u64::try_from(slots.ends.len()).unwrap_or(u64::MAX))
             }
-            SymbolSnapshot::Joined { count, .. } => *count,
+            SymbolSnapshot::Runs { count, .. } => *count,
         }
     }
 
@@ -122,12 +138,31 @@ impl Lookup for FrozenDictionary {
         match self.0.as_ref() {
             SymbolSnapshot::Empty => TextBytes(&[]),
             SymbolSnapshot::Packed(slots) => spelling(slots, id),
-            SymbolSnapshot::Joined { parts, .. } => {
-                let end = parts.partition_point(|part| part.first.0 <= id.0);
-                let Some(part) = end.checked_sub(1).and_then(|index| parts.get(index)) else {
+            SymbolSnapshot::Runs {
+                seed, runs, tail, ..
+            } => {
+                if let Some(local) = id.0.checked_sub(tail.first.0) {
+                    return spelling(&tail.slots, TextId(local));
+                }
+                let end = runs.partition_point(|run| run.first.0 <= id.0);
+                let Some(run) = end
+                    .checked_sub(1)
+                    .and_then(|n| runs.get(n))
+                    .or(seed.as_ref())
+                else {
                     return TextBytes(&[]);
                 };
-                spelling(&part.slots, TextId(id.0 - part.first.0))
+                match &run.index {
+                    RunIndex::Packed(slots) => spelling(slots, TextId(id.0 - run.first.0)),
+                    RunIndex::Merged(index) => {
+                        let part_end = index.parts.partition_point(|part| part.first.0 <= id.0);
+                        let Some(part) = part_end.checked_sub(1).and_then(|n| index.parts.get(n))
+                        else {
+                            return TextBytes(&[]);
+                        };
+                        spelling(&part.slots, TextId(id.0 - part.first.0))
+                    }
+                }
             }
         }
     }

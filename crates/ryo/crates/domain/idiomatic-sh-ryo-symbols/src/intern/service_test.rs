@@ -188,3 +188,136 @@ fn stream_keeps_prefix_on_error() {
         .unwrap();
     assert_eq!(empty, []);
 }
+
+/// Every retained ID stays reachable with bounded run count and bounded total consolidation work.
+#[test]
+fn retained_snapshot_runs_advance_by_size_class() {
+    use crate::lookup::types::{RunIndex, SymbolSnapshot, TextId};
+    use std::sync::Arc;
+
+    let mut worker = layer(&FrozenDictionary::default());
+    let mut snapshots = Vec::new();
+    let mut consolidated = 0;
+    for id in 0_u32..1024 {
+        let bytes = id.to_le_bytes();
+        let text = TextBytes::from(bytes.as_slice());
+        let actual = if id.is_multiple_of(7) {
+            worker.reserve(text)
+        } else {
+            worker.intern(text)
+        };
+        assert_eq!(actual, TextId::from(id));
+        assert_eq!(
+            worker.own.ends.len(),
+            1,
+            "a new write cannot copy the shared prefix"
+        );
+        let frozen = share(&worker);
+        assert_eq!(same(&share(&worker), &frozen), BodyMatch::Shared);
+        if let SymbolSnapshot::Runs { runs, .. } = frozen.0.as_ref() {
+            assert!(runs.len() <= 32);
+            assert!(
+                runs.array_windows::<2>()
+                    .all(|[previous, next]| previous.count.0.ilog2() > next.count.0.ilog2())
+            );
+            let last = runs.last().unwrap();
+            if matches!(last.index, RunIndex::Merged(_)) {
+                consolidated += last.count.0;
+            }
+            if let Some(FrozenDictionary(earlier)) = snapshots.last()
+                && let SymbolSnapshot::Runs { runs: prior, .. } = earlier.as_ref()
+            {
+                for (old_run, new_run) in prior.iter().zip(runs).take(runs.len() - 1) {
+                    match (&old_run.index, &new_run.index) {
+                        (RunIndex::Packed(x), RunIndex::Packed(y)) => assert!(Arc::ptr_eq(x, y)),
+                        (RunIndex::Merged(x), RunIndex::Merged(y)) => assert!(Arc::ptr_eq(x, y)),
+                        _ => panic!("an untouched run must retain its index"),
+                    }
+                }
+            }
+        }
+        snapshots.push(frozen);
+    }
+    assert_eq!(
+        consolidated, 4608,
+        "the newest slot stays packed, leaving nine merged size classes with 512 slots each"
+    );
+    for (offset, snapshot) in snapshots.iter().enumerate() {
+        let n = u32::try_from(offset).unwrap();
+        for id in [0, n / 2, n] {
+            let bytes = id.to_le_bytes();
+            let expected = TextBytes::from(bytes.as_slice());
+            assert_eq!(snapshot.text(TextId::from(id)), expected);
+            let lookup = if id.is_multiple_of(7) {
+                TextLookup::Missing
+            } else {
+                TextLookup::Found(TextId::from(id))
+            };
+            assert_eq!(snapshot.find(expected), lookup);
+        }
+        assert_eq!(
+            snapshot.find((n + 1).to_le_bytes().as_slice().into()),
+            TextLookup::Missing
+        );
+    }
+}
+
+/// All children retain the same common index across several private carries and a reset.
+#[test]
+fn workers_share_one_index_at_the_common_seed_boundary() {
+    use crate::lookup::types::{RunIndex, SymbolSnapshot};
+    use std::sync::Arc;
+
+    let mut owner = layer(&FrozenDictionary::default());
+    for id in 0_u32..1023 {
+        let _id = owner.intern(id.to_le_bytes().as_slice().into());
+        let _view = share(&owner);
+    }
+    let seed = freeze(owner);
+    let SymbolSnapshot::Runs { seed_index, .. } = seed.0.as_ref() else {
+        panic!("a fragmented seed is needed for this boundary");
+    };
+    assert!(seed_index.get().is_none());
+    let original = <&[u8]>::from(seed.text(1022.into())).as_ptr();
+    let mut retained = Vec::new();
+    for branch in 0_u32..16 {
+        let mut worker = if branch.is_multiple_of(2) {
+            layer(&seed)
+        } else {
+            seeded(&seed)
+        };
+        for edit in 0_u32..8 {
+            let text = (1023 + 8 * branch + edit).to_le_bytes();
+            let id = worker.intern(text.as_slice().into());
+            let view = share(&worker);
+            assert_eq!(view.find(text.as_slice().into()), TextLookup::Found(id));
+            assert_eq!(<&[u8]>::from(view.text(1022.into())).as_ptr(), original);
+            let SymbolSnapshot::Runs {
+                seed: Some(common),
+                runs,
+                ..
+            } = view.0.as_ref()
+            else {
+                panic!("the immutable seed must remain separate from local changes");
+            };
+            let (RunIndex::Merged(actual), RunIndex::Merged(expected)) =
+                (&common.index, &seed_index.get().unwrap().index)
+            else {
+                panic!("all workers must share the normalized seed index");
+            };
+            assert!(Arc::ptr_eq(actual, expected));
+            assert!(runs.iter().all(|run| run.first.0 >= 1023));
+            retained.push(view);
+        }
+        clear(&mut worker);
+        assert_eq!(
+            u64::from(worker.count()),
+            if branch.is_multiple_of(2) { 1023 } else { 0 }
+        );
+    }
+    for (offset, view) in retained.iter().enumerate() {
+        let branch = u32::try_from(offset / 8).unwrap();
+        let other = (1023 + ((branch + 1) % 16) * 8).to_le_bytes();
+        assert_eq!(view.find(other.as_slice().into()), TextLookup::Missing);
+    }
+}

@@ -182,15 +182,82 @@ pub(crate) fn share(bench: Bencher<'_, '_>, count: u32) {
     let spellings = growth_words(count);
     let (prefix, suffix) = spellings.split_at(spellings.len() / 2);
     let base = service::freeze(populated(prefix));
-    let mut worker = service::seeded(&base);
-    for text in suffix {
-        let _id = worker.intern(text.as_ref().into());
-    }
-    bench.bench_local(|| black_box(service::share(&worker)));
+    bench
+        .with_inputs(|| {
+            let mut worker = service::seeded(&base);
+            for text in suffix {
+                let _id = worker.intern(text.as_ref().into());
+            }
+            worker
+        })
+        .bench_local_refs(|worker| black_box(service::share(worker)));
+}
+
+/// Freeze and retain a view after each new spelling while a worker keeps writing.
+/// Distinct spellings from the captured Django calls force every iteration to actually append.
+pub(crate) fn retained_shares(bench: Bencher<'_, '_>, count: u32) {
+    let input = distinct_growth_words(count);
+    let needed = input.len();
+    bench
+        .with_inputs(|| {
+            (
+                service::layer(&FrozenDictionary::default()),
+                Vec::with_capacity(needed),
+            )
+        })
+        .bench_local_refs(|(worker, views)| {
+            for text in &input {
+                let _id = black_box(worker.intern(text.as_ref().into()));
+                views.push(black_box(service::share(worker)));
+            }
+        });
 }
 
 /// Measure seeded at the supplied workload size.
 pub(crate) fn seeded(bench: Bencher<'_, '_>, count: u32) {
     let frozen = service::freeze(populated(&growth_words(count)));
     bench.bench_local(|| black_box(service::seeded(&frozen)));
+}
+
+/// Keep the first occurrence of each real spelling in capture order.
+fn distinct_growth_words(count: u32) -> Vec<Box<[u8]>> {
+    let mut seen = std::collections::HashSet::new();
+    let words = growth_words(u32::MAX);
+    let needed = usize::try_from(count).unwrap_or(usize::MAX);
+    let distinct: Vec<_> = words
+        .iter()
+        .map(AsRef::<[u8]>::as_ref)
+        .filter(|&word| seen.insert(word))
+        .take(needed)
+        .map(Box::<[u8]>::from)
+        .collect();
+    assert_eq!(distinct.len(), needed, "enough distinct captured spellings");
+    distinct
+}
+
+/// Sixteen workers branch from the same N-1 fragmented seed; eight snapshots per worker
+/// cross multiple private carry boundaries. The interval includes the seed's first normalization.
+pub(crate) fn shared_seed_workers(bench: Bencher<'_, '_>, count: u32) {
+    const WORKERS: usize = 16;
+    const EDITS: usize = 8;
+    let words = distinct_growth_words(count + 127);
+    let (seed_input, edits) = words.split_at(usize::try_from(count - 1).unwrap_or_default());
+    bench
+        .with_inputs(|| {
+            let mut worker = service::layer(&FrozenDictionary::default());
+            for word in seed_input {
+                let _id = worker.intern(word.as_ref().into());
+                let _snapshot = service::share(&worker);
+            }
+            (service::freeze(worker), Vec::with_capacity(WORKERS * EDITS))
+        })
+        .bench_local_refs(|(seed, results)| {
+            for calls in edits.chunks_exact(EDITS) {
+                let mut worker = service::layer(seed);
+                for call in calls {
+                    let _id = black_box(worker.intern(call.as_ref().into()));
+                    results.push(black_box(service::share(&worker)));
+                }
+            }
+        });
 }
