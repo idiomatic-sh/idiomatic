@@ -85,7 +85,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(growth(count.parse()?)?);
         }
     }
-    let mut suite = Suite::from_env()?;
+    let mut suite = Suite::from_env(std::io::stdout())?;
     suite.run::<intern::InternReplay>(intern::builder::MANIFEST)?;
     suite.run::<lookup::LookupReplay>(intern::builder::MANIFEST)?;
     Ok(suite.finish()?)
