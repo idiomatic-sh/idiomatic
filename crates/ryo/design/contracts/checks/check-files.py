@@ -2,7 +2,8 @@
 """check-files.py [CONTRACTS_DIR]: review check D2 (REVIEW-CHECKLIST.md; bead ryo-fmx3.1.13.23.4.133). Prints one line per
 destination file whose name is not a primitive, and nothing when every file is one (exit 1 on a failure, 0 when clean).
 
-Read: every destination path of every `moves.tsv` (column `destination_path`), and every file of every sheet's section
+For each domain target, compare its source destinations with the complete first tree of its spec.
+For other namespaces read every destination path of every `moves.tsv` (column `destination_path`), and every file of every sheet's section
 5t "Files" list (a tree in a fence, or bullets of backticked paths). Owner, 28 Nov: "file names are design primitives";
 PATTERN.md sections 1-3: concepts, values and items are directories, files are named only by their primitive.
 
@@ -35,8 +36,10 @@ tastemaker.toml, benchmark.toml, README.md, LICENSE), files outside a crate's `s
 workspace configuration, docs, Tastemaker assets; a sheet's `benches/..`, `tests/..` or `benchmarks/..` path is one), whole-directory
 globs outside src/, dropped rows (`-`) and the dropped crate inbound/describe (owner, 29 Nov:
 "crate? delete both."; its folder is kept as the record).
-A sheet with no section 5t "Files" list is printed once (the reviewer has nothing to check D2 against)."""
-import glob, os, re, sys, subprocess, tomllib
+A non-domain sheet with no section 5t "Files" list is printed once (the reviewer has nothing to check D2 against)."""
+import glob, os, re, sys, subprocess
+from pathlib import Path
+from contract_folders import domain_tree
 from source_checkout import REPO
 from functools import cache
 
@@ -108,19 +111,7 @@ def namespace(crate, sheet_dir):
     return "other"
 
 
-@cache
-def role_domains():
-    """The domain work orders bound to the role-based release in the Ryo workspace."""
-    manifest = REPO / "crates/ryo/tastemaker.toml"
-    with manifest.open("rb") as file:
-        specs = tomllib.load(file)["specs"]
-    prefix = "crates/domain/idiomatic-sh-ryo-"
-    return {"domain/" + path[len(prefix):] for spec in specs
-            if spec["spec"] == "idiomatic.arch/domain" and "collections" in spec["params"]
-            for path in spec["include"] if path.startswith(prefix)}
-
-
-def judge(rel, dirs, ns, mod_note, role_domain=False):
+def judge(rel, dirs, ns, mod_note):
     """None when `rel` (a path under src/) is a primitive, else the reason."""
     name = os.path.basename(rel)
     parts = rel.split("/")
@@ -135,8 +126,6 @@ def judge(rel, dirs, ns, mod_note, role_domain=False):
         if name.endswith(".rs") and has_dir(rel, dirs) and not name.endswith("_test.rs"):
             return None if mod_note and mod_note_ok(mod_note) else "test group module needs mod-only evidence"
         return "a test group's file: the one rule is `<x>_test/<group>/test.rs` (fixtures `fixtures.rs`), declared by the module file `<x>_test/<group>.rs`"
-    if ns == "domain" and role_domain and len(parts) == 2 and name == "schema.rs":
-        return None
     if name in PRIMITIVES or name.endswith("_test.rs"):
         return None
     if rel == "cases.rs":
@@ -324,6 +313,11 @@ def sheet_entries(path):
 def main():
     fails = []
     rows = []    # (where, crate, rel, ns, note)
+    domain_paths = {}
+    for spec in sorted((Path(ROOT) / "domain").glob("*/spec.md")):
+        files, directories = domain_tree(spec)
+        package = f"crates/ryo/crates/domain/idiomatic-sh-ryo-{spec.parent.name}/"
+        domain_paths[package] = files | directories
     for mv in sorted(glob.glob(os.path.join(ROOT, "**", "moves.tsv"), recursive=True)
                      + glob.glob(os.path.join(ROOT, "**", "tests.tsv"), recursive=True)):
         sheet_dir = os.path.relpath(os.path.dirname(mv), ROOT)
@@ -334,6 +328,10 @@ def main():
             if not cs:
                 continue
             crate, rel = cs
+            if crate in domain_paths:
+                if ("src/" + rel).rstrip("/") not in domain_paths[crate]:
+                    fails.append(f"{os.path.relpath(mv, ROOT)}:{n}: {p} is outside the domain spec's first tree")
+                continue
             rows.append((f"{os.path.relpath(mv, ROOT)}:{n}", crate, rel, namespace(crate, ""), None))
     for sh in sorted(glob.glob(os.path.join(ROOT, "**", "sheet.md"), recursive=True)):
         sheet_dir = os.path.relpath(os.path.dirname(sh), ROOT)
@@ -342,6 +340,8 @@ def main():
         if sheet_dir.split("/")[0] not in ("domain", "application", "outbound", "inbound", "edges", "languages",
                                             "benchmarks"):
             continue
+        if sheet_dir.startswith("domain/") and (Path(sh).parent / "spec.md").is_file():
+            continue  # The current build inventory is the domain spec's first tree.
         entries = sheet_entries(sh)
         rel_sheet = os.path.relpath(sh, ROOT)
         if not entries:
@@ -376,7 +376,7 @@ def main():
             names = set()  # a moves path is exact: its directory must be at the same place
         work_order = where.rsplit("/", 1)[0]
         module_note = note or notes.get((crate, rel)) or sheet_notes.get((work_order, rel))
-        why = judge(rel, (full, names, holders), ns, module_note, work_order in role_domains())
+        why = judge(rel, (full, names, holders), ns, module_note)
         if why and (where, rel) not in seen:
             seen.add((where, rel))
             shown = "src/" + rel if crate.startswith("sheet:") else crate + "src/" + rel
